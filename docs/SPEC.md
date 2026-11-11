@@ -464,6 +464,13 @@ settle were tested:
   header that disagreed with the request's authority. General lower-casing
   turned the Kelvin sign into the letter k. Hence the rules of §5.
 
+**The admin host's TPM (2026-11-11).** It is a firmware TPM 2.0 in the
+processor, with no owner password set. Asked through google/go-tpm 0.9.8, it
+offers ECDSA on P-256 and P-384 and no Ed25519. It made a P-256 signing
+key that it will not release in 58 ms and signed with it in 96 ms; Go's
+standard library verified the signature. The key was kept in working
+memory only and discarded.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
@@ -969,9 +976,11 @@ only root can write, and receive their data on standard input, never as
 part of a command line. An agent on the admin host should be allowed, by
 `sudo` rules, only the subcommands its work needs; `red init`, `blue add`,
 `reconcile`, `--no-caa` and the clock override are for the operator.
-A copy of the admin directory is as powerful as the admin host for as long
-as its keys are in use, so backups are encrypted, and a copy that may have
-leaked means replacing the keys (§12).
+With the signing keys in the admin host's TPM (§12), a copy of the admin
+directory holds nothing that signs. It still holds the registry and the
+SSH key for red, so backups are encrypted, and a copy that may have leaked
+means running `red init` again. Where the keys are in files, a copy is as
+powerful as the admin host for as long as those keys are in use.
 
 **portalgun's code faces the internet.** Red parses one handshake message
 per connection and the tunnel's own handshake, both with the standard
@@ -1080,8 +1089,10 @@ operator needs: everything it knows arrives by push.
 **Decided.**
 
 - Everything is JSON. A signed object travels as an envelope holding the
-  exact payload bytes and an Ed25519 signature over a fixed prefix followed
-  by those bytes. The prefix differs for a grant, a tunnel statement, a
+  exact payload bytes and a signature over a fixed prefix followed by
+  those bytes. What the admin signs is signed with ECDSA on the P-256 curve
+  with SHA-256, the algorithm a TPM offers (§12); a blue portal signs its
+  reports with Ed25519. The prefix differs for a grant, a tunnel statement, a
   link token and a blue portal's report, so one can never be accepted as
   another.
 - **Format versions.** Every payload carries a format version, and the
@@ -1200,8 +1211,8 @@ minutes of skew on a link's expiry and on a grant's signing time.
 
 | Key | Made by | Kept | Used for |
 |---|---|---|---|
-| Grant key | `portalgun`, at first use | admin host | Signing grants and tunnel statements. Its public half is in every invite |
-| Link key | `portalgun` | admin host | Signing link tokens. Its public half travels in each grant |
+| Grant key | `portalgun`, at first use | admin host, inside its TPM | Signing grants and tunnel statements. Its public half is in every invite |
+| Link key | `portalgun` | admin host, inside its TPM | Signing link tokens. Its public half travels in each grant |
 | SSH key for red | `red init` | admin host | Pushing to and pulling from the locked account |
 | Tunnel key | `red init` | public host | Proving to blue portals that this is the red portal the admin set up. Valid only with an unexpired tunnel statement |
 | Blue portal key | `portal-blue init` | private machine | Proving to red which blue portal this is |
@@ -1221,16 +1232,37 @@ minutes of skew on a link's expiry and on a grant's signing time.
   announce a key of their own and lock the operator out for good.)
 - Replacing a blue portal's keys is pairing again, which also changes its
   certificate account and therefore the CAA record on its label (§8).
-- Anyone holding a copy of the grant key can sign grants until every blue
-  portal has been paired again, and nothing shortens that. The recovery
-  for a suspected leak is exactly that: a new key and every portal paired
-  again.
+- Where the grant key is in a file, anyone holding a copy of it can sign
+  grants until every blue portal has been paired again, and nothing
+  shortens that. The recovery for a suspected leak is exactly that: a new
+  key and every portal paired again.
 
-**Open.** Whether the grant key and link key live on a hardware token, so
-that a backup or a brief break-in cannot copy them. It would add a device
-and its software to the admin host, and each weekly re-signing would need
-the token present. The alternative is the present design: keys in the
-root-only directory, in encrypted backups.
+**Decided: the grant key and link key are made inside the admin host's
+TPM** where it has one, and never leave it.
+
+- What it gives: the keys cannot be copied. A stolen backup holds nothing
+  that signs, and someone who breaks in can sign only while they are on
+  the machine. What they signed then stops mattering as soon as each blue
+  portal has a newer grant, and at the latest when it expires; a copied
+  key would sign until every portal had been paired again.
+- What it does not give: protection from root on the admin host while root
+  is there. The weekly timer signs unattended, so the TPM signs for
+  whoever can ask it.
+- The key is kept as a file that only this TPM can use, not in the TPM's
+  own storage, so nothing in the TPM has to be managed.
+- It cannot be backed up. A replaced processor or mainboard, or a firmware
+  update that resets the TPM, loses it, and the recovery is the one already
+  defined for a lost key: a new invite, and every blue portal paired again.
+  A backup of the admin directory then restores the registry but not the
+  power to sign.
+- TPMs sign with ECDSA on the P-256 curve and generally not with Ed25519.
+  Everything the admin signs (grants, tunnel statements, link tokens)
+  therefore uses ECDSA P-256, whether the key is in a TPM or, on a machine
+  without one and in the automated tests, in a file. Blue portals' own
+  keys and reports stay Ed25519.
+- **Tested** (§4): the admin host's TPM made a P-256 key and signed with it
+  in about a tenth of a second, and ordinary software verified the
+  signature.
 
 ## 13. Testing
 
