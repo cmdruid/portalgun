@@ -3,12 +3,13 @@
 **Publish a service that lives inside a private network at its own public
 subdomain, and hand someone a link that lets their browser in.**
 
-portalgun is a thin layer over tools that already do the hard parts:
-[Caddy](https://caddyserver.com) for TLS and HTTP, and
-[frp](https://github.com/fatedier/frp) for the tunnel. portalgun itself only
-decides: which names exist, where they lead, and who may pass.
+portalgun is three small programs. `portalgun` runs on a machine you trust
+and decides which names exist, where they lead and who may pass.
+`portal-red` runs on a rented public host and does one thing: route
+encrypted connections by name. `portal-blue` runs beside each private
+service, dials out, and answers for the names it was granted.
 
-> **Status: design.** Nothing is built yet. The architecture is tested by two
+> **Status: design.** Nothing is built yet. The architecture is tested by
 > spikes and written up in [docs/SPEC.md](docs/SPEC.md).
 
 ## The two needs
@@ -23,24 +24,24 @@ decides: which names exist, where they lead, and who may pass.
 ## Shape
 
 ```
-                     admin (your own machine)
-                  decides everything; listens to nothing
-                    │ pushes tables        │ issues a bundle
-                    ▼                      ▼
-browser ──HTTPS──▶ red portal ◀──outbound, 443── blue portal ──▶ service
-                   (public host)                 (private machine)
+                     portalgun (your own machine)
+                  decides and signs; listens to nothing
+                    │ pushes signed grants
+                    ▼
+browser ══TLS══▶ portal-red ◀══outbound, 443══ portal-blue ──▶ service
+                 (public host)                 (private machine)
 ```
 
 | Piece | Where | Job |
 |---|---|---|
-| `portalgun` (admin) | a machine you trust | Clients, names, access modes, magic links, the audit record |
-| `portal-red` | a rented public host | Caddy for certificates and HTTP, the frp server, and a gate that enforces what the admin pushed |
-| `portal-blue` | each private machine | The frp client, dialling out, serving the names it was granted |
+| `portalgun` | a machine you trust | Portals, names, access modes, magic links, the audit record |
+| `portal-red` | a rented public host | Reads the name a connection asks for and pipes the encrypted bytes to the right private machine |
+| `portal-blue` | each private machine | Dials out, ends TLS, holds the certificates, applies the access mode, forwards to a local port |
 
-Neither end of the tunnel can administer anything. A compromised public host
-or private machine cannot create routes, choose names or issue links, and
-the admin machine never accepts a connection from either. portalgun's own
-code stays out of the data path: it does not terminate TLS or carry bytes.
+Neither end of the tunnel can administer anything: a compromised public host
+or private machine cannot create names or issue links, and the admin machine
+never accepts a connection from either. The public host never sees traffic
+in the clear and holds no key that could read it.
 
 ## Licence
 
