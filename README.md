@@ -8,8 +8,8 @@ portalgun is a thin layer over tools that already do the hard parts:
 [frp](https://github.com/fatedier/frp) for the tunnel. portalgun itself only
 decides: which names exist, where they lead, and who may pass.
 
-> **Status: design.** Nothing is built yet. Scope and architecture are being
-> worked out in [docs/SPEC.md](docs/SPEC.md).
+> **Status: design.** Nothing is built yet. The architecture is tested by two
+> spikes and written up in [docs/SPEC.md](docs/SPEC.md).
 
 ## The two needs
 
@@ -23,19 +23,24 @@ decides: which names exist, where they lead, and who may pass.
 ## Shape
 
 ```
-browser / client ──HTTPS──▶ Caddy ──▶ frp server ◀──outbound TCP── frp client ──▶ service
-                              │        (public host, loopback)      (private machine)
-                              └─ asks ─▶ portalgun   (is this name ours? may this request pass?)
+                     admin (your own machine)
+                  decides everything; listens to nothing
+                    │ pushes tables        │ issues a bundle
+                    ▼                      ▼
+browser ──HTTPS──▶ red portal ◀──outbound, 443── blue portal ──▶ service
+                   (public host)                 (private machine)
 ```
 
-| Piece | Source | Job |
+| Piece | Where | Job |
 |---|---|---|
-| Caddy | off the shelf | Certificates per subdomain, HTTP, forwarding |
-| frp | off the shelf | Outbound tunnel from the private machine; routing by subdomain |
-| portalgun | this repository | Route registry, access decisions, magic links, a CLI |
+| `portalgun` (admin) | a machine you trust | Clients, names, access modes, magic links, the audit record |
+| `portal-red` | a rented public host | Caddy for certificates and HTTP, the frp server, and a gate that enforces what the admin pushed |
+| `portal-blue` | each private machine | The frp client, dialling out, serving the names it was granted |
 
-portalgun stays out of the data path: it answers questions from Caddy. It
-does not terminate TLS, parse proxied traffic or carry bytes.
+Neither end of the tunnel can administer anything. A compromised public host
+or private machine cannot create routes, choose names or issue links, and
+the admin machine never accepts a connection from either. portalgun's own
+code stays out of the data path: it does not terminate TLS or carry bytes.
 
 ## Licence
 
