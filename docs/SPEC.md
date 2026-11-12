@@ -848,6 +848,46 @@ What building them found, to be weighed at the reviews (plan step 10):
 - `portalgun` exits with success when red accepted the file but left a
   grant out; it names the portal and red's reason.
 
+**Reports and `check` (2026-11-12).** The programs as above, with blue
+sending signed reports, red keeping the newest for each portal and
+handing them back through the locked account, and the admin judging
+them. **Tested**, each making `check` fail on a system it had just found
+healthy: a grant red withheld (the portal still reporting the older one
+eleven minutes after the newer was signed; not at nine); a report with a
+byte changed, one signed by another key, and one portal's report handed
+over as another's; an older report handed over after a newer one had been
+seen; a portal with no report for a day; a portal holding a grant with
+the right serial number and a hash the registry never issued; a changed
+CAA record at a name and at the zone, changed name servers, a missing DS
+record, a lookup that failed; counts that rose, reported once; new state;
+a clock ahead; a grant past half its life; a certificate near its end or
+failing; a push that did not go through. With the built programs: the
+finding for a changed CAA record reached the notify program on its
+standard input. Blue's alarm was raised once by each cause, again after a
+day, and not twice in an hour under a stream of bad grants. What building
+them found:
+
+- A connected portal ignored the statement red sends on after each push,
+  and so reported holding an old one for as long as it stayed connected.
+  The end-to-end test caught it; blue now judges a statement on the open
+  tunnel as it judges the one in the handshake.
+- A weekly push that changes nothing leaves nothing pending, so a push
+  that fails then was not a finding. `check` now also fails when the last
+  push did not go through, whatever was pending.
+- The certificate library renews in the background without telling blue;
+  the new expiry reaches the admin with the next report by the clock, up
+  to five minutes later.
+- "Has not taken its newest grant" is judged by the report's own time,
+  which is blue's clock. A portal whose clock runs slow by more than the
+  ten minutes allowed would be found at fault; its clock is the fault.
+- Red's status document lists at most 4096 portals, and nothing yet
+  limits how many grants a pushed file may hold.
+- Red's note of when a portal was last connected is as old as its last
+  write if red is stopped without warning; the note is red's word only.
+- What blue remembers of alarms already raised, other than their count,
+  is lost when it restarts, so a restart can repeat an alarm within the
+  hour.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
