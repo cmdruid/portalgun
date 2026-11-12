@@ -279,6 +279,38 @@ func TestRunNotInitialised(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9 (proposed, "The notify command and blue's alarm command"):
+// `portal-blue run --alarm` with a program others could have changed, or one
+// not named by an absolute path, exits 1 with a fixed line that does not
+// repeat it, before anything is started: no state directory, no socket.
+func TestRunAlarmProgramRefused(t *testing.T) {
+	dir := t.TempDir()
+	open := filepath.Join(dir, "alarm-open")
+	if err := os.WriteFile(open, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for _, prog := range []string{open, "alarm-relative", filepath.Join(dir, "missing")} {
+		missing := filepath.Join(t.TempDir(), "state")
+		sock := sockPath(t)
+		r := runMain(t, "run", "--state", missing, "--socket", sock, "--alarm", prog)
+		if r.code != 1 || !strings.Contains(r.stderr, "portal-blue: the alarm program cannot be used") || strings.Contains(r.stderr, prog) {
+			t.Fatalf("%s: exit %d, stderr %q", prog, r.code, r.stderr)
+		}
+		if strings.Count(r.stderr, "\n") != 1 {
+			t.Fatalf("stderr %q; want one line", r.stderr)
+		}
+		if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+			t.Fatal("run made the state directory")
+		}
+		if _, err := os.Lstat(sock); !os.IsNotExist(err) {
+			t.Fatal("run made the control socket")
+		}
+	}
+}
+
 // Proves SPEC §9 and §10: `portal-blue run` on a set-up state directory
 // serves its control socket while it tries to reach red; `names` reports
 // the tunnel down and no grant; what a library writes to the standard log

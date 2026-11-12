@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -59,6 +60,22 @@ type Config struct {
 	// logs names only after they have been checked, and never logs a request
 	// or anything a client or red sent.
 	Log *slog.Logger
+	// Alarm is called once for each alarm blue raises, with one line of
+	// plain text: "portal-blue alarm: <kind>", followed for some kinds by a
+	// fixed word or a name from the grant. Blue calls it from a goroutine of
+	// its own, one call at a time, never while it holds a lock, with a
+	// context that ends when Run returns; Run waits for a call under way to
+	// return. Nil means the alarm is only logged.
+	Alarm func(ctx context.Context, line string)
+	// ReportEvery is how often blue reports with nothing changed. Zero means
+	// five minutes. It is never less than ReportSoon.
+	ReportEvery time.Duration
+	// ReportSoon is how soon after a change blue reports it, and the least
+	// time between two reports. Zero means ten seconds.
+	ReportSoon time.Duration
+	// AlarmEvery is how often blue looks at the alarm's conditions that
+	// depend on time passing. Zero means one minute.
+	AlarmEvery time.Duration
 }
 
 // Keys are a portal's public halves, which the admin registers at pairing.
@@ -133,6 +150,29 @@ func New(cfg Config) (*Blue, error) {
 // it could not record. A refusal is recorded in the same file, with its
 // reason as a short fixed text.
 //
+// The memory also holds when the state was created (set once, from blue's
+// time, by the first New on a state directory, or on one whose memory was
+// written before blue kept it) and how many alarms blue has raised.
+//
+// Reports. Blue sends red a report, signed with its portal key, of the whole
+// of its state (grant.Report): once when the tunnel is up, every ReportEvery,
+// and within ReportSoon of any change in what a report holds (a grant or a
+// statement accepted or refused, a certificate attempt begun, obtained or
+// failed, an alarm raised), never two closer together than ReportSoon. A
+// report that would not pass grant.Report's own rules is not sent. One
+// goroutine sends reports; nothing else waits for it.
+//
+// The alarm. Blue raises its alarm when the grant in force was signed more
+// than eight days ago by blue's time (or, with none in force, the state was
+// created that long ago); when it refuses a grant or a statement; when its
+// wall clock is behind the time floor; and when a served name's certificate
+// has less than two days left or three attempts in a row have failed. Each
+// kind (for certificates, each name) is raised when its cause appears and
+// every 24 hours while it lasts, never twice within an hour; the conditions
+// that depend on time passing are looked at every AlarmEvery. Each raising
+// is a log entry, one call of Alarm, one more on the count of alarms in the
+// memory, and a report.
+//
 // Expiry. A grant in force stops being in force when blue's time reaches its
 // expiry: from then blue serves none of its names, at the handshake and for
 // requests alike, until a later grant is accepted.
@@ -180,6 +220,11 @@ type Status struct {
 	Refused uint64
 	// LastRefusal is the most recent of them, or nil.
 	LastRefusal *grant.Refusal
+	// Alarms counts the alarms raised since the state was created.
+	Alarms uint64
+	// StateCreated is when the state was created, by blue's time, in
+	// seconds since 1970.
+	StateCreated int64
 }
 
 // Status returns the portal's memory as it now stands.

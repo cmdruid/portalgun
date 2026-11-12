@@ -1,0 +1,322 @@
+package blue
+
+import (
+	"context"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/names"
+)
+
+// The kinds of blue's alarm (SPEC §9, "Blue's alarm, exactly"). Displacement
+// joins them with reconnection, in a later step.
+const (
+	alarmGrantOverdue = "grant-overdue"
+	alarmRefused      = "refused"
+	alarmClockBehind  = "clock-behind"
+	alarmCertificate  = "certificate"
+)
+
+// The words that follow a kind on an alarm's line, where one applies. A
+// certificate's alarm is followed by its name instead.
+const (
+	overdueOld  = "old"  // the grant in force was signed too long ago
+	overdueNone = "none" // no grant in force, and the state is that old
+)
+
+const (
+	// alarmPrefix begins every line given to the alarm program.
+	alarmPrefix = "portal-blue alarm: "
+	// alarmGap is the least time between two raisings of one kind (for
+	// certificate, of one name), whatever happens.
+	alarmGap = time.Hour
+	// alarmAgain is how often a kind is raised again while its cause lasts.
+	alarmAgain = 24 * time.Hour
+	// alarmQueue is how many alarms may wait for the alarm program.
+	alarmQueue = 8
+	// overdueAfter is how old, in seconds of blue's time, the grant in force
+	// (or with none, the state) may be before the alarm is raised.
+	overdueAfter = 8 * 24 * 3600
+	// certificateLeft is how much life, in seconds, a certificate in hand
+	// may have left before the alarm is raised.
+	certificateLeft = 2 * 24 * 3600
+	// certificateFailures is how many attempts in a row may fail before the
+	// alarm is raised.
+	certificateFailures = 3
+)
+
+// alarmState is what blue keeps of one kind of alarm (for certificate, of
+// one name) to decide when to raise it. Times are measured time
+// (clock.Elapsed), which a clock set back does not move.
+type alarmState struct {
+	active  bool          // the cause was present when last looked at
+	pending bool          // the cause has appeared, or an event happened, and no alarm has been raised for it yet
+	raised  bool          // the alarm has been raised at least once
+	last    time.Duration // when it was last raised
+}
+
+// observe judges a condition that is either present or not at now: it is
+// raised when it appears, again every alarmAgain while it lasts, and never
+// within alarmGap of the last raising. A cause that appears within alarmGap
+// stays pending and is raised once the gap has passed, if it still lasts.
+func (s alarmState) observe(present bool, now time.Duration) (alarmState, bool) {
+	if !present {
+		s.active, s.pending = false, false
+		return s, false
+	}
+	if !s.active {
+		s.active, s.pending = true, true
+	}
+	return s.fire(now)
+}
+
+// event judges a cause that happens rather than lasts, such as a refusal:
+// it is raised at once unless the last raising was within alarmGap, in
+// which case it stays pending until the gap has passed (poke).
+func (s alarmState) event(now time.Duration) (alarmState, bool) {
+	s.pending = true
+	return s.fire(now)
+}
+
+// poke raises a pending alarm whose gap has passed, and a lasting one that
+// is due again.
+func (s alarmState) poke(now time.Duration) (alarmState, bool) {
+	return s.fire(now)
+}
+
+func (s alarmState) fire(now time.Duration) (alarmState, bool) {
+	if s.raised && now-s.last < alarmGap {
+		return s, false
+	}
+	if s.pending || (s.active && s.raised && now-s.last >= alarmAgain) {
+		s.pending, s.raised, s.last = false, true, now
+		return s, true
+	}
+	return s, false
+}
+
+// grantOverdue is the rule of the grant-overdue alarm at now, blue's time:
+// signed is the signing time of the grant in force, or 0 if none is; created
+// is when the state was created. It returns whether the alarm's cause is
+// present, and the word that goes on its line.
+func grantOverdue(signed, created, now int64) (bool, string) {
+	if signed > 0 {
+		return now-signed > overdueAfter, overdueOld
+	}
+	return now-created > overdueAfter, overdueNone
+}
+
+// certificateTrouble is the rule of a name's certificate alarm at now,
+// blue's time: notAfter is when the certificate in hand expires (0 if there
+// is none), failures how many attempts in a row have failed.
+func certificateTrouble(notAfter int64, failures int, now int64) bool {
+	if failures >= certificateFailures {
+		return true
+	}
+	return notAfter > 0 && notAfter-now < certificateLeft
+}
+
+// alarmEntry is an alarmState with the word that goes on its line.
+type alarmEntry struct {
+	state alarmState
+	word  string
+}
+
+// alarmCondition looks at a condition of kind: present or not. For
+// certificate, word is the name and each name is judged on its own.
+func (p *portal) alarmCondition(kind, word string, present bool) {
+	key := kind
+	if kind == alarmCertificate {
+		key = kind + " " + word
+	}
+	p.amu.Lock()
+	e := p.alarmStates[key]
+	s, raise := e.state.observe(present, p.clock.Elapsed())
+	if !present && !s.raised {
+		delete(p.alarmStates, key)
+	} else {
+		p.alarmStates[key] = alarmEntry{state: s, word: word}
+	}
+	p.amu.Unlock()
+	if raise {
+		p.raise(kind, word)
+	}
+}
+
+// alarmEvent records a cause of kind that happened now.
+func (p *portal) alarmEvent(kind, word string) {
+	p.amu.Lock()
+	e := p.alarmStates[kind]
+	s, raise := e.state.event(p.clock.Elapsed())
+	p.alarmStates[kind] = alarmEntry{state: s, word: word}
+	p.amu.Unlock()
+	if raise {
+		p.raise(kind, word)
+	}
+}
+
+// alarmPoke raises a pending event of kind whose gap has passed.
+func (p *portal) alarmPoke(kind string) {
+	p.amu.Lock()
+	e, ok := p.alarmStates[kind]
+	if !ok {
+		p.amu.Unlock()
+		return
+	}
+	s, raise := e.state.poke(p.clock.Elapsed())
+	p.alarmStates[kind] = alarmEntry{state: s, word: e.word}
+	p.amu.Unlock()
+	if raise {
+		p.raise(kind, e.word)
+	}
+}
+
+// alarmCertificates looks at the certificate alarm of every name: those in
+// troubled have its cause, every other name it has seen before does not.
+func (p *portal) alarmCertificates(troubled []names.Name) {
+	in := make(map[string]bool, len(troubled))
+	for _, n := range troubled {
+		in[n.String()] = true
+	}
+	var gone []string
+	p.amu.Lock()
+	for key, e := range p.alarmStates {
+		if key != alarmCertificate+" "+e.word || e.word == "" {
+			continue
+		}
+		if !in[e.word] {
+			gone = append(gone, e.word)
+		}
+	}
+	p.amu.Unlock()
+	for _, n := range troubled {
+		p.alarmCondition(alarmCertificate, n.String(), true)
+	}
+	for _, w := range gone {
+		p.alarmCondition(alarmCertificate, w, false)
+	}
+}
+
+// raise raises blue's alarm of kind: one log entry, one more on the count in
+// the memory file, one line for the alarm program, and a report soon. word is
+// a fixed word or a name from the grant, already checked; nothing else from
+// outside is ever on the line. It is never called with a lock held.
+func (p *portal) raise(kind, word string) {
+	line := alarmPrefix + kind
+	if word != "" {
+		line += " " + word
+	}
+	p.log.Warn("alarm raised", "kind", kind, "detail", word)
+
+	p.wmu.Lock()
+	p.mu.Lock()
+	p.mem.Alarms++
+	next := p.mem
+	p.mu.Unlock()
+	if err := p.save(next); err != nil {
+		p.log.Warn("alarm count not recorded", "reason", "could not be recorded")
+	}
+	p.wmu.Unlock()
+
+	if p.cfg.Alarm != nil {
+		select {
+		case p.alarmQ <- line:
+		default:
+			p.log.Warn("alarm not passed to the alarm program", "reason", "too many waiting")
+		}
+	}
+	p.nudgeReport()
+}
+
+// deliverAlarms gives each alarm line to cfg.Alarm, one call at a time, until
+// ctx ends. It is the only caller of cfg.Alarm, so a slow alarm program holds
+// up nothing but later alarms, which wait in alarmQ.
+func (p *portal) deliverAlarms(ctx context.Context) {
+	if p.cfg.Alarm == nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case line := <-p.alarmQ:
+			p.cfg.Alarm(ctx, line)
+		}
+	}
+}
+
+// checkLoop looks at the conditions that depend on time passing: at once,
+// every alarmEvery, and whenever something nudges it, until ctx ends.
+func (p *portal) checkLoop(ctx context.Context) {
+	t := time.NewTicker(p.alarmEvery())
+	defer t.Stop()
+	p.checkAlarms()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-p.checkNudge:
+		}
+		p.checkAlarms()
+	}
+}
+
+// checkAlarms looks at every condition of blue's alarm once.
+func (p *portal) checkAlarms() {
+	p.mu.Lock()
+	behind := p.floor.ClockBehind(p.clock, clockSlack)
+	created := p.mem.StateCreated
+	certs := p.certs
+	p.mu.Unlock()
+	p.alarmCondition(alarmClockBehind, "", behind)
+
+	g := p.inForce()
+	now := p.blueNow()
+	var signedAt int64
+	if g != nil {
+		signedAt = g.Signed
+	}
+	overdue, word := grantOverdue(signedAt, created, now)
+	p.alarmCondition(alarmGrantOverdue, word, overdue)
+
+	p.alarmPoke(alarmRefused)
+
+	if certs == nil {
+		// Not running: nothing is known of certificates.
+		return
+	}
+	var troubled []names.Name
+	for _, n := range servedNames(g) {
+		var notAfter int64
+		if t, ok := certs.expiry(n); ok {
+			notAfter = t.Unix()
+		}
+		if certificateTrouble(notAfter, certs.attempts(n).failures, now) {
+			troubled = append(troubled, n)
+		}
+	}
+	p.alarmCertificates(troubled)
+}
+
+// nudgeChecks asks checkLoop to look at the conditions again soon. It never
+// blocks.
+func (p *portal) nudgeChecks() {
+	select {
+	case p.checkNudge <- struct{}{}:
+	default:
+	}
+}
+
+// certChanged is called by the certificate source when an attempt starts,
+// succeeds or fails. It never blocks.
+func (p *portal) certChanged() {
+	p.nudgeReport()
+	p.nudgeChecks()
+}
+
+func (p *portal) alarmEvery() time.Duration {
+	if p.cfg.AlarmEvery > 0 {
+		return p.cfg.AlarmEvery
+	}
+	return defaultAlarmEvery
+}

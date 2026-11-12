@@ -37,6 +37,7 @@ var (
 	errNoAuthority  = errors.New("blue: config has no certificate authority directory")
 	errRunning      = errors.New("blue: Run has already been called")
 	errRefused      = errors.New("blue: server name not served")
+	errMemoryWrite  = errors.New("blue: the memory file in the state directory cannot be written")
 )
 
 // portal is the implementation of Blue.
@@ -73,6 +74,23 @@ type portal struct {
 	certs certSource  // while Run runs
 	mem   memory      // what blue remembers, as last written or to be written
 	floor grant.Floor // blue's time floor
+
+	// wmu is held from taking a copy of mem to write until the write is
+	// done (and, for an acceptance, taken up), so that writes of the memory
+	// file never cross. It is taken after judge and before mu.
+	wmu sync.Mutex
+
+	// reportNudge and checkNudge tell the reporting goroutine and the
+	// alarm's checks that something changed; sending on them never blocks.
+	reportNudge chan struct{}
+	checkNudge  chan struct{}
+	// alarmQ holds the lines waiting for cfg.Alarm.
+	alarmQ chan string
+
+	// amu guards alarmStates, what is kept to decide when to raise each
+	// kind of alarm. It is never held while anything else is taken.
+	amu         sync.Mutex
+	alarmStates map[string]alarmEntry
 }
 
 func newPortal(cfg Config) (*portal, error) {
@@ -114,8 +132,23 @@ func newPortal(cfg Config) (*portal, error) {
 	p := &portal{
 		cfg: cfg, keys: keys, pub: pub, log: lg, clock: c, newCerts: newMagic,
 		mem: mem, floor: grant.FloorFrom(mem.Floor, c),
+		reportNudge: make(chan struct{}, 1),
+		checkNudge:  make(chan struct{}, 1),
+		alarmQ:      make(chan string, alarmQueue),
+		alarmStates: make(map[string]alarmEntry),
 	}
 	p.write = func(data []byte) error { return cfg.State.Write(memoryFile, data) }
+	if p.mem.StateCreated == 0 {
+		// A new state directory, or one whose memory was written before
+		// blue kept this: it is set now, written before it is taken up, and
+		// kept for ever after.
+		next := p.mem
+		next.StateCreated = p.floor.Now(c)
+		if err := p.save(next); err != nil {
+			return nil, errMemoryWrite
+		}
+		p.mem = next
+	}
 	p.checkClock()
 	return p, nil
 }
@@ -145,7 +178,22 @@ func (p *portal) run(ctx context.Context) error {
 	if !p.ran.CompareAndSwap(false, true) {
 		return errRunning
 	}
+	// The alarm's deliveries and its checks run for as long as Run does,
+	// whether or not the tunnel is up.
+	actx, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		p.deliverAlarms(actx)
+	}()
+	go func() {
+		defer wg.Done()
+		p.checkLoop(actx)
+	}()
 	err := p.runOnce(ctx)
+	stop()
+	wg.Wait()
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -206,11 +254,18 @@ func (p *portal) runOnce(ctx context.Context) error {
 		ErrorLog:    log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
+	rctx, stopReports := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		_ = srv.ServeTLS(ln, "", "")
+	}()
+	go func() {
+		// The one goroutine that sends reports; the hello went first, in
+		// tunnel.Dial.
+		defer wg.Done()
+		p.reportLoop(rctx, tb)
 	}()
 	go func() {
 		defer wg.Done()
@@ -227,6 +282,7 @@ func (p *portal) runOnce(ctx context.Context) error {
 	// Stop everything in order: no new streams, no server, no handlers, no
 	// connections to services, then the certificate source (deferred above).
 	defer func() {
+		stopReports()
 		_ = tb.Close()
 		_ = ln.Close()
 		_ = srv.Close()

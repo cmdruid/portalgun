@@ -13,7 +13,8 @@ import (
 )
 
 // memoryFile is blue's memory in its state directory: what it last accepted,
-// its time floor, and its refusals (SPEC §4).
+// its time floor, its refusals, when its state was created and how many
+// alarms it has raised (SPEC §4).
 const (
 	memoryFile = "memory.json"
 	maxMemory  = 4 << 10
@@ -30,6 +31,12 @@ type memory struct {
 	Floor       int64          `json:"floor"` // the floor's value when written, seconds since 1970
 	Refused     uint64         `json:"refused"`
 	LastRefusal *grant.Refusal `json:"last_refusal,omitempty"`
+	// StateCreated is blue's time when the state was created, seconds since
+	// 1970. A file written before this field existed has none; New sets it
+	// at the next start and it is kept for ever after.
+	StateCreated int64 `json:"state_created,omitempty"`
+	// Alarms counts the alarms raised since the state was created.
+	Alarms uint64 `json:"alarms,omitempty"`
 }
 
 // readMemory reads the memory in dir. A missing file is an empty memory; a
@@ -60,7 +67,7 @@ func readMemory(dir *state.Dir) (memory, error) {
 
 // valid reports whether m holds only values blue itself could have written.
 func (m memory) valid() bool {
-	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 {
+	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 {
 		return false
 	}
 	if (m.Grant.Serial == 0) != (m.Grant.Hash == "") || (m.Statement.Serial == 0) != (m.Statement.Hash == "") {

@@ -27,6 +27,9 @@ import (
 // the certificate library opens a listener while doing it: not beyond the
 // machine, not on 443 or 80, and not on the loopback port blue keeps taken,
 // which refuses connections; it never reads standard input.
+//
+// Proves SPEC §4: the report after issuance holds the certificate's real
+// expiry, from certmagic's events an attempt, and no failure.
 func TestCertificateThroughTunnel(t *testing.T) {
 	stdinUntouched := watchStdin(t)
 	watch := watchListeners(t)
@@ -64,7 +67,7 @@ func TestCertificateThroughTunnel(t *testing.T) {
 		DirectoryURL: pebble.DirectoryURL,
 		Roots:        pebble.APIRoots,
 		Profile:      "shortlived",
-	}})
+	}, config: fastReports(50*time.Millisecond, time.Hour)})
 	if f.roots, err = pebble.IssuerRoots(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +115,12 @@ func TestCertificateThroughTunnel(t *testing.T) {
 	if d := life - 518400*time.Second; d < -time.Minute || d > time.Minute {
 		t.Fatalf("certificate lifetime %v; want the shortlived profile's six days", life)
 	}
+	// The report after issuance holds the real certificate's expiry, an
+	// attempt and no failure.
+	f.waitReport("a report with the certificate", func(r *grant.Report) bool {
+		c, ok := certFor(r, "app.example.test")
+		return ok && c.NotAfter == leaf.NotAfter.Unix() && c.LastAttempt > 0 && c.Failures == 0 && c.LastError == ""
+	})
 
 	// The port blue keeps taken is not one anybody can connect to, and
 	// nobody else can bind it while blue runs.

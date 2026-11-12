@@ -75,6 +75,10 @@ func (p *portal) acceptGrant(envelope []byte) *grant.Grant {
 	}
 	p.grant.Store(g)
 	p.log.Info("grant accepted", "serial", g.Serial)
+	// The grant is in force only now: report it, and look again at whether
+	// a grant is overdue.
+	p.nudgeReport()
+	p.nudgeChecks()
 	return g
 }
 
@@ -82,6 +86,7 @@ func (p *portal) acceptGrant(envelope []byte) *grant.Grant {
 // signed, and only once that is on disk takes it, and the raised floor, as
 // blue's own. If the write fails nothing changes. The caller holds judge.
 func (p *portal) remember(change func(*memory), signed int64) error {
+	p.wmu.Lock()
 	p.mu.Lock()
 	next := p.mem
 	floor := p.floor.Raise(signed, p.clock)
@@ -89,20 +94,25 @@ func (p *portal) remember(change func(*memory), signed int64) error {
 	p.mu.Unlock()
 	change(&next)
 	if err := p.save(next); err != nil {
+		p.wmu.Unlock()
 		return err
 	}
 	p.mu.Lock()
 	p.mem, p.floor = next, floor
 	p.mu.Unlock()
+	p.wmu.Unlock()
 	p.checkClock()
+	p.nudgeReport()
 	return nil
 }
 
 // refuse counts and records a refusal, with a fixed reason chosen from err,
-// and logs it with the same reason. The caller holds judge. The count rises
-// even if the record cannot be written; the next write carries it.
+// logs it with the same reason, and raises the alarm. The caller holds
+// judge. The count rises even if the record cannot be written; the next
+// write carries it.
 func (p *portal) refuse(what string, serial int64, err error) {
 	why := reason(err)
+	p.wmu.Lock()
 	p.mu.Lock()
 	p.mem.Refused++
 	p.mem.LastRefusal = &grant.Refusal{What: what, Serial: max(serial, 0), Reason: why, Time: p.floor.Now(p.clock)}
@@ -113,9 +123,14 @@ func (p *portal) refuse(what string, serial int64, err error) {
 	if err := p.save(next); err != nil {
 		p.log.Warn("refusal not recorded", "reason", "could not be recorded")
 	}
+	p.wmu.Unlock()
+	p.nudgeReport()
+	p.alarmEvent(alarmRefused, what)
 }
 
-// save writes m to the memory file, through p.write.
+// save writes m to the memory file, through p.write. The caller holds wmu
+// from taking m out of p.mem until the write is done, so that no write
+// carries less than one made before it.
 func (p *portal) save(m memory) error {
 	data, err := m.encode()
 	if err != nil {
@@ -124,9 +139,9 @@ func (p *portal) save(m memory) error {
 	return p.write(data)
 }
 
-// checkClock warns when the wall clock is well behind the time floor: it has
-// been set back, or was wrong when something was accepted. Nothing is
-// refused on that account. (The alarm comes in a later step.)
+// checkClock warns, and raises the alarm, when the wall clock is well behind
+// the time floor: it has been set back, or was wrong when something was
+// accepted. Nothing is refused on that account.
 func (p *portal) checkClock() {
 	p.mu.Lock()
 	behind := p.floor.ClockBehind(p.clock, clockSlack)
@@ -134,6 +149,7 @@ func (p *portal) checkClock() {
 	if behind {
 		p.log.Warn("clock is behind the time floor")
 	}
+	p.alarmCondition(alarmClockBehind, "", behind)
 }
 
 // status returns a copy of the memory as it stands.
@@ -141,10 +157,12 @@ func (p *portal) status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := Status{
-		Grant:     p.mem.Grant,
-		Statement: p.mem.Statement,
-		Floor:     p.floor.Value(p.clock),
-		Refused:   p.mem.Refused,
+		Grant:        p.mem.Grant,
+		Statement:    p.mem.Statement,
+		Floor:        p.floor.Value(p.clock),
+		Refused:      p.mem.Refused,
+		Alarms:       p.mem.Alarms,
+		StateCreated: p.mem.StateCreated,
 	}
 	if r := p.mem.LastRefusal; r != nil {
 		c := *r

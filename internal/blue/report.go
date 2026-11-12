@@ -1,0 +1,200 @@
+package blue
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/tunnel"
+)
+
+// When blue reports, and how often it looks at its alarm's conditions
+// (SPEC §9, "When blue reports" and "Blue's alarm, exactly").
+const (
+	defaultReportEvery = 5 * time.Minute
+	defaultReportSoon  = 10 * time.Second
+	defaultAlarmEvery  = time.Minute
+)
+
+// reportInput is everything a report is made from, taken in one moment.
+type reportInput struct {
+	portalKey string
+	now       int64 // blue's time
+	mem       memory
+	certs     []grant.Certificate // one for each name served, in any order
+}
+
+// makeReport is the rule of what a report holds (SPEC §4, "blue signs its
+// reports"): the whole of the portal's state as in says it. What the portal
+// has not accepted is absent; lists are empty, never nil. Nothing in it came
+// from red, a browser or the authority as free text: names come from the
+// grant, already checked, and error texts are blue's own fixed ones.
+func makeReport(in reportInput) *grant.Report {
+	r := &grant.Report{
+		Format:       grant.Format,
+		PortalKey:    in.portalKey,
+		Time:         in.now,
+		StateCreated: in.mem.StateCreated,
+		Certificates: []grant.Certificate{},
+		Links:        []grant.LinkCount{}, // link names arrive in phase B
+		Requests:     []grant.Request{},   // requests arrive in phase B
+		Counts: grant.Counts{
+			GrantsRefused: in.mem.Refused,
+			// Displacements are counted once blue reconnects and can be
+			// displaced, in a later step.
+			Displacements: 0,
+			Alarms:        in.mem.Alarms,
+		},
+	}
+	if a := in.mem.Grant; a.Serial > 0 {
+		r.Grant = &grant.Held{Serial: a.Serial, Hash: a.Hash}
+	}
+	if a := in.mem.Statement; a.Serial > 0 {
+		r.Statement = &grant.Held{Serial: a.Serial, Hash: a.Hash}
+	}
+	if rf := in.mem.LastRefusal; rf != nil {
+		c := *rf
+		r.LastRefusal = &c
+	}
+	r.Certificates = append(r.Certificates, in.certs...)
+	slices.SortFunc(r.Certificates, func(a, b grant.Certificate) int { return strings.Compare(a.Name, b.Name) })
+	r.Certificates = slices.CompactFunc(r.Certificates, func(a, b grant.Certificate) bool { return a.Name == b.Name })
+	return r
+}
+
+// currentReport takes the portal's state as it now stands and makes a
+// report of it.
+func (p *portal) currentReport() *grant.Report {
+	p.mu.Lock()
+	mem := p.mem
+	now := p.floor.Now(p.clock)
+	certs := p.certs
+	p.mu.Unlock()
+	var cs []grant.Certificate
+	for _, n := range servedNames(p.inForce()) {
+		c := grant.Certificate{Name: n.String()}
+		if certs != nil {
+			if t, ok := certs.expiry(n); ok {
+				c.NotAfter = t.Unix()
+			}
+			a := certs.attempts(n)
+			if !a.last.IsZero() {
+				c.LastAttempt = a.last.Unix()
+			}
+			c.Failures = min(a.failures, maxReportedFailures)
+			c.LastError = a.lastError
+		}
+		cs = append(cs, c)
+	}
+	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, certs: cs})
+}
+
+// maxReportedFailures is the most failures a report may carry.
+const maxReportedFailures = 1_000_000
+
+// reportLoop is the one goroutine that sends reports on tb, until ctx ends or
+// the tunnel does: one at once, then one every reportEvery, and one within
+// reportSoon of each nudge, but never two closer than reportSoon. Nudges that
+// arrive while a report is due make no more reports. A send that fails is
+// not tried again: the next report carries the whole state anyway.
+func (p *portal) reportLoop(ctx context.Context, tb *tunnel.Blue) {
+	signer, err := signed.Ed25519Signer(p.keys.portal)
+	if err != nil {
+		p.log.Warn("reports cannot be signed")
+		return
+	}
+	every, soon := p.reportTimes()
+
+	// The first report holds everything that happened before it.
+	select {
+	case <-p.reportNudge:
+	default:
+	}
+	p.sendReport(ctx, tb, signer)
+	// last is taken after the report is sent and logged, so that no two
+	// are closer together than soon, measured either way.
+	last := time.Now()
+
+	periodic := time.NewTimer(every)
+	defer periodic.Stop()
+	var due *time.Timer
+	var dueC <-chan time.Time
+	defer func() {
+		if due != nil {
+			due.Stop()
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tb.Done():
+			return
+		case <-p.reportNudge:
+			if dueC != nil {
+				continue
+			}
+			due = time.NewTimer(max(time.Until(last.Add(soon)), 0))
+			dueC = due.C
+			continue
+		case <-periodic.C:
+			if due != nil {
+				due.Stop()
+				due, dueC = nil, nil
+			}
+		case <-dueC:
+			due, dueC = nil, nil
+		}
+		p.sendReport(ctx, tb, signer)
+		last = time.Now()
+		periodic.Reset(every)
+	}
+}
+
+// sendReport makes, signs and sends one report. A report that would break
+// the report's rules is not sent.
+func (p *portal) sendReport(ctx context.Context, tb *tunnel.Blue, signer signed.Signer) {
+	payload, err := p.currentReport().Marshal()
+	if err != nil {
+		p.log.Warn("report not sent", "reason", "it would break the report's rules")
+		return
+	}
+	env, err := signed.Seal(signed.Report, payload, signer)
+	if err != nil {
+		p.log.Warn("report not sent", "reason", "it could not be signed")
+		return
+	}
+	if err := tb.Send(ctx, tunnel.Message{Type: tunnel.TypeReport, Envelope: env}); err != nil {
+		if ctx.Err() == nil {
+			p.log.Warn("report not sent", "reason", "the tunnel did not take it")
+		}
+		return
+	}
+	p.log.Info("report sent")
+}
+
+// nudgeReport tells reportLoop that something a report holds has changed.
+// It never blocks.
+func (p *portal) nudgeReport() {
+	select {
+	case p.reportNudge <- struct{}{}:
+	default:
+	}
+}
+
+// reportTimes returns how often blue reports with nothing changed, and the
+// least time between two reports. A periodic report never comes sooner than
+// that least time either.
+func (p *portal) reportTimes() (every, soon time.Duration) {
+	every, soon = p.cfg.ReportEvery, p.cfg.ReportSoon
+	if every <= 0 {
+		every = defaultReportEvery
+	}
+	if soon <= 0 {
+		soon = defaultReportSoon
+	}
+	return max(every, soon), soon
+}

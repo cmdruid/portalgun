@@ -6,10 +6,13 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"net"
+	"net/url"
 	"sync"
 	"time"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/mholt/acmez/v3/acme"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
@@ -33,8 +36,69 @@ type certSource interface {
 	// expiry returns when the latest certificate in hand for n that is
 	// valid now expires, or false if there is none.
 	expiry(n names.Name) (time.Time, bool)
+	// attempts returns what the source knows of its attempts to obtain or
+	// renew n's certificate in this run.
+	attempts(n names.Name) certAttempts
 	// stop ends everything the source started and waits for it.
 	stop()
+}
+
+// certAttempts is what a certificate source knows of its attempts for one
+// name. A source calls portal.certChanged whenever it changes.
+type certAttempts struct {
+	// last is blue's time when an attempt last began; zero if none has in
+	// this run.
+	last time.Time
+	// failures is how many attempts in a row have failed; a success resets
+	// it.
+	failures int
+	// lastError is the last failure's cause as one of blue's fixed texts
+	// (certErrorText), or empty after a success.
+	lastError string
+}
+
+// The texts a report gives for a failed attempt: blue's own, never the
+// authority's or the library's words.
+const (
+	certErrUnreachable = "the authority could not be reached"
+	certErrRefused     = "the authority refused"
+	certErrChallenge   = "the challenge failed"
+	certErrOther       = "other"
+)
+
+// certErrorText is the rule that chooses the fixed text for a failed
+// attempt's error: a problem the authority reported about validating the
+// challenge, any other problem it reported, a failure to reach it, or
+// anything else.
+func certErrorText(err error) string {
+	var prob acme.Problem
+	var probp *acme.Problem
+	switch {
+	case err == nil:
+		return certErrOther
+	case errors.Is(err, context.Canceled):
+		return certErrOther
+	case errors.As(err, &prob):
+		return problemText(prob.Type)
+	case errors.As(err, &probp) && probp != nil:
+		return problemText(probp.Type)
+	}
+	var ne net.Error
+	var ue *url.Error
+	if errors.As(err, &ne) || errors.As(err, &ue) {
+		return certErrUnreachable
+	}
+	return certErrOther
+}
+
+// problemText is the fixed text for a problem of type t from the authority.
+func problemText(t string) string {
+	switch t {
+	case acme.ProblemTypeConnection, acme.ProblemTypeDNS, acme.ProblemTypeIncorrectResponse,
+		acme.ProblemTypeTLS, acme.ProblemTypeUnauthorized, acme.ProblemTypeCAA:
+		return certErrChallenge
+	}
+	return certErrRefused
 }
 
 // certSourceFactory makes a portal's certificate source for one Run.
@@ -73,6 +137,13 @@ type magic struct {
 	mu      sync.Mutex
 	managed map[names.Name]context.CancelFunc
 
+	// tried is what the source knows of its attempts for each name, from
+	// certmagic's events; changed is told of each change. amu guards tried
+	// and is never held while calling certmagic.
+	amu     sync.Mutex
+	tried   map[names.Name]certAttempts
+	changed func()
+
 	// held is the loopback port certmagic is told the challenge is served
 	// on. Nothing ever listens there: see newMagic.
 	held *heldPort
@@ -108,6 +179,8 @@ func newMagic(p *portal) (certSource, error) {
 		now:     p.timeNow,
 		managed: make(map[names.Name]context.CancelFunc),
 		held:    held,
+		tried:   make(map[names.Name]certAttempts),
+		changed: p.certChanged,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 
@@ -135,8 +208,10 @@ func newMagic(p *portal) (certSource, error) {
 	cfg.ReusePrivateKeys = false
 	cfg.SubjectTransformer = nil
 	cfg.CertSelection = nil
-	cfg.OnEvent = nil
-	cfg.ShouldEmitFunc = nil
+	// The events are this source's own handler, never the package-level
+	// default's: they are how it learns of attempts and their outcome.
+	cfg.OnEvent = m.onEvent
+	cfg.ShouldEmitFunc = attemptEvent
 
 	a := p.cfg.Authority
 	iss := certmagic.NewACMEIssuer(cfg, certmagic.ACMEIssuer{
@@ -221,6 +296,60 @@ func (m *magic) expiry(n names.Name) (time.Time, bool) {
 	return latest, found
 }
 
+// certmagic's events that say an attempt for a name began, succeeded or
+// failed. Each carries the name as "identifier"; the renewal events are the
+// same three, with "renewal" set.
+const (
+	eventObtaining = "cert_obtaining"
+	eventObtained  = "cert_obtained"
+	eventFailed    = "cert_failed"
+)
+
+// attemptEvent is the source's ShouldEmitFunc: only the attempt events are
+// wanted.
+func attemptEvent(event string) bool {
+	return event == eventObtaining || event == eventObtained || event == eventFailed
+}
+
+// onEvent records an attempt event. It never stops what certmagic is doing:
+// it always returns nil. The error certmagic gives with a failure is reduced
+// to one of blue's fixed texts; nothing else of the event's data is kept.
+func (m *magic) onEvent(_ context.Context, event string, data map[string]any) error {
+	if !attemptEvent(event) {
+		return nil
+	}
+	id, _ := data["identifier"].(string)
+	n, err := names.Parse(id)
+	if err != nil {
+		return nil
+	}
+	m.amu.Lock()
+	a := m.tried[n]
+	switch event {
+	case eventObtaining:
+		a.last = m.now()
+	case eventObtained:
+		a.failures, a.lastError = 0, ""
+	case eventFailed:
+		a.failures++
+		cause, _ := data["error"].(error)
+		a.lastError = certErrorText(cause)
+	}
+	m.tried[n] = a
+	m.amu.Unlock()
+	if event == eventFailed {
+		m.log.Warn("certificate attempt failed", "name", n.String(), "reason", a.lastError)
+	}
+	m.changed()
+	return nil
+}
+
+func (m *magic) attempts(n names.Name) certAttempts {
+	m.amu.Lock()
+	defer m.amu.Unlock()
+	return m.tried[n]
+}
+
 func (m *magic) set(want []names.Name) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -247,6 +376,9 @@ func (m *magic) set(want []names.Name) {
 		}
 		cancel()
 		delete(m.managed, n)
+		m.amu.Lock()
+		delete(m.tried, n)
+		m.amu.Unlock()
 		// Stop the cache's maintenance from renewing it.
 		m.cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: n.String()}})
 		m.log.Info("certificate no longer kept", "name", n.String())
@@ -263,6 +395,7 @@ func (m *magic) manage(ctx context.Context, n names.Name) {
 	if err == nil {
 		if !cert.NeedsRenewal(m.cfg) {
 			m.log.Info("certificate loaded", "name", name)
+			m.changed()
 			return
 		}
 		if err := m.cfg.RenewCertAsync(ctx, name, false); err != nil {
@@ -292,6 +425,9 @@ func (m *magic) manage(ctx context.Context, n names.Name) {
 		return
 	}
 	m.log.Info("certificate obtained", "name", name)
+	// certmagic's event for the success comes before the certificate is in
+	// the cache; a report made now holds its expiry.
+	m.changed()
 }
 
 func (m *magic) stop() {

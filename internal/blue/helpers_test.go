@@ -176,6 +176,7 @@ type recorder struct {
 	mu    sync.Mutex
 	msgs  []string
 	lines []string
+	times []time.Time
 }
 
 func (r *recorder) Enabled(context.Context, slog.Level) bool { return true }
@@ -191,8 +192,22 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 	r.mu.Lock()
 	r.msgs = append(r.msgs, rec.Message)
 	r.lines = append(r.lines, b.String())
+	r.times = append(r.times, rec.Time)
 	r.mu.Unlock()
 	return nil
+}
+
+// when returns the times at which msg was logged, in order.
+func (r *recorder) when(msg string) []time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []time.Time
+	for i, m := range r.msgs {
+		if m == msg {
+			out = append(out, r.times[i])
+		}
+	}
+	return out
 }
 
 // all returns every record logged so far, as lines of text.
@@ -250,7 +265,8 @@ func newTestCA(t testing.TB) *testCA {
 	return &testCA{cert: cert, key: key, roots: pool}
 }
 
-func (ca *testCA) issue(name string, key *ecdsa.PrivateKey) (*tls.Certificate, error) {
+// issueFor issues a certificate valid from a minute ago for life.
+func (ca *testCA) issueFor(name string, key *ecdsa.PrivateKey, life time.Duration) (*tls.Certificate, error) {
 	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
 	if err != nil {
 		return nil, err
@@ -258,7 +274,7 @@ func (ca *testCA) issue(name string, key *ecdsa.PrivateKey) (*tls.Certificate, e
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
+		NotAfter:     time.Now().Add(life),
 		DNSNames:     []string{name},
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -277,12 +293,62 @@ func (ca *testCA) issue(name string, key *ecdsa.PrivateKey) (*tls.Certificate, e
 // fakeCerts is a certificate source without an authority: it issues from a
 // testCA at once for every name it is asked to keep. Tests install it with
 // portal.newCerts.
+//
+// A failing fake obtains nothing: each name it is asked to keep counts one
+// failed attempt, and failAgain counts another for every name it keeps.
 type fakeCerts struct {
 	ca  *testCA
 	key *ecdsa.PrivateKey
+	// life is how long its certificates are valid; zero means 30 days,
+	// enough that no certificate alarm is raised.
+	life time.Duration
+	// failing makes every attempt fail, as an authority that cannot be
+	// reached would.
+	failing bool
+	// now is blue's time, for the attempts; changed is told of each.
+	now     func() time.Time
+	changed func()
 
 	mu    sync.Mutex
 	certs map[names.Name]*tls.Certificate
+	kept  map[names.Name]bool
+	tried map[names.Name]certAttempts
+}
+
+// attempt records one attempt for n; the caller holds f.mu.
+func (f *fakeCerts) attempt(n names.Name, ok bool) {
+	if f.tried == nil {
+		f.tried = map[names.Name]certAttempts{}
+	}
+	a := f.tried[n]
+	if f.now != nil {
+		a.last = f.now()
+	}
+	if ok {
+		a.failures, a.lastError = 0, ""
+	} else {
+		a.failures++
+		a.lastError = certErrUnreachable
+	}
+	f.tried[n] = a
+}
+
+func (f *fakeCerts) attempts(n names.Name) certAttempts {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tried[n]
+}
+
+// failAgain counts one more failed attempt for every name kept.
+func (f *fakeCerts) failAgain() {
+	f.mu.Lock()
+	for n := range f.kept {
+		f.attempt(n, false)
+	}
+	f.mu.Unlock()
+	if f.changed != nil {
+		f.changed()
+	}
 }
 
 func (f *fakeCerts) certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.Certificate, error) {
@@ -300,20 +366,39 @@ func (f *fakeCerts) certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.
 
 func (f *fakeCerts) set(want []names.Name) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	next := map[names.Name]*tls.Certificate{}
+	kept := map[names.Name]bool{}
+	changed := false
 	for _, n := range want {
+		kept[n] = true
 		if c, ok := f.certs[n]; ok {
 			next[n] = c
 			continue
 		}
-		c, err := f.ca.issue(n.String(), f.key)
+		if f.kept[n] {
+			continue
+		}
+		changed = true
+		if f.failing {
+			f.attempt(n, false)
+			continue
+		}
+		life := f.life
+		if life == 0 {
+			life = 30 * 24 * time.Hour
+		}
+		c, err := f.ca.issueFor(n.String(), f.key, life)
 		if err != nil {
 			continue
 		}
+		f.attempt(n, true)
 		next[n] = c
 	}
-	f.certs = next
+	f.certs, f.kept = next, kept
+	f.mu.Unlock()
+	if changed && f.changed != nil {
+		f.changed()
+	}
 }
 
 func (f *fakeCerts) has(n names.Name) bool {
@@ -351,6 +436,11 @@ type fixture struct {
 	cancel context.CancelFunc
 	done   chan error
 	serial int64
+	fake   *fakeCerts // blue's certificate source; nil with a real authority
+
+	// What blue sent red after its hello, and when red read each.
+	rmu      sync.Mutex
+	messages []tunnel.Message
 }
 
 type fixtureOpts struct {
@@ -365,6 +455,10 @@ type fixtureOpts struct {
 	// state, if set, is the state directory blue runs with, in place of a
 	// new one that only Init has made.
 	state *state.Dir
+	// config, if set, changes blue's configuration before New.
+	config func(*Config)
+	// fake, if set, changes the fake certificate source before Run.
+	fake func(*fakeCerts)
 }
 
 func tunnelCfg() tunnel.Config {
@@ -428,14 +522,20 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		// find a certificate issued after it not yet valid.
 		cfg.Clock, f.clock = nil, nil
 	}
+	if o.config != nil {
+		o.config(&cfg)
+	}
 	b, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if o.authority == nil {
-		b.impl.newCerts = func(p *portal) (certSource, error) {
-			return &fakeCerts{ca: f.ca, key: p.keys.cert}, nil
+		p := b.impl
+		f.fake = &fakeCerts{ca: f.ca, key: p.keys.cert, now: p.timeNow, changed: p.certChanged}
+		if o.fake != nil {
+			o.fake(f.fake)
 		}
+		p.newCerts = func(*portal) (certSource, error) { return f.fake, nil }
 	}
 	f.blue = b
 	ctx, cancel := context.WithCancel(context.Background())
@@ -475,7 +575,75 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	if m, err := f.red.Receive(ctx2); err != nil || m.Type != tunnel.TypeHello {
 		t.Fatalf("red: no hello: %v", err)
 	}
+	// Red keeps reading, as it must: everything blue sends from now on is
+	// collected.
+	r := f.red
+	go func() {
+		for {
+			m, err := r.Receive(context.Background())
+			if err != nil {
+				return
+			}
+			f.rmu.Lock()
+			f.messages = append(f.messages, m)
+			f.rmu.Unlock()
+		}
+	}()
 	return f
+}
+
+// reportCount returns how many reports red has received so far.
+func (f *fixture) reportCount() int {
+	f.rmu.Lock()
+	defer f.rmu.Unlock()
+	n := 0
+	for _, m := range f.messages {
+		if m.Type == tunnel.TypeReport {
+			n++
+		}
+	}
+	return n
+}
+
+// reports returns the reports red has received so far, each opened under
+// blue's portal key and parsed as the admin would.
+func (f *fixture) reports() []*grant.Report {
+	f.t.Helper()
+	f.rmu.Lock()
+	msgs := append([]tunnel.Message{}, f.messages...)
+	f.rmu.Unlock()
+	var out []*grant.Report
+	for _, m := range msgs {
+		if m.Type != tunnel.TypeReport {
+			f.t.Fatalf("blue sent a %q message after its hello", m.Type)
+		}
+		payload, err := signed.Open(signed.Report, m.Envelope, f.keys.Portal, grant.MaxReport)
+		if err != nil {
+			f.t.Fatalf("a report does not open under blue's portal key: %v", err)
+		}
+		r, err := grant.ParseReport(payload)
+		if err != nil {
+			f.t.Fatalf("a report does not parse: %v", err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// waitReport waits for a report that satisfies cond and returns the first.
+func (f *fixture) waitReport(what string, cond func(*grant.Report) bool) *grant.Report {
+	f.t.Helper()
+	var found *grant.Report
+	testutil.Eventually(f.t, within, what, func() bool {
+		for _, r := range f.reports() {
+			if cond(r) {
+				found = r
+				return true
+			}
+		}
+		return false
+	})
+	return found
 }
 
 // tcpPair returns the two ends of a loopback TCP connection. Blue's Run

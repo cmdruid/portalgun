@@ -28,6 +28,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/control"
+	"github.com/cmdruid/portalgun/internal/notify"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/state"
 )
@@ -46,7 +47,7 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>]\n       portal-blue names [--socket <path>]"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -251,11 +252,18 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 	stateDir := fl.String("state", DefaultState, "")
 	socket := fl.String("socket", DefaultSocket, "")
 	dial := fl.String("dial", "", "")
+	alarmProgram := fl.String("alarm", "", "")
 	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
 		return usage(stderr)
 	}
 	if *dial != "" && !validDial(*dial) {
 		return usage(stderr)
+	}
+	// The alarm program is checked before anything is started (SPEC §9,
+	// "The notify command and blue's alarm command"), and again by
+	// notify.Run each time it is run.
+	if *alarmProgram != "" && notify.Check(*alarmProgram) != nil {
+		return fail(stderr, "the alarm program cannot be used: it must be an absolute path to an executable file that only root or this account can change")
 	}
 
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
@@ -289,6 +297,14 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 	if addr == "" {
 		addr = net.JoinHostPort(cfg.TunnelName.String(), tunnelPort)
 	}
+	var alarm func(context.Context, string)
+	if prog := *alarmProgram; prog != "" {
+		alarm = func(ctx context.Context, line string) {
+			if err := notify.Run(ctx, prog, []string{line}, 0); err != nil && ctx.Err() == nil {
+				logger.Warn("the alarm program did not run to a good end")
+			}
+		}
+	}
 	b, err := blue.New(blue.Config{
 		State:      dir,
 		TunnelAddr: addr,
@@ -296,6 +312,7 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		AdminKey:   cfg.AdminKey,
 		Authority:  blue.Authority{DirectoryURL: cfg.DirectoryURL, Roots: roots, Profile: cfg.Profile},
 		Log:        logger,
+		Alarm:      alarm,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "the portal cannot start from this state directory"))
