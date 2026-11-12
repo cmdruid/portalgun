@@ -76,12 +76,12 @@ var ErrNoKeys = errors.New("blue: state directory has no keys; run init")
 // returns them. Opening the account with the certificate authority is left to
 // the first certificate.
 func Init(dir *state.Dir) (Keys, error) {
-	panic("not implemented")
+	return initKeys(dir)
 }
 
 // LoadKeys returns the public halves of the keys in dir, or ErrNoKeys.
 func LoadKeys(dir *state.Dir) (Keys, error) {
-	panic("not implemented")
+	return loadKeys(dir)
 }
 
 // Blue is a running blue portal. Its methods are safe for use by several
@@ -93,7 +93,11 @@ type Blue struct {
 // New checks cfg, loads the keys, and returns a portal that has not yet
 // connected.
 func New(cfg Config) (*Blue, error) {
-	panic("not implemented")
+	p, err := newPortal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Blue{impl: p}, nil
 }
 
 // Run connects to red and serves until ctx ends or the tunnel does. It
@@ -138,11 +142,11 @@ func New(cfg Config) (*Blue, error) {
 // 127.0.0.1 itself, never a name. If the service cannot be reached blue
 // answers 502.
 func (b *Blue) Run(ctx context.Context) error {
-	panic("not implemented")
+	return b.impl.run(ctx)
 }
 
 // Serving returns the names blue is serving with a certificate in hand, in
 // ascending order.
 func (b *Blue) Serving() []names.Name {
-	panic("not implemented")
+	return b.impl.serving()
 }
