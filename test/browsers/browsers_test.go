@@ -23,7 +23,7 @@ import (
 // expectHeaderRemoval says whether blue already removes request headers
 // that claim to be its own (SPEC §6) from requests to an `open` name. The
 // integrator flips it to true when that removal is in.
-const expectHeaderRemoval = false
+const expectHeaderRemoval = true
 
 // perBrowser bounds one browser's run.
 const perBrowser = 90 * time.Second
@@ -422,8 +422,9 @@ func runBrowser(t *testing.T, w *world, p *proxy, bin, proxyPort string, launch 
 			t.Errorf("the service saw Host %q", s.Host)
 		}
 	}
-	if len(small) > 0 {
-		t.Logf("the service saw X-Forwarded-Proto %q on /small (reported, not asserted)", small[0].Proto)
+	// Proves SPEC §11: blue tells the service the visitor came over HTTPS.
+	if len(small) > 0 && small[0].Proto != "https" {
+		t.Errorf("the service saw X-Forwarded-Proto %q, want https", small[0].Proto)
 	}
 
 	// 3: the protocol.
