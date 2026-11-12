@@ -1934,6 +1934,85 @@ now work.
   program can be named in its place (`--ssh`), which is how the tests and
   the loopback smoke script reach the receiver without SSH.
 
+**Proposed (2026-11-12): what reports and `check` had to settle.** Found
+while plan step 6 was designed; each fills a place where §4 and the list
+above are silent.
+
+- **Reading back.** The locked account's second word is `status`. It
+  returns one JSON object in its one accepted spelling, at most 16 MB:
+  red's clock, and for each portal in red's file its key, whether it is
+  connected, when it was last connected, how many times a second tunnel
+  has displaced it since red started, and its newest report as blue
+  signed it.
+- **Red's status record** is written when a portal's tunnel comes up,
+  when it ends, and when a report arrives, but for reports at most once a
+  minute for each portal. The record of a portal no longer in red's file
+  is removed.
+- **When blue reports.** Every five minutes, and within ten seconds of a
+  change in what a report holds, never more often than once in ten
+  seconds.
+- **What the admin believes.** A report counts only if it carries the
+  signature of the key the registry holds for that portal and names that
+  key. The admin keeps the newest report it has seen for each portal, by
+  the report's own time. Red's own words (connected, last connected,
+  displaced) can raise an alarm and can never quiet one.
+- **What `check` fails on**, beyond a push that is pending or was
+  refused. For each portal:
+  - red relayed something as its report that is not its report, or a
+    report older than one the admin has already seen;
+  - it has no report and was paired more than a day ago, or its newest
+    report is more than a day old, or is dated more than two minutes
+    ahead of the admin's clock;
+  - the grant or the statement it holds is not one the registry issued
+    for it; or it is one the registry issued but not the newest, and the
+    report was made more than ten minutes after the newest was signed
+    (a report made sooner is not held against it, since a portal needs a
+    moment to take a new grant);
+  - the grant it holds is past half its life;
+  - its counts of refusals, displacements or alarms, or red's count of
+    its displacements, have risen since `check` last looked;
+  - its state's creation time is not the one the admin saw before;
+  - red says it has been disconnected for more than three days;
+  - a certificate has less than two days left, or three attempts in a
+    row have failed.
+
+  And from DNS, through the resolver: an active name's address or CAA
+  records are not the ones `name add` printed; a zone's CAA records are
+  not the single record that forbids all issuance; a zone's name servers
+  or DS records are not the ones recorded; or any of these could not be
+  looked up. `check` prints one line for each finding, gives them to the
+  notify command on standard input, and exits with status 1; with
+  nothing to say it exits with 0.
+- **What is recorded for DNS.** A zone's name servers and DS records are
+  recorded when its public host is recorded (`red init … --prepared`),
+  and a host is not recorded while its zone has no DS record: a zone that
+  is not signed is refused. (This moves the check that the zone is signed
+  from plan step 9 to here.)
+- **The registry remembers every grant and statement it signed** until
+  it has expired, recorded before the push is sent, so that a grant red
+  took but did not acknowledge is still known as issued.
+- **The notify command and blue's alarm command** are named on the
+  command line: `portalgun check --notify <program>` and `portal-blue run
+  --alarm <program>`, which on a real machine is the command line in a
+  timer's or a service's unit, which only root can write. The program
+  must be a file owned by root or by the account that runs it, writable
+  by nobody else. It is run with no arguments and an empty environment,
+  gets its lines on standard input, and is stopped after 30 seconds.
+- **Blue's alarm, exactly.** Raised when: the grant in force was signed
+  more than eight days ago (or, with no grant, the state is that old); a
+  grant or statement is refused; the clock is behind the time floor; a
+  served name's certificate has less than two days left or three
+  attempts in a row have failed. (Displacement joins these in plan step
+  8.) Each kind of alarm is raised when its cause appears and again each
+  day it lasts, and no kind more than once an hour, so that a red that
+  sends bad grants in a stream cannot make a stream of alarms. Each
+  raising is a log entry, one line to the alarm command, and one more on
+  the count in the report.
+- **Text from outside** (a report's error text or refusal reason, a
+  reason from red) is shown cut to 200 characters, with everything but
+  printable ASCII removed, inside square brackets after the word
+  `reported`.
+
 **Decided: accounts and confinement.**
 
 - **Decided (2026-11-12):** `portal-blue` listens on no network port at

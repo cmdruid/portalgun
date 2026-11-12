@@ -489,7 +489,7 @@ Phase A, step by step. Agents on one line run in parallel.
 | 3 Walking skeleton | done 2026-11-12. One request end to end against the test authority, on go-yamux; no fallback needed. The programs under `cmd/` come with their commands in step 5; blue reconnecting comes in step 8 |
 | 4 Acceptance rules | done 2026-11-12. The rules, the time floor and blue's memory of what it accepted, with end-to-end cases for a lower serial, a future date, a clock set back and an expired grant. The admin's rule against signing with a clock gone back is written; the command that overrides it comes with the registry in step 5 |
 | 5 Registry and commands | done 2026-11-12. The registry, the admin's commands with signing and the push, red's service and the locked account's command, `portal-blue init`, `run` and `names`, an end-to-end test driven by commands alone, and the smoke script on loopback (`make smoke`). What the commands had to settle is in SPEC §9 as Proposed, for the owner to confirm. Narrower than the specification until later steps: `name add` accepts `open` only (blue serves `link` from phase B) and an account only with its number; a removed name can be added again only to the portal that held it, since `check` and `certs`, which end the hold-back, come later; the SSH key and the recorded host key come with `red init` in step 9; `portal-blue run` ends when its tunnel does, until reconnecting arrives in step 8. For the reviews of step 10: the four points in SPEC §4, "The first commands" |
-| 6 Reports and checking | not started |
+| 6 Reports and checking | in progress 2026-11-12. Design written into SPEC §9 as Proposed |
 | 7 Data path rules | not started |
 | 8 Life over time | not started |
 | 9 Real machines | not started |
