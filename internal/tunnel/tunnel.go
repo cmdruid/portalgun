@@ -49,7 +49,8 @@ const (
 // default. Tests set them in milliseconds.
 type Config struct {
 	// KeepAlive is how often a side with nothing to send sends a keep-alive.
-	// Default 30 s.
+	// Default 30 s. It must be below DeadAfter; a value that is not is
+	// replaced by a third of DeadAfter.
 	KeepAlive time.Duration
 	// DeadAfter is how long a side waits, with nothing at all arriving,
 	// before it declares the tunnel dead. Anything received counts as proof
@@ -80,6 +81,9 @@ var (
 	ErrMessage = errors.New("tunnel: control message refused")
 	// ErrClosed: the tunnel is closed or was declared dead.
 	ErrClosed = errors.New("tunnel: closed")
+	// ErrAddress: the browser's address given to Open is not one an opening
+	// line can carry: it is not valid, or it has a zone.
+	ErrAddress = errors.New("tunnel: not an address an opening line can carry")
 )
 
 // Identity is a key with the self-made certificate that carries it.

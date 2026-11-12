@@ -1,0 +1,110 @@
+// Package red is the public end: it accepts connections on port 443, reads
+// the name each asks for, and passes the connection, still encrypted, to the
+// blue portal that holds the name (SPEC §4, §10).
+//
+// Red terminates TLS for nothing but the tunnel itself. It never sees a
+// browser's traffic in the clear and holds no key that could read it. What it
+// knows comes from the file the admin pushes: the tunnel statement for its
+// own key and the grants of its blue portals.
+//
+// Every connection is from a stranger and every blue portal may be hostile.
+// Nothing a client sends is logged or used before it has been checked: a
+// server name is handled only as a names.Name.
+package red
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"log/slog"
+	"net"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/tunnel"
+)
+
+// Config is what a red portal is started with.
+type Config struct {
+	// TunnelName is the tunnel's own name, "tunnel.<zone>". A connection
+	// asking for it with the tunnel's protocol is a blue portal's.
+	TunnelName names.Name
+	// AdminKey verifies the statement and the grants.
+	AdminKey signed.PublicKey
+	// Key is red's tunnel key.
+	Key ed25519.PrivateKey
+	// HelloTimeout is how long a new connection has to send its TLS hello.
+	// Default 10 s (SPEC §11).
+	HelloTimeout time.Duration
+	// Tunnel holds the tunnel's timers.
+	Tunnel tunnel.Config
+	// Log receives red's own account of what it did. Nil discards it. Red
+	// logs names only after they have been checked, and never logs bytes a
+	// client sent.
+	Log *slog.Logger
+}
+
+// ErrNoFile is returned by Serve if no pushed file has been loaded.
+var ErrNoFile = errors.New("red: no pushed file loaded")
+
+// Red is a running red portal. Its methods are safe for use by several
+// goroutines.
+type Red struct {
+	impl *state
+}
+
+// New checks cfg and returns a red portal that holds no file yet.
+func New(cfg Config) (*Red, error) {
+	panic("not implemented")
+}
+
+// Load checks a pushed file as grant.OpenPushed does, with the admin's key
+// and red's own. If the whole file is refused, Load returns the error and red
+// carries on with the file it had. Otherwise the new file replaces the old in
+// one step, and Load returns what was taken from it, including the grants
+// left out.
+//
+// The change takes effect at once. A connected portal whose grant changed is
+// sent the new one, and the new statement if that changed. A tunnel whose
+// portal is no longer in the file is closed. Connections for a name its
+// portal's grant no longer covers are closed, and new ones refused.
+func (r *Red) Load(pushed []byte) (*grant.Pushed, error) {
+	panic("not implemented")
+}
+
+// Serve accepts connections from ln until ctx ends or ln fails, and handles
+// each as described below. It returns ErrNoFile at once if nothing has been
+// loaded. When ctx ends it closes ln, every tunnel and every connection, and
+// returns nil once they are gone.
+//
+// For each connection red reads the TLS hello, without answering it, within
+// HelloTimeout. The connection is closed, with nothing sent, if the hello
+// does not arrive in time, is not a TLS hello, or names no server; or if the
+// server name is not a valid name (names.FromHandshake).
+//
+//   - If the name is TunnelName: the hello must offer tunnel.Protocol, and
+//     red then completes the tunnel handshake (tunnel.Accept), accepting only
+//     a key that is the PortalKey of a grant in the file. A browser asking
+//     for the tunnel's name is closed. Once the tunnel is up red sends the
+//     portal its grant. A second tunnel from the same key replaces the first,
+//     which is closed. Red reads the portal's control messages for as long as
+//     the tunnel lives; a tunnel that ends, for any reason, takes its browser
+//     connections with it.
+//   - Otherwise red finds the grant that covers the name (Grant.Lookup). If
+//     none does, or its portal has no tunnel, the connection is closed. If
+//     one does, red opens a stream to that portal (Red.Open on the tunnel,
+//     with the client's address) and copies bytes both ways, starting with
+//     the hello it read, until either side closes; then it closes both.
+//
+// Red never stops reading a tunnel because a browser is slow, and one slow
+// connection does not slow another.
+func (r *Red) Serve(ctx context.Context, ln net.Listener) error {
+	panic("not implemented")
+}
+
+// Connected reports whether the portal with this key has a tunnel up.
+func (r *Red) Connected(portal signed.PublicKey) bool {
+	panic("not implemented")
+}

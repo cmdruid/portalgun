@@ -51,6 +51,9 @@ func (cfg Config) withDefaults() Config {
 	if cfg.MaxStreams <= 0 {
 		cfg.MaxStreams = defaultMaxStreams
 	}
+	if cfg.KeepAlive >= cfg.DeadAfter {
+		cfg.KeepAlive = max(cfg.DeadAfter/3, time.Millisecond)
+	}
 	return cfg
 }
 
@@ -497,7 +500,7 @@ func startErr(ctx context.Context, err error) error {
 func (r *redSession) open(ctx context.Context, browser netip.AddrPort) (net.Conn, error) {
 	line, ok := addressLine(browser)
 	if !ok {
-		return nil, errBrowserAddress
+		return nil, ErrAddress
 	}
 	if r.mux.IsClosed() {
 		return nil, r.closedErr()
@@ -524,8 +527,6 @@ func (r *redSession) open(ctx context.Context, browser netip.AddrPort) (net.Conn
 	}
 	return st, nil
 }
-
-var errBrowserAddress = errors.New("tunnel: browser address has no valid one-spelling form")
 
 // blueSession is blue's end once the statement is accepted.
 type blueSession struct {

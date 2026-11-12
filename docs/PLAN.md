@@ -139,7 +139,7 @@ real zone is signed.
 | TPM | `github.com/google/go-tpm` | 2025-12 |
 | Registry | `modernc.org/sqlite`, which needs no cgo | 2026-11 |
 | SSH to red | the system's `ssh` program | |
-| Multiplexer | `github.com/libp2p/go-yamux/v5` | 2025-07 |
+| Multiplexer | `github.com/libp2p/go-yamux/v5`. The tunnel writes its own keep-alive between the library's frames, so an upgrade must re-check that the library writes each frame in one write | 2025-07 |
 | The caller's account on blue's control socket | `golang.org/x/sys/unix`, from the Go team | |
 | Links, tokens, sessions | Go standard library: no new dependency | |
 
@@ -297,7 +297,7 @@ plan's status table is brought up to date.
 | B | Magic links: a name's account, requests from the private machine and their approval; blue's control socket; links made by blue; the confirmation page, sessions, the exchange and what a service receives (§6), the rule on requests that other pages cause, a name's links ended by a change to its entry, revocation, `portal-blue link` and `portalgun link revoke --all`; help text and a manual page for each program, with the advice for sites of §5 and the contract of §6 in `portal-blue`'s | A | A link's whole life in the end-to-end test, with a request filed, approved and served; the review's browser attacks replayed and refused; in the test jail, under real accounts made for it, only a name's owner can make its links |
 | C | Wildcards: red's DNS responder, the challenge relayed up the tunnel, the wildcard certificate; fixed names and random names; `map` over the control socket | B | A wildcard certificate from Pebble by DNS; on the real zone, from staging through the delegation |
 | D | Operations: full `red init` and `red upgrade` on a fresh host; `certs`; `events`; names held back; then `reconcile`, `name move` and `name set` | A for the first four; B and C for the last three | A rebuild of the public host and a restore of the admin directory, both rehearsed on the real machines; the open spike on revocation answered |
-| E | Hardening: a tunnel dropping during a request; many connections, and a few clients holding a name's connections; the written threat model; a security review of the whole | B, C, D | Reviewers' findings closed. Then, and only then: the first production certificate, and the first consumer moved to it, with the owner |
+| E | Hardening: a tunnel dropping during a request; many connections, and a few clients holding a name's connections; a red that sends very small frames to make blue hold memory, and whether to detect it or move to the fallback multiplexer; the written threat model; a security review of the whole | B, C, D | Reviewers' findings closed. Then, and only then: the first production certificate, and the first consumer moved to it, with the owner |
 | F | `login` mode | E | Later; not planned here |
 
 - **B and C run one after the other.** Both change blue's request path,

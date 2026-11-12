@@ -766,6 +766,30 @@ levels of following §5, in both browsers.
   visitor's data and the frame still showed.
 - *With the two headers as well:* all of it failed.
 
+**The tunnel in real code (2026-11-12).** The tunnel package was written
+on the chosen multiplexer and run against the bake-off's hostile peers
+again, with each end's frame reader fuzzed.
+
+- *The library's own keep-alive could not be used.* It closes a tunnel
+  when one ping's answer is late, even while data is arriving, and on a
+  slow path the answer waits behind that data: a busy tunnel was declared
+  dead. The tunnel now sends its own keep-alive and declares a tunnel dead
+  only when nothing at all has arrived for the time allowed, which is what
+  §10 asks. It writes that keep-alive itself between the library's frames,
+  which relies on the library writing each frame whole; a change of
+  library version must check that again.
+- *A peer that sends very small frames makes the other end hold about
+  forty times as much memory as the data.* The library keeps each frame in
+  a buffer of its own. One stream's window of 256 kB then costs about
+  10 MB, and a thousand streams about 10 GB. A hostile red can do this to
+  blue. It is not detected. It is contained by running blue under a memory
+  limit (§9), so that the worst a hostile red gains is what it already
+  has, the power to stop the service.
+- A stolen certificate without its key failed the handshake at both ends.
+  A huge declared length, a peer ignoring the window, 20,000 streams
+  opened at once from either side, 200,000 pings, and keep-alives never
+  answered all ended with bounded memory and no hang.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
@@ -1776,6 +1800,11 @@ operator needs: everything it knows arrives by push.
 
 **Decided: accounts and confinement.**
 
+- **Proposed (2026-11-12):** `portal-blue`'s service runs under a memory
+  limit set by the service manager, 1 GB to start with. A hostile red can
+  make blue hold far more memory than the data it sends (§4, "The tunnel
+  in real code"); the limit keeps that from reaching anything else on the
+  private machine.
 - `portal-red` runs as an account of its own, never as root. The service
   manager gives it the right to bind ports 53, 80 and 443, a private state
   directory and a read-only view of the rest of the system.

@@ -447,3 +447,21 @@ func TestNoGoroutineLeakOnFailedSetup(t *testing.T) {
 	}
 	goroutinesBack(t, base)
 }
+
+// Proves SPEC §10: red refuses to open a stream for an address an opening line cannot carry.
+func TestOpenRefusesAnAddressWithNoOneSpelling(t *testing.T) {
+	cfg := Config{}.withDefaults()
+	if cfg.KeepAlive >= cfg.DeadAfter {
+		t.Fatalf("default keep-alive %v is not below dead-after %v", cfg.KeepAlive, cfg.DeadAfter)
+	}
+	odd := Config{KeepAlive: time.Minute, DeadAfter: 3 * time.Second}.withDefaults()
+	if odd.KeepAlive != time.Second {
+		t.Errorf("a keep-alive above dead-after became %v, want a third of dead-after", odd.KeepAlive)
+	}
+	r := &redSession{}
+	for _, bad := range []netip.AddrPort{{}, netip.MustParseAddrPort("[fe80::1%eth0]:443")} {
+		if _, err := r.open(context.Background(), bad); !errors.Is(err, ErrAddress) {
+			t.Errorf("Open(%v) = %v, want ErrAddress", bad, err)
+		}
+	}
+}
