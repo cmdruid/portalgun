@@ -2458,8 +2458,40 @@ owner.
   had passed its signing time. After `push --reset-clock` with the
   admin's clock ninety seconds back, red refused the file as older and
   accepted the next one two minutes later.
+- **Decided (2026-11-12): a push says what it replaces.** Until
+  `reconcile` exists (§4, "after a restore"), nothing kept a registry
+  restored from a backup, or a new one pointed at a red already in use,
+  from pushing: the serial numbers still rise, so red and every portal
+  would take it, and what had been removed since the backup would come
+  back. The owner chose this guard:
+  - With each push the admin names the statement it believes red holds:
+    the one red last accepted from it, or none.
+  - Red refuses a push that names another statement than the one it
+    holds, and its answer says which it holds. Its other rules stand.
+  - If the one red holds is a statement this registry signed (a push
+    whose answer was lost on the way back), the admin sends the push
+    again naming that one. If it is not, the admin stops and says that
+    the registry and the public host disagree, as after a restore.
+  - `portalgun push --take-over [<red>]` pushes without naming anything,
+    after showing what it means and being answered with the words `take
+    over` typed in. It is for the operator who has settled by hand what
+    `reconcile` will later settle with them.
+  - A red that was set up again holds nothing, and the admin, which
+    recorded the new host, names nothing: no confirmation is needed
+    there.
+
+  A hostile red can lie about what it holds, and gains nothing by it but
+  a refused push, which it could always cause.
+- **Decided (2026-11-12), from the reviews.** The owner confirmed blue's
+  new limits (below); that IPv6 sources stay as they are until the load
+  spike of phase E decides whether a wider prefix needs limits of its
+  own; that a command to replace the admin's signing key, and the other
+  controls for rotating keys, are built with `reconcile` in phase D; and
+  that whether the TPM key gets a password is decided when the admin is
+  installed for real.
 - **Proposed (2026-11-12): what the reviews changed.** Each is how the
-  programs now work; each replaces or sharpens the text named.
+  programs now work; each replaces or sharpens the text named. (Blue's
+  limits among them are decided, above.)
   - *Blue's time floor* (§4) is written to disk with every change to
     blue's memory and once a minute besides, so a restart loses at most
     the time blue was down. It is raised to an accepted signing time only
