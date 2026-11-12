@@ -1831,7 +1831,7 @@ operator needs: everything it knows arrives by push.
   the certificate library needs in order not to open one itself (§4, "The
   first end-to-end run"). Any local user can connect to it; they get the
   same TLS server and the same rules as a connection from the tunnel.
-- **Proposed (2026-11-12):** `portal-blue`'s service runs under a memory
+- **Decided (2026-11-12):** `portal-blue`'s service runs under a memory
   limit set by the service manager, 1 GB to start with. A hostile red can
   make blue hold far more memory than the data it sends (§4, "The tunnel
   in real code"); the limit keeps that from reaching anything else on the
