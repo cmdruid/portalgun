@@ -249,7 +249,7 @@ func TestTPMSignerBothKeyFilesRefused(t *testing.T) {
 	if err := keys.WriteOnce(grantTPMFile, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	r := f.run("red", "init", "r1", testDest, "--zone", testZone)
+	r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--by-hand")
 	if r.code != 1 || !strings.Contains(r.err, errSignerBoth.Error()) {
 		t.Fatalf("%d %q", r.code, r.all())
 	}
