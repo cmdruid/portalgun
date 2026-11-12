@@ -165,5 +165,10 @@ func Init(dir *statedir.Dir, zone names.Name, adminKey signed.PublicKey) (signed
 			return signed.PublicKey{}, err
 		}
 	}
+	// The sub-directory of the status records is made here too, so that the
+	// service finds it whatever else happens to the state directory.
+	if _, err := dir.Sub(statusDirName); err != nil {
+		return signed.PublicKey{}, err
+	}
 	return publicOf(key)
 }

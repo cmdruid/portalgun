@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
@@ -47,8 +49,12 @@ type ServiceConfig struct {
 	HelloTimeout time.Duration
 	// Log receives fixed lines with no input in them. Nil discards it.
 	Log *slog.Logger
-	// Clock gives the time for sweeping the spool. Nil is the system's.
+	// Clock gives the time for sweeping the spool, for the notes about each
+	// portal and for the status document. Nil is the system's.
 	Clock clock.Clock
+	// StatusEvery is the least time between two writes of one portal's
+	// status record, whatever the reason to write. Default one minute.
+	StatusEvery time.Duration
 }
 
 // RunService runs red's service until ctx ends, and then returns nil. It
@@ -108,6 +114,14 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 	if err != nil {
 		return ErrNotInitialised
 	}
+	if cfg.StatusEvery <= 0 {
+		cfg.StatusEvery = defaultStatusEvery
+	}
+	statusDir, err := cfg.State.Sub(statusDirName)
+	if err != nil {
+		return err
+	}
+	rec := newRecorder(statusDir, cfg.Clock, cfg.StatusEvery, log)
 	r, err := New(Config{
 		TunnelName:   tunnelName,
 		AdminKey:     admin,
@@ -115,13 +129,20 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 		HelloTimeout: cfg.HelloTimeout,
 		Tunnel:       cfg.Tunnel,
 		Log:          log,
+		Clock:        cfg.Clock,
+		OnNote:       rec.mark,
 	})
 	if err != nil {
 		return err
 	}
+	rec.r = r
 
-	s := &service{cfg: cfg, log: log, r: r, admin: admin, own: own}
+	s := &service{cfg: cfg, log: log, r: r, admin: admin, own: own, rec: rec}
 	s.loadStored()
+	rec.sync()
+	// Whatever the service is doing when it returns, the records are brought
+	// up to date once more after the tunnels have ended.
+	defer rec.flush(true)
 
 	serveCtx, stopServe := context.WithCancel(ctx)
 	defer stopServe()
@@ -158,6 +179,7 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 			return err
 		case <-ticker.C:
 		}
+		rec.flush(false)
 		for i := 0; i < perTick && ctx.Err() == nil; i++ {
 			if !s.step() {
 				break
@@ -196,6 +218,7 @@ type service struct {
 	admin  signed.PublicKey
 	own    signed.PublicKey
 	loaded bool // a file has been loaded
+	rec    *recorder
 
 	spoolBad bool // the last look at the spool failed, and was logged
 }
@@ -219,7 +242,12 @@ func (s *service) loadStored() {
 // step handles the oldest file in the spool, if any, and reports whether
 // there was one.
 func (s *service) step() bool {
-	id, file, ok, err := push.Next(s.cfg.Spool)
+	id, kind, file, ok, err := push.Next(s.cfg.Spool)
+	if ok && kind == push.KindStatus {
+		s.spoolBad = false
+		s.status(id)
+		return true
+	}
 	if !ok {
 		if err != nil && !s.spoolBad {
 			s.log.Warn("the spool cannot be read")
@@ -242,10 +270,25 @@ func (s *service) step() bool {
 		a = push.NewRefused(file, push.ReasonBusy)
 		b, _ = a.Marshal()
 	}
-	if err := push.Reply(s.cfg.Spool, id, b); err != nil {
+	if err := push.Reply(s.cfg.Spool, id, push.KindPush, b); err != nil {
 		s.log.Warn("an answer could not be written to the spool")
 	}
 	return true
+}
+
+// status answers a status request with red's notes. If the document cannot
+// be made, which is not expected, no answer is written and the request is
+// removed: the sender gives up when its time is out.
+func (s *service) status(id string) {
+	b, err := s.statusDocument()
+	if err != nil {
+		s.log.Error("the status document could not be made")
+		_ = os.Remove(filepath.Join(s.cfg.Spool, "in", id+".status"))
+		return
+	}
+	if err := push.Reply(s.cfg.Spool, id, push.KindStatus, b); err != nil {
+		s.log.Warn("an answer could not be written to the spool")
+	}
 }
 
 // take judges a file, and if it is accepted writes it to the state and
@@ -286,6 +329,7 @@ func (s *service) take(file []byte) push.Answer {
 		return push.NewAnswer(file, nil, err)
 	}
 	s.loaded = true
+	s.rec.sync() // restores the records of portals new to the file, removes the rest
 	a := push.NewAnswer(file, loaded, nil)
 	s.log.Info("a pushed file was accepted", "grants", len(loaded.Grants), "left_out", len(a.LeftOut))
 	return a

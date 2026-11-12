@@ -105,7 +105,7 @@ func TestUsageRefusals(t *testing.T) {
 // job, with one fixed line, reading nothing and creating nothing.
 func TestReceiveRefusesEverythingButPush(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
-	for _, cmd := range []string{"push; sh", " push", "push\n", "", "scp -t /", "sh", "push x", "PUSH", "push\x00"} {
+	for _, cmd := range []string{"push; sh", " push", "push\n", "", "scp -t /", "sh", "push x", "PUSH", "push\x00", "status ", "status;id", "STATUS", " status", "status x", "status\n"} {
 		in := &readFlag{}
 		var out, errb bytes.Buffer
 		code := Run(context.Background(), []string{"receive", "--spool", spool}, env(map[string]string{"SSH_ORIGINAL_COMMAND": cmd}), in, &out, &errb)
@@ -212,4 +212,63 @@ func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []by
 		t.Fatal(err)
 	}
 	return f
+}
+
+// Proves SPEC §9: `receive` with the command status, against a running
+// service, prints a document ParseStatus accepts: an empty list before a
+// file is pushed, and the file's portal after; it reads nothing from standard
+// input and prints nothing to standard error.
+func TestReceiveStatus(t *testing.T) {
+	admin := newAdmin(t)
+	state := filepath.Join(t.TempDir(), "state")
+	spool := filepath.Join(t.TempDir(), "spool")
+	code, out, errText := run(context.Background(), env(nil), "", "init", "--zone", zoneName, "--admin-key", admin.Public().String(), "--state", state)
+	if code != 0 {
+		t.Fatalf("init: %d %q", code, errText)
+	}
+	redKey, err := signed.ParsePublicKey(signed.Ed25519, strings.TrimSpace(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(ctx, []string{"run", "--state", state, "--spool", spool, "--listen", "127.0.0.1:0"}, env(nil), strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+	}()
+	statusEnv := env(map[string]string{"SSH_ORIGINAL_COMMAND": "status"})
+
+	in := &readFlag{}
+	var doc, errb bytes.Buffer
+	code = Run(ctx, []string{"receive", "--spool", spool}, statusEnv, in, &doc, &errb)
+	if code != 0 || errb.Len() != 0 || in.read {
+		t.Fatalf("status: %d %q read=%v", code, errb.String(), in.read)
+	}
+	st, err := push.ParseStatus(doc.Bytes())
+	if err != nil || len(st.Portals) != 0 {
+		t.Fatalf("before a push: %v %+v", err, st)
+	}
+
+	file := pushedFile(t, admin, redKey)
+	code, _, errText = run(ctx, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push"}), string(file), "receive", "--spool", spool)
+	if code != 0 {
+		t.Fatalf("push: %d %q", code, errText)
+	}
+	code, text, errText := run(ctx, statusEnv, "", "receive", "--spool", spool)
+	if code != 0 || errText != "" {
+		t.Fatalf("status: %d %q", code, errText)
+	}
+	st, err = push.ParseStatus([]byte(text))
+	if err != nil || len(st.Portals) != 1 || st.Portals[0].Connected || len(st.Portals[0].Report) != 0 {
+		t.Fatalf("after a push: %v %+v", err, st)
+	}
+
+	cancel()
+	select {
+	case c := <-done:
+		if c != 0 {
+			t.Errorf("run exited %d", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not stop")
+	}
 }

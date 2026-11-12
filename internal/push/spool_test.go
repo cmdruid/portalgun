@@ -21,15 +21,19 @@ const within = 10 * time.Second
 var fast = Options{Poll: 2 * time.Millisecond, Wait: within}
 
 // Proves SPEC §9: the locked account's command accepts exactly the word
-// push, with nothing around it.
+// push or the word status, with nothing around it.
 func TestParseCommand(t *testing.T) {
-	c, err := ParseCommand("push")
-	if err != nil || c.Name != "push" {
-		t.Fatalf("push: %v %+v", err, c)
+	for _, w := range []string{"push", "status"} {
+		c, err := ParseCommand(w)
+		if err != nil || c.Name != w {
+			t.Fatalf("%s: %v %+v", w, err, c)
+		}
 	}
 	for _, in := range []string{
 		"", " ", "push ", " push", "push\n", "push\r\n", "\npush", "push\x00", "push;sh", "push; sh",
-		"push x", "push --reset-clock", "Push", "PUSH", "push\tx", "pus", "pushh", "sh", "scp -t /", "scp -t /tmp",
+		"push x", "push --reset-clock", "Push", "PUSH", "push\tx", "pus", "pushh", "status ", " status", "status\n", "status;id", "status;", "STATUS", "Status", "status x",
+		"status\x00", "statu", "statuss", "push status", "status push", "status -v", "push\tstatus",
+		"sh", "scp -t /", "scp -t /tmp",
 		"sftp", "/usr/bin/portal-red receive", "push ", "ｐush", "push && id", "$(push)", "'push'", "rsync --server .",
 	} {
 		c, err := ParseCommand(in)
@@ -42,16 +46,17 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: nothing but push is ever accepted, and nothing panics.
+// Proves SPEC §9: nothing but push and status is ever accepted, and nothing
+// panics.
 func FuzzParseCommand(f *testing.F) {
-	for _, s := range []string{"push", "", "push ", "sh", "push\n", "scp -t /"} {
+	for _, s := range []string{"push", "status", "", "push ", "status ", "status;id", "STATUS", "sh", "push\n", "scp -t /"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
 		c, err := ParseCommand(in)
 		if err == nil {
-			if in != "push" || c.Name != "push" {
-				t.Fatal("accepted something other than push")
+			if in != "push" && in != "status" || c.Name != in {
+				t.Fatal("accepted something other than push or status")
 			}
 			return
 		}
@@ -69,6 +74,10 @@ type service struct {
 }
 
 func startService(t *testing.T, spool string, answer func(file []byte, err error) []byte) *service {
+	return startKindService(t, spool, func(_ Kind, file []byte, err error) []byte { return answer(file, err) })
+}
+
+func startKindService(t *testing.T, spool string, answer func(kind Kind, file []byte, err error) []byte) *service {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &service{stop: cancel}
@@ -76,7 +85,7 @@ func startService(t *testing.T, spool string, answer func(file []byte, err error
 	go func() {
 		defer s.wg.Done()
 		for ctx.Err() == nil {
-			id, file, ok, err := Next(spool)
+			id, kind, file, ok, err := Next(spool)
 			if !ok {
 				select {
 				case <-ctx.Done():
@@ -84,7 +93,7 @@ func startService(t *testing.T, spool string, answer func(file []byte, err error
 				}
 				continue
 			}
-			_ = Reply(spool, id, answer(file, err))
+			_ = Reply(spool, id, kind, answer(kind, file, err))
 		}
 	}()
 	t.Cleanup(func() { cancel(); s.wg.Wait() })
@@ -126,7 +135,7 @@ func TestSubmitRoundTrip(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
 	startService(t, spool, okAnswer) // the spool does not exist yet: Submit makes it
 	file := []byte(`{"some":"file"}`)
-	got, err := Submit(context.Background(), spool, file, fast)
+	got, err := Submit(context.Background(), spool, KindPush, file, fast)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,17 +159,19 @@ func TestSubmitWritesIdentifiedFile(t *testing.T) {
 	spool := mkSpool(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { _, err := Submit(ctx, spool, []byte("x"), fast); done <- err }()
+	go func() { _, err := Submit(ctx, spool, KindPush, []byte("x"), fast); done <- err }()
 	var id string
 	testutil.Eventually(t, within, "file in spool", func() bool {
 		n := names(t, filepath.Join(spool, "in"))
-		if len(n) == 1 && validID(n[0]) {
-			id = n[0]
-			return true
+		if len(n) == 1 {
+			if i, k, ok := splitName(n[0]); ok && k == KindPush {
+				id = i
+				return true
+			}
 		}
 		return false
 	})
-	st, err := os.Stat(filepath.Join(spool, "in", id))
+	st, err := os.Stat(filepath.Join(spool, "in", id+".push"))
 	if err != nil || st.Mode().Perm() != 0o660 {
 		t.Errorf("mode %v %v", st.Mode(), err)
 	}
@@ -177,7 +188,7 @@ func TestSubmitWritesIdentifiedFile(t *testing.T) {
 // back out of the spool.
 func TestSubmitNoAnswer(t *testing.T) {
 	spool := mkSpool(t)
-	_, err := Submit(context.Background(), spool, []byte("x"), Options{Poll: time.Millisecond, Wait: 30 * time.Millisecond})
+	_, err := Submit(context.Background(), spool, KindPush, []byte("x"), Options{Poll: time.Millisecond, Wait: 30 * time.Millisecond})
 	if !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("error %v", err)
 	}
@@ -189,7 +200,7 @@ func TestSubmitNoAnswer(t *testing.T) {
 // Proves SPEC §9: a file over 16 MB is refused before anything is written.
 func TestSubmitTooLarge(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
-	_, err := Submit(context.Background(), spool, make([]byte, grant.MaxPushed+1), fast)
+	_, err := Submit(context.Background(), spool, KindPush, make([]byte, grant.MaxPushed+1), fast)
 	if !errors.Is(err, ErrFileSize) {
 		t.Fatalf("error %v", err)
 	}
@@ -211,10 +222,14 @@ func TestSubmitBadAnswer(t *testing.T) {
 		go func() {
 			for ctx.Err() == nil {
 				es, _ := os.ReadDir(filepath.Join(spool, "in"))
-				if len(es) == 0 || !validID(es[0].Name()) {
+				if len(es) == 0 {
 					continue
 				}
-				out := filepath.Join(spool, "out", es[0].Name())
+				id, _, ok := splitName(es[0].Name())
+				if !ok {
+					continue
+				}
+				out := filepath.Join(spool, "out", id)
 				if what == "large" {
 					_ = os.WriteFile(out, make([]byte, MaxAnswer+1), 0o660)
 				} else {
@@ -223,7 +238,7 @@ func TestSubmitBadAnswer(t *testing.T) {
 				return
 			}
 		}()
-		got, err := Submit(context.Background(), spool, []byte("x"), fast)
+		got, err := Submit(context.Background(), spool, KindPush, []byte("x"), fast)
 		cancel()
 		if !errors.Is(err, ErrBadAnswer) || got != nil {
 			t.Errorf("%s: %v %q", what, err, got)
@@ -251,19 +266,20 @@ func TestNextHostileEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(os.WriteFile(filepath.Join(in, id+".tmp"), []byte("half"), 0o660))
-	for _, bad := range []string{"junk", strings.Repeat("A", 32), strings.Repeat("a", 31), strings.Repeat("a", 33), ".hidden", "x.tmpx"} {
+	must(os.WriteFile(filepath.Join(in, id+".push.tmp"), []byte("half"), 0o660))
+	for _, bad := range []string{"junk", strings.Repeat("A", 32), strings.Repeat("a", 31), strings.Repeat("a", 33), ".hidden", "x.tmpx",
+		strings.Repeat("a", 32) + ".", strings.Repeat("a", 32) + ".other", strings.Repeat("a", 32) + ".PUSH", strings.Repeat("a", 32) + ".push.x"} {
 		must(os.WriteFile(filepath.Join(in, bad), []byte("x"), 0o660))
 	}
 	must(os.Mkdir(filepath.Join(in, "dir"), 0o770))
-	must(os.Symlink(secret, filepath.Join(in, strings.Repeat("b", 32))))
-	must(syscall.Mkfifo(filepath.Join(in, strings.Repeat("c", 32)), 0o660))
-	must(os.Mkdir(filepath.Join(in, strings.Repeat("d", 32)), 0o770))
+	must(os.Symlink(secret, filepath.Join(in, strings.Repeat("b", 32)+".push")))
+	must(syscall.Mkfifo(filepath.Join(in, strings.Repeat("c", 32)+".status"), 0o660))
+	must(os.Mkdir(filepath.Join(in, strings.Repeat("d", 32)+".push"), 0o770))
 
 	done := make(chan struct{})
 	var ok bool
 	var err error
-	go func() { _, _, ok, err = Next(spool); close(done) }()
+	go func() { _, _, _, ok, err = Next(spool); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(within):
@@ -272,22 +288,22 @@ func TestNextHostileEntries(t *testing.T) {
 	if ok || err != nil {
 		t.Fatalf("Next found %v %v among nothing but hostile entries", ok, err)
 	}
-	if n := names(t, in); len(n) != 1 || n[0] != id+".tmp" {
+	if n := names(t, in); len(n) != 1 || n[0] != id+".push.tmp" {
 		t.Errorf("left in the spool: %v", n)
 	}
 
 	// A real file is found, and the oldest first.
 	older, newer := strings.Repeat("1", 32), strings.Repeat("0", 32)
-	must(os.WriteFile(filepath.Join(in, newer), []byte("new"), 0o660))
-	must(os.WriteFile(filepath.Join(in, older), []byte("old"), 0o660))
+	must(os.WriteFile(filepath.Join(in, newer+".push"), []byte("new"), 0o660))
+	must(os.WriteFile(filepath.Join(in, older+".push"), []byte("old"), 0o660))
 	past := time.Now().Add(-time.Hour)
-	must(os.Chtimes(filepath.Join(in, older), past, past))
-	gotID, file, ok, err := Next(spool)
-	if err != nil || !ok || gotID != older || string(file) != "old" {
+	must(os.Chtimes(filepath.Join(in, older+".push"), past, past))
+	gotID, kind, file, ok, err := Next(spool)
+	if err != nil || !ok || gotID != older || kind != KindPush || string(file) != "old" {
 		t.Fatalf("Next: %q %q %v %v", gotID, file, ok, err)
 	}
-	must(Reply(spool, gotID, []byte("answer")))
-	gotID, file, ok, _ = Next(spool)
+	must(Reply(spool, gotID, KindPush, []byte("answer")))
+	gotID, _, file, ok, _ = Next(spool)
 	if !ok || gotID != newer || string(file) != "new" {
 		t.Fatalf("second Next: %q %q %v", gotID, file, ok)
 	}
@@ -298,7 +314,7 @@ func TestNextHostileEntries(t *testing.T) {
 func TestNextTooLarge(t *testing.T) {
 	spool := mkSpool(t)
 	id := strings.Repeat("e", 32)
-	p := filepath.Join(spool, "in", id)
+	p := filepath.Join(spool, "in", id+".push")
 	f, err := os.Create(p)
 	if err != nil {
 		t.Fatal(err)
@@ -307,11 +323,11 @@ func TestNextTooLarge(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	gotID, file, ok, err := Next(spool)
+	gotID, _, file, ok, err := Next(spool)
 	if gotID != id || file != nil || !ok || !errors.Is(err, ErrFileSize) {
 		t.Fatalf("Next: %q %d %v %v", gotID, len(file), ok, err)
 	}
-	if err := Reply(spool, id, []byte("a")); err != nil {
+	if err := Reply(spool, id, KindPush, []byte("a")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
@@ -329,13 +345,13 @@ func TestReply(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("SECRET"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(spool, "in", id), []byte("x"), 0o660); err != nil {
+	if err := os.WriteFile(filepath.Join(spool, "in", id+".push"), []byte("x"), 0o660); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(secret, filepath.Join(spool, "out", id+".tmp")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Reply(spool, id, []byte("hello")); err != nil {
+	if err := Reply(spool, id, KindPush, []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(secret); err != nil || string(b) != "SECRET" {
@@ -351,10 +367,10 @@ func TestReply(t *testing.T) {
 	if n := names(t, filepath.Join(spool, "out")); len(n) != 1 {
 		t.Errorf("out: %v", n)
 	}
-	if err := Reply(spool, "../x", nil); !errors.Is(err, ErrID) {
+	if err := Reply(spool, "../x", KindPush, nil); !errors.Is(err, ErrID) {
 		t.Errorf("bad id: %v", err)
 	}
-	if err := Reply(spool, id, make([]byte, MaxAnswer+1)); !errors.Is(err, ErrSize) {
+	if err := Reply(spool, id, KindPush, make([]byte, MaxAnswer+1)); !errors.Is(err, ErrSize) {
 		t.Errorf("long answer: %v", err)
 	}
 }
@@ -368,7 +384,7 @@ func TestSweep(t *testing.T) {
 		"out/" + strings.Repeat("2", 32):          "old",
 		"out/" + strings.Repeat("3", 32) + ".tmp": "old",
 		"in/" + strings.Repeat("4", 32) + ".tmp":  "old",
-		"in/" + waiting:                           "old",
+		"in/" + waiting + ".push":                 "old",
 		"out/" + strings.Repeat("5", 32):          "new",
 	}
 	past := time.Now().Add(-time.Hour)
@@ -386,7 +402,7 @@ func TestSweep(t *testing.T) {
 	if err := Sweep(spool, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if n := names(t, filepath.Join(spool, "in")); len(n) != 1 || n[0] != waiting {
+	if n := names(t, filepath.Join(spool, "in")); len(n) != 1 || n[0] != waiting+".push" {
 		t.Errorf("in: %v", n)
 	}
 	if n := names(t, filepath.Join(spool, "out")); len(n) != 1 || n[0] != strings.Repeat("5", 32) {

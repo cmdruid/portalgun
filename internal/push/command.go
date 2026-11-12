@@ -12,14 +12,18 @@ type Command struct {
 	Name string
 }
 
-// CommandPush is the word of the one command there is: the file to push
-// arrives on standard input.
-const CommandPush = "push"
+// The words of the commands. For CommandPush the file to push arrives on
+// standard input; CommandStatus reads nothing and prints red's status
+// document.
+const (
+	CommandPush   = "push"
+	CommandStatus = "status"
+)
 
 // ParseCommand reads the command line SSH recorded for the locked account
 // (SSH_ORIGINAL_COMMAND). It accepts exactly the bytes of one of the commands'
 // words: no space before, after or inside, no argument, no other word, no
-// line break. Today that is the four bytes "push". Anything else, the empty
+// line break. Today those are the bytes "push" and "status". Anything else, the empty
 // line included, gives ErrCommand. The input is hostile and is never
 // repeated.
 func ParseCommand(original string) (Command, error) {
@@ -27,6 +31,8 @@ func ParseCommand(original string) (Command, error) {
 	switch original {
 	case CommandPush:
 		return Command{Name: CommandPush}, nil
+	case CommandStatus:
+		return Command{Name: CommandStatus}, nil
 	}
 	return Command{}, ErrCommand
 }

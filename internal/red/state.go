@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -33,6 +34,7 @@ type state struct {
 	mu      sync.Mutex
 	file    *file                        // nil until the first Load
 	portals map[signed.PublicKey]*portal // the live tunnel of each portal
+	notes   map[signed.PublicKey]*note   // what red notes of each portal in the file
 }
 
 // file is a pushed file in force.
@@ -87,7 +89,14 @@ func newState(cfg Config) (*state, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &state{cfg: cfg, log: log, id: id, portals: make(map[signed.PublicKey]*portal)}, nil
+	if cfg.Clock == nil {
+		cfg.Clock = clock.System()
+	}
+	return &state{
+		cfg: cfg, log: log, id: id,
+		portals: make(map[signed.PublicKey]*portal),
+		notes:   make(map[signed.PublicKey]*note),
+	}, nil
 }
 
 // load is Load.
@@ -135,6 +144,11 @@ func (s *state) load(pushed []byte) (*grant.Pushed, error) {
 	)
 	s.mu.Lock()
 	s.file = nf
+	for key := range s.notes {
+		if nf.grants[key] == nil {
+			delete(s.notes, key) // a portal that leaves the file takes its notes with it
+		}
+	}
 	for key, pt := range s.portals {
 		pg := nf.grants[key]
 		if pg == nil {

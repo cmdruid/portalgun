@@ -25,7 +25,7 @@ func (r failReader) Read([]byte) (int, error) {
 // one job, reading nothing and creating nothing in the spool.
 func TestReceiveRefusesOtherCommands(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
-	for _, in := range []string{"", " push", "push ", "push\n", "push; sh", "scp -t /", "sh", "push x"} {
+	for _, in := range []string{"", " push", "push ", "push\n", "push; sh", "scp -t /", "sh", "push x", "status ", "status;id", "STATUS", " status", "status x"} {
 		var out bytes.Buffer
 		err := Receive(context.Background(), in, failReader{t}, &out, spool, fast)
 		if !errors.Is(err, ErrCommand) || out.Len() != 0 {

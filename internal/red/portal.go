@@ -9,6 +9,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
@@ -27,7 +28,6 @@ type portal struct {
 	conns   map[*browserConn]struct{}
 	byName  map[names.Name]int // open connections for each name
 	formats []int              // from the portal's hello
-	report  []byte             // the envelope of its latest report
 }
 
 // add and remove keep the portal's connections. The caller holds state.mu.
@@ -91,6 +91,14 @@ func (srv *server) runTunnel(conn net.Conn, logClient string) {
 		pt.name = s.file.grants[key].grant.Portal
 		old = s.portals[key]
 		s.portals[key] = pt
+		n := s.notes[key]
+		if n == nil {
+			n = &note{}
+			s.notes[key] = n
+		}
+		if old != nil && n.displaced < push.MaxDisplaced {
+			n.displaced++
+		}
 	}
 	s.mu.Unlock()
 	if !ok {
@@ -103,6 +111,7 @@ func (srv *server) runTunnel(conn net.Conn, logClient string) {
 		_ = old.tun.Close()
 	}
 	s.log.Info("tunnel up", "portal", pt.name, "client", logClient)
+	s.changed(key)
 
 	stop := context.AfterFunc(srv.ctx, func() { _ = tun.Close() })
 	defer stop()
@@ -114,8 +123,13 @@ func (srv *server) runTunnel(conn net.Conn, logClient string) {
 	// The tunnel has ended: it takes its browser connections with it.
 	_ = tun.Close()
 	s.mu.Lock()
+	ended := false
 	if s.portals[key] == pt {
 		delete(s.portals, key)
+		if n := s.notes[key]; n != nil {
+			n.last = s.cfg.Clock.Now() // the tunnel was last up now
+			ended = true
+		}
 	}
 	victims := make([]*browserConn, 0, len(pt.conns))
 	for c := range pt.conns {
@@ -126,6 +140,16 @@ func (srv *server) runTunnel(conn net.Conn, logClient string) {
 		c.close()
 	}
 	s.log.Info("tunnel down", "portal", pt.name)
+	if ended {
+		s.changed(key)
+	}
+}
+
+// changed tells the service that the notes of key changed.
+func (s *state) changed(key signed.PublicKey) {
+	if s.cfg.OnNote != nil {
+		s.cfg.OnNote(key)
+	}
 }
 
 // sender brings the portal up to date whenever it is woken: the statement
@@ -183,9 +207,18 @@ func (s *state) receiver(pt *portal) {
 				continue
 			}
 			report := bytes.Clone(m.Envelope)
+			kept := false
 			s.mu.Lock()
-			pt.report = report
+			// Only the portal's live tunnel, and only while the portal is
+			// in the file, keeps a report: the newest replaces the last.
+			if n := s.notes[pt.key]; n != nil && s.portals[pt.key] == pt {
+				n.report = report
+				kept = true
+			}
 			s.mu.Unlock()
+			if kept {
+				s.changed(pt.key)
+			}
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/signed"
 	statedir "github.com/cmdruid/portalgun/internal/state"
@@ -29,6 +30,9 @@ type host struct {
 	cancel context.CancelFunc
 	done   chan error
 	log    *syncBuffer
+	// clock and statusEvery are given to the service if set.
+	clock       clock.Clock
+	statusEvery time.Duration
 }
 
 func newHost(t *testing.T) *host {
@@ -66,6 +70,7 @@ func (h *host) run() {
 		h.done <- RunService(ctx, ServiceConfig{
 			State: h.state, Spool: h.spool, Listener: ln, Poll: 2 * time.Millisecond,
 			Tunnel: fastTunnel(), HelloTimeout: 3 * time.Second, Log: newLogger(h.log),
+			Clock: h.clock, StatusEvery: h.statusEvery,
 		})
 	}()
 	h.t.Cleanup(h.stopService)
@@ -90,7 +95,7 @@ func (h *host) stopService() {
 // push submits a file and returns the answer, which must be an answer.
 func (h *host) push(file []byte) *push.Answer {
 	h.t.Helper()
-	b, err := push.Submit(context.Background(), h.spool, file, fastPush)
+	b, err := push.Submit(context.Background(), h.spool, push.KindPush, file, fastPush)
 	if err != nil {
 		h.t.Fatalf("Submit: %v", err)
 	}

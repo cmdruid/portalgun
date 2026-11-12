@@ -20,6 +20,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -44,6 +45,15 @@ type Config struct {
 	// logs names only after they have been checked, and never logs bytes a
 	// client sent.
 	Log *slog.Logger
+	// Clock gives the time for the notes red keeps about each portal (when
+	// it was last connected). Nil is the system's.
+	Clock clock.Clock
+	// OnNote, if not nil, is called after the notes of a portal in the file
+	// changed: its tunnel came up or ended, or a report was kept. It is
+	// called with no lock held, from the goroutine that saw the change, and
+	// must return quickly; the service uses it to note which records to
+	// write. It must not call back into Red.
+	OnNote func(key signed.PublicKey)
 }
 
 // ErrNoFile is returned by Serve if no pushed file has been loaded.

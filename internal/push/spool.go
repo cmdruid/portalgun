@@ -19,7 +19,8 @@ import (
 // The spool is a directory with two sub-directories shared by two accounts
 // that belong to one group: the locked account writes to "in" and reads
 // "out"; the red service reads "in" and writes "out". A file waiting is
-// "in/<id>", its answer "out/<id>", where id is 32 lower-case hex digits.
+// "in/<id>.push" or "in/<id>.status" by its kind, its answer "out/<id>", where
+// id is 32 lower-case hex digits. A status request's file is empty.
 // Directories are made with mode 0770 and files with 0660. (This is not a
 // state directory: internal/state would refuse it.)
 const (
@@ -65,6 +66,58 @@ func (o Options) withDefaults() Options {
 		o.Wait = 30 * time.Second
 	}
 	return o
+}
+
+// Kind is the kind of a request in the spool.
+type Kind int
+
+// The kinds of request. A push carries a file of at most grant.MaxPushed
+// bytes and is answered with an Answer; a status request carries nothing and
+// is answered with a status document.
+const (
+	KindPush Kind = iota + 1
+	KindStatus
+)
+
+func (k Kind) ext() string {
+	switch k {
+	case KindPush:
+		return ".push"
+	case KindStatus:
+		return ".status"
+	}
+	return ""
+}
+
+// maxAnswer is the longest answer to a request of kind k.
+func (k Kind) maxAnswer() int64 {
+	if k == KindStatus {
+		return MaxStatus
+	}
+	return MaxAnswer
+}
+
+// maxFile is the longest file a request of kind k carries.
+func (k Kind) maxFile() int64 {
+	if k == KindStatus {
+		return 0
+	}
+	return grant.MaxPushed
+}
+
+// splitName reads the name of an entry of "in" that is not a temporary file:
+// 32 lower-case hex digits and the extension of a kind.
+func splitName(name string) (id string, k Kind, ok bool) {
+	if len(name) < 2*idBytes {
+		return "", 0, false
+	}
+	id = name[:2*idBytes]
+	for _, k := range []Kind{KindPush, KindStatus} {
+		if name[2*idBytes:] == k.ext() && validID(id) {
+			return id, k, true
+		}
+	}
+	return "", 0, false
 }
 
 func validID(s string) bool {
@@ -160,20 +213,23 @@ func readRegular(path string, limit int64) (data []byte, tooLarge bool, err erro
 
 var errNotRegular = errors.New("push: not a regular file")
 
-// Submit hands file to the service through the spool and returns the answer
+// Submit hands a request of the given kind to the service through the spool
+// and returns the answer
 // it writes, exactly as the service wrote it (not yet checked: see
-// ParseAnswer). It refuses a file over grant.MaxPushed with ErrFileSize
+// ParseAnswer and ParseStatus). It refuses a file over grant.MaxPushed, or a
+// non-empty file for a status request, or an unknown kind, with ErrFileSize
 // before writing anything. It makes the spool's directories if they are
-// missing, writes "in/<id>.tmp" and renames it to "in/<id>" for a random id
+// missing, writes "in/<id>.<kind>.tmp" and renames it to "in/<id>.<kind>" for a random id
 // of 32 lower-case hex digits, then looks for "out/<id>" every opts.Poll until
 // opts.Wait has passed. With no answer by then it removes "in/<id>" if still
 // there and returns ErrNoAnswer; if ctx ends first it does the same and
-// returns ctx's error. The answer is read with a limit of MaxAnswer
-// (ErrBadAnswer beyond it, or if it is not a regular file) and "out/<id>" is
+// returns ctx's error. The answer is read with a limit of MaxAnswer for a
+// push and MaxStatus for status (ErrBadAnswer beyond it, or if it is not a
+// regular file) and "out/<id>" is
 // removed. Errors hold no part of the file or the answer.
-func Submit(ctx context.Context, spool string, file []byte, opts Options) ([]byte, error) {
+func Submit(ctx context.Context, spool string, kind Kind, file []byte, opts Options) ([]byte, error) {
 	opts = opts.withDefaults()
-	if len(file) > grant.MaxPushed {
+	if kind.ext() == "" || int64(len(file)) > kind.maxFile() {
 		return nil, ErrFileSize
 	}
 	if err := EnsureSpool(spool); err != nil {
@@ -184,9 +240,9 @@ func Submit(ctx context.Context, spool string, file []byte, opts Options) ([]byt
 		return nil, ErrSpool
 	}
 	id := hex.EncodeToString(raw[:])
-	in := filepath.Join(spool, inDir, id)
+	in := filepath.Join(spool, inDir, id+kind.ext())
 	out := filepath.Join(spool, outDir, id)
-	if err := writeFile(filepath.Join(spool, inDir), id, file); err != nil {
+	if err := writeFile(filepath.Join(spool, inDir), id+kind.ext(), file); err != nil {
 		return nil, ErrSpool
 	}
 	giveUp := func() { _ = os.Remove(in) }
@@ -197,7 +253,7 @@ func Submit(ctx context.Context, spool string, file []byte, opts Options) ([]byt
 	defer tick.Stop()
 	last := false
 	for {
-		data, found, err := takeAnswer(out)
+		data, found, err := takeAnswer(out, kind.maxAnswer())
 		if err != nil {
 			giveUp()
 			return nil, err
@@ -222,14 +278,14 @@ func Submit(ctx context.Context, spool string, file []byte, opts Options) ([]byt
 }
 
 // takeAnswer reads and removes out, if it is there.
-func takeAnswer(out string) ([]byte, bool, error) {
+func takeAnswer(out string, limit int64) ([]byte, bool, error) {
 	if _, err := os.Lstat(out); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, nil
 		}
 		return nil, false, ErrSpool
 	}
-	data, tooLarge, err := readRegular(out, MaxAnswer)
+	data, tooLarge, err := readRegular(out, limit)
 	_ = os.Remove(out)
 	if err != nil || tooLarge {
 		return nil, false, ErrBadAnswer
@@ -237,24 +293,29 @@ func takeAnswer(out string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
-// Next returns the oldest file waiting in the spool's "in" directory, as the
-// service sees it. ok is false if none waits. It leaves names ending ".tmp"
-// alone (a sender is still writing them) and removes any other entry whose
-// name is not exactly 32 lower-case hex digits, as well as an entry with such
-// a name that is not a regular file (a symbolic link, a FIFO, a directory) or
-// cannot be opened: files are opened without following a link and without
-// blocking. A file larger than grant.MaxPushed is not read: Next returns its
-// id, no data, ok true and ErrFileSize, and the service answers "size" with
-// Reply. The file stays in "in" until Reply is called for its id. Oldest
-// is by modification time, then by name. Errors hold no input.
-func Next(spool string) (id string, file []byte, ok bool, err error) {
+// Next returns the oldest request waiting in the spool's "in" directory, as
+// the service sees it, with its kind. ok is false if none waits. It leaves
+// names ending ".tmp" alone (a sender is still writing them) and removes any
+// other entry whose name is not exactly 32 lower-case hex digits followed by
+// ".push" or ".status", as well as an entry with such a name that is not a
+// regular file (a symbolic link, a FIFO, a directory) or cannot be opened:
+// files are opened without following a link and without blocking. A push
+// file larger than grant.MaxPushed is not read: Next returns its id, no data,
+// ok true and ErrFileSize, and the service answers "size" with Reply. A
+// status request's file must be empty: one that is not is removed and
+// answered by nothing. The request stays in "in" until Reply is called for
+// its id and kind. Oldest is by modification time, then by name. Errors hold
+// no input.
+func Next(spool string) (id string, kind Kind, file []byte, ok bool, err error) {
 	dir := filepath.Join(spool, inDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", nil, false, ErrSpool
+		return "", 0, nil, false, ErrSpool
 	}
 	type item struct {
 		name string
+		id   string
+		kind Kind
 		mod  time.Time
 	}
 	var waiting []item
@@ -263,7 +324,8 @@ func Next(spool string) (id string, file []byte, ok bool, err error) {
 		if len(name) > len(tmpSfx) && name[len(name)-len(tmpSfx):] == tmpSfx {
 			continue
 		}
-		if !validID(name) {
+		wid, wk, good := splitName(name)
+		if !good {
 			_ = os.RemoveAll(filepath.Join(dir, name))
 			continue
 		}
@@ -271,7 +333,7 @@ func Next(spool string) (id string, file []byte, ok bool, err error) {
 		if ierr != nil {
 			continue
 		}
-		waiting = append(waiting, item{name, info.ModTime()})
+		waiting = append(waiting, item{name, wid, wk, info.ModTime()})
 	}
 	sort.Slice(waiting, func(i, j int) bool {
 		if !waiting[i].mod.Equal(waiting[j].mod) {
@@ -281,32 +343,35 @@ func Next(spool string) (id string, file []byte, ok bool, err error) {
 	})
 	for _, w := range waiting {
 		path := filepath.Join(dir, w.name)
-		data, tooLarge, rerr := readRegular(path, grant.MaxPushed)
+		data, tooLarge, rerr := readRegular(path, w.kind.maxFile())
 		switch {
 		case rerr != nil:
 			if !errors.Is(rerr, fs.ErrNotExist) {
 				_ = os.RemoveAll(path)
 			}
+		case tooLarge && w.kind == KindPush:
+			return w.id, w.kind, nil, true, ErrFileSize
 		case tooLarge:
-			return w.name, nil, true, ErrFileSize
+			_ = os.RemoveAll(path)
 		default:
-			return w.name, data, true, nil
+			return w.id, w.kind, data, true, nil
 		}
 	}
-	return "", nil, false, nil
+	return "", 0, nil, false, nil
 }
 
-// Reply gives the service's answer for the file Next returned under id: it
-// writes "out/<id>.tmp" and renames it to "out/<id>", and removes "in/<id>"
-// whether or not the writing worked. The answer must be at most MaxAnswer
-// bytes and id 32 lower-case hex digits (ErrID). A stale "out/<id>.tmp" is
-// removed first, since the other account can write in "out".
-func Reply(spool, id string, answer []byte) error {
-	if !validID(id) {
+// Reply gives the service's answer for the request Next returned under id and
+// kind: it writes "out/<id>.tmp" and renames it to "out/<id>", and removes
+// "in/<id>.<kind>" whether or not the writing worked. The answer must be at
+// most MaxAnswer bytes for a push and MaxStatus for status, and id 32
+// lower-case hex digits (ErrID; an unknown kind is ErrID too). A stale
+// "out/<id>.tmp" is removed first, since the other account can write in "out".
+func Reply(spool, id string, kind Kind, answer []byte) error {
+	if !validID(id) || kind.ext() == "" {
 		return ErrID
 	}
-	defer func() { _ = os.Remove(filepath.Join(spool, inDir, id)) }()
-	if len(answer) > MaxAnswer {
+	defer func() { _ = os.Remove(filepath.Join(spool, inDir, id+kind.ext())) }()
+	if int64(len(answer)) > kind.maxAnswer() {
 		return ErrSize
 	}
 	dir := filepath.Join(spool, outDir)
