@@ -2360,15 +2360,13 @@ holding a name's connections cannot keep its certificate from renewing.
 while plan step 7 was designed; each fills a place where the table and
 §10 give a rule without saying what happens when it is broken, or name a
 thing without spelling it. Proposed, built and tested, then confirmed by
-the owner. (How a full house treats a portal's own tunnel is under
-discussion with the owner: §4, "The data path's rules".)
+the owner.
 
-- **A limit reached at red** closes the new connection with nothing sent,
-  as every refusal at red does, so that a full house looks like a name
-  that does not exist. A connection counts toward the total and its
-  source's count from the moment it is accepted, and toward its portal's
-  and its name's once its hello has been read. A blue portal's own tunnel
-  counts like any other connection until it is up, and not after.
+- **A limit reached at red** closes a connection with nothing sent, as
+  every refusal at red does, so that a full house looks like a name that
+  does not exist. Which connection is closed, and what counts where, is
+  in "A full house" below, which replaced this bullet's first form the
+  day it was written.
 - **Challenge handshakes** are those whose hello offers the challenge
   protocol alone. Eight at a time are passed for each name, and they do
   not count toward the name's, the name-and-source's or the portal's
@@ -2410,6 +2408,35 @@ discussion with the owner: §4, "The data path's rules".)
   `upgrade`. HTTP/2 offers no upgrade and no extended `CONNECT`; a
   browser opens a WebSocket on a connection of its own.
 - **TLS toward browsers** is version 1.2 or later.
+
+**Decided (2026-11-12): a full house.** As first built, a blue portal's
+own tunnel counted toward red's total and its source's count until it was
+up, so a full house, or a hundred connections from the portal's own
+address, kept a portal that had lost its tunnel from coming back (§4,
+"The data path's rules"). The owner chose this instead:
+
+- A connection is **waiting** until its hello has been read. It then
+  becomes a browser's connection, a challenge handshake, or a portal's
+  tunnel in its handshake; a tunnel that is up counts nowhere.
+- The **total** (2000) counts waiting connections and browsers'
+  connections together. Browsers' connections may fill it only up to a
+  reserve of 200 short, so there is always room to wait in. When the
+  total is full, red closes the connection that has waited longest for
+  its hello and admits the new one. One source may have eight waiting;
+  beyond that its own longest-waiting connection is closed for the new
+  one.
+- A source's hundred counts its browsers' connections, from when the
+  hello is read, not its waiting ones. A portal that shares an address
+  with a hundred visitors can still be heard.
+- **Tunnel handshakes** have a count of their own, outside the total and
+  the source's hundred: 64 at once, four from one source. When either is
+  full, the one longest in its handshake is closed for the new one: a real
+  portal is through in a moment, and one that stalls is the oldest.
+- What remains: someone with many addresses who sends tunnel hellos
+  fast enough can push a real portal out of the 64 before it finishes;
+  the portal keeps trying. And nothing here limits how fast one address
+  may open connections, which is left to the public host's firewall
+  (`red init`, plan step 9).
 
 
 A source is one IPv4 address or one IPv6 /64. On a `link` name, blue closes
