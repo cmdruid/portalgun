@@ -484,7 +484,7 @@ Phase A, step by step. Agents on one line run in parallel.
 | 2 Formats | done 2026-11-12. `make check` and `make check-slow` pass, with nine fuzz tests. The TPM signer comes at step 9; until then the admin signs with a key in a file |
 | 3 Walking skeleton | done 2026-11-12. One request end to end against the test authority, on go-yamux; no fallback needed. The programs under `cmd/` come with their commands in step 5; blue reconnecting comes in step 8 |
 | 4 Acceptance rules | done 2026-11-12. The rules, the time floor and blue's memory of what it accepted, with end-to-end cases for a lower serial, a future date, a clock set back and an expired grant. The admin's rule against signing with a clock gone back is written; the command that overrides it comes with the registry in step 5 |
-| 5 Registry and commands | not started |
+| 5 Registry and commands | in progress 2026-11-12. Design settled and written into SPEC §9 as Proposed. Narrower than the specification until later steps: `name add` accepts `open` only (blue serves `link` from phase B); a removed name can be added again only to the portal that held it, since `check` and `certs`, which end the hold-back, come later; the SSH host key is recorded from step 9 |
 | 6 Reports and checking | not started |
 | 7 Data path rules | not started |
 | 8 Life over time | not started |
