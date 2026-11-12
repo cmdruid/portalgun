@@ -201,6 +201,9 @@ func startPebble(opts PebbleOptions) (*Pebble, error) {
 		"profiles": map[string]any{
 			"default":    map[string]any{"description": "default", "validityPeriod": 7776000},
 			"shortlived": map[string]any{"description": "short-lived", "validityPeriod": 518400},
+			// For tests of renewal in real time: the library reckons a
+			// certificate's age by the machine's clock.
+			"brief": map[string]any{"description": "brief", "validityPeriod": 45},
 		},
 	}}
 	cfgBytes, err := json.MarshalIndent(cfg, "", "  ")

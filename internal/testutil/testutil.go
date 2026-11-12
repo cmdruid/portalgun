@@ -74,7 +74,7 @@ type Pebble struct {
 
 // StartPebble starts the authority and returns once its directory answers.
 // It listens on loopback ports chosen by the system, offers the profiles
-// "default" and "shortlived", and runs with its random delays and random
+// "default", "shortlived" (six days) and "brief" (45 seconds), and runs with its random delays and random
 // refusals turned off, so that a test's outcome does not depend on chance.
 // If bin/pebble is missing, the error says to run "make tools".
 func StartPebble(opts PebbleOptions) (*Pebble, error) {

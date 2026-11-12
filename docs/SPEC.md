@@ -1202,6 +1202,60 @@ this short.
   shown by `portal-blue names`, reported up the tunnel, shown by `portalgun
   status` and covered by `portalgun check`.
 
+**Renewal spike (2026-11-12).** certmagic 0.25.6 against the test
+authority, a six-day certificate, the plan's question: does it renew at
+the time the authority's renewal information gives, or by a rule of its
+own? **Tested:** both, whichever comes first. It fetched the authority's
+suggested window (days three to five of six), chose a random time inside
+it, and stored both beside the certificate; and from its source, it also
+renews when a set fraction of the lifetime remains, a third unless told
+otherwise, without waiting for the chosen time. It looks every ten
+minutes unless told otherwise, and reckons all of this by the machine's
+clock, which cannot be replaced. After a failure it tries again after 1,
+2, 2, 5, 10, 10, 10 and 20 minutes, then every 20 and 30 minutes, then
+hourly and more slowly, up to every six hours: eight attempts in the
+first hour and at most three an hour after that. The one call that makes
+a single attempt asked for an email address on standard input, as found
+before, so blue cannot use it and cannot run the retries itself.
+
+**Proposed (2026-11-12): renewal and retry, as the library allows.** The
+rules above stand where the library can be set to them, and are met as
+nearly as it allows where it cannot:
+
+- Blue sets the fraction to a half and the look to hourly, as above.
+- "A few at a time" is three: at most three names are in their first
+  attempt at once; a name that has failed once goes on retrying without
+  holding a place.
+- The retry delays are the library's own, listed in the spike: from one
+  minute to six hours, eight attempts in the first hour and at most three
+  an hour after. That is more than "a few" in the first hour only.
+- The delay starts again when the tunnel reconnects or a new grant
+  arrives, but for one name not more than once in fifteen minutes, so
+  that a tunnel that comes and goes cannot multiply the attempts.
+- Once a certificate has less than two days left and is still failing,
+  blue starts the delays again every four hours, which keeps them at
+  thirty minutes or less.
+- Renewal goes by the machine's clock, not by blue's time floor. A clock
+  set back delays renewal for as long as it stays back; blue's alarm for
+  a clock behind its floor (§4) is what tells the operator.
+
+**Proposed (2026-11-12): reconnection and displacement, exactly.**
+
+- Blue's delay before reconnecting starts at one second and doubles to
+  sixty; each wait is a random time between half the delay and all of
+  it. A tunnel that stayed up a minute puts the delay back to one second.
+- When a second tunnel arrives from a portal's key, red sends the first
+  one a message saying it is displaced, and closes it. Blue counts the
+  displacement and waits the longest delay before it tries again.
+- "Several times in a row" is three displacements with no tunnel lasting
+  ten minutes between them. Blue then raises its alarm and keeps to the
+  longest delay until a tunnel has lasted ten minutes. It never stops
+  trying: a red that says "displaced" every time costs a portal a minute
+  between attempts and no more.
+- When a name stops being served, because a grant removed it or the
+  grant expired, blue closes the connections open for it, a WebSocket
+  included, within a second.
+
 **Decided: short-lived certificates.** Blue asks the certificate authority
 for its short-lived profile: certificates valid for about a week, renewed
 every few days.
