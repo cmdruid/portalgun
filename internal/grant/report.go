@@ -1,5 +1,11 @@
 package grant
 
+import (
+	"crypto/sha256"
+
+	"github.com/cmdruid/portalgun/internal/signed"
+)
+
 // Report is the payload of a blue portal's report: a snapshot of the whole of
 // its state (SPEC §4). The admin reads it as hostile input.
 type Report struct {
@@ -88,17 +94,67 @@ type Counts struct {
 //     open or link; Account as in a grant; Made at least 1; and no more than
 //     four with the same Account.UID.
 func (r *Report) Validate() error {
-	panic("not implemented")
+	if r == nil {
+		return invalid(ruleNil)
+	}
+	if err := checkFormat(r.Format); err != nil {
+		return err
+	}
+	if !validKey(r.PortalKey) {
+		return invalid(ruleKey)
+	}
+	if r.Time < 1 || r.StateCreated < 1 {
+		return invalid(ruleReportTime)
+	}
+	for _, h := range []*Held{r.Grant, r.Statement} {
+		if h == nil {
+			continue
+		}
+		if h.Serial < 1 {
+			return invalid(ruleHeldSerial)
+		}
+		if raw, ok := signed.DecodeText(h.Hash); !ok || len(raw) != sha256.Size {
+			return invalid(ruleHeldHash)
+		}
+	}
+	if err := r.validateCertificates(); err != nil {
+		return err
+	}
+	if rf := r.LastRefusal; rf != nil {
+		if rf.What != "grant" && rf.What != "statement" {
+			return invalid(ruleRefusalWhat)
+		}
+		if rf.Serial < 0 {
+			return invalid(ruleRefusalSerial)
+		}
+		if len(rf.Reason) < 1 || len(rf.Reason) > 100 || !printable(rf.Reason) {
+			return invalid(ruleRefusalReason)
+		}
+		if rf.Time < 1 {
+			return invalid(ruleRefusalTime)
+		}
+	}
+	if err := r.validateLinks(); err != nil {
+		return err
+	}
+	return r.validateRequests()
 }
 
 // Marshal validates r and returns its payload in the one accepted spelling.
 // It returns ErrSize if the payload would exceed MaxReport.
 func (r *Report) Marshal() ([]byte, error) {
-	panic("not implemented")
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	return canonicalLimited(r, MaxReport)
 }
 
 // ParseReport reads a report's payload, with the checks of ParseGrant in the
 // same order and the limit MaxReport.
 func ParseReport(payload []byte) (*Report, error) {
-	panic("not implemented")
+	r := new(Report)
+	if err := parseInto(payload, MaxReport, r, r.Validate); err != nil {
+		return nil, err
+	}
+	return r, nil
 }

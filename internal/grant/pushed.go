@@ -18,7 +18,7 @@ var ErrStatement = errors.New("grant: the pushed file's tunnel statement is refu
 // with the envelopes placed as they are and no other bytes. It does not open
 // the envelopes. It returns ErrSize if the file would exceed MaxPushed.
 func MarshalPushed(statement []byte, grants [][]byte) ([]byte, error) {
-	panic("not implemented")
+	return buildPushed(Format, statement, grants, MaxPushed)
 }
 
 // Pushed is what red takes from a pushed file.
@@ -62,5 +62,5 @@ type Rejected struct {
 //
 // OpenPushed checks nothing about time or serial numbers.
 func OpenPushed(file []byte, adminKey, redKey signed.PublicKey) (*Pushed, error) {
-	panic("not implemented")
+	return openPushed(file, adminKey, redKey)
 }

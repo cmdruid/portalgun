@@ -1,0 +1,196 @@
+package grant
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/signed"
+)
+
+// The rules a refusal can name. Each is a fixed text; none holds input.
+const (
+	ruleNil           = "no value"
+	ruleOldestFormat  = "oldest_format is not from 1 to format"
+	rulePortal        = "portal is not one label"
+	ruleKey           = "key is not an Ed25519 public key in its accepted form"
+	ruleTunnel        = "tunnel is not tunnel.<zone>"
+	ruleSerial        = "serial is below 1"
+	ruleSigned        = "signed is below 1"
+	ruleExpires       = "expires is not after signed"
+	ruleWildcard      = "wildcard is not one label"
+	ruleWildcardRsvd  = "wildcard label is reserved"
+	ruleWildcardZone  = "wildcard and zone do not make a name"
+	ruleEntriesNil    = "entries is nil"
+	ruleKind          = "entry is of an unknown kind"
+	ruleStaticName    = "static name is not one label under the zone"
+	ruleStaticRsvd    = "static name uses a reserved label"
+	ruleStaticWild    = "static name uses the wildcard label"
+	ruleFixedNoWild   = "fixed entry without a wildcard"
+	ruleFixedName     = "fixed name is not one label under the wildcard"
+	ruleMode          = "mode is not open or link"
+	rulePort          = "port is not from 1 to 65535"
+	ruleGeneration    = "generation does not fit the mode"
+	ruleAccountName   = "account name does not match the pattern"
+	ruleAccountUID    = "account uid is 0 or 65534"
+	ruleStaticExtra   = "static or fixed entry carries random fields"
+	ruleNamesDup      = "a name appears twice in the grant"
+	ruleOrder         = "static and fixed entries are not in ascending order of name"
+	ruleRandomLast    = "random entry is not after the static and fixed entries"
+	ruleRandomTwo     = "more than one random entry"
+	ruleRandomNoWild  = "random entry without a wildcard"
+	ruleRandomEmpty   = "random names is empty"
+	ruleRandomName    = "random name is not one label under the wildcard"
+	ruleRandomSorted  = "random names are not in strictly ascending order"
+	ruleRandomPorts   = "random ports are not from 1 to 65535 with first not above last"
+	ruleRandomExtra   = "random entry carries a field of another kind"
+	ruleReportTime    = "time or state_created is below 1"
+	ruleHeldSerial    = "held serial is below 1"
+	ruleHeldHash      = "held hash is not base64url of 32 bytes"
+	ruleCertsNil      = "certificates is nil"
+	ruleCertName      = "certificate name is not a valid name"
+	ruleCertNumber    = "certificate number is out of range"
+	ruleCertError     = "certificate last_error is too long or not printable ASCII"
+	ruleCertDup       = "two certificates alike in name and wildcard"
+	ruleCertOrder     = "certificates are not in order"
+	ruleRefusalWhat   = "refusal what is not grant or statement"
+	ruleRefusalSerial = "refusal serial is negative"
+	ruleRefusalReason = "refusal reason is not 1 to 100 printable ASCII bytes"
+	ruleRefusalTime   = "refusal time is below 1"
+	ruleLinksNil      = "links is nil"
+	ruleLinkName      = "link name is not a valid name"
+	ruleLinkCount     = "link or session count is out of range"
+	ruleLinkDup       = "a link name appears twice"
+	ruleLinkOrder     = "links are not in ascending order"
+	ruleRequestsNil   = "requests is nil"
+	ruleRequestsMany  = "more than 16 requests"
+	ruleRequestID     = "request id is not 32 lower-case hex digits"
+	ruleRequestDup    = "a request id appears twice"
+	ruleRequestOrder  = "requests are not in ascending order of id"
+	ruleRequestName   = "request name is not a valid name"
+	ruleRequestPort   = "request port is not from 1024 to 65535"
+	ruleRequestMode   = "request mode is not open or link"
+	ruleRequestMade   = "request made is below 1"
+	ruleRequestUID    = "more than four requests from one uid"
+	ruleTunnelStmt    = "grant tunnel differs from the statement's"
+	rulePortalKeyDup  = "portal key already taken by an earlier grant"
+	ruleStmtKey       = "statement names another tunnel key"
+)
+
+var accountPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+func invalid(rule string) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, rule)
+}
+
+func checkFormat(f int) error {
+	if f < OldestFormat || f > Format {
+		return ErrFormat
+	}
+	return nil
+}
+
+func validKey(text string) bool {
+	_, err := signed.ParsePublicKey(signed.Ed25519, text)
+	return err == nil
+}
+
+// tunnelZone returns the zone of a "tunnel.<zone>" name.
+func tunnelZone(tunnel string) (names.Name, bool) {
+	n, err := names.Parse(tunnel)
+	if err != nil {
+		return names.Name{}, false
+	}
+	labels := n.Labels()
+	if len(labels) < 2 || labels[0] != "tunnel" {
+		return names.Name{}, false
+	}
+	z, err := names.Parse(strings.Join(labels[1:], "."))
+	if err != nil {
+		return names.Name{}, false
+	}
+	return z, true
+}
+
+func checkTimes(serial, signedAt, expires int64) error {
+	if serial < 1 {
+		return invalid(ruleSerial)
+	}
+	if signedAt < 1 {
+		return invalid(ruleSigned)
+	}
+	if expires <= signedAt {
+		return invalid(ruleExpires)
+	}
+	return nil
+}
+
+func validAccount(a Account) error {
+	if !accountPattern.MatchString(a.Name) {
+		return invalid(ruleAccountName)
+	}
+	if a.UID == 0 || a.UID == 65534 {
+		return invalid(ruleAccountUID)
+	}
+	return nil
+}
+
+func printable(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7E {
+			return false
+		}
+	}
+	return true
+}
+
+// canonical writes v in the one accepted spelling.
+func canonical(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+func canonicalLimited(v any, limit int) ([]byte, error) {
+	out := canonical(v)
+	if out == nil {
+		return nil, ErrSpelling
+	}
+	if len(out) > limit {
+		return nil, ErrSize
+	}
+	return out, nil
+}
+
+// parseInto applies the steps shared by the Parse functions.
+func parseInto(payload []byte, limit int, v any, validate func() error) error {
+	if len(payload) > limit {
+		return ErrSize
+	}
+	if len(payload) == 0 || payload[0] != '{' {
+		return ErrSpelling
+	}
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return ErrSpelling
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return ErrSpelling
+	}
+	if err := validate(); err != nil {
+		return err
+	}
+	if !bytes.Equal(canonical(v), payload) {
+		return ErrSpelling
+	}
+	return nil
+}

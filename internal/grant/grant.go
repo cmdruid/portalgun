@@ -20,9 +20,11 @@
 package grant
 
 import (
+	"crypto/sha256"
 	"errors"
 
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/signed"
 )
 
 const (
@@ -147,19 +149,26 @@ type Grant struct {
 //   - No name appears twice in the grant, in any entry.
 //   - An entry of any other Kind is invalid.
 func (g *Grant) Validate() error {
-	panic("not implemented")
+	return g.validate()
 }
 
 // Zone returns the zone of a valid grant: Tunnel without its first label. It
 // returns the zero Name if Tunnel is not valid.
 func (g *Grant) Zone() names.Name {
-	panic("not implemented")
+	if g == nil {
+		return names.Name{}
+	}
+	z, _ := tunnelZone(g.Tunnel)
+	return z
 }
 
 // Marshal validates g and returns its payload in the one accepted spelling.
 // It returns ErrSize if the payload would exceed MaxGrant.
 func (g *Grant) Marshal() ([]byte, error) {
-	panic("not implemented")
+	if err := g.Validate(); err != nil {
+		return nil, err
+	}
+	return canonicalLimited(g, MaxGrant)
 }
 
 // ParseGrant reads a grant's payload. In order: ErrSize if it is longer than
@@ -167,11 +176,16 @@ func (g *Grant) Marshal() ([]byte, error) {
 // the result of Validate; ErrSpelling if it is not byte for byte what Marshal
 // writes for the same content.
 func ParseGrant(payload []byte) (*Grant, error) {
-	panic("not implemented")
+	g := new(Grant)
+	if err := parseInto(payload, MaxGrant, g, g.Validate); err != nil {
+		return nil, err
+	}
+	return g, nil
 }
 
 // Hash returns the hash by which a grant or a statement is known: the SHA-256
 // of its payload, as base64url without padding.
 func Hash(payload []byte) string {
-	panic("not implemented")
+	sum := sha256.Sum256(payload)
+	return signed.EncodeText(sum[:])
 }
