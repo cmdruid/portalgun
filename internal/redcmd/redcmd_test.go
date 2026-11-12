@@ -201,7 +201,11 @@ func TestRoundTrip(t *testing.T) {
 // pushedFile signs a statement for redKey and one grant, and returns the file.
 func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []byte {
 	t.Helper()
-	st, err := (&grant.Statement{Format: 1, Tunnel: "tunnel." + zoneName, TunnelKey: redKey.String(), Serial: 1, Signed: 1000, Expires: 2000}).Marshal()
+	// Signed now, as the admin signs: red judges a file by its clock, here
+	// the machine's (SPEC §10).
+	now := time.Now().Unix()
+	expires := now + 30*24*3600
+	st, err := (&grant.Statement{Format: 1, Tunnel: "tunnel." + zoneName, TunnelKey: redKey.String(), Serial: 1, Signed: now, Expires: expires}).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +223,7 @@ func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []by
 	}
 	g, err := (&grant.Grant{
 		Format: 1, OldestFormat: 1, Portal: "p", PortalKey: ps.Public().String(),
-		Tunnel: "tunnel." + zoneName, Serial: 1, Signed: 1000, Expires: 2000,
+		Tunnel: "tunnel." + zoneName, Serial: 1, Signed: now, Expires: expires,
 		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: "a." + zoneName, Mode: grant.ModeOpen, Port: 8080}},
 	}).Marshal()
 	if err != nil {

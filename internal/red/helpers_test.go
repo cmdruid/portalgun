@@ -102,6 +102,20 @@ type fixture struct {
 	addr   string
 	cancel context.CancelFunc
 	served chan error
+	// signedAt, if set, is the signing time of every statement and grant
+	// the fixture makes, which then expire 30 days later, as the admin's
+	// do. Zero gives the fixed times 1000 and 2000, for a Red loaded
+	// directly, which judges no time. A service judges a file by its clock
+	// (SPEC §10), so a host sets this to its clock's time.
+	signedAt int64
+}
+
+// times returns the signing and expiry times of what the fixture makes.
+func (f *fixture) times() (signedAt, expires int64) {
+	if f.signedAt == 0 {
+		return 1000, 2000
+	}
+	return f.signedAt, f.signedAt + 30*24*3600
 }
 
 type fixtureOpts struct {
@@ -155,7 +169,8 @@ func mustName(t testing.TB, s string) names.Name {
 // statement returns a statement's envelope naming key, signed by signer.
 func (f *fixture) statement(serial int64, key signed.PublicKey, signer signed.Signer) []byte {
 	f.t.Helper()
-	p, err := (&grant.Statement{Format: 1, Tunnel: tunnelHost, TunnelKey: key.String(), Serial: serial, Signed: 1000, Expires: 2000}).Marshal()
+	at, exp := f.times()
+	p, err := (&grant.Statement{Format: 1, Tunnel: tunnelHost, TunnelKey: key.String(), Serial: serial, Signed: at, Expires: exp}).Marshal()
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -182,9 +197,10 @@ func (f *fixture) grantSigned(p *testPortal, serial int64, signer signed.Signer,
 	f.t.Helper()
 	hosts = append([]string(nil), hosts...)
 	sort.Strings(hosts)
+	at, exp := f.times()
 	g := &grant.Grant{
 		Format: 1, OldestFormat: 1, Portal: p.name, PortalKey: p.pub.String(),
-		Tunnel: tunnelHost, Serial: serial, Signed: 1000, Expires: 2000,
+		Tunnel: tunnelHost, Serial: serial, Signed: at, Expires: exp,
 		Entries: []grant.Entry{},
 	}
 	for _, h := range hosts {

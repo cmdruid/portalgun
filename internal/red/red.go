@@ -115,8 +115,26 @@ func New(cfg Config) (*Red, error) {
 // sent the new one, and the new statement if that changed. A tunnel whose
 // portal is no longer in the file is closed. Connections for a name its
 // portal's grant no longer covers are closed, and new ones refused.
+//
+// Load judges form only: it applies no rule of time or order. The service
+// applies those (grant.AcceptPushed) and then calls LoadJudged.
 func (r *Red) Load(pushed []byte) (*grant.Pushed, error) {
 	return r.impl.load(pushed)
+}
+
+// ErrNotJudged is returned by LoadJudged for a file with no statement, or
+// whose statement names another tunnel key than red's.
+var ErrNotJudged = errors.New("red: not a judged file for this red")
+
+// LoadJudged puts in force a file that has already been judged: p is what
+// grant.OpenPushed returned for it, with this red's keys, after whatever
+// further rules the caller applied (the service applies grant.AcceptPushed).
+// Exactly p.Grants are taken: a grant the judgement left out does not come
+// back. It takes effect as Load's change does. It returns ErrNotJudged, and
+// changes nothing, if p has no statement or the statement does not name
+// red's own key.
+func (r *Red) LoadJudged(p *grant.Pushed) error {
+	return r.impl.loadJudged(p)
 }
 
 // Serve accepts connections from ln until ctx ends or ln fails, and handles

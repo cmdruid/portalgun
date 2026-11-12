@@ -40,6 +40,10 @@ const (
 	ReasonStatement = "statement" // the tunnel statement does not verify, or names another key
 	ReasonState     = "state"     // red could not write its state
 	ReasonBusy      = "busy"      // red could not take the file now
+	ReasonExpired   = "expired"   // the statement has expired by red's clock
+	ReasonFuture    = "future"    // signed, or numbered, too far ahead of red's clock
+	ReasonOlder     = "older"     // older than the file red holds, or another statement with its number
+	ReasonLifetime  = "lifetime"  // the statement is valid for longer than the longest lifetime
 )
 
 // The reasons one grant is left out. In an answer, LeftOut's Reason is one of
@@ -50,6 +54,7 @@ const (
 	GrantTunnel    = "tunnel"           // names another tunnel than the statement
 	GrantPortalKey = "portal-key-taken" // an earlier grant has the same portal key
 	GrantNameHeld  = "name-held"        // an earlier grant holds a name or wildcard
+	GrantOtherPush = "other-push"       // not signed with the file's statement
 	GrantOther     = "other"            // any other reason
 )
 
@@ -126,17 +131,21 @@ func NewRefused(file []byte, reason string) Answer {
 	return Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Refused, Reason: reason, LeftOut: []LeftOut{}}
 }
 
-// NewAnswer builds the answer for file from what grant.OpenPushed returned
-// for it, p and err. It is a pure function. If err is not nil the file is
-// refused and p is ignored: grant.ErrStatement (whatever it wraps) gives
-// "statement", grant.ErrSize "size", grant.ErrFormat "format",
-// grant.ErrSpelling "spelling", and any other error "spelling". Otherwise
+// NewAnswer builds the answer for file from what red's judgement of it
+// returned, p and err: grant.OpenPushed and then grant.AcceptPushed. It is a
+// pure function. If err is not nil the file is refused and p is ignored:
+// grant.ErrStatement (whatever it wraps) gives "statement", grant.ErrSize
+// "size", grant.ErrFormat "format", grant.ErrSpelling "spelling";
+// grant.ErrExpired "expired", grant.ErrFuture and grant.ErrSerialAhead
+// "future", grant.ErrSerialLower and grant.ErrSerialReused "older",
+// grant.ErrLifetime "lifetime"; and any other error "spelling". Otherwise
 // the file is accepted and each p.Rejected becomes a LeftOut: a signature
 // that does not verify gives "signature"; an envelope, size, spelling,
 // format or other rule of the grant "form"; a grant naming another tunnel
 // than the statement "tunnel"; a portal key already taken "portal-key-taken";
-// a name or wildcard already held "name-held"; anything else "other". A nil
-// p with a nil err counts as a refused file ("spelling").
+// a name or wildcard already held "name-held"; a grant not signed with the
+// statement "other-push"; anything else "other". A nil p with a nil err
+// counts as a refused file ("spelling").
 func NewAnswer(file []byte, p *grant.Pushed, err error) Answer {
 	if err != nil || p == nil {
 		return NewRefused(file, fileReason(err))
@@ -158,6 +167,14 @@ func fileReason(err error) string {
 		return ReasonFormat
 	case errors.Is(err, grant.ErrSpelling):
 		return ReasonSpelling
+	case errors.Is(err, grant.ErrExpired):
+		return ReasonExpired
+	case errors.Is(err, grant.ErrFuture), errors.Is(err, grant.ErrSerialAhead):
+		return ReasonFuture
+	case errors.Is(err, grant.ErrSerialLower), errors.Is(err, grant.ErrSerialReused):
+		return ReasonOlder
+	case errors.Is(err, grant.ErrLifetime):
+		return ReasonLifetime
 	}
 	return ReasonSpelling
 }
@@ -172,6 +189,8 @@ func grantReason(err error) string {
 		return GrantPortalKey
 	case errors.Is(err, grant.ErrNameHeld):
 		return GrantNameHeld
+	case errors.Is(err, grant.ErrOtherPush):
+		return GrantOtherPush
 	case errors.Is(err, grant.ErrInvalid):
 		return GrantForm
 	case errors.Is(err, signed.ErrForm), errors.Is(err, signed.ErrSize),
@@ -184,7 +203,8 @@ func grantReason(err error) string {
 
 func validFileReason(s string) bool {
 	switch s {
-	case ReasonSize, ReasonSpelling, ReasonFormat, ReasonStatement, ReasonState, ReasonBusy:
+	case ReasonSize, ReasonSpelling, ReasonFormat, ReasonStatement, ReasonState, ReasonBusy,
+		ReasonExpired, ReasonFuture, ReasonOlder, ReasonLifetime:
 		return true
 	}
 	return false
@@ -192,7 +212,7 @@ func validFileReason(s string) bool {
 
 func validGrantReason(s string) bool {
 	switch s {
-	case GrantSignature, GrantForm, GrantTunnel, GrantPortalKey, GrantNameHeld, GrantOther:
+	case GrantSignature, GrantForm, GrantTunnel, GrantPortalKey, GrantNameHeld, GrantOtherPush, GrantOther:
 		return true
 	}
 	return false

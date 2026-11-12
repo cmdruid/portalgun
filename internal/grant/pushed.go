@@ -20,6 +20,9 @@ var (
 	// ErrNameHeld: an earlier grant in the file holds one of its names or
 	// its wildcard.
 	ErrNameHeld = invalid(ruleNameHeld)
+	// ErrOtherPush: the grant's signing time is not the statement's, so it
+	// was not signed in the same push (AcceptPushed).
+	ErrOtherPush = invalid(ruleOtherPush)
 )
 
 // MarshalPushed builds the file pushed to red from a statement's envelope and
@@ -39,6 +42,9 @@ type Pushed struct {
 	// it came in, which red hands to portals as it is.
 	Statement         *Statement
 	StatementEnvelope []byte
+	// StatementPayload is the statement's payload, whose Hash identifies
+	// the statement (AcceptStatement).
+	StatementPayload []byte
 	// Grants are the grants that passed, in the file's order.
 	Grants []PushedGrant
 	// Rejected are the grants left out, in the file's order.

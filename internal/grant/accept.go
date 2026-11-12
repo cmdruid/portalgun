@@ -215,3 +215,74 @@ func accept(serial, signed, expires int64, payload []byte, held Accepted, now in
 	}
 	return out, nil
 }
+
+// AcceptPushed decides whether red may take p, a pushed file that has passed
+// OpenPushed, in place of the file whose statement it holds (SPEC §10, "what
+// red accepts"). held is what red remembers of the statement in force, the
+// zero Accepted if it holds none, and now is red's time in seconds since
+// 1970.
+//
+// The file's statement is judged by AcceptStatement, the rules a blue portal
+// applies: a refusal is returned as AcceptStatement's error (ErrLifetime,
+// ErrFuture, ErrExpired, ErrSerialAhead, ErrSerialLower, ErrSerialReused),
+// with held, and p is left as it was. Otherwise the grants that were not
+// signed with the statement are left out (KeepSamePush), and AcceptPushed
+// returns what to hold from now on: the statement's Accepted.
+//
+// It checks nothing else about the grants' times: each portal judges its own
+// grant.
+func AcceptPushed(p *Pushed, held Accepted, now int64) (Accepted, error) {
+	if p == nil {
+		return held, ErrExpired
+	}
+	out, err := AcceptStatement(p.Statement, p.StatementPayload, held, now)
+	if err != nil {
+		return held, err
+	}
+	KeepSamePush(p)
+	return out, nil
+}
+
+// KeepSamePush moves each grant of p whose Signed is not its statement's
+// Signed from p.Grants to p.Rejected, with ErrOtherPush, at its place in the
+// file, keeping p.Rejected in ascending order of Index. The admin signs a
+// statement and its grants in one push at one time; the file itself is not
+// signed, so a grant signed at another time was put beside the statement by
+// someone else. It applies no rule of time, so it may be applied to a stored
+// file that was accepted when it arrived.
+func KeepSamePush(p *Pushed) {
+	if p == nil || p.Statement == nil {
+		return
+	}
+	total := len(p.Grants) + len(p.Rejected)
+	kept := make([]PushedGrant, 0, len(p.Grants))
+	rejected := make([]Rejected, 0, total)
+	g, r := 0, 0
+	for i := 0; i < total; i++ {
+		if r < len(p.Rejected) && p.Rejected[r].Index == i {
+			rejected = append(rejected, p.Rejected[r])
+			r++
+			continue
+		}
+		if g >= len(p.Grants) {
+			break // not reached: every grant of the file is in one list
+		}
+		pg := p.Grants[g]
+		g++
+		if pg.Grant == nil || pg.Grant.Signed != p.Statement.Signed {
+			rejected = append(rejected, Rejected{Index: i, Err: ErrOtherPush})
+			continue
+		}
+		kept = append(kept, pg)
+	}
+	// Not reached for a Pushed from OpenPushed, whose lists hold every place
+	// in the file once: what the walk did not reach stays in its list, except
+	// that a grant not signed with the statement is never kept.
+	for _, pg := range p.Grants[g:] {
+		if pg.Grant != nil && pg.Grant.Signed == p.Statement.Signed {
+			kept = append(kept, pg)
+		}
+	}
+	rejected = append(rejected, p.Rejected[r:]...)
+	p.Grants, p.Rejected = kept, rejected
+}

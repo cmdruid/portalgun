@@ -116,6 +116,24 @@ func (s *state) load(pushed []byte) (*grant.Pushed, error) {
 		s.log.Warn("pushed file refused; the file in force is kept", "reason", pushedReason(err))
 		return nil, err
 	}
+	s.install(p)
+	return p, nil
+}
+
+// loadJudged is LoadJudged.
+func (s *state) loadJudged(p *grant.Pushed) error {
+	if p == nil || p.Statement == nil || p.Statement.TunnelKey != s.id.Public().String() {
+		return ErrNotJudged
+	}
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	s.install(p)
+	return nil
+}
+
+// install puts exactly p's grants in force in one step. The caller holds
+// loadMu.
+func (s *state) install(p *grant.Pushed) {
 	nf := &file{
 		statement: p.StatementEnvelope,
 		grants:    make(map[signed.PublicKey]*portalGrant, len(p.Grants)),
@@ -188,7 +206,6 @@ func (s *state) load(pushed []byte) (*grant.Pushed, error) {
 		s.log.Warn("grant left out of the pushed file", "index", rj.Index, "reason", grantReason(rj.Err))
 	}
 	s.log.Info("pushed file loaded", "grants", len(p.Grants), "rejected", len(p.Rejected))
-	return p, nil
 }
 
 // pushedReason is a fixed text for why a pushed file was refused. The errors
@@ -215,6 +232,8 @@ func grantReason(err error) string {
 		return "signature does not verify"
 	case errors.Is(err, signed.ErrForm), errors.Is(err, signed.ErrSize):
 		return "envelope refused"
+	case errors.Is(err, grant.ErrOtherPush):
+		return "not signed with the statement"
 	case errors.Is(err, grant.ErrInvalid):
 		return "grant invalid"
 	case errors.Is(err, grant.ErrFormat):

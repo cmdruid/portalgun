@@ -683,7 +683,7 @@ func TestRedInitPreparedRefusals(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			f := newFixture(t)
 			key := f.adminKeyFromInit()
-			h := startRed(t, key)
+			h := startRed(t, key, f.clk)
 			f.tr.inner = h
 			row.mut(f.res)
 			r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
@@ -717,7 +717,7 @@ func TestRedInitPreparedRecords(t *testing.T) {
 func TestIssuedBeforePush(t *testing.T) {
 	f := newFixture(t)
 	key := f.adminKeyFromInit()
-	h := startRed(t, key)
+	h := startRed(t, key, f.clk)
 	down := func(context.Context, string, []byte) ([]byte, error) { return nil, errors.New("unreachable") }
 	f.tr.inner = transportFunc(down)
 	if r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String()); r.code != 3 {

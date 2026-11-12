@@ -93,7 +93,7 @@ func openPushed(file []byte, adminKey, redKey signed.PublicKey) (*Pushed, error)
 	if st.TunnelKey != redKey.String() {
 		return nil, fmt.Errorf("%w: %w", ErrStatement, invalid(ruleStmtKey))
 	}
-	out := &Pushed{Statement: st, StatementEnvelope: stmtEnv, Grants: []PushedGrant{}, Rejected: []Rejected{}}
+	out := &Pushed{Statement: st, StatementEnvelope: stmtEnv, StatementPayload: payload, Grants: []PushedGrant{}, Rejected: []Rejected{}}
 	taken := make(map[string]bool)
 	held := make(map[string]bool) // every name and wildcard an accepted grant holds
 	for i, g := range pf.Grants {

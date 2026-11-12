@@ -112,5 +112,24 @@ func FuzzOpenPushed(f *testing.F) {
 				t.Fatalf("grant envelope does not open: %v", err)
 			}
 		}
+		// What red then applies: whatever it decides, no grant of another
+		// push is kept and every place in the file is in one list, in order.
+		total := len(p.Grants) + len(p.Rejected)
+		if _, err := AcceptPushed(p, Accepted{}, p.Statement.Signed); err != nil {
+			return
+		}
+		if len(p.Grants)+len(p.Rejected) != total {
+			t.Fatal("AcceptPushed lost a grant")
+		}
+		for _, g := range p.Grants {
+			if g.Grant.Signed != p.Statement.Signed {
+				t.Fatal("a grant of another push was kept")
+			}
+		}
+		for i := 1; i < len(p.Rejected); i++ {
+			if p.Rejected[i].Index <= p.Rejected[i-1].Index {
+				t.Fatal("rejected grants out of order")
+			}
+		}
 	})
 }

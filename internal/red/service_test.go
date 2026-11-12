@@ -51,7 +51,9 @@ func newHost(t *testing.T) *host {
 		t.Fatal(err)
 	}
 	h := &host{
-		fixture: &fixture{t: t, admin: admin, redPub: pub},
+		// The service judges files by the machine's clock unless a test
+		// gives it one, and then sets signedAt to that clock's time.
+		fixture: &fixture{t: t, admin: admin, redPub: pub, signedAt: time.Now().Unix()},
 		state:   dir,
 		spool:   filepath.Join(t.TempDir(), "spool"),
 		log:     &syncBuffer{},

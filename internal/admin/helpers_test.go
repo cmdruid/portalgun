@@ -160,7 +160,10 @@ func (h *redHost) Status(ctx context.Context, _ string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func startRed(t *testing.T, adminKey signed.PublicKey) *redHost {
+// startRed runs red's service on its own state and spool. clk is the admin's
+// clock: red judges a pushed file by its time (SPEC §10), and the admin
+// signs by its own, so the two share one.
+func startRed(t *testing.T, adminKey signed.PublicKey, clk *testutil.Clock) *redHost {
 	t.Helper()
 	dir, err := state.Open(filepath.Join(t.TempDir(), "red"))
 	if err != nil {
@@ -182,7 +185,7 @@ func startRed(t *testing.T, adminKey signed.PublicKey) *redHost {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- red.RunService(ctx, red.ServiceConfig{State: dir, Spool: h.spool, Listener: ln, Poll: 2 * time.Millisecond})
+		done <- red.RunService(ctx, red.ServiceConfig{State: dir, Spool: h.spool, Listener: ln, Poll: 2 * time.Millisecond, Clock: clk})
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -294,7 +297,7 @@ func (f *fixture) initRed(adminOverride *signed.PublicKey) {
 	if adminOverride != nil {
 		key = *adminOverride
 	}
-	f.red = startRed(f.t, key)
+	f.red = startRed(f.t, key, f.clk)
 	f.tr.inner = f.red
 	f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
 }

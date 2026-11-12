@@ -31,7 +31,8 @@ type verdict struct {
 func fileReason(reason string) string {
 	switch reason {
 	case push.ReasonSize, push.ReasonSpelling, push.ReasonFormat,
-		push.ReasonStatement, push.ReasonState, push.ReasonBusy:
+		push.ReasonStatement, push.ReasonState, push.ReasonBusy,
+		push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime:
 		return reason
 	}
 	return "other"
@@ -41,7 +42,7 @@ func fileReason(reason string) string {
 func grantReason(reason string) string {
 	switch reason {
 	case push.GrantSignature, push.GrantForm, push.GrantTunnel,
-		push.GrantPortalKey, push.GrantNameHeld, push.GrantOther:
+		push.GrantPortalKey, push.GrantNameHeld, push.GrantOtherPush, push.GrantOther:
 		return reason
 	}
 	return push.GrantOther

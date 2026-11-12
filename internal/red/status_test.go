@@ -26,6 +26,7 @@ func statusHost(t *testing.T) (*host, *testutil.Clock) {
 	h := newHost(t)
 	c := testutil.NewClock(time.Unix(startTime, 0))
 	h.clock = c
+	h.signedAt = startTime // files signed now by the service's clock
 	h.statusEvery = time.Minute
 	return h, c
 }

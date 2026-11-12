@@ -53,8 +53,9 @@ type ServiceConfig struct {
 	HelloTimeout time.Duration
 	// Log receives fixed lines with no input in them. Nil discards it.
 	Log *slog.Logger
-	// Clock gives the time for sweeping the spool, for the notes about each
-	// portal and for the status document. Nil is the system's.
+	// Clock gives the time for judging a pushed file, for sweeping the
+	// spool, for the notes about each portal and for the status document.
+	// Nil is the system's.
 	Clock clock.Clock
 	// StatusEvery is the least time between two writes of one portal's
 	// status record, whatever the reason to write. Default one minute.
@@ -65,15 +66,22 @@ type ServiceConfig struct {
 // loads the configuration and the tunnel key that Init wrote
 // (ErrNotInitialised if they are missing), makes a Red whose tunnel name is
 // "tunnel.<zone>", and, if the state holds a file "pushed", loads it; a
-// stored file that no longer loads is logged and treated as absent.
+// stored file that no longer loads is logged and treated as absent. A stored
+// file is not judged by the rules of time again (it was when it arrived, and
+// each portal judges what red hands it), but its grants not signed with its
+// statement are left out again (grant.KeepSamePush), and its statement is
+// what red holds: a file pushed later must not be older (SPEC §10, "what red
+// accepts"). One line is logged if that statement has expired.
 //
 // It serves on the listener only once a first file has been loaded, from the
 // state or from the spool. Every Poll it takes the oldest file from the spool
-// (push.Next), one at a time, and judges it with grant.OpenPushed. A file
-// refused as a whole is answered "refused" with the reason and changes
+// (push.Next), one at a time, and judges it with grant.OpenPushed and then
+// grant.AcceptPushed, by the clock and against the statement it holds. A
+// file refused as a whole is answered "refused" with the reason and changes
 // nothing. A file accepted is first written to the state (the file in force
-// to "pushed.prev", the new one to "pushed") and only then loaded; then the
-// answer "accepted" lists the grants left out. If the state cannot be
+// to "pushed.prev", the new one to "pushed") and only then loaded, with
+// exactly the grants the judgement kept; then the answer "accepted" lists
+// the grants left out. If the state cannot be
 // written the answer is "refused" with reason "state" and nothing is loaded.
 // A file identical to the one in force changes the state not at all. The
 // spool is swept now and then of answers nobody collected.
@@ -255,22 +263,36 @@ type service struct {
 	own    signed.PublicKey
 	loaded bool // a file has been loaded
 	rec    *recorder
+	// held is what red remembers of the statement of the file in force,
+	// which a pushed file's statement is judged against; the zero Accepted
+	// while it holds none.
+	held grant.Accepted
 
 	spoolBad bool // the last look at the spool failed, and was logged
 }
 
-// loadStored loads the file kept in the state, if there is one.
+// loadStored loads the file kept in the state, if there is one, without the
+// rules of time, and holds its statement.
 func (s *service) loadStored() {
 	b, err := s.cfg.State.Read(pushedFile, grant.MaxPushed)
 	if errors.Is(err, fs.ErrNotExist) {
 		return
 	}
+	var p *grant.Pushed
 	if err == nil {
-		_, err = s.r.Load(b)
+		p, err = grant.OpenPushed(b, s.admin, s.own)
+	}
+	if err == nil {
+		grant.KeepSamePush(p)
+		err = s.r.LoadJudged(p)
 	}
 	if err != nil {
 		s.log.Warn("the stored pushed file does not load; carrying on without it")
 		return
+	}
+	s.held = grant.Accepted{Serial: p.Statement.Serial, Hash: grant.Hash(p.StatementPayload)}
+	if s.cfg.Clock.Now().Unix() >= p.Statement.Expires {
+		s.log.Warn("the stored pushed file's statement has expired; portals will refuse it until a new file is pushed")
 	}
 	s.loaded = true
 }
@@ -330,12 +352,16 @@ func (s *service) status(id string) {
 // take judges a file, and if it is accepted writes it to the state and
 // loads it. It returns the answer.
 func (s *service) take(file []byte) push.Answer {
-	if _, err := grant.OpenPushed(file, s.admin, s.own); err != nil {
+	p, err := grant.OpenPushed(file, s.admin, s.own)
+	var held grant.Accepted
+	if err == nil {
+		held, err = grant.AcceptPushed(p, s.held, s.cfg.Clock.Now().Unix())
+	}
+	if err != nil {
 		a := push.NewAnswer(file, nil, err)
 		s.log.Warn("a pushed file was refused", "reason", a.Reason)
 		return a
 	}
-	// Load judges the file again, with the same result.
 	cur, rerr := s.cfg.State.Read(pushedFile, grant.MaxPushed)
 	had := rerr == nil
 	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
@@ -354,19 +380,21 @@ func (s *service) take(file []byte) push.Answer {
 			return push.NewRefused(file, push.ReasonState)
 		}
 	}
-	loaded, err := s.r.Load(file)
-	if err != nil {
-		// Not reached: the file was judged above. Put the state back.
+	// Only the grants the judgement kept are put in force.
+	if err := s.r.LoadJudged(p); err != nil {
+		// Not reached: OpenPushed checked the statement's key. Put the
+		// state back.
 		if had {
 			_ = s.cfg.State.Write(pushedFile, cur)
 		} else {
 			_ = s.cfg.State.Remove(pushedFile)
 		}
-		return push.NewAnswer(file, nil, err)
+		return push.NewRefused(file, push.ReasonStatement)
 	}
+	s.held = held
 	s.loaded = true
 	s.rec.sync() // restores the records of portals new to the file, removes the rest
-	a := push.NewAnswer(file, loaded, nil)
-	s.log.Info("a pushed file was accepted", "grants", len(loaded.Grants), "left_out", len(a.LeftOut))
+	a := push.NewAnswer(file, p, nil)
+	s.log.Info("a pushed file was accepted", "grants", len(p.Grants), "left_out", len(a.LeftOut))
 	return a
 }

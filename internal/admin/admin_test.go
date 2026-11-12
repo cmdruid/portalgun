@@ -92,7 +92,7 @@ func TestRedInitUnprepared(t *testing.T) {
 	if r.out != "" {
 		t.Fatalf("something was registered: %q", r.out)
 	}
-	h := startRed(t, key)
+	h := startRed(t, key, f.clk)
 	f.tr.inner = h
 	f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
 	inv, err := pairing.ParseInvite(f.runIn("", "red", "show", "r1").out)
@@ -241,7 +241,7 @@ func TestRefusedByRed(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := signed.ECDSASignerFromPEM(other)
-	f.red = startRed(t, s.Public())
+	f.red = startRed(t, s.Public(), f.clk)
 	f.tr.inner = f.red
 	r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
 	if r.code != 3 || !strings.Contains(r.out, "refused the file: "+push.ReasonStatement) {
@@ -324,6 +324,16 @@ func TestJudge(t *testing.T) {
 	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, 2); v.Detail != "busy" {
 		t.Fatalf("detail %q", v.Detail)
 	}
+	// Proves SPEC §10: the admin shows red's words for a file that is expired, dated ahead, older or too long-lived.
+	for _, word := range []string{push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime} {
+		if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, word }), nil, 2); v.Detail != word || v.Outcome != registry.OutcomeRefused {
+			t.Errorf("%s: outcome %s, detail %q", word, v.Outcome, v.Detail)
+		}
+	}
+	// Proves SPEC §10: the admin knows the word for a grant not signed with the file's statement.
+	if got := grantReason(push.GrantOtherPush); got != push.GrantOtherPush {
+		t.Errorf("other-push shown as %q", got)
+	}
 }
 
 // Proves SPEC §4 "serial numbers": the admin refuses to sign when its clock is behind, and a confirmed reset recovers.
@@ -335,7 +345,10 @@ func TestClockBehindAndReset(t *testing.T) {
 	var sg registry.Signing
 	f.withReg(func(r *registry.Registry) { sg, _ = r.GetSigning() })
 
-	f.clk.SetWall(f.clk.Now().Add(-time.Hour))
+	// Red holds what was signed by the clock before it was set back, and
+	// red accepts nothing signed more than two minutes ahead of its own
+	// clock, so the clock was at most that much ahead (SPEC §10).
+	f.clk.SetWall(f.clk.Now().Add(-90 * time.Second))
 	r := f.run("push")
 	if r.code != 1 || !strings.Contains(r.err, "--reset-clock") {
 		t.Fatalf("%d %q", r.code, r.err)
@@ -360,8 +373,13 @@ func TestClockBehindAndReset(t *testing.T) {
 		t.Fatal("a refused reset changed the record")
 	}
 
+	// The reset is made, and the push after it is signed with serial numbers
+	// below those red holds: red refuses it as older, and the change stays
+	// pending (SPEC §10: "after push --reset-clock the admin may wait up to
+	// two minutes before red accepts a file again").
 	got := f.runIn("reset\n", "push", "--reset-clock")
-	if got.code != 0 || !strings.Contains(got.out, "newest signing time on record: 20") {
+	if got.code != 3 || !strings.Contains(got.out, "newest signing time on record: 20") ||
+		!strings.Contains(got.out, "refused the file: "+push.ReasonOlder) {
 		t.Fatalf("%d %q", got.code, got.all())
 	}
 	f.withReg(func(r *registry.Registry) {
@@ -374,6 +392,9 @@ func TestClockBehindAndReset(t *testing.T) {
 			t.Fatalf("not logged: %+v", acts)
 		}
 	})
+	// Once the clock has passed the signing time red holds, a push goes
+	// through.
+	f.clk.Advance(2 * time.Minute)
 	f.must(0, "push")
 }
 

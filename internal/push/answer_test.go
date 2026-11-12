@@ -196,6 +196,56 @@ func TestNewAnswerUnmapped(t *testing.T) {
 	}
 }
 
+func TestNewAnswerAcceptance(t *testing.T) {
+	file := []byte("x")
+	rows := []struct {
+		err  error
+		want string
+	}{
+		// Proves SPEC §10: a file whose statement has expired by red's clock is refused with "expired".
+		{grant.ErrExpired, ReasonExpired},
+		// Proves SPEC §10: a file whose statement was signed more than two minutes ahead is refused with "future".
+		{grant.ErrFuture, ReasonFuture},
+		// Proves SPEC §10: a file whose statement's serial number is more than a day ahead is refused with "future".
+		{grant.ErrSerialAhead, ReasonFuture},
+		// Proves SPEC §10: a file with a lower serial number than the one red holds is refused with "older".
+		{grant.ErrSerialLower, ReasonOlder},
+		// Proves SPEC §10: another statement with the serial number red holds is refused with "older".
+		{grant.ErrSerialReused, ReasonOlder},
+		// Proves SPEC §10: a statement valid for longer than the longest lifetime is refused with "lifetime".
+		{grant.ErrLifetime, ReasonLifetime},
+	}
+	for _, r := range rows {
+		a := NewAnswer(file, nil, r.err)
+		if a.Result != Refused || a.Reason != r.want {
+			t.Errorf("%v: %+v, want refused for %q", r.err, a, r.want)
+			continue
+		}
+		b, err := a.Marshal()
+		if err != nil {
+			t.Errorf("%s: Marshal: %v", r.want, err)
+			continue
+		}
+		if got, err := ParseAnswer(b); err != nil || got.Reason != r.want {
+			t.Errorf("%s: ParseAnswer: %v", r.want, err)
+		}
+	}
+
+	// Proves SPEC §10: a grant not signed with the file's statement is left out with "other-push".
+	p := &grant.Pushed{Rejected: []grant.Rejected{{Index: 1, Err: grant.ErrNameHeld}, {Index: 2, Err: grant.ErrOtherPush}}}
+	a := NewAnswer(file, p, nil)
+	if a.Result != Accepted || len(a.LeftOut) != 2 || a.LeftOut[1] != (LeftOut{2, GrantOtherPush}) || a.LeftOut[0] != (LeftOut{1, GrantNameHeld}) {
+		t.Fatalf("other push: %+v", a)
+	}
+	b, err := a.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseAnswer(b); err != nil {
+		t.Errorf("ParseAnswer: %v", err)
+	}
+}
+
 func goodAnswer() Answer {
 	return Answer{Format: 1, Formats: []int{1}, File: FileHash([]byte("f")), Result: Accepted, LeftOut: []LeftOut{{2, GrantSignature}}}
 }
@@ -303,6 +353,15 @@ func FuzzParseAnswer(f *testing.F) {
 	b, _ = r.Marshal()
 	f.Add(b)
 	f.Add([]byte(`{"format":1,"formats":[1,2],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[]}`))
+	for _, reason := range []string{ReasonExpired, ReasonFuture, ReasonOlder, ReasonLifetime} {
+		r := NewRefused([]byte("x"), reason)
+		b, _ = r.Marshal()
+		f.Add(b)
+	}
+	o := goodAnswer()
+	o.LeftOut = []LeftOut{{0, GrantNameHeld}, {4, GrantOtherPush}}
+	b, _ = o.Marshal()
+	f.Add(b)
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`null`))
 	f.Fuzz(func(t *testing.T, in []byte) {

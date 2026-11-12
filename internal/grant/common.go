@@ -80,6 +80,7 @@ const (
 	rulePortalKeyDup  = "portal key already taken by an earlier grant"
 	ruleNameHeld      = "a name or wildcard already held by an earlier grant"
 	ruleStmtKey       = "statement names another tunnel key"
+	ruleOtherPush     = "grant not signed with the file's statement"
 )
 
 var accountPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
