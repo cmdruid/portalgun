@@ -95,6 +95,7 @@ func openPushed(file []byte, adminKey, redKey signed.PublicKey) (*Pushed, error)
 	}
 	out := &Pushed{Statement: st, StatementEnvelope: stmtEnv, Grants: []PushedGrant{}, Rejected: []Rejected{}}
 	taken := make(map[string]bool)
+	held := make(map[string]bool) // every name and wildcard an accepted grant holds
 	for i, g := range pf.Grants {
 		env := append([]byte(nil), g...)
 		gp, err := signed.Open(signed.Grant, env, adminKey, MaxGrant)
@@ -108,12 +109,45 @@ func openPushed(file []byte, adminKey, redKey signed.PublicKey) (*Pushed, error)
 		if err == nil && taken[gr.PortalKey] {
 			err = invalid(rulePortalKeyDup)
 		}
+		var claims []string
+		if err == nil {
+			claims = gr.claims()
+			for _, c := range claims {
+				if held[c] {
+					err = invalid(ruleNameHeld)
+					break
+				}
+			}
+		}
 		if err != nil {
 			out.Rejected = append(out.Rejected, Rejected{Index: i, Err: err})
 			continue
 		}
 		taken[gr.PortalKey] = true
+		for _, c := range claims {
+			held[c] = true
+		}
 		out.Grants = append(out.Grants, PushedGrant{Grant: gr, Envelope: env, Hash: Hash(gp)})
 	}
 	return out, nil
+}
+
+// claims lists what a valid grant holds that no other grant may: each of its
+// names, and its wildcard, written as the name "<label>.<zone>". A static
+// name and a wildcard's label can never be the same word (SPEC §5), which
+// writing the wildcard that way also catches.
+func (g *Grant) claims() []string {
+	var out []string
+	if g.Wildcard != "" {
+		out = append(out, g.Wildcard+"."+g.Zone().String())
+	}
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		if e.Kind == KindRandom {
+			out = append(out, e.Names...)
+		} else {
+			out = append(out, e.Name)
+		}
+	}
+	return out
 }

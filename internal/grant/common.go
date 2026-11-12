@@ -78,6 +78,7 @@ const (
 	ruleRequestUID    = "more than four requests from one uid"
 	ruleTunnelStmt    = "grant tunnel differs from the statement's"
 	rulePortalKeyDup  = "portal key already taken by an earlier grant"
+	ruleNameHeld      = "a name or wildcard already held by an earlier grant"
 	ruleStmtKey       = "statement names another tunnel key"
 )
 

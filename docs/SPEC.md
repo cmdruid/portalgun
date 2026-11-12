@@ -1893,7 +1893,8 @@ operator needs: everything it knows arrives by push.
     last error as a short text.
   - A report that is not valid in any part is refused whole.
   - Red's check of each grant in a pushed file is the admin's signature
-    and the grant's form.
+    and the grant's form, and that it holds no name or wildcard that an
+    earlier grant in the file holds.
   - Sizes: a tunnel statement at most 4 kB, a report 256 kB, a pushed file
     16 MB.
 - **Report:** format version; the portal's public key; the fields of §4.

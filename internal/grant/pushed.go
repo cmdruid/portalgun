@@ -56,9 +56,10 @@ type Rejected struct {
 // TunnelKey (ErrStatement wrapping the cause).
 //
 // Each grant is then checked alone: it must open as a Grant under adminKey
-// with the limit MaxGrant, parse, name the same Tunnel as the statement, and
-// not be for a PortalKey that an earlier grant in the file already took. A
-// grant that fails is listed in Rejected and does not affect the others.
+// with the limit MaxGrant, parse, name the same Tunnel as the statement, not
+// be for a PortalKey that an earlier grant in the file already took, and
+// hold no name or wildcard that an earlier grant in the file holds. A grant
+// that fails is listed in Rejected and does not affect the others.
 //
 // OpenPushed checks nothing about time or serial numbers.
 func OpenPushed(file []byte, adminKey, redKey signed.PublicKey) (*Pushed, error) {

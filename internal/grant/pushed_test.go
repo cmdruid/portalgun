@@ -37,7 +37,55 @@ func grantFor(t testing.TB, key signed.PublicKey, portal string) *Grant {
 	g := validGrant(t)
 	g.PortalKey = key.String()
 	g.Portal = portal
+	if portal != "alpha" {
+		// A second portal holds names of its own: no two grants in a file
+		// may hold the same name or the same wildcard.
+		g.Wildcard = ""
+		g.Entries = []Entry{{Kind: KindStatic, Name: portal + ".example.test", Mode: ModeOpen, Port: 3000}}
+	}
 	return g
+}
+
+// Proves SPEC §10: a grant that claims a name or a wildcard an earlier grant in the file holds is left out.
+func TestOpenPushedNameHeldTwice(t *testing.T) {
+	f := newPushedFixture(t)
+	a, err := ParseGrant(f.grantAP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone := a.Zone().String()
+	var static string
+	for _, e := range a.Entries {
+		if e.Kind == KindStatic {
+			static = e.Name
+		}
+	}
+	claims := map[string]func(g *Grant){
+		"the same static name": func(g *Grant) {
+			g.Entries = []Entry{{Kind: KindStatic, Name: static, Mode: ModeOpen, Port: 3000}}
+		},
+		"the same wildcard": func(g *Grant) { g.Wildcard, g.Entries = a.Wildcard, []Entry{} },
+		"a static name that is the other's wildcard label": func(g *Grant) {
+			g.Entries = []Entry{{Kind: KindStatic, Name: a.Wildcard + "." + zone, Mode: ModeOpen, Port: 3000}}
+		},
+	}
+	for what, change := range claims {
+		g := grantFor(t, f.portalB.Public(), "beta")
+		change(g)
+		p, err := g.Marshal()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		out, err := OpenPushed(f.file(t, f.grantA, seal(t, signed.Grant, p, f.admin)), f.adminKey, f.redKey)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if len(out.Grants) != 1 || len(out.Rejected) != 1 || out.Rejected[0].Index != 1 {
+			t.Errorf("%s: accepted %d, rejected %v; want the second grant left out", what, len(out.Grants), out.Rejected)
+			continue
+		}
+		wantRefusal(t, out.Rejected[0].Err, false, ruleNameHeld)
+	}
 }
 
 func newPushedFixture(t testing.TB) *pushedFixture {

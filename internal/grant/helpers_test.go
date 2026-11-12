@@ -29,7 +29,7 @@ func allRules() []string {
 		ruleLinkName, ruleLinkCount, ruleLinkDup, ruleLinkOrder, ruleRequestsNil,
 		ruleRequestsMany, ruleRequestID, ruleRequestDup, ruleRequestOrder,
 		ruleRequestName, ruleRequestPort, ruleRequestMode, ruleRequestMade,
-		ruleRequestUID, ruleTunnelStmt, rulePortalKeyDup, ruleStmtKey,
+		ruleRequestUID, ruleTunnelStmt, rulePortalKeyDup, ruleStmtKey, ruleNameHeld,
 	}
 }
 
