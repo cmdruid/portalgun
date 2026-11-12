@@ -63,17 +63,32 @@ func repoRoot() (string, error) {
 	}
 }
 
+// dnsSockets binds one loopback port for both UDP and TCP. The kernel picks
+// the UDP port; the same number may already be taken for TCP by another
+// test, so it tries again with a new one.
+func dnsSockets() (net.PacketConn, net.Listener, error) {
+	var last error
+	for range 20 {
+		pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			return nil, nil, err
+		}
+		ln, err := net.Listen("tcp", pc.LocalAddr().String())
+		if err == nil {
+			return pc, ln, nil
+		}
+		pc.Close()
+		last = err
+	}
+	return nil, nil, last
+}
+
 func startDNS() (*DNS, error) {
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	pc, ln, err := dnsSockets()
 	if err != nil {
 		return nil, err
 	}
 	addr := pc.LocalAddr().String()
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		pc.Close()
-		return nil, err
-	}
 	mux := dns.NewServeMux()
 	mux.HandleFunc(".", func(w dns.ResponseWriter, r *dns.Msg) {
 		m := new(dns.Msg)
@@ -106,6 +121,11 @@ func startDNS() (*DNS, error) {
 	}
 	return d, nil
 }
+
+// errPebbleExited: the authority's process ended before it answered, which
+// is what happens when another test took one of its ports between the
+// moment it was chosen and the moment Pebble bound it.
+var errPebbleExited = errors.New("testutil: pebble exited during start")
 
 func freePort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -241,7 +261,7 @@ func startPebble(opts PebbleOptions) (*Pebble, error) {
 	for {
 		select {
 		case <-exited:
-			return nil, fmt.Errorf("testutil: pebble exited during start; log tail:\n%s", tailOf(p.Log(), 4096))
+			return nil, fmt.Errorf("%w; log tail:\n%s", errPebbleExited, tailOf(p.Log(), 4096))
 		default:
 		}
 		if resp, err := client.Get(p.DirectoryURL); err == nil {

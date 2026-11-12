@@ -4,6 +4,7 @@ package testutil
 
 import (
 	"crypto/x509"
+	"errors"
 	"testing"
 	"time"
 )
@@ -77,7 +78,16 @@ type Pebble struct {
 // refusals turned off, so that a test's outcome does not depend on chance.
 // If bin/pebble is missing, the error says to run "make tools".
 func StartPebble(opts PebbleOptions) (*Pebble, error) {
-	return startPebble(opts)
+	// Pebble binds ports chosen before it starts; a start lost to another
+	// test taking one of them is tried again with new ports.
+	var p *Pebble
+	var err error
+	for range 5 {
+		if p, err = startPebble(opts); err == nil || !errors.Is(err, errPebbleExited) {
+			break
+		}
+	}
+	return p, err
 }
 
 // IssuerRoots asks the authority for the root that signs what it issues, and
