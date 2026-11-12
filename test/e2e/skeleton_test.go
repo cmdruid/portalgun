@@ -100,18 +100,45 @@ func mustName(t *testing.T, s string) names.Name {
 	return n
 }
 
+// worldOptions are what a test may change about a world before it starts.
+type worldOptions struct {
+	handler http.Handler
+	red     func(*red.Config)
+}
+
+type worldOption func(*worldOptions)
+
+// withHandler gives the world's service this handler. The service still
+// records each request it receives in w.seen, before the handler runs.
+func withHandler(h http.Handler) worldOption { return func(o *worldOptions) { o.handler = h } }
+
+// withRedConfig edits red's configuration before red is made.
+func withRedConfig(f func(*red.Config)) worldOption { return func(o *worldOptions) { o.red = f } }
+
 // startWorld signs a statement and a grant for one static open name, starts
 // red on the port the authority validates against and blue behind it, and
 // returns once both are running. It does not wait for the certificate.
-func startWorld(t *testing.T, name string) *world {
+func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	t.Helper()
+	var o worldOptions
+	for _, f := range opts {
+		f(&o)
+	}
 	w := &world{t: t, name: name, seen: make(chan *http.Request, 16), clock: testutil.NewRunningClock()}
 
-	w.service = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		w.seen <- r
-		fmt.Fprintf(rw, "service saw %s %s host=%s body=%s", r.Method, r.URL.RequestURI(), r.Host, body)
-	}))
+	if o.handler != nil {
+		// The service records each request before the test's handler answers it.
+		w.service = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			w.seen <- r
+			o.handler.ServeHTTP(rw, r)
+		}))
+	} else {
+		w.service = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			w.seen <- r
+			fmt.Fprintf(rw, "service saw %s %s host=%s body=%s", r.Method, r.URL.RequestURI(), r.Host, body)
+		}))
+	}
 
 	// The admin's key, in a file as on a machine without a TPM.
 	pemKey, err := signed.GenerateECDSAKey()
@@ -152,7 +179,11 @@ func startWorld(t *testing.T, name string) *world {
 	}
 
 	// Red, on the port the authority connects to.
-	if w.red, err = red.New(red.Config{TunnelName: mustName(t, tunnelName), AdminKey: w.admin.Public(), Key: redKey}); err != nil {
+	redCfg := red.Config{TunnelName: mustName(t, tunnelName), AdminKey: w.admin.Public(), Key: redKey}
+	if o.red != nil {
+		o.red(&redCfg)
+	}
+	if w.red, err = red.New(redCfg); err != nil {
 		t.Fatal(err)
 	}
 	w.push(w.grantWith(now, now, now+30*24*3600))
