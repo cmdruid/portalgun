@@ -236,7 +236,7 @@ func startWorld(t *testing.T) *world {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		redEnded <- redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen},
+		redEnded <- redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &w.redLog)
 	}()
 	failed := func() {
