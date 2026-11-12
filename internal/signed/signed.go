@@ -409,13 +409,25 @@ func (e *ecdsaSigner) Sign(message []byte) ([]byte, error) {
 	if rest, err := asn1.Unmarshal(der, &rs); err != nil || len(rest) != 0 {
 		return nil, ErrSignature
 	}
+	return canonicalECDSA(rs.R, rs.S)
+}
+
+// canonicalECDSA writes the ECDSA signature (r, s) in its one canonical form:
+// r and s as 32 big-endian bytes each, with s replaced by n − s when it is
+// above half the order n (both verify; only the lower one is accepted). It
+// refuses, with ErrSignature, numbers that are not in 1..n−1. It does not
+// verify the signature.
+func canonicalECDSA(r, s *big.Int) ([]byte, error) {
 	n := elliptic.P256().Params().N
-	if rs.S.Cmp(new(big.Int).Rsh(n, 1)) > 0 {
-		rs.S = new(big.Int).Sub(n, rs.S)
+	if r.Sign() <= 0 || s.Sign() <= 0 || r.Cmp(n) >= 0 || s.Cmp(n) >= 0 {
+		return nil, ErrSignature
+	}
+	if s.Cmp(new(big.Int).Rsh(n, 1)) > 0 {
+		s = new(big.Int).Sub(n, s)
 	}
 	out := make([]byte, sigLen)
-	rs.R.FillBytes(out[:32])
-	rs.S.FillBytes(out[32:])
+	r.FillBytes(out[:32])
+	s.FillBytes(out[32:])
 	return out, nil
 }
 

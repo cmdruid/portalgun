@@ -228,6 +228,8 @@ type fixture struct {
 	tr       *swapTransport
 	red      *redHost
 	adminKey signed.PublicKey
+	// signer and tpm are passed as Env.Signer and Env.TPM.
+	signer, tpm string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -254,6 +256,7 @@ func (f *fixture) runIn(stdin string, args ...string) result {
 	code := Run(context.Background(), Env{
 		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr,
 		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
+		Signer: f.signer, TPM: f.tpm,
 	}, args)
 	return result{code, out.String(), errb.String()}
 }

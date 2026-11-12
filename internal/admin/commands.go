@@ -89,7 +89,7 @@ func parseRedInit(rest []string) parsed {
 			if !names.ValidLabel(name) || err != nil || len(zn.Labels()) < 2 {
 				return r.fail("refused: the red portal's name or its zone is not valid")
 			}
-			signer, err := loadSigner(r.dir, r.reg)
+			signer, err := r.loadSigner()
 			if err != nil {
 				return r.fail(err.Error())
 			}
@@ -147,7 +147,7 @@ func parseRedShow(rest []string) parsed {
 		if err != nil {
 			return r.regErr(err)
 		}
-		signer, err := loadSigner(r.dir, r.reg)
+		signer, err := r.loadSigner()
 		if err != nil {
 			return r.fail(err.Error())
 		}

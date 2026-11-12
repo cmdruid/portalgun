@@ -87,7 +87,7 @@ func (r *runner) signAndPush(redName string) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	signer, err := loadSigner(r.dir, r.reg)
+	signer, err := r.loadSigner()
 	if err != nil {
 		return r.fail(err.Error())
 	}

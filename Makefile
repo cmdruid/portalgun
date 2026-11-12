@@ -11,7 +11,7 @@ TOOLS    := -modfile=tools/go.mod
 FUZZTIME ?= 30s
 PEBBLE   := github.com/letsencrypt/pebble/v2
 
-.PHONY: check check-slow fmt-check vet staticcheck test tools smoke browsers units clean
+.PHONY: check check-slow fmt-check vet staticcheck test tools smoke browsers units clean test-tpm
 
 check: fmt-check vet staticcheck test
 
@@ -54,6 +54,19 @@ units:
 	  sed 's|^ExecStart=.*|ExecStart=/bin/true|' "$$f" >"$$tmp/$$(basename $$f)"; \
 	done; \
 	cd "$$tmp" && systemd-analyze verify ./*.service ./*.timer && echo "units: ok"
+
+# The TPM tests against the host's real TPM, as root from this checkout:
+#   sudo make test-tpm GO=/path/to/go
+# Nothing is written into the working tree: no version stamp is read, and the
+# build cache and test binaries are in a temporary directory removed after.
+# Modules come from root's module cache; pass GOMODCACHE=<dir> to use another.
+# TEST_TPM=<socket> runs the same tests against a software TPM instead.
+TEST_TPM ?= /dev/tpmrm0
+test-tpm:
+	@tmp=$$(mktemp -d) || exit 1; \
+	PORTALGUN_TEST_TPM=$(TEST_TPM) GOFLAGS=-buildvcs=false GOCACHE="$$tmp/cache" GOTMPDIR="$$tmp" \
+	  $(GO) test -p 1 -count=1 -run TPM ./internal/signed/ ./internal/admin/; \
+	status=$$?; rm -rf "$${tmp:?}"; exit $$status
 
 check-slow: check
 	@set -e; for pkg in $$($(GO) list ./...); do \

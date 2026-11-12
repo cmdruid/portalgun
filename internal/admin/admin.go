@@ -25,6 +25,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/registry"
+	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
 )
 
@@ -33,6 +34,7 @@ const (
 	DefaultDir      = "/var/lib/portalgun"
 	DefaultSSH      = "ssh"
 	DefaultResolver = "https://dns.quad9.net/dns-query"
+	DefaultTPM      = "/dev/tpmrm0"
 )
 
 // The exit statuses.
@@ -46,7 +48,7 @@ const (
 // lockFile is the file in the admin directory that a run holds locked.
 const lockFile = "lock"
 
-const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--resolver <https URL>] [--resolver-roots <PEM file>] <command>
+const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--resolver <https URL>] [--resolver-roots <PEM file>] [--signer file|tpm] [--tpm <device>] <command>
   red init <red> <ssh-destination> --zone <zone> --prepared <tunnel key>
   red show <red> | red list | red rm <red>
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
@@ -67,6 +69,14 @@ type Env struct {
 	Stdin     io.Reader
 	Stdout    io.Writer
 	Stderr    io.Writer
+	// Signer is the kind of grant key to make at first use, "file" or
+	// "tpm", or "" when the operator did not say, which means "file". Once
+	// the registry records a kind, that kind is used, and a Signer that
+	// names another is refused (SPEC §12).
+	Signer string
+	// TPM is the TPM's device, or a software TPM's socket; "" means
+	// DefaultTPM.
+	TPM string
 }
 
 // Main builds the real dependencies from the global flags and runs the
@@ -78,8 +88,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ssh := fs.String("ssh", DefaultSSH, "")
 	resolver := fs.String("resolver", DefaultResolver, "")
 	roots := fs.String("resolver-roots", "", "")
+	signer := fs.String("signer", "", "")
+	tpm := fs.String("tpm", DefaultTPM, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() == 0 {
 		io.WriteString(stderr, usageText)
+		return exitUsage
+	}
+	if !validSignerFlag(*signer) {
+		fmt.Fprintln(stderr, "portalgun: --signer is file or tpm")
 		return exitUsage
 	}
 	var pool *x509.CertPool
@@ -102,6 +118,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Dir: *dir, Clock: clock.System(), Resolver: doh,
 		Transport: ExecTransport{SSH: *ssh, Dir: *dir},
 		Stdin:     stdin, Stdout: stdout, Stderr: stderr,
+		Signer: *signer, TPM: *tpm,
 	}, fs.Args())
 }
 
@@ -149,6 +166,10 @@ type runner struct {
 	ctx context.Context
 	dir *state.Dir
 	reg *registry.Registry
+	// The admin's signer once loadSigner has made or loaded it, and the TPM
+	// it signs through, if any, which is closed when the run ends.
+	signer signed.Signer
+	tpm    *signed.TPM
 }
 
 func (r *runner) say(format string, a ...any) { fmt.Fprintf(r.env.Stdout, format+"\n", a...) }
@@ -183,6 +204,7 @@ func Run(ctx context.Context, env Env, args []string) int {
 		return exitUsage
 	}
 	r := &runner{env: env, ctx: ctx}
+	defer r.closeTPM()
 	dir, err := state.Open(env.Dir)
 	if err != nil {
 		return r.fail("the admin directory cannot be opened, or others can read it")
