@@ -70,7 +70,14 @@ func (s *state) serve(ctx context.Context, ln net.Listener) error {
 			break
 		}
 		backoff = 0
-		srv.spawn(func() { srv.handle(conn) })
+		pl, client, ok := srv.admit(conn)
+		if !ok {
+			continue
+		}
+		srv.spawn(func() {
+			defer pl.release()
+			srv.handle(conn, pl, client)
+		})
 	}
 	cancel()
 	_ = ln.Close()
@@ -78,15 +85,36 @@ func (s *state) serve(ctx context.Context, ln net.Listener) error {
 	return lnErr
 }
 
-// handle reads a connection's hello and routes it.
-func (srv *server) handle(conn net.Conn) {
+// admit counts a connection just accepted toward the total and its source's
+// count, and sets its keep-alive. A connection over either limit, or whose
+// address cannot be carried, is closed at once, with nothing read and nothing
+// sent, and admit returns false.
+func (srv *server) admit(conn net.Conn) (*place, netip.AddrPort, bool) {
 	s := srv.s
 	client, ok := clientAddr(conn)
+	var src netip.Prefix
+	if ok {
+		src, ok = sourceOf(client.Addr())
+	}
 	if !ok {
 		_ = conn.Close()
 		s.log.Info("connection refused: its address cannot be carried")
-		return
+		return nil, netip.AddrPort{}, false
 	}
+	pl, reason := s.lim.accept(src)
+	if pl == nil {
+		_ = conn.Close()
+		s.log.Info("connection refused: limit reached", "limit", reason, "client", client.Addr().String())
+		return nil, netip.AddrPort{}, false
+	}
+	setKeepAlive(conn)
+	return pl, client, true
+}
+
+// handle reads a connection's hello and routes it. pl is the connection's
+// place in the limits; the caller releases it once handle returns.
+func (srv *server) handle(conn net.Conn, pl *place, client netip.AddrPort) {
+	s := srv.s
 	logClient := client.Addr().String()
 
 	// The hello is read under the server's context, so that Serve ending
@@ -110,10 +138,10 @@ func (srv *server) handle(conn net.Conn) {
 			s.log.Info("connection refused: tunnel name without the tunnel protocol", "client", logClient)
 			return
 		}
-		srv.runTunnel(rc, logClient)
+		srv.runTunnel(rc, pl, logClient)
 		return
 	}
-	srv.runBrowser(rc, h.name, client, logClient)
+	srv.runBrowser(rc, h, pl, client, logClient)
 }
 
 // clientAddr returns conn's remote address as an opening line carries it: an
@@ -183,8 +211,12 @@ func (c *browserConn) close() {
 }
 
 // runBrowser routes a browser's connection to the portal that holds name.
-func (srv *server) runBrowser(conn net.Conn, name names.Name, client netip.AddrPort, logClient string) {
+// It counts the connection, in pl, toward its portal's, its name's and its
+// name-and-source's limits, or toward its name's challenge handshakes, and
+// refuses it if one is full.
+func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.AddrPort, logClient string) {
 	s := srv.s
+	name := h.name
 	ctx, cancel := context.WithCancel(srv.ctx)
 	defer cancel()
 	c := &browserConn{name: name, conn: conn, cancel: cancel}
@@ -196,14 +228,24 @@ func (srv *server) runBrowser(conn net.Conn, name names.Name, client netip.AddrP
 			pt = s.portals[key]
 		}
 	}
+	reason := ""
 	if pt != nil {
-		c.portal = pt
-		pt.add(c)
+		// Counted under mu, so that a tunnel or a grant that ends meanwhile
+		// finds the connection among its portal's.
+		if reason = pl.enter(pt.key, name, h.challenge); reason == "" {
+			c.portal = pt
+			pt.add(c)
+		}
 	}
 	s.mu.Unlock()
 	if pt == nil {
 		_ = conn.Close()
 		s.log.Info("connection refused: no connected portal holds the name", "name", name.String(), "client", logClient)
+		return
+	}
+	if reason != "" {
+		_ = conn.Close()
+		s.log.Info("connection refused: limit reached", "limit", reason, "name", name.String(), "client", logClient)
 		return
 	}
 	defer func() {

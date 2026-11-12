@@ -175,7 +175,7 @@ TUNNEL_KEY=$("$BIN/portal-red" init --zone "$ZONE" --admin-key "$ADMIN_KEY" --st
 ok "portal-red init printed the tunnel key"
 
 step "portal-red run"
-background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN"
+background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN" --listen-http ""
 ok "portal-red is running"
 
 step "red init --prepared"

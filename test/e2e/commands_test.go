@@ -197,7 +197,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		redEnded <- redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen},
+		redEnded <- redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
 	// A service that could not start says so here, not thirty seconds later

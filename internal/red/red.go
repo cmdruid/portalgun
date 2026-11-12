@@ -39,6 +39,21 @@ type Config struct {
 	// HelloTimeout is how long a new connection has to send its TLS hello.
 	// Default 10 s (SPEC §11).
 	HelloTimeout time.Duration
+
+	// The connection limits (SPEC §11). Each is the default when zero. A
+	// source is one IPv4 address or one IPv6 /64.
+	//
+	// MaxConns and MaxPerSource count a connection from the moment it is
+	// accepted until it is closed; a blue portal's tunnel stops counting
+	// once it is up. Default 2000 and 100.
+	MaxConns, MaxPerSource int
+	// MaxPerPortal, MaxPerName and MaxPerNameSource count a connection once
+	// its hello has been read and its name found in a grant. Default 1000,
+	// 200 and 20. A challenge handshake, whose hello offers "acme-tls/1"
+	// and no other protocol, is counted toward none of them but toward
+	// MaxChallengesPerName instead. Default 8.
+	MaxPerPortal, MaxPerName, MaxPerNameSource, MaxChallengesPerName int
+
 	// Tunnel holds the tunnel's timers.
 	Tunnel tunnel.Config
 	// Log receives red's own account of what it did. Nil discards it. Red
@@ -114,6 +129,13 @@ func (r *Red) Load(pushed []byte) (*grant.Pushed, error) {
 //
 // Red never stops reading a tunnel because a browser is slow, and one slow
 // connection does not slow another.
+//
+// Each connection is held to the limits of Config, and one that would exceed
+// a limit is closed with nothing sent, as every refusal is: a connection over
+// MaxConns or MaxPerSource as soon as it is accepted, before anything is
+// read; one over its portal's or its name's limits once its hello has been
+// read. A TCP connection gets keep-alive probes after 60 s of silence, every
+// 15 s, and is ended after 4 go unanswered.
 func (r *Red) Serve(ctx context.Context, ln net.Listener) error {
 	return r.impl.serve(ctx, ln)
 }

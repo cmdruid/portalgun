@@ -427,9 +427,10 @@ func TestServeStops(t *testing.T) {
 	if err := f.stop(); err != nil {
 		t.Fatalf("Serve returned %v", err)
 	}
+	// Red has closed the tunnel; blue learns of it from the connection.
 	select {
 	case <-b.b.Done():
-	default:
+	case <-time.After(within):
 		t.Fatal("tunnel still up after Serve returned")
 	}
 	expectClosed(t, routed)

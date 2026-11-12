@@ -41,6 +41,10 @@ type ServiceConfig struct {
 	// Listener is where red serves, once a pushed file has been loaded.
 	// RunService closes it when it returns.
 	Listener net.Listener
+	// HTTPListener, if not nil, is where red answers on port 80
+	// (ServeRedirect), from the start, whether or not a file has been
+	// loaded. RunService closes it when it returns.
+	HTTPListener net.Listener
 	// Poll is how often the spool is looked at. Default 250 ms.
 	Poll time.Duration
 	// Tunnel holds the tunnel's timers.
@@ -74,7 +78,10 @@ type ServiceConfig struct {
 // A file identical to the one in force changes the state not at all. The
 // spool is swept now and then of answers nobody collected.
 //
-// If the listener fails RunService returns that error.
+// If HTTPListener is set, red answers port 80 there (ServeRedirect) from the
+// start, with the zone of its configuration.
+//
+// If either listener fails RunService returns that error.
 func RunService(ctx context.Context, cfg ServiceConfig) error {
 	if cfg.State == nil || cfg.Spool == "" || cfg.Listener == nil {
 		return errors.New("red: the service needs a state directory, a spool and a listener")
@@ -90,6 +97,9 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 		log = slog.New(slog.DiscardHandler)
 	}
 	defer cfg.Listener.Close()
+	if cfg.HTTPListener != nil {
+		defer cfg.HTTPListener.Close()
+	}
 	if err := push.EnsureSpool(cfg.Spool); err != nil {
 		return err
 	}
@@ -159,6 +169,22 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 		start()
 	}
 
+	// Port 80 needs only the zone, and is served from the start until the
+	// service returns.
+	httpErr := make(chan error, 1)
+	if cfg.HTTPListener != nil {
+		httpCtx, stopHTTP := context.WithCancel(ctx)
+		httpDone := make(chan struct{})
+		go func() {
+			defer close(httpDone)
+			httpErr <- ServeRedirect(httpCtx, cfg.HTTPListener, RedirectConfig{Zone: zone, Log: log})
+		}()
+		defer func() {
+			stopHTTP()
+			<-httpDone
+		}()
+	}
+
 	ticker := time.NewTicker(cfg.Poll)
 	defer ticker.Stop()
 	lastSweep := cfg.Clock.Elapsed()
@@ -176,6 +202,16 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 				return nil
 			}
 			log.Error("serving stopped")
+			return err
+		case err := <-httpErr:
+			stopServe()
+			if started {
+				<-serveErr
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			log.Error("serving port 80 stopped")
 			return err
 		case <-ticker.C:
 		}

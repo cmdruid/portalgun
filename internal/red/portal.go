@@ -56,7 +56,10 @@ func (pt *portal) kick() {
 
 // runTunnel completes a blue portal's tunnel on conn and serves it until it
 // ends.
-func (srv *server) runTunnel(conn net.Conn, logClient string) {
+//
+// The connection counts, in pl, toward the total and its source's count until
+// the tunnel is up, and not after.
+func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	s := srv.s
 	s.mu.Lock()
 	var statement []byte
@@ -73,6 +76,7 @@ func (srv *server) runTunnel(conn net.Conn, logClient string) {
 		s.log.Info("tunnel refused", "client", logClient, "reason", tunnelReason(err))
 		return
 	}
+	pl.leave()
 	key := tun.PortalKey()
 	pt := &portal{
 		key:    key,

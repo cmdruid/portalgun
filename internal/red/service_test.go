@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,9 @@ type host struct {
 	// clock and statusEvery are given to the service if set.
 	clock       clock.Clock
 	statusEvery time.Duration
+	// withHTTP gives the service a port 80 listener, at httpAddr.
+	withHTTP bool
+	httpAddr string
 }
 
 func newHost(t *testing.T) *host {
@@ -63,12 +67,20 @@ func (h *host) run() {
 		h.t.Fatal(err)
 	}
 	h.addr = ln.Addr().String()
+	var httpLn net.Listener
+	if h.withHTTP {
+		httpLn, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		h.httpAddr = httpLn.Addr().String()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.done = make(chan error, 1)
 	go func() {
 		h.done <- RunService(ctx, ServiceConfig{
-			State: h.state, Spool: h.spool, Listener: ln, Poll: 2 * time.Millisecond,
+			State: h.state, Spool: h.spool, Listener: ln, HTTPListener: httpLn, Poll: 2 * time.Millisecond,
 			Tunnel: fastTunnel(), HelloTimeout: 3 * time.Second, Log: newLogger(h.log),
 			Clock: h.clock, StatusEvery: h.statusEvery,
 		})
@@ -279,6 +291,43 @@ func TestServiceStateWriteFails(t *testing.T) {
 	}
 	if _, err := h.dialBlue(p, nil); err == nil {
 		t.Fatal("a file that could not be kept took effect")
+	}
+}
+
+// Proves SPEC §11: red answers port 80 from the start, before any file is
+// pushed, and a granted name and a name nobody holds get byte for byte the
+// same answer apart from the name, so port 80 tells nobody which names exist.
+func TestServiceRedirect(t *testing.T) {
+	h := newHost(t)
+	h.withHTTP = true
+	h.run()
+	ask := func(name string) string {
+		c, err := net.Dial("tcp", h.httpAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		return answer(t, c, "GET /x?y=z HTTP/1.1\r\nHost: "+name+"\r\n\r\n")
+	}
+	before := ask("app.example.test")
+	if !strings.HasPrefix(before, "HTTP/1.1 308 ") || !strings.Contains(before, "\r\nLocation: https://app.example.test/x?y=z\r\n") {
+		t.Fatalf("answer before any file: %q", before)
+	}
+
+	p := newPortal(t, "alpha")
+	if a := h.push(h.file(h.goodStatement(1), h.grantFor(p, 1, "app.example.test"))); a.Result != push.Accepted {
+		t.Fatalf("answer %+v", a)
+	}
+	h.mustTunnel(p)
+	granted := ask("app.example.test")
+	ungranted := ask("zzz.example.test")
+	if granted != before || strings.ReplaceAll(ungranted, "zzz.", "app.") != granted {
+		t.Fatalf("granted %q, ungranted %q", granted, ungranted)
+	}
+	h.stopService()
+	if c, err := net.Dial("tcp", h.httpAddr); err == nil {
+		c.Close()
+		t.Error("port 80 still open after the service stopped")
 	}
 }
 

@@ -28,6 +28,9 @@ type state struct {
 	cfg Config
 	log *slog.Logger
 	id  *tunnel.Identity
+	// lim counts connections against the limits. Its lock is taken under
+	// mu, never the other way round.
+	lim *limiter
 
 	loadMu sync.Mutex
 
@@ -81,6 +84,28 @@ func newState(cfg Config) (*state, error) {
 	if cfg.HelloTimeout == 0 {
 		cfg.HelloTimeout = defaultHelloTimeout
 	}
+	lim := limits{}
+	for _, l := range []struct {
+		dst *int
+		v   int
+		def int
+	}{
+		{&lim.total, cfg.MaxConns, defaultMaxConns},
+		{&lim.perSource, cfg.MaxPerSource, defaultMaxPerSource},
+		{&lim.perPortal, cfg.MaxPerPortal, defaultMaxPerPortal},
+		{&lim.perName, cfg.MaxPerName, defaultMaxPerName},
+		{&lim.perNameSource, cfg.MaxPerNameSource, defaultMaxPerNameSource},
+		{&lim.challenges, cfg.MaxChallengesPerName, defaultMaxChallengesPerName},
+	} {
+		switch {
+		case l.v < 0:
+			return nil, errors.New("red: config has a negative connection limit")
+		case l.v == 0:
+			*l.dst = l.def
+		default:
+			*l.dst = l.v
+		}
+	}
 	id, err := tunnel.NewIdentity(cfg.Key)
 	if err != nil {
 		return nil, errors.New("red: config's key is not an Ed25519 private key")
@@ -93,7 +118,7 @@ func newState(cfg Config) (*state, error) {
 		cfg.Clock = clock.System()
 	}
 	return &state{
-		cfg: cfg, log: log, id: id,
+		cfg: cfg, log: log, id: id, lim: newLimiter(lim),
 		portals: make(map[signed.PublicKey]*portal),
 		notes:   make(map[signed.PublicKey]*note),
 	}, nil

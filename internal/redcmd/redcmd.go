@@ -31,6 +31,9 @@ const (
 	DefaultState  = "/var/lib/portal-red"
 	DefaultSpool  = "/var/spool/portal-red"
 	DefaultListen = ":443"
+	// DefaultListenHTTP is where port 80 is answered with a redirect. The
+	// empty string turns it off.
+	DefaultListenHTTP = ":80"
 )
 
 // The exit codes.
@@ -41,7 +44,7 @@ const (
 )
 
 const usage = `usage: portal-red init --zone <zone> --admin-key <key> [--state <dir>]
-       portal-red run [--state <dir>] [--spool <dir>] [--listen <addr>]
+       portal-red run [--state <dir>] [--spool <dir>] [--listen <addr>] [--listen-http <addr>]
        portal-red receive [--spool <dir>]
 `
 
@@ -136,11 +139,12 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
-	var stateDir, spool, listen string
+	var stateDir, spool, listen, listenHTTP string
 	ok := parse("run", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&stateDir, "state", DefaultState, "")
 		fs.StringVar(&spool, "spool", DefaultSpool, "")
 		fs.StringVar(&listen, "listen", DefaultListen, "")
+		fs.StringVar(&listenHTTP, "listen-http", DefaultListenHTTP, "")
 	})
 	if !ok || stateDir == "" || spool == "" || listen == "" {
 		return usageError(stderr)
@@ -153,8 +157,16 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, "cannot listen on the address given")
 	}
+	var httpLn net.Listener
+	if listenHTTP != "" {
+		httpLn, err = net.Listen("tcp", listenHTTP)
+		if err != nil {
+			_ = ln.Close()
+			return fail(stderr, "cannot listen on the address given for port 80")
+		}
+	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, Log: log})
+	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, HTTPListener: httpLn, Log: log})
 	switch {
 	case err == nil:
 		return exitOK

@@ -106,6 +106,8 @@ type fixture struct {
 
 type fixtureOpts struct {
 	helloTimeout time.Duration
+	// config, if set, changes the Config before red is made.
+	config func(*Config)
 }
 
 func newFixture(t *testing.T, o fixtureOpts) *fixture {
@@ -123,14 +125,18 @@ func newFixture(t *testing.T, o fixtureOpts) *fixture {
 	if ht == 0 {
 		ht = 3 * time.Second
 	}
-	f.r, err = New(Config{
+	cfg := Config{
 		TunnelName:   mustName(t, tunnelHost),
 		AdminKey:     f.admin.Public(),
 		Key:          redKey,
 		HelloTimeout: ht,
 		Tunnel:       fastTunnel(),
 		Log:          slog.New(slog.NewTextHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-	})
+	}
+	if o.config != nil {
+		o.config(&cfg)
+	}
+	f.r, err = New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +232,12 @@ func (f *fixture) serve() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.serveOn(ln)
+}
+
+// serveOn starts Serve on ln; stop ends it.
+func (f *fixture) serveOn(ln net.Listener) {
+	f.t.Helper()
 	f.addr = ln.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
@@ -320,7 +332,10 @@ func (f *fixture) dialBlue(p *testPortal, h handler) (*blue, error) {
 			if err != nil {
 				return
 			}
-			bl.addrs <- addr
+			select {
+			case bl.addrs <- addr:
+			default: // a test with more streams than this does not count them
+			}
 			bl.wg.Add(1)
 			go func() {
 				defer bl.wg.Done()

@@ -17,11 +17,13 @@ import (
 const maxHello = 64 << 10
 
 // hello is what red takes from a client's TLS hello: the server name, already
-// checked, and whether the tunnel's protocol was offered. The server name as
-// the client sent it is never kept.
+// checked, whether the tunnel's protocol was offered, and whether the hello
+// is a challenge handshake's, offering the challenge protocol and no other.
+// The server name as the client sent it is never kept.
 type hello struct {
-	name   names.Name
-	tunnel bool
+	name      names.Name
+	tunnel    bool
+	challenge bool
 }
 
 // readHello reads a TLS hello from r without answering it, using the standard
@@ -52,7 +54,11 @@ func readHello(r io.Reader, limit int) (hello, []byte, error) {
 				nameErr = errBadServerName
 				return nil, stop
 			}
-			captured = hello{name: n, tunnel: slices.Contains(info.SupportedProtos, tunnel.Protocol)}
+			captured = hello{
+				name:      n,
+				tunnel:    slices.Contains(info.SupportedProtos, tunnel.Protocol),
+				challenge: len(info.SupportedProtos) == 1 && info.SupportedProtos[0] == challengeProto,
+			}
 			return nil, stop
 		},
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,27 @@ func TestInit(t *testing.T) {
 	code, out2, errText := run(context.Background(), env(nil), "", "init", "--zone", "other-zone.test", "--admin-key", admin.Public().String(), "--state", state)
 	if code == 0 || out2 != "" || strings.Contains(errText, "other-zone") || strings.Count(errText, "\n") != 1 {
 		t.Fatalf("another zone: %d %q %q", code, out2, errText)
+	}
+}
+
+// Proves SPEC §9, §11: run binds port 80's address at start, and an address
+// it cannot bind is one fixed line and exit status 1.
+func TestRunHTTPBindFailure(t *testing.T) {
+	admin := newAdmin(t)
+	state := filepath.Join(t.TempDir(), "state")
+	if code, _, errText := run(context.Background(), env(nil), "", "init", "--zone", zoneName, "--admin-key", admin.Public().String(), "--state", state); code != 0 {
+		t.Fatalf("init: %d %q", code, errText)
+	}
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	spool := filepath.Join(t.TempDir(), "spool")
+	code, out, errText := run(context.Background(), env(nil), "", "run", "--state", state, "--spool", spool,
+		"--listen", "127.0.0.1:0", "--listen-http", busy.Addr().String())
+	if code != 1 || out != "" || errText != "portal-red: cannot listen on the address given for port 80\n" {
+		t.Fatalf("run: %d %q %q", code, out, errText)
 	}
 }
 
@@ -146,7 +168,7 @@ func TestRoundTrip(t *testing.T) {
 	done := make(chan int, 1)
 	var runErr bytes.Buffer
 	go func() {
-		done <- Run(ctx, []string{"run", "--state", state, "--spool", spool, "--listen", "127.0.0.1:0"}, env(nil), strings.NewReader(""), &bytes.Buffer{}, &runErr)
+		done <- Run(ctx, []string{"run", "--state", state, "--spool", spool, "--listen", "127.0.0.1:0", "--listen-http", ""}, env(nil), strings.NewReader(""), &bytes.Buffer{}, &runErr)
 	}()
 
 	code, answer, errText := run(ctx, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push"}), string(file), "receive", "--spool", spool)
@@ -233,7 +255,7 @@ func TestReceiveStatus(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
 	go func() {
-		done <- Run(ctx, []string{"run", "--state", state, "--spool", spool, "--listen", "127.0.0.1:0"}, env(nil), strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+		done <- Run(ctx, []string{"run", "--state", state, "--spool", spool, "--listen", "127.0.0.1:0", "--listen-http", ""}, env(nil), strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 	}()
 	statusEnv := env(map[string]string{"SSH_ORIGINAL_COMMAND": "status"})
 

@@ -1,7 +1,10 @@
 package red
 
 import (
+	"bufio"
 	"bytes"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +22,45 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += n
 	return n, err
+}
+
+// Proves SPEC §11: whatever request reaches port 80, red redirects only to
+// "https://" and a name under its zone followed by "/", never repeats the
+// request in an error, and puts nothing outside 0x21 to 0x7E in the location.
+func FuzzRedirect(f *testing.F) {
+	f.Add("GET /a?b=c HTTP/1.1\r\nHost: app.example.test\r\n\r\n")
+	f.Add("GET http://evil.test/ HTTP/1.1\r\nHost: app.example.test\r\n\r\n")
+	f.Add("GET //evil.test/%0d%0a HTTP/1.1\r\nHost: APP.example.test:80\r\n\r\n")
+	f.Add("GET /?\xff HTTP/1.0\r\n\r\n")
+	zone, err := names.Parse("example.test")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		r, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+		if err != nil {
+			return
+		}
+		loc, reason := redirectLocation(zone, r.Host, r.URL.EscapedPath(), r.URL.RawQuery)
+		if reason != "" {
+			if loc != "" || (reason != refuseHost && reason != refusePath && reason != refuseLength) {
+				t.Fatalf("refusal %q with location %q", reason, loc)
+			}
+			return
+		}
+		rest, ok := strings.CutPrefix(loc, "https://")
+		host, _, slash := strings.Cut(rest, "/")
+		if !ok || !slash || !printable(loc) {
+			t.Fatalf("location %q", loc)
+		}
+		n, err := names.Parse(host)
+		if err != nil {
+			t.Fatalf("location %q names no valid name", loc)
+		}
+		if _, under := n.Below(zone); !under {
+			t.Fatalf("location %q leaves the zone", loc)
+		}
+	})
 }
 
 // Proves SPEC §10: whatever a client sends first, the hello reader never
