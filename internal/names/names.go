@@ -11,7 +11,10 @@
 // contains any part of its input.
 package names
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 const (
 	// MaxLen is the longest name, in bytes.
@@ -49,7 +52,33 @@ var (
 // command, or carried in a grant, a report or a request. It lowers nothing; a
 // capital letter is refused with ErrCapital.
 func Parse(s string) (Name, error) {
-	panic("not implemented")
+	if s == "" {
+		return Name{}, ErrEmpty
+	}
+	if len(s) > MaxLen {
+		return Name{}, ErrTooLong
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '.':
+		case c >= 'A' && c <= 'Z':
+			return Name{}, ErrCapital
+		default:
+			return Name{}, ErrCharacter
+		}
+	}
+	start := 0
+	for i := 0; i <= len(s); i++ {
+		if i < len(s) && s[i] != '.' {
+			continue
+		}
+		if err := checkLabel(s[start:i]); err != nil {
+			return Name{}, err
+		}
+		start = i + 1
+	}
+	return Name{s: s}, nil
 }
 
 // FromHandshake turns the server name of a TLS handshake, exactly as the
@@ -57,7 +86,16 @@ func Parse(s string) (Name, error) {
 // other byte is changed or folded. The result is then held to the rules of
 // Parse.
 func FromHandshake(s string) (Name, error) {
-	panic("not implemented")
+	if len(s) > MaxLen {
+		return Name{}, ErrTooLong
+	}
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return Parse(string(b))
 }
 
 // FromHost turns the host of an HTTP request (the Host header, or the
@@ -65,12 +103,25 @@ func FromHandshake(s string) (Name, error) {
 // port, an empty port or a second colon is refused with ErrPort. The rest is
 // treated as FromHandshake treats a server name.
 func FromHost(s string) (Name, error) {
-	panic("not implemented")
+	switch strings.Count(s, ":") {
+	case 0:
+	case 1:
+		if !strings.HasSuffix(s, ":443") {
+			return Name{}, ErrPort
+		}
+		s = strings.TrimSuffix(s, ":443")
+	default:
+		return Name{}, ErrPort
+	}
+	return FromHandshake(s)
 }
 
 // Labels returns the name's labels, leftmost first.
 func (n Name) Labels() []string {
-	panic("not implemented")
+	if n.s == "" {
+		return nil
+	}
+	return strings.Split(n.s, ".")
 }
 
 // Below returns the labels of n that lie below zone, leftmost first, and
@@ -79,16 +130,38 @@ func (n Name) Labels() []string {
 // itself or is not under it. Labels are compared whole: "badexample.test" is
 // not under "example.test".
 func (n Name) Below(zone Name) ([]string, bool) {
-	panic("not implemented")
+	if zone.s == "" || len(n.s) <= len(zone.s)+1 || !strings.HasSuffix(n.s, "."+zone.s) {
+		return nil, false
+	}
+	return strings.Split(n.s[:len(n.s)-len(zone.s)-1], "."), true
 }
 
 // ValidLabel reports whether s is a single label in canonical form.
 func ValidLabel(s string) bool {
-	panic("not implemented")
+	if strings.IndexByte(s, '.') >= 0 {
+		return false
+	}
+	_, err := Parse(s)
+	return err == nil
 }
 
 // Reserved reports whether label may never be granted as a static name or
 // used as a wildcard's label (SPEC §5: "tunnel is reserved").
 func Reserved(label string) bool {
-	panic("not implemented")
+	return label == "tunnel"
+}
+
+// checkLabel applies the per-label rules of Parse to one label.
+func checkLabel(l string) error {
+	switch {
+	case l == "":
+		return ErrEmptyLabel
+	case len(l) > MaxLabel:
+		return ErrLabelLength
+	case l[0] == '-' || l[len(l)-1] == '-':
+		return ErrHyphen
+	case len(l) >= 4 && l[2] == '-' && l[3] == '-':
+		return ErrEncoded
+	}
+	return nil
 }
