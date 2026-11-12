@@ -12,6 +12,7 @@ cd "$ROOT"
 export PATH="$HOME/.local/go/bin:$PATH"
 
 NAME=smoke.example.test
+ZONE=example.test
 STEP=start
 PASSED=no
 PIDS=()
@@ -152,13 +153,13 @@ portalgun() {
 }
 
 step "red init (admin)"
-out=$(portalgun red init red1 "$RED_SSH_DESTINATION" --zone example.test)
+out=$(portalgun red init red1 "$RED_SSH_DESTINATION" --zone "$ZONE")
 ADMIN_KEY=$(field --admin-key "$out")
 [ -n "$ADMIN_KEY" ]
 ok "portalgun red init printed the admin key"
 
 step "portal-red init"
-TUNNEL_KEY=$("$BIN/portal-red" init --zone example.test --admin-key "$ADMIN_KEY" --state "$WORK/red-state")
+TUNNEL_KEY=$("$BIN/portal-red" init --zone "$ZONE" --admin-key "$ADMIN_KEY" --state "$WORK/red-state")
 [ -n "$TUNNEL_KEY" ]
 ok "portal-red init printed the tunnel key"
 
@@ -167,7 +168,7 @@ background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPO
 ok "portal-red is running"
 
 step "red init --prepared"
-portalgun red init red1 "$RED_SSH_DESTINATION" --zone example.test --prepared "$TUNNEL_KEY" >/dev/null
+portalgun red init red1 "$RED_SSH_DESTINATION" --zone "$ZONE" --prepared "$TUNNEL_KEY" >/dev/null
 ok "portalgun knows the tunnel key and pushed"
 
 step "red show"
@@ -229,6 +230,42 @@ step "name list"
 out=$(portalgun name list)
 printf '%s\n' "$out" | grep "$NAME" | grep -q active
 ok "portalgun name list shows $NAME active"
+
+step "status"
+out=$(portalgun status)
+printf '%s\n' "$out" | grep -q "private"
+ok "portalgun status shows the portal"
+
+step "check (healthy)"
+# The zone's own CAA record, which forbids all issuance; on a real zone it
+# is published before the public host is recorded.
+printf '%s %s\n' "$ZONE" ";" >>"$RECORDS"
+healthy=no
+for _ in $(seq 1 40); do
+	# Blue's report with its certificate arrives within some seconds.
+	if out=$(portalgun check); then
+		healthy=yes
+		break
+	fi
+	sleep 1
+done
+[ "$healthy" = yes ] || { printf '%s\n' "$out" >&2; false; }
+ok "portalgun check finds nothing that needs attention"
+
+step "check (a changed CAA record)"
+NOTIFY=$WORK/notify
+NOTIFIED=$WORK/notified
+printf '#!/bin/sh\ncat > %s\n' "$NOTIFIED" >"$NOTIFY"
+chmod 700 "$NOTIFY"
+cp "$RECORDS" "$RECORDS.good"
+printf '%s %s\n%s %s\n' "$ZONE" ";" "$NAME" "ca.example.test" >"$RECORDS"
+code=0
+portalgun check --notify "$NOTIFY" >/dev/null || code=$?
+[ "$code" -eq 1 ]
+grep -q "name $NAME" "$NOTIFIED"
+cp "$RECORDS.good" "$RECORDS"
+portalgun check >/dev/null
+ok "a changed CAA record fails check and reaches the notify program; restored, check passes"
 
 step "name rm"
 portalgun name rm "$NAME" >/dev/null

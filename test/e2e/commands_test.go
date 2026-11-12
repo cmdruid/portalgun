@@ -280,6 +280,51 @@ func TestCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("name list:\n%s", out)
 	}
 
+	// Proves SPEC §4: blue's signed report reaches the admin through red, and with it `check` finds a healthy system healthy.
+	dns.publish("example.test", ";") // the zone's own record, which forbids all issuance
+	var checked string
+	testutil.Eventually(t, 40*time.Second, "check to find nothing that needs attention", func() bool {
+		var code int
+		code, checked = portalgun("check")
+		return code == 0
+	})
+	if !strings.Contains(checked, "nothing needs attention") {
+		t.Fatalf("check:\n%s", checked)
+	}
+	// The report that holds the grant and the certificate follows the first
+	// one by ten seconds or so; a report made sooner is not held against the
+	// portal, which is why `check` was already content.
+	var shown string
+	testutil.Eventually(t, 40*time.Second, "status to show the portal's grant and its certificate", func() bool {
+		shown = must(0, "status")
+		return strings.Contains(shown, "private") && strings.Contains(shown, cmdName) && strings.Contains(shown, "the newest")
+	})
+	if strings.Contains(shown, "not the newest") {
+		t.Fatalf("the portal's newest report does not hold what the admin last signed:\n%s", shown)
+	}
+	must(0, "check")
+
+	// Proves SPEC §8: a CAA record that is no longer the one the registry expects fails `check`, and the finding reaches the notify command on standard input.
+	bin := filepath.Join(tmp, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	notified := filepath.Join(bin, "notified")
+	notify := filepath.Join(bin, "notify")
+	if err := os.WriteFile(notify, []byte("#!/bin/sh\ncat > "+notified+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dns.publish(cmdName, "ca.example.test")
+	out = must(1, "check", "--notify", notify)
+	if !strings.Contains(out, "name "+cmdName) {
+		t.Fatalf("check did not name the changed record:\n%s", out)
+	}
+	if told, err := os.ReadFile(notified); err != nil || !strings.Contains(string(told), "name "+cmdName) {
+		t.Fatalf("the notify command was not given the finding: %q, %v", told, err)
+	}
+	dns.publish(cmdName, caaValue)
+	must(0, "check")
+
 	// Proves SPEC §10: when a grant removes a name, red refuses new connections for it.
 	out = must(0, "name", "rm", cmdName)
 	if !strings.Contains(out, "backup") {

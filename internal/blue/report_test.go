@@ -2,6 +2,8 @@ package blue
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +16,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
+	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
 // sendRefused sends a grant blue must refuse: it is for another portal key.
@@ -293,4 +296,55 @@ func TestMakeReport(t *testing.T) {
 	if r.Counts != (grant.Counts{GrantsRefused: 3, Alarms: 2}) || r.Time != 100 || r.StateCreated != 50 {
 		t.Fatalf("report %+v", r)
 	}
+}
+
+// sendStatement sends a statement on the open tunnel, as red does when the
+// admin has pushed a new one.
+func (f *fixture) sendStatement(env []byte) {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if err := f.red.Send(ctx, tunnel.Message{Type: tunnel.TypeStatement, Envelope: env}); err != nil {
+		f.t.Fatalf("send statement: %v", err)
+	}
+}
+
+// Proves SPEC §10 "Inside the tunnel": red sends the statement whenever it
+// changes, and blue takes a newer one on the open tunnel under the checks of
+// the handshake, so that what it reports holding is what the admin last
+// signed.
+func TestStatementOnOpenTunnel(t *testing.T) {
+	f := startFixture(t, fixtureOpts{config: fastReports(20*time.Millisecond, time.Hour)})
+	first := f.waitReport("the first report", func(r *grant.Report) bool { return r.Statement != nil })
+
+	newer := statementWith(t, f.admin, testTunnel, f.redID.Public(), func(s *grant.Statement) { s.Serial = first.Statement.Serial + 5 })
+	f.sendStatement(newer)
+	r := f.waitReport("a report with the newer statement", func(r *grant.Report) bool {
+		return r.Statement != nil && r.Statement.Serial == first.Statement.Serial+5
+	})
+	if r.Counts.GrantsRefused != 0 {
+		t.Fatalf("a good statement was counted as refused: %+v", r.Counts)
+	}
+
+	// Proves SPEC §4: a statement that names another key than the one red
+	// proved is refused; the tunnel and the statement held stay.
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSigner, err := signed.Ed25519Signer(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sendStatement(statementWith(t, f.admin, testTunnel, otherSigner.Public(), func(s *grant.Statement) { s.Serial = first.Statement.Serial + 9 }))
+	r = f.waitReport("a report with the refusal", func(r *grant.Report) bool { return r.Counts.GrantsRefused == 1 })
+	if r.LastRefusal == nil || r.LastRefusal.What != "statement" {
+		t.Fatalf("refusal %+v", r.LastRefusal)
+	}
+	if r.Statement == nil || r.Statement.Serial != first.Statement.Serial+5 {
+		t.Fatalf("the statement held changed after a refusal: %+v", r.Statement)
+	}
+	// The tunnel is still up: a grant sent now is taken.
+	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.waitServing("app.example.test")
 }

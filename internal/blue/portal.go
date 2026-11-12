@@ -302,9 +302,15 @@ func (p *portal) runOnce(ctx context.Context) error {
 		switch m.Type {
 		case tunnel.TypeGrant:
 			p.applyGrant(m.Envelope, certs)
+		case tunnel.TypeStatement:
+			// The admin signs a new statement with every push, and red
+			// sends it on. It is judged as the one in the handshake was,
+			// against the key red proved then; one that fails is refused
+			// and counted, and the tunnel and the statement held stay.
+			if p.verifyStatement(m.Envelope, tb.RedKey()) == nil {
+				p.nudgeReport()
+			}
 		default:
-			// A statement sent again, or anything else red may send later,
-			// is not acted on in this step.
 			p.log.Info("control message ignored", "type", string(m.Type))
 		}
 	}
