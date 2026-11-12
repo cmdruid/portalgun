@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,7 +80,8 @@ func TestReceiveNoAnswer(t *testing.T) {
 }
 
 // Proves SPEC §9: more than 16 MB on standard input is answered "size" by
-// the account itself, and the spool is not touched.
+// the account itself, and no request is put in the spool: it holds nothing
+// but its lock (taken before the input is read) and its empty directories.
 func TestReceiveTooLarge(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
 	var out bytes.Buffer
@@ -91,8 +93,13 @@ func TestReceiveTooLarge(t *testing.T) {
 	if err != nil || a.Result != Refused || a.Reason != ReasonSize {
 		t.Fatalf("answer %v %+v", err, a)
 	}
-	if _, err := os.Stat(spool); !os.IsNotExist(err) {
-		t.Errorf("the spool was touched: %v", err)
+	if got := strings.Join(names(t, spool), " "); got != "in lock out" {
+		t.Errorf("the spool holds %q", got)
+	}
+	for _, d := range []string{inDir, outDir} {
+		if n := names(t, filepath.Join(spool, d)); len(n) != 0 {
+			t.Errorf("%s holds %q", d, n)
+		}
 	}
 }
 

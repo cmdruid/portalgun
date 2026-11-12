@@ -251,7 +251,8 @@ func TestRedInitHostFlow(t *testing.T) {
 	wantArgs := append([]string{"sudo", "-n", "sh", "-s", "--", testZone, f.adminKey.String(), pub, testTemp, f.binSum},
 		base64.StdEncoding.EncodeToString([]byte(redUnit)),
 		base64.StdEncoding.EncodeToString([]byte(firewallUnit)),
-		base64.StdEncoding.EncodeToString([]byte(firewallRules)))
+		base64.StdEncoding.EncodeToString([]byte(firewallRules)),
+		"keep")
 	root := f.host.args("root")
 	if root[len(root)-1] != strings.Join(wantArgs, " ") {
 		t.Fatalf("root command %q", root[len(root)-1])
@@ -586,6 +587,10 @@ func TestRedInitAgainReplacesKey(t *testing.T) {
 	if root[7] != sshPublic(t, second) {
 		t.Fatal("the key kept is not the one the host was given")
 	}
+	// A red that is recorded is set up again with a new tunnel key.
+	if root[len(root)-1] != "new" {
+		t.Fatalf("the re-init asked the host for %q", root[len(root)-1])
+	}
 	if len(f.rec.dests) != 2 {
 		t.Fatalf("pushes %d", len(f.rec.dests))
 	}
@@ -593,6 +598,43 @@ func TestRedInitAgainReplacesKey(t *testing.T) {
 	f.host.reset()
 	if r := f.run("red", "init", "r1", testLogin, "--zone", "other.test", "--binary", f.binary); r.code != 1 || f.host.get("sessions") != "" {
 		t.Fatalf("another zone: %d %q", r.code, r.err)
+	}
+}
+
+// Proves SPEC §12: `red init` again replaces the tunnel key too: the host is asked for a new one, the admin records the key the host answers, and its push carries a statement for that key, which the red with that key takes.
+func TestRedInitAgainNewTunnelKey(t *testing.T) {
+	f := newHostFixture(t)
+	if r := f.init(); r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
+	}
+	if words := strings.Fields(f.host.args("root")[len(f.host.args("root"))-1]); words[len(words)-1] != "keep" {
+		t.Fatalf("a first init asked the host for %q", words[len(words)-1])
+	}
+	first := f.red
+	// The host made a new tunnel key: it is another red now, with the same
+	// state of the admin's key.
+	second := startRed(t, f.adminKey, f.clk)
+	if second.pub == first.pub {
+		t.Fatal("the new red has the old key")
+	}
+	f.host.answer(second.pub.String())
+	f.rec.inner = second
+	if r := f.init(); r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
+	}
+	if words := strings.Fields(f.host.args("root")[len(f.host.args("root"))-1]); words[len(words)-1] != "new" {
+		t.Fatalf("a re-init asked the host for %q", words[len(words)-1])
+	}
+	if len(f.rec.dests) != 2 {
+		t.Fatalf("pushes %d", len(f.rec.dests))
+	}
+	// The statement names the new key: the red that holds it took the file.
+	p := second.open(f.adminKey)
+	if p.Statement.TunnelKey != second.pub.String() {
+		t.Fatal("the statement does not name the new key")
+	}
+	if l := f.must(0, "red", "list").out; !strings.Contains(l, "\tcurrent\t") {
+		t.Fatalf("red list %q", l)
 	}
 }
 
@@ -766,6 +808,7 @@ func TestSetupScriptChecksArguments(t *testing.T) {
 		3: {"/tmp/portal-red.short", "/tmp/portal-red.AbCdE1234;", "/var/portal-red.AbCdE12345", "/tmp/portal-red.AbCdE1234$"},
 		4: {"", strings.Repeat("A", 64), strings.Repeat("a", 63), strings.Repeat("a", 65)},
 		5: {"", "-x", "a b"},
+		8: {"", "KEEP", "new;", "old", "keep new", "-new"},
 	}
 	for i, values := range bad {
 		for _, v := range values {
@@ -777,8 +820,17 @@ func TestSetupScriptChecksArguments(t *testing.T) {
 			}
 		}
 	}
-	if c := run(good[:7]); c != setupBadArgs {
-		t.Errorf("seven arguments: %d", c)
+	if c := run(good[:8]); c != setupBadArgs {
+		t.Errorf("eight arguments: %d", c)
+	}
+	if c := run(append(append([]string(nil), good...), "x")); c != setupBadArgs {
+		t.Errorf("ten arguments: %d", c)
+	}
+	renew := append([]string(nil), good...)
+	renew[8] = "new"
+	// Proves SPEC §12: the script takes "new" as its last argument, asking for a new tunnel key.
+	if c := run(renew); c != 0 {
+		t.Errorf("new: %d", c)
 	}
 }
 

@@ -178,23 +178,38 @@ func inAlphabet(s, alphabet string) bool {
 	return true
 }
 
-// setupInput is what the setup script is given.
+// setupInput is what the setup script is given. NewKey asks the host for a
+// new tunnel key (SPEC §12): it is given as the script's last argument, the
+// word "new", and otherwise "keep".
 type setupInput struct {
 	Zone, AdminKey, SSHKey, Temp, SHA256 string
+	NewKey                               bool
 }
+
+// The words of the script's last argument.
+const (
+	keyKeep = "keep"
+	keyNew  = "new"
+)
 
 // setupArgs returns the script's arguments in order, each checked against
 // the alphabet the script checks again: none is empty, none begins with
 // anything but a letter, a digit or (the path) a slash, and none holds a
-// character a shell gives a meaning to. The files go as standard base64.
+// character a shell gives a meaning to. The files go as standard base64; the
+// last argument is "keep" or "new".
 func setupArgs(in setupInput) ([]string, error) {
+	mode := keyKeep
+	if in.NewKey {
+		mode = keyNew
+	}
 	args := []string{
 		in.Zone, in.AdminKey, in.SSHKey, in.Temp, in.SHA256,
 		base64.StdEncoding.EncodeToString([]byte(redUnit)),
 		base64.StdEncoding.EncodeToString([]byte(firewallUnit)),
 		base64.StdEncoding.EncodeToString([]byte(firewallRules)),
+		mode,
 	}
-	alphabets := []string{zoneText, b64URL, b64Std, "", hexLower, b64Std, b64Std, b64Std}
+	alphabets := []string{zoneText, b64URL, b64Std, "", hexLower, b64Std, b64Std, b64Std, alnum}
 	for i, a := range args {
 		if a == "" {
 			return nil, errSetupArg
@@ -617,10 +632,11 @@ func (r *runner) redInitHost(a redInitArgs) int {
 	}
 	r.say("copied portal-red to the host; its SHA-256 is %s", s.sha256)
 
-	// 4. The setup script, as root.
+	// 4. The setup script, as root. A red that is recorded gets a new tunnel
+	// key too (SPEC §12), which is recorded below in place of the old.
 	args, err := setupArgs(setupInput{
 		Zone: s.zone.String(), AdminKey: signer.Public().String(), SSHKey: key.public,
-		Temp: temp, SHA256: s.sha256,
+		Temp: temp, SHA256: s.sha256, NewKey: recorded,
 	})
 	if err != nil {
 		return r.fail(err.Error() + "; nothing is recorded")
@@ -756,7 +772,8 @@ func showSetup(w io.Writer, zone string) {
 	section("the setup: the remote command, with the script below on its standard input",
 		rootCommand+" "+zone+" <the admin's public key> <the base64 of the new SSH public key> "+
 			"<the temporary file the copy printed> <portal-red's SHA-256> "+
-			"<the base64 of "+hostUnitPath+"> <the base64 of "+hostFirewallUnitPath+"> <the base64 of "+hostFirewallPath+">\n")
+			"<the base64 of "+hostUnitPath+"> <the base64 of "+hostFirewallUnitPath+"> <the base64 of "+hostFirewallPath+"> "+
+			"<keep for a red not yet recorded; new for one recorded, to replace its tunnel key>\n")
 	section("the setup script, run as root", setupScript)
 	section(hostUnitPath, redUnit)
 	section(hostFirewallUnitPath, firewallUnit)

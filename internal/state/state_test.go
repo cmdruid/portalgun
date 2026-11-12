@@ -203,6 +203,37 @@ func TestWriteOnce(t *testing.T) {
 	noTemps(t, d)
 }
 
+// Proves SPEC §12: a file written once is replaced only deliberately, by write-and-rename, and only if it is there.
+func TestReplace(t *testing.T) {
+	d := newDir(t)
+	if err := d.Replace("k", []byte("new")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("replace of nothing: %v", err)
+	}
+	if _, err := d.Read("k", 100); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("replace of nothing made the file")
+	}
+	if err := d.WriteOnce("k", []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Replace("k", []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := d.Read("k", 100); err != nil || string(b) != "second" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if st, err := os.Stat(filepath.Join(d.Path(), "k")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v %v", st, err)
+	}
+	// WriteOnce is unchanged by it: still never replaces.
+	if err := d.WriteOnce("k", []byte("third")); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("err %v", err)
+	}
+	if err := d.Replace("../k", nil); !errors.Is(err, ErrName) {
+		t.Fatalf("bad name: %v", err)
+	}
+	noTemps(t, d)
+}
+
 // Proves SPEC §7: reads report a missing file, refuse oversize files, links and directories.
 func TestRead(t *testing.T) {
 	d := newDir(t)

@@ -248,15 +248,17 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 		}
 	}
 	reason, waiting := "", true
+	var evicted []eviction
 	if pt != nil {
 		// Counted under mu, so that a tunnel or a grant that ends meanwhile
 		// finds the connection among its portal's.
-		if reason, waiting = pl.enter(pt.key, name, h.challenge); waiting && reason == "" {
+		if evicted, reason, waiting = pl.enter(pt.key, name, h.challenge); waiting && reason == "" {
 			c.portal = pt
 			pt.add(c)
 		}
 	}
 	s.mu.Unlock()
+	s.evict(evicted)
 	if !waiting {
 		_ = conn.Close() // evicted while its hello was read
 		return
@@ -279,10 +281,19 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 
 	stop := context.AfterFunc(ctx, c.close)
 	defer stop()
-	st, err := pt.tun.Open(ctx, client)
+	// A portal that stops taking streams must not hold the browser's
+	// connection, unread, for ever.
+	octx, ocancel := context.WithTimeout(ctx, s.cfg.OpenTimeout)
+	st, err := pt.tun.Open(octx, client)
+	late := errors.Is(octx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	ocancel()
 	if err != nil {
 		c.close()
-		s.log.Info("connection refused: no stream to the portal", "name", name.String(), "portal", pt.name, "client", logClient)
+		if late {
+			s.log.Info("connection closed: the portal did not take its stream in time", "name", name.String(), "portal", pt.name, "client", logClient)
+		} else {
+			s.log.Info("connection refused: no stream to the portal", "name", name.String(), "portal", pt.name, "client", logClient)
+		}
 		return
 	}
 	if !c.setStream(st) {

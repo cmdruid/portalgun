@@ -39,6 +39,14 @@ type Config struct {
 	// HelloTimeout is how long a new connection has to send its TLS hello.
 	// Default 10 s (SPEC §11).
 	HelloTimeout time.Duration
+	// OpenTimeout is how long red waits for a blue portal to take the
+	// stream it opens for a browser's connection. A connection whose
+	// stream is not open in time is closed with nothing sent. Default 10 s.
+	OpenTimeout time.Duration
+	// SendTimeout is how long one grant or statement sent to a blue portal
+	// may take. A portal that does not take it in time has its tunnel
+	// closed; it reconnects and is sent what is current then. Default 10 s.
+	SendTimeout time.Duration
 
 	// The connection limits (SPEC §11, "A full house"). Each is the default
 	// when zero; none may be negative. A source is one IPv4 address or one
@@ -61,8 +69,14 @@ type Config struct {
 	// connection once its hello has been read and its name found in a
 	// grant. Default 1000, 200 and 20. A challenge handshake, whose hello
 	// offers "acme-tls/1" and no other protocol, is counted toward none of
-	// them but toward MaxChallengesPerName instead. Default 8.
+	// them but toward its name's challenge places instead:
+	// MaxChallengesPerName, default 8, of which one source may hold
+	// MaxChallengesPerNameSource, default 3. A challenge handshake is never
+	// refused for these: when its source already holds its most for the
+	// name, that source's oldest for the name is closed for the new one;
+	// when the name's are then full, the name's oldest is.
 	MaxPerPortal, MaxPerName, MaxPerNameSource, MaxChallengesPerName int
+	MaxChallengesPerNameSource                                       int
 	// MaxTunnelHandshakes and MaxTunnelHandshakesPerSource count the
 	// tunnels in their handshake, in all and from one source, apart from
 	// MaxConns and MaxPerSource. Default 64 and 4. When either is full, the

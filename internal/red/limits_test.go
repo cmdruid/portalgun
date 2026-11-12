@@ -167,8 +167,8 @@ func TestConnectionLimits(t *testing.T) {
 
 // Proves SPEC §11: a name whose ordinary connections are at its limit still
 // passes challenge handshakes, eight at a time, which count toward neither
-// the name's, the name-and-source's nor the portal's limit; the ninth is
-// closed with nothing sent.
+// the name's, the name-and-source's nor the portal's limit; a ninth closes
+// the name's oldest, and another name's are its own.
 func TestChallengeHandshakesCountApart(t *testing.T) {
 	f := limitsFixture(t, func(c *Config) { c.MaxPerPortal, c.MaxPerName, c.MaxPerNameSource = 2, 2, 1 })
 	f.echoFrom("127.0.0.1", "app."+zone)
@@ -178,17 +178,15 @@ func TestChallengeHandshakesCountApart(t *testing.T) {
 	f.refusedFrom("127.0.0.3", "app."+zone, "acme-tls/1", "http/1.1")
 
 	var challenges []net.Conn
-	for range 8 {
-		challenges = append(challenges, f.echoFrom("127.0.0.1", "app."+zone, "acme-tls/1"))
+	for i := range 8 {
+		challenges = append(challenges, f.echoFrom("127.0.0."+string(rune('1'+i/2)), "app."+zone, "acme-tls/1"))
 	}
-	f.refusedFrom("127.0.0.4", "app."+zone, "acme-tls/1")
-	f.waitLog("limit=" + limitChallenges + " name=app." + zone)
+	f.echoFrom("127.0.0.5", "app."+zone, "acme-tls/1")
+	expectClosed(t, challenges[0])
+	f.waitLog("limit=" + evictedChallenge + " full=" + limitChallenges)
 	// Another name's challenge handshakes have their own count.
-	f.echoFrom("127.0.0.4", "other."+zone, "acme-tls/1")
-
-	_ = challenges[0].Close()
-	f.waitTotal(2 + 7 + 1)
-	f.echoFrom("127.0.0.4", "app."+zone, "acme-tls/1")
+	f.echoFrom("127.0.0.5", "other."+zone, "acme-tls/1")
+	f.waitTotal(2 + 8 + 1)
 }
 
 // Proves SPEC §11: a blue portal's tunnel, once up, holds no place in the

@@ -210,20 +210,37 @@ func (s *state) sender(pt *portal, sent []byte) {
 			return
 		}
 		if !bytes.Equal(statement, sent) {
-			if pt.tun.Send(context.Background(), tunnel.Message{Type: tunnel.TypeStatement, Envelope: statement}) != nil {
-				_ = pt.tun.Close()
+			if !s.send(pt, tunnel.Message{Type: tunnel.TypeStatement, Envelope: statement}) {
 				return
 			}
 			sent = statement
 		}
 		if !bytes.Equal(env, sentGrant) {
-			if pt.tun.Send(context.Background(), tunnel.Message{Type: tunnel.TypeGrant, Envelope: env}) != nil {
-				_ = pt.tun.Close()
+			if !s.send(pt, tunnel.Message{Type: tunnel.TypeGrant, Envelope: env}) {
 				return
 			}
 			sentGrant = env
 		}
 	}
+}
+
+// send sends m to the portal within SendTimeout. A send that fails or is not
+// done in time closes the tunnel, and send returns false: a portal that
+// keeps its tunnel alive but takes nothing must not stall every later
+// update. The portal reconnects and is sent what is current then.
+func (s *state) send(pt *portal, m tunnel.Message) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.SendTimeout)
+	err := pt.tun.Send(ctx, m)
+	late := errors.Is(ctx.Err(), context.DeadlineExceeded)
+	cancel()
+	if err == nil {
+		return true
+	}
+	_ = pt.tun.Close()
+	if late {
+		s.log.Info("tunnel closed: the portal did not take an update in time", "portal", pt.name)
+	}
+	return false
 }
 
 // receiver reads the portal's control messages until the tunnel ends. The

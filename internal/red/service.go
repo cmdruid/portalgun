@@ -3,6 +3,7 @@ package red
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -65,8 +66,10 @@ type ServiceConfig struct {
 // RunService runs red's service until ctx ends, and then returns nil. It
 // loads the configuration and the tunnel key that Init wrote
 // (ErrNotInitialised if they are missing), makes a Red whose tunnel name is
-// "tunnel.<zone>", and, if the state holds a file "pushed", loads it; a
-// stored file that no longer loads is logged and treated as absent. A stored
+// "tunnel.<zone>", and, if the state holds a file "pushed", loads it. A
+// stored file that is missing or no longer loads is not loaded, but red
+// holds the statement it can still read from it, or else from
+// "pushed.prev", and logs one line saying which (loadStored). A stored
 // file is not judged by the rules of time again (it was when it arrived, and
 // each portal judges what red hands it), but its grants not signed with its
 // statement are left out again (grant.KeepSamePush), and its statement is
@@ -273,11 +276,16 @@ type service struct {
 
 // loadStored loads the file kept in the state, if there is one, without the
 // rules of time, and holds its statement.
+//
+// If the stored file is missing or does not load, red still holds what it
+// can (SPEC §10, "what red accepts"): the statement of the stored file, if
+// it can be read from what is left of it, else the statement of the file
+// before it. It loads neither: a red with no file serves nothing until a
+// file is pushed. Only a red with neither statement holds nothing, as a red
+// that has been rebuilt does. One line is logged saying which.
 func (s *service) loadStored() {
 	b, err := s.cfg.State.Read(pushedFile, grant.MaxPushed)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
+	missing := errors.Is(err, fs.ErrNotExist)
 	var p *grant.Pushed
 	if err == nil {
 		p, err = grant.OpenPushed(b, s.admin, s.own)
@@ -287,7 +295,7 @@ func (s *service) loadStored() {
 		err = s.r.LoadJudged(p)
 	}
 	if err != nil {
-		s.log.Warn("the stored pushed file does not load; carrying on without it")
+		s.holdWhatIsLeft(b, missing)
 		return
 	}
 	s.held = grant.Accepted{Serial: p.Statement.Serial, Hash: grant.Hash(p.StatementPayload)}
@@ -295,6 +303,68 @@ func (s *service) loadStored() {
 		s.log.Warn("the stored pushed file's statement has expired; portals will refuse it until a new file is pushed")
 	}
 	s.loaded = true
+}
+
+// holdWhatIsLeft holds the statement of the stored file, whose bytes are
+// stored (nil if it could not be read), or else that of the file before it.
+// missing says the stored file is not there at all.
+func (s *service) holdWhatIsLeft(stored []byte, missing bool) {
+	if held, ok := heldOf(stored, s.admin, s.own); ok {
+		s.held = held
+		s.log.Warn("the stored pushed file does not load; red holds its statement, and serves nothing until a file is pushed")
+		return
+	}
+	prev, err := s.cfg.State.Read(pushedPrev, grant.MaxPushed)
+	if err == nil {
+		if held, ok := heldOf(prev, s.admin, s.own); ok {
+			s.held = held
+			s.log.Warn("the stored pushed file does not load; red holds the statement of the file before it, and serves nothing until a file is pushed")
+			return
+		}
+	}
+	if missing && errors.Is(err, fs.ErrNotExist) {
+		return // a red that has never taken a file
+	}
+	s.log.Warn("the stored pushed file does not load; red holds no statement, and will accept any file within its thirty days")
+}
+
+// heldOf reads the statement from the start of a stored pushed file, which
+// may be damaged after it, and returns what red holds of it. The file is
+// one red wrote, but it is read as though it were hostile: only the first
+// two fields are looked at, in the order red writes them (the format, then
+// the statement), and the statement counts only if it verifies under the
+// admin's key, parses, and names red's own key. ok is false otherwise.
+func heldOf(file []byte, admin, own signed.PublicKey) (grant.Accepted, bool) {
+	if len(file) == 0 || len(file) > grant.MaxPushed {
+		return grant.Accepted{}, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(file))
+	for _, want := range []json.Token{json.Delim('{'), "format"} {
+		if tok, err := dec.Token(); err != nil || tok != want {
+			return grant.Accepted{}, false
+		}
+	}
+	if tok, err := dec.Token(); err != nil {
+		return grant.Accepted{}, false
+	} else if _, isNumber := tok.(float64); !isNumber {
+		return grant.Accepted{}, false
+	}
+	if tok, err := dec.Token(); err != nil || tok != "statement" {
+		return grant.Accepted{}, false
+	}
+	var env json.RawMessage
+	if dec.Decode(&env) != nil {
+		return grant.Accepted{}, false
+	}
+	payload, err := signed.Open(signed.Statement, env, admin, grant.MaxStatement)
+	if err != nil {
+		return grant.Accepted{}, false
+	}
+	st, err := grant.ParseStatement(payload)
+	if err != nil || st.TunnelKey != own.String() {
+		return grant.Accepted{}, false
+	}
+	return grant.Accepted{Serial: st.Serial, Hash: grant.Hash(payload)}, true
 }
 
 // step handles the oldest file in the spool, if any, and reports whether

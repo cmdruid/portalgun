@@ -47,6 +47,20 @@ var (
 	ErrSpool = errors.New("push: the spool cannot be used")
 	// ErrID: an identifier that is not 32 lower-case hex digits.
 	ErrID = errors.New("push: not an identifier")
+	// ErrBusy: another request is being handled (Receive), or the spool
+	// already holds as many requests as it takes (Submit).
+	ErrBusy = errors.New("push: red is busy with other requests")
+)
+
+// The bounds of the spool, which the push credential alone could otherwise
+// fill: Submit adds no request while "in" holds more than maxWaiting
+// entries, and Next reads at most nextBatch entries of "in" at each look.
+// lockFile is the file in the spool that Receive locks, so that one request
+// is handled at a time.
+const (
+	maxWaiting = 8
+	nextBatch  = 64
+	lockFile   = "lock"
 )
 
 // Options are the sender's timers. They are taken from the caller so that a
@@ -220,7 +234,9 @@ var errNotRegular = errors.New("push: not a regular file")
 // non-empty file for a status request, or an unknown kind, with ErrFileSize
 // before writing anything. It makes the spool's directories if they are
 // missing, writes "in/<id>.<kind>.tmp" and renames it to "in/<id>.<kind>" for a random id
-// of 32 lower-case hex digits, then looks for "out/<id>" every opts.Poll until
+// of 32 lower-case hex digits (but first, if "in" already holds more than
+// eight entries, it writes nothing and returns ErrBusy), then looks for
+// "out/<id>" every opts.Poll until
 // opts.Wait has passed. With no answer by then it removes "in/<id>" if still
 // there and returns ErrNoAnswer; if ctx ends first it does the same and
 // returns ctx's error. The answer is read with a limit of MaxAnswer for a
@@ -234,6 +250,11 @@ func Submit(ctx context.Context, spool string, kind Kind, file []byte, opts Opti
 	}
 	if err := EnsureSpool(spool); err != nil {
 		return nil, err
+	}
+	if full, err := inFull(spool); err != nil {
+		return nil, err
+	} else if full {
+		return nil, ErrBusy
 	}
 	var raw [idBytes]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -277,6 +298,46 @@ func Submit(ctx context.Context, spool string, kind Kind, file []byte, opts Opti
 	}
 }
 
+// inFull reports whether the spool's "in" holds more than maxWaiting
+// entries, reading no more of it than that.
+func inFull(spool string) (bool, error) {
+	d, err := os.Open(filepath.Join(spool, inDir))
+	if err != nil {
+		return false, ErrSpool
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(maxWaiting + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, ErrSpool
+	}
+	return len(entries) > maxWaiting, nil
+}
+
+// lockSpool takes the spool's lock, without waiting, for one request. It
+// returns ErrBusy if another request holds it. The lock is the file's own,
+// and ends when the file returned is closed, or the process ends. The file
+// is opened without following a link and without blocking, and must be a
+// regular file.
+func lockSpool(spool string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(spool, lockFile), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, fMode)
+	if err != nil {
+		return nil, ErrSpool
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, ErrSpool
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrBusy
+		}
+		return nil, ErrSpool
+	}
+	return f, nil
+}
+
 // takeAnswer reads and removes out, if it is there.
 func takeAnswer(out string, limit int64) ([]byte, bool, error) {
 	if _, err := os.Lstat(out); err != nil {
@@ -299,7 +360,10 @@ func takeAnswer(out string, limit int64) ([]byte, bool, error) {
 // other entry whose name is not exactly 32 lower-case hex digits followed by
 // ".push" or ".status", as well as an entry with such a name that is not a
 // regular file (a symbolic link, a FIFO, a directory) or cannot be opened:
-// files are opened without following a link and without blocking. A push
+// files are opened without following a link and without blocking. It reads
+// at most 64 entries of "in" at each look, in the directory's own order, so
+// a full directory costs it no more than that; what it does not read waits
+// for a later look. A push
 // file larger than grant.MaxPushed is not read: Next returns its id, no data,
 // ok true and ErrFileSize, and the service answers "size" with Reply. A
 // status request's file must be empty: one that is not is removed and
@@ -308,8 +372,13 @@ func takeAnswer(out string, limit int64) ([]byte, bool, error) {
 // no input.
 func Next(spool string) (id string, kind Kind, file []byte, ok bool, err error) {
 	dir := filepath.Join(spool, inDir)
-	entries, err := os.ReadDir(dir)
+	d, err := os.Open(dir)
 	if err != nil {
+		return "", 0, nil, false, ErrSpool
+	}
+	entries, err := d.ReadDir(nextBatch)
+	_ = d.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
 		return "", 0, nil, false, ErrSpool
 	}
 	type item struct {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -296,5 +297,58 @@ func TestReceiveStatus(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run did not stop")
+	}
+}
+
+// Proves SPEC §12: red init again with --new-key prints a new tunnel key and keeps it, and without it nothing changes; on a fresh directory --new-key is a plain init.
+func TestInitNewKey(t *testing.T) {
+	admin := newAdmin(t)
+	state := filepath.Join(t.TempDir(), "state")
+	args := []string{"init", "--zone", zoneName, "--admin-key", admin.Public().String(), "--state", state}
+	code, first, errText := run(context.Background(), env(nil), "", append(args, "--new-key")...)
+	if code != 0 || errText != "" {
+		t.Fatalf("fresh --new-key: %d %q", code, errText)
+	}
+	if code, again, _ := run(context.Background(), env(nil), "", args...); code != 0 || again != first {
+		t.Fatalf("plain init after a fresh --new-key: %d %q", code, again)
+	}
+	code, second, errText := run(context.Background(), env(nil), "", append(args, "--new-key")...)
+	if code != 0 || errText != "" || second == first || strings.Count(second, "\n") != 1 {
+		t.Fatalf("--new-key again: %d %q %q", code, second, errText)
+	}
+	if _, err := signed.ParsePublicKey(signed.Ed25519, strings.TrimSuffix(second, "\n")); err != nil {
+		t.Fatalf("not a key: %q", second)
+	}
+	if code, again, _ := run(context.Background(), env(nil), "", args...); code != 0 || again != second {
+		t.Fatalf("plain init after --new-key: %d %q", code, again)
+	}
+}
+
+// Proves SPEC §9: while another request holds the spool, receive answers a push "busy" having read nothing, and a status request exits non-zero with one fixed line.
+func TestReceiveBusy(t *testing.T) {
+	spool := filepath.Join(t.TempDir(), "spool")
+	if err := push.EnsureSpool(spool); err != nil {
+		t.Fatal(err)
+	}
+	// The lock file is the push package's; holding it is a request running.
+	f, err := os.OpenFile(filepath.Join(spool, "lock"), os.O_RDWR|os.O_CREATE, 0o660)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	in := &readFlag{}
+	var out, errb bytes.Buffer
+	code := Run(context.Background(), []string{"receive", "--spool", spool}, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push"}), in, &out, &errb)
+	a, err := push.ParseAnswer(out.Bytes())
+	if code != 0 || in.read || err != nil || a.Reason != push.ReasonBusy {
+		t.Fatalf("push: %d read=%v %+v %v", code, in.read, a, err)
+	}
+	out.Reset()
+	code = Run(context.Background(), []string{"receive", "--spool", spool}, env(map[string]string{"SSH_ORIGINAL_COMMAND": "status"}), in, &out, &errb)
+	if code != 1 || out.Len() != 0 || errb.String() != "portal-red: red is busy with another request\n" {
+		t.Fatalf("status: %d %q %q", code, out.String(), errb.String())
 	}
 }

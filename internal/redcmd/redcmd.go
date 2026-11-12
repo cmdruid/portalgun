@@ -1,6 +1,7 @@
 // Package redcmd is the program portal-red (SPEC §9): `init`, which prepares
-// red's state; `run`, the service; and `receive`, the one command the locked
-// account is locked to.
+// red's state, and with --new-key replaces its tunnel key; `run`, the
+// service; and `receive`, the command the locked account is locked to, which
+// takes the words `push` and `status`.
 //
 // Every argument and every byte on standard input is hostile or mistyped.
 // Nothing this program prints repeats an argument, the content of a file or
@@ -43,7 +44,7 @@ const (
 	exitUsage = 2
 )
 
-const usage = `usage: portal-red init --zone <zone> --admin-key <key> [--state <dir>]
+const usage = `usage: portal-red init --zone <zone> --admin-key <key> [--state <dir>] [--new-key]
        portal-red run [--state <dir>] [--spool <dir>] [--listen <addr>] [--listen-http <addr>]
        portal-red receive [--spool <dir>]
 `
@@ -107,10 +108,12 @@ func parse(name string, args []string, define func(fs *flag.FlagSet)) bool {
 
 func cmdInit(args []string, stdout, stderr io.Writer) int {
 	var zoneText, adminText, stateDir string
+	var newKey bool
 	ok := parse("init", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&zoneText, "zone", "", "")
 		fs.StringVar(&adminText, "admin-key", "", "")
 		fs.StringVar(&stateDir, "state", DefaultState, "")
+		fs.BoolVar(&newKey, "new-key", false, "")
 	})
 	if !ok || zoneText == "" || adminText == "" || stateDir == "" {
 		return usageError(stderr)
@@ -127,7 +130,11 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, "the state directory cannot be used")
 	}
-	pub, err := red.Init(dir, zone, admin)
+	initFn := red.Init
+	if newKey {
+		initFn = red.InitNewKey
+	}
+	pub, err := initFn(dir, zone, admin)
 	switch {
 	case errors.Is(err, red.ErrInitConflict):
 		return fail(stderr, "the state directory was initialised with another zone or admin key")
@@ -192,6 +199,8 @@ func cmdReceive(ctx context.Context, args []string, getenv func(string) string, 
 		return fail(stderr, "command refused")
 	case errors.Is(err, push.ErrNoAnswer):
 		return fail(stderr, "no answer from red in time")
+	case errors.Is(err, push.ErrBusy):
+		return fail(stderr, "red is busy with another request")
 	}
 	return fail(stderr, "the push failed")
 }

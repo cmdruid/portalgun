@@ -13,8 +13,13 @@ import (
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
-// defaultHelloTimeout is HelloTimeout's default (SPEC §11).
-const defaultHelloTimeout = 10 * time.Second
+// The defaults of red's own time limits: HelloTimeout's (SPEC §11), and
+// OpenTimeout's and SendTimeout's, which take the same value.
+const (
+	defaultHelloTimeout = 10 * time.Second
+	defaultOpenTimeout  = 10 * time.Second
+	defaultSendTimeout  = 10 * time.Second
+)
 
 // state is a red portal: its configuration, the file in force, and the
 // tunnels and browser connections it holds.
@@ -78,11 +83,17 @@ func newState(cfg Config) (*state, error) {
 	if cfg.AdminKey.Algorithm() != signed.ECDSAP256 {
 		return nil, errors.New("red: config's admin key is not an ECDSA P-256 key")
 	}
-	if cfg.HelloTimeout < 0 {
-		return nil, errors.New("red: config's hello timeout is negative")
+	if cfg.HelloTimeout < 0 || cfg.OpenTimeout < 0 || cfg.SendTimeout < 0 {
+		return nil, errors.New("red: config has a negative time limit")
 	}
 	if cfg.HelloTimeout == 0 {
 		cfg.HelloTimeout = defaultHelloTimeout
+	}
+	if cfg.OpenTimeout == 0 {
+		cfg.OpenTimeout = defaultOpenTimeout
+	}
+	if cfg.SendTimeout == 0 {
+		cfg.SendTimeout = defaultSendTimeout
 	}
 	lim, err := limitsOf(cfg)
 	if err != nil {

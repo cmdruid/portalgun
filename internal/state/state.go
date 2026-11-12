@@ -137,6 +137,36 @@ func (d *Dir) WriteOnce(name string, data []byte) error {
 	return d.syncDir()
 }
 
+// Replace replaces the file name, which must already be there, with data,
+// in the same careful way as Write. It is for the one deliberate replacement
+// of a file that is otherwise written once, such as a key replaced on
+// purpose: it never creates the file, and fails with an error wrapping
+// fs.ErrNotExist if there is nothing to replace, or with an error if name
+// is not a regular file. WriteOnce is unchanged by it.
+func (d *Dir) Replace(name string, data []byte) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	fi, err := os.Lstat(filepath.Join(d.path, name))
+	if err != nil {
+		return fmt.Errorf("state: replace: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return errors.New("state: replace: not a regular file")
+	}
+	tmp, err := d.writeTemp(name, data)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(d.path, name)); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("state: replace: %w", err)
+	}
+	return d.syncDir()
+}
+
 // Read returns the contents of the file name. A missing file gives an error
 // wrapping fs.ErrNotExist. A file larger than max bytes gives ErrTooLarge and
 // is not read. A name that is a symbolic link or not a regular file is

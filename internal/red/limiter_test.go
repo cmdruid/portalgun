@@ -26,9 +26,12 @@ type lview struct{ total, browsers, waiting, handshakes int }
 func w(id, src string, evicts ...string) lop {
 	return lop{do: "wait", id: id, src: src, evicts: evicts}
 }
-func wr(id, src, want string) lop        { return lop{do: "wait", id: id, src: src, want: want} }
-func en(id, name, want string) lop       { return lop{do: "enter", id: id, name: name, want: want} }
-func ch(id, name, want string) lop       { return lop{do: "challenge", id: id, name: name, want: want} }
+func wr(id, src, want string) lop  { return lop{do: "wait", id: id, src: src, want: want} }
+func en(id, name, want string) lop { return lop{do: "enter", id: id, name: name, want: want} }
+func ch(id, name, want string) lop { return lop{do: "challenge", id: id, name: name, want: want} }
+func chEv(id, name string, evicts ...string) lop {
+	return lop{do: "challenge", id: id, name: name, evicts: evicts}
+}
 func hs(id string, evicts ...string) lop { return lop{do: "handshake", id: id, evicts: evicts} }
 func hsGone(id string) lop               { return lop{do: "handshake", id: id, want: "gone"} }
 func up(id string) lop                   { return lop{do: "up", id: id} }
@@ -56,7 +59,7 @@ func TestLimiterStages(t *testing.T) {
 	}
 	base := limits{
 		total: 6, reserve: 2, perSource: 3, waitingPerSource: 2,
-		perPortal: 3, perName: 2, perNameSource: 1, challenges: 2,
+		perPortal: 3, perName: 2, perNameSource: 1, challenges: 2, challengesPerSource: 1,
 		handshakes: 3, handshakesPerSource: 2,
 	}
 	roomy := base
@@ -143,8 +146,36 @@ func TestLimiterStages(t *testing.T) {
 		// Proves SPEC §11: challenge handshakes count apart from the name's, the name-and-source's and the portal's limits, a few at a time.
 		{"challenges", wide, []lop{
 			w("1", "A"), en("1", "app", ""), w("2", "B"), en("2", "app", ""),
-			w("3", "A"), ch("3", "app", ""), w("4", "A"), ch("4", "app", ""),
-			w("5", "C"), ch("5", "app", limitChallenges), ch("5", "web", ""),
+			w("3", "A"), ch("3", "app", ""), w("4", "C"), ch("4", "app", ""), chk(4, 4, 0, 0),
+			w("5", "D"), chEv("5", "app", "3:"+limitChallenges), w("6", "D"), ch("6", "web", ""), chk(5, 5, 0, 0),
+		}},
+		// Proves SPEC §11: one source cannot hold all of a name's challenge places: beyond its share, its own oldest challenge handshake for the name is closed for the new one.
+		{"challenges per source", wide, []lop{
+			w("1", "A"), ch("1", "app", ""), w("2", "A"), chEv("2", "app", "1:"+limitChallengesSource),
+			w("3", "A"), chEv("3", "app", "2:"+limitChallengesSource), chk(1, 1, 0, 0),
+			w("4", "A"), ch("4", "web", ""), chk(2, 2, 0, 0),
+		}},
+		// Proves SPEC §11: a source beyond its share of a name's challenge places loses its own oldest, not an older one of another source.
+		{"challenges per source takes its own", wide, []lop{
+			w("b", "B"), ch("b", "app", ""), w("a1", "A"), ch("a1", "app", ""),
+			w("a2", "A"), chEv("a2", "app", "a1:"+limitChallengesSource), chk(2, 2, 0, 0),
+			w("c", "C"), chEv("c", "app", "b:"+limitChallenges), chk(2, 2, 0, 0),
+		}},
+		// Proves SPEC §11: when a name's challenge places are full, its oldest challenge handshake is closed for the new one rather than the new one refused.
+		{"challenges evict the oldest", wide, []lop{
+			w("a", "A"), ch("a", "app", ""), w("b", "B"), ch("b", "app", ""),
+			w("c", "C"), chEv("c", "app", "a:"+limitChallenges), w("d", "D"), chEv("d", "app", "b:"+limitChallenges),
+			chk(2, 2, 0, 0),
+		}},
+		// Proves SPEC §11: an eviction for the source's share of challenge places makes room, so no second challenge handshake is closed.
+		{"one challenge eviction makes room", wide, []lop{
+			w("a1", "A"), ch("a1", "app", ""), w("b", "B"), ch("b", "app", ""),
+			w("a2", "A"), chEv("a2", "app", "a1:"+limitChallengesSource), chk(2, 2, 0, 0),
+		}},
+		// Proves SPEC §11: a challenge handshake closed for a newer one, then released by its own goroutine, is released once.
+		{"evicted challenge released once", wide, []lop{
+			w("a1", "A"), ch("a1", "app", ""), w("a2", "A"), chEv("a2", "app", "a1:"+limitChallengesSource),
+			rel("a1"), rel("a1"), chk(1, 1, 0, 0), rel("a2"), chk(0, 0, 0, 0),
 		}},
 		// Proves SPEC §11: a tunnel in its handshake leaves the total.
 		{"handshake leaves the total", base, []lop{
@@ -215,8 +246,8 @@ func TestLimiterStages(t *testing.T) {
 				if o.name == "other" {
 					portal = pb
 				}
-				reason, ok := p.enter(portal, nameOf[o.name], o.do == "challenge")
-				got = reason
+				e, reason, ok := p.enter(portal, nameOf[o.name], o.do == "challenge")
+				ev, got = e, reason
 				if !ok {
 					got = "gone"
 				}
@@ -247,8 +278,11 @@ func TestLimiterStages(t *testing.T) {
 					t.Fatalf("%s: step %d: an eviction's handle closed nothing", c.what, i)
 				}
 				wantWord := evictedWaiting
-				if strings.HasPrefix(e.full, "tunnel-") {
+				switch {
+				case strings.HasPrefix(e.full, "tunnel-"):
 					wantWord = evictedHandshake
+				case strings.HasPrefix(e.full, limitChallenges):
+					wantWord = evictedChallenge
 				}
 				if e.word != wantWord {
 					t.Errorf("%s: step %d: eviction word %q, want %q", c.what, i, e.word, wantWord)
@@ -324,6 +358,8 @@ func TestLimitsOf(t *testing.T) {
 		{Config{MaxTunnelHandshakes: -1}, false},
 		// Proves SPEC §11: no limit may be negative.
 		{Config{MaxTunnelHandshakesPerSource: -1}, false},
+		// Proves SPEC §11: no limit may be negative.
+		{Config{MaxChallengesPerNameSource: -1}, false},
 	}
 	for i, c := range cases {
 		_, err := limitsOf(c.cfg)
@@ -333,7 +369,7 @@ func TestLimitsOf(t *testing.T) {
 	}
 	lim, _ := limitsOf(Config{})
 	want := limits{
-		total: 2000, perSource: 100, perPortal: 1000, perName: 200, perNameSource: 20, challenges: 8,
+		total: 2000, perSource: 100, perPortal: 1000, perName: 200, perNameSource: 20, challenges: 8, challengesPerSource: 3,
 		reserve: 200, waitingPerSource: 8, handshakes: 64, handshakesPerSource: 4,
 	}
 	if lim != want {

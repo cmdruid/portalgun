@@ -12,7 +12,10 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// The defaults of the connection limits (SPEC §11).
+// The defaults of the connection limits (SPEC §11). A source's share of a
+// name's challenge places is three, not two: an authority that validates
+// from several perspectives at once may do so from one address (the test
+// authority does three from loopback), and two would evict its own.
 const (
 	defaultMaxConns                     = 2000
 	defaultMaxPerSource                 = 100
@@ -20,6 +23,7 @@ const (
 	defaultMaxPerName                   = 200
 	defaultMaxPerNameSource             = 20
 	defaultMaxChallengesPerName         = 8
+	defaultMaxChallengesPerNameSource   = 3
 	defaultReserve                      = 200
 	defaultMaxWaitingPerSource          = 8
 	defaultMaxTunnelHandshakes          = 64
@@ -42,15 +46,17 @@ const (
 	limitPortal     = "portal"
 	limitName       = "name"
 	limitNameSource = "name-source"
-	limitChallenges = "challenges"
 	// The limits whose being full evicts the oldest connection rather than
 	// refusing the new one.
+	limitChallenges             = "challenges"
+	limitChallengesSource       = "challenges-source"
 	limitWaitingSource          = "waiting-source"
 	limitTunnelHandshakes       = "tunnel-handshakes"
 	limitTunnelHandshakesSource = "tunnel-handshakes-source"
 	// The words of the log line of a connection closed for a newer one.
 	evictedWaiting   = "evicted-waiting"
 	evictedHandshake = "evicted-tunnel-handshake"
+	evictedChallenge = "evicted-challenge"
 )
 
 // challengeProto is the protocol a certificate-challenge handshake offers,
@@ -77,6 +83,9 @@ func sourceOf(a netip.Addr) (netip.Prefix, bool) {
 type limits struct {
 	total, perSource                              int
 	perPortal, perName, perNameSource, challenges int
+	// challengesPerSource is how many of a name's challenge places one
+	// source may hold.
+	challengesPerSource int
 	// reserve is how far short of total browsers' connections stop, so
 	// that there is always room to wait in.
 	reserve             int
@@ -101,6 +110,7 @@ func limitsOf(cfg Config) (limits, error) {
 		{&lim.perName, cfg.MaxPerName, defaultMaxPerName},
 		{&lim.perNameSource, cfg.MaxPerNameSource, defaultMaxPerNameSource},
 		{&lim.challenges, cfg.MaxChallengesPerName, defaultMaxChallengesPerName},
+		{&lim.challengesPerSource, cfg.MaxChallengesPerNameSource, defaultMaxChallengesPerNameSource},
 		{&lim.reserve, cfg.Reserve, defaultReserve},
 		{&lim.waitingPerSource, cfg.MaxWaitingPerSource, defaultMaxWaitingPerSource},
 		{&lim.handshakes, cfg.MaxTunnelHandshakes, defaultMaxTunnelHandshakes},
@@ -206,7 +216,9 @@ type limiter struct {
 	portal     map[signed.PublicKey]int
 	name       map[names.Name]int
 	nameSource map[nameSource]int
-	challenge  map[names.Name]int
+	// challenge holds each name's challenge handshakes in order of
+	// arrival, as a whole and for each source.
+	challenge  map[names.Name]*queue
 	waiting    queue
 	handshakes queue
 }
@@ -218,7 +230,7 @@ func newLimiter(lim limits) *limiter {
 		portal:     make(map[signed.PublicKey]int),
 		name:       make(map[names.Name]int),
 		nameSource: make(map[nameSource]int),
-		challenge:  make(map[names.Name]int),
+		challenge:  make(map[names.Name]*queue),
 	}
 	l.waiting.init()
 	l.handshakes.init()
@@ -231,7 +243,7 @@ const (
 	stageHeld             // port 80: the total and its source's count
 	stageWaiting          // the total and the waiting queue
 	stageOrdinary         // the total, browsers, source, portal, name, name-source
-	stageChallenge        // the total, browsers, source, the name's challenges
+	stageChallenge        // the total, browsers, source, the name's challenge queue
 	stageHandshake        // the handshake queue alone
 	stageUp               // nothing
 )
@@ -255,7 +267,7 @@ type place struct {
 // full.
 type eviction struct {
 	close func()
-	word  string // evictedWaiting or evictedHandshake
+	word  string // evictedWaiting, evictedHandshake or evictedChallenge
 	full  string // the limit that was full
 }
 
@@ -324,50 +336,90 @@ func (l *limiter) dropWaitingLocked(p *place) {
 // enter makes the waiting place, whose hello asked for name held by portal,
 // a browser's connection. It counts it toward its source's count and the
 // portal's, the name's and the name-and-source's counts; or, for a challenge
-// handshake, toward its source's count and the name's count of challenge
-// handshakes. It returns the reason if browsers' connections already fill
-// the total short of the reserve or if a count is full, and then counts
-// nothing more: the place is still waiting. It returns false if the place is
-// no longer waiting: it was evicted, and its eviction has been logged.
-func (p *place) enter(portal signed.PublicKey, name names.Name, challenge bool) (string, bool) {
+// handshake, toward its source's count and the name's challenge places. It
+// returns the reason if browsers' connections already fill the total short
+// of the reserve or if a count is full, and then counts nothing more: the
+// place is still waiting. It returns false if the place is no longer
+// waiting: it was evicted, and its eviction has been logged.
+//
+// A challenge handshake is never refused for its name's challenge places
+// (SPEC §11): when its source already holds its most of them, that source's
+// oldest for the name is evicted; when the name's are then full, the name's
+// oldest is. enter returns the evictions for the caller to carry out.
+func (p *place) enter(portal signed.PublicKey, name names.Name, challenge bool) ([]eviction, string, bool) {
 	l := p.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if p.stage != stageWaiting {
-		return "", false
+		return nil, "", false
 	}
 	switch {
 	case l.browsers >= l.lim.total-l.lim.reserve:
-		return limitTotal, true
+		return nil, limitTotal, true
 	case l.source[p.src] >= l.lim.perSource:
-		return limitSource, true
+		return nil, limitSource, true
 	}
+	var ev []eviction
 	if challenge {
-		if l.challenge[name] >= l.lim.challenges {
-			return limitChallenges, true
+		q := l.challenge[name]
+		if q == nil {
+			q = &queue{}
+			q.init()
+			l.challenge[name] = q
 		}
-		inc(l.challenge, name)
+		if q.sourceLen(p.src) >= l.lim.challengesPerSource {
+			if old := q.oldestOf(p.src); old != nil {
+				l.dropChallengeLocked(old)
+				ev = append(ev, eviction{close: old.close, word: evictedChallenge, full: limitChallengesSource})
+			}
+		}
+		if q.len() >= l.lim.challenges {
+			if old := q.oldest(); old != nil {
+				l.dropChallengeLocked(old)
+				ev = append(ev, eviction{close: old.close, word: evictedChallenge, full: limitChallenges})
+			}
+		}
+		// The queue may have been emptied and dropped above.
+		if l.challenge[name] == nil {
+			l.challenge[name] = q
+		}
+		l.waiting.remove(p)
 		p.stage = stageChallenge
+		q.push(p)
 	} else {
 		ns := nameSource{name: name, src: p.src}
 		switch {
 		case l.portal[portal] >= l.lim.perPortal:
-			return limitPortal, true
+			return nil, limitPortal, true
 		case l.name[name] >= l.lim.perName:
-			return limitName, true
+			return nil, limitName, true
 		case l.nameSource[ns] >= l.lim.perNameSource:
-			return limitNameSource, true
+			return nil, limitNameSource, true
 		}
 		inc(l.portal, portal)
 		inc(l.name, name)
 		inc(l.nameSource, ns)
+		l.waiting.remove(p)
 		p.stage = stageOrdinary
 	}
-	l.waiting.remove(p)
 	l.browsers++
 	inc(l.source, p.src)
 	p.portal, p.name = portal, name
-	return "", true
+	return ev, "", true
+}
+
+// dropChallengeLocked takes a challenge handshake out of everything it
+// holds.
+func (l *limiter) dropChallengeLocked(p *place) {
+	q := l.challenge[p.name]
+	q.remove(p)
+	if q.len() == 0 {
+		delete(l.challenge, p.name)
+	}
+	l.total--
+	l.browsers--
+	dec(l.source, p.src)
+	p.stage = stageClosed
 }
 
 // handshake makes the waiting place a tunnel in its handshake: it leaves the
@@ -450,10 +502,7 @@ func (p *place) release() {
 		dec(l.name, p.name)
 		dec(l.nameSource, nameSource{name: p.name, src: p.src})
 	case stageChallenge:
-		l.total--
-		l.browsers--
-		dec(l.source, p.src)
-		dec(l.challenge, p.name)
+		l.dropChallengeLocked(p)
 	case stageHandshake:
 		l.handshakes.remove(p)
 	}

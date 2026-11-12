@@ -9,6 +9,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -113,6 +115,25 @@ func publicOf(key ed25519.PrivateKey) (signed.PublicKey, error) {
 // config but no key, or whose files are not in the form Init writes, gives
 // ErrNotInitialised. adminKey must be of the ECDSA P-256 kind.
 func Init(dir *statedir.Dir, zone names.Name, adminKey signed.PublicKey) (signed.PublicKey, error) {
+	return initState(dir, zone, adminKey, false)
+}
+
+// InitNewKey is Init that, on a state directory already initialised with
+// the same zone and admin key, replaces red's tunnel key with a new one
+// (SPEC §12: the tunnel key is replaced by running red init again). It
+// first removes the stored pushed file, the one before it and the status
+// records, which were made for the old key (a statement must name red's own
+// key), and then replaces the key file by write-and-rename: the one
+// deliberate replacement of a file otherwise written once. It returns the
+// new key's public half. A red whose service is running goes on with the
+// old key until it is started again. On a directory not yet initialised it
+// is Init; its refusals are Init's.
+func InitNewKey(dir *statedir.Dir, zone names.Name, adminKey signed.PublicKey) (signed.PublicKey, error) {
+	return initState(dir, zone, adminKey, true)
+}
+
+// initState is Init, and with newKey InitNewKey.
+func initState(dir *statedir.Dir, zone names.Name, adminKey signed.PublicKey, newKey bool) (signed.PublicKey, error) {
 	if dir == nil || zone.IsZero() || adminKey.Algorithm() != signed.ECDSAP256 {
 		return signed.PublicKey{}, errors.New("red: init needs a state directory, a zone and an admin key")
 	}
@@ -135,19 +156,19 @@ func Init(dir *statedir.Dir, zone names.Name, adminKey signed.PublicKey) (signed
 
 	key, err := readTunnelKey(kd)
 	switch {
+	case err == nil && newKey && configExists:
+		if key, err = replaceTunnelKey(dir, kd); err != nil {
+			return signed.PublicKey{}, err
+		}
 	case err == nil:
 	case errors.Is(err, fs.ErrNotExist) && !configExists:
 		// Fresh, or a crash between the two writes: the key comes first, so
 		// a key with no config is red's own and is kept.
-		_, key, err = ed25519.GenerateKey(rand.Reader)
-		if err != nil {
+		var b []byte
+		if key, b, err = newTunnelKey(); err != nil {
 			return signed.PublicKey{}, err
 		}
-		der, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			return signed.PublicKey{}, err
-		}
-		if err := kd.WriteOnce(tunnelKeyFile, pem.EncodeToMemory(&pem.Block{Type: pemPrivate, Bytes: der})); err != nil {
+		if err := kd.WriteOnce(tunnelKeyFile, b); err != nil {
 			return signed.PublicKey{}, err
 		}
 	case errors.Is(err, fs.ErrNotExist):
@@ -171,4 +192,50 @@ func Init(dir *statedir.Dir, zone names.Name, adminKey signed.PublicKey) (signed
 		return signed.PublicKey{}, err
 	}
 	return publicOf(key)
+}
+
+// newTunnelKey makes a tunnel key and the bytes of its key file.
+func newTunnelKey() (ed25519.PrivateKey, []byte, error) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return key, pem.EncodeToMemory(&pem.Block{Type: pemPrivate, Bytes: der}), nil
+}
+
+// replaceTunnelKey removes what was made for the old tunnel key (the stored
+// files and the status records), then replaces the key. Removing first means
+// a crash between the two leaves the old key with nothing stored for it,
+// which the next push mends; never a new key beside a file for the old one.
+func replaceTunnelKey(dir, kd *statedir.Dir) (ed25519.PrivateKey, error) {
+	for _, name := range []string{pushedFile, pushedPrev} {
+		if err := dir.Remove(name); err != nil {
+			return nil, err
+		}
+	}
+	status, err := dir.Sub(statusDirName)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(status.Path())
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(status.Path(), e.Name())); err != nil {
+			return nil, err
+		}
+	}
+	key, b, err := newTunnelKey()
+	if err != nil {
+		return nil, err
+	}
+	if err := kd.Replace(tunnelKeyFile, b); err != nil {
+		return nil, err
+	}
+	return key, nil
 }

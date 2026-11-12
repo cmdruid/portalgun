@@ -2,14 +2,16 @@
 # confinement"). portalgun runs it as root over the operator's own login:
 #
 #   sudo -n sh -s -- <zone> <admin key> <SSH key> <temporary file> <SHA-256> \
-#       <service unit> <firewall unit> <firewall rules>
+#       <service unit> <firewall unit> <firewall rules> <keep|new>
 #
 # with this text on standard input. Nothing in this text varies: everything
 # that does is an argument, and portalgun has held each one to the alphabet
 # checked below before it ran this. <SSH key> is the base64 of the Ed25519
 # key the admin pushes with; <temporary file> is where the operator's session
-# left portal-red; the last three are files, in base64. Running it again
-# with the same arguments changes nothing but the binary and the files.
+# left portal-red; the next three are files, in base64. The last is the word
+# keep, or new to replace red's tunnel key (SPEC §12), which portalgun gives
+# when it has this red recorded already. Running it again with the same
+# arguments and keep changes nothing but the binary and the files.
 #
 # Standard output carries the two lines portalgun reads, and nothing else:
 #   tunnel-key <red's tunnel key>
@@ -43,7 +45,7 @@ main() {
 		echo "portal-red setup: the arguments are not valid" >&2
 		exit 10
 	}
-	[ $# -eq 8 ] || bad
+	[ $# -eq 9 ] || bad
 	zone=$1
 	admin_key=$2
 	ssh_key=$3
@@ -52,6 +54,7 @@ main() {
 	unit=$6
 	fw_unit=$7
 	fw_rules=$8
+	key_mode=$9
 	case $zone in '' | [!a-z0-9]* | *[!a-z0-9.-]*) bad ;; esac
 	case $admin_key in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) bad ;; esac
 	case $ssh_key in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9+/=]*) bad ;; esac
@@ -64,6 +67,7 @@ main() {
 	for b in "$unit" "$fw_unit" "$fw_rules"; do
 		case $b in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9+/=]*) bad ;; esac
 	done
+	case $key_mode in keep | new) ;; *) bad ;; esac
 	# END ARGUMENTS
 
 	# The programs. nft is installed only where the system is Debian's kind;
@@ -167,10 +171,15 @@ main() {
 	fi
 
 	# Red's state and tunnel key, made by red's own account. The same zone
-	# and admin key again changes nothing; another is refused.
+	# and admin key again changes nothing, but with new the tunnel key is
+	# replaced, and what red stored for the old one removed; another zone or
+	# admin key is refused. The service, restarted below, takes the new key.
+	set -- --zone "$zone" --admin-key "$admin_key" --state /var/lib/portal-red
+	if [ "$key_mode" = new ]; then
+		set -- "$@" --new-key
+	fi
 	errors=$(mktemp)
-	if ! key=$(cd / && runuser -u portal-red -- /usr/local/bin/portal-red init \
-		--zone "$zone" --admin-key "$admin_key" --state /var/lib/portal-red 2>"$errors"); then
+	if ! key=$(cd / && runuser -u portal-red -- /usr/local/bin/portal-red init "$@" 2>"$errors"); then
 		if grep -qxF 'portal-red: the state directory was initialised with another zone or admin key' "$errors"; then
 			rm -f "$errors"
 			echo "portal-red setup: red's state belongs to another zone or admin key" >&2
