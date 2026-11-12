@@ -790,6 +790,32 @@ again, with each end's frame reader fuzzed.
   opened at once from either side, 200,000 pings, and keep-alives never
   answered all ended with bounded memory and no hang.
 
+**The first end-to-end run (2026-11-12).** The three packages together on
+loopback, against the test authority: a statement and a grant signed with
+a key in a file, red loading the pushed file and routing by name, blue
+checking both signatures, obtaining a short-lived certificate through the
+tunnel and forwarding a request to a service. The request arrived over
+HTTP/2 on a certificate carrying the portal's certificate key; a name
+nobody holds was refused; a request whose host differed from the
+handshake's name got 421. What building blue found about the certificate
+library:
+
+- It will open a listener of its own for the challenge unless something
+  already answers on the port it is pointed at. Blue therefore listens on
+  a loopback port it picks, only while a certificate is being obtained,
+  and treats connections there as it treats the tunnel's. Nothing is
+  opened beyond the machine. **Tested:** the port was seen open during
+  the obtain and closed after, and no other listener existed.
+- Some of its calls ask for an email address on standard input when none
+  is set. Blue uses only those that never do.
+- It keeps some state for the whole process whatever it is given: the
+  challenges in progress, its renewal jobs, its retry delays. Two portals
+  in one process must not serve the same name.
+- It keeps a copy of the certificate key beside each certificate.
+- It renews when a third of a certificate's life remains, or when the
+  authority's renewal information says, and looks every ten minutes. This
+  is from its source; the renewal spike of the plan is still to run.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
@@ -1800,6 +1826,11 @@ operator needs: everything it knows arrives by push.
 
 **Decided: accounts and confinement.**
 
+- **Proposed (2026-11-12):** while it obtains a certificate, and only
+  then, `portal-blue` listens on a loopback port of its own choosing, which
+  the certificate library needs in order not to open one itself (§4, "The
+  first end-to-end run"). Any local user can connect to it; they get the
+  same TLS server and the same rules as a connection from the tunnel.
 - **Proposed (2026-11-12):** `portal-blue`'s service runs under a memory
   limit set by the service manager, 1 GB to start with. A hostile red can
   make blue hold far more memory than the data it sends (§4, "The tunnel

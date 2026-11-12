@@ -223,7 +223,7 @@ past its expected size, stops and is re-planned with the owner.
 | 0 | Multiplexer bake-off. **Done** | A written result and a choice |
 | 1 | **Scaffold.** `go.mod` with every dependency and the Go toolchain pinned; `.gitignore`; `AGENTS.md`; `Makefile`; `internal/testutil` and the `test/e2e` skeleton, with Pebble pinned and started the way the spikes found reliable; `internal/names`; `internal/state`. **Done** | `make check` runs and passes; unit and fuzz tests for the name rules of §5, with the reviews' hostile names |
 | 2 | **Formats.** `internal/signed`: envelopes, prefixes, the file signer, strict verification. `internal/grant`: every structure of §10 in full, the format-version rule and the pushed file. The entry kinds of later phases are parsed, and refused as unsupported until their phase. An entry's account and link generation number, and the pending requests and link counts in a report, are carried from the start and unused until phase B. **Done** | Unit and fuzz tests: wrong prefix, altered payload, non-canonical signature or encoding, wrong algorithm for the kind, oversize grant, unknown format |
-| 3 | **Walking skeleton**, which is also the spike for signed grants and the tunnel in real code. A test helper signs one grant and statement and makes red's tunnel key; `portal-red` loads the file and routes by name; the tunnel handshake and one control stream; `portal-blue` verifies the signature, obtains its certificate (short-lived profile, authority address from configuration) and proxies an `open` name. Its contract fixes the tunnel's protocol name, the line that starts each stream, the control stream's framing and the pushed file's layout | The end-to-end test: one request through, against Pebble. If go-yamux cannot be made to pass within the step, switch to the HTTP/2 fallback and say so |
+| 3 | **Walking skeleton**, which is also the spike for signed grants and the tunnel in real code. A test helper signs one grant and statement and makes red's tunnel key; `portal-red` loads the file and routes by name; the tunnel handshake and one control stream; `portal-blue` verifies the signature, obtains its certificate (short-lived profile, authority address from configuration) and proxies an `open` name. Its contract fixes the tunnel's protocol name, the line that starts each stream, the control stream's framing and the pushed file's layout | The end-to-end test: one request through, against Pebble. If go-yamux cannot be made to pass within the step, switch to the HTTP/2 fallback and say so. **Done**, on go-yamux |
 | 4 | **Acceptance rules**, alongside step 5: everything blue checks on a grant and a statement (§4), serial numbers, the time floor, the admin's refusal to sign with a clock behind its record and the override | Unit tests by table, one row for each refusal in §4, with the test clock; end to end: a lower serial, a future date, a clock set back |
 | 5 | **Registry and commands.** `red show`; `blue add`, `rm`, `list`; `name add`, `verify`, `rm`, `list` for static names, with lookups through a resolver the test supplies; `push`, a change kept pending when red cannot be reached, one result for each red; `portal-blue init` (pairing string with formats), `run`, `names`. The push receiver behind the locked account, reached in tests over a local pipe; the first smoke script, passing on loopback | End-to-end test driven only by commands. A pushed file red refuses leaves the old one in force; one bad grant is left out and reported. The locked account's command refuses everything but its one job |
 | 6 | **Reports and checking.** Blue's signed report (§4) and its sending; red's status record; `status`; `check` with every condition of §9, including the comparison of published records and DNSSEC with the registry; the notify command; blue's alarm and its triggers; removal of control characters from anything shown | End-to-end cases: a withheld grant, an altered report, a replayed report, a stale portal, a grant the registry never issued, and a changed CAA record each make `check` fail |
@@ -378,7 +378,9 @@ What keeps the full gate fast and trustworthy:
 - **The three programs run in one test process**, each started by the
   function its `main` calls, on loopback ports chosen by the system, with
   nothing held in package-level state: the certificate library's shared
-  defaults are forbidden. Pebble is started once for the test run, with
+  defaults are forbidden. The library still keeps some state for the
+  whole process (challenges in progress, renewal jobs, retry delays), so
+  two portals in one test process never serve the same name. Pebble is started once for the test run, with
   its random delays and random refusals turned off. One further case runs
   the built binaries, to prove the build.
 - **The caller's account is the one thing a single test process cannot
@@ -480,7 +482,7 @@ Phase A, step by step. Agents on one line run in parallel.
 | 0 Multiplexer bake-off | done |
 | 1 Scaffold | done 2026-11-12. `make check` and `make check-slow` pass. The test clock was left for step 4, where the first rule that reads a clock is written |
 | 2 Formats | done 2026-11-12. `make check` and `make check-slow` pass, with nine fuzz tests. The TPM signer comes at step 9; until then the admin signs with a key in a file |
-| 3 Walking skeleton | not started |
+| 3 Walking skeleton | done 2026-11-12. One request end to end against the test authority, on go-yamux; no fallback needed. The programs under `cmd/` come with their commands in step 5; blue reconnecting comes in step 8 |
 | 4 Acceptance rules | not started |
 | 5 Registry and commands | not started |
 | 6 Reports and checking | not started |
