@@ -2084,10 +2084,13 @@ in `portal-blue`.
    `certs`; `reconcile`; `name move`, `name set`.
 6. Tests of a tunnel dropping during a request and of many simultaneous
    connections; the full threat model; then an independent security review
-   of the whole. **Decided:** nothing real is published before that review
-   is closed. The first consumer (a service with its own bearer tokens on
-   a confined machine) is published after it, with the first certificate
-   from the production authority.
+   of the whole. **Decided:** nothing is published on a certificate from
+   the production authority before that review is closed. **Decided
+   (2026-11-12),** as the one thing real before it: the first consumer (a
+   service with its own bearer tokens on a confined machine) goes behind
+   a `link` name when magic links are built, on a certificate from the
+   authority's staging service, which no browser trusts. It moves to a
+   production certificate after the review.
 7. `login` mode.
 
 Deliberately later than the first version: Unix-socket upstreams, for

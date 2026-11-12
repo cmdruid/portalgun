@@ -1,0 +1,491 @@
+# Implementation plan
+
+This plans the building of what the specification describes (`SPEC.md`).
+
+- Part 1 settles six points the security review left for the plan. All six
+  are decided and are in the specification.
+- Part 2 details phase A, which is deliverable 2 (§15): the thinnest
+  working whole, for one static name on one fixed port.
+- Part 3 lays out the phases, and how progress and decisions are kept.
+- Part 4 is the testing strategy.
+- Part 5 says which work goes to which model.
+- The status table at the end says where the work stands.
+
+The plan was audited against draft 9 of the specification, and revised on
+2026-11-12 for draft 10, which moved the making of magic links to blue,
+gave a name an account, and withdrew the protection profile for websites.
+Phase A is almost untouched by that; phase B is not, and is set out again
+in Part 3.
+
+## Part 1. Points to settle first
+
+### 1. What a portal is granted, and how it gets certificates
+
+**Decided: a blue portal may be granted a list of static names, one
+wildcard, or both.** An earlier recommendation here, a wildcard
+certificate for every portal, was withdrawn: a portal that serves one name
+needs nothing wildcard. The specification (§5) has the result.
+
+| Granted | DNS records, once | Certificate |
+|---|---|---|
+| Static name, `<name>.<zone>` | Two: address and CAA | Its own, through the tunnel |
+| Wildcard, `*.<label>.<zone>` | Three: address, CAA and the challenge delegation | One wildcard certificate, through red's DNS responder |
+
+- Pairing a portal needs no DNS record, and there is no label per portal.
+- Under a wildcard, fixed names and random names need no DNS and no
+  certificate of their own. A name that has not been provisioned is
+  refused.
+- Blue keeps two ways of obtaining a certificate. Both ran together on the
+  real domain in the spike.
+- Deliverable 2 uses a static name only, so it needs neither port 53 nor
+  red's DNS responder. Those arrive with wildcards in deliverable 4.
+
+### 2. The multiplexer
+
+**Decided: by a bake-off before any tunnel code is written.** Blue's side
+of the multiplexer parses bytes sent by red, which is untrusted, so this
+library is part of the attack surface.
+
+| Candidate | Latest release | For | Against |
+|---|---|---|---|
+| `golang.org/x/net/http2`, with red as client and blue as server | 2026-10 | Maintained by the Go team; the most hardened of the four against hostile peers | Not made for this; needs an adapter for deadlines, which is where the WebSocket fault was |
+| `github.com/libp2p/go-yamux/v5` | 2025-07 | Maintained fork of the library the spikes used; small change from the spike | No release since July 2025 |
+| `github.com/xtaci/smux` | 2026-11 | Very active | One maintainer |
+| `github.com/hashicorp/yamux` | 2024-09 | Proven in the spikes | No release in two years; needed an adapter |
+
+**Result: libp2p/go-yamux is chosen** (specification §15; the results are
+in §4), with Go's HTTP/2 library as the fallback. The spikes' library
+failed under a keep-alive flood, declared a busy tunnel dead, and hung
+four times under fuzzing.
+
+The bake-off ran each candidate through the same harness and answered, for
+each: do the specification's four requirements hold (§10); does a
+WebSocket pass in a real browser; and do ten minutes of fuzzing its frame
+parser in each role, with hostile input, cause a panic, a hang or
+unbounded memory.
+
+### 3. Building, installing and updating
+
+**Decided:**
+
+- One static binary per role, built without cgo, from a tagged commit, with
+  pinned and checksummed dependencies.
+- The binaries are built on the admin host. `portalgun red init` (and
+  later `red upgrade`) copies `portal-red` over the operator's own login.
+  The operator carries `portal-blue` to a private machine together with
+  the invite. `portalgun` prints each binary's hash and each program prints
+  its own, so they can be compared.
+- No program updates itself, and nothing is ever downloaded from red.
+- On each machine the binary belongs to root and the service account
+  cannot write it.
+- Upgrades go one program at a time, which the format rule of §10 allows.
+- `portal-blue` is for Linux. From phase B it asks the kernel which
+  account is calling its control socket and which account holds a
+  listening port, and both are read in Linux's own way. Accounts are the
+  machine's local ones, which a binary built without cgo can look up.
+
+### 4. Accounts and confinement
+
+**Decided**, with the owner's simplification: a machine runs exactly one
+blue portal, always under an account of its own.
+
+- `portal-red` runs as an account of its own, never root. The service
+  manager gives it only the right to bind ports 53, 80 and 443, a private
+  state directory and a read-only system.
+- The locked SSH account that receives pushes is a different account. It
+  hands the pushed file to `portal-red` through a spool directory and
+  cannot read red's tunnel key.
+- `portal-blue` runs as an account of its own, with the same confinement.
+  Creating that account on the first consumer's machine is the owner's to
+  do, because that machine is not mine to change.
+- `portalgun` runs as root through `sudo`, as the spec says. It needs root
+  for its directory and for the TPM.
+- From phase B, a service that makes its own links runs under an account
+  of its own too, and that account must be allowed to open blue's control
+  socket. Which accounts may open it is set by the socket's group.
+
+### 5. A signed zone is required
+
+**Decided: `red init` refuses a zone that is not DNSSEC-signed,
+unless told to proceed knowingly, and `check` fails if the signing later
+disappears.** The CAA records are the prevention in §8. They only bind if
+the certificate authority sees the true answers, and without signing a
+network attacker between the authority and the DNS host can hide them. The
+real zone is signed.
+
+### 6. Finding code-level faults
+
+**Decided:**
+
+- A fuzz test for everything that parses bytes from another machine: names;
+  signed envelopes; grants, statements and reports; the messages of blue's
+  control socket; a link's token as it arrives in an address; the
+  tunnel's control messages; the pushed file; the DNS responder; the event
+  log.
+- `make check` runs the formatter check, `go vet`, `staticcheck`, the unit
+  tests with the race detector, which replay every saved fuzz input, and
+  the end-to-end test. The longer fuzz runs and `govulncheck`, which
+  needs the network, are in the slow gate (Part 4).
+- Each deliverable ends with an independent code review and a security
+  review before it is called done.
+
+### Libraries
+
+| Use | Choice | Latest release |
+|---|---|---|
+| TLS, HTTP, reverse proxy, signatures | Go 1.26 standard library | |
+| Certificates | `github.com/caddyserver/certmagic` | 2026-09 |
+| DNS responder | `github.com/miekg/dns` (v1) | 2026-08 |
+| TPM | `github.com/google/go-tpm` | 2025-12 |
+| Registry | `modernc.org/sqlite`, which needs no cgo | 2026-11 |
+| SSH to red | the system's `ssh` program | |
+| Multiplexer | `github.com/libp2p/go-yamux/v5` | 2025-07 |
+| The caller's account on blue's control socket | `golang.org/x/sys/unix`, from the Go team | |
+| Links, tokens, sessions | Go standard library: no new dependency | |
+
+The DNS library's author is moving development to a second version hosted
+elsewhere; the first version still gets releases. Worth a look again at
+phase C, which is where the DNS responder is built.
+
+### Publishing
+
+**Decided: the project will be published on GitHub**, so it is built as a
+public repository from the first commit of code.
+
+- The module path is `github.com/cmdruid/portalgun`, the account that
+  holds the licence's copyright and the first consumer's repository.
+- The licence is MIT and is already in the repository. The chosen
+  libraries are under Apache 2.0, BSD, MIT and MPL 2.0 terms, all of which
+  an MIT project may depend on.
+- Nothing private is committed: no real host names, addresses, zones,
+  account numbers or tokens. Tests and examples use reserved names such as
+  `example.test`. The history so far was searched and holds none.
+- `.gitignore` covers the spike directory and working notes, which stay
+  out of the repository. Today only a local setting excludes them.
+- Before the first push: the README says plainly that this is unfinished
+  and not ready for use; a `SECURITY.md` says how to report a fault; and
+  the whole history is searched once more for private details and secrets.
+- The Go toolchain and the check tools are pinned to exact versions, and
+  release builds strip local paths, so that a build can be repeated.
+- No remote is added and nothing is pushed until the owner says so.
+
+## Part 2. Phase A: one static name, end to end
+
+Phase A is deliverable 2 of the specification (§15).
+
+### The check that proves it
+
+On one machine, with a local test certificate authority:
+
+```
+make check
+```
+
+passes, and its end-to-end test shows a request to a granted name arriving
+at a test service through `portal-red` and `portal-blue`, with the name's
+certificate obtained by blue, after `portalgun` commands alone set it up.
+
+On the real machines, a smoke script shows the same from the confined
+machine through the public host, in real browsers, on the certificate
+authority's staging service. Nothing is published on a production
+certificate until the review of the whole system at the end of phase E.
+
+### Layout
+
+```
+AGENTS.md           how to work in this repository: gates, layout, rules for agents
+cmd/portalgun  cmd/portal-red  cmd/portal-blue
+internal/names      what counts as a name; matching
+internal/signed     envelopes, prefixes, verification; signers (file, TPM)
+internal/grant      grants, statements, reports, the pushed file; acceptance rules; the time floor
+internal/state      files replaced by write-and-rename
+internal/tunnel     handshake, multiplexer session, control stream
+internal/registry   the admin's SQLite file
+internal/admin      commands, push, check, DNS lookups over HTTPS
+internal/red        routing, limits, push receiver, status
+internal/blue       certificates, proxy, state, reports, alarm
+internal/link       phase B: links, sessions, the headers blue sets and the rule on other pages' requests, as rules with no network
+internal/control    phase B: blue's control socket, its messages, the caller's account and a port's owner from the kernel
+internal/testutil   the test clock, the Pebble launcher, key fixtures, waiting helpers
+test/e2e            the three programs on loopback against Pebble
+test/smoke          the script for the real machines; also runs against loopback
+man/                a manual page for each program (from phase B)
+```
+
+### Steps
+
+Each step ends with its own check passing. The system runs end to end from
+step 3, and is widened after that. A step that fails twice, or runs well
+past its expected size, stops and is re-planned with the owner.
+
+| # | Step | Its check |
+|---|---|---|
+| 0 | Multiplexer bake-off. **Done** | A written result and a choice |
+| 1 | **Scaffold.** `go.mod` with every dependency and the Go toolchain pinned; `.gitignore`; `AGENTS.md`; `Makefile`; `internal/testutil` and the `test/e2e` skeleton, with Pebble pinned and started the way the spikes found reliable; `internal/names`; `internal/state` | `make check` runs and passes; unit and fuzz tests for the name rules of §5, with the reviews' hostile names |
+| 2 | **Formats.** `internal/signed`: envelopes, prefixes, the file signer, strict verification. `internal/grant`: every structure of §10 in full, the format-version rule and the pushed file. The entry kinds of later phases are parsed, and refused as unsupported until their phase. An entry's account and link generation number, and the pending requests and link counts in a report, are carried from the start and unused until phase B | Unit and fuzz tests: wrong prefix, altered payload, non-canonical signature or encoding, wrong algorithm for the kind, oversize grant, unknown format |
+| 3 | **Walking skeleton**, which is also the spike for signed grants and the tunnel in real code. A test helper signs one grant and statement and makes red's tunnel key; `portal-red` loads the file and routes by name; the tunnel handshake and one control stream; `portal-blue` verifies the signature, obtains its certificate (short-lived profile, authority address from configuration) and proxies an `open` name. Its contract fixes the tunnel's protocol name, the line that starts each stream, the control stream's framing and the pushed file's layout | The end-to-end test: one request through, against Pebble. If go-yamux cannot be made to pass within the step, switch to the HTTP/2 fallback and say so |
+| 4 | **Acceptance rules**, alongside step 5: everything blue checks on a grant and a statement (§4), serial numbers, the time floor, the admin's refusal to sign with a clock behind its record and the override | Unit tests by table, one row for each refusal in §4, with the test clock; end to end: a lower serial, a future date, a clock set back |
+| 5 | **Registry and commands.** `red show`; `blue add`, `rm`, `list`; `name add`, `verify`, `rm`, `list` for static names, with lookups through a resolver the test supplies; `push`, a change kept pending when red cannot be reached, one result for each red; `portal-blue init` (pairing string with formats), `run`, `names`. The push receiver behind the locked account, reached in tests over a local pipe; the first smoke script, passing on loopback | End-to-end test driven only by commands. A pushed file red refuses leaves the old one in force; one bad grant is left out and reported. The locked account's command refuses everything but its one job |
+| 6 | **Reports and checking.** Blue's signed report (§4) and its sending; red's status record; `status`; `check` with every condition of §9, including the comparison of published records and DNSSEC with the registry; the notify command; blue's alarm and its triggers; removal of control characters from anything shown | End-to-end cases: a withheld grant, an altered report, a replayed report, a stale portal, a grant the registry never issued, and a changed CAA record each make `check` fail |
+| 7 | **The data path's rules.** The handshake's name decides and 421; only WebSocket upgrades; header handling, including the removal of request headers that claim to be blue's own, in both spellings (§6), which applies to `open` names too; dialling `127.0.0.1`; port 80 redirect; nothing private logged; uniform refusals; every limit of §11 by name | End-to-end cases from the spikes: headers, 300 kB POST, a slow response, streaming, WebSocket, refused upgrade, forged headers, hostile names in handshake and request, ungranted name, unknown key, each limit reached. Browser gate: WebSocket, connection reuse and 421 |
+| 8 | **Life over time.** Weekly re-signing; grant expiry; renewal, retry and back-off; an expired certificate not served; reconnection, displacement, dead-tunnel clean-up; a removed name closed at red. First, a short spike: does the certificate library renew a week-long certificate at the time the authority's renewal information gives, or at half its life, with our settings? | End-to-end cases with shortened lifetimes: an expired grant stops service; a forced renewal replaces a certificate; a displaced portal keeps retrying and raises its alarm |
+| 9 | **The real machines.** A minimal `red init`: the two accounts, the locked command, the service units with their confinement, the tunnel key, the recorded host key, the zone's records and the DNSSEC check. The TPM signer. The timers on the admin host. Pairing on the confined machine | The service units pass the service manager's own verification. The TPM signer's test passes, run as root. The smoke script passes on staging, in two browsers |
+| 10 | **Reviews.** An independent code review, and three security reviews, one from each attacker's position: a hostile public host; web and local attackers; stolen keys and recovery. Fixes | Every finding verified, then closed or recorded; `make check` and `make check-slow` pass |
+| 11 | **Acceptance.** A test service on the confined machine at a public name, on a staging certificate, meeting the `open` bar | The smoke script, with the owner watching |
+
+### Where the specification's requirements land
+
+A requirement of the specification that no step names is built in the step
+that owns its package, and its test carries its section number (Part 4).
+
+| Specification | Phase A step | Later phase |
+|---|---|---|
+| §4 signed grants, statements, blue's clock, reports | 2, 4, 6 | |
+| §4 restore and `reconcile` | | D |
+| §4 pairing | 5 | |
+| §5 static names; what counts as a name; the handshake's name decides | 1, 5, 7 | |
+| §5 wildcards and everything under them; red's DNS responder | formats only, in 2 | C |
+| §5 certificates: profile, renewal, retry, expiry | 3, 8 | |
+| §5 names held back; `name move` | | D |
+| §6 magic links: the exchange, sessions, what a service receives | formats in 2; removal of forged headers in 7 | B |
+| §6 a name's account; requests and their approval; text from blue made safe to show | | B |
+| §7 state directories, files replaced whole | 1 | |
+| §7 red's event log; `events` | written from 7 | D |
+| §8 CAA and DNSSEC checks | 5, 6 | |
+| §8 `certs` | | D |
+| §8 text from red made safe to show; notify command | 6 | |
+| §9 accounts, confinement, building and installing | 9 | `red upgrade` in D |
+| §9 `portal-blue register` and `link`; `portalgun request`; the control socket | | B (`map` in C) |
+| §9 `name set` | | D |
+| §9 help text | with each command | manual pages from B |
+| §10 formats, format versions, tunnel handshake, streams | 2, 3 | |
+| §11 limits | 7 | DNS answer rate in C; load in E |
+| §12 keys; the TPM | 2 (file), 9 (TPM) | none |
+| §13 tests | each step | |
+
+### Needed from the owner
+
+1. Before step 9: the two DNS records for the first static name, which
+   `name add` will print, and the zone's CAA record changed to one that
+   forbids all issuance. The `tunnel` record already exists. The staging
+   records now on the zone go then.
+2. Before step 9: an account for `portal-blue` on the confined machine.
+3. At step 9: running the TPM signer's test, which needs root.
+4. In phase B: the first service that makes its own links is `sheepdogd`
+   itself, under an account named `sheepdog` on the confined machine,
+   allowed to open blue's control socket (the owner's decision of
+   2026-11-12; it stays on a staging certificate until the review of
+   phase E). That account does not exist there yet, and making it, and
+   running the service under it, is the owner's to do or to ask for.
+5. The confined machine is also the test jail for now (the owner's
+   decision of 2026-11-12). The tests may make and remove accounts of
+   their own there and install `portal-blue`. They do not touch the
+   owner's services or directories on it.
+
+## Part 3. Phases
+
+A phase is one deliverable of the specification (§15). Each ends the same
+way: `make check` and `make check-slow` pass; the browser gate passes; the
+smoke script, extended for the phase, passes on the real machines; an
+independent code review and security review are closed; the README, the
+help text and, from phase B, the manual pages say what now works; the build is tagged and its hashes recorded; and this
+plan's status table is brought up to date.
+
+| Phase | Delivers | Depends on | Exit check, beyond the common one |
+|---|---|---|---|
+| A | Deliverable 2: one static name, end to end (Part 2) | spikes | A test service reachable at a public name, on a staging certificate |
+| B | Magic links: a name's account, requests from the private machine and their approval; blue's control socket; links made by blue; the confirmation page, sessions, the exchange and what a service receives (§6), the rule on requests that other pages cause, a name's links ended by a change to its entry, revocation, `portal-blue link` and `portalgun link revoke --all`; help text and a manual page for each program, with the advice for sites of §5 and the contract of §6 in `portal-blue`'s | A | A link's whole life in the end-to-end test, with a request filed, approved and served; the review's browser attacks replayed and refused; in the test jail, under real accounts made for it, only a name's owner can make its links |
+| C | Wildcards: red's DNS responder, the challenge relayed up the tunnel, the wildcard certificate; fixed names and random names; `map` over the control socket | B | A wildcard certificate from Pebble by DNS; on the real zone, from staging through the delegation |
+| D | Operations: full `red init` and `red upgrade` on a fresh host; `certs`; `events`; names held back; then `reconcile`, `name move` and `name set` | A for the first four; B and C for the last three | A rebuild of the public host and a restore of the admin directory, both rehearsed on the real machines; the open spike on revocation answered |
+| E | Hardening: a tunnel dropping during a request; many connections, and a few clients holding a name's connections; the written threat model; a security review of the whole | B, C, D | Reviewers' findings closed. Then, and only then: the first production certificate, and the first consumer moved to it, with the owner |
+| F | `login` mode | E | Later; not planned here |
+
+- **B and C run one after the other.** Both change blue's request path,
+  name matching and the registry, so running them together would collide.
+  What lets them be short is that phase A already defines every signed
+  structure of §10: B and C add behaviour, and B the control socket's
+  messages, but no change to a grant or a report.
+- **Phase B is planned in steps of its own before it starts**, as phase A
+  is here. In outline, thinnest whole first:
+  1. A spike: a way to press the confirmation page's button from the
+     browser gate. The spikes loaded addresses and let a script on the
+     page press it, which the real page will not have. Candidates are a
+     driver library for each browser; the choice is made by trying them.
+  2. The control socket, the caller's account, and `link new` for a name
+     whose account the admin set by hand; the exchange and a session, end
+     to end, for one link.
+  3. The rest of §6 on that base: what a service receives, the rule on
+     other pages' requests, limits, revocation, a name's links ended by a
+     change to its entry; the browser gate's sibling attacks.
+  4. Requests: `register`, the request in blue's report, `request list`,
+     `approve` and `dismiss`, the check of a port's owner.
+  5. Help text reviewed, and the manual pages written.
+  6. Reviews: code, and security from each attacker's position of the
+     review of 2026-11-12.
+- **The first part of D runs alongside B and C**: `red init` and `red
+  upgrade`, `certs`, `events` and the hold-back touch only the admin's
+  commands and the public host's set-up. `reconcile`, `name move` and `name set` come last, because they must understand everything B and C
+  add to a grant.
+- **The format version stays at 1** until the first tagged release at the
+  end of phase E. Before that nothing is deployed that must be upgraded in
+  place, so the two-version rule of §10 has nothing to keep compatible.
+- **Order of risk.** Phase A carries the riskiest unknowns still open
+  (signed grants and the tunnel handshake in real code), so nothing else
+  starts before its step 3 runs.
+- **Publishing** can happen at the end of any phase from A on, with the
+  README stating what works. Recommended: at the end of phase A, so that
+  the history is public from the first working version.
+
+### Progress and decisions
+
+- **Status** is a table at the end of this plan, one row for each step,
+  updated when a step's check passes and committed with it. A new session
+  starts by reading it and `AGENTS.md`.
+- **Decisions** live in the specification. If building shows the
+  specification to be wrong or silent, work on that point stops; the
+  problem is written down with what was found; the owner decides; and the
+  specification is changed first, with its draft number raised. No agent
+  edits text marked **Decided** on its own.
+
+## Part 4. Testing strategy
+
+Checks run from cheapest to dearest and stop at the first failure.
+
+| Gate | When | What | Budget |
+|---|---|---|---|
+| Inner | after each small edit | build, `go vet` and the tests of the one package touched | seconds |
+| Slice | when a unit of behaviour is complete | that package's tests with the race detector, and 10 s of each fuzz test whose code changed | under a minute |
+| Full, `make check` | before a step is called done, and before every commit | formatter check, `go vet`, `staticcheck`, all unit tests with the race detector (which replay every saved fuzz input), the multiplexer's hostile-peer tests, the end-to-end test. Needs no network | about three minutes |
+| Slow, `make check-slow` | at the end of each step that adds a fuzz test, and of each phase | 30 s of every fuzz test at a step's end, 10 min at a phase's end; `govulncheck`, which needs the network; cases that need real time, such as a response that starts after 75 s; load tests from phase E | minutes to an hour, unattended |
+| Browsers, `make browsers` | whenever blue's HTTP handling changes, and at the end of each phase | headless Chromium and Firefox against the loopback setup, driven by a Go test as the spikes drove them: WebSocket, connection reuse and 421, and from phase B a link's exchange, the sibling-name attacks, and a service worker that answers only GET | a few minutes |
+| Smoke | from step 5 on loopback; on the real machines at step 9 and at the end of each phase | the commands an operator would run, then real browsers. On the real machines it also covers what no other gate can: the VPN-only route out, SSH and the locked account, the TPM, staging certificates under the real CAA records | by hand |
+
+What keeps the full gate fast and trustworthy:
+
+- **Our own rules read a clock the test supplies.** Expiry, serial
+  numbers, the time floor, back-off and sessions never read the system
+  clock directly. The test clock keeps wall time and elapsed time apart,
+  so that "the clock was set back" can be tested.
+- **Library timers cannot be faked, so they are made short.** The
+  certificate library, the multiplexer, TLS and HTTP keep their own
+  timers. In tests these are configured in milliseconds, and a test waits
+  for a condition with a deadline, never for a fixed time. Renewal is
+  tested by forcing it, as the certificate spike did.
+- **Pure packages carry the rules.** What counts as a name, envelope
+  verification and blue's acceptance of a grant are functions with no
+  network or disk, tested by tables. Each refusal in the specification has
+  a row.
+- **The three programs run in one test process**, each started by the
+  function its `main` calls, on loopback ports chosen by the system, with
+  nothing held in package-level state: the certificate library's shared
+  defaults are forbidden. Pebble is started once for the test run, with
+  its random delays and random refusals turned off. One further case runs
+  the built binaries, to prove the build.
+- **The caller's account is the one thing a single test process cannot
+  vary.** The control socket reads it through one small function, which
+  the tests replace to play other accounts; the real reading from the
+  kernel is checked by the smoke script in the test jail, under accounts
+  made for it, as the spike did on the public test host.
+- **No machine-specific dependency in `make check`.** The push travels
+  through the same receiver code over a local pipe in place of SSH; DNS
+  lookups go to a resolver the test supplies; signing uses a file key.
+- **Fuzz tests keep their findings.** Seeds come from the reviews' hostile
+  inputs and the bake-off; any input that ever failed is committed and
+  replayed by the ordinary unit tests.
+- **Each test names the rule it proves**, in a comment of fixed form giving
+  the specification's section, so that a rule without a test can be listed
+  mechanically. Each phase's review checks that list.
+- **After publishing**, `make check` runs on every push in a hosted
+  runner, and `make check-slow` nightly.
+
+Fuzz tests and the step that adds each:
+
+| Parses | Step or phase |
+|---|---|
+| Names | 1 |
+| Envelopes; grants, statements, reports; the pushed file | 2 |
+| The tunnel's control messages; the multiplexer's reader, ported from the bake-off | 3 |
+| The locked account's command line | 5 |
+| A link's token in an address; the control socket | B |
+| DNS questions to red's responder | C |
+| Red's event log, as the admin reads it | D |
+
+## Part 5. Who does the work
+
+The main session decides, briefs, checks and integrates. It does not write
+the bulk of the code or read the bulk of the text. Sub-agents do, each on
+the cheapest model that does the task reliably.
+
+| Model | Used for | In this project |
+|---|---|---|
+| Small and fast (Haiku) | Finding things, inventories, pulling facts from documentation, triage of long output, fully specified mechanical edits | Drafting each step's table of cases from the specification; summarising spike code before it is ported; which library option does what; triage of a failing gate or fuzz log; listing rules without tests; formatter and lint fix-ups; the `Makefile` |
+| Mid (Sonnet) | Implementation from a written contract, tests for existing behaviour, run-and-fix loops with a clear pass condition, first-pass review | The pure packages; the registry; command wiring; the push receiver; reports and `check`; the test harness and end-to-end cases; a first read of every diff against its contract |
+| Strongest sub-agent (Opus) | Concurrency, security-sensitive code, unfamiliar library interfaces, hard debugging, independent review | The tunnel package; red's router and limits; blue's certificates; blue's request path; in phase B the control socket and the caller's account, the link exchange, sessions and the rule on other pages' requests; every phase's code review and security reviews |
+| Main session | Design decisions, contracts, integration, the real machines | Package interfaces; every brief; verifying the case tables; the security-relevant files of every diff; `make check`; the TPM signer; anything touching the public host or the confined machine |
+
+How the work is cut so that cheaper models succeed:
+
+- **Contract first.** Before a package is delegated, the main session
+  writes its exported types and function signatures with their doc
+  comments. A small model drafts the table of cases its tests must cover
+  from the specification, and the main session corrects it. The sub-agent
+  fills in the bodies and the tests.
+- **One package, one agent, one gate.** A brief names the files the agent
+  may touch, the specification sections to read, the gate command that
+  proves success, and the reply format. The agent runs the slice gate
+  itself and reports its output.
+- **Shared files belong to the main session**: `go.mod` and `go.sum`, the
+  `Makefile`, `internal/testutil`, the `test/e2e` skeleton and the saved
+  fuzz inputs. An agent that needs a change there asks for it.
+- **Each agent works in its own copy of the repository** (a worktree), so
+  parallel agents never write the same file. Up to three at a time, on
+  packages that do not import each other.
+- **Two readers before the main session.** A mid model reads each diff
+  against its contract and reports departures. The main session then
+  reads that report and, itself, every file where a mistake would be a
+  security fault.
+- **Security-sensitive code is written once by the strongest sub-agent**
+  rather than written cheaply and repaired. Rules that are pure and fully
+  tabulated (names, grant acceptance) are the exception: a mid model writes
+  them against the table, and the phase's security review reads them.
+- **Spike code is a reference, not a source.** A port starts from a small
+  model's summary of what the spike proved and which of its shortcuts must
+  not be carried over, such as the old multiplexer and its adapter.
+- **A failed delegation** gets a better brief first, then the next model
+  up. It is not re-run unchanged.
+- **Reviews are independent.** A reviewer gets the code and the
+  specification, not this plan and not the author's account. The security
+  review is three reviewers, one for each attacker's position.
+
+Phase A, step by step. Agents on one line run in parallel.
+
+| Step | Main session | Sub-agents (model) |
+|---|---|---|
+| 1 | `go.mod`, `AGENTS.md`, contracts for `names` and `state`, `internal/testutil` | Case table for the name rules (Haiku); then `internal/names` (Sonnet), `internal/state` (Sonnet), `Makefile` and the Pebble launcher (Haiku, from the spikes' settings) |
+| 2 | Contracts for `signed` and `grant`: every structure of §10 | Case table (Haiku); then envelopes and the file signer (Sonnet), the structures and the pushed file (Sonnet) |
+| 3 | Contract for `tunnel` and the stream formats; integration; the first end-to-end run | Summary of the spikes' red and blue (Haiku); then the handshake and multiplexer session (Opus), red's router (Opus), blue's certificates and proxy (Opus) |
+| 4 | Verifies the table of refusals | Table of every refusal in §4 (Haiku); then the acceptance rules, serial numbers and the time floor (Sonnet) |
+| 5 | Command design; the registry's schema | Registry (Sonnet), commands and `portal-blue init` (Sonnet), the push receiver with its fuzz test (Sonnet); then the loopback smoke script (Sonnet) |
+| 6 | Report contract; the list of `check` conditions | Reports and status (Sonnet), `check` and the lookups over HTTPS (Sonnet), blue's alarm and the notify command (Sonnet) |
+| 7 | Verifies the list of cases | List of cases from §5, §10 and §11 (Haiku); then blue's request path and red's limits (Opus), the end-to-end and browser cases (Sonnet) |
+| 8 | The renewal spike; which lifetimes to shorten | Reconnection, displacement and clean-up (Opus), renewal, expiry and re-signing cases (Sonnet) |
+| 9 | Everything on the real machines; the TPM signer | Service units and the `red init` script (Sonnet); triage of logs (Haiku) |
+| 10 | Verifies each finding before acting on it | Code review (Opus); three security reviews (Opus); rules without tests, listed (Haiku) |
+| 11 | With the owner | |
+
+## Status
+
+| Step | State |
+|---|---|
+| 0 Multiplexer bake-off | done |
+| 1 Scaffold | not started |
+| 2 Formats | not started |
+| 3 Walking skeleton | not started |
+| 4 Acceptance rules | not started |
+| 5 Registry and commands | not started |
+| 6 Reports and checking | not started |
+| 7 Data path rules | not started |
+| 8 Life over time | not started |
+| 9 Real machines | not started |
+| 10 Reviews | not started |
+| 11 Acceptance on staging | not started |
