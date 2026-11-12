@@ -77,6 +77,10 @@ func NewDoH(address string, roots *x509.CertPool) (*DoH, error) {
 		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout: dohTimeout,
 		DisableKeepAlives:   true,
+		// A transport given its own TLS settings speaks HTTP/1.1 unless told
+		// otherwise, and a public resolver may answer that with 505: RFC
+		// 8484 expects HTTP/2.
+		ForceAttemptHTTP2: true,
 	}
 	return &DoH{
 		url: address,

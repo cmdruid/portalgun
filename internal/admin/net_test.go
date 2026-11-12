@@ -111,7 +111,13 @@ func TestExecTransportExits(t *testing.T) {
 // dohServer serves answers made by fn, over TLS, and returns a client for it.
 func dohServer(t *testing.T, fn func(q *dns.Msg, w http.ResponseWriter)) *DoH {
 	t.Helper()
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// As a public resolver does, the server speaks HTTP/2 and answers
+	// anything older with 505 (found against the real one, 2026-11-12).
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor < 2 {
+			http.Error(w, "version", http.StatusHTTPVersionNotSupported)
+			return
+		}
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/dns-message" {
 			http.Error(w, "bad", 400)
 			return
@@ -124,6 +130,8 @@ func dohServer(t *testing.T, fn func(q *dns.Msg, w http.ResponseWriter)) *DoH {
 		}
 		fn(&q, w)
 	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
