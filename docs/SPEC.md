@@ -1002,7 +1002,13 @@ certificate (160 hours, the short-lived profile), and a request over the
 internet reached the test service over HTTP/2 with the visitor's address
 and `https` beside it. `status` and `check` read the portal's signed
 report back through the locked account. The units scored 1.9 and 1.7 on
-the service manager's own measure of exposure. What it found:
+the service manager's own measure of exposure. The smoke script for real
+machines passed. The TPM signer's test, run as root by the owner against
+the admin host's own TPM, passed: keys made in it signed in the one
+accepted form and nothing was left in it. (The same tests that take under
+two seconds against a software TPM took 72 against the real one: each
+signature derives the storage key afresh. A push signs once for each
+portal, so this costs seconds, not minutes.) What it found:
 
 - **The resolver wanted HTTP/2.** The client that asks the resolver spoke
   HTTP/1.1, which the test's stand-in accepted and the real resolver
