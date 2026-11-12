@@ -237,6 +237,43 @@ func TestSlowServiceFastClient(t *testing.T) {
 	}
 }
 
+// Proves SPEC §11: only time blue spends waiting for the client counts. A
+// service that takes nothing for several windows in the middle of a body,
+// while the client is ready with all of it, does not get the client refused.
+func TestServicePausesMidBody(t *testing.T) {
+	const size = 2 << 20
+	const window = 100 * time.Millisecond
+	svc := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Take a little, so that blue has read from the client and is now
+		// held up by the service; then take nothing for five windows.
+		first := make([]byte, 4<<10)
+		n, _ := io.ReadFull(r.Body, first)
+		pause := time.NewTimer(5 * window)
+		defer pause.Stop()
+		<-pause.C
+		rest, _ := io.Copy(io.Discard, r.Body)
+		io.WriteString(w, strconv.Itoa(n+int(rest)))
+	}))
+	svc.Listener = smallBuffers{svc.Listener}
+	svc.Start()
+	t.Cleanup(svc.Close)
+	f := startFixture(t, fixtureOpts{config: func(c *Config) {
+		c.BodyWindow = window
+		c.BodyRate = 1 << 20
+	}})
+	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.waitServing("app.example.test")
+	for _, p := range protocols {
+		t.Run(p.name, func(t *testing.T) {
+			req, _ := http.NewRequest("POST", "https://app.example.test/", strings.NewReader(strings.Repeat("p", size)))
+			resp, got := do(t, f.client("app.example.test", p.h2), req)
+			if resp.StatusCode != 200 || got != strconv.Itoa(size) {
+				t.Fatalf("status %d body %q: the client was refused for the service's pause", resp.StatusCode, got)
+			}
+		})
+	}
+}
+
 // Proves SPEC §11: a request body that stalls after the service has begun to
 // answer ends the answer: the HTTP/1.1 connection is closed, the HTTP/2
 // stream reset, and blue logs the rule.
