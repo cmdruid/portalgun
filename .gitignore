@@ -1,0 +1,9 @@
+# Experiments and working notes stay out of the repository.
+/spike/
+/HANDOFF.md
+
+# Build and test output.
+/bin/
+*.test
+*.out
+/coverage/

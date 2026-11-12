@@ -1,0 +1,95 @@
+// Package testutil holds what the tests of several packages share. It is
+// imported only by tests.
+package testutil
+
+import (
+	"crypto/x509"
+	"testing"
+	"time"
+)
+
+// Eventually calls cond repeatedly, a few milliseconds apart, until it
+// returns true. If it has not done so within the given time, the test fails
+// with what in its message. Tests use it wherever they would otherwise wait
+// for a fixed time.
+func Eventually(tb testing.TB, within time.Duration, what string, cond func() bool) {
+	panic("not implemented")
+}
+
+// RepoRoot returns the directory that holds this module's go.mod, found by
+// walking up from the current directory.
+func RepoRoot() (string, error) {
+	panic("not implemented")
+}
+
+// DNS is a resolver for tests. It answers every address question for any name
+// with 127.0.0.1, answers every other question with no records and no error,
+// and listens on a loopback UDP and TCP port chosen by the system.
+type DNS struct {
+	// Addr is the resolver's address, as "127.0.0.1:port".
+	Addr string
+
+	stop func() error
+}
+
+// StartDNS starts a DNS.
+func StartDNS() (*DNS, error) {
+	panic("not implemented")
+}
+
+// Stop stops the resolver.
+func (d *DNS) Stop() error {
+	panic("not implemented")
+}
+
+// PebbleOptions says how a test certificate authority is started.
+type PebbleOptions struct {
+	// WorkDir is where its configuration and its log are written. Required.
+	WorkDir string
+	// TLSPort is the loopback port it connects to when it validates a
+	// TLS-ALPN challenge. Required.
+	TLSPort int
+	// DNSAddr is the resolver it asks for the names it validates. Required;
+	// a DNS from StartDNS serves.
+	DNSAddr string
+}
+
+// Pebble is a running test certificate authority (the Pebble program, pinned
+// in tools/go.mod and built by "make tools" into bin/).
+type Pebble struct {
+	// DirectoryURL is its ACME directory, "https://127.0.0.1:port/dir".
+	DirectoryURL string
+	// APIRoots verifies the HTTPS certificate of the authority's own
+	// endpoints. It says nothing about the certificates the authority issues.
+	APIRoots *x509.CertPool
+
+	managementURL string
+	logPath       string
+	stop          func() error
+}
+
+// StartPebble starts the authority and returns once its directory answers.
+// It listens on loopback ports chosen by the system, offers the profiles
+// "default" and "shortlived", and runs with its random delays and random
+// refusals turned off, so that a test's outcome does not depend on chance.
+// If bin/pebble is missing, the error says to run "make tools".
+func StartPebble(opts PebbleOptions) (*Pebble, error) {
+	panic("not implemented")
+}
+
+// IssuerRoots asks the authority for the root that signs what it issues, and
+// returns it as a pool for verifying the certificates a test obtains.
+func (p *Pebble) IssuerRoots() (*x509.CertPool, error) {
+	panic("not implemented")
+}
+
+// Log returns what the authority has written so far, for a failing test to
+// show.
+func (p *Pebble) Log() string {
+	panic("not implemented")
+}
+
+// Stop ends the authority's process and waits for it.
+func (p *Pebble) Stop() error {
+	panic("not implemented")
+}
