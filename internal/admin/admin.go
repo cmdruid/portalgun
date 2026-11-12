@@ -49,7 +49,8 @@ const (
 const lockFile = "lock"
 
 const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--resolver <https URL>] [--resolver-roots <PEM file>] [--signer file|tpm] [--tpm <device>] <command>
-  red init <red> <ssh-destination> --zone <zone> --prepared <tunnel key>
+  red init <red> <login> --zone <zone> [--push-host <host>] [--binary <path>] [--ssh-config <file>] [--wait <duration>] [--show]
+  red init <red> <ssh-destination> --zone <zone> --by-hand | --prepared <tunnel key>
   red show <red> | red list | red rm <red>
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
   name add <name> --blue <blue> --mode open --port <port> [--account <account>:<number>]
@@ -66,9 +67,15 @@ type Env struct {
 	Clock     clock.Clock
 	Resolver  Resolver
 	Transport Transport
-	Stdin     io.Reader
-	Stdout    io.Writer
-	Stderr    io.Writer
+	// SSH is the program `red init` runs for the operator's own sessions
+	// with a public host; empty is DefaultSSH.
+	SSH string
+	// Wait waits for d, or until ctx ends; nil is a real timer. `red init`
+	// waits with it between looks at the zone's records.
+	Wait   func(ctx context.Context, d time.Duration) error
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
 	// Signer is the kind of grant key to make at first use, "file" or
 	// "tpm", or "" when the operator did not say, which means "file". Once
 	// the registry records a kind, that kind is used, and a Signer that
@@ -116,8 +123,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer stop()
 	return Run(ctx, Env{
 		Dir: *dir, Clock: clock.System(), Resolver: doh,
-		Transport: ExecTransport{SSH: *ssh, Dir: *dir},
-		Stdin:     stdin, Stdout: stdout, Stderr: stderr,
+		Transport: ExecTransport{SSH: *ssh, Dir: *dir}, SSH: *ssh,
+		Stdin: stdin, Stdout: stdout, Stderr: stderr,
 		Signer: *signer, TPM: *tpm,
 	}, fs.Args())
 }
@@ -156,6 +163,9 @@ type action func(r *runner) int
 type parsed struct {
 	act action
 	msg string
+	// local is true for an action that runs without the admin directory:
+	// it reads and changes nothing there.
+	local bool
 }
 
 func usageErr(msg string) parsed { return parsed{msg: msg} }
@@ -205,6 +215,9 @@ func Run(ctx context.Context, env Env, args []string) int {
 	}
 	r := &runner{env: env, ctx: ctx}
 	defer r.closeTPM()
+	if p.local {
+		return p.act(r)
+	}
 	dir, err := state.Open(env.Dir)
 	if err != nil {
 		return r.fail("the admin directory cannot be opened, or others can read it")

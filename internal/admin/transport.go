@@ -33,10 +33,12 @@ type ExecTransport struct {
 	Dir string
 }
 
-// sshArgs is the whole argument list, in order.
+// sshArgs is the whole argument list, in order. "-F none" reads no
+// configuration file, so that none on the admin host can change the rest.
 func (t ExecTransport) sshArgs(destination, command string) []string {
 	return []string{
 		"-T",
+		"-F", "none",
 		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes",
 		"-o", "UserKnownHostsFile=" + filepath.Join(t.Dir, "known_hosts"),

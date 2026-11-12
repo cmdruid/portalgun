@@ -114,7 +114,7 @@ func TestWeeksEndToEnd(t *testing.T) {
 	}
 
 	// The admin's key comes from the line `red init` prints for the public host.
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test")
+	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey, err := signed.ParsePublicKey(signed.ECDSAP256, field(t, out, "--admin-key"))
 	if err != nil {
 		t.Fatal(err)

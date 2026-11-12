@@ -222,7 +222,7 @@ func startWorld(t *testing.T) *world {
 	port := strconv.Itoa(service.Listener.Addr().(*net.TCPAddr).Port)
 	listen := fmt.Sprintf("127.0.0.1:%d", tlsPort)
 
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test")
+	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var rout, rerr bytes.Buffer
 	code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},

@@ -20,7 +20,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/push"
 )
 
-// Proves SPEC §9: the exec transport runs the system's ssh with exactly the fixed options, the file on standard input and the answer from standard output.
+// Proves SPEC §9: the exec transport runs the system's ssh with exactly the fixed options, no configuration file among them, the file on standard input and the answer from standard output.
 func TestExecTransport(t *testing.T) {
 	work := t.TempDir()
 	script := filepath.Join(work, "fakessh")
@@ -40,7 +40,7 @@ func TestExecTransport(t *testing.T) {
 	}
 	args, _ := os.ReadFile(filepath.Join(work, "args"))
 	want := strings.Join([]string{
-		"-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+		"-T", "-F", "none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
 		"-o", "UserKnownHostsFile=/adm/known_hosts", "-o", "IdentityFile=/adm/keys/ssh",
 		"-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=15", "--", "red@example.test", "push",
 	}, "\n") + "\n"

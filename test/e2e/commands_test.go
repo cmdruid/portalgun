@@ -180,7 +180,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 	listen := fmt.Sprintf("127.0.0.1:%d", tlsPort)
 
 	// The public host, prepared by hand: the admin says what to run there.
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test")
+	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	code, out := portalRed("init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState)
 	if code != 0 {

@@ -84,7 +84,7 @@ func TestWholePath(t *testing.T) {
 	})
 }
 
-// Proves SPEC §9: without --prepared `red init` registers nothing and prints the command for the public host, with the admin key that `red show` later prints.
+// Proves SPEC §9: with --by-hand `red init` registers nothing and prints the command for the public host, with the admin key that `red show` later prints.
 func TestRedInitUnprepared(t *testing.T) {
 	f := newFixture(t)
 	key := f.adminKeyFromInit()
@@ -103,10 +103,10 @@ func TestRedInitUnprepared(t *testing.T) {
 		t.Fatal("the printed admin key is not the invite's")
 	}
 	// Bad name or zone: fixed refusal, exit 1.
-	if got := f.run("red", "init", badArg, testDest, "--zone", testZone); got.code != 1 {
+	if got := f.run("red", "init", badArg, testDest, "--zone", testZone, "--by-hand"); got.code != 1 {
 		t.Fatalf("bad name: %d", got.code)
 	}
-	if got := f.run("red", "init", "r9", testDest, "--zone", "Bad_Zone"); got.code != 1 || strings.Contains(got.all(), "Bad_Zone") {
+	if got := f.run("red", "init", "r9", testDest, "--zone", "Bad_Zone", "--by-hand"); got.code != 1 || strings.Contains(got.all(), "Bad_Zone") {
 		t.Fatalf("bad zone: %d %q", got.code, got.all())
 	}
 }
@@ -548,6 +548,10 @@ func TestUsage(t *testing.T) {
 		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "open", "--port", "80", "--account", "svc"},
 		{"push", "--reset-clock", "r1"},
 		{"red", "init", "r2", testDest, "--prepared", "k"},
+		{"red", "init", "r2", testDest, "--zone", testZone, "--prepared", "k", "--by-hand"},
+		{"red", "init", "r2", testDest, "--zone", testZone, "--prepared", "k", "--show"},
+		{"red", "init", "r2", testDest, "--zone", testZone, "--by-hand", "--binary", "x"},
+		{"red", "init", "r2", testDest, "--zone", testZone, "--wait", "-1s"},
 	} {
 		if r := f.run(args...); r.code != 2 {
 			t.Errorf("%v: exit %d", args, r.code)

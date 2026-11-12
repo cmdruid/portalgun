@@ -164,7 +164,7 @@ portalgun() {
 }
 
 step "red init (admin)"
-out=$(portalgun red init red1 "$RED_SSH_DESTINATION" --zone "$ZONE")
+out=$(portalgun red init red1 "$RED_SSH_DESTINATION" --zone "$ZONE" --by-hand)
 ADMIN_KEY=$(field --admin-key "$out")
 [ -n "$ADMIN_KEY" ]
 ok "portalgun red init printed the admin key"

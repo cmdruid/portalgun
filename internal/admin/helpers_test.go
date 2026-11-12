@@ -230,6 +230,10 @@ type fixture struct {
 	adminKey signed.PublicKey
 	// signer and tpm are passed as Env.Signer and Env.TPM.
 	signer, tpm string
+	// ssh is the program for the operator's sessions, and wait the waiter
+	// between looks at a zone's records.
+	ssh  string
+	wait func(ctx context.Context, d time.Duration) error
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -254,7 +258,7 @@ func (f *fixture) runIn(stdin string, args ...string) result {
 	f.t.Helper()
 	var out, errb bytes.Buffer
 	code := Run(context.Background(), Env{
-		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr,
+		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr, SSH: f.ssh, Wait: f.wait,
 		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
 		Signer: f.signer, TPM: f.tpm,
 	}, args)
@@ -272,11 +276,11 @@ func (f *fixture) must(want int, args ...string) result {
 	return r
 }
 
-// adminKeyFromInit runs the unprepared `red init` and reads the admin key
+// adminKeyFromInit runs `red init --by-hand` and reads the admin key
 // from the command it prints.
 func (f *fixture) adminKeyFromInit() signed.PublicKey {
 	f.t.Helper()
-	r := f.must(0, "red", "init", "r1", testDest, "--zone", testZone)
+	r := f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--by-hand")
 	for _, l := range strings.Split(r.out, "\n") {
 		if strings.HasPrefix(l, "portal-red init ") {
 			fields := strings.Fields(l)

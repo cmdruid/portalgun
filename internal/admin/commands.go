@@ -3,6 +3,7 @@ package admin
 import (
 	"bufio"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/netip"
@@ -78,12 +79,42 @@ func parseRedInit(rest []string) parsed {
 	fs := newFlagSet("red init")
 	zone := fs.String("zone", "", "")
 	prepared := fs.String("prepared", "", "")
+	byHand := fs.Bool("by-hand", false, "")
+	pushHost := fs.String("push-host", "", "")
+	binary := fs.String("binary", "", "")
+	sshConfig := fs.String("ssh-config", "", "")
+	wait := fs.Duration("wait", DefaultRecordsWait, "")
+	show := fs.Bool("show", false, "")
 	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) != 2 || *zone == "" {
+	if !ok || len(pos) != 2 || *zone == "" || *wait < 0 {
+		return usageErr("")
+	}
+	hostFlags := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "push-host", "binary", "ssh-config", "wait", "show":
+			hostFlags = true
+		}
+	})
+	if (*prepared != "" || *byHand) && hostFlags || *prepared != "" && *byHand {
 		return usageErr("")
 	}
 	name, dest, z, key := pos[0], pos[1], *zone, *prepared
-	if key == "" {
+	a := redInitArgs{name: name, login: dest, zone: z, pushHost: *pushHost, binary: *binary, sshConfig: *sshConfig, wait: *wait}
+	switch {
+	case *show:
+		return parsed{local: true, act: func(r *runner) int {
+			s, why := checkInitArgs(a, false)
+			if why != "" {
+				return r.fail(why)
+			}
+			showSetup(r.env.Stdout, s.zone.String())
+			return exitOK
+		}}
+	case key == "" && !*byHand:
+		return parsed{act: func(r *runner) int { return r.redInitHost(a) }}
+	}
+	if *byHand {
 		return parsed{act: func(r *runner) int {
 			zn, err := names.Parse(z)
 			if !names.ValidLabel(name) || err != nil || len(zn.Labels()) < 2 {
@@ -93,7 +124,7 @@ func parseRedInit(rest []string) parsed {
 			if err != nil {
 				return r.fail(err.Error())
 			}
-			r.say("In this version the public host has to be prepared by hand. Run this on it:")
+			r.say("To prepare the public host by hand, run this on it:")
 			r.say("portal-red init --zone %s --admin-key %s", zn.String(), signer.Public().String())
 			r.say("Then run the same `portalgun red init` again with --prepared <tunnel key>, the key that command prints.")
 			return exitOK
@@ -104,20 +135,9 @@ func parseRedInit(rest []string) parsed {
 		if !names.ValidLabel(name) || err != nil || len(zn.Labels()) < 2 {
 			return r.fail("refused: the red portal's name or its zone is not valid")
 		}
-		ns, err := r.env.Resolver.NameServers(r.ctx, zn)
-		if err != nil || len(ns) == 0 {
-			return r.fail("the zone's name servers could not be looked up; the red portal is not recorded")
-		}
-		ds, err := r.env.Resolver.DS(r.ctx, zn)
-		if err != nil {
-			return r.fail("the zone's DS records could not be looked up; the red portal is not recorded")
-		}
-		if len(ds) == 0 {
-			return r.fail("the zone is not signed (it has no DS record); the red portal is not recorded")
-		}
-		nsText := make([]string, len(ns))
-		for i, n := range ns {
-			nsText[i] = n.String()
+		nsText, ds, why := r.zoneSigned(zn)
+		if why != "" {
+			return r.fail(why)
 		}
 		if err := r.reg.AddSignedRed(name, z, dest, key, nsText, ds, r.now()); err != nil {
 			return r.regErr(err)
