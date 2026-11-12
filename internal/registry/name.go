@@ -1,0 +1,389 @@
+package registry
+
+import (
+	"database/sql"
+	"errors"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/pairing"
+)
+
+// Kind says what a registered name is. Only static names exist so far; the
+// column is there so that wildcard, fixed and random kinds can be added.
+type Kind string
+
+// KindStatic is a name of its own: one label directly under the zone.
+const KindStatic Kind = "static"
+
+// State is where a name is in its life.
+type State string
+
+const (
+	// StatePending: added, not yet in any grant, no history.
+	StatePending State = "pending"
+	// StateActive: held; belongs in grants and has an open history row.
+	StateActive State = "active"
+)
+
+// Name is a registered name.
+type Name struct {
+	// Name is the full name, exactly one label under its blue portal's red
+	// portal's zone, unique across the whole registry.
+	Name string
+	// Blue is the blue portal that holds (or will hold) it.
+	Blue string
+	Kind Kind
+	// Mode is grant.ModeOpen or grant.ModeLink.
+	Mode grant.Mode
+	// Port is the service's port on the private machine, 1 to 65535.
+	Port int
+	// Account is the owning account, or nil.
+	Account *grant.Account
+	State   State
+	// Generation is 1 for a link name and 0 otherwise.
+	Generation uint64
+	// Added is the time it was added, Unix seconds.
+	Added int64
+}
+
+const nameCols = `name, blue, kind, mode, port, account_name, account_uid, state, generation, added`
+
+func scanName(s scanner) (Name, error) {
+	var n Name
+	var kind, mode, st string
+	var an sql.NullString
+	var au sql.NullInt64
+	var port int
+	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &port, &an, &au, &st, &n.Generation, &n.Added); err != nil {
+		return Name{}, err
+	}
+	n.Kind, n.Mode, n.State, n.Port = Kind(kind), grant.Mode(mode), State(st), port
+	if an.Valid {
+		n.Account = &grant.Account{Name: an.String, UID: uint32(au.Int64)}
+	}
+	return n, nil
+}
+
+func (t *tx) name(name string) (Name, error) {
+	n, err := scanName(t.row(`SELECT `+nameCols+` FROM name WHERE name = ?`, name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Name{}, ErrNotFound
+	}
+	return n, err
+}
+
+// validAccount applies SPEC §6 "A name's account": the account name matches
+// ^[a-z_][a-z0-9_-]{0,31}$ and is neither "root" nor "nobody"; the number is
+// neither 0 nor 65534.
+func validAccount(a grant.Account) bool {
+	s := a.Name
+	if len(s) < 1 || len(s) > 32 || s == "root" || s == "nobody" || a.UID == 0 || a.UID == 65534 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := c >= 'a' && c <= 'z' || c == '_' ||
+			i > 0 && (c >= '0' && c <= '9' || c == '-')
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// AddName registers a static name for blue portal blue, as pending, at time
+// at. A link name starts at generation 1, an open name at 0. account may be
+// nil.
+//
+// Refused: ErrInvalid for a name that is not valid (names.Parse), is not
+// exactly one label under the zone of the blue portal's red portal, has a
+// reserved label (names.Reserved), a mode other than grant.ModeOpen or
+// grant.ModeLink, a port outside 1 to 65535, or an account that breaks SPEC §6
+// (name matching ^[a-z_][a-z0-9_-]{0,31}$, not "root" or "nobody", uid not 0
+// and not 65534); ErrNotFound if the blue portal is not registered; ErrExists
+// if the name is registered; ErrHeldBack if the name was held and its last
+// holder's portal key is not this blue portal's, and Release has not been
+// called for it. A name that was only ever pending leaves no history and is
+// never held back.
+func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account *grant.Account, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	n, err := names.Parse(name)
+	if err != nil {
+		return invalid("a name must be valid and in canonical form")
+	}
+	if mode != grant.ModeOpen && mode != grant.ModeLink {
+		return invalid("a name's mode is open or link")
+	}
+	if port < 1 || port > 65535 {
+		return invalid("a port is 1 to 65535")
+	}
+	if account != nil && !validAccount(*account) {
+		return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
+	}
+	return r.do(true, func(t *tx) error {
+		b, err := t.blue(blue)
+		if err != nil {
+			return err
+		}
+		red, err := t.red(b.Red)
+		if err != nil {
+			return err
+		}
+		zone, err := names.Parse(red.Zone)
+		if err != nil {
+			return ErrStorage
+		}
+		labels, ok := n.Below(zone)
+		if !ok || len(labels) != 1 {
+			return invalid("a name is exactly one label directly under its red portal's zone")
+		}
+		if names.Reserved(labels[0]) {
+			return invalid("a reserved label cannot be a name")
+		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("this name is registered")
+		}
+		var last string
+		var released int
+		err = t.row(`SELECT portal_key, released FROM held_back WHERE name = ?`, name).Scan(&last, &released)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		case released == 0 && last != b.Pair.PortalKey:
+			return ErrHeldBack
+		}
+		var gen uint64
+		if mode == grant.ModeLink {
+			gen = 1
+		}
+		var an any
+		var au any
+		if account != nil {
+			an, au = account.Name, int64(account.UID)
+		}
+		_, err = t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			name, blue, string(KindStatic), string(mode), port, an, au, string(StatePending), gen, at)
+		return err
+	})
+}
+
+// GetName returns the name, or ErrNotFound.
+func (r *Registry) GetName(name string) (Name, error) {
+	var out Name
+	err := r.do(false, func(t *tx) (err error) {
+		out, err = t.name(name)
+		return err
+	})
+	return out, err
+}
+
+// ListNames returns the names of blue portal blue, pending and active,
+// ascending by name; if blue is empty, every name. A blue portal that is not
+// registered gives ErrNotFound.
+func (r *Registry) ListNames(blue string) ([]Name, error) {
+	return r.names(blue, false)
+}
+
+// ActiveNames returns the active names of blue portal blue, ascending by
+// name: the ones that belong in its grant. ErrNotFound if the blue portal is
+// not registered.
+func (r *Registry) ActiveNames(blue string) ([]Name, error) {
+	if blue == "" {
+		return nil, invalid("a blue portal is named")
+	}
+	return r.names(blue, true)
+}
+
+func (r *Registry) names(blue string, activeOnly bool) ([]Name, error) {
+	var out []Name
+	err := r.do(false, func(t *tx) error {
+		q, args := `SELECT `+nameCols+` FROM name`, []any(nil)
+		where := ""
+		if blue != "" {
+			if _, err := t.blue(blue); err != nil {
+				return err
+			}
+			where, args = ` WHERE blue = ?`, []any{blue}
+		}
+		if activeOnly {
+			where += ` AND state = ?`
+			args = append(args, string(StateActive))
+		}
+		return t.scanAll(q+where+` ORDER BY name`, args, func(rs *sql.Rows) error {
+			n, err := scanName(rs)
+			out = append(out, n)
+			return err
+		})
+	})
+	return out, err
+}
+
+// ActivateName makes a pending name active at time at: it opens a history row
+// for the blue portal's present pairing, ends any hold-back on the name, and
+// makes the red portal pending. ErrNotFound if there is no such name;
+// ErrInvalid if it is already active.
+func (r *Registry) ActivateName(name string, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	return r.do(true, func(t *tx) error {
+		n, err := t.name(name)
+		if err != nil {
+			return err
+		}
+		if n.State != StatePending {
+			return invalid("only a pending name can be activated")
+		}
+		b, err := t.blue(n.Blue)
+		if err != nil {
+			return err
+		}
+		if _, err := t.exec(`UPDATE name SET state = ? WHERE name = ?`, string(StateActive), name); err != nil {
+			return err
+		}
+		if _, err := t.exec(`DELETE FROM held_back WHERE name = ?`, name); err != nil {
+			return err
+		}
+		if err := t.openHolding(name, b.Name, b.Pair, at); err != nil {
+			return err
+		}
+		return t.setPending(b.Red)
+	})
+}
+
+// RemoveName deletes a name at time at. If it was active, its history row is
+// closed at at, the name is held back (see AddName) and the red portal becomes
+// pending; a name that was only pending just goes. ErrNotFound if there is no
+// such name.
+func (r *Registry) RemoveName(name string, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	return r.do(true, func(t *tx) error {
+		n, err := t.name(name)
+		if err != nil {
+			return err
+		}
+		if n.State == StateActive {
+			if err := t.closeHolding(name, at, true); err != nil {
+				return err
+			}
+			var red string
+			if err := t.row(`SELECT red FROM blue WHERE name = ?`, n.Blue).Scan(&red); err != nil {
+				return err
+			}
+			if err := t.setPending(red); err != nil {
+				return err
+			}
+		}
+		_, err = t.exec(`DELETE FROM name WHERE name = ?`, name)
+		return err
+	})
+}
+
+// Release ends the hold-back on a name at time at, so that any blue portal may
+// be given it (SPEC §5 "Held back"). The caller has already established that
+// DNS and certificates allow it. ErrNotFound if the name is not held back (it
+// was never held, or is already released).
+func (r *Registry) Release(name string, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	return r.do(true, func(t *tx) error {
+		res, err := t.exec(`UPDATE held_back SET released = 1, released_at = ? WHERE name = ? AND released = 0`, at, name)
+		if err != nil {
+			return err
+		}
+		if c, err := res.RowsAffected(); err != nil || c == 0 {
+			if err != nil {
+				return err
+			}
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// HeldBack reports whether name is held back: its holding was closed and it
+// has not been released.
+func (r *Registry) HeldBack(name string) (bool, error) {
+	var out bool
+	err := r.do(false, func(t *tx) (err error) {
+		out, err = t.has(`SELECT 1 FROM held_back WHERE name = ? AND released = 0`, name)
+		return err
+	})
+	return out, err
+}
+
+// Holding is one period in which one blue portal, with one set of keys, held a
+// name (SPEC §8: "The registry keeps the history of who held each name").
+type Holding struct {
+	Name           string
+	Blue           string
+	PortalKey      string
+	CertificateKey string // fingerprint
+	Account        string // the portal's account address with its authority
+	// From is when the holding began, Unix seconds.
+	From int64
+	// To is when it ended; nil while the name is still held.
+	To *int64
+}
+
+// History returns every holding of a name, oldest first. A name that was never
+// active has none, and that is not an error.
+func (r *Registry) History(name string) ([]Holding, error) {
+	var out []Holding
+	err := r.do(false, func(t *tx) error {
+		return t.scanAll(`SELECT name, blue, portal_key, certificate_key, account, from_time, to_time FROM history WHERE name = ? ORDER BY id`,
+			[]any{name}, func(rs *sql.Rows) error {
+				var h Holding
+				var to sql.NullInt64
+				if err := rs.Scan(&h.Name, &h.Blue, &h.PortalKey, &h.CertificateKey, &h.Account, &h.From, &to); err != nil {
+					return err
+				}
+				if to.Valid {
+					v := to.Int64
+					h.To = &v
+				}
+				out = append(out, h)
+				return nil
+			})
+	})
+	return out, err
+}
+
+func (t *tx) openHolding(name, blue string, p pairing.Pair, at int64) error {
+	_, err := t.exec(`INSERT INTO history(name, blue, portal_key, certificate_key, account, from_time, to_time) VALUES(?,?,?,?,?,?,NULL)`,
+		name, blue, p.PortalKey, p.CertificateKey, p.Account, at)
+	return err
+}
+
+// closeHolding ends the open holding of a name, if any; with holdBack it
+// records the closed holder's portal key as the one the name is held back
+// for.
+func (t *tx) closeHolding(name string, at int64, holdBack bool) error {
+	var key string
+	err := t.row(`SELECT portal_key FROM history WHERE name = ? AND to_time IS NULL`, name).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := t.exec(`UPDATE history SET to_time = ? WHERE name = ? AND to_time IS NULL`, at, name); err != nil {
+		return err
+	}
+	if !holdBack {
+		return nil
+	}
+	_, err = t.exec(`INSERT INTO held_back(name, portal_key, released, released_at) VALUES(?,?,0,0)
+		ON CONFLICT(name) DO UPDATE SET portal_key = excluded.portal_key, released = 0, released_at = 0`, name, key)
+	return err
+}

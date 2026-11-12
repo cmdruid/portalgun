@@ -1,0 +1,401 @@
+// Package registry is the admin's registry: one SQLite file that holds
+// everything the admin host knows about the red portals, the blue portals,
+// their names, who held each name, what the admin has signed and what it last
+// pushed (SPEC §4 "Administration on the admin host", §7, §9).
+//
+// # Using it
+//
+// Open a state directory with state.Open, then call Open on it. Every method
+// that changes anything runs in one transaction that takes the file's write
+// lock first, so two runs of the program cannot interleave: the second waits a
+// few seconds and then fails with ErrStorage. A method either does all it
+// says or nothing.
+//
+// # Rules every method follows
+//
+//   - No clock. A method that records a time takes it as Unix seconds from the
+//     caller, which must be above zero. Nothing here reads the time.
+//   - No error contains any part of what the caller passed in or what the file
+//     holds. Every error is one of the sentinel errors below, possibly
+//     wrapped with a fixed text that names the rule broken (use errors.Is).
+//     Failures of the database itself are always ErrStorage, never the
+//     driver's text.
+//   - A name, a key or a text is checked by the rules of its own package
+//     (names, signed, pairing, grant) before it is stored. A value that comes
+//     back from a getter is in its canonical form.
+//
+// # Push state
+//
+// Each red portal has a pending flag. Every method that changes what the file
+// pushed to that red would contain sets it, in the same transaction: adding,
+// removing or re-pairing one of its blue portals, activating a name or
+// removing an active name of one of them, and replacing the red's tunnel key.
+// A newly added red is pending too. Only RecordPush with the outcome
+// OutcomeAccepted clears it.
+package registry
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/state"
+	_ "modernc.org/sqlite" // the driver, registered as "sqlite"
+)
+
+// FileName is the registry's file inside its state directory.
+const FileName = "registry.db"
+
+// SchemaVersion is the one schema version this program reads and writes.
+const SchemaVersion = 1
+
+// The errors. Test with errors.Is. None holds any part of an input or of what
+// the file holds.
+var (
+	// ErrNotFound: the red portal, blue portal or name asked for is not
+	// registered.
+	ErrNotFound = errors.New("registry: not found")
+	// ErrExists: the thing is already registered, or would collide with one
+	// that is. Wrapped with a fixed text that says which rule.
+	ErrExists = errors.New("registry: already exists")
+	// ErrInUse: a red portal that still has blue portals cannot be removed.
+	ErrInUse = errors.New("registry: still in use")
+	// ErrInvalid: an argument breaks a rule. Always wrapped with a fixed text
+	// that names the rule.
+	ErrInvalid = errors.New("registry: invalid")
+	// ErrHeldBack: the name was held by another portal and has not been
+	// released (SPEC §5 "Held back"); see AddName and Release.
+	ErrHeldBack = errors.New("registry: name is held back")
+	// ErrClockBehind: the caller's time is earlier than the newest signing
+	// time on record. It is grant.ErrClockBehind itself.
+	ErrClockBehind = grant.ErrClockBehind
+	// ErrSignerChanged: the registry records which kind of key signs and
+	// which key; a different one is refused (SPEC §12).
+	ErrSignerChanged = errors.New("registry: the signer is not the one on record")
+	// ErrSchema: the file's schema version is not one this program knows, or
+	// the file is not a registry.
+	ErrSchema = errors.New("registry: unknown schema version")
+	// ErrStorage: the database failed. The cause is deliberately not kept.
+	ErrStorage = errors.New("registry: storage failure")
+)
+
+func invalid(rule string) error { return fmt.Errorf("%w: %s", ErrInvalid, rule) }
+func exists(rule string) error  { return fmt.Errorf("%w: %s", ErrExists, rule) }
+
+// isOurs reports whether err is one of this package's own errors.
+func isOurs(err error) bool {
+	for _, s := range []error{ErrNotFound, ErrExists, ErrInUse, ErrInvalid, ErrHeldBack,
+		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrStorage} {
+		if errors.Is(err, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// Registry is an open registry file. Its methods may be called from several
+// goroutines; they run one after another.
+type Registry struct {
+	db *sql.DB
+}
+
+const schema = `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE red (
+  name TEXT PRIMARY KEY,
+  zone TEXT NOT NULL UNIQUE,
+  destination TEXT NOT NULL,
+  tunnel_key TEXT NOT NULL UNIQUE,
+  formats TEXT NOT NULL,
+  pending INTEGER NOT NULL,
+  push_attempted INTEGER NOT NULL DEFAULT 0,
+  push_at INTEGER NOT NULL DEFAULT 0,
+  push_outcome TEXT NOT NULL DEFAULT '',
+  push_detail TEXT NOT NULL DEFAULT '',
+  push_stmt_serial INTEGER NOT NULL DEFAULT 0,
+  push_stmt_hash TEXT NOT NULL DEFAULT '',
+  push_stmt_signed INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE TABLE blue (
+  name TEXT PRIMARY KEY,
+  red TEXT NOT NULL REFERENCES red(name),
+  portal_key TEXT NOT NULL UNIQUE,
+  certificate_key TEXT NOT NULL,
+  authority TEXT NOT NULL,
+  account TEXT NOT NULL,
+  formats TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE name (
+  name TEXT PRIMARY KEY,
+  blue TEXT NOT NULL REFERENCES blue(name),
+  kind TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  port INTEGER NOT NULL,
+  account_name TEXT,
+  account_uid INTEGER,
+  state TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  added INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  blue TEXT NOT NULL,
+  portal_key TEXT NOT NULL,
+  certificate_key TEXT NOT NULL,
+  account TEXT NOT NULL,
+  from_time INTEGER NOT NULL,
+  to_time INTEGER
+);
+CREATE INDEX history_name ON history(name);
+CREATE TABLE held_back (
+  name TEXT PRIMARY KEY,
+  portal_key TEXT NOT NULL,
+  released INTEGER NOT NULL DEFAULT 0,
+  released_at INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE TABLE blue_grant (
+  blue TEXT PRIMARY KEY REFERENCES blue(name),
+  serial INTEGER NOT NULL,
+  hash TEXT NOT NULL,
+  signed INTEGER NOT NULL,
+  expires INTEGER NOT NULL,
+  left_out INTEGER NOT NULL,
+  reason TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE action (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  text TEXT NOT NULL
+);
+`
+
+// Open opens the registry file in dir, creating it, with mode 0600 and the
+// current schema, if dir has none. It refuses with ErrSchema a file whose
+// schema version it does not know. The file is kept with a rollback journal,
+// full synchronisation, enforced foreign keys and a busy timeout of five
+// seconds.
+func Open(dir *state.Dir) (*Registry, error) {
+	if dir == nil {
+		return nil, invalid("no state directory")
+	}
+	path := filepath.Join(dir.Path(), FileName)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, ErrStorage
+	}
+	if f.Close() != nil {
+		return nil, ErrStorage
+	}
+	u := url.URL{Scheme: "file", Path: path}
+	u.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(DELETE)&_pragma=synchronous(2)"
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, ErrStorage
+	}
+	db.SetMaxOpenConns(1)
+	r := &Registry{db: db}
+	if err := r.do(true, initSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+func initSchema(t *tx) error {
+	var n int
+	if err := t.row(`SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
+		return ErrSchema // not a database at all
+	}
+	if n == 0 {
+		if _, err := t.exec(schema); err != nil {
+			return err
+		}
+		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
+	}
+	v, ok, err := t.meta("schema_version")
+	if err != nil || !ok || v != strconv.Itoa(SchemaVersion) {
+		return ErrSchema
+	}
+	return nil
+}
+
+// Close closes the file.
+func (r *Registry) Close() error {
+	if r.db.Close() != nil {
+		return ErrStorage
+	}
+	return nil
+}
+
+// tx is one open transaction on the one connection.
+type tx struct {
+	c *sql.Conn
+}
+
+func (t *tx) exec(q string, args ...any) (sql.Result, error) {
+	return t.c.ExecContext(context.Background(), q, args...)
+}
+func (t *tx) row(q string, args ...any) *sql.Row {
+	return t.c.QueryRowContext(context.Background(), q, args...)
+}
+func (t *tx) rows(q string, args ...any) (*sql.Rows, error) {
+	return t.c.QueryContext(context.Background(), q, args...)
+}
+
+// do runs fn in a transaction: BEGIN IMMEDIATE for a write, so two programs
+// cannot interleave, plain BEGIN for a read.
+func (r *Registry) do(write bool, fn func(t *tx) error) error {
+	ctx := context.Background()
+	c, err := r.db.Conn(ctx)
+	if err != nil {
+		return ErrStorage
+	}
+	defer c.Close()
+	begin := "BEGIN"
+	if write {
+		begin = "BEGIN IMMEDIATE"
+	}
+	if _, err := c.ExecContext(ctx, begin); err != nil {
+		return ErrStorage
+	}
+	t := &tx{c: c}
+	if err := fn(t); err != nil {
+		_, _ = c.ExecContext(ctx, "ROLLBACK")
+		if isOurs(err) {
+			return err
+		}
+		return ErrStorage
+	}
+	if _, err := c.ExecContext(ctx, "COMMIT"); err != nil {
+		_, _ = c.ExecContext(ctx, "ROLLBACK")
+		return ErrStorage
+	}
+	return nil
+}
+
+func (t *tx) meta(key string) (string, bool, error) {
+	var v string
+	err := t.row(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+func (t *tx) setMeta(key, value string) error {
+	_, err := t.exec(`INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func (t *tx) metaInt(key string, def int64) (int64, error) {
+	v, ok, err := t.meta(key)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return def, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return 0, ErrStorage
+	}
+	return n, nil
+}
+
+func (t *tx) setMetaInt(key string, n int64) error {
+	return t.setMeta(key, strconv.FormatInt(n, 10))
+}
+
+// scanAll runs a query and calls scan for each row.
+func (t *tx) scanAll(q string, args []any, scan func(*sql.Rows) error) error {
+	rs, err := t.rows(q, args...)
+	if err != nil {
+		return err
+	}
+	defer rs.Close()
+	for rs.Next() {
+		if err := scan(rs); err != nil {
+			return err
+		}
+	}
+	return rs.Err()
+}
+
+func (t *tx) has(q string, args ...any) (bool, error) {
+	var one int
+	err := t.row(q, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// printable reports whether s is printable ASCII, spaces allowed, and at most
+// max bytes long.
+func printable(s string, max int) bool {
+	if len(s) > max {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func checkTime(at int64) error {
+	if at <= 0 {
+		return invalid("a time is seconds since 1970 and above zero")
+	}
+	return nil
+}
+
+func encodeFormats(f []int) string {
+	s := make([]string, len(f))
+	for i, v := range f {
+		s[i] = strconv.Itoa(v)
+	}
+	return strings.Join(s, ",")
+}
+
+func decodeFormats(s string) ([]int, error) {
+	var out []int
+	for _, p := range strings.Split(s, ",") {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return nil, ErrStorage
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// validFormats: one format, or two that follow each other, each at least 1.
+func validFormats(f []int) bool {
+	switch len(f) {
+	case 1:
+		return f[0] >= 1
+	case 2:
+		return f[0] >= 1 && f[1] == f[0]+1
+	}
+	return false
+}
+
+// signsFormat reports whether f holds a format this program signs.
+func signsFormat(f []int) bool {
+	for _, v := range f {
+		if v >= grant.OldestFormat && v <= grant.Format {
+			return true
+		}
+	}
+	return false
+}

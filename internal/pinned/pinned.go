@@ -8,5 +8,4 @@ package pinned
 
 import (
 	_ "github.com/google/go-tpm/tpm2"
-	_ "modernc.org/sqlite"
 )
