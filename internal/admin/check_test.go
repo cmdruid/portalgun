@@ -19,6 +19,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/registry"
 	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 // far is the programmable far end: pushes go to the real red portal in this
@@ -535,7 +536,7 @@ func TestCheckReportRules(t *testing.T) {
 // script writes an executable that runs body, in a directory only the test's account can write.
 func script(t *testing.T, body string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "bin")
+	dir := filepath.Join(testutil.PrivateDir(t), "bin")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

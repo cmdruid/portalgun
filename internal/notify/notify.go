@@ -40,23 +40,34 @@ var (
 )
 
 // Check reports whether program may be run: ErrProgram if not.
+//
+// The path must be absolute and clean and contain no symbolic link, so that
+// what is checked is what is run; the file must be a regular, executable
+// file; and the file and every directory above it, up to the root, must be
+// such that nobody but root and this account could have put something else
+// in its place.
 func Check(program string) error {
 	if !filepath.IsAbs(program) || filepath.Clean(program) != program {
 		return ErrProgram
 	}
-	real, err := filepath.EvalSymlinks(program)
-	if err != nil {
+	// A link anywhere on the way lets whoever can change the link choose
+	// the program, or change it between this check and the run.
+	if real, err := filepath.EvalSymlinks(program); err != nil || real != program {
 		return ErrProgram
 	}
-	file, err := os.Stat(real)
+	file, err := os.Lstat(program)
 	if err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0o111 == 0 || !private(file) {
 		return ErrProgram
 	}
-	dir, err := os.Stat(filepath.Dir(real))
-	if err != nil || !dir.IsDir() || !private(dir) {
-		return ErrProgram
+	for dir := filepath.Dir(program); ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() || !(private(info) || stickyRoot(info)) {
+			return ErrProgram
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
 	}
-	return nil
 }
 
 // private reports whether a file belongs to root or to this account and
@@ -70,6 +81,14 @@ func private(info os.FileInfo) bool {
 		return false
 	}
 	return info.Mode().Perm()&0o022 == 0
+}
+
+// stickyRoot reports whether a directory is root's and has the sticky bit,
+// as /tmp has: anyone may make an entry there, but only its owner may rename
+// or remove it, so the next step down the path is safe if it is private.
+func stickyRoot(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0 && info.Mode()&os.ModeSticky != 0
 }
 
 // Clean makes a line fit to give to the program or to show: everything but

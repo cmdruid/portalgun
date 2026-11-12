@@ -318,10 +318,8 @@ func TestCommandsEndToEnd(t *testing.T) {
 	must(0, "check")
 
 	// Proves SPEC §8: a CAA record that is no longer the one the registry expects fails `check`, and the finding reaches the notify command on standard input.
-	bin := filepath.Join(tmp, "bin")
-	if err := os.Mkdir(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// The notify program must sit where nobody else could have put it.
+	bin := testutil.PrivateDir(t)
 	notified := filepath.Join(bin, "notified")
 	notify := filepath.Join(bin, "notify")
 	if err := os.WriteFile(notify, []byte("#!/bin/sh\ncat > "+notified+"\n"), 0o700); err != nil {

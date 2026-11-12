@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 // script writes an executable shell script in a private directory.
 func script(t *testing.T, body string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "bin")
+	dir := filepath.Join(testutil.PrivateDir(t), "bin")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +64,23 @@ func TestCheck(t *testing.T) {
 	if err := os.Symlink(open, link); err != nil {
 		t.Fatal(err)
 	}
+	goodLink := filepath.Join(filepath.Dir(good), "good-link")
+	if err := os.Symlink(good, goodLink); err != nil {
+		t.Fatal(err)
+	}
+	// A private directory holding a good program, two levels below a
+	// directory that others can write and that has no sticky bit.
+	loose := filepath.Join(testutil.PrivateDir(t), "loose")
+	if err := os.MkdirAll(filepath.Join(loose, "mid", "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	below := filepath.Join(loose, "mid", "bin", "notify")
+	if err := os.WriteFile(below, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(loose, 0o777); err != nil {
+		t.Fatal(err)
+	}
 	rows := []struct {
 		name string
 		path string
@@ -72,6 +91,10 @@ func TestCheck(t *testing.T) {
 		{"a file others can write", open, false},
 		{"a file in a directory others can write", openDir, false},
 		{"a link to a file others can write", link, false},
+		// Proves SPEC §9: a program reached through a link is refused, since whoever can change the link chooses what runs.
+		{"a link to a good program", goodLink, false},
+		// Proves SPEC §9: every directory above the program must be one nobody else can write.
+		{"a good program below a directory others can write", below, false},
 		{"a file that cannot be run", notExec, false},
 		{"a directory", filepath.Dir(good), false},
 		{"a path that is not absolute", "notify", false},

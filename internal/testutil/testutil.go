@@ -5,6 +5,8 @@ package testutil
 import (
 	"crypto/x509"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -122,4 +124,21 @@ func (p *Pebble) Stop() error {
 // that a test chooses first and something binds later.
 func QuietPort() (int, error) {
 	return quietPort()
+}
+
+// PrivateDir returns a new directory that only the test's account can write,
+// under directories of the same kind all the way up to a system directory:
+// what a program that checks "nobody else could have put this file here"
+// requires. A plain t.TempDir() is not enough where the account's umask
+// leaves new directories writable by its group.
+func PrivateDir(t testing.TB) string {
+	t.Helper()
+	dir := t.TempDir()
+	// The testing package made dir and its parent for this test.
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		if err := os.Chmod(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
