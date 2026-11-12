@@ -201,6 +201,9 @@ func startPebble(opts PebbleOptions) (*Pebble, error) {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
+	// If the test process dies without calling Stop, the kernel ends the
+	// authority with it, so a killed test run leaves nothing listening.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

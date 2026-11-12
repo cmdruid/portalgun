@@ -10,7 +10,6 @@ import (
 	_ "github.com/caddyserver/certmagic"
 	_ "github.com/google/go-tpm/tpm2"
 	_ "github.com/libp2p/go-yamux/v5"
-	_ "github.com/miekg/dns"
 	_ "golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 )

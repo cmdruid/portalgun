@@ -1,6 +1,6 @@
 module github.com/cmdruid/portalgun/tools
 
-go 1.26.8
+go 1.26.11
 
 tool (
 	github.com/letsencrypt/pebble/v2/cmd/pebble
