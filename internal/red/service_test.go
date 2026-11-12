@@ -131,7 +131,8 @@ func (h *host) stored(name string) []byte {
 	return b
 }
 
-// Proves SPEC §9, §10: a file pushed through the spool is judged, written to
+// Proves SPEC §9: a file red accepts from the spool is written to its own state before it takes effect, with the one before it kept (pushed.prev).
+// Proves SPEC §10: a file pushed through the spool is judged, written to
 // the state before it takes effect, and accepted; a second accepted file
 // moves the first to pushed.prev; an identical one leaves the state alone.
 func TestServicePush(t *testing.T) {
@@ -242,6 +243,7 @@ func TestServiceLeavesOutOneGrant(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9: a file red accepts is loaded again when the service starts.
 // Proves SPEC §9: the file accepted is written to red's own state and loaded
 // again when the service starts, so a restart serves without a new push.
 func TestServiceRestart(t *testing.T) {
@@ -274,6 +276,7 @@ func TestServiceStoredFileGone(t *testing.T) {
 	h.mustTunnel(p)
 }
 
+// Proves SPEC §9: a file is written to red's state before it takes effect: when the write fails it takes no effect.
 // Proves SPEC §9: if red cannot write its state it refuses the file with the
 // reason "state" and does not load it.
 func TestServiceStateWriteFails(t *testing.T) {

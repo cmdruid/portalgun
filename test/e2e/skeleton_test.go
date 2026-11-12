@@ -362,7 +362,9 @@ func TestOneStaticNameEndToEnd(t *testing.T) {
 		t.Error("the service saw no request")
 	}
 
-	// Proves SPEC §5: TLS ends at blue, with HTTP/2, on a short-lived certificate carrying the portal's certificate key.
+	// Proves SPEC §4: TLS ends at blue, which holds the certificates.
+	// Proves SPEC §5 "Certificates": blue's certificates are short-lived and carry the portal's certificate key.
+	// (No section of the specification states that HTTP/2 is what a browser gets; §4 records only that it was seen, "The first end-to-end run".)
 	if resp.ProtoMajor != 2 {
 		t.Errorf("protocol %s, want HTTP/2", resp.Proto)
 	}

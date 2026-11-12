@@ -337,6 +337,8 @@ func TestLimiterAcceptRefusesNew(t *testing.T) {
 	}
 }
 
+// Proves SPEC §11: with nothing configured red's limits are 2000 connections in total and 100 per source, 1000 per portal, 200 per name, 20 per name from one source.
+// Proves SPEC §11: and a reserve of 200, 8 waiting from one source, 64 tunnel handshakes and 4 from one source, 8 challenges for a name and 3 from one source.
 func TestLimitsOf(t *testing.T) {
 	cases := []struct {
 		cfg Config
