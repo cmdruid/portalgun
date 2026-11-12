@@ -472,6 +472,10 @@ type fixture struct {
 	tunnels chan *tunnel.Red
 	// waits gets each wait blue chose before connecting again.
 	waits chan time.Duration
+	// ends counts the attempts blue has ended: one more each time it
+	// chooses a wait. A tunnel that is down may be up again a moment later,
+	// so a test waits for this count to rise, never for "down".
+	ends atomic.Int64
 
 	// What blue sent red after its hello, on every tunnel, and every tunnel
 	// red accepted.
@@ -596,6 +600,7 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	}
 	p := b.impl
 	p.waited = func(d time.Duration) {
+		f.ends.Add(1)
 		select {
 		case f.waits <- d:
 		default:
@@ -660,6 +665,10 @@ func (f *fixture) nextTunnel() {
 			f.t.Fatalf("red: no hello: %v", err)
 		}
 	}
+	// Blue notes when a tunnel came up only after its handshake, a moment
+	// after red has the hello. A test that moves the clock next must not get
+	// ahead of that, or the tunnel would seem to have lasted no time at all.
+	testutil.Eventually(f.t, within, "blue has the tunnel up", func() bool { return f.blue.Overview().TunnelUp })
 	// Red keeps reading, as it must: everything blue sends from now on is
 	// collected.
 	r := f.red
@@ -677,11 +686,12 @@ func (f *fixture) nextTunnel() {
 }
 
 // endTunnel closes the current tunnel from red's side and waits until blue
-// says it is down.
+// has ended its attempt.
 func (f *fixture) endTunnel() {
 	f.t.Helper()
+	before := f.ends.Load()
 	f.red.Close()
-	testutil.Eventually(f.t, within, "blue sees the tunnel down", func() bool { return !f.blue.Overview().TunnelUp })
+	testutil.Eventually(f.t, within, "blue sees the tunnel ended", func() bool { return f.ends.Load() > before })
 }
 
 // displace sends displaced on the current tunnel, as red does when another
