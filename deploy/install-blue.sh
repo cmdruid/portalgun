@@ -1,0 +1,76 @@
+#!/bin/sh
+# Install portal-blue on a private machine. Run as root.
+#   install-blue.sh <path to portal-blue binary>
+#   install-blue.sh --remove [--purge]
+# Safe to run again. It does not enable or start the service.
+set -eu
+
+ACCOUNT=portal-blue
+BIN=/usr/local/bin/portal-blue
+UNIT=/etc/systemd/system/portal-blue.service
+STATE=/var/lib/portal-blue
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+die() { echo "install-blue: $1" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run this as root"
+command -v systemctl >/dev/null 2>&1 || die "systemctl is not here; this needs systemd"
+
+if [ "${1:-}" = "--remove" ]; then
+	purge=no
+	[ $# -le 2 ] || die "usage: install-blue.sh --remove [--purge]"
+	if [ "${2:-}" = "--purge" ]; then
+		purge=yes
+	elif [ $# -gt 1 ]; then
+		die "usage: install-blue.sh --remove [--purge]"
+	fi
+	systemctl disable --now portal-blue.service >/dev/null 2>&1 || true
+	rm -f "$UNIT" "$BIN"
+	systemctl daemon-reload
+	if [ "$purge" = yes ]; then
+		rm -rf "$STATE"
+		if id "$ACCOUNT" >/dev/null 2>&1; then userdel "$ACCOUNT" || true; fi
+		echo "removed the service, the binary, the account and $STATE"
+	else
+		echo "removed the service and the binary."
+		echo "left in place: $STATE and the account $ACCOUNT. The keys live in $STATE;"
+		echo "to remove them too, run: install-blue.sh --remove --purge"
+	fi
+	exit 0
+fi
+
+[ $# -eq 1 ] || die "usage: install-blue.sh <path to portal-blue binary>"
+[ -f "$1" ] || die "the binary named is not a file"
+[ -f "$HERE/portal-blue.service" ] || die "portal-blue.service is not next to this script"
+
+if ! id "$ACCOUNT" >/dev/null 2>&1; then
+	nologin=/usr/sbin/nologin
+	[ -x "$nologin" ] || nologin=/bin/false
+	useradd --system --user-group --home-dir "$STATE" --no-create-home --shell "$nologin" "$ACCOUNT"
+fi
+
+install -o root -g root -m 0755 "$1" "$BIN"
+echo "installed $BIN"
+if command -v sha256sum >/dev/null 2>&1; then
+	echo "sha256 $(sha256sum "$BIN" | cut -d ' ' -f 1)"
+fi
+
+install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$STATE"
+
+install -o root -g root -m 0644 "$HERE/portal-blue.service" "$UNIT"
+if command -v systemd-analyze >/dev/null 2>&1; then
+	out=$(systemd-analyze verify "$UNIT" 2>&1) || true
+	if [ -n "$out" ]; then
+		printf '%s\n' "$out" >&2
+		die "systemd-analyze verify reported the lines above; stopped"
+	fi
+fi
+systemctl daemon-reload
+
+cat <<NEXT
+
+Not started. Next, with the invite from the admin host:
+  sudo -u $ACCOUNT $BIN init <invite> --agree-tos --state $STATE
+Take the pairing string it prints to the admin host (portalgun blue add), then:
+  systemctl enable --now portal-blue
+NEXT

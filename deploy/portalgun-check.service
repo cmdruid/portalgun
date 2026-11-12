@@ -1,0 +1,37 @@
+# Runs as root: portalgun needs its directory and, where the signing keys
+# are in the TPM, the TPM (SPEC §9). Hardening is what is compatible with
+# that and with running ssh: it can write only /var/lib/portalgun, it has no
+# home directory, no new privileges, and a narrow set of system calls. The
+# capability set is left alone on purpose: root without
+# CAP_DAC_OVERRIDE could not open the TPM's device node, and the device
+# nodes are not hidden for the same reason.
+[Unit]
+Description=portalgun: look for anything that needs attention (hourly)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/portalgun check --notify /usr/local/sbin/portalgun-notify
+TimeoutStartSec=10min
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/portalgun
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UMask=0077

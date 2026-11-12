@@ -1,0 +1,49 @@
+# The service on a private machine. SPEC §9, "accounts and confinement":
+# an account of its own, no capabilities, a private state directory, a
+# memory limit set by the service manager (1 GB to start with).
+# Written for systemd 252 (Debian 12) and later.
+[Unit]
+Description=portal-blue, the private end of portalgun
+Documentation=https://example.test/portalgun
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=portal-blue
+Group=portal-blue
+ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue --socket /run/portal-blue/control.sock
+Restart=always
+RestartSec=2
+
+StateDirectory=portal-blue
+StateDirectoryMode=0700
+RuntimeDirectory=portal-blue
+RuntimeDirectoryMode=0750
+UMask=0077
+MemoryMax=1G
+
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -4,13 +4,14 @@
 #   make check-slow   longer fuzzing and the vulnerability check; needs the network
 #   make browsers     real headless browsers against the system on loopback
 #   make tools        build the pinned test certificate authority into bin/
+#   make units        verify the unit files under deploy/ with systemd-analyze
 
 GO       ?= go
 TOOLS    := -modfile=tools/go.mod
 FUZZTIME ?= 30s
 PEBBLE   := github.com/letsencrypt/pebble/v2
 
-.PHONY: check check-slow fmt-check vet staticcheck test tools smoke browsers clean
+.PHONY: check check-slow fmt-check vet staticcheck test tools smoke browsers units clean
 
 check: fmt-check vet staticcheck test
 
@@ -40,6 +41,19 @@ smoke: tools
 
 browsers: tools
 	$(GO) test -tags browsers -count=1 -timeout 10m ./test/browsers/
+
+# systemd-analyze verify complains when an ExecStart program is missing, and
+# here the installed paths do not exist. So the units are copied to a
+# temporary directory with each ExecStart pointed at /bin/true, and the copies
+# are verified; everything else in them is checked as written.
+units:
+	@if ! command -v systemd-analyze >/dev/null 2>&1; then \
+	  echo "units: systemd-analyze is not installed; unit files not verified"; exit 0; fi; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	for f in deploy/*.service deploy/*.timer; do \
+	  sed 's|^ExecStart=.*|ExecStart=/bin/true|' "$$f" >"$$tmp/$$(basename $$f)"; \
+	done; \
+	cd "$$tmp" && systemd-analyze verify ./*.service ./*.timer && echo "units: ok"
 
 check-slow: check
 	@set -e; for pkg in $$($(GO) list ./...); do \
