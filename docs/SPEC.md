@@ -1839,6 +1839,34 @@ operator needs: everything it knows arrives by push.
   is forbidden, and so does base64url. Verifiers accept only the canonical
   form of each, and take the signature algorithm from the kind of object,
   never from a field inside it.
+- **Proposed (2026-11-12), where the lists above were silent.** Settled
+  when the formats were first written as code:
+  - A grant also carries its portal's wildcard label, if it has one. The
+    zone is not a field: the tunnel address is `tunnel.<zone>`, and every
+    name in a grant must lie under that zone in the way its kind requires.
+    A list of random names carries a port block and no port for each name;
+    they are always `open`.
+  - Red's tunnel key and a blue portal's key are Ed25519. Public keys are
+    written in one form only: for the admin's key the uncompressed point.
+  - An ECDSA signature is written as its two numbers at fixed length, with
+    the second in the lower half of its range, which is its one canonical
+    spelling. The prefixes are `portalgun grant`, `portalgun statement` and
+    `portalgun report`, each followed by a line feed.
+  - A payload, and the envelope around it, is accepted only if it is byte
+    for byte what the program itself would write for the same content. So
+    there is no unknown field, no repeated field, no second spelling of a
+    number or a string, and no spare space; and a format a program does
+    not support is refused.
+  - Times are whole seconds since 1970. The hash of a grant or a statement
+    is the SHA-256 of its payload.
+  - A certificate's state in a report is its name, when it expires, when it
+    was last attempted, how many attempts in a row have failed, and the
+    last error as a short text.
+  - A report that is not valid in any part is refused whole.
+  - Red's check of each grant in a pushed file is the admin's signature
+    and the grant's form.
+  - Sizes: a tunnel statement at most 4 kB, a report 256 kB, a pushed file
+    16 MB.
 - **Report:** format version; the portal's public key; the fields of §4.
   A pending request in it holds an identifier, the name asked for, the
   port, the mode, the account's name and number, and the time it was
