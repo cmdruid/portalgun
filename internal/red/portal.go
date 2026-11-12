@@ -1,0 +1,216 @@
+package red
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"slices"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/tunnel"
+)
+
+// portal is one live tunnel to a blue portal.
+type portal struct {
+	key  signed.PublicKey
+	name string // the portal's name from its grant, for logs
+	tun  *tunnel.Red
+
+	// wake asks the sender to bring the portal up to date; it holds at most
+	// one request.
+	wake chan struct{}
+
+	// Guarded by state.mu.
+	conns   map[*browserConn]struct{}
+	byName  map[names.Name]int // open connections for each name
+	formats []int              // from the portal's hello
+	report  []byte             // the envelope of its latest report
+}
+
+// add and remove keep the portal's connections. The caller holds state.mu.
+func (pt *portal) add(c *browserConn) {
+	pt.conns[c] = struct{}{}
+	pt.byName[c.name]++
+}
+
+func (pt *portal) remove(c *browserConn) {
+	if _, ok := pt.conns[c]; !ok {
+		return
+	}
+	delete(pt.conns, c)
+	if pt.byName[c.name]--; pt.byName[c.name] <= 0 {
+		delete(pt.byName, c.name)
+	}
+}
+
+// kick asks the portal's sender to send whatever changed.
+func (pt *portal) kick() {
+	select {
+	case pt.wake <- struct{}{}:
+	default:
+	}
+}
+
+// runTunnel completes a blue portal's tunnel on conn and serves it until it
+// ends.
+func (srv *server) runTunnel(conn net.Conn, logClient string) {
+	s := srv.s
+	s.mu.Lock()
+	var statement []byte
+	if s.file != nil {
+		statement = s.file.statement
+	}
+	s.mu.Unlock()
+	if statement == nil {
+		_ = conn.Close()
+		return
+	}
+	tun, err := tunnel.Accept(srv.ctx, conn, s.id, statement, s.known, s.cfg.Tunnel)
+	if err != nil {
+		s.log.Info("tunnel refused", "client", logClient, "reason", tunnelReason(err))
+		return
+	}
+	key := tun.PortalKey()
+	pt := &portal{
+		key:    key,
+		tun:    tun,
+		wake:   make(chan struct{}, 1),
+		conns:  make(map[*browserConn]struct{}),
+		byName: make(map[names.Name]int),
+	}
+
+	// The file may have changed since Accept asked: the key must still be
+	// in it.
+	s.mu.Lock()
+	var old *portal
+	ok := s.file != nil && s.file.grants[key] != nil
+	if ok {
+		pt.name = s.file.grants[key].grant.Portal
+		old = s.portals[key]
+		s.portals[key] = pt
+	}
+	s.mu.Unlock()
+	if !ok {
+		_ = tun.Close()
+		s.log.Info("tunnel refused: portal left the file", "client", logClient)
+		return
+	}
+	if old != nil {
+		s.log.Info("tunnel replaced by a new one from the same portal", "portal", pt.name, "client", logClient)
+		_ = old.tun.Close()
+	}
+	s.log.Info("tunnel up", "portal", pt.name, "client", logClient)
+
+	stop := context.AfterFunc(srv.ctx, func() { _ = tun.Close() })
+	defer stop()
+
+	pt.kick()
+	srv.spawn(func() { s.sender(pt, statement) })
+	s.receiver(pt)
+
+	// The tunnel has ended: it takes its browser connections with it.
+	_ = tun.Close()
+	s.mu.Lock()
+	if s.portals[key] == pt {
+		delete(s.portals, key)
+	}
+	victims := make([]*browserConn, 0, len(pt.conns))
+	for c := range pt.conns {
+		victims = append(victims, c)
+	}
+	s.mu.Unlock()
+	for _, c := range victims {
+		c.close()
+	}
+	s.log.Info("tunnel down", "portal", pt.name)
+}
+
+// sender brings the portal up to date whenever it is woken: the statement
+// first if it changed, then the grant if it changed. sent is the statement
+// tunnel.Accept sent. Only the sender sends, so what the portal receives is
+// always in the order the files were loaded.
+func (s *state) sender(pt *portal, sent []byte) {
+	var sentGrant []byte
+	for {
+		select {
+		case <-pt.wake:
+		case <-pt.tun.Done():
+			return
+		}
+		statement, env, ok := s.statementAndGrant(pt.key)
+		if !ok {
+			_ = pt.tun.Close()
+			return
+		}
+		if !bytes.Equal(statement, sent) {
+			if pt.tun.Send(context.Background(), tunnel.Message{Type: tunnel.TypeStatement, Envelope: statement}) != nil {
+				_ = pt.tun.Close()
+				return
+			}
+			sent = statement
+		}
+		if !bytes.Equal(env, sentGrant) {
+			if pt.tun.Send(context.Background(), tunnel.Message{Type: tunnel.TypeGrant, Envelope: env}) != nil {
+				_ = pt.tun.Close()
+				return
+			}
+			sentGrant = env
+		}
+	}
+}
+
+// receiver reads the portal's control messages until the tunnel ends. The
+// tunnel bounds each message; red keeps one hello's formats and one report,
+// each replacing the last, so nothing the portal sends grows red's memory.
+func (s *state) receiver(pt *portal) {
+	for {
+		m, err := pt.tun.Receive(context.Background())
+		if err != nil {
+			return
+		}
+		switch m.Type {
+		case tunnel.TypeHello:
+			formats := slices.Clone(m.Formats)
+			s.mu.Lock()
+			pt.formats = formats
+			s.mu.Unlock()
+		case tunnel.TypeReport:
+			if !reportFrom(m.Envelope, pt.key) {
+				s.log.Warn("report refused: it is not the portal's own", "portal", pt.name)
+				continue
+			}
+			report := bytes.Clone(m.Envelope)
+			s.mu.Lock()
+			pt.report = report
+			s.mu.Unlock()
+		}
+	}
+}
+
+// reportFrom reports whether env is a report signed by key about key.
+func reportFrom(env []byte, key signed.PublicKey) bool {
+	payload, err := signed.Open(signed.Report, env, key, grant.MaxReport)
+	if err != nil {
+		return false
+	}
+	r, err := grant.ParseReport(payload)
+	return err == nil && r.PortalKey == key.String()
+}
+
+// tunnelReason is a fixed text for why a tunnel was not set up.
+func tunnelReason(err error) string {
+	switch {
+	case errors.Is(err, tunnel.ErrUnknownPortal):
+		return "portal key is in no grant"
+	case errors.Is(err, tunnel.ErrHandshake):
+		return "handshake refused"
+	case errors.Is(err, context.Canceled):
+		return "red is stopping"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "handshake too slow"
+	}
+	return "handshake failed"
+}

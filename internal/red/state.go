@@ -1,5 +1,235 @@
 package red
 
-// state is the implementation's; it is declared here so that the contract in
-// red.go compiles.
-type state struct{}
+import (
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/tunnel"
+)
+
+// defaultHelloTimeout is HelloTimeout's default (SPEC §11).
+const defaultHelloTimeout = 10 * time.Second
+
+// state is a red portal: its configuration, the file in force, and the
+// tunnels and browser connections it holds.
+//
+// Locking: mu guards file and portals, and each portal's conns, byName and
+// its other fields marked so. It is held only to look up or change these,
+// never while sending, copying bytes or closing a connection. loadMu
+// serialises Load, so that two files are never compared against each other
+// out of order.
+type state struct {
+	cfg Config
+	log *slog.Logger
+	id  *tunnel.Identity
+
+	loadMu sync.Mutex
+
+	mu      sync.Mutex
+	file    *file                        // nil until the first Load
+	portals map[signed.PublicKey]*portal // the live tunnel of each portal
+}
+
+// file is a pushed file in force.
+type file struct {
+	statement []byte                            // the statement's envelope
+	grants    map[signed.PublicKey]*portalGrant // by portal key
+	// routes maps each name to the portal key of the first grant in the
+	// file that covers it. Grant.Lookup on that grant has the last word.
+	routes map[names.Name]signed.PublicKey
+}
+
+// portalGrant is one accepted grant.
+type portalGrant struct {
+	grant    *grant.Grant
+	envelope []byte
+}
+
+// lookup returns the grant that covers n, and its key.
+func (f *file) lookup(n names.Name) (signed.PublicKey, *portalGrant, bool) {
+	key, ok := f.routes[n]
+	if !ok {
+		return signed.PublicKey{}, nil, false
+	}
+	pg := f.grants[key]
+	if pg == nil {
+		return signed.PublicKey{}, nil, false
+	}
+	if _, ok := pg.grant.Lookup(n); !ok {
+		return signed.PublicKey{}, nil, false
+	}
+	return key, pg, true
+}
+
+func newState(cfg Config) (*state, error) {
+	if cfg.TunnelName.IsZero() {
+		return nil, errors.New("red: config has no tunnel name")
+	}
+	if cfg.AdminKey.Algorithm() != signed.ECDSAP256 {
+		return nil, errors.New("red: config's admin key is not an ECDSA P-256 key")
+	}
+	if cfg.HelloTimeout < 0 {
+		return nil, errors.New("red: config's hello timeout is negative")
+	}
+	if cfg.HelloTimeout == 0 {
+		cfg.HelloTimeout = defaultHelloTimeout
+	}
+	id, err := tunnel.NewIdentity(cfg.Key)
+	if err != nil {
+		return nil, errors.New("red: config's key is not an Ed25519 private key")
+	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &state{cfg: cfg, log: log, id: id, portals: make(map[signed.PublicKey]*portal)}, nil
+}
+
+// load is Load.
+func (s *state) load(pushed []byte) (*grant.Pushed, error) {
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+
+	p, err := grant.OpenPushed(pushed, s.cfg.AdminKey, s.id.Public())
+	if err != nil {
+		s.log.Warn("pushed file refused; the file in force is kept", "reason", pushedReason(err))
+		return nil, err
+	}
+	nf := &file{
+		statement: p.StatementEnvelope,
+		grants:    make(map[signed.PublicKey]*portalGrant, len(p.Grants)),
+		routes:    make(map[names.Name]signed.PublicKey),
+	}
+	for _, pg := range p.Grants {
+		key, err := signed.ParsePublicKey(signed.Ed25519, pg.Grant.PortalKey)
+		if err != nil {
+			continue // OpenPushed has checked the key; this cannot happen
+		}
+		nf.grants[key] = &portalGrant{grant: pg.Grant, envelope: pg.Envelope}
+		for _, e := range pg.Grant.Entries {
+			list := e.Names
+			if e.Kind != grant.KindRandom {
+				list = []string{e.Name}
+			}
+			for _, text := range list {
+				n, err := names.Parse(text)
+				if err != nil {
+					continue
+				}
+				if _, taken := nf.routes[n]; !taken {
+					nf.routes[n] = key
+				}
+			}
+		}
+	}
+
+	var (
+		tunnels []*portal
+		kicks   []*portal
+		victims []*browserConn
+	)
+	s.mu.Lock()
+	s.file = nf
+	for key, pt := range s.portals {
+		pg := nf.grants[key]
+		if pg == nil {
+			tunnels = append(tunnels, pt)
+			continue
+		}
+		// The portal's sender compares with what it last sent, so a
+		// portal whose grant and statement are unchanged is sent nothing.
+		kicks = append(kicks, pt)
+		for c := range pt.conns {
+			if _, ok := pg.grant.Lookup(c.name); !ok {
+				victims = append(victims, c)
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	for _, pt := range tunnels {
+		s.log.Info("portal removed from the file; closing its tunnel", "portal", pt.name)
+		_ = pt.tun.Close()
+	}
+	for _, c := range victims {
+		s.log.Info("name no longer granted; closing its connection", "name", c.name.String())
+		c.close()
+	}
+	for _, pt := range kicks {
+		pt.kick()
+	}
+	for _, rj := range p.Rejected {
+		s.log.Warn("grant left out of the pushed file", "index", rj.Index, "reason", grantReason(rj.Err))
+	}
+	s.log.Info("pushed file loaded", "grants", len(p.Grants), "rejected", len(p.Rejected))
+	return p, nil
+}
+
+// pushedReason is a fixed text for why a pushed file was refused. The errors
+// of the grant and signed packages hold no input, but red logs only its own
+// texts all the same.
+func pushedReason(err error) string {
+	switch {
+	case errors.Is(err, grant.ErrStatement):
+		return "statement refused"
+	case errors.Is(err, grant.ErrSize):
+		return "file too large"
+	case errors.Is(err, grant.ErrFormat):
+		return "format not supported"
+	case errors.Is(err, grant.ErrSpelling):
+		return "not in the accepted spelling"
+	}
+	return "refused"
+}
+
+// grantReason is a fixed text for why one grant was left out.
+func grantReason(err error) string {
+	switch {
+	case errors.Is(err, signed.ErrSignature):
+		return "signature does not verify"
+	case errors.Is(err, signed.ErrForm), errors.Is(err, signed.ErrSize):
+		return "envelope refused"
+	case errors.Is(err, grant.ErrInvalid):
+		return "grant invalid"
+	case errors.Is(err, grant.ErrFormat):
+		return "format not supported"
+	case errors.Is(err, grant.ErrSpelling), errors.Is(err, grant.ErrSize):
+		return "grant not in the accepted spelling"
+	}
+	return "refused"
+}
+
+// statementAndGrant returns what portal key should hold now: the statement
+// in force and its grant's envelope, or false if it has no grant.
+func (s *state) statementAndGrant(key signed.PublicKey) ([]byte, []byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return nil, nil, false
+	}
+	pg := s.file.grants[key]
+	if pg == nil {
+		return nil, nil, false
+	}
+	return s.file.statement, pg.envelope, true
+}
+
+// known reports whether key is the portal key of a grant in force.
+func (s *state) known(key signed.PublicKey) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.file != nil && s.file.grants[key] != nil
+}
+
+// connected is Connected.
+func (s *state) connected(key signed.PublicKey) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.portals[key]
+	return ok
+}

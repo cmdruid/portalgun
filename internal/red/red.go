@@ -57,7 +57,11 @@ type Red struct {
 
 // New checks cfg and returns a red portal that holds no file yet.
 func New(cfg Config) (*Red, error) {
-	panic("not implemented")
+	s, err := newState(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Red{impl: s}, nil
 }
 
 // Load checks a pushed file as grant.OpenPushed does, with the admin's key
@@ -71,7 +75,7 @@ func New(cfg Config) (*Red, error) {
 // portal is no longer in the file is closed. Connections for a name its
 // portal's grant no longer covers are closed, and new ones refused.
 func (r *Red) Load(pushed []byte) (*grant.Pushed, error) {
-	panic("not implemented")
+	return r.impl.load(pushed)
 }
 
 // Serve accepts connections from ln until ctx ends or ln fails, and handles
@@ -101,10 +105,10 @@ func (r *Red) Load(pushed []byte) (*grant.Pushed, error) {
 // Red never stops reading a tunnel because a browser is slow, and one slow
 // connection does not slow another.
 func (r *Red) Serve(ctx context.Context, ln net.Listener) error {
-	panic("not implemented")
+	return r.impl.serve(ctx, ln)
 }
 
 // Connected reports whether the portal with this key has a tunnel up.
 func (r *Red) Connected(portal signed.PublicKey) bool {
-	panic("not implemented")
+	return r.impl.connected(portal)
 }
