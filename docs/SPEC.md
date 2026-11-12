@@ -2302,10 +2302,12 @@ Handshakes that ask for the certificate-challenge protocol are counted
 apart from a name's other connections, a few at a time, so that a crowd
 holding a name's connections cannot keep its certificate from renewing.
 
-**Proposed (2026-11-12): what the data path's rules had to settle.** Found
+**Decided (2026-11-12): what the data path's rules had to settle.** Found
 while plan step 7 was designed; each fills a place where the table and
 §10 give a rule without saying what happens when it is broken, or name a
-thing without spelling it.
+thing without spelling it. Proposed, built and tested, then confirmed by
+the owner. (How a full house treats a portal's own tunnel is under
+discussion with the owner: §4, "The data path's rules".)
 
 - **A limit reached at red** closes the new connection with nothing sent,
   as every refusal at red does, so that a full house looks like a name
