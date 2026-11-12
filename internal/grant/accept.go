@@ -2,6 +2,7 @@ package grant
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
@@ -71,7 +72,10 @@ type Accepted struct {
 // payload, and the higher of held.OldestFormat and g.OldestFormat. On refusal
 // it returns held unchanged.
 func AcceptGrant(g *Grant, payload []byte, held Accepted, now int64) (Accepted, error) {
-	panic("not implemented")
+	if g == nil {
+		return held, ErrExpired
+	}
+	return accept(g.Serial, g.Signed, g.Expires, payload, held, now, g.Format, g.OldestFormat, true)
 }
 
 // AcceptStatement decides the same for a tunnel statement, by the same checks
@@ -79,7 +83,10 @@ func AcceptGrant(g *Grant, payload []byte, held Accepted, now int64) (Accepted, 
 // ErrFormatRetired does not arise. held is the statement last accepted, which
 // a portal keeps apart from its grant.
 func AcceptStatement(s *Statement, payload []byte, held Accepted, now int64) (Accepted, error) {
-	panic("not implemented")
+	if s == nil {
+		return held, ErrExpired
+	}
+	return accept(s.Serial, s.Signed, s.Expires, payload, held, now, 0, 0, false)
 }
 
 // NextSerial returns the serial number for the admin's next grant or
@@ -87,14 +94,20 @@ func AcceptStatement(s *Statement, payload []byte, held Accepted, now int64) (Ac
 // that is greater (SPEC §4, "serial numbers"). It never goes back, whatever
 // the clock does.
 func NextSerial(last, now int64) int64 {
-	panic("not implemented")
+	if last == math.MaxInt64 {
+		return last
+	}
+	return max(last+1, now)
 }
 
 // CheckSigningClock returns ErrClockBehind if now is earlier than
 // newestSigned, the newest signing time the admin has recorded: the admin
 // refuses to sign with a clock that has gone back.
 func CheckSigningClock(now, newestSigned int64) error {
-	panic("not implemented")
+	if now < newestSigned {
+		return ErrClockBehind
+	}
+	return nil
 }
 
 // Floor is a portal's time floor (SPEC §4, "blue's clock is not taken on
@@ -115,32 +128,90 @@ type Floor struct {
 // passed while the portal was not running is not counted, since nothing
 // measured it. A saved value of zero or less gives the zero Floor.
 func FloorFrom(saved int64, c clock.Clock) Floor {
-	panic("not implemented")
+	if saved <= 0 {
+		return Floor{}
+	}
+	return Floor{base: saved, at: c.Elapsed(), set: true}
 }
 
 // Value returns the floor itself at this moment, in seconds since 1970: what
 // it was set to plus the whole seconds measured since. The zero Floor gives
 // 0. It is what a portal writes to disk.
 func (f Floor) Value(c clock.Clock) int64 {
-	panic("not implemented")
+	if !f.set {
+		return 0
+	}
+	d := c.Elapsed() - f.at
+	if d <= 0 {
+		return f.base
+	}
+	secs := int64(d / time.Second)
+	if f.base > math.MaxInt64-secs {
+		return math.MaxInt64
+	}
+	return f.base + secs
 }
 
 // Now returns the portal's time, in seconds since 1970: the later of the
 // floor's Value and the wall clock.
 func (f Floor) Now(c clock.Clock) int64 {
-	panic("not implemented")
+	return max(f.Value(c), c.Now().Unix())
 }
 
 // Raise returns the floor after the portal accepted something signed at
 // signed: the later of the floor's present Value and signed, measured from
 // this moment. It never lowers the floor.
 func (f Floor) Raise(signed int64, c clock.Clock) Floor {
-	panic("not implemented")
+	return Floor{base: max(f.Value(c), signed), at: c.Elapsed(), set: true}
 }
 
 // ClockBehind reports whether the wall clock is more than slack seconds
 // earlier than the floor's Value: the clock has been set back, or was wrong
 // when something was accepted.
 func (f Floor) ClockBehind(c clock.Clock, slack int64) bool {
-	panic("not implemented")
+	if !f.set {
+		return false
+	}
+	limit := f.Value(c)
+	switch {
+	case slack > 0 && limit < math.MinInt64+slack:
+		limit = math.MinInt64
+	case slack < 0 && limit > math.MaxInt64+slack:
+		limit = math.MaxInt64
+	default:
+		limit -= slack
+	}
+	return c.Now().Unix() < limit
+}
+
+// accept applies the checks in their order. oldest is the grant's
+// OldestFormat; grants says whether the format checks apply.
+func accept(serial, signed, expires int64, payload []byte, held Accepted, now int64, format, oldest int, grants bool) (Accepted, error) {
+	if expires > signed && uint64(expires)-uint64(signed) > MaxLifetime {
+		return held, ErrLifetime
+	}
+	if signed > now && uint64(signed)-uint64(now) > FutureSkew {
+		return held, ErrFuture
+	}
+	if now >= expires {
+		return held, ErrExpired
+	}
+	if serial > now && uint64(serial)-uint64(now) > SerialAhead {
+		return held, ErrSerialAhead
+	}
+	if serial < held.Serial {
+		return held, ErrSerialLower
+	}
+	h := Hash(payload)
+	if serial == held.Serial && held.Serial != 0 && h != held.Hash {
+		return held, ErrSerialReused
+	}
+	if grants && format < held.OldestFormat {
+		return held, ErrFormatRetired
+	}
+	out := Accepted{Serial: serial, Hash: h, OldestFormat: held.OldestFormat}
+	if grants {
+		out.OldestFormat = max(held.OldestFormat, oldest)
+	}
+	return out, nil
 }
