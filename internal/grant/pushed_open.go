@@ -104,17 +104,17 @@ func openPushed(file []byte, adminKey, redKey signed.PublicKey) (*Pushed, error)
 			gr, err = ParseGrant(gp)
 		}
 		if err == nil && gr.Tunnel != st.Tunnel {
-			err = invalid(ruleTunnelStmt)
+			err = ErrOtherTunnel
 		}
 		if err == nil && taken[gr.PortalKey] {
-			err = invalid(rulePortalKeyDup)
+			err = ErrPortalKeyTaken
 		}
 		var claims []string
 		if err == nil {
 			claims = gr.claims()
 			for _, c := range claims {
 				if held[c] {
-					err = invalid(ruleNameHeld)
+					err = ErrNameHeld
 					break
 				}
 			}

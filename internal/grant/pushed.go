@@ -10,6 +10,18 @@ import (
 // refused, which refuses the whole file. It is wrapped around the cause.
 var ErrStatement = errors.New("grant: the pushed file's tunnel statement is refused")
 
+// Why red leaves one grant of a pushed file out, where the grant itself is
+// sound. Each is ErrInvalid with a fixed text.
+var (
+	// ErrOtherTunnel: the grant names another tunnel than the statement.
+	ErrOtherTunnel = invalid(ruleTunnelStmt)
+	// ErrPortalKeyTaken: an earlier grant in the file is for the same key.
+	ErrPortalKeyTaken = invalid(rulePortalKeyDup)
+	// ErrNameHeld: an earlier grant in the file holds one of its names or
+	// its wildcard.
+	ErrNameHeld = invalid(ruleNameHeld)
+)
+
 // MarshalPushed builds the file pushed to red from a statement's envelope and
 // the envelopes of red's portals' grants, in the one accepted spelling:
 //

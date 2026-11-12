@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -127,14 +126,6 @@ func NewRefused(file []byte, reason string) Answer {
 	return Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Refused, Reason: reason, LeftOut: []LeftOut{}}
 }
 
-// The texts grant gives to the rules these grant reasons stand for. grant
-// does not export them; the tests open real files to keep them true.
-const (
-	ruleTunnel    = "grant tunnel differs from the statement's"
-	rulePortalKey = "portal key already taken by an earlier grant"
-	ruleNameHeld  = "a name or wildcard already held by an earlier grant"
-)
-
 // NewAnswer builds the answer for file from what grant.OpenPushed returned
 // for it, p and err. It is a pure function. If err is not nil the file is
 // refused and p is ignored: grant.ErrStatement (whatever it wraps) gives
@@ -175,16 +166,13 @@ func grantReason(err error) string {
 	switch {
 	case errors.Is(err, signed.ErrSignature):
 		return GrantSignature
+	case errors.Is(err, grant.ErrOtherTunnel):
+		return GrantTunnel
+	case errors.Is(err, grant.ErrPortalKeyTaken):
+		return GrantPortalKey
+	case errors.Is(err, grant.ErrNameHeld):
+		return GrantNameHeld
 	case errors.Is(err, grant.ErrInvalid):
-		e := err.Error()
-		switch {
-		case strings.HasSuffix(e, ruleTunnel):
-			return GrantTunnel
-		case strings.HasSuffix(e, rulePortalKey):
-			return GrantPortalKey
-		case strings.HasSuffix(e, ruleNameHeld):
-			return GrantNameHeld
-		}
 		return GrantForm
 	case errors.Is(err, signed.ErrForm), errors.Is(err, signed.ErrSize),
 		errors.Is(err, signed.ErrKey), errors.Is(err, signed.ErrAlgorithm), errors.Is(err, signed.ErrKind),
