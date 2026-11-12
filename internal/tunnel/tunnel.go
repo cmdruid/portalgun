@@ -21,6 +21,7 @@ package tunnel
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net"
@@ -85,17 +86,18 @@ var (
 type Identity struct {
 	key  ed25519.PrivateKey
 	cert []byte
+	pub  signed.PublicKey
 }
 
 // NewIdentity makes the certificate for key. It refuses a key of the wrong
 // length.
 func NewIdentity(key ed25519.PrivateKey) (*Identity, error) {
-	panic("not implemented")
+	return newIdentity(key)
 }
 
 // Public returns the identity's public key.
 func (id *Identity) Public() signed.PublicKey {
-	panic("not implemented")
+	return id.pub
 }
 
 // MessageType says what a control message is.
@@ -133,7 +135,7 @@ type Message struct {
 // than MaxMessage. On the wire each message is preceded by its length as
 // four bytes, most significant first.
 func EncodeMessage(m Message) ([]byte, error) {
-	panic("not implemented")
+	return encodeMessage(m)
 }
 
 // DecodeMessage reads what EncodeMessage writes. It refuses, with ErrMessage,
@@ -142,7 +144,7 @@ func EncodeMessage(m Message) ([]byte, error) {
 // fields for the type, or more than MaxMessage bytes. It does not open the
 // envelope. It never panics.
 func DecodeMessage(b []byte) (Message, error) {
-	panic("not implemented")
+	return decodeMessage(b)
 }
 
 // Red is red's end of a tunnel to one blue portal. Its methods are safe for
@@ -166,18 +168,45 @@ type Red struct {
 // Accept gives up, and closes conn, if ctx ends or the handshake takes longer
 // than cfg.HandshakeTimeout. On any error conn is closed.
 func Accept(ctx context.Context, conn net.Conn, id *Identity, statement []byte, known func(signed.PublicKey) bool, cfg Config) (*Red, error) {
-	panic("not implemented")
+	cfg = cfg.withDefaults()
+	if id == nil || known == nil {
+		_ = conn.Close()
+		return nil, ErrHandshake
+	}
+	body, err := encodeMessage(Message{Type: TypeStatement, Envelope: statement})
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.HandshakeTimeout)
+	defer cancel()
+	live := &liveConn{Conn: conn}
+	tc := tls.Server(live, redTLS(id))
+	key, err := handshake(ctx, tc)
+	if err != nil {
+		_ = live.Close()
+		return nil, err
+	}
+	if !known(key) {
+		_ = live.Close()
+		return nil, ErrUnknownPortal
+	}
+	s, err := startRed(ctx, tc, live, key, frame(body), cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Red{impl: s}, nil
 }
 
 // PortalKey returns the key blue proved in the handshake.
 func (r *Red) PortalKey() signed.PublicKey {
-	panic("not implemented")
+	return r.impl.portal
 }
 
 // Send sends a control message to blue. Red may send a statement or a grant;
 // anything else is refused with ErrMessage and is not sent.
 func (r *Red) Send(ctx context.Context, m Message) error {
-	panic("not implemented")
+	return r.impl.send(ctx, m, redSends)
 }
 
 // Receive returns blue's next control message. Blue may send a hello or a
@@ -185,7 +214,7 @@ func (r *Red) Send(ctx context.Context, m Message) error {
 // tunnel and is reported as ErrMessage. After the tunnel ends Receive returns
 // an error wrapping ErrClosed.
 func (r *Red) Receive(ctx context.Context) (Message, error) {
-	panic("not implemented")
+	return r.impl.receive(ctx)
 }
 
 // Open opens a stream for one browser connection and writes its opening
@@ -196,19 +225,19 @@ func (r *Red) Receive(ctx context.Context) (Message, error) {
 // usable. Flow control is per stream: a stream whose other end does not read
 // does not slow any other.
 func (r *Red) Open(ctx context.Context, browser netip.AddrPort) (net.Conn, error) {
-	panic("not implemented")
+	return r.impl.open(ctx, browser)
 }
 
 // Done is closed when the tunnel has ended: closed by either side, broken, or
 // declared dead. Every stream is closed with it.
 func (r *Red) Done() <-chan struct{} {
-	panic("not implemented")
+	return r.impl.done()
 }
 
 // Close ends the tunnel and every stream on it. It may be called more than
 // once.
 func (r *Red) Close() error {
-	panic("not implemented")
+	return r.impl.close()
 }
 
 // Blue is blue's end of a tunnel. Its methods are safe for use by several
@@ -234,23 +263,45 @@ type Blue struct {
 // Dial gives up, and closes conn, if ctx ends or the steps above take longer
 // than cfg.HandshakeTimeout. On any error conn is closed.
 func Dial(ctx context.Context, conn net.Conn, serverName string, id *Identity, formats []int, verify func(statement []byte, redKey signed.PublicKey) error, cfg Config) (*Blue, error) {
-	panic("not implemented")
+	cfg = cfg.withDefaults()
+	if id == nil || verify == nil {
+		_ = conn.Close()
+		return nil, ErrHandshake
+	}
+	if _, err := encodeMessage(Message{Type: TypeHello, Formats: formats}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.HandshakeTimeout)
+	defer cancel()
+	live := &liveConn{Conn: conn}
+	tc := tls.Client(live, blueTLS(id, serverName))
+	key, err := handshake(ctx, tc)
+	if err != nil {
+		_ = live.Close()
+		return nil, err
+	}
+	s, err := startBlue(ctx, tc, live, key, formats, verify, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Blue{impl: s}, nil
 }
 
 // RedKey returns the key red proved in the handshake.
 func (b *Blue) RedKey() signed.PublicKey {
-	panic("not implemented")
+	return b.impl.red
 }
 
 // Statement returns the envelope of the statement that verify accepted.
 func (b *Blue) Statement() []byte {
-	panic("not implemented")
+	return append([]byte(nil), b.impl.statement...)
 }
 
 // Send sends a control message to red. Blue may send a report; anything else
 // is refused with ErrMessage and is not sent.
 func (b *Blue) Send(ctx context.Context, m Message) error {
-	panic("not implemented")
+	return b.impl.send(ctx, m, blueSends)
 }
 
 // Receive returns red's next control message. Red may send a grant or a
@@ -258,7 +309,7 @@ func (b *Blue) Send(ctx context.Context, m Message) error {
 // the tunnel and is reported as ErrMessage. After the tunnel ends Receive
 // returns an error wrapping ErrClosed.
 func (b *Blue) Receive(ctx context.Context) (Message, error) {
-	panic("not implemented")
+	return b.impl.receive(ctx)
 }
 
 // Accept returns the next browser stream, after reading its opening line, and
@@ -270,16 +321,16 @@ func (b *Blue) Receive(ctx context.Context) (Message, error) {
 // browser's address, and its deadlines behave as Red.Open describes. After
 // the tunnel ends Accept returns an error wrapping ErrClosed.
 func (b *Blue) Accept(ctx context.Context) (net.Conn, netip.AddrPort, error) {
-	panic("not implemented")
+	return b.impl.accept(ctx)
 }
 
 // Done is closed when the tunnel has ended. Every stream is closed with it.
 func (b *Blue) Done() <-chan struct{} {
-	panic("not implemented")
+	return b.impl.done()
 }
 
 // Close ends the tunnel and every stream on it. It may be called more than
 // once.
 func (b *Blue) Close() error {
-	panic("not implemented")
+	return b.impl.close()
 }
