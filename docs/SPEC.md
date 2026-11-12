@@ -2255,6 +2255,60 @@ Handshakes that ask for the certificate-challenge protocol are counted
 apart from a name's other connections, a few at a time, so that a crowd
 holding a name's connections cannot keep its certificate from renewing.
 
+**Proposed (2026-11-12): what the data path's rules had to settle.** Found
+while plan step 7 was designed; each fills a place where the table and
+§10 give a rule without saying what happens when it is broken, or name a
+thing without spelling it.
+
+- **A limit reached at red** closes the new connection with nothing sent,
+  as every refusal at red does, so that a full house looks like a name
+  that does not exist. A connection counts toward the total and its
+  source's count from the moment it is accepted, and toward its portal's
+  and its name's once its hello has been read. A blue portal's own tunnel
+  counts like any other connection until it is up, and not after.
+- **Challenge handshakes** are those whose hello offers the challenge
+  protocol alone. Eight at a time are passed for each name, and they do
+  not count toward the name's, the name-and-source's or the portal's
+  limit; the total and the source's count still hold.
+- **Red's connections to browsers** use TCP keep-alive: probes after a
+  minute of silence, every fifteen seconds, and the connection is ended
+  after four go unanswered. A TLS hello is at most 64 kB.
+- **Port 80.** Red answers a request there whose host is a valid name
+  under its zone with a permanent redirect (308) to the same host and
+  path over HTTPS, whether or not the name is granted, so that port 80
+  tells nobody which names exist. Any other request gets a fixed 400.
+  Each answer closes its connection. The request's headers must arrive
+  within ten seconds and be at most 8 kB; at most 200 connections are
+  open there at once, ten from one source.
+- **What blue sets on a request.** `X-Forwarded-For` with the visitor's
+  address, alone, and `X-Forwarded-Proto: https`. The address is the one
+  red gave at the start of the stream: it is red's word. Nothing else is
+  added, and the host is passed as it came.
+- **What blue removes from a request**, by the name lower-cased with `_`
+  read as `-`: `forwarded`, `x-real-ip`, and every name beginning
+  `x-forwarded-` or `x-portalgun-`. The underscore spelling is covered
+  for all of them because some servers hand both spellings to a service
+  as one.
+- **What blue does not add to an answer.** Nothing: no `Via`, no `Server`,
+  and no content type guessed for an answer the service sent without one.
+- **Blue's own answers**, each a short fixed text with nothing of the
+  request in it: 421 when the host is not the handshake's name; 400 for
+  an upgrade that is not a WebSocket's; 405 for `CONNECT`; 408, and the
+  connection closed, for a request body slower than the limit; 502 when
+  the service cannot be reached; 504 when it has not begun to answer in
+  time. Each is a log entry naming the name and the rule, and nothing of
+  the request.
+- **The slowest request body.** Only time blue spends waiting for the
+  client counts: a service that reads slowly is not the client's fault.
+  When thirty seconds of such waiting have brought fewer than 30 kB, the
+  request is ended.
+- **A WebSocket upgrade** is a `GET` over HTTP/1.1 whose `Upgrade` header
+  is the one word `websocket` and whose `Connection` header names
+  `upgrade`. HTTP/2 offers no upgrade and no extended `CONNECT`; a
+  browser opens a WebSocket on a connection of its own.
+- **TLS toward browsers** is version 1.2 or later.
+
+
 A source is one IPv4 address or one IPv6 /64. On a `link` name, blue closes
 a connection after answering a request that had no session. These limits
 make it costlier for a few clients to fill a name's connections; they do
