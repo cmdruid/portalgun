@@ -36,14 +36,59 @@ const (
 // world is one admin key, one red portal and one blue portal on loopback,
 // with a service behind blue and the shared test authority in front.
 type world struct {
-	t       *testing.T
-	admin   signed.Signer
-	red     *red.Red
-	blue    *blue.Blue
-	keys    blue.Keys
-	service *httptest.Server
-	seen    chan *http.Request // what the service received
-	stop    func()
+	t         *testing.T
+	name      string // the one static name
+	admin     signed.Signer
+	red       *red.Red
+	blue      *blue.Blue
+	keys      blue.Keys
+	clock     *testutil.RunningClock // blue's clock
+	skipped   time.Duration          // time the test has let pass at once
+	statement []byte                 // the statement's envelope
+	service   *httptest.Server
+	seen      chan *http.Request // what the service received
+	stop      func()
+}
+
+// adminNow is the admin's time: true time plus whatever the test has let
+// pass. Blue's clock tells the same until a test sets its wall clock wrong.
+func (w *world) adminNow() int64 { return time.Now().Add(w.skipped).Unix() }
+
+// skip lets d pass at once, for the admin and for blue alike.
+func (w *world) skip(d time.Duration) {
+	w.skipped += d
+	w.clock.Skip(d)
+}
+
+// grantWith returns the envelope of a grant for the world's name, with the
+// given serial number and times.
+func (w *world) grantWith(serial, signedAt, expires int64) []byte {
+	w.t.Helper()
+	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
+		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
+		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: w.name, Mode: grant.ModeOpen,
+			Port: w.service.Listener.Addr().(*net.TCPAddr).Port}}}
+	payload, err := g.Marshal()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	env, err := signed.Seal(signed.Grant, payload, w.admin)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return env
+}
+
+// push gives red a new file with the same statement and this grant.
+func (w *world) push(grantEnvelope []byte) {
+	w.t.Helper()
+	file, err := grant.MarshalPushed(w.statement, [][]byte{grantEnvelope})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if got, err := w.red.Load(file); err != nil || len(got.Rejected) != 0 {
+		w.t.Fatalf("red refused the pushed file: %v %v", err, got)
+	}
 }
 
 func mustName(t *testing.T, s string) names.Name {
@@ -58,16 +103,15 @@ func mustName(t *testing.T, s string) names.Name {
 // startWorld signs a statement and a grant for one static open name, starts
 // red on the port the authority validates against and blue behind it, and
 // returns once both are running. It does not wait for the certificate.
-func startWorld(t *testing.T) *world {
+func startWorld(t *testing.T, name string) *world {
 	t.Helper()
-	w := &world{t: t, seen: make(chan *http.Request, 16)}
+	w := &world{t: t, name: name, seen: make(chan *http.Request, 16), clock: testutil.NewRunningClock()}
 
 	w.service = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.seen <- r
 		fmt.Fprintf(rw, "service saw %s %s host=%s body=%s", r.Method, r.URL.RequestURI(), r.Host, body)
 	}))
-	servicePort := w.service.Listener.Addr().(*net.TCPAddr).Port
 
 	// The admin's key, in a file as on a machine without a TPM.
 	pemKey, err := signed.GenerateECDSAKey()
@@ -97,27 +141,13 @@ func startWorld(t *testing.T) *world {
 
 	// What the admin signs.
 	now := time.Now().Unix()
-	seal := func(kind signed.Kind, payload []byte, err error) []byte {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		env, err := signed.Seal(kind, payload, w.admin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return env
-	}
 	st := &grant.Statement{Format: grant.Format, Tunnel: tunnelName, TunnelKey: redSigner.Public().String(),
 		Serial: now, Signed: now, Expires: now + 30*24*3600}
 	stp, err := st.Marshal()
-	statement := seal(signed.Statement, stp, err)
-	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
-		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: now, Signed: now, Expires: now + 30*24*3600,
-		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: appName, Mode: grant.ModeOpen, Port: servicePort}}}
-	gp, err := g.Marshal()
-	pushed, err := grant.MarshalPushed(statement, [][]byte{seal(signed.Grant, gp, err)})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if w.statement, err = signed.Seal(signed.Statement, stp, w.admin); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,9 +155,7 @@ func startWorld(t *testing.T) *world {
 	if w.red, err = red.New(red.Config{TunnelName: mustName(t, tunnelName), AdminKey: w.admin.Public(), Key: redKey}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := w.red.Load(pushed); err != nil || len(got.Rejected) != 0 {
-		t.Fatalf("red refused the pushed file: %v %v", err, got)
-	}
+	w.push(w.grantWith(now, now, now+30*24*3600))
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", tlsPort))
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +167,7 @@ func startWorld(t *testing.T) *world {
 		TunnelAddr: ln.Addr().String(),
 		TunnelName: mustName(t, tunnelName),
 		AdminKey:   w.admin.Public(),
+		Clock:      w.clock,
 		Authority:  blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
 	}); err != nil {
 		t.Fatal(err)
@@ -186,7 +215,7 @@ func (w *world) browser() *http.Client {
 // reaches the service through red and blue, on a certificate blue obtained
 // through the tunnel.
 func TestOneStaticNameEndToEnd(t *testing.T) {
-	w := startWorld(t)
+	w := startWorld(t, appName)
 	app := mustName(t, appName)
 	testutil.Eventually(t, 60*time.Second, "blue to hold a certificate for its name", func() bool {
 		return slices.Contains(w.blue.Serving(), app)
@@ -255,6 +284,89 @@ func TestOneStaticNameEndToEnd(t *testing.T) {
 	if !w.red.Connected(w.keys.Portal) {
 		t.Error("red does not report the portal as connected")
 	}
+	client.CloseIdleConnections()
+	w.stop()
+}
+
+// get asks the world's name for a page and returns the status, or 0 if the
+// connection was refused.
+func (w *world) get(client *http.Client) int {
+	client.CloseIdleConnections() // a fresh handshake each time: the gate is at the handshake
+	resp, err := client.Get("https://" + w.name + "/")
+	if err != nil {
+		return 0
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// Proves SPEC §4: blue accepts a grant only in order and in time, by its own
+// time and not its wall clock's, and stops serving when its grant expires.
+func TestAcceptanceEndToEnd(t *testing.T) {
+	const name = "accept.example.test"
+	w := startWorld(t, name)
+	testutil.Eventually(t, 60*time.Second, "blue to hold a certificate for its name", func() bool {
+		return slices.Contains(w.blue.Serving(), mustName(t, name))
+	})
+	client := w.browser()
+	defer client.CloseIdleConnections()
+	if got := w.get(client); got != 200 {
+		t.Fatalf("before anything: status %d", got)
+	}
+	first := w.blue.Status().Grant.Serial
+	month := int64(30 * 24 * 3600)
+	refusedFor := func(n uint64, why error) {
+		t.Helper()
+		testutil.Eventually(t, 10*time.Second, "blue to refuse the grant: "+why.Error(), func() bool {
+			s := w.blue.Status()
+			return s.Refused == n && s.LastRefusal != nil && s.LastRefusal.What == "grant" && s.LastRefusal.Reason == why.Error()
+		})
+		if got := w.blue.Status().Grant.Serial; got != first {
+			t.Fatalf("after a refusal blue holds serial %d, want %d still", got, first)
+		}
+		if got := w.get(client); got != 200 {
+			t.Fatalf("after a refusal the name answers %d, want 200 still", got)
+		}
+	}
+
+	// Proves SPEC §4: a grant with a serial number lower than the one held is refused.
+	now := w.adminNow()
+	w.push(w.grantWith(first-1, now, now+month))
+	refusedFor(1, grant.ErrSerialLower)
+
+	// Proves SPEC §4: a grant signed more than two minutes in the future is refused.
+	w.push(w.grantWith(first+1, now+3600, now+3600+month))
+	refusedFor(2, grant.ErrFuture)
+
+	// Proves SPEC §4: blue's clock is not taken on trust. Its wall clock is set
+	// back three days, and a grant signed now is still accepted, because blue
+	// goes by its time floor.
+	w.clock.ShiftWall(-72 * time.Hour)
+	now = w.adminNow()
+	w.push(w.grantWith(first+2, now, now+90))
+	testutil.Eventually(t, 10*time.Second, "blue to accept a grant signed now although its wall clock is three days behind", func() bool {
+		return w.blue.Status().Grant.Serial == first+2
+	})
+	if s := w.blue.Status(); s.Refused != 2 {
+		t.Fatalf("refusals: %d, want 2: %+v", s.Refused, s.LastRefusal)
+	}
+	if got := w.get(client); got != 200 {
+		t.Fatalf("with the wall clock set back the name answers %d", got)
+	}
+
+	// Proves SPEC §4: when its grant expires, a blue portal stops serving its
+	// names, although its wall clock says the grant has days left.
+	w.skip(2 * time.Minute)
+	testutil.Eventually(t, 10*time.Second, "blue to stop serving an expired grant", func() bool {
+		return len(w.blue.Serving()) == 0 && w.get(client) == 0
+	})
+
+	// Proves SPEC §4: a later grant brings the names back.
+	now = w.adminNow()
+	w.push(w.grantWith(first+3, now, now+month))
+	testutil.Eventually(t, 20*time.Second, "blue to serve again under a new grant", func() bool {
+		return w.blue.Status().Grant.Serial == first+3 && w.get(client) == 200
+	})
 	client.CloseIdleConnections()
 	w.stop()
 }

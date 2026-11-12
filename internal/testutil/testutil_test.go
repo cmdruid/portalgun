@@ -74,3 +74,26 @@ func TestClock(t *testing.T) {
 		t.Fatal("a negative advance moved the measured time")
 	}
 }
+
+// Proves SPEC §4: the running test clock follows the machine's, and its wall time can be moved alone.
+func TestRunningClock(t *testing.T) {
+	c := NewRunningClock()
+	if d := time.Since(c.Now()); d < -time.Second || d > time.Second {
+		t.Fatalf("wall time differs from the machine's by %v", d)
+	}
+	before := c.Elapsed()
+	c.ShiftWall(-72 * time.Hour)
+	if d := time.Since(c.Now()); d < 71*time.Hour || d > 73*time.Hour {
+		t.Errorf("after setting the wall clock back three days it is %v behind", d)
+	}
+	if got := c.Elapsed(); got < before || got > before+time.Second {
+		t.Errorf("setting the wall clock moved the measured time from %v to %v", before, got)
+	}
+	c.Skip(time.Hour)
+	if got := c.Elapsed(); got < before+time.Hour {
+		t.Errorf("after an hour skipped the measured time is %v", got)
+	}
+	if d := time.Since(c.Now()); d < 70*time.Hour || d > 72*time.Hour {
+		t.Errorf("after an hour skipped the wall clock is %v behind", d)
+	}
+}

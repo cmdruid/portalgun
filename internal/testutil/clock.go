@@ -57,3 +57,56 @@ func (c *Clock) SetWall(t time.Time) {
 	defer c.mu.Unlock()
 	c.wall = t.Round(0)
 }
+
+// RunningClock is a clock.Clock that runs with the machine's and can be
+// pushed about: ShiftWall moves the wall time alone, as setting a machine's
+// clock does, and Skip lets time pass at once. It is for tests that also
+// involve things with clocks of their own, such as a certificate authority,
+// which a clock that stands still would disagree with.
+type RunningClock struct {
+	mu      sync.Mutex
+	start   time.Time
+	shift   time.Duration // added to the wall time only
+	skipped time.Duration // added to both
+}
+
+var _ clock.Clock = (*RunningClock)(nil)
+
+// NewRunningClock returns a RunningClock that agrees with the machine's.
+func NewRunningClock() *RunningClock {
+	return &RunningClock{start: time.Now()}
+}
+
+// Now returns the machine's wall time, moved by every ShiftWall and Skip.
+func (c *RunningClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Round(0).Add(c.shift + c.skipped)
+}
+
+// Elapsed returns the time measured since the clock was made, plus every
+// Skip.
+func (c *RunningClock) Elapsed() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Since(c.start) + c.skipped
+}
+
+// ShiftWall moves the wall time by d, forwards or backwards, and leaves the
+// measured time alone.
+func (c *RunningClock) ShiftWall(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.shift += d
+}
+
+// Skip lets d pass at once: the wall time and the measured time both move
+// forward by d. A negative d is ignored.
+func (c *RunningClock) Skip(d time.Duration) {
+	if d < 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.skipped += d
+}
