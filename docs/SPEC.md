@@ -1898,9 +1898,9 @@ operator needs: everything it knows arrives by push.
 
 **What the first commands had to settle (2026-11-12).** Found while the
 registry and the first commands were designed (plan step 5); each fills a
-place where the text above is silent. The owner has confirmed the items
-marked **Decided**; the others are **Proposed**, and are how the programs
-now work.
+place where the text above is silent. **Decided:** the owner confirmed
+five of them on 2026-11-12, marked below, and the rest the same day once
+the programs built on them had been shown working.
 
 - **The invite and the pairing string** are each one line of text: a
   fixed word, a full stop, and the base64url of a JSON object in its one
@@ -1974,9 +1974,10 @@ now work.
   program can be named in its place (`--ssh`), which is how the tests and
   the loopback smoke script reach the receiver without SSH.
 
-**Proposed (2026-11-12): what reports and `check` had to settle.** Found
+**Decided (2026-11-12): what reports and `check` had to settle.** Found
 while plan step 6 was designed; each fills a place where §4 and the list
-above are silent.
+above are silent. Proposed, built and tested, then confirmed by the
+owner.
 
 - **Reading back.** The locked account's second word is `status`. It
   returns one JSON object in its one accepted spelling, at most 16 MB:
