@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,9 +23,10 @@ import (
 
 // Proves SPEC §5 "Certificates": blue obtains a short-lived certificate for
 // a static name from the authority, carrying its own certificate key, by
-// answering the TLS-ALPN challenge through the tunnel, and opens no listener
-// beyond its own machine nor on 443 or 80 while doing it; it never reads
-// standard input.
+// answering the TLS-ALPN challenge through the tunnel, and neither it nor
+// the certificate library opens a listener while doing it: not beyond the
+// machine, not on 443 or 80, and not on the loopback port blue keeps taken,
+// which refuses connections; it never reads standard input.
 func TestCertificateThroughTunnel(t *testing.T) {
 	stdinUntouched := watchStdin(t)
 	watch := watchListeners(t)
@@ -111,11 +113,22 @@ func TestCertificateThroughTunnel(t *testing.T) {
 		t.Fatalf("certificate lifetime %v; want the shortlived profile's six days", life)
 	}
 
-	// The loopback challenge port is held only while obtaining.
+	// The port blue keeps taken is not one anybody can connect to, and
+	// nobody else can bind it while blue runs.
 	m := currentMagic(t, f)
-	testutil.Eventually(t, within, "challenge port closed after obtaining", func() bool {
-		return !watch.listening(m.port)
-	})
+	held := net.JoinHostPort("127.0.0.1", strconv.Itoa(m.held.port))
+	if c, err := net.DialTimeout("tcp", held, within); err == nil {
+		c.Close()
+		t.Fatal("the held port accepted a connection")
+	} else if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("dialling the held port: %v; want connection refused", err)
+	}
+	if ln, err := net.Listen("tcp", held); err == nil {
+		ln.Close()
+		t.Fatal("the held port could be bound by another socket")
+	} else if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("binding the held port: %v; want address in use", err)
+	}
 
 	f.cancel()
 	select {
@@ -130,9 +143,15 @@ func TestCertificateThroughTunnel(t *testing.T) {
 	if bad := watch.stop(); len(bad) > 0 {
 		t.Fatalf("listeners blue must not open: %v", bad)
 	}
-	if !watch.sawPort(m.port) {
-		t.Log("note: the loopback challenge port was never seen open by the sampler")
+	if watch.sawPort(m.held.port) {
+		t.Fatal("something listened on the held port")
 	}
+	// Once Run has returned the port is free again.
+	ln, err := net.Listen("tcp", held)
+	if err != nil {
+		t.Fatalf("the held port was not released: %v", err)
+	}
+	ln.Close()
 	if !stdinUntouched() {
 		t.Fatal("something read standard input")
 	}
@@ -217,7 +236,6 @@ type listenerWatch struct {
 	mu   sync.Mutex
 	bad  map[string]bool
 	seen map[int]bool
-	last map[int]bool
 }
 
 func watchListeners(t *testing.T) *listenerWatch {
@@ -260,13 +278,6 @@ func (w *listenerWatch) stop() []string {
 	return out
 }
 
-func (w *listenerWatch) listening(port int) bool {
-	_ = w.sample()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.last[port]
-}
-
 func (w *listenerWatch) sawPort(port int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -280,9 +291,7 @@ func (w *listenerWatch) sample() error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.last = map[int]bool{}
 	for _, l := range ls {
-		w.last[l.port] = true
 		w.seen[l.port] = true
 		if !l.loopback || l.port == 443 || l.port == 80 {
 			w.bad[l.String()] = true

@@ -417,7 +417,7 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		t.Fatal(err)
 	}
 	if o.authority == nil {
-		b.impl.newCerts = func(p *portal, _ *streamListener) (certSource, error) {
+		b.impl.newCerts = func(p *portal) (certSource, error) {
 			return &fakeCerts{ca: f.ca, key: p.keys.cert}, nil
 		}
 	}

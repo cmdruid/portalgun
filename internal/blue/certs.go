@@ -6,8 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
-	"net"
-	"strconv"
 	"sync"
 	"time"
 
@@ -36,9 +34,8 @@ type certSource interface {
 	stop()
 }
 
-// certSourceFactory makes a portal's certificate source for one Run. in is
-// the TLS server's listener, which the source may hand connections to.
-type certSourceFactory func(p *portal, in *streamListener) (certSource, error)
+// certSourceFactory makes a portal's certificate source for one Run.
+type certSourceFactory func(p *portal) (certSource, error)
 
 // acmeTLS1 is the protocol name of the TLS-ALPN challenge (RFC 8737).
 const acmeTLS1 = "acme-tls/1"
@@ -50,12 +47,7 @@ func isChallengeHello(hello *tls.ClientHelloInfo) bool {
 	return len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acmeTLS1
 }
 
-const (
-	certStorageDir = "certificates"
-	// maxChallengeConns bounds the connections open at once from the
-	// loopback challenge port, which any local user can reach.
-	maxChallengeConns = 8
-)
+const certStorageDir = "certificates"
 
 var (
 	errNoCertificate = errors.New("blue: no certificate in hand for this name")
@@ -70,7 +62,6 @@ type magic struct {
 	cfg   *certmagic.Config
 	log   *slog.Logger
 	now   func() time.Time
-	in    *streamListener
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -79,13 +70,9 @@ type magic struct {
 	mu      sync.Mutex
 	managed map[names.Name]context.CancelFunc
 
-	// The loopback challenge port: see openPort.
-	port      int
-	portMu    sync.Mutex
-	ln        net.Listener
-	obtaining int
-	stopped   bool
-	slots     chan struct{}
+	// held is the loopback port certmagic is told the challenge is served
+	// on. Nothing ever listens there: see newMagic.
+	held *heldPort
 }
 
 // keySource gives certmagic the portal's one certificate key every time.
@@ -93,29 +80,31 @@ type keySource struct{ key crypto.Signer }
 
 func (k keySource) GenerateKey() (crypto.PrivateKey, error) { return k.key, nil }
 
-func newMagic(p *portal, in *streamListener) (certSource, error) {
+// newMagic makes the certmagic source. The authority's challenge arrives
+// through the tunnel like any other connection, so nothing needs to listen
+// for it; but certmagic's TLS-ALPN solver, when it presents a challenge,
+// tries to bind ListenHost:AltTLSALPNPort and serves challenges there itself
+// if it can (tlsALPNSolver.Present, robustTryListen). If the bind fails
+// because the address is in use, it opens nothing and goes on. Blue
+// therefore keeps that port taken for as long as the source lives, with a
+// socket that is bound and never listens (heldPort): certmagic cannot bind
+// it, and nobody can connect to it. If the port cannot be reserved there is
+// no source, and so no certificate is asked for.
+func newMagic(p *portal) (certSource, error) {
 	sd, err := p.cfg.State.Sub(certStorageDir)
 	if err != nil {
 		return nil, err
 	}
-	// Choose the loopback port certmagic is told the challenge is served
-	// on. The port is held only while a certificate is being obtained.
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	held, err := holdPort()
 	if err != nil {
-		return nil, err
-	}
-	port := probe.Addr().(*net.TCPAddr).Port
-	if err := probe.Close(); err != nil {
 		return nil, err
 	}
 
 	m := &magic{
 		log:     p.log,
 		now:     p.timeNow,
-		in:      in,
 		managed: make(map[names.Name]context.CancelFunc),
-		port:    port,
-		slots:   make(chan struct{}, maxChallengeConns),
+		held:    held,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 
@@ -126,13 +115,11 @@ func newMagic(p *portal, in *streamListener) (certSource, error) {
 		Logger:           zl,
 	})
 	cfg = certmagic.New(m.cache, certmagic.Config{
-		Storage:        &certmagic.FileStorage{Path: sd.Path()},
-		KeySource:      keySource{key: p.keys.cert},
-		Logger:         zl,
-		OCSP:           certmagic.OCSPConfig{DisableStapling: true},
-		Issuers:        []certmagic.Issuer{},
-		OnEvent:        m.onEvent,
-		ShouldEmitFunc: m.shouldEmit,
+		Storage:   &certmagic.FileStorage{Path: sd.Path()},
+		KeySource: keySource{key: p.keys.cert},
+		Logger:    zl,
+		OCSP:      certmagic.OCSPConfig{DisableStapling: true},
+		Issuers:   []certmagic.Issuer{},
 	})
 	// certmagic.New fills every zero field from its package-level Default;
 	// put back the ones that would change behaviour, so that nothing set
@@ -145,6 +132,8 @@ func newMagic(p *portal, in *streamListener) (certSource, error) {
 	cfg.ReusePrivateKeys = false
 	cfg.SubjectTransformer = nil
 	cfg.CertSelection = nil
+	cfg.OnEvent = nil
+	cfg.ShouldEmitFunc = nil
 
 	a := p.cfg.Authority
 	iss := certmagic.NewACMEIssuer(cfg, certmagic.ACMEIssuer{
@@ -156,7 +145,7 @@ func newMagic(p *portal, in *streamListener) (certSource, error) {
 		DisableHTTPChallenge:      true,
 		DisableDistributedSolvers: true,
 		ListenHost:                "127.0.0.1",
-		AltTLSALPNPort:            port,
+		AltTLSALPNPort:            held.port,
 		Logger:                    zl,
 	})
 	// As for the config: NewACMEIssuer copies zero fields from DefaultACME.
@@ -286,110 +275,10 @@ func (m *magic) stop() {
 	m.cancel()
 	m.managed = map[names.Name]context.CancelFunc{}
 	m.mu.Unlock()
-	m.portMu.Lock()
-	m.stopped = true
-	if m.ln != nil {
-		_ = m.ln.Close()
-		m.ln = nil
-	}
-	m.portMu.Unlock()
 	m.wg.Wait()
 	m.cache.Stop()
-}
-
-// The challenge port.
-//
-// certmagic's TLS-ALPN solver, when it presents a challenge, makes sure
-// something is listening on ListenHost:AltTLSALPNPort: it tries to bind that
-// address, and if it can, serves challenges there itself (robustTryListen,
-// tlsALPNSolver.Present). If the bind fails because the port is taken and a
-// connection to it succeeds, it assumes the challenge is answered elsewhere
-// and opens nothing. The authority's connection in fact arrives through the
-// tunnel, so blue holds the loopback port itself while a certificate is
-// being obtained, from certmagic's cert_obtaining event to cert_obtained or
-// cert_failed. Any local user can connect to it, so its connections are
-// handed to the same TLS server as the tunnel's streams, under the same
-// rules, at most maxChallengeConns at once.
-
-func (m *magic) shouldEmit(event string) bool {
-	switch event {
-	case "cert_obtaining", "cert_obtained", "cert_failed":
-		return true
-	}
-	return false
-}
-
-func (m *magic) onEvent(_ context.Context, event string, _ map[string]any) error {
-	switch event {
-	case "cert_obtaining":
-		m.openPort()
-	case "cert_obtained", "cert_failed":
-		m.releasePort()
-	}
-	return nil
-}
-
-func (m *magic) openPort() {
-	m.portMu.Lock()
-	defer m.portMu.Unlock()
-	m.obtaining++
-	if m.ln != nil || m.stopped {
-		return
-	}
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(m.port)))
-	if err != nil {
-		// Someone else holds the port. certmagic will connect to it, find
-		// it answering, and go on; the challenge still arrives through the
-		// tunnel. Nothing is lost but that connection.
-		m.log.Warn("loopback challenge port is taken")
-		return
-	}
-	m.ln = ln
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		m.serveLoopback(ln)
-	}()
-}
-
-func (m *magic) releasePort() {
-	m.portMu.Lock()
-	defer m.portMu.Unlock()
-	if m.obtaining > 0 {
-		m.obtaining--
-	}
-	if m.obtaining == 0 && m.ln != nil {
-		_ = m.ln.Close()
-		m.ln = nil
-	}
-}
-
-func (m *magic) serveLoopback(ln net.Listener) {
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		select {
-		case m.slots <- struct{}{}:
-		default:
-			_ = c.Close()
-			continue
-		}
-		m.in.hand(&slotConn{Conn: c, release: func() { <-m.slots }})
-	}
-}
-
-// slotConn gives back its slot when it is closed.
-type slotConn struct {
-	net.Conn
-	once    sync.Once
-	release func()
-}
-
-func (c *slotConn) Close() error {
-	c.once.Do(c.release)
-	return c.Conn.Close()
+	// Last, when nothing of certmagic's is left to try the port.
+	m.held.release()
 }
 
 // zapLogger gives certmagic a logger that writes nothing of its own:

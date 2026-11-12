@@ -800,12 +800,19 @@ nobody holds was refused; a request whose host differed from the
 handshake's name got 421. What building blue found about the certificate
 library:
 
-- It will open a listener of its own for the challenge unless something
-  already answers on the port it is pointed at. Blue therefore listens on
-  a loopback port it picks, only while a certificate is being obtained,
-  and treats connections there as it treats the tunnel's. Nothing is
-  opened beyond the machine. **Tested:** the port was seen open during
-  the obtain and closed after, and no other listener existed.
+- It opens a listener of its own for the challenge if it can bind the
+  port it is pointed at. If the bind fails because the port is taken, it
+  opens nothing and goes on, whether or not anything answers there. Blue
+  at first listened on a loopback port itself while a certificate was
+  being obtained, which any local user could connect to. It now keeps a
+  loopback port taken with a socket that is bound and never listens, so
+  the library cannot bind it and nobody can connect to it (§9).
+  **Tested:** a certificate was obtained through the tunnel; a connection
+  to the port was refused; a second socket could not bind it, made the
+  way Go makes its listeners; nothing was seen listening on it; it was
+  free again once blue stopped.
+- When its bind fails this way the library writes one warning line to the
+  process's standard log, naming the loopback address and nothing else.
 - Some of its calls ask for an email address on standard input when none
   is set. Blue uses only those that never do.
 - It keeps some state for the whole process whatever it is given: the
@@ -1826,11 +1833,13 @@ operator needs: everything it knows arrives by push.
 
 **Decided: accounts and confinement.**
 
-- **Proposed (2026-11-12):** while it obtains a certificate, and only
-  then, `portal-blue` listens on a loopback port of its own choosing, which
-  the certificate library needs in order not to open one itself (§4, "The
-  first end-to-end run"). Any local user can connect to it; they get the
-  same TLS server and the same rules as a connection from the tunnel.
+- **Decided (2026-11-12):** `portal-blue` listens on no network port at
+  any time. Browsers and the certificate authority reach it only through
+  the tunnel it dials. So that the certificate library opens no listener
+  either, blue keeps one loopback port taken while it runs, with a socket
+  that is bound and never listens: nothing can connect to it and nothing
+  else can bind it (§4, "The first end-to-end run"). If blue cannot take
+  such a port it asks for no certificates.
 - **Decided (2026-11-12):** `portal-blue`'s service runs under a memory
   limit set by the service manager, 1 GB to start with. A hostile red can
   make blue hold far more memory than the data it sends (§4, "The tunnel

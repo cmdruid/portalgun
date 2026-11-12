@@ -169,7 +169,7 @@ func (p *portal) runOnce(ctx context.Context) error {
 	p.log.Info("tunnel up")
 
 	ln := newStreamListener()
-	certs, err := p.newCerts(p, ln)
+	certs, err := p.newCerts(p)
 	if err != nil {
 		return err
 	}
