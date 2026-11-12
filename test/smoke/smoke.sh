@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# The smoke script: the commands an operator types, run against the three
+# built programs on one machine's loopback. See README.md.
+#
+# Two kinds of code live here. Everything between the lines marked
+# "STAND-IN" is loopback scaffolding that a run on real machines replaces.
+# Everything under "THE OPERATOR'S COMMANDS" is what an operator types.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && git rev-parse --show-toplevel)
+cd "$ROOT"
+export PATH="$HOME/.local/go/bin:$PATH"
+
+NAME=smoke.example.test
+STEP=start
+PASSED=no
+PIDS=()
+
+if [ ! -x bin/pebble ] || [ ! -f bin/pebble-certs/pebble.minica.pem ]; then
+	echo "smoke: bin/pebble is missing; run 'make tools'" >&2
+	exit 1
+fi
+
+WORK=$(mktemp -d)
+BIN=$WORK/bin
+mkdir -p "$BIN"
+
+# ---------------------------------------------------------------- bookkeeping
+
+tails() {
+	local f
+	for f in red.log blue.log standin.log; do
+		echo "--- tail of $f"
+		tail -n 25 "$WORK/$f" 2>/dev/null || true
+	done
+}
+
+cleanup() {
+	local rc=$?
+	trap - EXIT
+	set +e
+	if [ "$PASSED" != yes ]; then
+		echo "smoke: FAILED at $STEP" >&2
+		tails >&2
+		[ "$rc" -eq 0 ] && rc=1
+	fi
+	local pid
+	for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null; done
+	for pid in "${PIDS[@]}"; do wait "$pid" 2>/dev/null; done
+	# Nothing started here may outlive it: wait briefly for stragglers.
+	local i
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		pgrep -f "$WORK" >/dev/null || break
+		sleep 0.5
+	done
+	if pgrep -f "$WORK" >/dev/null; then
+		echo "smoke: processes left behind:" >&2
+		pgrep -fa "$WORK" >&2
+		pkill -9 -f "$WORK"
+		[ "$rc" -eq 0 ] && rc=1
+	fi
+	rm -rf "$WORK"
+	exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+step() { STEP=$1; }
+ok() { echo "ok: $1"; }
+# field WORD TEXT: the word after WORD in TEXT.
+field() { printf '%s\n' "$2" | tr -s ' \t' '\n\n' | awk -v w="$1" 'f { print; exit } $0 == w { f = 1 }'; }
+# freeport: a free loopback TCP port.
+freeport() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+background() { # LOGFILE COMMAND...
+	local log=$1
+	shift
+	"$@" >"$WORK/$log" 2>&1 &
+	PIDS+=("$!")
+}
+
+# ------------------------------------------------------------------- build
+
+step "build"
+CGO_ENABLED=0 go build -trimpath -o "$BIN/portalgun" ./cmd/portalgun
+CGO_ENABLED=0 go build -trimpath -o "$BIN/portal-red" ./cmd/portal-red
+CGO_ENABLED=0 go build -trimpath -o "$BIN/portal-blue" ./cmd/portal-blue
+go build -o "$BIN/standin" ./test/smoke/standin
+ok "built portalgun, portal-red and portal-blue without cgo"
+
+# ======================================================================
+# STAND-IN: what loopback lacks. Real machines replace this whole block
+# with their own settings for the variables it ends with.
+# ======================================================================
+
+TLS_PORT=$(freeport)
+mkdir "$WORK/standin-dir"
+step "stand-in"
+background standin.log "$BIN/standin" --dir "$WORK/standin-dir" --tls-port "$TLS_PORT"
+for _ in $(seq 1 60); do
+	[ -f "$WORK/standin-dir/ready.env" ] && break
+	kill -0 "${PIDS[0]}" 2>/dev/null || { echo "smoke: the stand-in exited" >&2; exit 1; }
+	sleep 1
+done
+[ -f "$WORK/standin-dir/ready.env" ]
+# shellcheck disable=SC1091
+. "$WORK/standin-dir/ready.env"
+RECORDS=$WORK/standin-dir/caa-records
+: >"$RECORDS"
+
+# portalgun clears the environment of its ssh program except PATH, so the
+# stand-in for ssh has its paths written in. It ignores every option and
+# runs the push receiver as the locked account's command would.
+SPOOL=$WORK/spool
+cat >"$WORK/fake-ssh" <<FAKE
+#!/bin/sh
+for cmd in "\$@"; do :; done
+SSH_ORIGINAL_COMMAND="\$cmd" exec "$BIN/portal-red" receive --spool "$SPOOL"
+FAKE
+chmod 0700 "$WORK/fake-ssh"
+
+# The service the name will publish: a directory with one known file.
+SERVICE_PORT=$(freeport)
+mkdir "$WORK/www"
+KNOWN=hello.txt
+printf 'smoke service content\n' >"$WORK/www/$KNOWN"
+background service.log python3 -I -m http.server "$SERVICE_PORT" --bind 127.0.0.1 --directory "$WORK/www"
+
+# What the operator's commands below use. On real machines these name the
+# real SSH program, a public resolver, the authority's staging directory
+# and the public host's real address.
+SSH_PROGRAM=$WORK/fake-ssh
+RESOLVER=$DOH_URL
+RESOLVER_ROOTS=$DOH_ROOT
+AUTHORITY=$AUTHORITY_URL
+AUTHORITY_ROOTS=$AUTHORITY_API_ROOT
+RED_SSH_DESTINATION=push@public.example.test
+RED_LISTEN=127.0.0.1:$TLS_PORT # where red listens, and where blue dials
+publish_caa() { printf '%s %s\n' "$NAME" "$1" >>"$RECORDS"; } # "publishing" the record
+# curl at the public name: a request reaches red on its own TLS port.
+fetch() {
+	curl --silent --fail --max-time 5 --cacert "$AUTHORITY_ISSUER_ROOT" \
+		--connect-to "$NAME:443:127.0.0.1:$TLS_PORT" "https://$NAME/$KNOWN"
+}
+
+# ======================================================================
+# THE OPERATOR'S COMMANDS
+# ======================================================================
+
+portalgun() {
+	"$BIN/portalgun" --dir "$WORK/admin" --ssh "$SSH_PROGRAM" \
+		--resolver "$RESOLVER" --resolver-roots "$RESOLVER_ROOTS" "$@"
+}
+
+step "red init (admin)"
+out=$(portalgun red init red1 "$RED_SSH_DESTINATION" --zone example.test)
+ADMIN_KEY=$(field --admin-key "$out")
+[ -n "$ADMIN_KEY" ]
+ok "portalgun red init printed the admin key"
+
+step "portal-red init"
+TUNNEL_KEY=$("$BIN/portal-red" init --zone example.test --admin-key "$ADMIN_KEY" --state "$WORK/red-state")
+[ -n "$TUNNEL_KEY" ]
+ok "portal-red init printed the tunnel key"
+
+step "portal-red run"
+background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN"
+ok "portal-red is running"
+
+step "red init --prepared"
+portalgun red init red1 "$RED_SSH_DESTINATION" --zone example.test --prepared "$TUNNEL_KEY" >/dev/null
+ok "portalgun knows the tunnel key and pushed"
+
+step "red show"
+INVITE=$(portalgun red show red1)
+[ -n "$INVITE" ]
+ok "portalgun red show printed an invite"
+
+step "portal-blue init"
+PAIR=$("$BIN/portal-blue" init "$INVITE" --agree-tos --state "$WORK/blue-state" \
+	--authority "$AUTHORITY" --authority-roots "$AUTHORITY_ROOTS")
+[ -n "$PAIR" ]
+ok "portal-blue init printed a pairing string"
+
+step "blue add"
+portalgun blue add private --red red1 --pair "$PAIR" >/dev/null
+ok "portalgun blue add"
+
+step "portal-blue run"
+mkdir -m 0700 "$WORK/run"
+SOCKET=$WORK/run/control.sock
+background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --socket "$SOCKET" --dial "$RED_LISTEN"
+ok "portal-blue is running"
+
+step "name add"
+out=$(portalgun name add "$NAME" --blue private --mode open --port "$SERVICE_PORT")
+CAA_VALUE=$(printf '%s\n' "$out" | sed -n "s/^$NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
+[ -n "$CAA_VALUE" ]
+ok "portalgun name add printed a CAA record"
+
+step "name verify (before the record is published)"
+rc=0
+portalgun name verify "$NAME" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 1 ]
+ok "name verify refuses without the CAA record (exit 1)"
+
+step "name verify (after)"
+publish_caa "$CAA_VALUE"
+portalgun name verify "$NAME" >/dev/null
+ok "name verify succeeds once the record is published"
+
+step "the name is served"
+served=no
+for _ in $(seq 1 60); do
+	if body=$(fetch 2>/dev/null) && [ "$body" = "smoke service content" ]; then
+		served=yes
+		break
+	fi
+	sleep 1
+done
+[ "$served" = yes ]
+ok "https://$NAME/$KNOWN returned the service's file"
+
+step "portal-blue names"
+out=$("$BIN/portal-blue" names --socket "$SOCKET")
+printf '%s\n' "$out" | grep -q "$NAME"
+ok "portal-blue names shows $NAME"
+
+step "name list"
+out=$(portalgun name list)
+printf '%s\n' "$out" | grep "$NAME" | grep -q active
+ok "portalgun name list shows $NAME active"
+
+step "name rm"
+portalgun name rm "$NAME" >/dev/null
+gone=no
+for _ in $(seq 1 20); do
+	if ! fetch >/dev/null 2>&1; then
+		gone=yes
+		break
+	fi
+	sleep 1
+done
+[ "$gone" = yes ]
+ok "after name rm the name is no longer served"
+
+step "push"
+out=$(portalgun push)
+printf '%s\n' "$out" | grep -q accepted
+ok "portalgun push exits 0 and says accepted"
+
+PASSED=yes
+echo "smoke: passed"

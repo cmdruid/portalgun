@@ -9,7 +9,7 @@ TOOLS    := -modfile=tools/go.mod
 FUZZTIME ?= 30s
 PEBBLE   := github.com/letsencrypt/pebble/v2
 
-.PHONY: check check-slow fmt-check vet staticcheck test tools clean
+.PHONY: check check-slow fmt-check vet staticcheck test tools smoke clean
 
 check: fmt-check vet staticcheck test
 
@@ -33,6 +33,9 @@ bin/pebble: tools/go.mod tools/go.sum
 	@d=$$($(GO) list $(TOOLS) -m -f '{{.Dir}}' $(PEBBLE)); mkdir -p bin/pebble-certs; \
 	cp $$d/test/certs/localhost/cert.pem $$d/test/certs/localhost/key.pem $$d/test/certs/pebble.minica.pem bin/pebble-certs/; \
 	chmod -R u+w bin/pebble-certs
+
+smoke: tools
+	test/smoke/smoke.sh
 
 check-slow: check
 	@set -e; for pkg in $$($(GO) list ./...); do \
