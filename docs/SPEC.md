@@ -935,6 +935,53 @@ outside the name asked for. What building them found:
   a wildcard certificate and runs with phase C. The rule itself is
   tested with a client that reuses a connection on purpose.
 
+**Life over time (2026-11-12).** The programs as above, through tunnels
+that end, weeks that pass, and certificates that run out. **Tested**,
+with the real admin, red and blue together: six weekly pushes each
+accepted by a running portal, serial numbers only rising; sixteen days
+without a push found by `check` as a grant past half its life; at
+thirty-one days nothing served, and service back at the next push; a push
+with the admin's clock set back refused. Red stopped and started again:
+blue kept running, came back, and served on the certificate it already
+had. Two copies of one portal displaced each other, each counted it, the
+alarm was raised, and red's count rose; a red that said "displaced" every
+time cost a portal its longest delay and never stopped it. A name removed
+by a grant, and a grant that expired, each closed an open WebSocket at
+blue within a second, and red refused the name after. Against the test
+authority with a 45-second certificate, blue held a new certificate well
+before the old one ran out, served it, and reported it. With a full
+house and a full waiting room at red, a real portal connected. What
+building them found:
+
+- The library renews a certificate it holds on a schedule of its own
+  that blue cannot stop or start again. Blue's way of "starting the
+  delays again" is to run a renewal of its own, which the library's
+  waits behind; when blue stops that one, the library's may get in first,
+  so one more attempt than intended can happen at that moment.
+- A first attempt that fails before the library announces it, which only
+  a failure to save a certificate would cause, keeps its place among the
+  three until the library gives up or succeeds.
+- The test authority's renewal window for a 45-second certificate is
+  nearly its whole life, so renewal came between 9 and 25 seconds in,
+  most often at half-life. The test asserts only that it came well before
+  the end. It needs real time, about 25 seconds, and failed twice on a
+  machine loaded to six times its processors.
+- After red tells a tunnel it is displaced, it waits up to a second for
+  blue to close it: a tunnel closed at once would throw the message away
+  unread.
+- A tunnel handshake that is closed for a newer one has already been
+  sent red's side of the TLS handshake, so "nothing sent" does not hold
+  for that one case.
+- The reserve keeps waiting possible at a full house, but protects no
+  one waiting connection: someone with many addresses can keep the
+  waiting room turning over so that real visitors are closed before
+  their hello is read. That is the attacker §11 says the first version
+  does not stop; the firewall's limit on how fast an address may connect
+  is the first answer to it.
+- Two of blue's own tests waited for a tunnel to be "down", which under
+  load could come and go between two looks; they now wait for the count
+  of ended attempts.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
