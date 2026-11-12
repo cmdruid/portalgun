@@ -2208,7 +2208,10 @@ the programs built on them had been shown working.
   Anything else is refused with one fixed line, and nothing is run. For
   `push` it reads the file from standard input, at most 16 MB, puts it in
   the spool directory, waits up to 30 seconds for the service's answer,
-  and writes that answer to standard output.
+  and writes that answer to standard output. (Since 2026-11-12 the word
+  `status` reads back, and `push` is followed by what it replaces: the
+  hash of a statement, `none` or `any`; §10, "A push says what it
+  replaces". The bare word is refused.)
 - **The spool.** The service looks in the spool directory several times a
   second. A file it accepts is written to its own state before it takes
   effect, with the one before it kept, and is loaded again when the
@@ -2217,8 +2220,9 @@ the programs built on them had been shown working.
   spelling, at most 64 kB: the format; the formats red supports; the
   SHA-256 of the file it is about; `accepted` or `refused`; for a refused
   file, a reason from a fixed list; for an accepted one, each grant left
-  out, by its place in the file, with a reason from a fixed list. No
-  answer in time counts as no answer, and the change stays pending. The
+  out, by its place in the file, with a reason from a fixed list; and
+  the hash of the statement red holds once it has dealt with the push.
+  No answer in time counts as no answer, and the change stays pending. The
   admin believes the answer only as far as it believes red: what a portal
   really holds is known from its signed reports (§4).
 - **Decided: confirming `push --reset-clock`.** It shows the newest signing time on
