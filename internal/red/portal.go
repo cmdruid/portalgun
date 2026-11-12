@@ -58,8 +58,8 @@ func (pt *portal) kick() {
 // runTunnel completes a blue portal's tunnel on conn and serves it until it
 // ends.
 //
-// The connection counts, in pl, toward the total and its source's count until
-// the tunnel is up, and not after.
+// The connection counts, in pl, toward the tunnel handshakes until the tunnel
+// is up, and nowhere after (SPEC §11, "A full house").
 func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	s := srv.s
 	s.mu.Lock()
