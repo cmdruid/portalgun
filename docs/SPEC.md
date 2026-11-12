@@ -1856,9 +1856,11 @@ commands work for the name's account (§6).
 On a public host, `portal-red` runs as a service and has no commands an
 operator needs: everything it knows arrives by push.
 
-**Proposed (2026-11-12): what the first commands had to settle.** Found
-while the registry and the first commands were designed (plan step 5);
-each fills a place where the text above is silent.
+**What the first commands had to settle (2026-11-12).** Found while the
+registry and the first commands were designed (plan step 5); each fills a
+place where the text above is silent. The owner has confirmed the items
+marked **Decided**; the others are **Proposed**, and are how the programs
+now work.
 
 - **The invite and the pairing string** are each one line of text: a
   fixed word, a full stop, and the base64url of a JSON object in its one
@@ -1871,14 +1873,14 @@ each fills a place where the text above is silent.
   refuses any other spelling. Blue takes the authority's name from the
   authority's directory, or from `--caa-identity` where the directory
   gives none.
-- **A static name's two records.** Its address records are those of
+- **Decided: a static name's two records.** Its address records are those of
   `tunnel.<zone>`. Its CAA record is `0 issue "<authority>;
   accounturi=<account>; validationmethods=tls-alpn-01"`. `name verify`
   asks the resolver for the address records of the name and of
   `tunnel.<zone>`, and for the name's CAA records. The name is activated
   only if it has at least one address record, has exactly the tunnel's,
   and has exactly one CAA record, which is that one.
-- **The resolver** is a public one asked over HTTPS, as for a wildcard.
+- **Decided: the resolver** is a public one asked over HTTPS, as for a wildcard.
   Which one is a setting, `--resolver <address>`, with Quad9's as the
   default.
 - **`portal-blue init`** takes the authority's directory address
@@ -1892,9 +1894,12 @@ each fills a place where the text above is silent.
   admin's public key, and prints the tunnel key's public half; `run`, the
   service; and `receive`, the one command the locked account is locked
   to.
-- **Until `red init` prepares a host itself (plan step 9)**, a host
-  prepared by hand is recorded with `portalgun red init <red>
-  <ssh-destination> --zone <zone> --prepared <tunnel key>`.
+- **Decided: until `red init` prepares a host itself (plan step 9)**,
+  the host is prepared by hand. `portalgun red init <red>
+  <ssh-destination> --zone <zone>` records nothing and prints the
+  `portal-red init` command to run on the host, with the admin's public
+  key in it; the same command again with `--prepared <tunnel key>`, the
+  key that `portal-red init` printed, records the host and pushes.
 - **The locked account's command.** `portal-red receive` reads the
   command the admin asked for, as SSH records it, and accepts exactly one
   word: `push`. More words come with the commands that read back.
@@ -1914,14 +1919,13 @@ each fills a place where the text above is silent.
   answer in time counts as no answer, and the change stays pending. The
   admin believes the answer only as far as it believes red: what a portal
   really holds is known from its signed reports (§4).
-- **Confirming `push --reset-clock`.** It shows the newest signing time on
+- **Decided: confirming `push --reset-clock`.** It shows the newest signing time on
   record and the clock's time, and goes on only when the word `reset` is
   typed on standard input.
-- **`portal-blue names` before phase B.** The control socket carries this
-  one request, and is open to blue's own account only until phase B
-  decides who else may call. An answer on the control socket may be up to
-  256 kB; a request stays at 4 KiB (§10 gives one limit for both, which a
-  portal with many names would exceed).
+- **Decided: `portal-blue names` before phase B.** The control socket
+  carries this one request, and is open to blue's own account only until
+  phase B decides who else may call. An answer on the control socket may
+  be up to 256 kB; a request stays at 4 KiB (§10).
 - **Places.** The admin's directory is `/var/lib/portalgun`, red's state
   `/var/lib/portal-red` with its spool at `/var/spool/portal-red`, blue's
   state `/var/lib/portal-blue` and its socket
@@ -2041,7 +2045,9 @@ each fills a place where the text above is silent.
   port, the mode, the account's name and number, and the time it was
   made.
 - **Blue's control socket:** a Unix socket. One request and one answer
-  for each connection, each a single JSON object of at most 4 KiB; a
+  for each connection, each a single JSON object: a request of at most
+  4 KiB, an answer of at most 256 kB (2026-11-12; one limit of 4 KiB for
+  both would not hold the names of a portal with many). A
   caller that has not finished in five seconds is dropped, and at most
   sixteen are served at once. Blue takes the caller's account from the
   kernel and nothing about identity from the message.
