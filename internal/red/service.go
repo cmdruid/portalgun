@@ -1,0 +1,292 @@
+package red
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/clock"
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/push"
+	"github.com/cmdruid/portalgun/internal/signed"
+	statedir "github.com/cmdruid/portalgun/internal/state"
+	"github.com/cmdruid/portalgun/internal/tunnel"
+)
+
+const (
+	defaultPoll = 250 * time.Millisecond
+	// sweepEvery is how often the spool is swept of what nobody collected,
+	// and sweepAge how old such a thing must be. The sender waits 30 s.
+	sweepEvery = time.Minute
+	sweepAge   = 5 * time.Minute
+	// perTick bounds the files handled between looks at ctx.
+	perTick = 64
+)
+
+// ServiceConfig is what RunService is started with.
+type ServiceConfig struct {
+	// State is red's state directory, prepared by Init. Red keeps the file
+	// in force there as "pushed" and the one before it as "pushed.prev".
+	State *statedir.Dir
+	// Spool is the spool directory the locked account writes to (package
+	// push). It is made if missing.
+	Spool string
+	// Listener is where red serves, once a pushed file has been loaded.
+	// RunService closes it when it returns.
+	Listener net.Listener
+	// Poll is how often the spool is looked at. Default 250 ms.
+	Poll time.Duration
+	// Tunnel holds the tunnel's timers.
+	Tunnel tunnel.Config
+	// HelloTimeout is Config.HelloTimeout.
+	HelloTimeout time.Duration
+	// Log receives fixed lines with no input in them. Nil discards it.
+	Log *slog.Logger
+	// Clock gives the time for sweeping the spool. Nil is the system's.
+	Clock clock.Clock
+}
+
+// RunService runs red's service until ctx ends, and then returns nil. It
+// loads the configuration and the tunnel key that Init wrote
+// (ErrNotInitialised if they are missing), makes a Red whose tunnel name is
+// "tunnel.<zone>", and, if the state holds a file "pushed", loads it; a
+// stored file that no longer loads is logged and treated as absent.
+//
+// It serves on the listener only once a first file has been loaded, from the
+// state or from the spool. Every Poll it takes the oldest file from the spool
+// (push.Next), one at a time, and judges it with grant.OpenPushed. A file
+// refused as a whole is answered "refused" with the reason and changes
+// nothing. A file accepted is first written to the state (the file in force
+// to "pushed.prev", the new one to "pushed") and only then loaded; then the
+// answer "accepted" lists the grants left out. If the state cannot be
+// written the answer is "refused" with reason "state" and nothing is loaded.
+// A file identical to the one in force changes the state not at all. The
+// spool is swept now and then of answers nobody collected.
+//
+// If the listener fails RunService returns that error.
+func RunService(ctx context.Context, cfg ServiceConfig) error {
+	if cfg.State == nil || cfg.Spool == "" || cfg.Listener == nil {
+		return errors.New("red: the service needs a state directory, a spool and a listener")
+	}
+	if cfg.Poll <= 0 {
+		cfg.Poll = defaultPoll
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = clock.System()
+	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	defer cfg.Listener.Close()
+	if err := push.EnsureSpool(cfg.Spool); err != nil {
+		return err
+	}
+
+	_, zone, admin, err := readConfig(cfg.State)
+	if err != nil {
+		return notInitialised(err)
+	}
+	kd, err := cfg.State.Sub(keysDir)
+	if err != nil {
+		return err
+	}
+	key, err := readTunnelKey(kd)
+	if err != nil {
+		return notInitialised(err)
+	}
+	own, err := publicOf(key)
+	if err != nil {
+		return ErrNotInitialised
+	}
+	tunnelName, err := zoneTunnel(zone)
+	if err != nil {
+		return ErrNotInitialised
+	}
+	r, err := New(Config{
+		TunnelName:   tunnelName,
+		AdminKey:     admin,
+		Key:          key,
+		HelloTimeout: cfg.HelloTimeout,
+		Tunnel:       cfg.Tunnel,
+		Log:          log,
+	})
+	if err != nil {
+		return err
+	}
+
+	s := &service{cfg: cfg, log: log, r: r, admin: admin, own: own}
+	s.loadStored()
+
+	serveCtx, stopServe := context.WithCancel(ctx)
+	defer stopServe()
+	serveErr := make(chan error, 1)
+	started := false
+	start := func() {
+		if started {
+			return
+		}
+		started = true
+		go func() { serveErr <- r.Serve(serveCtx, cfg.Listener) }()
+	}
+	if s.loaded {
+		start()
+	}
+
+	ticker := time.NewTicker(cfg.Poll)
+	defer ticker.Stop()
+	lastSweep := cfg.Clock.Elapsed()
+	for {
+		select {
+		case <-ctx.Done():
+			stopServe()
+			if started {
+				<-serveErr
+			}
+			return nil
+		case err := <-serveErr:
+			stopServe()
+			if ctx.Err() != nil {
+				return nil
+			}
+			log.Error("serving stopped")
+			return err
+		case <-ticker.C:
+		}
+		for i := 0; i < perTick && ctx.Err() == nil; i++ {
+			if !s.step() {
+				break
+			}
+			if s.loaded {
+				start()
+			}
+		}
+		if now := cfg.Clock.Elapsed(); now-lastSweep >= sweepEvery {
+			lastSweep = now
+			if err := push.Sweep(cfg.Spool, cfg.Clock.Now().Add(-sweepAge)); err != nil {
+				log.Warn("the spool could not be swept")
+			}
+		}
+	}
+}
+
+func zoneTunnel(zone names.Name) (names.Name, error) {
+	return names.Parse("tunnel." + zone.String())
+}
+
+func notInitialised(err error) error {
+	if errors.Is(err, ErrNotInitialised) {
+		return err
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrNotInitialised
+	}
+	return err
+}
+
+type service struct {
+	cfg    ServiceConfig
+	log    *slog.Logger
+	r      *Red
+	admin  signed.PublicKey
+	own    signed.PublicKey
+	loaded bool // a file has been loaded
+
+	spoolBad bool // the last look at the spool failed, and was logged
+}
+
+// loadStored loads the file kept in the state, if there is one.
+func (s *service) loadStored() {
+	b, err := s.cfg.State.Read(pushedFile, grant.MaxPushed)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err == nil {
+		_, err = s.r.Load(b)
+	}
+	if err != nil {
+		s.log.Warn("the stored pushed file does not load; carrying on without it")
+		return
+	}
+	s.loaded = true
+}
+
+// step handles the oldest file in the spool, if any, and reports whether
+// there was one.
+func (s *service) step() bool {
+	id, file, ok, err := push.Next(s.cfg.Spool)
+	if !ok {
+		if err != nil && !s.spoolBad {
+			s.log.Warn("the spool cannot be read")
+		}
+		s.spoolBad = err != nil
+		return false
+	}
+	s.spoolBad = false
+	var a push.Answer
+	switch {
+	case errors.Is(err, push.ErrFileSize):
+		a = push.NewRefused(nil, push.ReasonSize)
+	case err != nil:
+		a = push.NewRefused(nil, push.ReasonBusy)
+	default:
+		a = s.take(file)
+	}
+	b, err := a.Marshal()
+	if err != nil { // not reached: every answer built here is valid
+		a = push.NewRefused(file, push.ReasonBusy)
+		b, _ = a.Marshal()
+	}
+	if err := push.Reply(s.cfg.Spool, id, b); err != nil {
+		s.log.Warn("an answer could not be written to the spool")
+	}
+	return true
+}
+
+// take judges a file, and if it is accepted writes it to the state and
+// loads it. It returns the answer.
+func (s *service) take(file []byte) push.Answer {
+	if _, err := grant.OpenPushed(file, s.admin, s.own); err != nil {
+		a := push.NewAnswer(file, nil, err)
+		s.log.Warn("a pushed file was refused", "reason", a.Reason)
+		return a
+	}
+	// Load judges the file again, with the same result.
+	cur, rerr := s.cfg.State.Read(pushedFile, grant.MaxPushed)
+	had := rerr == nil
+	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		s.log.Error("the file in force could not be read from the state")
+		return push.NewRefused(file, push.ReasonState)
+	}
+	if !had || !bytes.Equal(cur, file) {
+		if had {
+			if err := s.cfg.State.Write(pushedPrev, cur); err != nil {
+				s.log.Error("the state could not be written")
+				return push.NewRefused(file, push.ReasonState)
+			}
+		}
+		if err := s.cfg.State.Write(pushedFile, file); err != nil {
+			s.log.Error("the state could not be written")
+			return push.NewRefused(file, push.ReasonState)
+		}
+	}
+	loaded, err := s.r.Load(file)
+	if err != nil {
+		// Not reached: the file was judged above. Put the state back.
+		if had {
+			_ = s.cfg.State.Write(pushedFile, cur)
+		} else {
+			_ = s.cfg.State.Remove(pushedFile)
+		}
+		return push.NewAnswer(file, nil, err)
+	}
+	s.loaded = true
+	a := push.NewAnswer(file, loaded, nil)
+	s.log.Info("a pushed file was accepted", "grants", len(loaded.Grants), "left_out", len(a.LeftOut))
+	return a
+}

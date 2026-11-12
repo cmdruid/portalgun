@@ -1,0 +1,350 @@
+package push
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"syscall"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+)
+
+// The spool is a directory with two sub-directories shared by two accounts
+// that belong to one group: the locked account writes to "in" and reads
+// "out"; the red service reads "in" and writes "out". A file waiting is
+// "in/<id>", its answer "out/<id>", where id is 32 lower-case hex digits.
+// Directories are made with mode 0770 and files with 0660. (This is not a
+// state directory: internal/state would refuse it.)
+const (
+	inDir   = "in"
+	outDir  = "out"
+	tmpSfx  = ".tmp"
+	idBytes = 16
+	dirMode = 0o770
+	fMode   = 0o660
+)
+
+// The errors of the spool.
+var (
+	// ErrFileSize: the file is larger than grant.MaxPushed. Submit returns it
+	// before writing anything; Next returns it, with the file's id, for a
+	// file in the spool, which it does not read.
+	ErrFileSize = errors.New("push: file larger than the limit")
+	// ErrNoAnswer: no answer came in time.
+	ErrNoAnswer = errors.New("push: no answer in time")
+	// ErrBadAnswer: the answer's file is not a regular file, or is longer
+	// than MaxAnswer.
+	ErrBadAnswer = errors.New("push: the answer is not usable")
+	// ErrSpool: the spool cannot be used.
+	ErrSpool = errors.New("push: the spool cannot be used")
+	// ErrID: an identifier that is not 32 lower-case hex digits.
+	ErrID = errors.New("push: not an identifier")
+)
+
+// Options are the sender's timers. They are taken from the caller so that a
+// test can set them in milliseconds.
+type Options struct {
+	// Poll is how often Submit looks for the answer. Default 100 ms.
+	Poll time.Duration
+	// Wait is how long Submit waits for it. Default 30 s.
+	Wait time.Duration
+}
+
+func (o Options) withDefaults() Options {
+	if o.Poll <= 0 {
+		o.Poll = 100 * time.Millisecond
+	}
+	if o.Wait <= 0 {
+		o.Wait = 30 * time.Second
+	}
+	return o
+}
+
+func validID(s string) bool {
+	if len(s) != 2*idBytes {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// EnsureSpool makes the spool and its two directories, "in" and "out", with
+// mode 0770 (whatever the umask), if they are missing. Submit and the red
+// service both call it.
+func EnsureSpool(spool string) error {
+	if err := os.MkdirAll(spool, dirMode); err != nil {
+		return ErrSpool
+	}
+	for _, d := range []string{inDir, outDir} {
+		p := filepath.Join(spool, d)
+		err := os.Mkdir(p, dirMode)
+		if err == nil {
+			// The umask may have taken bits the other account needs.
+			if os.Chmod(p, dirMode) != nil {
+				return ErrSpool
+			}
+			continue
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return ErrSpool
+		}
+	}
+	return nil
+}
+
+// writeFile creates dir/name.tmp exclusively, writes data, and renames it to
+// dir/name.
+func writeFile(dir, name string, data []byte) error {
+	tmp := filepath.Join(dir, name+tmpSfx)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, fMode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(fMode)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, filepath.Join(dir, name))
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+// readRegular opens path without following a symbolic link and without
+// blocking, requires a regular file, and reads at most limit bytes of it. It
+// returns the size the file had, and whether it was longer than limit (in
+// which case data is nil).
+func readRegular(path string, limit int64) (data []byte, tooLarge bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, false, errNotRegular
+	}
+	if st.Size() > limit {
+		return nil, true, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(b)) > limit {
+		return nil, true, nil
+	}
+	return b, false, nil
+}
+
+var errNotRegular = errors.New("push: not a regular file")
+
+// Submit hands file to the service through the spool and returns the answer
+// it writes, exactly as the service wrote it (not yet checked: see
+// ParseAnswer). It refuses a file over grant.MaxPushed with ErrFileSize
+// before writing anything. It makes the spool's directories if they are
+// missing, writes "in/<id>.tmp" and renames it to "in/<id>" for a random id
+// of 32 lower-case hex digits, then looks for "out/<id>" every opts.Poll until
+// opts.Wait has passed. With no answer by then it removes "in/<id>" if still
+// there and returns ErrNoAnswer; if ctx ends first it does the same and
+// returns ctx's error. The answer is read with a limit of MaxAnswer
+// (ErrBadAnswer beyond it, or if it is not a regular file) and "out/<id>" is
+// removed. Errors hold no part of the file or the answer.
+func Submit(ctx context.Context, spool string, file []byte, opts Options) ([]byte, error) {
+	opts = opts.withDefaults()
+	if len(file) > grant.MaxPushed {
+		return nil, ErrFileSize
+	}
+	if err := EnsureSpool(spool); err != nil {
+		return nil, err
+	}
+	var raw [idBytes]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil, ErrSpool
+	}
+	id := hex.EncodeToString(raw[:])
+	in := filepath.Join(spool, inDir, id)
+	out := filepath.Join(spool, outDir, id)
+	if err := writeFile(filepath.Join(spool, inDir), id, file); err != nil {
+		return nil, ErrSpool
+	}
+	giveUp := func() { _ = os.Remove(in) }
+
+	deadline := time.NewTimer(opts.Wait)
+	defer deadline.Stop()
+	tick := time.NewTimer(opts.Poll)
+	defer tick.Stop()
+	last := false
+	for {
+		data, found, err := takeAnswer(out)
+		if err != nil {
+			giveUp()
+			return nil, err
+		}
+		if found {
+			return data, nil
+		}
+		if last {
+			giveUp()
+			return nil, ErrNoAnswer
+		}
+		select {
+		case <-ctx.Done():
+			giveUp()
+			return nil, ctx.Err()
+		case <-deadline.C:
+			last = true // one more look, then give up
+		case <-tick.C:
+			tick.Reset(opts.Poll)
+		}
+	}
+}
+
+// takeAnswer reads and removes out, if it is there.
+func takeAnswer(out string) ([]byte, bool, error) {
+	if _, err := os.Lstat(out); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, ErrSpool
+	}
+	data, tooLarge, err := readRegular(out, MaxAnswer)
+	_ = os.Remove(out)
+	if err != nil || tooLarge {
+		return nil, false, ErrBadAnswer
+	}
+	return data, true, nil
+}
+
+// Next returns the oldest file waiting in the spool's "in" directory, as the
+// service sees it. ok is false if none waits. It leaves names ending ".tmp"
+// alone (a sender is still writing them) and removes any other entry whose
+// name is not exactly 32 lower-case hex digits, as well as an entry with such
+// a name that is not a regular file (a symbolic link, a FIFO, a directory) or
+// cannot be opened: files are opened without following a link and without
+// blocking. A file larger than grant.MaxPushed is not read: Next returns its
+// id, no data, ok true and ErrFileSize, and the service answers "size" with
+// Reply. The file stays in "in" until Reply is called for its id. Oldest
+// is by modification time, then by name. Errors hold no input.
+func Next(spool string) (id string, file []byte, ok bool, err error) {
+	dir := filepath.Join(spool, inDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", nil, false, ErrSpool
+	}
+	type item struct {
+		name string
+		mod  time.Time
+	}
+	var waiting []item
+	for _, e := range entries {
+		name := e.Name()
+		if len(name) > len(tmpSfx) && name[len(name)-len(tmpSfx):] == tmpSfx {
+			continue
+		}
+		if !validID(name) {
+			_ = os.RemoveAll(filepath.Join(dir, name))
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		waiting = append(waiting, item{name, info.ModTime()})
+	}
+	sort.Slice(waiting, func(i, j int) bool {
+		if !waiting[i].mod.Equal(waiting[j].mod) {
+			return waiting[i].mod.Before(waiting[j].mod)
+		}
+		return waiting[i].name < waiting[j].name
+	})
+	for _, w := range waiting {
+		path := filepath.Join(dir, w.name)
+		data, tooLarge, rerr := readRegular(path, grant.MaxPushed)
+		switch {
+		case rerr != nil:
+			if !errors.Is(rerr, fs.ErrNotExist) {
+				_ = os.RemoveAll(path)
+			}
+		case tooLarge:
+			return w.name, nil, true, ErrFileSize
+		default:
+			return w.name, data, true, nil
+		}
+	}
+	return "", nil, false, nil
+}
+
+// Reply gives the service's answer for the file Next returned under id: it
+// writes "out/<id>.tmp" and renames it to "out/<id>", and removes "in/<id>"
+// whether or not the writing worked. The answer must be at most MaxAnswer
+// bytes and id 32 lower-case hex digits (ErrID). A stale "out/<id>.tmp" is
+// removed first, since the other account can write in "out".
+func Reply(spool, id string, answer []byte) error {
+	if !validID(id) {
+		return ErrID
+	}
+	defer func() { _ = os.Remove(filepath.Join(spool, inDir, id)) }()
+	if len(answer) > MaxAnswer {
+		return ErrSize
+	}
+	dir := filepath.Join(spool, outDir)
+	_ = os.Remove(filepath.Join(dir, id+tmpSfx))
+	if err := writeFile(dir, id, answer); err != nil {
+		return ErrSpool
+	}
+	return nil
+}
+
+// Sweep removes what nobody collected: every entry of "out", and every entry
+// ending ".tmp" in "in", whose modification time is before cutoff. The caller
+// takes the time from its clock. A file waiting in "in" under a proper name
+// is never touched. It returns ErrSpool if a directory cannot be read.
+func Sweep(spool string, cutoff time.Time) error {
+	var failed bool
+	for _, d := range []string{outDir, inDir} {
+		dir := filepath.Join(spool, d)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			failed = true
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			isTmp := len(name) > len(tmpSfx) && name[len(name)-len(tmpSfx):] == tmpSfx
+			if d == inDir && !isTmp {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil || !info.ModTime().Before(cutoff) {
+				continue
+			}
+			_ = os.RemoveAll(filepath.Join(dir, name))
+		}
+	}
+	if failed {
+		return ErrSpool
+	}
+	return nil
+}

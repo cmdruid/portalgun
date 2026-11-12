@@ -1,0 +1,215 @@
+package redcmd
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/push"
+	"github.com/cmdruid/portalgun/internal/signed"
+)
+
+const zoneName = "example.test"
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+// run calls Run with no input and returns the status and what was printed.
+func run(ctx context.Context, getenv func(string) string, stdin string, args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := Run(ctx, args, getenv, strings.NewReader(stdin), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func newAdmin(t *testing.T) signed.Signer {
+	t.Helper()
+	pem, err := signed.GenerateECDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := signed.ECDSASignerFromPEM(pem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Proves SPEC §9: red init prints the tunnel key's public half on one line,
+// and run again with the same arguments prints the same.
+func TestInit(t *testing.T) {
+	admin := newAdmin(t)
+	state := filepath.Join(t.TempDir(), "state")
+	args := []string{"init", "--zone", zoneName, "--admin-key", admin.Public().String(), "--state", state}
+	code, out, errText := run(context.Background(), env(nil), "", args...)
+	if code != 0 || errText != "" {
+		t.Fatalf("init: %d %q", code, errText)
+	}
+	if !strings.HasSuffix(out, "\n") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("output is not one line: %q", out)
+	}
+	key, err := signed.ParsePublicKey(signed.Ed25519, strings.TrimSuffix(out, "\n"))
+	if err != nil || key.Algorithm() != signed.Ed25519 {
+		t.Fatalf("not an Ed25519 key: %q %v", out, err)
+	}
+	code, again, _ := run(context.Background(), env(nil), "", args...)
+	if code != 0 || again != out {
+		t.Fatalf("second init: %d %q", code, again)
+	}
+
+	// Another zone is refused, with a line that does not repeat it.
+	code, out2, errText := run(context.Background(), env(nil), "", "init", "--zone", "other-zone.test", "--admin-key", admin.Public().String(), "--state", state)
+	if code == 0 || out2 != "" || strings.Contains(errText, "other-zone") || strings.Count(errText, "\n") != 1 {
+		t.Fatalf("another zone: %d %q %q", code, out2, errText)
+	}
+}
+
+// Proves SPEC §9: a command line that is wrong is refused with a fixed line
+// that repeats none of it.
+func TestUsageRefusals(t *testing.T) {
+	admin := newAdmin(t).Public().String()
+	secret := "SECRET-ARGUMENT"
+	cases := []struct {
+		args []string
+		code int
+	}{
+		{nil, 2},
+		{[]string{secret}, 2},
+		{[]string{"init"}, 2},
+		{[]string{"init", "--" + secret}, 2},
+		{[]string{"init", "--zone", zoneName, "--admin-key", admin, secret}, 2},
+		{[]string{"init", "--zone", secret + "!", "--admin-key", admin}, 1},
+		{[]string{"init", "--zone", zoneName, "--admin-key", secret}, 1},
+		{[]string{"run", "--" + secret}, 2},
+		{[]string{"run", secret}, 2},
+		{[]string{"receive", "--spool"}, 2},
+		{[]string{"receive", "--" + secret + "=1"}, 2},
+		{[]string{"receive", secret}, 2},
+	}
+	for _, c := range cases {
+		code, out, errText := run(context.Background(), env(map[string]string{"SSH_ORIGINAL_COMMAND": secret}), secret, c.args...)
+		if code != c.code || out != "" || errText == "" || strings.Contains(errText, secret) || strings.Contains(errText, "SECRET") {
+			t.Errorf("%q: %d %q %q", c.args, code, out, errText)
+		}
+	}
+}
+
+// Proves SPEC §9: the locked account's command refuses everything but its one
+// job, with one fixed line, reading nothing and creating nothing.
+func TestReceiveRefusesEverythingButPush(t *testing.T) {
+	spool := filepath.Join(t.TempDir(), "spool")
+	for _, cmd := range []string{"push; sh", " push", "push\n", "", "scp -t /", "sh", "push x", "PUSH", "push\x00"} {
+		in := &readFlag{}
+		var out, errb bytes.Buffer
+		code := Run(context.Background(), []string{"receive", "--spool", spool}, env(map[string]string{"SSH_ORIGINAL_COMMAND": cmd}), in, &out, &errb)
+		if code == 0 || out.Len() != 0 || in.read {
+			t.Errorf("%q: %d, %d bytes out, read=%v", cmd, code, out.Len(), in.read)
+		}
+		if strings.Count(errb.String(), "\n") != 1 || strings.Contains(errb.String(), "scp") {
+			t.Errorf("%q: stderr %q", cmd, errb.String())
+		}
+	}
+	if _, err := os.Stat(spool); !os.IsNotExist(err) {
+		t.Errorf("the spool was created: %v", err)
+	}
+}
+
+type readFlag struct{ read bool }
+
+func (r *readFlag) Read([]byte) (int, error) { r.read = true; return 0, os.ErrClosed }
+
+// Proves SPEC §9, §10: init, run and receive together: a file the admin
+// signed, handed to `receive` as the locked account would, is accepted by the
+// running service, which answers on standard output.
+func TestRoundTrip(t *testing.T) {
+	admin := newAdmin(t)
+	state := filepath.Join(t.TempDir(), "state")
+	spool := filepath.Join(t.TempDir(), "spool")
+	code, out, errText := run(context.Background(), env(nil), "", "init", "--zone", zoneName, "--admin-key", admin.Public().String(), "--state", state)
+	if code != 0 {
+		t.Fatalf("init: %d %q", code, errText)
+	}
+	redKey, err := signed.ParsePublicKey(signed.Ed25519, strings.TrimSpace(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := pushedFile(t, admin, redKey)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	var runErr bytes.Buffer
+	go func() {
+		done <- Run(ctx, []string{"run", "--state", state, "--spool", spool, "--listen", "127.0.0.1:0"}, env(nil), strings.NewReader(""), &bytes.Buffer{}, &runErr)
+	}()
+
+	code, answer, errText := run(ctx, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push"}), string(file), "receive", "--spool", spool)
+	if code != 0 || errText != "" {
+		t.Fatalf("receive: %d %q", code, errText)
+	}
+	a, err := push.ParseAnswer([]byte(answer))
+	if err != nil || a.Result != push.Accepted || len(a.LeftOut) != 0 || a.File != push.FileHash(file) {
+		t.Fatalf("answer %q: %v %+v", answer, err, a)
+	}
+	st, err := os.ReadFile(filepath.Join(state, "pushed"))
+	if err != nil || !bytes.Equal(st, file) {
+		t.Fatalf("state holds %d bytes: %v", len(st), err)
+	}
+
+	cancel()
+	select {
+	case c := <-done:
+		if c != 0 {
+			t.Errorf("run exited %d: %s", c, runErr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not stop")
+	}
+	if strings.Contains(runErr.String(), "example.test") {
+		t.Errorf("the log repeats a name: %s", runErr.String())
+	}
+}
+
+// pushedFile signs a statement for redKey and one grant, and returns the file.
+func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []byte {
+	t.Helper()
+	st, err := (&grant.Statement{Format: 1, Tunnel: "tunnel." + zoneName, TunnelKey: redKey.String(), Serial: 1, Signed: 1000, Expires: 2000}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stEnv, err := signed.Seal(signed.Statement, st, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pk, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := signed.Ed25519Signer(pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := (&grant.Grant{
+		Format: 1, OldestFormat: 1, Portal: "p", PortalKey: ps.Public().String(),
+		Tunnel: "tunnel." + zoneName, Serial: 1, Signed: 1000, Expires: 2000,
+		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: "a." + zoneName, Mode: grant.ModeOpen, Port: 8080}},
+	}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gEnv, err := signed.Seal(signed.Grant, g, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := grant.MarshalPushed(stEnv, [][]byte{gEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}

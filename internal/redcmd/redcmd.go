@@ -1,0 +1,185 @@
+// Package redcmd is the program portal-red (SPEC §9): `init`, which prepares
+// red's state; `run`, the service; and `receive`, the one command the locked
+// account is locked to.
+//
+// Every argument and every byte on standard input is hostile or mistyped.
+// Nothing this program prints repeats an argument, the content of a file or
+// SSH_ORIGINAL_COMMAND: each message is a fixed line, and the standard
+// flag package's own messages, which repeat the input, are discarded.
+package redcmd
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/push"
+	"github.com/cmdruid/portalgun/internal/red"
+	"github.com/cmdruid/portalgun/internal/signed"
+	statedir "github.com/cmdruid/portalgun/internal/state"
+)
+
+// The places, where the command line gives none (SPEC §9).
+const (
+	DefaultState  = "/var/lib/portal-red"
+	DefaultSpool  = "/var/spool/portal-red"
+	DefaultListen = ":443"
+)
+
+// The exit codes.
+const (
+	exitOK    = 0
+	exitFail  = 1
+	exitUsage = 2
+)
+
+const usage = `usage: portal-red init --zone <zone> --admin-key <key> [--state <dir>]
+       portal-red run [--state <dir>] [--spool <dir>] [--listen <addr>]
+       portal-red receive [--spool <dir>]
+`
+
+// sshOriginalCommand is the environment variable in which SSH records the
+// command the client asked for.
+const sshOriginalCommand = "SSH_ORIGINAL_COMMAND"
+
+// Main runs portal-red with the arguments after the program's name, and
+// returns its exit status. `run` stops cleanly on SIGINT and SIGTERM.
+func Main(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	ctx, stop := withSignals(context.Background())
+	defer stop()
+	return Run(ctx, args, getenv, stdin, stdout, stderr)
+}
+
+// withSignals returns a context that ends on SIGINT or SIGTERM.
+func withSignals(parent context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+}
+
+// Run is Main with the context that stops `run`. Exit status: 0 for success
+// (for `receive`: an answer was written), 1 for a failure, 2 for a command
+// line it does not understand.
+func Run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return usageError(stderr)
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "init":
+		return cmdInit(rest, stdout, stderr)
+	case "run":
+		return cmdRun(ctx, rest, stderr)
+	case "receive":
+		return cmdReceive(ctx, rest, getenv, stdin, stdout, stderr)
+	}
+	return usageError(stderr)
+}
+
+func usageError(stderr io.Writer) int {
+	_, _ = io.WriteString(stderr, usage)
+	return exitUsage
+}
+
+func fail(stderr io.Writer, line string) int {
+	_, _ = io.WriteString(stderr, "portal-red: "+line+"\n")
+	return exitFail
+}
+
+// parse reads the flags of one command with the flag package's output
+// discarded, and refuses stray arguments. It reports whether the command line
+// is good.
+func parse(name string, args []string, define func(fs *flag.FlagSet)) bool {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	define(fs)
+	return fs.Parse(args) == nil && fs.NArg() == 0
+}
+
+func cmdInit(args []string, stdout, stderr io.Writer) int {
+	var zoneText, adminText, stateDir string
+	ok := parse("init", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&zoneText, "zone", "", "")
+		fs.StringVar(&adminText, "admin-key", "", "")
+		fs.StringVar(&stateDir, "state", DefaultState, "")
+	})
+	if !ok || zoneText == "" || adminText == "" || stateDir == "" {
+		return usageError(stderr)
+	}
+	zone, err := names.Parse(zoneText)
+	if err != nil {
+		return fail(stderr, "the zone is not a valid name")
+	}
+	admin, err := signed.ParsePublicKey(signed.ECDSAP256, adminText)
+	if err != nil {
+		return fail(stderr, "the admin key is not a valid ECDSA P-256 public key")
+	}
+	dir, err := statedir.Open(stateDir)
+	if err != nil {
+		return fail(stderr, "the state directory cannot be used")
+	}
+	pub, err := red.Init(dir, zone, admin)
+	switch {
+	case errors.Is(err, red.ErrInitConflict):
+		return fail(stderr, "the state directory was initialised with another zone or admin key")
+	case err != nil:
+		return fail(stderr, "init failed")
+	}
+	_, _ = io.WriteString(stdout, pub.String()+"\n")
+	return exitOK
+}
+
+func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
+	var stateDir, spool, listen string
+	ok := parse("run", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&stateDir, "state", DefaultState, "")
+		fs.StringVar(&spool, "spool", DefaultSpool, "")
+		fs.StringVar(&listen, "listen", DefaultListen, "")
+	})
+	if !ok || stateDir == "" || spool == "" || listen == "" {
+		return usageError(stderr)
+	}
+	dir, err := statedir.Open(stateDir)
+	if err != nil {
+		return fail(stderr, "the state directory cannot be used")
+	}
+	ln, err := net.Listen("tcp", listen)
+	if err != nil {
+		return fail(stderr, "cannot listen on the address given")
+	}
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, Log: log})
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.Is(err, red.ErrNotInitialised):
+		return fail(stderr, "the state directory is not initialised; run init first")
+	}
+	return fail(stderr, "the service stopped")
+}
+
+func cmdReceive(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	spool := DefaultSpool
+	ok := parse("receive", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&spool, "spool", DefaultSpool, "")
+	})
+	if !ok || spool == "" {
+		return usageError(stderr)
+	}
+	err := push.Receive(ctx, getenv(sshOriginalCommand), stdin, stdout, spool, push.Options{})
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.Is(err, push.ErrCommand):
+		return fail(stderr, "command refused")
+	case errors.Is(err, push.ErrNoAnswer):
+		return fail(stderr, "no answer from red in time")
+	}
+	return fail(stderr, "the push failed")
+}
