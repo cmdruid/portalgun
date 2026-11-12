@@ -56,3 +56,21 @@ func TestRepoRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Proves SPEC §4: the test clock keeps wall time and measured time apart.
+func TestClock(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	c := NewClock(start)
+	c.Advance(90 * time.Second)
+	if !c.Now().Equal(start.Add(90*time.Second)) || c.Elapsed() != 90*time.Second {
+		t.Fatalf("after 90 s: wall %v, measured %v", c.Now(), c.Elapsed())
+	}
+	c.SetWall(start.Add(-24 * time.Hour))
+	if !c.Now().Equal(start.Add(-24*time.Hour)) || c.Elapsed() != 90*time.Second {
+		t.Fatalf("after setting the wall clock back: wall %v, measured %v", c.Now(), c.Elapsed())
+	}
+	c.Advance(-time.Hour)
+	if c.Elapsed() != 90*time.Second {
+		t.Fatal("a negative advance moved the measured time")
+	}
+}

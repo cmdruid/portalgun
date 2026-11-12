@@ -1,0 +1,146 @@
+package grant
+
+import (
+	"errors"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/clock"
+)
+
+// The limits a blue portal holds a grant or a statement to (SPEC §4), in
+// seconds.
+const (
+	// MaxLifetime is the longest a grant or statement may be valid for, from
+	// signing to expiry: 35 days.
+	MaxLifetime = 35 * 24 * 3600
+	// FutureSkew is how far ahead of the portal's time a signing time may
+	// be: two minutes.
+	FutureSkew = 120
+	// SerialAhead is how far ahead of the portal's time a serial number may
+	// be: a day. The admin never makes a serial number above the time it was
+	// made, so one further ahead was not made by the admin's rule.
+	SerialAhead = 24 * 3600
+)
+
+// The reasons a grant or statement that is well formed and well signed is
+// still refused. Accept returns exactly one of them. Their texts are fixed,
+// short and printable, and are what a report carries as the reason for a
+// refusal.
+var (
+	ErrLifetime      = errors.New("valid for longer than 35 days")
+	ErrFuture        = errors.New("signed more than two minutes in the future")
+	ErrExpired       = errors.New("expired")
+	ErrSerialAhead   = errors.New("serial number more than a day ahead of the clock")
+	ErrSerialLower   = errors.New("serial number lower than the one held")
+	ErrSerialReused  = errors.New("same serial number as the one held, but not the same object")
+	ErrFormatRetired = errors.New("format older than the oldest this portal may accept")
+)
+
+// ErrClockBehind is returned by CheckSigningClock.
+var ErrClockBehind = errors.New("grant: the clock is earlier than the newest signing time on record")
+
+// Accepted is what a portal remembers of the grant, or of the statement, it
+// last accepted. The zero value means it has accepted none.
+type Accepted struct {
+	Serial int64  `json:"serial"`
+	Hash   string `json:"hash"` // Hash of the accepted payload
+	// OldestFormat is the highest "oldest format" any accepted grant has
+	// named. A statement does not name one; for statements it stays 0.
+	OldestFormat int `json:"oldest_format,omitempty"`
+}
+
+// AcceptGrant decides whether g, a grant that has already passed its
+// signature and its form (ParseGrant), may replace what the portal holds.
+// payload is g's payload, held is what the portal last accepted, and now is
+// the portal's time in seconds since 1970, which the caller takes from its
+// time floor (Floor.Now) and not from the clock alone.
+//
+// The checks, in this order, each with its own error:
+//
+//   - ErrLifetime: Expires is more than MaxLifetime after Signed.
+//   - ErrFuture: Signed is more than FutureSkew after now.
+//   - ErrExpired: now is at or after Expires.
+//   - ErrSerialAhead: Serial is more than SerialAhead above now.
+//   - ErrSerialLower: Serial is below held.Serial.
+//   - ErrSerialReused: Serial equals held.Serial and Hash(payload) is not
+//     held.Hash. The very same grant again is accepted: that is what a
+//     reconnection delivers.
+//   - ErrFormatRetired: g.Format is below held.OldestFormat.
+//
+// On success it returns what to remember: g's serial number, the hash of
+// payload, and the higher of held.OldestFormat and g.OldestFormat. On refusal
+// it returns held unchanged.
+func AcceptGrant(g *Grant, payload []byte, held Accepted, now int64) (Accepted, error) {
+	panic("not implemented")
+}
+
+// AcceptStatement decides the same for a tunnel statement, by the same checks
+// in the same order, except that a statement has no oldest format and
+// ErrFormatRetired does not arise. held is the statement last accepted, which
+// a portal keeps apart from its grant.
+func AcceptStatement(s *Statement, payload []byte, held Accepted, now int64) (Accepted, error) {
+	panic("not implemented")
+}
+
+// NextSerial returns the serial number for the admin's next grant or
+// statement: one more than the last it made, or the time now in seconds if
+// that is greater (SPEC §4, "serial numbers"). It never goes back, whatever
+// the clock does.
+func NextSerial(last, now int64) int64 {
+	panic("not implemented")
+}
+
+// CheckSigningClock returns ErrClockBehind if now is earlier than
+// newestSigned, the newest signing time the admin has recorded: the admin
+// refuses to sign with a clock that has gone back.
+func CheckSigningClock(now, newestSigned int64) error {
+	panic("not implemented")
+}
+
+// Floor is a portal's time floor (SPEC §4, "blue's clock is not taken on
+// trust"): the newest signing time it has accepted, plus the time it has
+// measured since. The portal judges every expiry by the later of its floor
+// and its wall clock, so that a clock set back cannot keep an old grant
+// alive. The zero Floor is no floor: time is then the wall clock's.
+//
+// A Floor is a value; Raise returns a new one.
+type Floor struct {
+	base int64         // seconds since 1970 at the moment at
+	at   time.Duration // the clock's measured time when base was set
+	set  bool
+}
+
+// FloorFrom returns the floor a portal starts with after reading saved, the
+// floor's value it last wrote to disk, in seconds since 1970. Time that
+// passed while the portal was not running is not counted, since nothing
+// measured it. A saved value of zero or less gives the zero Floor.
+func FloorFrom(saved int64, c clock.Clock) Floor {
+	panic("not implemented")
+}
+
+// Value returns the floor itself at this moment, in seconds since 1970: what
+// it was set to plus the whole seconds measured since. The zero Floor gives
+// 0. It is what a portal writes to disk.
+func (f Floor) Value(c clock.Clock) int64 {
+	panic("not implemented")
+}
+
+// Now returns the portal's time, in seconds since 1970: the later of the
+// floor's Value and the wall clock.
+func (f Floor) Now(c clock.Clock) int64 {
+	panic("not implemented")
+}
+
+// Raise returns the floor after the portal accepted something signed at
+// signed: the later of the floor's present Value and signed, measured from
+// this moment. It never lowers the floor.
+func (f Floor) Raise(signed int64, c clock.Clock) Floor {
+	panic("not implemented")
+}
+
+// ClockBehind reports whether the wall clock is more than slack seconds
+// earlier than the floor's Value: the clock has been set back, or was wrong
+// when something was accepted.
+func (f Floor) ClockBehind(c clock.Clock, slack int64) bool {
+	panic("not implemented")
+}
