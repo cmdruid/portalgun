@@ -13,13 +13,13 @@ import (
 // with what in its message. Tests use it wherever they would otherwise wait
 // for a fixed time.
 func Eventually(tb testing.TB, within time.Duration, what string, cond func() bool) {
-	panic("not implemented")
+	eventually(tb, within, what, cond)
 }
 
 // RepoRoot returns the directory that holds this module's go.mod, found by
 // walking up from the current directory.
 func RepoRoot() (string, error) {
-	panic("not implemented")
+	return repoRoot()
 }
 
 // DNS is a resolver for tests. It answers every address question for any name
@@ -34,12 +34,15 @@ type DNS struct {
 
 // StartDNS starts a DNS.
 func StartDNS() (*DNS, error) {
-	panic("not implemented")
+	return startDNS()
 }
 
 // Stop stops the resolver.
 func (d *DNS) Stop() error {
-	panic("not implemented")
+	if d.stop == nil {
+		return nil
+	}
+	return d.stop()
 }
 
 // PebbleOptions says how a test certificate authority is started.
@@ -74,22 +77,25 @@ type Pebble struct {
 // refusals turned off, so that a test's outcome does not depend on chance.
 // If bin/pebble is missing, the error says to run "make tools".
 func StartPebble(opts PebbleOptions) (*Pebble, error) {
-	panic("not implemented")
+	return startPebble(opts)
 }
 
 // IssuerRoots asks the authority for the root that signs what it issues, and
 // returns it as a pool for verifying the certificates a test obtains.
 func (p *Pebble) IssuerRoots() (*x509.CertPool, error) {
-	panic("not implemented")
+	return p.issuerRoots()
 }
 
 // Log returns what the authority has written so far, for a failing test to
 // show.
 func (p *Pebble) Log() string {
-	panic("not implemented")
+	return p.log()
 }
 
 // Stop ends the authority's process and waits for it.
 func (p *Pebble) Stop() error {
-	panic("not implemented")
+	if p.stop == nil {
+		return nil
+	}
+	return p.stop()
 }

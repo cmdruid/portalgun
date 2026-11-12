@@ -1,0 +1,58 @@
+package testutil
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+type fakeTB struct {
+	testing.TB
+	failed bool
+	msg    string
+}
+
+func (f *fakeTB) Helper() {}
+
+func (f *fakeTB) Fatalf(format string, args ...any) {
+	f.failed = true
+	f.msg = format
+	runtime.Goexit()
+}
+
+func TestEventuallyReturnsWhenTrue(t *testing.T) {
+	n := 0
+	start := time.Now()
+	Eventually(t, 10*time.Second, "third call", func() bool { n++; return n == 3 })
+	if n != 3 {
+		t.Fatalf("cond called %d times, want 3", n)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("Eventually did not return promptly")
+	}
+}
+
+func TestEventuallyFailsOnTimeout(t *testing.T) {
+	f := &fakeTB{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Eventually(f, 30*time.Millisecond, "never", func() bool { return false })
+	}()
+	<-done
+	if !f.failed {
+		t.Fatal("Eventually did not fail the TB")
+	}
+}
+
+func TestRepoRoot(t *testing.T) {
+	root, err := RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+}
