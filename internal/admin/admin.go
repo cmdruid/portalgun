@@ -12,9 +12,11 @@ package admin
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cmdruid/portalgun/internal/clock"
+	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/registry"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -180,6 +183,57 @@ type runner struct {
 	// it signs through, if any, which is closed when the run ends.
 	signer signed.Signer
 	tpm    *signed.TPM
+	// unvouched is set when the resolver gave an answer it did not vouch
+	// for (ErrNotValidated); unvouchedSaid when the run has said so itself.
+	// Otherwise the run ends by saying so (see vouchWatch).
+	unvouched, unvouchedSaid bool
+}
+
+// vouchWatch passes lookups to a Resolver and remembers whether any answer
+// came back unvouched, so that every command that looks names up (red init
+// among them) can name the cause, whatever line of its own it printed.
+type vouchWatch struct {
+	inner Resolver
+	seen  *bool
+}
+
+func (v vouchWatch) note(err error) {
+	if errors.Is(err, ErrNotValidated) {
+		*v.seen = true
+	}
+}
+
+func (v vouchWatch) Addresses(ctx context.Context, n names.Name) ([]netip.Addr, error) {
+	out, err := v.inner.Addresses(ctx, n)
+	v.note(err)
+	return out, err
+}
+
+func (v vouchWatch) CAA(ctx context.Context, n names.Name) ([]CAARecord, error) {
+	out, err := v.inner.CAA(ctx, n)
+	v.note(err)
+	return out, err
+}
+
+func (v vouchWatch) NameServers(ctx context.Context, z names.Name) ([]names.Name, error) {
+	out, err := v.inner.NameServers(ctx, z)
+	v.note(err)
+	return out, err
+}
+
+func (v vouchWatch) DS(ctx context.Context, z names.Name) ([]string, error) {
+	out, err := v.inner.DS(ctx, z)
+	v.note(err)
+	return out, err
+}
+
+// finish ends a run: if the resolver did not vouch for an answer and the
+// run has not said so, it says so.
+func (r *runner) finish(code int) int {
+	if r.unvouched && !r.unvouchedSaid {
+		fmt.Fprintln(r.env.Stderr, "portalgun: "+msgUnvouched)
+	}
+	return code
 }
 
 func (r *runner) say(format string, a ...any) { fmt.Fprintf(r.env.Stdout, format+"\n", a...) }
@@ -214,9 +268,12 @@ func Run(ctx context.Context, env Env, args []string) int {
 		return exitUsage
 	}
 	r := &runner{env: env, ctx: ctx}
+	if env.Resolver != nil {
+		r.env.Resolver = vouchWatch{inner: env.Resolver, seen: &r.unvouched}
+	}
 	defer r.closeTPM()
 	if p.local {
-		return p.act(r)
+		return r.finish(p.act(r))
 	}
 	dir, err := state.Open(env.Dir)
 	if err != nil {
@@ -237,7 +294,7 @@ func Run(ctx context.Context, env Env, args []string) int {
 	}
 	defer reg.Close()
 	r.reg = reg
-	return p.act(r)
+	return r.finish(p.act(r))
 }
 
 // parseCommand reads the command word and the arguments after it.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -47,7 +48,7 @@ func newPair(t *testing.T) pairing.Pair {
 	}
 	return pairing.Pair{
 		Format: 1, PortalKey: edKey(t), CertificateKey: signed.EncodeText(fp),
-		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1", Formats: []int{1},
+		Authority: "ca.example.test", Account: "https://ca.example.test/acct/" + signed.EncodeText(fp[:12]), Formats: []int{1},
 	}
 }
 
@@ -671,7 +672,14 @@ func TestSignerAndSerials(t *testing.T) {
 	if err != nil || got[0] != 1000 || got[1] != 1001 || got[2] != 1002 {
 		t.Fatalf("%v %v", got, err)
 	}
-	got, _ = r.Allocate(1000, 1)
+	// Proves SPEC §10: two pushes never share a signing time: a time equal to the newest on record is refused, and nothing is recorded.
+	if _, err := r.Allocate(1000, 1); !errors.Is(err, ErrClockBehind) {
+		t.Fatal(err)
+	}
+	if s, _ := r.GetSigning(); s.LastSerial != 1002 || s.Newest != 1000 {
+		t.Fatalf("%+v", s)
+	}
+	got, _ = r.Allocate(1001, 1)
 	if got[0] != 1003 {
 		t.Fatalf("%v", got)
 	}
@@ -699,7 +707,11 @@ func TestSignerAndSerials(t *testing.T) {
 	if s, _ := r.GetSigning(); s.LastSerial != 1500 || s.Newest != 1500 {
 		t.Fatalf("%+v", s)
 	}
-	got, err = r.Allocate(1500, 1)
+	// Proves SPEC §10: after a reset the next push is signed after the reset's time.
+	if _, err := r.Allocate(1500, 1); !errors.Is(err, ErrClockBehind) {
+		t.Fatal(err)
+	}
+	got, err = r.Allocate(1501, 1)
 	if err != nil || got[0] != 1501 {
 		t.Fatalf("%v %v", got, err)
 	}
@@ -976,31 +988,40 @@ func TestTwoRegistriesDoNotInterleave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "admin")
 	a, _ := openDir(t, path)
 	b, _ := openDir(t, path)
+	// Each call signs at a later time than any before it was handed out;
+	// a run that reaches the file after a later one is refused as behind.
 	seen := map[int64]bool{}
+	var clock atomic.Int64
+	clock.Store(1000)
 	done := make(chan []int64, 2)
 	for _, r := range []*Registry{a, b} {
 		go func() {
 			var got []int64
 			for i := 0; i < 20; i++ {
-				s, err := r.Allocate(1000, 1)
+				s, err := r.Allocate(clock.Add(1), 3)
+				if errors.Is(err, ErrClockBehind) {
+					continue
+				}
 				if err != nil {
 					t.Error(err)
 					break
 				}
-				got = append(got, s[0])
+				got = append(got, s...)
 			}
 			done <- got
 		}()
 	}
+	n := 0
 	for i := 0; i < 2; i++ {
 		for _, s := range <-done {
 			if seen[s] {
 				t.Fatalf("serial %d issued twice", s)
 			}
 			seen[s] = true
+			n++
 		}
 	}
-	if len(seen) != 40 {
-		t.Fatalf("%d serials", len(seen))
+	if n < 3 {
+		t.Fatalf("%d serials", n)
 	}
 }

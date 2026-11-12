@@ -56,9 +56,26 @@ func checkPair(p pairing.Pair) error {
 	return nil
 }
 
-// portalKeyTaken reports whether a blue other than except has the portal key.
-func (t *tx) portalKeyTaken(key, except string) (bool, error) {
-	return t.has(`SELECT 1 FROM blue WHERE portal_key = ? AND name <> ?`, key, except)
+// pairTaken refuses with ErrExists a pair whose portal key, certificate key or
+// account belongs to a blue portal other than except. Each is unique: two
+// portals sharing a certificate key or an account would each be allowed by
+// the other's CAA records. It is enforced by these queries, not by an index,
+// so that a file that already holds such a pair still opens.
+func (t *tx) pairTaken(p pairing.Pair, except string) error {
+	for _, c := range []struct{ q, arg, rule string }{
+		{`SELECT 1 FROM blue WHERE portal_key = ? AND name <> ?`, p.PortalKey, "another blue portal has this portal key"},
+		{`SELECT 1 FROM blue WHERE certificate_key = ? AND name <> ?`, p.CertificateKey, "another blue portal has this certificate key"},
+		{`SELECT 1 FROM blue WHERE account = ? AND name <> ?`, p.Account, "another blue portal has this account with the authority"},
+	} {
+		ok, err := t.has(c.q, c.arg, except)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return exists(c.rule)
+		}
+	}
+	return nil
 }
 
 // AddBlueAt registers a blue portal paired to red portal red, at time at
@@ -69,7 +86,8 @@ func (t *tx) portalKeyTaken(key, except string) (bool, error) {
 // pairing.Pair.Validate, or a pair whose formats include none that this
 // program signs (grant.OldestFormat to grant.Format); ErrNotFound if the red
 // portal is not registered; ErrExists if a blue portal of that name (under any
-// red) is registered or another blue portal has the portal key.
+// red) is registered or another blue portal has the portal key, the
+// certificate key or the account.
 func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -90,11 +108,8 @@ func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) erro
 			}
 			return exists("a blue portal of this name is registered")
 		}
-		if ok, err := t.portalKeyTaken(pair.PortalKey, ""); err != nil || ok {
-			if err != nil {
-				return err
-			}
-			return exists("another blue portal has this portal key")
+		if err := t.pairTaken(pair, ""); err != nil {
+			return err
 		}
 		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?,?)`, name, red,
 			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, encodeFormats(pair.Formats), at)
@@ -182,7 +197,7 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 // RePair replaces the pairing fields of an existing blue portal, as when its
 // private machine has been set up again (SPEC §4 "Replacing its key is
 // pairing again"). The same rules apply as for AddBlue, except that the portal
-// key may be its own. Each active name's holding is closed at time at and
+// key, the certificate key and the account may be its own. Each active name's holding is closed at time at and
 // reopened with the new fields (a new key does not hold the name back: it is
 // the same blue portal), the grants issued for the old key, its stored report
 // and what check remembered of it are deleted, and the red portal becomes
@@ -199,11 +214,8 @@ func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 		if err != nil {
 			return err
 		}
-		if ok, err := t.portalKeyTaken(pair.PortalKey, name); err != nil || ok {
-			if err != nil {
-				return err
-			}
-			return exists("another blue portal has this portal key")
+		if err := t.pairTaken(pair, name); err != nil {
+			return err
 		}
 		_, err = t.exec(`UPDATE blue SET portal_key=?, certificate_key=?, authority=?, account=?, formats=? WHERE name=?`,
 			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, encodeFormats(pair.Formats), name)

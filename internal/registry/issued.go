@@ -148,7 +148,10 @@ type StoredReport struct {
 
 // SaveReport keeps envelope as the report of blue portal blue if the registry
 // holds none for it, or reportTime is later than the stored report's time;
-// otherwise it changes nothing and returns kept == false. The envelope is
+// otherwise it changes nothing and returns kept == false. seen is the
+// admin's clock: a report dated more than MaxReportAhead after seen is never
+// kept, and a stored report dated more than that after seen counts as none
+// (see ReportAt), so the report given takes its place. The envelope is
 // opaque here (the caller has verified it): 1 to MaxReport bytes. reportTime
 // and seen are Unix seconds above zero. ErrInvalid for a bad size or time;
 // ErrNotFound if blue is not registered.
@@ -166,10 +169,13 @@ func (r *Registry) SaveReport(blue string, envelope []byte, reportTime, seen int
 		if _, err := t.blue(blue); err != nil {
 			return err
 		}
+		if reportTime-seen > MaxReportAhead {
+			return nil
+		}
 		var old int64
 		err := t.row(`SELECT report_time FROM report WHERE blue = ?`, blue).Scan(&old)
 		switch {
-		case err == nil && reportTime <= old:
+		case err == nil && reportTime <= old && old-seen <= MaxReportAhead:
 			return nil
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
@@ -208,6 +214,24 @@ func (r *Registry) Report(blue string) (StoredReport, bool, error) {
 		return StoredReport{}, false, err
 	}
 	return out, ok, nil
+}
+
+// MaxReportAhead is how far, in seconds, a report may be dated ahead of the
+// admin's clock and still be kept as the newest (SPEC §9).
+const MaxReportAhead = 120
+
+// ReportAt returns the newest report kept for blue portal blue as Report does,
+// read at time now (the admin's clock, Unix seconds): a stored report dated
+// more than MaxReportAhead after now is treated as absent, so that one report
+// from a clock that was once far ahead does not stand for ever (SaveReport
+// replaces it with the next report that is not). ErrNotFound if the blue
+// portal is not registered.
+func (r *Registry) ReportAt(blue string, now int64) (StoredReport, bool, error) {
+	rep, ok, err := r.Report(blue)
+	if err != nil || !ok || rep.Time-now > MaxReportAhead {
+		return StoredReport{}, false, err
+	}
+	return rep, true, nil
 }
 
 // CheckMemory is what check saw of a blue portal the last time it looked: the

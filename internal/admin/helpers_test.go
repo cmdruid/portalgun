@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -234,6 +235,15 @@ type fixture struct {
 	// between looks at a zone's records.
 	ssh  string
 	wait func(ctx context.Context, d time.Duration) error
+	// accounts counts the authority accounts handed out: each new portal
+	// has its own, and the first is testAccount.
+	accounts int
+}
+
+// nextAccount is the authority account of the next portal.
+func (f *fixture) nextAccount() string {
+	f.accounts++
+	return fmt.Sprintf("https://ca.example.test/acct/%d", f.accounts)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -257,8 +267,13 @@ func (r result) all() string { return r.out + r.err }
 func (f *fixture) runIn(stdin string, args ...string) result {
 	f.t.Helper()
 	var out, errb bytes.Buffer
+	wait := f.wait
+	if wait == nil {
+		// Waiting moves the test's clock on, as time would.
+		wait = func(_ context.Context, d time.Duration) error { f.clk.Advance(d); return nil }
+	}
 	code := Run(context.Background(), Env{
-		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr, SSH: f.ssh, Wait: f.wait,
+		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr, SSH: f.ssh, Wait: wait,
 		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
 		Signer: f.signer, TPM: f.tpm,
 	}, args)
@@ -324,7 +339,7 @@ func (f *fixture) pairString() (string, ed25519.PublicKey) {
 	rand.Read(fp)
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: testAccount, Formats: []int{1},
+		Authority: testAuthority, Account: f.nextAccount(), Formats: []int{1},
 	}
 	text, err := p.Encode()
 	if err != nil {
@@ -368,5 +383,12 @@ func (f *fixture) activeName(name, blue string) {
 	f.t.Helper()
 	f.must(0, "name", "add", name, "--blue", blue, "--mode", "open", "--port", "8080")
 	f.res.publish(name)
+	f.withReg(func(r *registry.Registry) {
+		b, err := r.GetBlue(blue)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		f.res.caa[name] = []CAARecord{{Tag: "issue", Value: testAuthority + "; accounturi=" + b.Pair.Account + "; validationmethods=tls-alpn-01"}}
+	})
 	f.must(0, "name", "verify", name)
 }

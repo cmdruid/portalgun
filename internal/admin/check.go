@@ -20,6 +20,9 @@ type portalRead struct {
 	// be read.
 	entry              *push.PortalStatus
 	relayBad, relayOld bool
+	// relayAhead: what red relayed is the portal's report but is dated
+	// more than reportMaxAhead ahead of the admin's clock; it was not kept.
+	relayAhead bool
 	// report is the newest stored report that opens under the registry's
 	// key for the portal, nil if there is none.
 	report *grant.Report
@@ -79,17 +82,24 @@ func (r *runner) readBack(red registry.Red) (redRead, error) {
 		if pr.entry != nil && len(pr.entry.Report) > 0 {
 			envelope := []byte(pr.entry.Report)
 			rep, ok := openReport(envelope, b)
-			if !ok {
+			now := r.now()
+			switch {
+			case !ok:
 				pr.relayBad = true
-			} else {
-				kept, err := r.reg.SaveReport(b.Name, envelope, rep.Time, r.now())
+			case rep.Time-now > reportMaxAhead:
+				// Reported as found, never kept as the newest: one report
+				// from a clock far ahead would otherwise make every
+				// honest one after it look older.
+				pr.relayAhead = true
+			default:
+				kept, err := r.reg.SaveReport(b.Name, envelope, rep.Time, now)
 				switch {
 				case errors.Is(err, registry.ErrInvalid):
 					pr.relayBad = true
 				case err != nil:
 					return rr, err
 				case !kept:
-					old, ok, err := r.reg.Report(b.Name)
+					old, ok, err := r.reg.ReportAt(b.Name, now)
 					if err != nil {
 						return rr, err
 					}
@@ -99,7 +109,7 @@ func (r *runner) readBack(red registry.Red) (redRead, error) {
 				}
 			}
 		}
-		stored, ok, err := r.reg.Report(b.Name)
+		stored, ok, err := r.reg.ReportAt(b.Name, r.now())
 		if err != nil {
 			return rr, err
 		}
@@ -221,6 +231,9 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	if p.relayOld {
 		r.say("portal %s: red relayed a report older than one already seen", name)
 	}
+	if p.relayAhead {
+		r.say("portal %s: red relayed a report dated ahead of the admin's clock; it was not kept", name)
+	}
 	rep := p.report
 	if rep == nil {
 		r.say("portal %s: no report", name)
@@ -295,6 +308,9 @@ func (r *runner) cmdCheck(program string) int {
 		facts.Reds = append(facts.Reds, rf)
 	}
 	findings := judgeFindings(facts)
+	// Every lookup check makes is judged, and one the resolver did not
+	// vouch for is a finding that says so.
+	r.unvouchedSaid = true
 	for _, rf := range facts.Reds {
 		for _, b := range rf.Blues {
 			if m, ok := memoryAfter(facts.Now, b); ok {
@@ -347,7 +363,7 @@ func (r *runner) gather(rr redRead) (redFacts, error) {
 		}
 		bf := blueFacts{
 			Name: b.Name, Added: b.Added, Issued: issued, Report: p.report,
-			RelayBad: p.relayBad, RelayOld: p.relayOld,
+			RelayBad: p.relayBad, RelayOld: p.relayOld, RelayAhead: p.relayAhead,
 		}
 		for _, pg := range pushed {
 			if pg.Blue != b.Name {
@@ -370,7 +386,16 @@ func (r *runner) gather(rr redRead) (redFacts, error) {
 			return redFacts{}, err
 		}
 		for _, n := range active {
-			bf.Names = append(bf.Names, nameFacts{Name: n.Name, Failure: r.checkStatic(n, b, red)})
+			hist, err := r.reg.History(n.Name)
+			if err != nil {
+				return redFacts{}, err
+			}
+			// The open holding is the newest; an active name always has one.
+			since := n.Added
+			if len(hist) > 0 && hist[len(hist)-1].To == nil {
+				since = hist[len(hist)-1].From
+			}
+			bf.Names = append(bf.Names, nameFacts{Name: n.Name, Failure: r.checkStatic(n, b, red), Active: since})
 		}
 		rf.Blues = append(rf.Blues, bf)
 	}
@@ -386,6 +411,8 @@ func (r *runner) lookupZone(rf *redFacts) {
 	}
 	caa, err := r.env.Resolver.CAA(r.ctx, zone)
 	switch {
+	case errors.Is(err, ErrNotValidated):
+		rf.CAAUnvouched = true
 	case errors.Is(err, ErrNoSuchName):
 	case err != nil:
 		rf.CAAFailed = true
@@ -393,14 +420,20 @@ func (r *runner) lookupZone(rf *redFacts) {
 		rf.CAA = caa
 	}
 	ns, err := r.env.Resolver.NameServers(r.ctx, zone)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNotValidated):
+		rf.NSUnvouched = true
+	case err != nil:
 		rf.NSFailed = true
 	}
 	for _, n := range ns {
 		rf.NSFound = append(rf.NSFound, n.String())
 	}
 	ds, err := r.env.Resolver.DS(r.ctx, zone)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNotValidated):
+		rf.DSUnvouched = true
+	case err != nil:
 		rf.DSFailed = true
 	}
 	rf.DSFound = slices.Compact(slices.Sorted(slices.Values(ds)))

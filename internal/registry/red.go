@@ -25,7 +25,9 @@ type Red struct {
 	// among red portals.
 	TunnelKey string
 	// Formats are the grant formats red last said it supports: one, or two
-	// that follow each other. It is [1] until a push is accepted.
+	// that follow each other. It is [1] until a push is accepted, and again
+	// after ReplaceRedHost. It is red's word: advice, never a reason to
+	// stop signing.
 	Formats []int
 	// Pending is true while what red holds may differ from what the registry
 	// says it should hold; see the package comment.
@@ -61,6 +63,10 @@ func parseTunnelKey(s string) (string, error) {
 }
 
 const redCols = `name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added`
+
+// defaultFormats is the stored form of a red's formats before it has stated
+// any: [1].
+const defaultFormats = "1"
 
 type scanner interface{ Scan(...any) error }
 
@@ -235,7 +241,7 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 			}
 		}
 		_, err = t.exec(`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added) VALUES(?,?,?,?,?,1,?,?,?)`,
-			name, z.String(), destination, key, encodeFormats([]int{1}), encodeList(ns), encodeList(ds), at)
+			name, z.String(), destination, key, defaultFormats, encodeList(ns), encodeList(ds), at)
 		return err
 	})
 }
@@ -307,7 +313,8 @@ func (r *Registry) RemoveRed(name string) error {
 
 // ReplaceRedHost replaces the tunnel key and the SSH destination of a red
 // portal, for a host that has been rebuilt (SPEC §4). The red becomes
-// pending. The new key must not belong to another red portal (ErrExists); it
+// pending, and its formats go back to [1]: what the old host stated says
+// nothing about the new one. The new key must not belong to another red portal (ErrExists); it
 // may equal the red's own.
 func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 	if !validDestination(destination) {
@@ -327,7 +334,8 @@ func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 			}
 			return exists("another red portal has this tunnel key")
 		}
-		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ? WHERE name = ?`, destination, key, name); err != nil {
+		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ?, formats = ? WHERE name = ?`,
+			destination, key, defaultFormats, name); err != nil {
 			return err
 		}
 		return t.setPending(name)

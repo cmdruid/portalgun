@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/push"
@@ -51,8 +52,9 @@ func grantReason(reason string) string {
 // judge decides what a push came to. file is what was sent, reply and perr
 // are what the transport returned, and grants is the number of grants in
 // file. A transport error is unreachable. A reply that is not an answer,
-// is about another file, is in a format this program does not read, or
-// names a grant that is not in the file is no answer.
+// is about another file, is in a format this program does not read, accepts
+// the file while stating formats that leave out the file's own, or names a
+// grant that is not in the file is no answer.
 func judge(file, reply []byte, perr error, grants int) verdict {
 	if perr != nil {
 		return verdict{Outcome: registry.OutcomeUnreachable, Detail: "unreachable"}
@@ -66,6 +68,11 @@ func judge(file, reply []byte, perr error, grants int) verdict {
 	case push.Refused:
 		return verdict{Outcome: registry.OutcomeRefused, Detail: fileReason(a.Reason), Reply: a}
 	case push.Accepted:
+		// Red cannot have accepted a file in a format it says it does not
+		// read: the answer contradicts itself.
+		if !hasFormat(a.Formats, grant.Format) {
+			return noAnswer
+		}
 		for _, l := range a.LeftOut {
 			if l.Index < 0 || l.Index >= grants {
 				return noAnswer
@@ -77,6 +84,38 @@ func judge(file, reply []byte, perr error, grants int) verdict {
 }
 
 func hasFormat(list []int, f int) bool { return slices.Contains(list, f) }
+
+// maxSigningWait is the longest signAndPush waits for its clock to pass the
+// newest signing time on record.
+const maxSigningWait = 2 * time.Second
+
+// waitPastNewest waits, through Env.Wait and for at most maxSigningWait in
+// all, until the clock's second is later than the newest signing time on
+// record, so that no two pushes share a signing time (red keeps a grant only
+// if it was signed at its statement's time). A clock further behind is not
+// waited for: Allocate then refuses it. Only a registry failure is an error.
+func (r *runner) waitPastNewest() error {
+	sg, err := r.reg.GetSigning()
+	if err != nil {
+		return err
+	}
+	target := time.Unix(sg.Newest+1, 0)
+	for budget := maxSigningWait; budget > 0; {
+		now := r.env.Clock.Now()
+		if now.Unix() > sg.Newest {
+			return nil
+		}
+		d := target.Sub(now)
+		if d > budget {
+			return nil
+		}
+		if r.waitFor(d) != nil {
+			return nil
+		}
+		budget -= d
+	}
+	return nil
+}
 
 // signAndPush signs the tunnel statement and the grants of one red portal,
 // pushes them and records what came of it, printing one result line (SPEC
@@ -91,9 +130,9 @@ func (r *runner) signAndPush(redName string) int {
 	if err != nil {
 		return r.fail(err.Error())
 	}
-	if !hasFormat(red.Formats, grant.Format) {
-		return r.fail("red does not read the grant format this program writes; nothing was signed")
-	}
+	// The formats red stated are not checked here: they are its word, and
+	// this program writes one format only. A red that cannot read the file
+	// refuses it, which is a refused push that `check` reports.
 	allBlues, err := r.reg.ListBlues(redName)
 	if err != nil {
 		return r.regErr(err)
@@ -106,8 +145,13 @@ func (r *runner) signAndPush(redName string) int {
 		}
 		blues = append(blues, b)
 	}
+	if err := r.waitPastNewest(); err != nil {
+		return r.regErr(err)
+	}
 	now := r.now()
-	serials, err := r.reg.Allocate(now, 1+len(blues))
+	// One serial number for the statement and every grant: a serial only
+	// has to rise for each portal, and one for each keeps it at the clock.
+	serials, err := r.reg.Allocate(now, 1)
 	if err != nil {
 		if errors.Is(err, registry.ErrClockBehind) {
 			return r.fail("the clock is earlier than the newest signing time on record; nothing was signed. " +
@@ -136,7 +180,7 @@ func (r *runner) signAndPush(redName string) int {
 	}
 	envs := make([][]byte, 0, len(blues))
 	pushed := make([]registry.PushedGrant, 0, len(blues))
-	for i, b := range blues {
+	for _, b := range blues {
 		act, err := r.reg.ActiveNames(b.Name)
 		if err != nil {
 			return r.regErr(err)
@@ -156,7 +200,7 @@ func (r *runner) signAndPush(redName string) int {
 		g := grant.Grant{
 			Format: grant.Format, OldestFormat: grant.OldestFormat,
 			Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
-			Serial: serials[1+i], Signed: now, Expires: expires, Entries: entries,
+			Serial: serials[0], Signed: now, Expires: expires, Entries: entries,
 		}
 		payload, err := g.Marshal()
 		if err != nil {

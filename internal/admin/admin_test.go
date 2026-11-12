@@ -309,6 +309,12 @@ func TestJudge(t *testing.T) {
 		{"index in range", answer(func(a *push.Answer) { a.LeftOut = []push.LeftOut{{Index: 1, Reason: push.GrantOther}} }), nil, registry.OutcomeAccepted},
 		// Proves SPEC §9: a refusal carries its reason word.
 		{"refused", answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, registry.OutcomeRefused},
+		// Proves SPEC §9: an accepted answer whose stated formats leave out the format of the file it accepted is contradictory, and so no answer.
+		{"accepted, formats without the file's", answer(func(a *push.Answer) { a.Formats = []int{2, 3} }), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §9: an accepted answer whose stated formats include the file's, with another, is accepted.
+		{"accepted, formats with the file's", answer(func(a *push.Answer) { a.Formats = []int{1, 2} }), nil, registry.OutcomeAccepted},
+		// Proves SPEC §9: a refusal is a refusal whatever formats it states.
+		{"refused, other formats", answer(func(a *push.Answer) { a.Formats, a.Result, a.Reason = []int{2}, push.Refused, push.ReasonFormat }), nil, registry.OutcomeRefused},
 		// Proves SPEC §9: an answer about another file is no answer.
 		{"other file", answer(func(a *push.Answer) { a.File = push.FileHash([]byte("x")) }), nil, registry.OutcomeNoAnswer},
 		// Proves SPEC §9: bytes that are no answer are no answer.

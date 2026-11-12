@@ -93,8 +93,10 @@ func (r *Registry) SetSigner(kind, key string) error {
 
 // Allocate returns n new serial numbers, ascending, for objects signed at time
 // now, and records them. n is 1 to MaxAllocate. It returns ErrClockBehind
-// (grant.ErrClockBehind) and records nothing if now is earlier than the newest
-// signing time on record. Otherwise the first serial is grant.NextSerial of
+// (grant.ErrClockBehind) and records nothing if now is not later than the
+// newest signing time on record: earlier is a clock that went back, and equal
+// would give two pushes one signing time, so that one push's grants could be
+// put beside the other's statement. Otherwise the first serial is grant.NextSerial of
 // the last one issued and now, each next one follows by the same rule, and the
 // newest signing time becomes the later of its old value and now. Serial
 // numbers never go back, whatever the caller's clock does.
@@ -117,6 +119,11 @@ func (r *Registry) Allocate(now int64, n int) ([]int64, error) {
 		}
 		if err := grant.CheckSigningClock(now, newest); err != nil {
 			return err
+		}
+		// Two pushes never share a signing time (SPEC §10: red keeps a
+		// grant only if it was signed at its statement's time).
+		if now == newest {
+			return ErrClockBehind
 		}
 		out = make([]int64, 0, n)
 		for i := 0; i < n; i++ {

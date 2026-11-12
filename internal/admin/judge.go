@@ -11,13 +11,14 @@ import (
 
 // The limits `check` judges by, in seconds (SPEC §9).
 const (
-	reportMaxAge     = 86_400  // a report older than this is stale
-	reportMaxAhead   = 120     // a report dated further ahead than this
-	pairedGrace      = 86_400  // how long a new portal may go without a report
-	takeGrace        = 600     // how long a portal may take to take a new grant
-	disconnectedFor  = 259_200 // red's word: disconnected this long
-	certMinLeft      = 172_800 // a certificate with less left than this
+	reportMaxAge     = 86_400                  // a report older than this is stale
+	reportMaxAhead   = registry.MaxReportAhead // a report dated further ahead than this
+	pairedGrace      = 86_400                  // how long a new portal may go without a report
+	takeGrace        = 600                     // how long a portal may take to take a new grant
+	disconnectedFor  = 259_200                 // red's word: disconnected this long
+	certMinLeft      = 172_800                 // a certificate with less left than this
 	certMaxFailures  = 3
+	nameGrace        = 3600 // how long a new name may go without a certificate
 	maxOutsideLength = 200
 )
 
@@ -50,13 +51,18 @@ type redFacts struct {
 	// NameServers and DS are the zone's recorded lists.
 	NameServers, DS []string
 	// The zone's records as looked up; a Failed flag means the lookup failed.
-	CAA       []CAARecord
-	CAAFailed bool
-	NSFound   []string
-	NSFailed  bool
-	DSFound   []string
-	DSFailed  bool
-	Blues     []blueFacts
+	// An Unvouched flag means the resolver answered without vouching for
+	// the answer (ErrNotValidated); the lookup is then not Failed.
+	CAA          []CAARecord
+	CAAFailed    bool
+	CAAUnvouched bool
+	NSFound      []string
+	NSFailed     bool
+	NSUnvouched  bool
+	DSFound      []string
+	DSFailed     bool
+	DSUnvouched  bool
+	Blues        []blueFacts
 }
 
 // blueFacts is what was gathered about one blue portal.
@@ -81,6 +87,9 @@ type blueFacts struct {
 	// RelayBad: red relayed something as the report that is not this
 	// portal's. RelayOld: red relayed a report older than one already seen.
 	RelayBad, RelayOld bool
+	// RelayAhead: red relayed a report of this portal dated more than
+	// reportMaxAhead ahead of the admin's clock, which was not kept.
+	RelayAhead bool
 	// Report is the newest report the registry holds, or nil.
 	Report *grant.Report
 	// Memory is what check saw last time, if anything.
@@ -94,6 +103,8 @@ type blueFacts struct {
 type nameFacts struct {
 	Name    string
 	Failure string
+	// Active is when the name's current holding began, Unix seconds.
+	Active int64
 }
 
 // outside shows text that came from a report or from red: printable ASCII
@@ -145,23 +156,35 @@ func judgeFindings(in checkFacts) []string {
 func judgeZone(red redFacts) []string {
 	var out []string
 	add := func(text string) { out = append(out, "zone "+red.Zone+": "+text) }
-	if red.CAAFailed {
+	// A lookup the resolver did not vouch for is said once, and its records
+	// are not compared: they are not known.
+	recorded := len(red.NameServers) > 0 && len(red.DS) > 0
+	if red.CAAUnvouched || recorded && (red.NSUnvouched || red.DSUnvouched) {
+		add(msgUnvouched)
+	}
+	switch {
+	case red.CAAUnvouched:
+	case red.CAAFailed:
 		add("the CAA records could not be looked up")
-	} else if !forbidsAll(red.CAA) {
+	case !forbidsAll(red.CAA):
 		add("the CAA records are not the single record that forbids all issuance")
 	}
-	if len(red.NameServers) == 0 || len(red.DS) == 0 {
+	if !recorded {
 		add("no name servers and DS records are recorded")
 		return out
 	}
-	if red.NSFailed {
+	switch {
+	case red.NSUnvouched:
+	case red.NSFailed:
 		add("the name servers could not be looked up")
-	} else if !slices.Equal(red.NSFound, red.NameServers) {
+	case !slices.Equal(red.NSFound, red.NameServers):
 		add("the name servers are not the ones recorded")
 	}
-	if red.DSFailed {
+	switch {
+	case red.DSUnvouched:
+	case red.DSFailed:
 		add("the DS records could not be looked up")
-	} else if !slices.Equal(red.DSFound, red.DS) {
+	case !slices.Equal(red.DSFound, red.DS):
 		add("the DS records are not the ones recorded")
 	}
 	return out
@@ -201,13 +224,11 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 		if b.Added == 0 || now-b.Added > pairedGrace {
 			add("has no report and was paired more than a day ago")
 		}
-	} else {
-		if now-rep.Time > reportMaxAge {
-			add("its newest report is more than a day old")
-		}
-		if rep.Time-now > reportMaxAhead {
-			add("its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind")
-		}
+	} else if now-rep.Time > reportMaxAge {
+		add("its newest report is more than a day old")
+	}
+	if b.RelayAhead || rep != nil && rep.Time-now > reportMaxAhead {
+		add("its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind")
 	}
 
 	// What it holds against what the registry issued.
@@ -306,8 +327,27 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 		if n.Failure != "" {
 			out = append(out, "name "+n.Name+": "+n.Failure)
 		}
+		if servesNothing(now, rep, n) {
+			out = append(out, "name "+n.Name+": its portal reports no certificate for it")
+		}
 	}
 	return out
+}
+
+// servesNothing reports whether an active name has been active for more than
+// nameGrace, the portal's newest report was made more than nameGrace after
+// it became active (a report from before cannot know the name), and that
+// report lists no certificate for it that expires after now.
+func servesNothing(now int64, rep *grant.Report, n nameFacts) bool {
+	if rep == nil || now-n.Active <= nameGrace || rep.Time-n.Active <= nameGrace {
+		return false
+	}
+	for _, c := range rep.Certificates {
+		if c.Name == n.Name && c.NotAfter > now {
+			return false
+		}
+	}
+	return true
 }
 
 // memoryAfter is what check remembers of a portal once it has judged it; ok

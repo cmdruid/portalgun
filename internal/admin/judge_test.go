@@ -37,7 +37,7 @@ func healthy() checkFacts {
 			ExpectedInRed: true, Entry: true, Connected: true, LastConnected: jNow - 5,
 			Report: rep, HasMemory: true,
 			Memory: registry.CheckMemory{StateCreated: 1_700_000_000, At: jNow - 3600},
-			Names:  []nameFacts{{Name: "app.example.test"}},
+			Names:  []nameFacts{{Name: "app.example.test", Active: jNow - 10*jDay}},
 		}},
 	}}}
 }
@@ -255,6 +255,54 @@ func TestJudgeFindings(t *testing.T) {
 		// Proves SPEC §9: an active name whose records are not the ones printed is a finding that says which check failed.
 		{"name records", func(f *checkFacts) { f.Reds[0].Blues[0].Names[0].Failure = msgWrongCAA },
 			[]string{"name app.example.test: " + msgWrongCAA}},
+		// Proves SPEC §9: an active name for which the portal's report lists no certificate is a finding.
+		{"nothing served", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates = nil },
+			[]string{"name app.example.test: its portal reports no certificate for it"}},
+		// Proves SPEC §9: a certificate for another name does not serve this one.
+		{"another name's certificate", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].Name = "other.example.test" },
+			[]string{"name app.example.test: its portal reports no certificate for it"}},
+		// Proves SPEC §9: a certificate that has expired serves nothing.
+		{"expired certificate", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].NotAfter = jNow - 1 },
+			[]string{"portal b1: the certificate for app.example.test has less than two days left",
+				"name app.example.test: its portal reports no certificate for it"}},
+		// Proves SPEC §9: a certificate with no expiry yet (none obtained) serves nothing.
+		{"certificate not obtained", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].NotAfter = 0 },
+			[]string{"name app.example.test: its portal reports no certificate for it"}},
+		// Proves SPEC §9: a name active for an hour or less is not yet held to having a certificate.
+		{"active for an hour", func(f *checkFacts) {
+			f.Reds[0].Blues[0].Names[0].Active = jNow - 3600
+			f.Reds[0].Blues[0].Report.Certificates = nil
+		}, nil},
+		// Proves SPEC §9: a name active for more than an hour is held to having a certificate.
+		{"active for longer than an hour", func(f *checkFacts) {
+			f.Reds[0].Blues[0].Names[0].Active = jNow - 3601 - 3601
+			f.Reds[0].Blues[0].Report.Certificates = nil
+		}, []string{"name app.example.test: its portal reports no certificate for it"}},
+		// Proves SPEC §9: a report made within an hour of the name becoming active cannot know the name, and is not held against it.
+		{"report from soon after", func(f *checkFacts) {
+			f.Reds[0].Blues[0].Names[0].Active = jNow - 2*3600
+			f.Reds[0].Blues[0].Report.Time = jNow - 3600
+			f.Reds[0].Blues[0].Report.Certificates = nil
+		}, nil},
+		// Proves SPEC §9: a report made more than an hour after the name became active is held to it.
+		{"report from an hour after", func(f *checkFacts) {
+			f.Reds[0].Blues[0].Names[0].Active = jNow - 2*3600
+			f.Reds[0].Blues[0].Report.Time = jNow - 3600 + 1
+			f.Reds[0].Blues[0].Report.Certificates = nil
+		}, []string{"name app.example.test: its portal reports no certificate for it"}},
+		// Proves SPEC §9: with no report there is nothing to judge a name's certificate by.
+		{"no report", func(f *checkFacts) {
+			f.Reds[0].Blues[0].Report = nil
+			f.Reds[0].Blues[0].Added = jNow - 3600
+		}, nil},
+		// Proves SPEC §9: a report relayed dated ahead of the admin's clock is a finding though it was not kept.
+		{"relayed ahead", func(f *checkFacts) { f.Reds[0].Blues[0].RelayAhead = true },
+			[]string{"portal b1: its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind"}},
+		// Proves SPEC §9: a zone lookup the resolver did not vouch for is a finding of its own, said once.
+		{"zone unvouched", func(f *checkFacts) {
+			f.Reds[0].NSUnvouched, f.Reds[0].DSUnvouched = true, true
+			f.Reds[0].NSFound, f.Reds[0].DSFound = nil, nil
+		}, []string{"zone example.test: " + msgUnvouched}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

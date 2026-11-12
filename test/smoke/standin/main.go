@@ -182,6 +182,7 @@ func serveDoH(w http.ResponseWriter, r *http.Request, recordsPath string) {
 	qq := q.Question[0]
 	m := new(dns.Msg)
 	m.SetReply(&q)
+	m.AuthenticatedData = true // a validating resolver vouches for its answers
 	switch qq.Qtype {
 	case dns.TypeA:
 		m.Answer = append(m.Answer, &dns.A{

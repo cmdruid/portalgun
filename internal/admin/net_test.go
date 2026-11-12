@@ -151,9 +151,12 @@ func reply(w http.ResponseWriter, m *dns.Msg) {
 	w.Write(b)
 }
 
+// answerTo is a validating resolver's answer: it vouches for it (AD) when it
+// was asked to.
 func answerTo(q *dns.Msg, rcode int, rrs ...dns.RR) *dns.Msg {
 	m := new(dns.Msg)
 	m.SetReply(q)
+	m.AuthenticatedData = q.AuthenticatedData
 	m.Rcode = rcode
 	m.Answer = rrs
 	return m
@@ -286,6 +289,24 @@ func TestDoHFailures(t *testing.T) {
 		{"oversize", func(q *dns.Msg, w http.ResponseWriter) {
 			w.Header().Set("Content-Type", "application/dns-message")
 			w.Write(make([]byte, 70_000))
+		}, ErrLookup},
+		// Proves SPEC §8: an answer the resolver does not vouch for (no AD bit) is refused as not validated.
+		{"not validated", func(q *dns.Msg, w http.ResponseWriter) {
+			m := answerTo(q, dns.RcodeSuccess)
+			m.AuthenticatedData = false
+			reply(w, m)
+		}, ErrNotValidated},
+		// Proves SPEC §8: a name error the resolver does not vouch for is refused as not validated.
+		{"name error not validated", func(q *dns.Msg, w http.ResponseWriter) {
+			m := answerTo(q, dns.RcodeNameError)
+			m.AuthenticatedData = false
+			reply(w, m)
+		}, ErrNotValidated},
+		// Proves SPEC §9: a truncated answer is a failed lookup: it could leave out a second CAA record.
+		{"truncated", func(q *dns.Msg, w http.ResponseWriter) {
+			m := answerTo(q, dns.RcodeSuccess)
+			m.Truncated = true
+			reply(w, m)
 		}, ErrLookup},
 		// Proves SPEC §9: an HTTP error is a failed lookup.
 		{"http error", func(q *dns.Msg, w http.ResponseWriter) { http.Error(w, "no", 500) }, ErrLookup},

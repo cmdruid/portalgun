@@ -26,6 +26,7 @@ const (
 	msgWrongCAA    = "the CAA record is not the one that was printed"
 	msgAlias       = "the name is an alias, and an alias cannot carry its own CAA record"
 	msgLookup      = "a lookup failed"
+	msgUnvouched   = "the resolver did not vouch for the answer: is the zone signed, and does this resolver validate?"
 	msgTunnelLook  = "the tunnel name's addresses could not be looked up"
 	msgEarlyAnswer = "a resolver asked before the records existed may go on answering \"no such name\" for as long as the zone allows, which can be an hour; run the command again later"
 	msgBackup      = "a new backup of the admin directory is due"
@@ -367,6 +368,8 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 	}
 	addrs, err := r.env.Resolver.Addresses(r.ctx, nm)
 	switch {
+	case errors.Is(err, ErrNotValidated):
+		return msgUnvouched
 	case errors.Is(err, ErrAlias):
 		return msgAlias
 	case errors.Is(err, ErrNoSuchName):
@@ -377,7 +380,10 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 		return msgNoAddress
 	}
 	taddrs, err := r.env.Resolver.Addresses(r.ctx, tn)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNotValidated):
+		return msgUnvouched
+	case err != nil:
 		return msgTunnelLook
 	}
 	if !sameAddrs(addrs, taddrs) {
@@ -385,6 +391,8 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 	}
 	recs, err := r.env.Resolver.CAA(r.ctx, nm)
 	switch {
+	case errors.Is(err, ErrNotValidated):
+		return msgUnvouched
 	case errors.Is(err, ErrAlias):
 		return msgAlias
 	case errors.Is(err, ErrNoSuchName):
@@ -419,6 +427,7 @@ func cmdNameVerify(r *runner, arg string) int {
 		return r.regErr(err)
 	}
 	if why := r.checkStatic(n, b, red); why != "" {
+		r.unvouchedSaid = r.unvouchedSaid || why == msgUnvouched
 		r.fail("name " + n.Name + " stays pending: " + why)
 		fmt.Fprintln(r.env.Stderr, "portalgun: "+msgEarlyAnswer)
 		return exitFail

@@ -34,9 +34,13 @@ var (
 	ErrLookup = errors.New("admin: lookup failed")
 	// ErrAlias: the name is an alias (it holds a CNAME record).
 	ErrAlias = errors.New("admin: the name is an alias")
+	// ErrNotValidated: the resolver did not vouch for the answer (no AD
+	// bit): the zone is not signed, or the resolver does not validate.
+	ErrNotValidated = errors.New("admin: the resolver did not validate the answer")
 )
 
-// Resolver looks names up. Everything it returns is hostile input.
+// Resolver looks names up. Everything it returns is hostile input. An answer
+// the resolver did not vouch for (validate) is ErrNotValidated.
 type Resolver interface {
 	// Addresses returns the address records owned by name; an empty list
 	// with a nil error means the name exists and has none.
@@ -100,6 +104,9 @@ func (d *DoH) ask(ctx context.Context, name names.Name, qtype uint16) (rrs []dns
 	q.SetQuestion(dns.Fqdn(name.String()), qtype)
 	q.Id = 0
 	q.RecursionDesired = true
+	// Ask the resolver to validate and to say so (RFC 6840 §5.7: a client
+	// may ask this way without EDNS). The zone is required to be signed.
+	q.AuthenticatedData = true
 	wire, err := q.Pack()
 	if err != nil {
 		return nil, false, ErrLookup
@@ -136,12 +143,23 @@ func (d *DoH) ask(ctx context.Context, name names.Name, qtype uint16) (rrs []dns
 	if qq.Qtype != qtype || qq.Qclass != dns.ClassINET || !strings.EqualFold(dns.Fqdn(qq.Name), dns.Fqdn(name.String())) {
 		return nil, false, ErrLookup
 	}
+	// A truncated answer may leave records out, a second CAA record among
+	// them, and would then pass the rule of exactly one.
+	if m.Truncated {
+		return nil, false, ErrLookup
+	}
 	switch m.Rcode {
-	case dns.RcodeSuccess:
-	case dns.RcodeNameError:
-		return nil, true, nil
+	case dns.RcodeSuccess, dns.RcodeNameError:
 	default:
 		return nil, false, ErrLookup
+	}
+	// The answer counts only if the resolver vouches for it, a name error
+	// as much as records.
+	if !m.AuthenticatedData {
+		return nil, false, ErrNotValidated
+	}
+	if m.Rcode == dns.RcodeNameError {
+		return nil, true, nil
 	}
 	owner := dns.Fqdn(name.String())
 	for _, rr := range m.Answer {
