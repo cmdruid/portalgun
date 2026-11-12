@@ -48,6 +48,16 @@ type world struct {
 	service   *httptest.Server
 	seen      chan *http.Request // what the service received
 	stop      func()
+
+	redCfg    red.Config // what red is made from, kept to start it again
+	pushed    []byte     // the file last pushed, loaded into every red
+	blueDir   *state.Dir
+	blueCfg   func(*blue.Config)
+	ctx       context.Context // ends when the world stops
+	redStop   context.CancelFunc
+	redDone   chan error    // Serve's result; nil while red is stopped
+	extraStop []func()      // what to stop besides red and blue
+	blueEnded chan struct{} // closed when blue's Run has returned
 }
 
 // adminNow is the admin's time: true time plus whatever the test has let
@@ -89,6 +99,73 @@ func (w *world) push(grantEnvelope []byte) {
 	if got, err := w.red.Load(file); err != nil || len(got.Rejected) != 0 {
 		w.t.Fatalf("red refused the pushed file: %v %v", err, got)
 	}
+	w.pushed = file
+}
+
+// grantEmpty returns the envelope of a grant that holds no name.
+func (w *world) grantEmpty(serial, signedAt, expires int64) []byte {
+	w.t.Helper()
+	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
+		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
+		Entries: []grant.Entry{}}
+	payload, err := g.Marshal()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	env, err := signed.Seal(signed.Grant, payload, w.admin)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return env
+}
+
+// stopRed stops red's Serve, which closes its listener and every tunnel.
+func (w *world) stopRed() {
+	w.t.Helper()
+	w.redStop()
+	if err := <-w.redDone; err != nil {
+		w.t.Errorf("red ended with an error after being told to stop: %v", err)
+	}
+	w.redDone = nil
+}
+
+// startRed makes a new red from the same configuration, loads the file last
+// pushed and serves it on the shared port.
+func (w *world) startRed() {
+	w.t.Helper()
+	r, err := red.New(w.redCfg)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if got, err := r.Load(w.pushed); err != nil || len(got.Rejected) != 0 {
+		w.t.Fatalf("the new red refused the pushed file: %v %v", err, got)
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", tlsPort))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.red = r
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.redStop = cancel
+	done := make(chan error, 1)
+	w.redDone = done
+	go func() { done <- r.Serve(ctx, ln) }()
+}
+
+// blueConfig is the configuration of a blue portal on dir.
+func (w *world) blueConfig(dir *state.Dir) blue.Config {
+	cfg := blue.Config{
+		State:      dir,
+		TunnelAddr: redAddr(),
+		TunnelName: mustName(w.t, tunnelName),
+		AdminKey:   w.admin.Public(),
+		Clock:      w.clock,
+		Authority:  blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+	}
+	if w.blueCfg != nil {
+		w.blueCfg(&cfg)
+	}
+	return cfg
 }
 
 func mustName(t *testing.T, s string) names.Name {
@@ -104,6 +181,7 @@ func mustName(t *testing.T, s string) names.Name {
 type worldOptions struct {
 	handler http.Handler
 	red     func(*red.Config)
+	blue    func(*blue.Config)
 }
 
 type worldOption func(*worldOptions)
@@ -115,6 +193,10 @@ func withHandler(h http.Handler) worldOption { return func(o *worldOptions) { o.
 // withRedConfig edits red's configuration before red is made.
 func withRedConfig(f func(*red.Config)) worldOption { return func(o *worldOptions) { o.red = f } }
 
+// withBlueConfig edits blue's configuration before blue is made. A second
+// blue made from the world gets the same edit.
+func withBlueConfig(f func(*blue.Config)) worldOption { return func(o *worldOptions) { o.blue = f } }
+
 // startWorld signs a statement and a grant for one static open name, starts
 // red on the port the authority validates against and blue behind it, and
 // returns once both are running. It does not wait for the certificate.
@@ -124,7 +206,7 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	for _, f := range opts {
 		f(&o)
 	}
-	w := &world{t: t, name: name, seen: make(chan *http.Request, 16), clock: testutil.NewRunningClock()}
+	w := &world{t: t, name: name, blueCfg: o.blue, seen: make(chan *http.Request, 16), clock: testutil.NewRunningClock()}
 
 	if o.handler != nil {
 		// The service records each request before the test's handler answers it.
@@ -162,6 +244,7 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.blueDir = dir
 	if w.keys, err = blue.Init(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -183,44 +266,49 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	if o.red != nil {
 		o.red(&redCfg)
 	}
+	w.redCfg = redCfg
 	if w.red, err = red.New(redCfg); err != nil {
 		t.Fatal(err)
 	}
 	w.push(w.grantWith(now, now, now+30*24*3600))
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", tlsPort))
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	// Blue, which reaches red at that port and the authority at its own.
-	if w.blue, err = blue.New(blue.Config{
-		State:      dir,
-		TunnelAddr: ln.Addr().String(),
-		TunnelName: mustName(t, tunnelName),
-		AdminKey:   w.admin.Public(),
-		Clock:      w.clock,
-		Authority:  blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
-	}); err != nil {
+	if w.blue, err = blue.New(w.blueConfig(dir)); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	errs := make(chan error, 2)
-	wg.Add(2)
-	go func() { defer wg.Done(); errs <- w.red.Serve(ctx, ln) }()
-	go func() { defer wg.Done(); errs <- w.blue.Run(ctx) }()
+	w.ctx = ctx
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", tlsPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rctx, rcancel := context.WithCancel(ctx)
+	w.redStop = rcancel
+	w.redDone = make(chan error, 1)
+	go func(r *red.Red, done chan error) { done <- r.Serve(rctx, ln) }(w.red, w.redDone)
+	blueDone := make(chan error, 1)
+	w.blueEnded = make(chan struct{})
+	go func() {
+		err := w.blue.Run(ctx)
+		close(w.blueEnded)
+		blueDone <- err
+	}()
 	var once sync.Once
 	w.stop = func() {
 		once.Do(func() {
 			cancel()
-			wg.Wait()
-			w.service.Close()
-			for i := 0; i < 2; i++ {
-				if err := <-errs; err != nil {
+			if w.redDone != nil {
+				if err := <-w.redDone; err != nil {
 					t.Errorf("a portal ended with an error after being told to stop: %v", err)
 				}
 			}
+			if err := <-blueDone; err != nil {
+				t.Errorf("a portal ended with an error after being told to stop: %v", err)
+			}
+			for _, f := range w.extraStop {
+				f()
+			}
+			w.service.Close()
 		})
 	}
 	t.Cleanup(w.stop)
