@@ -888,6 +888,53 @@ them found:
   is lost when it restarts, so a restart can repeat an alarm within the
   hour.
 
+**The data path's rules (2026-11-12).** Red with its limits and port 80,
+blue with its request rules, and headless Chromium 151 and Firefox 159
+through both. **Tested:** a request's own headers, `Authorization` and
+cookies among them, reached the service unchanged, with the visitor's
+address as red saw it and `https` beside them; forwarding headers and
+headers claiming to be blue's, in hyphen and underscore spellings, did
+not, even when the client named them in `Connection`; a 300 kB POST, a
+streamed answer piece by piece, a slow answer and a WebSocket passed, in
+Go clients and in both browsers over HTTP/2; an upgrade that was not a
+WebSocket's got 400 and `CONNECT` 405, and a service that answered 101
+unasked got no tunnel to the client; a request body that stalled or
+trickled got 408 while a slow service with a fast client did not; a
+service that did not begin to answer got 504 and one not listening 502;
+each limit of the table was reached with small values and the connection
+over it was closed with nothing sent, while challenge handshakes still
+passed for a name whose ordinary connections were full; port 80 gave the
+same redirect for a granted and an ungranted name and never a `Location`
+outside the name asked for. What building them found:
+
+- **A full house keeps a portal out.** A tunnel counts toward the total
+  and its source until it is up, so when the total is full, or a
+  portal's own address has its hundred, the portal cannot reconnect. An
+  attacker with many addresses can also fill a name's connections or its
+  eight challenge places, and nothing limits how fast connections are
+  opened, only how many are open. The first version does not stop an
+  attacker with many addresses (above); the load spike decides what to
+  add.
+- **What still changes on the way through**, by the HTTP library and not
+  by choice: hop-by-hop headers are dropped and the body's framing redone
+  in both directions; a `Date` is added to an answer that has none; of
+  several `User-Agent` headers only the first is passed; over HTTP/2 a
+  cookie sent in pieces arrives as one header, and `Expect: 100-continue`
+  is answered by blue and not passed on.
+- **Some refusals are the library's own**, before blue's rules are
+  reached: an upgrade over HTTP/2, headers over the size limit, and a
+  malformed request get its fixed answers, which hold nothing of the
+  request, and are not in blue's log.
+- Blue passes a request's query exactly as it came; the library would
+  otherwise rewrite one that holds a semicolon or a bad escape.
+- Both browsers try to reach their makers' update and settings servers
+  when they start. The gate's proxy refuses everything but the test's
+  names, which also shows the page reached nothing else.
+- Browsers reuse a connection for a second name only when one
+  certificate covers both, so the case "connection reuse and 421" needs
+  a wildcard certificate and runs with phase C. The rule itself is
+  tested with a client that reuses a connection on purpose.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
