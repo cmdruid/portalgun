@@ -14,6 +14,8 @@ import (
 	"log/slog"
 	"net"
 
+	"github.com/cmdruid/portalgun/internal/clock"
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -49,6 +51,8 @@ type Config struct {
 	Authority Authority
 	// Tunnel holds the tunnel's timers.
 	Tunnel tunnel.Config
+	// Clock is the clock blue's own rules read. Nil means the machine's.
+	Clock clock.Clock
 	// DialContext connects to TunnelAddr. Nil means a plain TCP connection.
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Log receives blue's own account of what it did. Nil discards it. Blue
@@ -106,14 +110,32 @@ func New(cfg Config) (*Blue, error) {
 //
 // Connecting. Blue dials TunnelAddr and sets up the tunnel (tunnel.Dial) with
 // its portal key. The statement red presents is accepted only if it opens as
-// a Statement under AdminKey, parses, names TunnelName as its address, and
-// names as its key the very key red proved in the handshake. (The rules about
-// time and serial numbers are added in a later step.)
+// a Statement under AdminKey, parses, names TunnelName as its address, names
+// as its key the very key red proved in the handshake, and passes
+// grant.AcceptStatement against the statement blue last accepted.
 //
 // The grant. Blue acts on a grant message only if it opens as a Grant under
-// AdminKey, parses, carries blue's own portal key and names TunnelName. A
-// grant that fails is ignored and the one in force stays. An accepted grant
-// replaces the one in force in one step.
+// AdminKey, parses, carries blue's own portal key, names TunnelName, and
+// passes grant.AcceptGrant against the grant blue last accepted. A grant that
+// fails is ignored and the one in force stays. An accepted grant replaces the
+// one in force in one step.
+//
+// Time. Blue judges both by its own time, which is the later of its wall
+// clock and its time floor (grant.Floor), never the wall clock alone. Each
+// acceptance raises the floor to the accepted signing time.
+//
+// Memory. What blue last accepted of each (serial number, hash, oldest
+// format), its time floor, the last refusal and the count of refusals are
+// kept in the state directory and written before an acceptance takes effect.
+// A portal that is stopped and started again therefore still refuses a lower
+// serial number, and its floor does not go back. If that file cannot be
+// written, the grant or statement is refused: blue never acts on something
+// it could not record. A refusal is recorded in the same file, with its
+// reason as a short fixed text.
+//
+// Expiry. A grant in force stops being in force when blue's time reaches its
+// expiry: from then blue serves none of its names, at the handshake and for
+// requests alike, until a later grant is accepted.
 //
 // What is served. In this step blue serves the static entries of its grant
 // whose mode is open. Any other entry is not served, as if it were absent,
@@ -143,6 +165,26 @@ func New(cfg Config) (*Blue, error) {
 // answers 502.
 func (b *Blue) Run(ctx context.Context) error {
 	return b.impl.run(ctx)
+}
+
+// Status is what a portal remembers and would report.
+type Status struct {
+	// Grant and Statement are what the portal last accepted of each; the
+	// zero value means none.
+	Grant     grant.Accepted
+	Statement grant.Accepted
+	// Floor is the time floor's value, in seconds since 1970; 0 if none.
+	Floor int64
+	// Refused counts the grants and statements refused since the state was
+	// created.
+	Refused uint64
+	// LastRefusal is the most recent of them, or nil.
+	LastRefusal *grant.Refusal
+}
+
+// Status returns the portal's memory as it now stands.
+func (b *Blue) Status() Status {
+	panic("not implemented")
 }
 
 // Serving returns the names blue is serving with a certificate in hand, in

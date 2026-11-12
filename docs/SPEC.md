@@ -193,8 +193,8 @@ is affected.
   the tunnel statement it holds; each certificate's state; the last grant
   or statement it refused, and why; for each `link` name, how many links
   and sessions are live; the requests its accounts have pending (§6); and
-  running counts, since its state was created, of grants refused,
-  displacements and alarms raised. Blue
+  running counts, since its state was created, of grants and statements
+  refused, displacements and alarms raised. Blue
   sends one every few minutes and whenever something in it changes.
   - Red relays reports and cannot write or alter one, and cannot pass off
     an old one as new, because the report carries blue's own time.
