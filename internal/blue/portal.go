@@ -57,6 +57,8 @@ type portal struct {
 	write func([]byte) error
 
 	ran atomic.Bool
+	// up is true while the tunnel is set up.
+	up atomic.Bool
 
 	// grant is the grant last accepted, or nil. It is in force only while
 	// blue's time is before its expiry (inForce).
@@ -166,6 +168,8 @@ func (p *portal) runOnce(ctx context.Context) error {
 		return err
 	}
 	defer tb.Close()
+	p.up.Store(true)
+	defer p.up.Store(false)
 	p.log.Info("tunnel up")
 
 	ln := newStreamListener()

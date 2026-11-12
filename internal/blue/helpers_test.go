@@ -323,6 +323,16 @@ func (f *fakeCerts) has(n names.Name) bool {
 	return ok
 }
 
+func (f *fakeCerts) expiry(n names.Name) (time.Time, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.certs[n]
+	if !ok || c.Leaf == nil {
+		return time.Time{}, false
+	}
+	return c.Leaf.NotAfter, true
+}
+
 func (f *fakeCerts) stop() {}
 
 // fixture is a blue portal running against a test red built on
@@ -352,6 +362,9 @@ type fixtureOpts struct {
 	// authority, if set, is used with blue's own certificate source in place
 	// of the testCA.
 	authority *Authority
+	// state, if set, is the state directory blue runs with, in place of a
+	// new one that only Init has made.
+	state *state.Dir
 }
 
 func tunnelCfg() tunnel.Config {
@@ -362,7 +375,10 @@ func tunnelCfg() tunnel.Config {
 // tunnel. It does not send a grant.
 func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	t.Helper()
-	dir := newState(t)
+	dir := o.state
+	if dir == nil {
+		dir = newState(t)
+	}
 	keys, err := Init(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -30,6 +30,9 @@ type certSource interface {
 	set(want []names.Name)
 	// has reports whether a certificate for n is in hand and not expired.
 	has(n names.Name) bool
+	// expiry returns when the latest certificate in hand for n that is
+	// valid now expires, or false if there is none.
+	expiry(n names.Name) (time.Time, bool)
 	// stop ends everything the source started and waits for it.
 	stop()
 }
@@ -152,6 +155,13 @@ func newMagic(p *portal) (certSource, error) {
 	iss.Email = ""
 	iss.AccountKeyPEM = ""
 	iss.ExternalAccount = nil
+	if p.keys.accountPEM != nil {
+		// The account Setup opened: certmagic looks it up by its key and
+		// never makes one of its own (ACMEIssuer.GetAccount). A portal set
+		// up by Init alone, without an account key, still lets certmagic
+		// make its account on first use.
+		iss.AccountKeyPEM = string(p.keys.accountPEM)
+	}
 	iss.DNS01Solver = nil
 	iss.NewAccountFunc = nil
 	iss.DisableTLSALPNChallenge = false
@@ -195,6 +205,20 @@ func (m *magic) has(n names.Name) bool {
 		}
 	}
 	return false
+}
+
+func (m *magic) expiry(n names.Name) (time.Time, bool) {
+	now := m.now()
+	var latest time.Time
+	found := false
+	for _, c := range m.cache.AllMatchingCertificates(n.String()) {
+		if c.Leaf != nil && !now.Before(c.Leaf.NotBefore) && now.Before(c.Leaf.NotAfter) {
+			if !found || c.Leaf.NotAfter.After(latest) {
+				latest, found = c.Leaf.NotAfter, true
+			}
+		}
+	}
+	return latest, found
 }
 
 func (m *magic) set(want []names.Name) {

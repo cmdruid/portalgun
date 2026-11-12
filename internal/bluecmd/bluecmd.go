@@ -1,0 +1,457 @@
+// Package bluecmd is the portal-blue program (SPEC §9): `init`, `run` and
+// `names`. It is a package so that tests can run the program in-process.
+//
+// Nothing it prints repeats an argument, a file's content or what the
+// authority said: errors are mapped to fixed lines. What `names` prints came
+// from the service, and is printed with control characters removed.
+package bluecmd
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/blue"
+	"github.com/cmdruid/portalgun/internal/control"
+	"github.com/cmdruid/portalgun/internal/pairing"
+	"github.com/cmdruid/portalgun/internal/state"
+)
+
+// The places (SPEC §9, Proposed, "Places") and the authorities.
+const (
+	DefaultState   = "/var/lib/portal-blue"
+	DefaultSocket  = "/run/portal-blue/control.sock"
+	ProductionCA   = "https://acme-v02.api.letsencrypt.org/directory"
+	StagingCA      = "https://acme-staging-v02.api.letsencrypt.org/directory"
+	profile        = "shortlived"
+	maxRootsFile   = 1 << 20
+	namesTimeout   = 10 * time.Second
+	initTimeout    = 5 * time.Minute
+	exitOK         = 0
+	exitFailed     = 1
+	exitUsage      = 2
+	programName    = "portal-blue"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>]\n       portal-blue names [--socket <path>]"
+	stdLogMessage  = "a library wrote to the standard log"
+	tunnelPort     = "443"
+	maxDialAddress = 300
+)
+
+// Main runs the program with args (without the program's name) and returns
+// its exit status. SIGINT and SIGTERM end `run` cleanly.
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return MainContext(ctx, args, stdin, stdout, stderr)
+}
+
+// MainContext is Main with a context: when it ends, `run` stops.
+func MainContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	_ = stdin // no command reads standard input
+	if len(args) == 0 {
+		return usage(stderr)
+	}
+	switch args[0] {
+	case "init":
+		return cmdInit(ctx, args[1:], stdout, stderr)
+	case "run":
+		return cmdRun(ctx, args[1:], stderr)
+	case "names":
+		return cmdNames(ctx, args[1:], stdout, stderr)
+	default:
+		return usage(stderr)
+	}
+}
+
+func usage(stderr io.Writer) int {
+	fmt.Fprintln(stderr, usageLine)
+	return exitUsage
+}
+
+// fail prints one fixed line and returns exitFailed.
+func fail(stderr io.Writer, line string) int {
+	fmt.Fprintln(stderr, programName+": "+line)
+	return exitFailed
+}
+
+// newFlags is a flag set that prints nothing: the flag package's own
+// messages repeat the arguments.
+func newFlags(name string) *flag.FlagSet {
+	fl := flag.NewFlagSet(name, flag.ContinueOnError)
+	fl.SetOutput(io.Discard)
+	fl.Usage = func() {}
+	return fl
+}
+
+// parseWithOne parses args with one positional argument allowed before or
+// after the flags; it returns the positional ones.
+func parseWithOne(fl *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+	if err := fl.Parse(args); err != nil {
+		return nil, err
+	}
+	return append(pos, fl.Args()...), nil
+}
+
+// The errors whose own text is fixed and may be printed. Anything else is
+// printed as the command's fixed line.
+var printable = []error{
+	blue.ErrNotAgreed, blue.ErrConfigDiffers, blue.ErrNoConfig, blue.ErrConfig,
+	blue.ErrInvite, blue.ErrAuthorityURL, blue.ErrProfile, blue.ErrRootsFile,
+	blue.ErrDirectory, blue.ErrNoCAAIdentity, blue.ErrCAAIdentity, blue.ErrAccount,
+	blue.ErrAccountAddress, blue.ErrNoKeys, state.ErrExposed,
+}
+
+// message is a fixed line for err: the text of the first printable error it
+// wraps, without the package's prefix, or other.
+func message(err error, other string) string {
+	for _, p := range printable {
+		if errors.Is(err, p) {
+			text := p.Error()
+			if i := strings.Index(text, ": "); i >= 0 {
+				text = text[i+2:]
+			}
+			return text
+		}
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "stopped before it finished"
+	}
+	return other
+}
+
+func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("init")
+	agree := fl.Bool("agree-tos", false, "")
+	stateDir := fl.String("state", DefaultState, "")
+	authority := fl.String("authority", "", "")
+	staging := fl.Bool("staging", false, "")
+	rootsFile := fl.String("authority-roots", "", "")
+	caa := fl.String("caa-identity", "", "")
+	pos, err := parseWithOne(fl, args)
+	if err != nil || len(pos) != 1 {
+		return usage(stderr)
+	}
+	if *authority != "" && *staging {
+		return usage(stderr)
+	}
+	if !*agree {
+		return fail(stderr, message(blue.ErrNotAgreed, ""))
+	}
+	invite, err := pairing.ParseInvite(pos[0])
+	if err != nil {
+		return fail(stderr, "the invite is not valid")
+	}
+	dirURL := ProductionCA
+	switch {
+	case *staging:
+		dirURL = StagingCA
+	case *authority != "":
+		dirURL = *authority
+	}
+	var roots *x509.CertPool
+	rootsPath := ""
+	if *rootsFile != "" {
+		if rootsPath, roots, err = loadRoots(*rootsFile); err != nil {
+			return fail(stderr, "the authority roots file cannot be used: it must be a readable PEM file of certificates")
+		}
+	}
+	dir, err := openState(*stateDir, true)
+	if err != nil {
+		return fail(stderr, message(err, "the state directory cannot be used"))
+	}
+	ctx, cancel := context.WithTimeout(ctx, initTimeout)
+	defer cancel()
+	pair, err := blue.Setup(ctx, dir, invite, blue.SetupOptions{
+		Authority:          blue.Authority{DirectoryURL: dirURL, Roots: roots, Profile: profile},
+		AuthorityRootsFile: rootsPath,
+		AgreeTOS:           true,
+		CAAIdentity:        *caa,
+	})
+	if err != nil {
+		return fail(stderr, message(err, "init failed"))
+	}
+	line, err := pair.Encode()
+	if err != nil {
+		return fail(stderr, "init failed")
+	}
+	fmt.Fprintln(stdout, line)
+	return exitOK
+}
+
+// loadRoots reads a PEM file of certificates, at most maxRootsFile bytes,
+// and returns its absolute path and the pool.
+func loadRoots(path string) (string, *x509.CertPool, error) {
+	abs, err := absPath(path)
+	if err != nil {
+		return "", nil, err
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return "", nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxRootsFile+1))
+	if err != nil {
+		return "", nil, err
+	}
+	if len(b) > maxRootsFile {
+		return "", nil, errors.New("too large")
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(b) {
+		return "", nil, errors.New("no certificate")
+	}
+	return abs, pool, nil
+}
+
+func absPath(p string) (string, error) {
+	if p == "" {
+		return "", errors.New("empty path")
+	}
+	return filepath.Abs(p)
+}
+
+// openState opens the state directory. Unless create is set, a directory
+// that does not exist is not made.
+func openState(path string, create bool) (*state.Dir, error) {
+	abs, err := absPath(path)
+	if err != nil {
+		return nil, err
+	}
+	if !create {
+		if _, err := os.Lstat(abs); errors.Is(err, fs.ErrNotExist) {
+			return nil, blue.ErrNoConfig
+		}
+	}
+	return state.Open(abs)
+}
+
+func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
+	fl := newFlags("run")
+	stateDir := fl.String("state", DefaultState, "")
+	socket := fl.String("socket", DefaultSocket, "")
+	dial := fl.String("dial", "", "")
+	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
+		return usage(stderr)
+	}
+	if *dial != "" && !validDial(*dial) {
+		return usage(stderr)
+	}
+
+	logger := slog.New(slog.NewTextHandler(stderr, nil))
+	// The certificate library writes a warning to the standard log, naming
+	// blue's held loopback port, on every certificate order (SPEC §4, "The
+	// first end-to-end run"). Whatever is written there becomes one fixed
+	// line; the text is dropped.
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(stdLogWriter{log: logger})
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(prevOut)
+		log.SetFlags(prevFlags)
+	}()
+
+	dir, err := openState(*stateDir, false)
+	if err != nil {
+		return fail(stderr, message(err, "the state directory cannot be used"))
+	}
+	cfg, err := blue.LoadConfig(dir)
+	if err != nil {
+		return fail(stderr, message(err, "the configuration cannot be read"))
+	}
+	var roots *x509.CertPool
+	if cfg.RootsFile != "" {
+		if _, roots, err = loadRoots(cfg.RootsFile); err != nil {
+			return fail(stderr, "the authority roots file named at init cannot be used")
+		}
+	}
+	addr := *dial
+	if addr == "" {
+		addr = net.JoinHostPort(cfg.TunnelName.String(), tunnelPort)
+	}
+	b, err := blue.New(blue.Config{
+		State:      dir,
+		TunnelAddr: addr,
+		TunnelName: cfg.TunnelName,
+		AdminKey:   cfg.AdminKey,
+		Authority:  blue.Authority{DirectoryURL: cfg.DirectoryURL, Roots: roots, Profile: cfg.Profile},
+		Log:        logger,
+	})
+	if err != nil {
+		return fail(stderr, message(err, "the portal cannot start from this state directory"))
+	}
+	srv, err := control.Listen(control.Config{
+		Path:    *socket,
+		Handler: namesHandler(b),
+		Log:     logger,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, control.ErrInUse):
+			return fail(stderr, "another service answers on the control socket")
+		case errors.Is(err, control.ErrNotSocket):
+			return fail(stderr, "the control socket's path holds something that is not a socket")
+		case errors.Is(err, control.ErrExposedDir):
+			return fail(stderr, "other accounts can write the control socket's directory")
+		}
+		return fail(stderr, "the control socket cannot be made")
+	}
+	defer srv.Close()
+	logger.Info("service started")
+	if err := b.Run(ctx); err != nil {
+		return fail(stderr, "the tunnel ended")
+	}
+	logger.Info("service stopped")
+	return exitOK
+}
+
+// validDial accepts host:port with a port and no space or control
+// character.
+func validDial(s string) bool {
+	if len(s) > maxDialAddress {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	host, port, err := net.SplitHostPort(s)
+	if err != nil || host == "" {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n < 65536
+}
+
+// stdLogWriter turns each write to the standard log into one fixed line.
+type stdLogWriter struct{ log *slog.Logger }
+
+func (w stdLogWriter) Write(p []byte) (int, error) {
+	w.log.Warn(stdLogMessage)
+	return len(p), nil
+}
+
+// namesHandler answers the names request from the portal's overview.
+func namesHandler(b *blue.Blue) control.Handler {
+	return func(r control.Request) []byte {
+		if r.Kind != control.RequestNames {
+			return nil
+		}
+		out, err := namesAnswer(b.Overview()).Marshal()
+		if err != nil {
+			return nil
+		}
+		return out
+	}
+}
+
+func namesAnswer(o blue.Overview) *control.Names {
+	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}}
+	if o.TunnelUp {
+		n.Tunnel = control.TunnelUp
+	}
+	if g := o.Grant; g != nil {
+		n.Grant = &control.Grant{Serial: g.Serial, Signed: g.Signed, Expires: g.Expires}
+	}
+	for _, s := range o.Names {
+		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Served: s.Served, Certificate: control.CertificateNone}
+		if s.CertificateExpires > 0 {
+			e.Certificate, e.Expires = control.CertificateValid, s.CertificateExpires
+		}
+		n.Names = append(n.Names, e)
+	}
+	return n
+}
+
+func cmdNames(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("names")
+	socket := fl.String("socket", DefaultSocket, "")
+	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
+		return usage(stderr)
+	}
+	ctx, cancel := context.WithTimeout(ctx, namesTimeout)
+	defer cancel()
+	out, err := control.Call(ctx, *socket, control.NamesRequest())
+	if err != nil {
+		if errors.Is(err, control.ErrNoService) {
+			return fail(stderr, "the service is not running, or its control socket cannot be reached")
+		}
+		return fail(stderr, "the service did not answer")
+	}
+	n, err := control.ParseNames(out)
+	if err != nil {
+		if r, rerr := control.ParseRefusal(out); rerr == nil {
+			return fail(stderr, "the service refused: "+clean(r.Refused))
+		}
+		return fail(stderr, "the service's answer is not in the accepted form")
+	}
+	printNames(stdout, n)
+	return exitOK
+}
+
+func printNames(w io.Writer, n *control.Names) {
+	fmt.Fprintf(w, "tunnel  %s\n", clean(n.Tunnel))
+	if g := n.Grant; g != nil {
+		fmt.Fprintf(w, "grant   serial %d, signed %s, expires %s\n", g.Serial, when(g.Signed), when(g.Expires))
+	} else {
+		fmt.Fprintln(w, "grant   none")
+	}
+	if len(n.Names) == 0 {
+		fmt.Fprintln(w, "no names")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tMODE\tPORT\tSERVED\tCERTIFICATE")
+	for _, e := range n.Names {
+		port := "-"
+		if e.Port > 0 {
+			port = strconv.Itoa(e.Port)
+		}
+		served := "no"
+		if e.Served {
+			served = "yes"
+		}
+		cert := clean(e.Certificate)
+		if e.Certificate == control.CertificateValid {
+			cert += " until " + when(e.Expires)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", clean(e.Name), clean(e.Mode), port, served, cert)
+	}
+	_ = tw.Flush()
+}
+
+func when(sec int64) string {
+	return time.Unix(sec, 0).UTC().Format(time.RFC3339)
+}
+
+// clean removes control characters, so that nothing the service sent can
+// move the cursor or change the terminal.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == '\t' {
+			return -1
+		}
+		return r
+	}, s)
+}

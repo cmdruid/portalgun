@@ -21,19 +21,25 @@ const (
 	keysDir         = "keys"
 	portalKeyFile   = "portal.pem"
 	certKeyFile     = "certificate.pem"
+	accountKeyFile  = "account.pem"
 	maxKeyFile      = 4096
 	pemPrivateBlock = "PRIVATE KEY"
 )
 
 var (
 	errKeyFile = errors.New("blue: a key file is not a private key of the kind expected")
-	errKeyPair = errors.New("blue: only one of the two key files exists")
+	errKeyPair = errors.New("blue: only some of the key files exist")
 )
 
 // privateKeys are a portal's private keys.
 type privateKeys struct {
 	portal ed25519.PrivateKey
 	cert   *ecdsa.PrivateKey
+	// account is the certificate account key, or nil for a state directory
+	// made by Init alone, before Setup opened an account. accountPEM is its
+	// file as written.
+	account    *ecdsa.PrivateKey
+	accountPEM []byte
 }
 
 func initKeys(dir *state.Dir) (Keys, error) {
@@ -50,6 +56,15 @@ func initKeys(dir *state.Dir) (Keys, error) {
 	case perr == nil && cerr == nil:
 		return keysFromPEM(pk, ck)
 	case errors.Is(perr, fs.ErrNotExist) && errors.Is(cerr, fs.ErrNotExist):
+		// Neither of the two exists. An account key without them would be
+		// a pairing half gone: making new ones would pair them with an
+		// account the admin may already have registered.
+		if _, err := readKey(kd, accountKeyFile); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return Keys{}, err
+			}
+			return Keys{}, errKeyPair
+		}
 	case errors.Is(perr, fs.ErrNotExist) || errors.Is(cerr, fs.ErrNotExist):
 		// A crash between the two writes, or a file removed by hand. Making
 		// the missing one now would quietly pair a new key with an old one
@@ -116,7 +131,78 @@ func loadPrivate(dir *state.Dir) (*privateKeys, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parsePrivate(pk, ck)
+	priv, err := parsePrivate(pk, ck)
+	if err != nil {
+		return nil, err
+	}
+	ak, err := readKey(kd, accountKeyFile)
+	switch {
+	case err == nil:
+		if priv.account, err = parseAccountKey(ak); err != nil {
+			return nil, err
+		}
+		priv.accountPEM = ak
+	case errors.Is(err, fs.ErrNotExist):
+		// Init alone made this directory, or Setup stopped before making
+		// the account key. If Setup had recorded an account, its key must
+		// be here: blue never quietly runs without it.
+		if has, err := hasAccountRecord(dir); err != nil {
+			return nil, err
+		} else if has {
+			return nil, errKeyPair
+		}
+	default:
+		return nil, err
+	}
+	return priv, nil
+}
+
+// initAccountKey returns the certificate account key in dir's keys, making
+// it first if there is none. The portal key and the certificate key must
+// exist already (Init). A missing account key is made only while no account
+// has been recorded: once Setup has recorded one, a new key would quietly
+// leave the account the admin registered.
+func initAccountKey(dir *state.Dir) (*ecdsa.PrivateKey, error) {
+	kd, err := dir.Sub(keysDir)
+	if err != nil {
+		return nil, err
+	}
+	ak, err := readKey(kd, accountKeyFile)
+	if err == nil {
+		return parseAccountKey(ak)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if has, err := hasAccountRecord(dir); err != nil {
+		return nil, err
+	} else if has {
+		return nil, errKeyPair
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	ak, err = encodeKey(key)
+	if err != nil {
+		return nil, err
+	}
+	if err := kd.WriteOnce(accountKeyFile, ak); err != nil {
+		return nil, err
+	}
+	return parseAccountKey(ak)
+}
+
+func parseAccountKey(b []byte) (*ecdsa.PrivateKey, error) {
+	k, err := decodeKey(b)
+	if err != nil {
+		return nil, err
+	}
+	ec, ok := k.(*ecdsa.PrivateKey)
+	if !ok || ec.Curve != elliptic.P256() {
+		return nil, errKeyFile
+	}
+	return ec, nil
 }
 
 func readKey(kd *state.Dir, name string) ([]byte, error) {

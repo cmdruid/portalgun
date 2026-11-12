@@ -1,0 +1,586 @@
+package blue
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mholt/acmez/v3/acme"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/pairing"
+	"github.com/cmdruid/portalgun/internal/testutil"
+)
+
+const testCAA = "ca.example.test"
+
+func newInvite(t testing.TB) *pairing.Invite {
+	t.Helper()
+	inv := &pairing.Invite{Format: pairing.Format, Tunnel: testTunnel, AdminKey: newAdmin(t).Public().String()}
+	if err := inv.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return inv
+}
+
+// startPebble starts the test authority, validating TLS-ALPN challenges at
+// tlsPort (any port for tests that obtain no certificate).
+func startPebble(t testing.TB, tlsPort int) *testutil.Pebble {
+	t.Helper()
+	dns, err := testutil.StartDNS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dns.Stop() })
+	p, err := testutil.StartPebble(testutil.PebbleOptions{WorkDir: t.TempDir(), TLSPort: tlsPort, DNSAddr: dns.Addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("pebble log:\n%s", p.Log())
+		}
+		p.Stop()
+	})
+	return p
+}
+
+func pebbleOpts(p *testutil.Pebble) SetupOptions {
+	return SetupOptions{
+		Authority:   Authority{DirectoryURL: p.DirectoryURL, Roots: p.APIRoots, Profile: "shortlived"},
+		AgreeTOS:    true,
+		CAAIdentity: testCAA,
+	}
+}
+
+func setupCtx(t testing.TB) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// snapshot reads every file under root, by path relative to it.
+func snapshot(t testing.TB, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		if d.IsDir() {
+			out[rel+"/"] = ""
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sameSnapshot(t testing.TB, a, b map[string]string) {
+	t.Helper()
+	if len(a) != len(b) {
+		t.Fatalf("files differ: %d before, %d after", len(a), len(b))
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			t.Fatalf("file %s changed", k)
+		}
+	}
+}
+
+// Proves SPEC §4 "Pairing": init makes the keys, opens the account with the
+// authority, and prints a pairing string that holds the portal's key, the
+// certificate key's fingerprint, the authority's CAA name and the address
+// of an account the authority knows, opened with the account key.
+func TestSetupOpensAccount(t *testing.T) {
+	p := startPebble(t, 1)
+	dir := newState(t)
+	pair, err := Setup(setupCtx(t), dir, newInvite(t), pebbleOpts(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pair.Validate(); err != nil {
+		t.Fatalf("pair: %v", err)
+	}
+	if _, err := pair.Encode(); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := LoadKeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair.PortalKey != keys.Portal.String() || pair.CertificateKey != keys.CertificateKeyFingerprint {
+		t.Fatal("pair does not carry the portal's keys")
+	}
+	if pair.Authority != testCAA {
+		t.Fatalf("authority %q; want the CAA identity given", pair.Authority)
+	}
+	if len(pair.Formats) != 1 || pair.Formats[0] != grant.Format {
+		t.Fatalf("formats %v", pair.Formats)
+	}
+	priv, err := loadPrivate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if priv.account == nil {
+		t.Fatal("no account key")
+	}
+	client := &acme.Client{Directory: p.DirectoryURL, HTTPClient: authorityHTTPClient(p.APIRoots)}
+	acct, err := client.GetAccount(setupCtx(t), acme.Account{PrivateKey: priv.account})
+	if err != nil {
+		t.Fatalf("authority does not know the account key: %v", err)
+	}
+	if acct.Location != pair.Account || acct.Status != "valid" {
+		t.Fatalf("account %q status %q; pair names %q", acct.Location, acct.Status, pair.Account)
+	}
+	if len(acct.Contact) != 0 {
+		t.Fatal("account has a contact address")
+	}
+
+	cfg, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TunnelName.String() != testTunnel || cfg.DirectoryURL != p.DirectoryURL || cfg.Profile != "shortlived" || cfg.RootsFile != "" {
+		t.Fatalf("config %+v", cfg)
+	}
+}
+
+// Proves SPEC §9 (Proposed, `portal-blue init`): run again on a directory
+// that already has keys, init gives the same pairing string and changes
+// nothing; it asks the authority nothing more.
+func TestSetupTwiceIsTheSame(t *testing.T) {
+	p := startPebble(t, 1)
+	dir := newState(t)
+	inv := newInvite(t)
+	first, err := Setup(setupCtx(t), dir, inv, pebbleOpts(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir.Path())
+	p.Stop()
+	opts := pebbleOpts(p)
+	opts.CAAIdentity = "" // the recorded one is used
+	second, err := Setup(setupCtx(t), dir, inv, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := first.Encode()
+	b, _ := second.Encode()
+	if a != b {
+		t.Fatal("second Setup gave another pairing string")
+	}
+	sameSnapshot(t, before, snapshot(t, dir.Path()))
+}
+
+// Proves SPEC §9 (Proposed, `portal-blue init`): given a different invite,
+// or another authority, init refuses and changes nothing.
+func TestSetupOtherInviteRefused(t *testing.T) {
+	p := startPebble(t, 1)
+	dir := newState(t)
+	inv := newInvite(t)
+	if _, err := Setup(setupCtx(t), dir, inv, pebbleOpts(p)); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir.Path())
+
+	if _, err := Setup(setupCtx(t), dir, newInvite(t), pebbleOpts(p)); !errors.Is(err, ErrConfigDiffers) {
+		t.Fatalf("other invite: %v; want ErrConfigDiffers", err)
+	}
+	other := *inv
+	other.Tunnel = "tunnel.other.example.test"
+	if _, err := Setup(setupCtx(t), dir, &other, pebbleOpts(p)); !errors.Is(err, ErrConfigDiffers) {
+		t.Fatalf("other tunnel: %v; want ErrConfigDiffers", err)
+	}
+	opts := pebbleOpts(p)
+	opts.Authority.Profile = "default"
+	if _, err := Setup(setupCtx(t), dir, inv, opts); !errors.Is(err, ErrConfigDiffers) {
+		t.Fatalf("other profile: %v; want ErrConfigDiffers", err)
+	}
+	opts = pebbleOpts(p)
+	opts.CAAIdentity = "other-ca.example.test"
+	if _, err := Setup(setupCtx(t), dir, inv, opts); !errors.Is(err, ErrCAAIdentity) {
+		t.Fatalf("other CAA identity: %v; want ErrCAAIdentity", err)
+	}
+	sameSnapshot(t, before, snapshot(t, dir.Path()))
+}
+
+// Proves SPEC §4 "Pairing" step 2: opening the account means accepting the
+// authority's subscriber agreement, by an explicit flag; without it nothing
+// is created.
+func TestSetupNeedsAgreement(t *testing.T) {
+	dir := newState(t)
+	opts := SetupOptions{Authority: Authority{DirectoryURL: "https://127.0.0.1:1/dir", Profile: "shortlived"}, CAAIdentity: testCAA}
+	if _, err := Setup(setupCtx(t), dir, newInvite(t), opts); !errors.Is(err, ErrNotAgreed) {
+		t.Fatalf("%v; want ErrNotAgreed", err)
+	}
+	ents, err := os.ReadDir(dir.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 0 {
+		t.Fatalf("Setup without agreement created %d entries", len(ents))
+	}
+}
+
+// Proves SPEC §9 (Proposed, the invite and the pairing string): blue takes
+// the authority's CAA name from its directory where it lists one.
+func TestSetupCAAIdentityFromDirectory(t *testing.T) {
+	p := startPebble(t, 1) // its directory lists pebble.letsencrypt.org
+	opts := pebbleOpts(p)
+	opts.CAAIdentity = ""
+	pair, err := Setup(setupCtx(t), newState(t), newInvite(t), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair.Authority != "pebble.letsencrypt.org" {
+		t.Fatalf("authority %q; want the directory's first CAA identity", pair.Authority)
+	}
+}
+
+// Proves SPEC §9 (Proposed, the invite and the pairing string): where the
+// authority's directory gives no CAA name, blue takes it from
+// --caa-identity; with neither it refuses before making anything, and a
+// CAA identity that is not a name of two labels or more is refused.
+func TestSetupNeedsCAAIdentity(t *testing.T) {
+	f := startFakeAuthority(t, "https://fake-ca.example.test/acct/1", false)
+	f.caa = nil
+	dir := newState(t)
+	opts := f.opts()
+	if _, err := Setup(setupCtx(t), dir, newInvite(t), opts); !errors.Is(err, ErrNoCAAIdentity) {
+		t.Fatalf("%v; want ErrNoCAAIdentity", err)
+	}
+	if _, err := LoadKeys(dir); !errors.Is(err, ErrNoKeys) {
+		t.Fatalf("keys were made: %v", err)
+	}
+	for _, bad := range []string{"Not A Name!", "single", "CA.example.test"} {
+		opts.CAAIdentity = bad
+		if _, err := Setup(setupCtx(t), dir, newInvite(t), opts); !errors.Is(err, ErrCAAIdentity) {
+			t.Fatalf("%q: %v; want ErrCAAIdentity", bad, err)
+		}
+	}
+	opts.CAAIdentity = testCAA
+	pair, err := Setup(setupCtx(t), dir, newInvite(t), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair.Authority != testCAA {
+		t.Fatalf("authority %q; want the one given", pair.Authority)
+	}
+}
+
+// Proves SPEC §4 "Pairing": the account key is never replaced quietly. With
+// an account recorded and its key gone, init and the service refuse; with
+// only the account key left, Init makes no new portal keys beside it.
+func TestAccountKeyNotReplaced(t *testing.T) {
+	p := startPebble(t, 1)
+	dir := newState(t)
+	inv := newInvite(t)
+	if _, err := Setup(setupCtx(t), dir, inv, pebbleOpts(p)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir.Path(), keysDir, accountKeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Setup(setupCtx(t), dir, inv, pebbleOpts(p)); err == nil {
+		t.Fatal("Setup went on without the account key")
+	}
+	if _, err := loadPrivate(dir); err == nil {
+		t.Fatal("the service would run without the account key")
+	}
+	if _, err := os.Stat(filepath.Join(dir.Path(), keysDir, accountKeyFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("a new account key was made")
+	}
+
+	dir2 := newState(t)
+	if _, err := Setup(setupCtx(t), dir2, inv, pebbleOpts(p)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{portalKeyFile, certKeyFile} {
+		if err := os.Remove(filepath.Join(dir2.Path(), keysDir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir2.Path(), accountFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Init(dir2); err == nil {
+		t.Fatal("Init made new keys beside an old account key")
+	}
+}
+
+// Proves SPEC §4 "Pairing": a crash after the authority opened the account
+// and before blue recorded it is recovered by running init again, which
+// finds the same account (RFC 8555 §7.3.1).
+func TestSetupAfterCrashFindsSameAccount(t *testing.T) {
+	p := startPebble(t, 1)
+	dir := newState(t)
+	inv := newInvite(t)
+	first, err := Setup(setupCtx(t), dir, inv, pebbleOpts(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir.Path(), accountFile)); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Setup(setupCtx(t), dir, inv, pebbleOpts(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Account != second.Account || first.PortalKey != second.PortalKey {
+		t.Fatal("init after a crash gave another account or key")
+	}
+}
+
+// Proves SPEC §7 and AGENTS.md rule 2: the configuration is read with a
+// size limit and strictly; a missing one is reported as such.
+func TestLoadConfigStrict(t *testing.T) {
+	dir := newState(t)
+	if _, err := LoadConfig(dir); !errors.Is(err, ErrNoConfig) {
+		t.Fatalf("%v; want ErrNoConfig", err)
+	}
+	good := configJSON{Format: 1, Tunnel: testTunnel, AdminKey: newAdmin(t).Public().String(), Authority: "https://ca.example.test/dir", Profile: "shortlived"}
+	b, _ := json.Marshal(good)
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		// Proves SPEC §7: an unknown field is refused.
+		{"unknown field", strings.Replace(string(b), `"format":1`, `"format":1,"x":1`, 1)},
+		// Proves SPEC §7: something after the object is refused.
+		{"trailing", string(b) + "{}"},
+		// Proves SPEC §7: an authority that is not https is refused.
+		{"http authority", strings.Replace(string(b), "https://", "http://", 1)},
+		// Proves SPEC §7: a tunnel name that is not tunnel.<zone> is refused.
+		{"bad tunnel", strings.Replace(string(b), testTunnel, "app.example.test", 1)},
+		// Proves SPEC §7: a relative roots path is refused.
+		{"relative roots", strings.Replace(string(b), `"roots":""`, `"roots":"roots.pem"`, 1)},
+		// Proves SPEC §7: a file over the limit is not read.
+		{"too large", string(b) + strings.Repeat(" ", maxConfig)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newState(t)
+			if err := d.Write(configFile, []byte(tc.data)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadConfig(d); !errors.Is(err, ErrConfig) {
+				t.Fatalf("%v; want ErrConfig", err)
+			}
+		})
+	}
+	if err := dir.Write(configFile, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeAuthority is a hostile certificate authority: it answers a directory,
+// nonces and new accounts, with an account address chosen by the test, or
+// a directory larger than blue reads.
+type fakeAuthority struct {
+	srv      *httptest.Server
+	location string
+	hugeDir  bool
+	caa      []string // the directory's CAA identities; set before Setup
+	mu       sync.Mutex
+	accounts int
+}
+
+func startFakeAuthority(t *testing.T, location string, hugeDir bool) *fakeAuthority {
+	t.Helper()
+	f := &fakeAuthority{location: location, hugeDir: hugeDir, caa: []string{"fake-ca.example.test"}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/dir", func(w http.ResponseWriter, r *http.Request) {
+		base := "https://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		if f.hugeDir {
+			_, _ = w.Write([]byte(`{"newNonce":"` + base + `/nonce","newAccount":"` + base + `/acct","newOrder":"` + base + `/order","x":"`))
+			_, _ = w.Write([]byte(strings.Repeat("a", 2<<20)))
+			_, _ = w.Write([]byte(`"}`))
+			return
+		}
+		d := map[string]any{"newNonce": base + "/nonce", "newAccount": base + "/acct", "newOrder": base + "/order"}
+		if f.caa != nil {
+			d["meta"] = map[string]any{"caaIdentities": f.caa}
+		}
+		_ = json.NewEncoder(w).Encode(d)
+	})
+	mux.HandleFunc("/nonce", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Replay-Nonce", "nonce-"+time.Now().Format("150405.000000000"))
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/acct", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.accounts++
+		f.mu.Unlock()
+		w.Header().Set("Replay-Nonce", "nonce-"+time.Now().Format("150405.000000000"))
+		w.Header().Set("Location", f.location)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"status":"valid"}`))
+	})
+	f.srv = httptest.NewTLSServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeAuthority) opts() SetupOptions {
+	roots := x509.NewCertPool()
+	roots.AddCert(f.srv.Certificate())
+	return SetupOptions{
+		Authority: Authority{DirectoryURL: f.srv.URL + "/dir", Roots: roots, Profile: "shortlived"},
+		AgreeTOS:  true,
+	}
+}
+
+// Proves SPEC §9 (Proposed, the invite and the pairing string) and AGENTS.md
+// rule 2: an account address from the authority that the pairing format
+// refuses fails init with a fixed error that does not repeat it, and
+// nothing is recorded; the format is not loosened.
+func TestSetupRefusesBadAccountAddress(t *testing.T) {
+	for _, loc := range []string{
+		"https://fake-ca.example.test/acct/1; validationmethods=dns-01",
+		"http://fake-ca.example.test/acct/1",
+		"",
+		"https://fake-ca.example.test/acct/\"1\"",
+	} {
+		f := startFakeAuthority(t, loc, false)
+		dir := newState(t)
+		_, err := Setup(setupCtx(t), dir, newInvite(t), f.opts())
+		if !errors.Is(err, ErrAccountAddress) {
+			t.Fatalf("location %q: %v; want ErrAccountAddress", loc, err)
+		}
+		if loc != "" && strings.Contains(err.Error(), loc) {
+			t.Fatal("error repeats the address")
+		}
+		if _, err := LoadConfig(dir); !errors.Is(err, ErrNoConfig) {
+			t.Fatalf("configuration recorded: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir.Path(), accountFile)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("account recorded")
+		}
+	}
+
+	// A good address from the same kind of authority, with the CAA
+	// identity from its directory.
+	f := startFakeAuthority(t, "https://fake-ca.example.test/acct/1", false)
+	pair, err := Setup(setupCtx(t), newState(t), newInvite(t), f.opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair.Authority != "fake-ca.example.test" || pair.Account != "https://fake-ca.example.test/acct/1" {
+		t.Fatalf("pair %+v", pair)
+	}
+}
+
+// Proves AGENTS.md rule 2: an authority's answer larger than blue reads is
+// refused with a fixed error, and no account is asked for.
+func TestSetupRefusesHugeDirectory(t *testing.T) {
+	f := startFakeAuthority(t, "https://fake-ca.example.test/acct/1", true)
+	dir := newState(t)
+	opts := f.opts()
+	opts.CAAIdentity = testCAA
+	if _, err := Setup(setupCtx(t), dir, newInvite(t), opts); !errors.Is(err, ErrDirectory) {
+		t.Fatalf("%v; want ErrDirectory", err)
+	}
+	f.mu.Lock()
+	n := f.accounts
+	f.mu.Unlock()
+	if n != 0 {
+		t.Fatal("an account was asked for")
+	}
+}
+
+// Proves SPEC §4 "Pairing": the service obtains its certificates with the
+// very account named in the pairing string, which is what the CAA record
+// names, and makes no account of its own.
+func TestRunUsesSetupAccount(t *testing.T) {
+	public, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer public.Close()
+	p := startPebble(t, public.Addr().(*net.TCPAddr).Port)
+
+	dir := newState(t)
+	pair, err := Setup(setupCtx(t), dir, newInvite(t), pebbleOpts(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := startFixture(t, fixtureOpts{state: dir, authority: &Authority{DirectoryURL: p.DirectoryURL, Roots: p.APIRoots, Profile: "shortlived"}})
+	var relays sync.WaitGroup
+	defer relays.Wait()
+	defer public.Close()
+	go func() {
+		for {
+			c, err := public.Accept()
+			if err != nil {
+				return
+			}
+			relays.Add(1)
+			go func() {
+				defer relays.Done()
+				relay(f, c)
+			}()
+		}
+	}()
+	svc := okService(t)
+	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	testutil.Eventually(t, 25*time.Second, "certificate obtained", func() bool { return f.servingIs("app.example.test") })
+
+	o := f.blue.Overview()
+	if !o.TunnelUp || o.Grant == nil || len(o.Names) != 1 || o.Names[0].Name != "app.example.test" || !o.Names[0].Served || o.Names[0].CertificateExpires == 0 {
+		t.Fatalf("overview %+v", o)
+	}
+
+	// certmagic keeps the account it used in its storage: exactly one, the
+	// one in the pairing string.
+	var locations []string
+	root := filepath.Join(dir.Path(), certStorageDir)
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.Contains(path, string(filepath.Separator)+"users"+string(filepath.Separator)) || !strings.HasSuffix(path, ".json") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var a acme.Account
+		if err := json.Unmarshal(b, &a); err != nil {
+			return err
+		}
+		locations = append(locations, a.Location)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(locations) != 1 || locations[0] != pair.Account {
+		t.Fatalf("accounts in certmagic's storage %q; want only %q", locations, pair.Account)
+	}
+}

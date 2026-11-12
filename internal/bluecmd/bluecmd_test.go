@@ -1,0 +1,360 @@
+package bluecmd
+
+import (
+	"bytes"
+	"context"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/blue"
+	"github.com/cmdruid/portalgun/internal/control"
+	"github.com/cmdruid/portalgun/internal/pairing"
+	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/state"
+	"github.com/cmdruid/portalgun/internal/testutil"
+)
+
+const within = 10 * time.Second
+
+// lockedBuffer is a buffer safe to write from the program's goroutines
+// while the test reads it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+type result struct {
+	code           int
+	stdout, stderr string
+}
+
+func runMain(t *testing.T, args ...string) result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var out, errb lockedBuffer
+	code := MainContext(ctx, args, strings.NewReader(""), &out, &errb)
+	return result{code: code, stdout: out.String(), stderr: errb.String()}
+}
+
+func newInvite(t *testing.T) string {
+	t.Helper()
+	pemBytes, err := signed.GenerateECDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := signed.ECDSASignerFromPEM(pemBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := &pairing.Invite{Format: pairing.Format, Tunnel: "tunnel.example.test", AdminKey: signer.Public().String()}
+	s, err := inv.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func startPebble(t *testing.T) *testutil.Pebble {
+	t.Helper()
+	dns, err := testutil.StartDNS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dns.Stop() })
+	p, err := testutil.StartPebble(testutil.PebbleOptions{WorkDir: t.TempDir(), TLSPort: 1, DNSAddr: dns.Addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Stop() })
+	return p
+}
+
+// pebbleRoots is the file that holds the root of the test authority's own
+// HTTPS certificate.
+func pebbleRoots(t *testing.T) string {
+	t.Helper()
+	root, err := testutil.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")
+}
+
+func sockPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "bluecmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return filepath.Join(dir, "control.sock")
+}
+
+// Proves SPEC §4 "Pairing" step 2 and §9: `portal-blue init <invite>
+// --agree-tos` makes the keys and the account and prints one pairing
+// string; the invite may follow the flags; run again it prints the same
+// string; the roots file is remembered for `run`.
+func TestInitPrintsPairingString(t *testing.T) {
+	p := startPebble(t)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	invite := newInvite(t)
+	roots := pebbleRoots(t)
+	r := runMain(t, "init", invite, "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots, "--caa-identity", "ca.example.test")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	if strings.Count(r.stdout, "\n") != 1 || !strings.HasSuffix(r.stdout, "\n") {
+		t.Fatalf("output is not one line: %q", r.stdout)
+	}
+	pair, err := pairing.ParsePair(strings.TrimSuffix(r.stdout, "\n"))
+	if err != nil {
+		t.Fatalf("pairing string: %v", err)
+	}
+	if pair.Authority != "ca.example.test" {
+		t.Fatalf("authority %q", pair.Authority)
+	}
+
+	again := runMain(t, "init", "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots, invite)
+	if again.code != 0 || again.stdout != r.stdout {
+		t.Fatalf("second init: exit %d, same output %v: %s", again.code, again.stdout == r.stdout, again.stderr)
+	}
+
+	dir, err := state.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := blue.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RootsFile != roots || cfg.Profile != "shortlived" || cfg.DirectoryURL != p.DirectoryURL {
+		t.Fatalf("config %+v", cfg)
+	}
+
+	// Proves SPEC §9 (Proposed, `portal-blue init`): another invite is
+	// refused, with a fixed line.
+	other := runMain(t, "init", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots)
+	if other.code == 0 || other.stdout != "" || !strings.Contains(other.stderr, "another invite") {
+		t.Fatalf("other invite: exit %d, stderr %q", other.code, other.stderr)
+	}
+}
+
+// Proves SPEC §4 "Pairing" step 2: without --agree-tos, init opens no
+// account and makes no key.
+func TestInitNeedsAgreement(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	r := runMain(t, "init", newInvite(t), "--state", stateDir, "--authority", "https://127.0.0.1:1/dir")
+	if r.code == 0 || r.stdout != "" {
+		t.Fatalf("exit %d, stdout %q", r.code, r.stdout)
+	}
+	if !strings.Contains(r.stderr, "subscriber agreement") {
+		t.Fatalf("stderr %q", r.stderr)
+	}
+	if _, err := os.Lstat(stateDir); !os.IsNotExist(err) {
+		t.Fatal("the state directory was made")
+	}
+}
+
+// Proves AGENTS.md rule 2 and SPEC §9: a mangled invite is refused with a
+// fixed line that does not repeat it, and nothing is made.
+func TestInitMangledInvite(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	invite := newInvite(t)
+	mangled := invite[:len(invite)-6] + "SECRET"
+	r := runMain(t, "init", mangled, "--agree-tos", "--state", stateDir)
+	if r.code == 0 || r.stdout != "" {
+		t.Fatalf("exit %d", r.code)
+	}
+	if strings.Contains(r.stderr, "SECRET") || strings.Contains(r.stderr, invite[20:40]) {
+		t.Fatalf("stderr repeats the invite: %q", r.stderr)
+	}
+	if _, err := os.Lstat(stateDir); !os.IsNotExist(err) {
+		t.Fatal("the state directory was made")
+	}
+}
+
+// Proves SPEC §9 and AGENTS.md rule 2: a bad flag, a missing invite, an
+// unknown command are answered with the fixed usage, exit 2, repeating
+// nothing.
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"SECRET-command"},
+		{"init", "--SECRET-flag", "x"},
+		{"init", "--agree-tos"},
+		{"init", "a", "b", "--agree-tos"},
+		{"init", "x", "--authority", "https://ca.example.test/", "--staging", "--agree-tos"},
+		{"run", "SECRET-arg"},
+		{"run", "--dial", "SECRET host:1"},
+		{"names", "--socket"},
+	} {
+		r := runMain(t, args...)
+		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || !strings.HasPrefix(r.stderr, "usage: ") {
+			t.Errorf("%q: exit %d, stderr %q", args, r.code, r.stderr)
+		}
+	}
+}
+
+func stubNames() *control.Names {
+	return &control.Names{
+		Tunnel: control.TunnelUp,
+		Grant:  &control.Grant{Serial: 7, Signed: 1_800_000_000, Expires: 1_802_592_000},
+		Names: []control.Name{
+			{Name: "app.example.test", Mode: "open", Port: 8080, Served: true, Certificate: control.CertificateValid, Expires: 1_800_518_400},
+			{Name: "wiki.example.test", Mode: "link", Port: 8081, Certificate: control.CertificateNone},
+		},
+	}
+}
+
+// Proves SPEC §9: `portal-blue names` asks the service over its control
+// socket and prints the tunnel's state, the grant and each name.
+func TestNamesPrintsTable(t *testing.T) {
+	path := sockPath(t)
+	s, err := control.Listen(control.Config{Path: path, Handler: func(control.Request) []byte {
+		b, _ := stubNames().Marshal()
+		return b
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := runMain(t, "names", "--socket", path)
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	for _, want := range []string{"tunnel  up", "serial 7", "app.example.test", "valid until 2027-01-21T", "wiki.example.test", "link", "8081", "none"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Fatalf("output lacks %q:\n%s", want, r.stdout)
+		}
+	}
+}
+
+// Proves SPEC §9: `portal-blue names` with no service prints a fixed line
+// and exits non-zero.
+func TestNamesNoService(t *testing.T) {
+	path := sockPath(t)
+	r := runMain(t, "names", "--socket", path)
+	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "not running") || strings.Contains(r.stderr, path) {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+}
+
+// Proves SPEC §9: `portal-blue run` on a state directory that was never set
+// up exits non-zero with a fixed line, and makes no directory.
+func TestRunNotInitialised(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "state")
+	r := runMain(t, "run", "--state", missing, "--socket", sockPath(t))
+	if r.code != 1 || !strings.Contains(r.stderr, "run init") || strings.Contains(r.stderr, missing) {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatal("run made the state directory")
+	}
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r = runMain(t, "run", "--state", empty, "--socket", sockPath(t))
+	if r.code != 1 || !strings.Contains(r.stderr, "run init") {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+}
+
+// Proves SPEC §9 and §10: `portal-blue run` on a set-up state directory
+// serves its control socket while it tries to reach red; `names` reports
+// the tunnel down and no grant; what a library writes to the standard log
+// becomes one fixed line; the service stops cleanly when told to, and
+// removes its socket. (A run with a red and a grant is the integrator's
+// end-to-end test.)
+func TestRunServesControlSocket(t *testing.T) {
+	p := startPebble(t)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	if r := runMain(t, "init", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
+		t.Fatalf("init: exit %d: %s", r.code, r.stderr)
+	}
+
+	// A red that accepts and never answers: the tunnel stays down.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	var held []net.Conn
+	var heldMu sync.Mutex
+	go func() {
+		for {
+			c, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			heldMu.Lock()
+			held = append(held, c)
+			heldMu.Unlock()
+		}
+	}()
+	defer func() {
+		heldMu.Lock()
+		for _, c := range held {
+			c.Close()
+		}
+		heldMu.Unlock()
+	}()
+
+	path := sockPath(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out, errb lockedBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--socket", path, "--dial", silent.Addr().String()}, strings.NewReader(""), &out, &errb)
+	}()
+
+	var names result
+	testutil.Eventually(t, within, "names answers", func() bool {
+		names = runMain(t, "names", "--socket", path)
+		return names.code == 0
+	})
+	if !strings.Contains(names.stdout, "tunnel  down") || !strings.Contains(names.stdout, "grant   none") {
+		t.Fatalf("names:\n%s", names.stdout)
+	}
+
+	log.Print("SECRET from a library")
+	testutil.Eventually(t, within, "the standard log's line", func() bool {
+		return strings.Contains(errb.String(), stdLogMessage)
+	})
+	if strings.Contains(errb.String(), "SECRET") {
+		t.Fatal("the standard log's text reached the log")
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("run exit %d: %s", code, errb.String())
+		}
+	case <-time.After(within):
+		t.Fatal("run did not stop")
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("socket left after run stopped")
+	}
+}
