@@ -283,7 +283,7 @@ func startPebble(opts PebbleOptions) (*Pebble, error) {
 	}
 }
 
-func (p *Pebble) issuerRoots() (*x509.CertPool, error) {
+func (p *Pebble) issuerRootPEM() ([]byte, error) {
 	resp, err := apiClient(p.APIRoots).Get(p.managementURL + "/roots/0")
 	if err != nil {
 		return nil, err
@@ -296,8 +296,16 @@ func (p *Pebble) issuerRoots() (*x509.CertPool, error) {
 	if err != nil {
 		return nil, err
 	}
+	return bytes.TrimSpace(body), nil
+}
+
+func (p *Pebble) issuerRoots() (*x509.CertPool, error) {
+	body, err := p.issuerRootPEM()
+	if err != nil {
+		return nil, err
+	}
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(bytes.TrimSpace(body)) {
+	if !pool.AppendCertsFromPEM(body) {
 		return nil, errors.New("testutil: /roots/0 held no certificate")
 	}
 	return pool, nil

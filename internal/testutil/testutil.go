@@ -96,6 +96,12 @@ func (p *Pebble) IssuerRoots() (*x509.CertPool, error) {
 	return p.issuerRoots()
 }
 
+// IssuerRootPEM returns the same root as IssuerRoots, as PEM, for a program
+// that keeps its own list of trusted roots, such as a browser.
+func (p *Pebble) IssuerRootPEM() ([]byte, error) {
+	return p.issuerRootPEM()
+}
+
 // Log returns what the authority has written so far, for a failing test to
 // show.
 func (p *Pebble) Log() string {
