@@ -1,9 +1,39 @@
 package blue
 
 import (
+	"context"
+	"crypto/tls"
 	"net"
 	"sync"
+	"time"
 )
+
+// handshake completes the TLS handshake on a browser's stream c, as a server
+// with cfg, and returns the TLS connection. The whole handshake, from the
+// first byte of the hello to the client's last message, must end within
+// limit of the call (SPEC §11): a stream on which no hello arrives, or a
+// handshake that stalls midway, is closed then, as is one that fails or is
+// refused, and so is every stream once ctx ends.
+//
+// http.Server would bound a handshake by the smallest of its read limits
+// (Server.tlsHandshakeTimeout: ReadHeaderTimeout here) and nothing else, so
+// blue does the handshake itself and hands the server finished connections.
+func handshake(ctx context.Context, c net.Conn, cfg *tls.Config, limit time.Duration, now func() time.Time) (*tls.Conn, bool) {
+	if err := c.SetDeadline(now().Add(limit)); err != nil {
+		_ = c.Close()
+		return nil, false
+	}
+	tc := tls.Server(c, cfg)
+	if err := tc.HandshakeContext(ctx); err != nil {
+		_ = c.Close()
+		return nil, false
+	}
+	if err := c.SetDeadline(time.Time{}); err != nil {
+		_ = c.Close()
+		return nil, false
+	}
+	return tc, true
+}
 
 // streamListener is the one listener the TLS server for browsers serves on.
 // Its Accept returns the connections handed to it: the tunnel's browser

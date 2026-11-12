@@ -21,14 +21,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
-// The TLS server's limits (SPEC §11).
-const (
-	handshakeLimit = 15 * time.Second
-	headerLimit    = 15 * time.Second
-	idleLimit      = 2 * time.Minute
-	maxHeaderBytes = 64 << 10
-)
-
 var (
 	errNoState      = errors.New("blue: config has no state directory")
 	errNoTunnelAddr = errors.New("blue: config has no tunnel address")
@@ -235,21 +227,32 @@ func (p *portal) runOnce(ctx context.Context) error {
 		certs.stop()
 	}()
 
-	fwd := newForwarder()
+	lim := p.cfg.limits()
+	// The data path's limits are kept by the network's deadlines, which run
+	// on the machine's clock; so they are measured on it too, not on
+	// Config.Clock, which only blue's rules about grants read.
+	fwd := newForwarder(p.log, lim, time.Now)
 	h := &handler{p: p, fwd: fwd}
+	hsConfig := &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		NextProtos:         []string{"h2", "http/1.1"},
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) },
+	}
 	srv := &http.Server{
 		Handler: h,
-		TLSConfig: &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			NextProtos:         []string{"h2", "http/1.1"},
-			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) },
-		},
-		// The server's handshake limit is the smallest of its read limits,
-		// which is ReadHeaderTimeout: ReadTimeout and WriteTimeout are not
-		// set, since a body or a response may take as long as it takes.
-		ReadHeaderTimeout: headerLimit,
-		IdleTimeout:       idleLimit,
-		MaxHeaderBytes:    maxHeaderBytes,
+		// Blue completes each handshake itself, within HandshakeLimit
+		// (handshake), and hands the server finished TLS connections. This
+		// configuration is never used for a handshake: a TLS configuration
+		// that offers h2 is how Serve is told to speak HTTP/2 on the
+		// connections whose handshake chose it.
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}},
+		// The server would bound a handshake by the smallest of its read
+		// limits, here ReadHeaderTimeout; its own handshake call finds the
+		// handshake done. ReadTimeout and WriteTimeout are not set, since a
+		// body or a response may take as long as it takes.
+		ReadHeaderTimeout: lim.header,
+		IdleTimeout:       lim.idle,
+		MaxHeaderBytes:    lim.maxHeaderBytes,
 		// The server's own log holds what clients sent; it is dropped.
 		ErrorLog:    log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -259,7 +262,7 @@ func (p *portal) runOnce(ctx context.Context) error {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		_ = srv.ServeTLS(ln, "", "")
+		_ = srv.Serve(ln)
 	}()
 	go func() {
 		// The one goroutine that sends reports; the hello went first, in
@@ -269,14 +272,20 @@ func (p *portal) runOnce(ctx context.Context) error {
 	}()
 	go func() {
 		defer wg.Done()
+		var handshakes sync.WaitGroup
+		defer handshakes.Wait()
 		for {
 			c, _, err := tb.Accept(ctx)
 			if err != nil {
 				return
 			}
-			if !ln.hand(c) {
-				return
-			}
+			handshakes.Add(1)
+			go func() {
+				defer handshakes.Done()
+				if tc, ok := handshake(ctx, c, hsConfig, lim.handshake, time.Now); ok {
+					ln.hand(tc)
+				}
+			}()
 		}
 	}()
 	// Stop everything in order: no new streams, no server, no handlers, no

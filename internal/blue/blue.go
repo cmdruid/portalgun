@@ -76,6 +76,71 @@ type Config struct {
 	// AlarmEvery is how often blue looks at the alarm's conditions that
 	// depend on time passing. Zero means one minute.
 	AlarmEvery time.Duration
+
+	// The data path's limits (SPEC §11). Zero means the value in the table
+	// of §11; a negative value is treated as zero.
+
+	// HandshakeLimit is how long a browser's TLS handshake may take, from
+	// the moment red opens its stream. Zero means 15 seconds.
+	HandshakeLimit time.Duration
+	// HeaderLimit is how long a request's headers may take to arrive. Zero
+	// means 15 seconds.
+	HeaderLimit time.Duration
+	// IdleLimit is how long a connection may wait for its next request.
+	// Zero means two minutes.
+	IdleLimit time.Duration
+	// MaxHeaderBytes is the most a request's headers may hold. Zero means
+	// 64 kB.
+	MaxHeaderBytes int
+	// ServiceWait is how long blue waits for a service to begin its answer
+	// once the request has been sent; then it answers 504. Zero means 120
+	// seconds.
+	ServiceWait time.Duration
+	// BodyRate and BodyWindow are the slowest request body accepted: each
+	// BodyWindow of time spent waiting for the browser must bring at least
+	// BodyWindow × BodyRate bytes (BodyRate in bytes a second). Zero means
+	// 1000 bytes a second and 30 seconds.
+	BodyRate   int
+	BodyWindow time.Duration
+}
+
+// limits are the data path's limits with the defaults filled in.
+type limits struct {
+	handshake, header, idle time.Duration
+	maxHeaderBytes          int
+	serviceWait             time.Duration
+	bodyRate                int64
+	bodyWindow              time.Duration
+}
+
+// The defaults of SPEC §11.
+const (
+	defaultHandshakeLimit = 15 * time.Second
+	defaultHeaderLimit    = 15 * time.Second
+	defaultIdleLimit      = 2 * time.Minute
+	defaultMaxHeaderBytes = 64 << 10
+	defaultServiceWait    = 120 * time.Second
+	defaultBodyRate       = 1000
+	defaultBodyWindow     = 30 * time.Second
+)
+
+func orDefault[T time.Duration | int](v, def T) T {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+func (c Config) limits() limits {
+	return limits{
+		handshake:      orDefault(c.HandshakeLimit, defaultHandshakeLimit),
+		header:         orDefault(c.HeaderLimit, defaultHeaderLimit),
+		idle:           orDefault(c.IdleLimit, defaultIdleLimit),
+		maxHeaderBytes: orDefault(c.MaxHeaderBytes, defaultMaxHeaderBytes),
+		serviceWait:    orDefault(c.ServiceWait, defaultServiceWait),
+		bodyRate:       int64(orDefault(c.BodyRate, defaultBodyRate)),
+		bodyWindow:     orDefault(c.BodyWindow, defaultBodyWindow),
+	}
 }
 
 // Keys are a portal's public halves, which the admin registers at pairing.
@@ -198,11 +263,28 @@ func New(cfg Config) (*Blue, error) {
 //
 // Requests. A request's host (the authority in HTTP/2) must be the name of
 // its connection's handshake (names.FromHost equal to the handshake's name);
-// otherwise blue answers 421 and forwards nothing. A request that passes is
+// otherwise blue answers 421 and forwards nothing. CONNECT gets 405, and a
+// request with an Upgrade header that is not a WebSocket's (a GET over
+// HTTP/1.1 whose Upgrade header is the one word "websocket" and whose
+// Connection header names "upgrade") gets 400. A request that passes is
 // forwarded to 127.0.0.1 at the entry's port, by plain HTTP, with the host
-// unchanged and the response streamed as it arrives. Blue dials the address
-// 127.0.0.1 itself, never a name. If the service cannot be reached blue
-// answers 502.
+// that was checked and the response streamed as it arrives. Blue dials the
+// address 127.0.0.1 itself, never a name.
+//
+// On the way blue removes every request header whose name, in lower case and
+// with each "_" read as "-", is "forwarded" or "x-real-ip" or begins
+// "x-forwarded-" or "x-portalgun-", and sets X-Forwarded-For to the browser's
+// address that red gave, and X-Forwarded-Proto to "https". It adds nothing
+// else to a request and nothing to an answer: no Via, no Server, and no
+// content type for an answer the service sent without one. A service's 101
+// passes only in answer to a WebSocket upgrade, and only to WebSocket.
+//
+// Blue's own answers are fixed texts, each logged with the name (if it passed
+// the name rules) and the rule: 502 when the service cannot be reached, 504
+// when it has not begun to answer within ServiceWait, and 408 (closing an
+// HTTP/1 connection, ending an HTTP/2 stream) for a request body slower than
+// BodyRate over BodyWindow of time spent waiting for the browser. The other
+// limits of Config hold for each browser connection.
 func (b *Blue) Run(ctx context.Context) error {
 	return b.impl.run(ctx)
 }

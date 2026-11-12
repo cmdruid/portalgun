@@ -5,24 +5,59 @@ import (
 	"errors"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// Fixed bodies. Nothing a client or a service sent is ever put in a
-// response blue makes itself.
+// Blue's own answers (SPEC §11): each a short fixed text. Nothing a client or
+// a service sent is ever put in an answer blue makes itself.
 const (
-	bodyMisdirected = "misdirected request\n"
-	bodyBadGateway  = "bad gateway\n"
-	bodyClosing     = "service unavailable\n"
+	bodyMisdirected    = "misdirected request\n"
+	bodyBadRequest     = "bad request\n"
+	bodyNotAllowed     = "method not allowed\n"
+	bodyRequestTimeout = "request timeout\n"
+	bodyBadGateway     = "bad gateway\n"
+	bodyGatewayTimeout = "gateway timeout\n"
+	bodyClosing        = "service unavailable\n"
 )
 
-// handler applies the request rule and forwards what passes.
+// The rules that blue's own answers apply, as the fixed words its log names
+// them by.
+const (
+	ruleClosing     = "stopping"
+	ruleMisdirected = "host is not the handshake's name"
+	ruleUpgrade     = "upgrade is not a websocket's"
+	ruleConnect     = "connect"
+	ruleSlowBody    = "request body too slow"
+	ruleUnreachable = "service cannot be reached"
+	ruleBadAnswer   = "service answer refused"
+	ruleServiceWait = "service did not answer in time"
+)
+
+var (
+	errNoPort = errors.New("blue: no service port for this request")
+	// errUnreachable replaces every error of dialling a service, so that a
+	// dial that timed out is never taken for a service that did not answer.
+	errUnreachable = errors.New("blue: the service cannot be reached")
+	// errSwitch refuses a service's 101 that does not answer a WebSocket
+	// upgrade with a WebSocket.
+	errSwitch = errors.New("blue: the service switched protocols unasked")
+	// errSlowBody ends a request whose body is slower than the limit.
+	errSlowBody = errors.New("blue: request body too slow")
+	// errBodyEnded is what a read of a body returns once the request is over.
+	errBodyEnded = errors.New("blue: request body read after the request ended")
+)
+
+// handler applies the request rules and forwards what passes.
 type handler struct {
 	p   *portal
 	fwd *forwarder
@@ -36,19 +71,44 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		fixed(w, http.StatusServiceUnavailable, bodyClosing)
+		h.fwd.refuse(w, r, names.Name{}, http.StatusServiceUnavailable, bodyClosing, ruleClosing)
 		return
 	}
 	h.active.Add(1)
 	h.mu.Unlock()
 	defer h.active.Done()
 
-	port, ok := h.p.route(r)
+	name, port, ok := h.p.route(r)
 	if !ok {
-		fixed(w, http.StatusMisdirectedRequest, bodyMisdirected)
+		h.fwd.refuse(w, r, name, http.StatusMisdirectedRequest, bodyMisdirected, ruleMisdirected)
 		return
 	}
-	h.fwd.serve(w, r, port)
+	up, code := requestShape(r.Method, r.ProtoMajor, r.ProtoMinor, r.Header)
+	switch code {
+	case http.StatusMethodNotAllowed:
+		h.fwd.refuse(w, r, name, code, bodyNotAllowed, ruleConnect)
+		return
+	case http.StatusBadRequest:
+		h.fwd.refuse(w, r, name, code, bodyBadRequest, ruleUpgrade)
+		return
+	}
+	h.fwd.serve(w, r, target{port: port, name: name, websocket: up == upgradeWebSocket})
+}
+
+// requestShape is the rule for what a request may ask of blue (SPEC §11):
+// CONNECT is refused with 405, in HTTP/1.1 and HTTP/2 alike, and so is the
+// extended CONNECT of HTTP/2; an upgrade that is not a WebSocket's is refused
+// with 400 (upgradeOf). It returns the upgrade asked for, and 0 or the status
+// of the refusal.
+func requestShape(method string, major, minor int, h http.Header) (upgrade, int) {
+	if method == http.MethodConnect {
+		return upgradeNone, http.StatusMethodNotAllowed
+	}
+	up := upgradeOf(method, major, minor, h)
+	if up == upgradeRefused {
+		return up, http.StatusBadRequest
+	}
+	return up, 0
 }
 
 // closeAndWait refuses further requests and waits for those under way.
@@ -62,24 +122,24 @@ func (h *handler) closeAndWait() {
 // route is the request rule (SPEC §5): the request's host (names.FromHost)
 // must equal its connection's handshake name (names.FromHandshake), and the
 // grant in force at this moment must still serve that name. It returns the
-// entry's port.
-func (p *portal) route(r *http.Request) (int, bool) {
+// handshake's name whenever it passed the name rules, and the entry's port.
+func (p *portal) route(r *http.Request) (names.Name, int, bool) {
 	if r.TLS == nil {
-		return 0, false
+		return names.Name{}, 0, false
 	}
 	hs, err := names.FromHandshake(r.TLS.ServerName)
 	if err != nil {
-		return 0, false
+		return names.Name{}, 0, false
 	}
 	host, err := names.FromHost(r.Host)
 	if err != nil || host != hs {
-		return 0, false
+		return hs, 0, false
 	}
 	e, ok := lookupServed(p.inForce(), hs)
 	if !ok {
-		return 0, false
+		return hs, 0, false
 	}
-	return e.Port, true
+	return hs, e.Port, true
 }
 
 func fixed(w http.ResponseWriter, code int, body string) {
@@ -89,28 +149,144 @@ func fixed(w http.ResponseWriter, code int, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
+// removedRequestHeader is the rule for the request headers blue removes
+// (SPEC §6, §10, §11): with the name put in lower case and each "_" read as
+// "-", "forwarded", "x-real-ip", and every name that begins "x-forwarded-" or
+// "x-portalgun-".
+func removedRequestHeader(name string) bool {
+	n := strings.ReplaceAll(strings.ToLower(name), "_", "-")
+	return n == "forwarded" || n == "x-real-ip" ||
+		strings.HasPrefix(n, "x-forwarded-") || strings.HasPrefix(n, "x-portalgun-")
+}
+
+// upgrade is what a request asks for by its Upgrade header.
+type upgrade int
+
+const (
+	upgradeNone upgrade = iota
+	upgradeWebSocket
+	upgradeRefused
+)
+
+// upgradeOf is the rule for upgrades (SPEC §10, §11): a request with no
+// Upgrade header asks for none; one with an Upgrade header is a WebSocket's
+// if it is a GET over HTTP/1.1 whose Upgrade header is the one token
+// "websocket", in any case, and whose Connection header names "upgrade";
+// any other is refused.
+func upgradeOf(method string, major, minor int, h http.Header) upgrade {
+	vals, ok := h["Upgrade"]
+	if !ok {
+		return upgradeNone
+	}
+	if method != http.MethodGet || major != 1 || minor != 1 || len(vals) != 1 ||
+		!asciiFold(strings.Trim(vals[0], " \t"), "websocket") || !hasToken(h["Connection"], "upgrade") {
+		return upgradeRefused
+	}
+	return upgradeWebSocket
+}
+
+// isWebSocketAnswer reports whether a service's 101 switches to WebSocket:
+// its Upgrade header is the one token "websocket" and its Connection header
+// names "upgrade".
+func isWebSocketAnswer(h http.Header) bool {
+	vals := h["Upgrade"]
+	return len(vals) == 1 && asciiFold(strings.Trim(vals[0], " \t"), "websocket") && hasToken(h["Connection"], "upgrade")
+}
+
+// asciiFold reports whether a and b are equal when ASCII letters are put in
+// lower case; other bytes, and so every non-ASCII letter, must be equal.
+func asciiFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
+}
+
+// hasToken reports whether one of the comma-separated lists in vals holds
+// token, ASCII letters in any case.
+func hasToken(vals []string, token string) bool {
+	for _, v := range vals {
+		for t := range strings.SplitSeq(v, ",") {
+			if asciiFold(strings.Trim(t, " \t"), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// visitor returns the address to forward as X-Forwarded-For: the browser's
+// address that red gave at the start of the stream, without its port, in its
+// canonical form (an IPv4 address mapped into IPv6 as plain IPv4). remote is
+// the request's RemoteAddr, which is the stream's RemoteAddr, which the
+// tunnel sets from red's opening line.
+func visitor(remote string) (string, bool) {
+	ap, err := netip.ParseAddrPort(remote)
+	if err != nil || !ap.Addr().IsValid() {
+		return "", false
+	}
+	return ap.Addr().Unmap().WithZone("").String(), true
+}
+
 // forwarder sends requests to services on 127.0.0.1, by plain HTTP.
 type forwarder struct {
 	proxy     *httputil.ReverseProxy
 	transport *http.Transport
+	log       *slog.Logger
+	lim       limits
+	// now is the machine's clock, which the network's deadlines run on.
+	now func() time.Time
 }
 
-// portKey carries the entry's port from the handler to the proxy's Rewrite
-// and its transport's dialer, in the request's context.
-type portKey struct{}
+// target is where a request that passed the rules goes.
+type target struct {
+	port      int
+	name      names.Name
+	websocket bool
+}
 
-var errNoPort = errors.New("blue: no service port for this request")
+// exchange is one forwarded request, carried in its context from serve to
+// the proxy's hooks and its transport's dialer.
+type exchange struct {
+	target
+	w     http.ResponseWriter
+	meter *bodyMeter // nil without a body to meter
+	// answered is set once blue has made an answer of its own, and logged it.
+	answered bool
+}
+
+type exchangeKey struct{}
+
+func exchangeFrom(ctx context.Context) *exchange {
+	ex, _ := ctx.Value(exchangeKey{}).(*exchange)
+	return ex
+}
 
 func portFrom(ctx context.Context) (int, bool) {
-	port, ok := ctx.Value(portKey{}).(int)
-	return port, ok && port >= 1 && port <= 65535
+	ex := exchangeFrom(ctx)
+	if ex == nil {
+		return 0, false
+	}
+	return ex.port, ex.port >= 1 && ex.port <= 65535
 }
 
 func loopback(port int) string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 
-func newForwarder() *forwarder {
+func newForwarder(lg *slog.Logger, lim limits, now func() time.Time) *forwarder {
 	var d net.Dialer
 	t := &http.Transport{
 		Proxy: nil, // never a proxy from the environment
@@ -121,28 +297,35 @@ func newForwarder() *forwarder {
 			if !ok {
 				return nil, errNoPort
 			}
-			return d.DialContext(ctx, "tcp4", loopback(port))
+			c, err := d.DialContext(ctx, "tcp4", loopback(port))
+			if err != nil {
+				return nil, errUnreachable
+			}
+			return c, nil
 		},
 		// Pass bodies through as the service sent them.
 		DisableCompression:  true,
 		MaxIdleConnsPerHost: 16,
-		IdleConnTimeout:     idleLimit,
+		IdleConnTimeout:     lim.idle,
+		// How long a service may take to begin its answer once the request
+		// is sent (SPEC §11); then the round trip ends with a timeout error.
+		ResponseHeaderTimeout: lim.serviceWait,
 	}
-	f := &forwarder{transport: t}
+	f := &forwarder{transport: t, log: lg, lim: lim, now: now}
 	f.proxy = &httputil.ReverseProxy{
-		Rewrite:       rewrite,
-		Transport:     t,
-		FlushInterval: -1,
-		ErrorLog:      log.New(io.Discard, "", 0),
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			fixed(w, http.StatusBadGateway, bodyBadGateway)
-		},
+		Rewrite:        rewrite,
+		Transport:      t,
+		FlushInterval:  -1,
+		ErrorLog:       log.New(io.Discard, "", 0),
+		ModifyResponse: modifyResponse,
+		ErrorHandler:   f.failed,
 	}
 	return f
 }
 
-// rewrite builds the request to the service. Header changes of later steps
-// go here: it runs after the hop-by-hop headers have been removed.
+// rewrite builds the request to the service. It runs after the proxy has
+// removed the hop-by-hop headers, those the client named in Connection among
+// them, so nothing a client names there can undo what it does.
 func rewrite(pr *httputil.ProxyRequest) {
 	port, ok := portFrom(pr.In.Context())
 	if !ok {
@@ -151,11 +334,125 @@ func rewrite(pr *httputil.ProxyRequest) {
 	}
 	pr.Out.URL.Scheme = "http"
 	pr.Out.URL.Host = loopback(port)
+	// The proxy re-encodes a query it finds unparsable, which can drop
+	// parameters; blue reads no query, and passes it as it came.
+	pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+	// The host forwarded is the one the request rule checked: the Host of
+	// HTTP/1.1, the authority of HTTP/2. A separate host field that an
+	// HTTP/2 request carries beside its authority is discarded.
 	pr.Out.Host = pr.In.Host
+	delete(pr.Out.Header, "Host")
+	for k := range pr.Out.Header {
+		if removedRequestHeader(k) {
+			delete(pr.Out.Header, k)
+		}
+	}
+	// What blue sets, and nothing else (SPEC §11).
+	if v, ok := visitor(pr.In.RemoteAddr); ok {
+		pr.Out.Header.Set("X-Forwarded-For", v)
+	}
+	pr.Out.Header.Set("X-Forwarded-Proto", "https")
 }
 
-func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, port int) {
-	f.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), portKey{}, port)))
+// modifyResponse sees a service's answer before anything of it is written.
+func modifyResponse(res *http.Response) error {
+	ex := exchangeFrom(res.Request.Context())
+	if ex == nil {
+		return errNoPort
+	}
+	// A 101 gives the service the connection: only a WebSocket's answer to a
+	// WebSocket upgrade may have it.
+	if res.StatusCode == http.StatusSwitchingProtocols && (!ex.websocket || !isWebSocketAnswer(res.Header)) {
+		return errSwitch
+	}
+	// An answer the service sent without a content type goes without one:
+	// a nil value keeps the server from guessing one from the body. (Date is
+	// still added when the service sent none; that is the server's, and
+	// alters nothing the service said.)
+	if _, ok := res.Header["Content-Type"]; !ok {
+		ex.w.Header()["Content-Type"] = nil
+	}
+	return nil
+}
+
+// failed answers a request that could not be forwarded, or whose answer was
+// refused, before anything of an answer was written.
+func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
+	ex := exchangeFrom(r.Context())
+	if ex == nil {
+		fixed(w, http.StatusBadGateway, bodyBadGateway)
+		return
+	}
+	switch {
+	case ex.meter != nil && ex.meter.broke():
+		ex.answered = true
+		f.refuse(w, r, ex.name, http.StatusRequestTimeout, bodyRequestTimeout, ruleSlowBody)
+	case r.Context().Err() != nil:
+		// The client has gone: there is nobody to answer.
+	case isServiceWait(err):
+		f.refuse(w, r, ex.name, http.StatusGatewayTimeout, bodyGatewayTimeout, ruleServiceWait)
+	case errors.Is(err, errUnreachable), errors.Is(err, errNoPort):
+		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleUnreachable)
+	default:
+		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleBadAnswer)
+	}
+}
+
+// isServiceWait reports whether a round trip ended because the service did
+// not begin its answer within ServiceWait: the transport's timeout error.
+// Dial errors are replaced by errUnreachable, which is no timeout, and no
+// other deadline is set on the round trip.
+func isServiceWait(err error) bool {
+	if errors.Is(err, errUnreachable) {
+		return false
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// refuse writes one of blue's own answers and logs it: the name only if it
+// passed the name rules, and the rule's fixed word; nothing of the request.
+// A refusal over HTTP/1 for a body too slow closes the connection; over
+// HTTP/2 the stream ends with the answer (a Connection header there would
+// close every other stream of the connection too).
+func (f *forwarder) refuse(w http.ResponseWriter, r *http.Request, name names.Name, code int, body, rule string) {
+	f.logAnswer(name, code, rule)
+	if code == http.StatusRequestTimeout && r.ProtoMajor == 1 {
+		w.Header().Set("Connection", "close")
+	}
+	fixed(w, code, body)
+}
+
+func (f *forwarder) logAnswer(name names.Name, code int, rule string) {
+	if name.IsZero() {
+		f.log.Info("request answered by blue", "status", code, "rule", rule)
+		return
+	}
+	f.log.Info("request answered by blue", "name", name.String(), "status", code, "rule", rule)
+}
+
+func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target) {
+	ex := &exchange{target: t, w: w}
+	out := r.WithContext(context.WithValue(r.Context(), exchangeKey{}, ex))
+	// After an upgrade there is no request body rule; an upgrade request's
+	// body is not metered, so that no read deadline of blue's is left on a
+	// connection the service then talks over.
+	if !t.websocket && r.Body != nil && r.Body != http.NoBody {
+		ex.meter = newBodyMeter(r.Body, r.ContentLength, http.NewResponseController(w), f.lim, f.now)
+		out.Body = ex.meter
+	}
+	defer func() {
+		if ex.meter == nil {
+			return
+		}
+		// Runs as well when the proxy ends a response under way by panicking
+		// (http.ErrAbortHandler), which closes the HTTP/1 connection or
+		// resets the HTTP/2 stream.
+		if ex.meter.finish() && !ex.answered {
+			f.logAnswer(t.name, http.StatusRequestTimeout, ruleSlowBody)
+		}
+	}()
+	f.proxy.ServeHTTP(w, out)
 }
 
 func (f *forwarder) close() {
