@@ -165,12 +165,15 @@ func TestGrantRefusals(t *testing.T) {
 				t.Fatalf("remembered grant changed to %+v", s.Grant)
 			}
 			wantRefusal(t, s, uint64(i+1), "grant", c.serial, c.reason, now)
-			if got := u.log.count("grant refused"); got != i+1 {
-				t.Fatalf("logged %d refusals; want %d", got, i+1)
+			// The clock stands still: only the first refusal of the
+			// interval is logged (TestRefusalFloodCostsLittle).
+			if got := u.log.count("grant refused"); got != 1 {
+				t.Fatalf("logged %d refusals; want 1", got)
 			}
 		})
 	}
-	// Proves SPEC §4: the refusals are kept on disk, in the same file.
+	// Proves SPEC §4: the refusals are kept on disk, in the same file, at the latest when blue stops.
+	u.p.finalWrite()
 	m, err := readMemory(u.dir)
 	if err != nil {
 		t.Fatal(err)
@@ -394,7 +397,8 @@ func TestTimeFromFloor(t *testing.T) {
 
 // Proves SPEC §4: blue's memory survives a restart: a lower serial number is
 // still refused, the floor does not go back with a clock set back, and the
-// restarted portal holds no grant until one arrives.
+// restarted portal holds the grant it last accepted (SPEC §7) before red
+// sends one.
 func TestMemorySurvivesRestart(t *testing.T) {
 	u := newUnit(t)
 	if !u.p.applyGrant(u.grantEnv(10, nil), nil) {
@@ -404,8 +408,8 @@ func TestMemorySurvivesRestart(t *testing.T) {
 
 	back := testutil.NewClock(u.clock.Now().Add(-7 * day))
 	p := u.open(back)
-	if p.inForce() != nil {
-		t.Fatal("a restarted portal has a grant in force before red sends one")
+	if g := p.inForce(); g == nil || g.Serial != 10 {
+		t.Fatal("a restarted portal does not hold the grant it last accepted")
 	}
 	s := p.status()
 	if s.Grant != before.Grant || s.Floor < before.Floor {
@@ -432,7 +436,7 @@ func TestGrantNotRecordedIsRefused(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	p := f.blue.impl
 	p.judge.Lock()
-	p.write = func([]byte) error { return errors.New("disk full") }
+	p.write = func(string, []byte) error { return errors.New("disk full") }
 	p.judge.Unlock()
 	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
 	testutil.Eventually(t, within, "grant refused", func() bool { return f.log.count("grant refused") == 1 })

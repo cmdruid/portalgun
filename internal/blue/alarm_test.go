@@ -355,17 +355,18 @@ func TestAlarmQueueFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Nothing runs the alarm program: Run has not been called.
-	for range alarmQueue + 2 {
+	const n = certificateRoom + 2
+	for range n {
 		p.raise(alarmCertificate, "app.example.test")
 	}
-	if got := p.status().Alarms; got != alarmQueue+2 {
-		t.Fatalf("alarms %d; want %d", got, alarmQueue+2)
+	if got := p.status().Alarms; got != n {
+		t.Fatalf("alarms %d; want %d", got, n)
 	}
-	if n := u.log.count("alarm not passed to the alarm program"); n != 2 {
-		t.Fatalf("%d alarms logged as not passed on; want 2", n)
+	if got := u.log.count("alarm not passed to the alarm program"); got != 2 {
+		t.Fatalf("%d alarms logged as not passed on; want 2", got)
 	}
-	if n := raised(u.log, alarmCertificate, "app.example.test"); n != alarmQueue+2 {
-		t.Fatalf("%d alarms logged; want %d", n, alarmQueue+2)
+	if got := raised(u.log, alarmCertificate, "app.example.test"); got != n {
+		t.Fatalf("%d alarms logged; want %d", got, n)
 	}
 }
 

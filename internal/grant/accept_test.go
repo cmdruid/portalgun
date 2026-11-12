@@ -380,7 +380,12 @@ func TestFloorHoldsAgainstClockSetBack(t *testing.T) {
 	if g.Value(c) != signed+90 {
 		t.Fatalf("lowered: %d", g.Value(c))
 	}
-	// Proves SPEC §4: raising with a newer signing time lifts the floor.
+	// Proves SPEC §4: raising with a signing time ahead of the portal's own time does not lift the floor past it.
+	if h := f.Raise(signed+5000, c); h.Value(c) != signed+90 {
+		t.Fatalf("lifted past the portal's time: %d", h.Value(c))
+	}
+	// Proves SPEC §4: raising with a newer signing time lifts the floor, as far as the portal's own time.
+	c.SetWall(time.Unix(signed+6000, 0))
 	h := f.Raise(signed+5000, c)
 	if h.Value(c) != signed+5000 {
 		t.Fatalf("not lifted: %d", h.Value(c))
@@ -428,7 +433,7 @@ func TestFloorFrom(t *testing.T) {
 func TestFloorClockBehind(t *testing.T) {
 	c := testutil.NewClock(epoch)
 	now := epoch.Unix()
-	f := Floor{}.Raise(now+100, c)
+	f := FloorFrom(now+100, c)
 	for _, row := range []struct {
 		slack int64
 		want  bool
@@ -484,5 +489,40 @@ func TestScenarioClockSetBack(t *testing.T) {
 	}
 	if _, err := AcceptGrant(old, []byte("old"), held, floor.Now(c)); err != ErrExpired {
 		t.Fatalf("old grant: got %v; want ErrExpired", err)
+	}
+}
+
+// Proves SPEC §4: the floor is raised only as far as the portal's own time,
+// so that something signed ahead of it cannot walk the floor forward.
+func TestFloorRaiseRule(t *testing.T) {
+	const w = int64(1_700_000_000)
+	for _, row := range []struct {
+		name                string
+		signed, floor, wall int64
+		want                int64
+	}{
+		// Proves SPEC §4: a signing time behind the floor leaves the floor where it is.
+		{"signed behind floor", w - 100, w, w - 50, w},
+		// Proves SPEC §4: a signing time between the floor and the wall clock lifts the floor to it.
+		{"signed below wall", w + 50, w, w + 100, w + 50},
+		// Proves SPEC §4: a signing time ahead of the wall clock lifts the floor only to the wall clock.
+		{"signed ahead of wall", w + 120, w, w + 10, w + 10},
+		// Proves SPEC §4: a signing time ahead of both, with the wall clock set back, leaves the floor where it is.
+		{"signed ahead, wall behind", w + 120, w, w - 3600, w},
+		// Proves SPEC §4: with no floor, a signing time ahead of the wall clock sets the floor to the wall clock.
+		{"no floor, signed ahead", w + 120, 0, w, w},
+		// Proves SPEC §4: with no floor, a signing time behind the wall clock sets the floor to it.
+		{"no floor, signed behind", w - 10, 0, w, w - 10},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if got := RaisedFloor(row.signed, row.floor, row.wall); got != row.want {
+				t.Fatalf("RaisedFloor(%d, %d, %d) = %d; want %d", row.signed, row.floor, row.wall, got, row.want)
+			}
+			c := testutil.NewClock(time.Unix(row.wall, 0))
+			got := FloorFrom(row.floor, c).Raise(row.signed, c).Value(c)
+			if got != row.want {
+				t.Fatalf("Raise(%d) with floor %d and wall %d: %d; want %d", row.signed, row.floor, row.wall, got, row.want)
+			}
+		})
 	}
 }

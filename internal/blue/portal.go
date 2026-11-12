@@ -45,17 +45,23 @@ type portal struct {
 	// newCerts makes the certificate source for Run; newMagic unless a test
 	// replaces it.
 	newCerts certSourceFactory
-	// write replaces the memory file; a write to the state directory unless
-	// a test replaces it.
-	write func([]byte) error
+	// write replaces a file of the state directory (the memory file, the
+	// stored grant, the stored statement); a write to the state directory
+	// unless a test replaces it.
+	write func(name string, data []byte) error
 
 	ran atomic.Bool
 	// up is true while the tunnel is set up.
 	up atomic.Bool
 
 	// grant is the grant last accepted, or nil. It is in force only while
-	// blue's time is before its expiry (inForce).
+	// blue's time is before its expiry (inForce). It is set only under mu,
+	// with the memory that records it.
 	grant atomic.Pointer[grant.Grant]
+	// stmt is the statement blue holds on file: the one last accepted, or
+	// nil if none was, or its stored copy could not be read at start. It is
+	// set only under mu, with the memory that records it.
+	stmt atomic.Pointer[grant.Statement]
 
 	// judge is held while a grant or statement is judged and recorded, so
 	// that one acceptance or refusal is recorded at a time. It is taken
@@ -67,10 +73,21 @@ type portal struct {
 	mem   memory      // what blue remembers, as last written or to be written
 	floor grant.Floor // blue's time floor
 
+	// What refuse keeps, guarded by mu, to write and log refusals at most
+	// once every RefusalWriteEvery: when a refusal was last written or
+	// logged (measured time), whether one ever was, and how many refusals
+	// have not been logged since.
+	refusalOut       time.Duration
+	refusalOutSet    bool
+	refusalsUnlogged uint64
+
 	// wmu is held from taking a copy of mem to write until the write is
 	// done (and, for an acceptance, taken up), so that writes of the memory
 	// file never cross. It is taken after judge and before mu.
 	wmu sync.Mutex
+	// refusedOnDisk is the count of refusals in the memory file as last
+	// written. Guarded by wmu.
+	refusedOnDisk uint64
 
 	// conns is the current tunnel's registry of browser connections, or
 	// nil while there is no tunnel. Guarded by mu.
@@ -84,8 +101,8 @@ type portal struct {
 	reportNudge chan struct{}
 	checkNudge  chan struct{}
 	servedNudge chan struct{}
-	// alarmQ holds the lines waiting for cfg.Alarm.
-	alarmQ chan string
+	// alarms holds the lines waiting for cfg.Alarm.
+	alarms *alarmQueue
 
 	// amu guards alarmStates, what is kept to decide when to raise each
 	// kind of alarm. It is never held while anything else is taken.
@@ -135,21 +152,23 @@ func newPortal(cfg Config) (*portal, error) {
 		reportNudge: make(chan struct{}, 1),
 		checkNudge:  make(chan struct{}, 1),
 		servedNudge: make(chan struct{}, 1),
-		alarmQ:      make(chan string, alarmQueue),
+		alarms:      newAlarmQueue(),
 		alarmStates: make(map[string]alarmEntry),
 	}
-	p.write = func(data []byte) error { return cfg.State.Write(memoryFile, data) }
+	p.write = cfg.State.Write
+	p.refusedOnDisk = mem.Refused
 	if p.mem.StateCreated == 0 {
 		// A new state directory, or one whose memory was written before
 		// blue kept this: it is set now, written before it is taken up, and
 		// kept for ever after.
 		next := p.mem
 		next.StateCreated = p.floor.Now(c)
-		if err := p.save(next); err != nil {
+		if err := p.persist(next, p.floor); err != nil {
 			return nil, errMemoryWrite
 		}
 		p.mem = next
 	}
+	p.loadStored()
 	p.checkClock()
 	return p, nil
 }
@@ -192,6 +211,11 @@ func (p *portal) run(ctx context.Context) error {
 	p.mu.Lock()
 	p.certs = certs
 	p.mu.Unlock()
+	// A grant in force from the state directory (loadStored) is served as
+	// soon as a tunnel is up: its certificates are kept across restarts.
+	if g := p.inForce(); g != nil {
+		certs.set(servedNames(g))
+	}
 
 	actx, stop := context.WithCancel(ctx)
 	// tunnels hands each tunnel that comes up to the reporting goroutine.
@@ -201,11 +225,15 @@ func (p *portal) run(ctx context.Context) error {
 	wg.Go(func() { p.checkLoop(actx) })
 	wg.Go(func() { p.reportLoop(actx, tunnels) })
 	wg.Go(func() { p.servedLoop(actx) })
+	wg.Go(func() { p.persistLoop(actx) })
 
 	p.reconnect(ctx, certs, tunnels)
 
 	stop()
 	wg.Wait()
+	// The time floor as measured, and the refusals not yet written, reach
+	// the disk once more as Run ends.
+	p.finalWrite()
 	// Last, the certificate source, when nothing is left to ask it.
 	p.mu.Lock()
 	p.certs = nil
@@ -360,9 +388,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 			// sends it on. It is judged as the one in the handshake was,
 			// against the key red proved then; one that fails is refused
 			// and counted, and the tunnel and the statement held stay.
-			if p.verifyStatement(m.Envelope, tb.RedKey()) == nil {
-				p.nudgeReport()
-			}
+			_ = p.verifyStatement(m.Envelope, tb.RedKey())
 		case tunnel.TypeDisplaced:
 			// Believed only as far as this: the tunnel ends, and the next
 			// attempt waits the longest delay (reconnect).
@@ -379,9 +405,13 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 // longer serves as they were served, and tells certs which names to keep. A
 // grant that fails is ignored and the one in force stays.
 func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
-	g := p.acceptGrant(envelope)
+	g, changed := p.acceptGrant(envelope)
 	if g == nil {
 		return false
+	}
+	if !changed {
+		// The grant in force again: there is nothing to do.
+		return true
 	}
 	p.sweepConns()
 	p.nudgeServed()

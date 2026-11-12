@@ -24,7 +24,10 @@ type reportInput struct {
 	portalKey string
 	now       int64 // blue's time
 	mem       memory
-	certs     []grant.Certificate // one for each name served, in any order
+	// grant is the grant in force and statement the statement held on
+	// file, each nil if there is none.
+	grant, statement *grant.Held
+	certs            []grant.Certificate // one for each name served, in any order
 }
 
 // makeReport is the rule of what a report holds (SPEC §4, "blue signs its
@@ -47,11 +50,13 @@ func makeReport(in reportInput) *grant.Report {
 			Alarms:        in.mem.Alarms,
 		},
 	}
-	if a := in.mem.Grant; a.Serial > 0 {
-		r.Grant = &grant.Held{Serial: a.Serial, Hash: a.Hash}
+	if h := in.grant; h != nil {
+		c := *h
+		r.Grant = &c
 	}
-	if a := in.mem.Statement; a.Serial > 0 {
-		r.Statement = &grant.Held{Serial: a.Serial, Hash: a.Hash}
+	if h := in.statement; h != nil {
+		c := *h
+		r.Statement = &c
 	}
 	if rf := in.mem.LastRefusal; rf != nil {
 		c := *rf
@@ -64,15 +69,30 @@ func makeReport(in reportInput) *grant.Report {
 }
 
 // currentReport takes the portal's state as it now stands and makes a
-// report of it.
+// report of it. The grant it holds is the grant in force, not merely the
+// one last accepted: a grant that has expired, or that a restarted blue
+// could not read back, is not reported as held, so that `check` sees that
+// blue serves nothing. The statement is the one blue holds on file. Both
+// are taken under mu, with the memory that records them.
 func (p *portal) currentReport() *grant.Report {
 	p.mu.Lock()
 	mem := p.mem
 	now := p.floor.Now(p.clock)
 	certs := p.certs
+	g, st := p.grant.Load(), p.stmt.Load()
 	p.mu.Unlock()
+	if g != nil && now >= g.Expires {
+		g = nil
+	}
+	var gh, sh *grant.Held
+	if g != nil && g.Serial == mem.Grant.Serial {
+		gh = &grant.Held{Serial: mem.Grant.Serial, Hash: mem.Grant.Hash}
+	}
+	if st != nil && st.Serial == mem.Statement.Serial {
+		sh = &grant.Held{Serial: mem.Statement.Serial, Hash: mem.Statement.Hash}
+	}
 	var cs []grant.Certificate
-	for _, n := range servedNames(p.inForce()) {
+	for _, n := range servedNames(g) {
 		c := grant.Certificate{Name: n.String()}
 		if certs != nil {
 			if t, ok := certs.expiry(n); ok {
@@ -87,7 +107,7 @@ func (p *portal) currentReport() *grant.Report {
 		}
 		cs = append(cs, c)
 	}
-	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, certs: cs})
+	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs})
 }
 
 // maxReportedFailures is the most failures a report may carry.

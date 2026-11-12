@@ -505,6 +505,31 @@ type fixtureOpts struct {
 	config func(*Config)
 	// fake, if set, changes the fake certificate source before Run.
 	fake func(*fakeCerts)
+	// admin, redID and clock, if set, are used in place of new ones, so
+	// that a test can start blue again on the same state as the same admin
+	// and red would.
+	admin signed.Signer
+	redID *tunnel.Identity
+	clock *testutil.Clock
+	// write, if set, is given blue's write to its state directory and
+	// returns the one blue uses from Run on.
+	write func(orig func(string, []byte) error) func(string, []byte) error
+}
+
+// stop ends Run and waits for it to return, as a clean stop of the program
+// does. The fixture's cleanup still works after it.
+func (f *fixture) stop() {
+	f.t.Helper()
+	f.cancel()
+	select {
+	case err := <-f.done:
+		if err != nil {
+			f.t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(within):
+		f.t.Fatal("Run did not return after its context ended")
+	}
+	f.done <- nil
 }
 
 func tunnelCfg() tunnel.Config {
@@ -533,6 +558,15 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		tunnels: make(chan *tunnel.Red, 1000), waits: make(chan time.Duration, 1000),
 	}
 	f.roots = f.ca.roots
+	if o.admin != nil {
+		f.admin = o.admin
+	}
+	if o.redID != nil {
+		f.redID = o.redID
+	}
+	if o.clock != nil {
+		f.clock = o.clock
+	}
 	authority := Authority{DirectoryURL: "https://127.0.0.1:1/dir", Profile: "shortlived"}
 	if o.authority != nil {
 		authority = *o.authority
@@ -599,6 +633,9 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		t.Fatal(err)
 	}
 	p := b.impl
+	if o.write != nil {
+		p.write = o.write(p.write)
+	}
 	p.waited = func(d time.Duration) {
 		f.ends.Add(1)
 		select {

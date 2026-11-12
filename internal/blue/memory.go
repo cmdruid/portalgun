@@ -20,6 +20,18 @@ const (
 	maxMemory  = 4 << 10
 )
 
+// grantFile and statementFile hold, in the state directory, the envelopes
+// of the grant and of the statement blue last accepted (SPEC §7), as red
+// sent them. Each is written before the acceptance takes effect, before the
+// memory file, and read once, at start (loadStored). An envelope holds its
+// payload in base64 and a signature, which the limits leave room for.
+const (
+	grantFile          = "grant.envelope"
+	statementFile      = "statement.envelope"
+	maxStoredGrant     = grant.MaxGrant/3*4 + 4<<10
+	maxStoredStatement = grant.MaxStatement/3*4 + 4<<10
+)
+
 // errMemory is returned by New for a memory file that cannot be trusted.
 // Starting from nothing would forget the serial numbers, so blue does not.
 var errMemory = errors.New("blue: the memory file in the state directory cannot be read")
@@ -40,6 +52,11 @@ type memory struct {
 	// Displacements counts the displacements red has told of since the
 	// state was created.
 	Displacements uint64 `json:"displacements,omitempty"`
+	// GrantSigned is the signing time of the grant blue last accepted,
+	// seconds since 1970, or 0 if it has accepted none: what the
+	// grant-overdue alarm is judged by. A file written before this field
+	// existed has none; it is taken from the stored grant at the next start.
+	GrantSigned int64 `json:"grant_signed,omitempty"`
 }
 
 // readMemory reads the memory in dir. A missing file is an empty memory; a
@@ -70,7 +87,7 @@ func readMemory(dir *state.Dir) (memory, error) {
 
 // valid reports whether m holds only values blue itself could have written.
 func (m memory) valid() bool {
-	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 {
+	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.GrantSigned < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 {
 		return false
 	}
 	if (m.Grant.Serial == 0) != (m.Grant.Hash == "") || (m.Statement.Serial == 0) != (m.Statement.Hash == "") {

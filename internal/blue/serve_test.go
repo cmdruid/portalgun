@@ -111,7 +111,7 @@ func TestRefusedGrantThroughTunnel(t *testing.T) {
 	}
 	for i, send := range bad {
 		send()
-		testutil.Eventually(t, within, "grant refused", func() bool { return f.log.count("grant refused") == i+1 })
+		testutil.Eventually(t, within, "grant refused", func() bool { return f.blue.Status().Refused == uint64(i+1) })
 		if !f.servingIs("app.example.test") {
 			t.Fatalf("serving %v after a refused grant", f.blue.Serving())
 		}

@@ -173,14 +173,8 @@ func (p *portal) attempt(ctx context.Context, certs certSource, tunnels chan *tu
 // countDisplacement counts one displacement in the memory, written as the
 // other counts are, and reports it.
 func (p *portal) countDisplacement() {
-	p.wmu.Lock()
-	p.mu.Lock()
-	p.mem.Displacements++
-	next := p.mem
-	p.mu.Unlock()
-	if err := p.save(next); err != nil {
+	if err := p.update(func(m *memory) { m.Displacements++ }); err != nil {
 		p.log.Warn("displacement not recorded", "reason", "could not be recorded")
 	}
-	p.wmu.Unlock()
 	p.nudgeReport()
 }

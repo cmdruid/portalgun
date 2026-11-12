@@ -126,7 +126,10 @@ type Floor struct {
 // FloorFrom returns the floor a portal starts with after reading saved, the
 // floor's value it last wrote to disk, in seconds since 1970. Time that
 // passed while the portal was not running is not counted, since nothing
-// measured it. A saved value of zero or less gives the zero Floor.
+// measured it. A portal that writes the floor's value at a regular interval
+// while it runs, and once more when it stops, therefore loses across a
+// restart at most the time it was down plus that interval. A saved value of
+// zero or less gives the zero Floor.
 func FloorFrom(saved int64, c clock.Clock) Floor {
 	if saved <= 0 {
 		return Floor{}
@@ -159,10 +162,24 @@ func (f Floor) Now(c clock.Clock) int64 {
 }
 
 // Raise returns the floor after the portal accepted something signed at
-// signed: the later of the floor's present Value and signed, measured from
-// this moment. It never lowers the floor.
+// signed: RaisedFloor of signed, the floor's present Value and the wall
+// clock, measured from this moment. It never lowers the floor, and never
+// lifts it past the portal's own time (Now).
 func (f Floor) Raise(signed int64, c clock.Clock) Floor {
-	return Floor{base: max(f.Value(c), signed), at: c.Elapsed(), set: true}
+	return Floor{base: RaisedFloor(signed, f.Value(c), c.Now().Unix()), at: c.Elapsed(), set: true}
+}
+
+// RaisedFloor is the rule of Raise (SPEC §4): the floor's value after the
+// portal accepted something signed at signed, when the floor stood at floor
+// and the wall clock read wall, all in seconds since 1970. It is the later of
+// floor and signed, but never later than the portal's own time, the later of
+// floor and wall. Something signed up to FutureSkew ahead is accepted, for
+// clocks that differ a little; were the floor raised to its signing time,
+// each such object would move the portal's time ahead by up to FutureSkew,
+// and a chain of them signed with a stolen key would walk it out of the
+// admin's reach.
+func RaisedFloor(signed, floor, wall int64) int64 {
+	return max(floor, min(signed, wall))
 }
 
 // ClockBehind reports whether the wall clock is more than slack seconds

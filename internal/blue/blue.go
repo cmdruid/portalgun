@@ -76,6 +76,17 @@ type Config struct {
 	// AlarmEvery is how often blue looks at the alarm's conditions that
 	// depend on time passing. Zero means one minute.
 	AlarmEvery time.Duration
+	// FloorEvery is how often blue writes its time floor's value to its
+	// state directory while it runs; it is written once more when Run ends.
+	// A restart therefore loses at most the time blue was down plus
+	// FloorEvery. Zero means one minute.
+	FloorEvery time.Duration
+	// RefusalWriteEvery is the least time between two writes of the memory
+	// file for refusals, and between two log lines for them (SPEC §4): a
+	// stream of refusals is counted at once, in the reports too, and
+	// written and logged at most once in each such interval, and when Run
+	// ends. Zero means five seconds.
+	RefusalWriteEvery time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
 	// the value given; a negative value is treated as zero.
@@ -274,16 +285,28 @@ func New(cfg Config) (*Blue, error) {
 //
 // Time. Blue judges both by its own time, which is the later of its wall
 // clock and its time floor (grant.Floor), never the wall clock alone. Each
-// acceptance raises the floor to the accepted signing time.
+// acceptance raises the floor to the accepted signing time, but never past
+// blue's own time (grant.RaisedFloor): something signed up to two minutes
+// ahead is accepted, and does not move blue's time ahead.
 //
 // Memory. What blue last accepted of each (serial number, hash, oldest
-// format), its time floor, the last refusal and the count of refusals are
-// kept in the state directory and written before an acceptance takes effect.
-// A portal that is stopped and started again therefore still refuses a lower
-// serial number, and its floor does not go back. If that file cannot be
-// written, the grant or statement is refused: blue never acts on something
-// it could not record. A refusal is recorded in the same file, with its
-// reason as a short fixed text.
+// format, and the grant's signing time), its time floor, the last refusal
+// and the count of refusals are kept in the state directory and written
+// before an acceptance takes effect, together with the accepted grant's or
+// statement's envelope, each in a file of its own. A portal that is stopped
+// and started again therefore still refuses a lower serial number, and puts
+// back in force the grant it last accepted, if it has not expired, without
+// waiting for red. If a file cannot be written, the grant or statement is
+// refused: blue never acts on something it could not record. A refusal is
+// recorded in the same file, with its reason as a short fixed text. The very
+// grant in force, or statement held, delivered again is accepted and costs
+// nothing: no write, no log line, no report.
+//
+// Every write of the memory carries the time floor's value at that moment.
+// The floor is also written every FloorEvery and when Run ends, so a restart
+// loses at most the time blue was down plus FloorEvery. A refusal is counted
+// at once, but written and logged at most once every RefusalWriteEvery, and
+// when Run ends.
 //
 // The memory also holds when the state was created (set once, from blue's
 // time, by the first New on a state directory, or on one whose memory was
@@ -297,9 +320,12 @@ func New(cfg Config) (*Blue, error) {
 // report that would not pass grant.Report's own rules is not sent. One
 // goroutine sends reports; nothing else waits for it.
 //
-// The alarm. Blue raises its alarm when the grant in force was signed more
-// than eight days ago by blue's time (or, with none in force, the state was
-// created that long ago); when it refuses a grant or a statement; when its
+// Reports hold the grant in force (none when it has expired, or was never
+// accepted) and the statement blue holds on file.
+//
+// The alarm. Blue raises its alarm when the grant it last accepted was
+// signed more than eight days ago by blue's time (or, having never accepted
+// one, the state was created that long ago); when it refuses a grant or a statement; when its
 // wall clock is behind the time floor; and when a served name's certificate
 // has less than two days left or three attempts in a row have failed. Each
 // kind (for certificates, each name) is raised when its cause appears and
@@ -361,8 +387,10 @@ func (b *Blue) Run(ctx context.Context) error {
 
 // Status is what a portal remembers and would report.
 type Status struct {
-	// Grant and Statement are what the portal last accepted of each; the
-	// zero value means none.
+	// Grant and Statement are what the portal last accepted of each, which
+	// orders what it accepts next; the zero value means none. The grant
+	// last accepted need not be in force (Overview says which is), and is
+	// not what a report holds when it is not.
 	Grant     grant.Accepted
 	Statement grant.Accepted
 	// Floor is the time floor's value, in seconds since 1970; 0 if none.

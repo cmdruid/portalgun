@@ -2,6 +2,9 @@ package blue
 
 import (
 	"context"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/names"
@@ -20,8 +23,8 @@ const (
 // The words that follow a kind on an alarm's line, where one applies. A
 // certificate's alarm is followed by its name instead.
 const (
-	overdueOld  = "old"  // the grant in force was signed too long ago
-	overdueNone = "none" // no grant in force, and the state is that old
+	overdueOld  = "old"  // the grant last accepted was signed too long ago
+	overdueNone = "none" // no grant ever accepted, and the state is that old
 )
 
 const (
@@ -32,10 +35,13 @@ const (
 	alarmGap = time.Hour
 	// alarmAgain is how often a kind is raised again while its cause lasts.
 	alarmAgain = 24 * time.Hour
-	// alarmQueue is how many alarms may wait for the alarm program.
-	alarmQueue = 8
-	// overdueAfter is how old, in seconds of blue's time, the grant in force
-	// (or with none, the state) may be before the alarm is raised.
+	// certificateRoom is how many certificate alarms may wait for the alarm
+	// program; every other kind has room for one. A crowd of names in
+	// trouble cannot push out an alarm of another kind.
+	certificateRoom = 4
+	// overdueAfter is how old, in seconds of blue's time, the grant last
+	// accepted (or with none ever, the state) may be before the alarm is
+	// raised.
 	overdueAfter = 8 * 24 * 3600
 	// certificateLeft is how much life, in seconds, a certificate in hand
 	// may have left before the alarm is raised.
@@ -96,9 +102,11 @@ func (s alarmState) fire(now time.Duration) (alarmState, bool) {
 }
 
 // grantOverdue is the rule of the grant-overdue alarm at now, blue's time:
-// signed is the signing time of the grant in force, or 0 if none is; created
-// is when the state was created. It returns whether the alarm's cause is
-// present, and the word that goes on its line.
+// signed is the signing time of the grant blue last accepted, or 0 if it has
+// accepted none; created is when the state was created. It returns whether
+// the alarm's cause is present, and the word that goes on its line. It does
+// not depend on whether the grant is in force at this moment, so a restart,
+// before red has sent anything, raises nothing that was not due before it.
 func grantOverdue(signed, created, now int64) (bool, string) {
 	if signed > 0 {
 		return now-signed > overdueAfter, overdueOld
@@ -208,29 +216,97 @@ func (p *portal) raise(kind, word string) {
 	}
 	p.log.Warn("alarm raised", "kind", kind, "detail", word)
 
-	p.wmu.Lock()
-	p.mu.Lock()
-	p.mem.Alarms++
-	next := p.mem
-	p.mu.Unlock()
-	if err := p.save(next); err != nil {
+	if err := p.update(func(m *memory) { m.Alarms++ }); err != nil {
 		p.log.Warn("alarm count not recorded", "reason", "could not be recorded")
 	}
-	p.wmu.Unlock()
 
-	if p.cfg.Alarm != nil {
-		select {
-		case p.alarmQ <- line:
-		default:
-			p.log.Warn("alarm not passed to the alarm program", "reason", "too many waiting")
-		}
+	if p.cfg.Alarm != nil && !p.alarms.push(kind, line) {
+		p.log.Warn("alarm not passed to the alarm program", "reason", "too many waiting", "kind", kind)
 	}
 	p.nudgeReport()
 }
 
+// alarmQueue holds the lines waiting for the alarm program, in the order
+// they were raised, with room for certificateRoom of the certificate kind
+// and one of each other kind. A certificate alarm that finds no room is
+// counted, and the next certificate alarm delivered says how many names are
+// in trouble.
+type alarmQueue struct {
+	mu      sync.Mutex
+	lines   []queuedAlarm
+	waiting map[string]int
+	dropped int // certificate alarms that found no room since one was delivered
+	// ready is sent on, without blocking, when a line is added.
+	ready chan struct{}
+}
+
+type queuedAlarm struct {
+	kind, line string
+}
+
+func newAlarmQueue() *alarmQueue {
+	return &alarmQueue{waiting: make(map[string]int), ready: make(chan struct{}, 1)}
+}
+
+// push adds line, of kind, if its kind has room, and reports whether it did.
+func (q *alarmQueue) push(kind, line string) bool {
+	room := 1
+	if kind == alarmCertificate {
+		room = certificateRoom
+	}
+	q.mu.Lock()
+	if q.waiting[kind] >= room {
+		if kind == alarmCertificate {
+			q.dropped++
+		}
+		q.mu.Unlock()
+		return false
+	}
+	q.waiting[kind]++
+	q.lines = append(q.lines, queuedAlarm{kind: kind, line: line})
+	q.mu.Unlock()
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// pop takes the oldest line, and for a certificate alarm whether others
+// found no room before it.
+func (q *alarmQueue) pop() (line string, crowded, ok bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.lines) == 0 {
+		return "", false, false
+	}
+	a := q.lines[0]
+	q.lines[0] = queuedAlarm{}
+	q.lines = q.lines[1:]
+	q.waiting[a.kind]--
+	if a.kind == alarmCertificate && q.dropped > 0 {
+		q.dropped, crowded = 0, true
+	}
+	return a.line, crowded, true
+}
+
+// namesInTrouble counts the names whose certificate alarm's cause is
+// present.
+func (p *portal) namesInTrouble() int {
+	p.amu.Lock()
+	defer p.amu.Unlock()
+	n := 0
+	for key, e := range p.alarmStates {
+		if strings.HasPrefix(key, alarmCertificate+" ") && e.state.active {
+			n++
+		}
+	}
+	return n
+}
+
 // deliverAlarms gives each alarm line to cfg.Alarm, one call at a time, until
 // ctx ends. It is the only caller of cfg.Alarm, so a slow alarm program holds
-// up nothing but later alarms, which wait in alarmQ.
+// up nothing but later alarms, which wait in alarms.
 func (p *portal) deliverAlarms(ctx context.Context) {
 	if p.cfg.Alarm == nil {
 		return
@@ -239,7 +315,16 @@ func (p *portal) deliverAlarms(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case line := <-p.alarmQ:
+		case <-p.alarms.ready:
+		}
+		for ctx.Err() == nil {
+			line, crowded, ok := p.alarms.pop()
+			if !ok {
+				break
+			}
+			if crowded {
+				line += " (" + strconv.Itoa(p.namesInTrouble()) + " names in trouble)"
+			}
 			p.cfg.Alarm(ctx, line)
 		}
 	}
@@ -266,17 +351,13 @@ func (p *portal) checkLoop(ctx context.Context) {
 func (p *portal) checkAlarms() {
 	p.mu.Lock()
 	behind := p.floor.ClockBehind(p.clock, clockSlack)
-	created := p.mem.StateCreated
+	created, signedAt := p.mem.StateCreated, p.mem.GrantSigned
 	certs := p.certs
 	p.mu.Unlock()
 	p.alarmCondition(alarmClockBehind, "", behind)
 
 	g := p.inForce()
 	now := p.blueNow()
-	var signedAt int64
-	if g != nil {
-		signedAt = g.Signed
-	}
 	overdue, word := grantOverdue(signedAt, created, now)
 	p.alarmCondition(alarmGrantOverdue, word, overdue)
 
