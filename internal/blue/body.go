@@ -137,6 +137,15 @@ func (m *bodyMeter) Read(p []byte) (int, error) {
 	m.waited, m.got, slow = bodyStep(m.waited, m.got, d, int64(n), m.window, m.need)
 	if slow || m.cut || (err != nil && isTimeout(err)) {
 		m.broken = true
+		if !m.cut {
+			// Found slow by the count, with no read cut short. Nothing
+			// may wait on this client again: not the proxy, and not the
+			// server's own reading of what is left of the body before it
+			// closes the connection. The deadline stays; the request is
+			// over and the connection, or the stream, ends with it.
+			m.cut = true
+			_ = m.rc.SetReadDeadline(time.Unix(1, 0))
+		}
 		return 0, errSlowBody
 	}
 	return n, err

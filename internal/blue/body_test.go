@@ -204,3 +204,59 @@ func TestBodyStalledReadCut(t *testing.T) {
 		})
 	}
 }
+
+// plainRecorder is a response writer that only records read deadlines.
+type plainRecorder struct {
+	http.ResponseWriter
+	set []time.Time
+}
+
+func (w *plainRecorder) SetReadDeadline(t time.Time) error {
+	w.set = append(w.set, t)
+	return nil
+}
+
+// steppedBody returns one byte for each read, and moves the clock on by step
+// during it: a client that trickles.
+type steppedBody struct {
+	now  *time.Time
+	step time.Duration
+}
+
+func (b steppedBody) Read(p []byte) (int, error) {
+	*b.now = b.now.Add(b.step)
+	p[0] = 't'
+	return 1, nil
+}
+
+func (steppedBody) Close() error { return nil }
+
+// Proves SPEC §11: a body found too slow by its count, with no read cut
+// short, still leaves the connection with a read deadline in the past, so
+// that nothing after it — the server's own reading of what is left of the
+// body before it closes — can wait on the client again.
+func TestBodySlowByCountCutsLaterReads(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	rec := &plainRecorder{}
+	lim := limits{bodyWindow: 100 * time.Millisecond, bodyRate: 1000} // 100 bytes each window
+	never := func(time.Duration, func()) func() bool { return func() bool { return true } }
+	m := newBodyMeter(steppedBody{now: &now, step: 30 * time.Millisecond}, 100_000, http.NewResponseController(rec),
+		lim, func() time.Time { return now }, never)
+	buf := make([]byte, 16)
+	var err error
+	for i := 0; i < 10 && err == nil; i++ {
+		_, err = m.Read(buf)
+	}
+	if !errors.Is(err, errSlowBody) {
+		t.Fatalf("a body of one byte each 30 ms was not found slow: %v", err)
+	}
+	if len(rec.set) != 1 || !rec.set[0].Before(now) {
+		t.Fatalf("read deadlines set: %v; want exactly one, in the past", rec.set)
+	}
+	if !m.finish() {
+		t.Fatal("finish does not report the body as broken")
+	}
+	if len(rec.set) != 1 {
+		t.Fatalf("finish changed the deadline of a broken body: %v", rec.set)
+	}
+}
