@@ -2,6 +2,7 @@
 #
 #   make check        before a step is called done, and before every commit; needs no network
 #   make check-slow   longer fuzzing and the vulnerability check; needs the network
+#   make browsers     real headless browsers against the system on loopback
 #   make tools        build the pinned test certificate authority into bin/
 
 GO       ?= go
@@ -9,7 +10,7 @@ TOOLS    := -modfile=tools/go.mod
 FUZZTIME ?= 30s
 PEBBLE   := github.com/letsencrypt/pebble/v2
 
-.PHONY: check check-slow fmt-check vet staticcheck test tools smoke clean
+.PHONY: check check-slow fmt-check vet staticcheck test tools smoke browsers clean
 
 check: fmt-check vet staticcheck test
 
@@ -36,6 +37,9 @@ bin/pebble: tools/go.mod tools/go.sum
 
 smoke: tools
 	test/smoke/smoke.sh
+
+browsers: tools
+	$(GO) test -tags browsers -count=1 -timeout 10m ./test/browsers/
 
 check-slow: check
 	@set -e; for pkg in $$($(GO) list ./...); do \

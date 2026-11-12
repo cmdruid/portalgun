@@ -1,0 +1,325 @@
+//go:build browsers
+
+// Package browsers is the browser gate: real headless browsers against the
+// three programs on loopback, through the test certificate authority.
+package browsers
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/admin"
+	"github.com/cmdruid/portalgun/internal/bluecmd"
+	"github.com/cmdruid/portalgun/internal/clock"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/redcmd"
+	"github.com/cmdruid/portalgun/internal/testutil"
+)
+
+const gateName = "gate.example.test"
+
+var (
+	resolver  *testutil.DNS
+	authority *testutil.Pebble
+	tlsPort   int
+)
+
+func TestMain(m *testing.M) { os.Exit(run(m)) }
+
+func run(m *testing.M) int {
+	workDir, err := os.MkdirTemp("", "portalgun-browsers-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "browsers: work directory:", err)
+		return 1
+	}
+	defer os.RemoveAll(workDir)
+	if tlsPort, err = testutil.QuietPort(); err != nil {
+		fmt.Fprintln(os.Stderr, "browsers: free port:", err)
+		return 1
+	}
+	if resolver, err = testutil.StartDNS(); err != nil {
+		fmt.Fprintln(os.Stderr, "browsers: starting resolver:", err)
+		return 1
+	}
+	defer resolver.Stop()
+	authority, err = testutil.StartPebble(testutil.PebbleOptions{WorkDir: workDir, TLSPort: tlsPort, DNSAddr: resolver.Addr})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "browsers: starting authority:", err)
+		return 1
+	}
+	defer authority.Stop()
+	code := m.Run()
+	if code != 0 {
+		fmt.Fprintln(os.Stderr, "authority log:\n"+authority.Log())
+	}
+	return code
+}
+
+// syncBuffer is a buffer two goroutines may use.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// tail is the last n bytes of s.
+func tail(s string, n int) string {
+	if len(s) > n {
+		return "..." + s[len(s)-n:]
+	}
+	return s
+}
+
+// receiver is the push's far end without SSH: each push runs portal-red's
+// own `receive` command on a pipe.
+type receiver struct {
+	spool string
+	down  bool
+}
+
+func (r *receiver) Push(ctx context.Context, _ string, file []byte) ([]byte, error) {
+	return r.receive(ctx, "push", bytes.NewReader(file))
+}
+
+func (r *receiver) Status(ctx context.Context, _ string) ([]byte, error) {
+	return r.receive(ctx, "status", bytes.NewReader(nil))
+}
+
+func (r *receiver) receive(ctx context.Context, word string, in io.Reader) ([]byte, error) {
+	if r.down {
+		return nil, errors.New("unreachable")
+	}
+	env := func(k string) string {
+		if k == "SSH_ORIGINAL_COMMAND" {
+			return word
+		}
+		return ""
+	}
+	var out bytes.Buffer
+	redcmd.Run(ctx, []string{"receive", "--spool", r.spool}, env, in, &out, io.Discard)
+	return out.Bytes(), nil
+}
+
+// records is the resolver the test supplies: every name has the loopback
+// address, and a name has the CAA records the test has "published".
+type records struct {
+	mu  sync.Mutex
+	caa map[string][]admin.CAARecord
+}
+
+func (r *records) Addresses(context.Context, names.Name) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+}
+
+func (r *records) CAA(_ context.Context, n names.Name) ([]admin.CAARecord, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.caa[n.String()], nil
+}
+
+func (r *records) NameServers(_ context.Context, z names.Name) ([]names.Name, error) {
+	n, err := names.Parse("ns1." + z.String())
+	return []names.Name{n}, err
+}
+
+func (r *records) DS(context.Context, names.Name) ([]string, error) {
+	return []string{"12345 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}, nil
+}
+
+func (r *records) publish(name, value string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.caa == nil {
+		r.caa = map[string][]admin.CAARecord{}
+	}
+	r.caa[name] = []admin.CAARecord{{Flag: 0, Tag: "issue", Value: value}}
+}
+
+// field returns the word after flag in a printed command line.
+func field(t *testing.T, out, flag string) string {
+	t.Helper()
+	words := strings.Fields(out)
+	for i, w := range words {
+		if w == flag && i+1 < len(words) {
+			return words[i+1]
+		}
+	}
+	t.Fatalf("no %s in:\n%s", flag, out)
+	return ""
+}
+
+// world is the running system: the three programs set up, one name served
+// from the local service.
+type world struct {
+	svc     *service
+	redLog  syncBuffer
+	blueLog syncBuffer
+}
+
+// startWorld sets up the three programs the way an operator would and
+// returns when the name is served over HTTPS.
+func startWorld(t *testing.T) *world {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	t.Cleanup(func() { cancel(); running.Wait() })
+
+	w := &world{svc: newService()}
+
+	tmp := t.TempDir()
+	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
+	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
+	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	far := &receiver{spool: spool}
+	dns := &records{}
+	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: dns, Transport: far}
+	portalgun := func(args ...string) (int, string) {
+		t.Helper()
+		var out bytes.Buffer
+		e := env
+		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(""), &out, &out
+		return admin.Run(ctx, e, args), out.String()
+	}
+	must := func(want int, args ...string) string {
+		t.Helper()
+		code, out := portalgun(args...)
+		if code != want {
+			t.Fatalf("portalgun %s: exit %d, want %d:\n%s", strings.Join(args, " "), code, want, out)
+		}
+		return out
+	}
+
+	service := httptest.NewServer(w.svc.handler())
+	t.Cleanup(service.Close)
+	port := strconv.Itoa(service.Listener.Addr().(*net.TCPAddr).Port)
+	listen := fmt.Sprintf("127.0.0.1:%d", tlsPort)
+
+	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test")
+	adminKey := field(t, out, "--admin-key")
+	var rout, rerr bytes.Buffer
+	code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
+		func(string) string { return "" }, strings.NewReader(""), &rout, &rerr)
+	if code != 0 {
+		t.Fatalf("portal-red init: exit %d: %s%s", code, rout.String(), rerr.String())
+	}
+	tunnelKey := strings.TrimSpace(rout.String())
+
+	redEnded := make(chan int, 1)
+	running.Add(1)
+	go func() {
+		defer running.Done()
+		redEnded <- redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen},
+			func(string) string { return "" }, strings.NewReader(""), io.Discard, &w.redLog)
+	}()
+	failed := func() {
+		if t.Failed() {
+			t.Logf("portal-red log:\n%s\nportal-blue log:\n%s\nauthority log:\n%s", w.redLog.String(), w.blueLog.String(), authority.Log())
+		}
+	}
+	t.Cleanup(failed)
+	stillRunning := func() {
+		t.Helper()
+		select {
+		case c := <-redEnded:
+			t.Fatalf("portal-red run ended with status %d:\n%s", c, w.redLog.String())
+		default:
+		}
+	}
+
+	far.down = true
+	must(3, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	far.down = false
+	if code, out := portalgun("push"); code != 0 {
+		stillRunning()
+		t.Fatalf("portalgun push: exit %d:\n%s", code, out)
+	}
+
+	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	root, err := testutil.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bout bytes.Buffer
+	code = bluecmd.MainContext(ctx, []string{"init", invite, "--agree-tos", "--state", blueState,
+		"--authority", authority.DirectoryURL,
+		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")},
+		strings.NewReader(""), &bout, &bout)
+	if code != 0 {
+		t.Fatalf("portal-blue init: exit %d: %s", code, bout.String())
+	}
+	must(0, "blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(bout.String()))
+
+	running.Add(1)
+	go func() {
+		defer running.Done()
+		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+			strings.NewReader(""), io.Discard, &w.blueLog)
+	}()
+
+	out = must(0, "name", "add", gateName, "--blue", "private", "--mode", "open", "--port", port)
+	var caaValue string
+	prefix := gateName + ". CAA 0 issue "
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			caaValue = strings.Trim(strings.TrimPrefix(line, prefix), `"`)
+		}
+	}
+	if caaValue == "" {
+		t.Fatalf("name add printed no CAA record:\n%s", out)
+	}
+	dns.publish(gateName, caaValue)
+	must(0, "name", "verify", gateName)
+
+	roots, err := authority.IssuerRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, listen)
+		},
+		TLSClientConfig:   &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		ForceAttemptHTTP2: true,
+	}}
+	defer client.CloseIdleConnections()
+	testutil.Eventually(t, 90*time.Second, "the name to be served", func() bool {
+		stillRunning()
+		resp, err := client.Get("https://" + gateName + "/ping")
+		if err != nil {
+			client.CloseIdleConnections()
+			return false
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode == 200
+	})
+	return w
+}

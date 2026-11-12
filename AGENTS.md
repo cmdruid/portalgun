@@ -20,6 +20,7 @@ failure.
 | Full | `make check` | before a step is called done, and before every commit |
 | Slow | `make check-slow` | at the end of a step that adds a fuzz test, and of each phase |
 | Smoke | `make smoke` | when a command, its output or a program's start-up changed: the built programs, run as an operator would, on loopback |
+| Browsers | `make browsers` | when blue's HTTP handling changes, and at the end of each phase: headless Chromium and Firefox against the system on loopback |
 
 `make check` needs no network. It builds the pinned test certificate
 authority into `bin/` the first time. If `go` is not on your `PATH`, pass
