@@ -54,17 +54,25 @@ type receiver struct {
 }
 
 func (r *receiver) Push(ctx context.Context, _ string, file []byte) ([]byte, error) {
+	return r.receive(ctx, "push", bytes.NewReader(file))
+}
+
+func (r *receiver) Status(ctx context.Context, _ string) ([]byte, error) {
+	return r.receive(ctx, "status", bytes.NewReader(nil))
+}
+
+func (r *receiver) receive(ctx context.Context, word string, in io.Reader) ([]byte, error) {
 	if r.down {
 		return nil, errors.New("unreachable")
 	}
 	env := func(k string) string {
 		if k == "SSH_ORIGINAL_COMMAND" {
-			return "push"
+			return word
 		}
 		return ""
 	}
 	var out bytes.Buffer
-	redcmd.Run(ctx, []string{"receive", "--spool", r.spool}, env, bytes.NewReader(file), &out, io.Discard)
+	redcmd.Run(ctx, []string{"receive", "--spool", r.spool}, env, in, &out, io.Discard)
 	return out.Bytes(), nil
 }
 
@@ -83,6 +91,15 @@ func (r *records) CAA(_ context.Context, n names.Name) ([]admin.CAARecord, error
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.caa[n.String()], nil
+}
+
+func (r *records) NameServers(_ context.Context, z names.Name) ([]names.Name, error) {
+	n, err := names.Parse("ns1." + z.String())
+	return []names.Name{n}, err
+}
+
+func (r *records) DS(context.Context, names.Name) ([]string, error) {
+	return []string{"12345 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}, nil
 }
 
 func (r *records) publish(name, value string) {

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +43,13 @@ type Resolver interface {
 	Addresses(ctx context.Context, name names.Name) ([]netip.Addr, error)
 	// CAA returns the CAA records owned by name.
 	CAA(ctx context.Context, name names.Name) ([]CAARecord, error)
+	// NameServers returns the name servers the zone's NS records name,
+	// sorted ascending, without repeats.
+	NameServers(ctx context.Context, zone names.Name) ([]names.Name, error)
+	// DS returns the zone's DS records as text: the key tag, the algorithm,
+	// the digest type and the digest in upper-case hex, one space between,
+	// sorted ascending, without repeats.
+	DS(ctx context.Context, zone names.Name) ([]string, error)
 }
 
 // The DoH client's limits.
@@ -194,4 +203,49 @@ func (d *DoH) CAA(ctx context.Context, name names.Name) ([]CAARecord, error) {
 		}
 	}
 	return out, nil
+}
+
+// NameServers asks for the NS records of zone.
+func (d *DoH) NameServers(ctx context.Context, zone names.Name) ([]names.Name, error) {
+	rrs, nxd, err := d.ask(ctx, zone, dns.TypeNS)
+	if err != nil {
+		return nil, err
+	}
+	if nxd {
+		return nil, ErrNoSuchName
+	}
+	var out []names.Name
+	for _, rr := range rrs {
+		ns, ok := rr.(*dns.NS)
+		if !ok {
+			continue
+		}
+		n, err := names.Parse(strings.ToLower(strings.TrimSuffix(ns.Ns, ".")))
+		if err != nil {
+			return nil, ErrLookup
+		}
+		out = append(out, n)
+	}
+	slices.SortFunc(out, func(a, b names.Name) int { return strings.Compare(a.String(), b.String()) })
+	return slices.CompactFunc(out, func(a, b names.Name) bool { return a.String() == b.String() }), nil
+}
+
+// DS asks for the DS records of zone.
+func (d *DoH) DS(ctx context.Context, zone names.Name) ([]string, error) {
+	rrs, nxd, err := d.ask(ctx, zone, dns.TypeDS)
+	if err != nil {
+		return nil, err
+	}
+	if nxd {
+		return nil, ErrNoSuchName
+	}
+	var out []string
+	for _, rr := range rrs {
+		if ds, ok := rr.(*dns.DS); ok {
+			out = append(out, strconv.Itoa(int(ds.KeyTag))+" "+strconv.Itoa(int(ds.Algorithm))+" "+
+				strconv.Itoa(int(ds.DigestType))+" "+strings.ToUpper(ds.Digest))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }

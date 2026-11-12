@@ -100,12 +100,38 @@ func parseRedInit(rest []string) parsed {
 		}}
 	}
 	return parsed{act: func(r *runner) int {
-		if err := r.reg.AddRed(name, z, dest, key); err != nil {
+		zn, err := names.Parse(z)
+		if !names.ValidLabel(name) || err != nil || len(zn.Labels()) < 2 {
+			return r.fail("refused: the red portal's name or its zone is not valid")
+		}
+		ns, err := r.env.Resolver.NameServers(r.ctx, zn)
+		if err != nil || len(ns) == 0 {
+			return r.fail("the zone's name servers could not be looked up; the red portal is not recorded")
+		}
+		ds, err := r.env.Resolver.DS(r.ctx, zn)
+		if err != nil {
+			return r.fail("the zone's DS records could not be looked up; the red portal is not recorded")
+		}
+		if len(ds) == 0 {
+			return r.fail("the zone is not signed (it has no DS record); the red portal is not recorded")
+		}
+		nsText := make([]string, len(ns))
+		for i, n := range ns {
+			nsText[i] = n.String()
+		}
+		if err := r.reg.AddSignedRed(name, z, dest, key, nsText, ds, r.now()); err != nil {
 			return r.regErr(err)
 		}
 		red, err := r.reg.GetRed(name)
 		if err != nil {
 			return r.regErr(err)
+		}
+		r.say("Recorded for the zone %s; `portalgun check` holds the zone to them:", red.Zone)
+		for _, n := range red.NameServers {
+			r.say("name server: %s", n)
+		}
+		for _, d := range red.DS {
+			r.say("DS record: %s", d)
 		}
 		r.say("Add these two records to the zone %s:", red.Zone)
 		r.say("tunnel.%s. A/AAAA <the public host's address; fill it in yourself>", red.Zone)

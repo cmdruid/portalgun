@@ -1,0 +1,323 @@
+package admin
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/notify"
+	"github.com/cmdruid/portalgun/internal/registry"
+)
+
+// The limits `check` judges by, in seconds (SPEC §9).
+const (
+	reportMaxAge     = 86_400  // a report older than this is stale
+	reportMaxAhead   = 120     // a report dated further ahead than this
+	pairedGrace      = 86_400  // how long a new portal may go without a report
+	takeGrace        = 600     // how long a portal may take to take a new grant
+	disconnectedFor  = 259_200 // red's word: disconnected this long
+	certMinLeft      = 172_800 // a certificate with less left than this
+	certMaxFailures  = 3
+	maxOutsideLength = 200
+)
+
+// readState says how reading one red back came out.
+type readState int
+
+const (
+	readOK       readState = iota
+	readFailed             // the transport failed
+	readUnusable           // the document is not one this program reads
+)
+
+// checkFacts is everything `check` gathered, as plain data: judge decides
+// from nothing else (no network, no disk, no clock).
+type checkFacts struct {
+	// Now is the admin's clock, Unix seconds.
+	Now  int64
+	Reds []redFacts
+}
+
+// redFacts is what was gathered about one red portal, in ascending order of
+// Name, with its blue portals in ascending order of Name.
+type redFacts struct {
+	Name, Zone string
+	Pending    bool
+	LastPush   registry.Push
+	Read       readState
+	// Statements are the tunnel statements the registry issued, newest first.
+	Statements []registry.Issued
+	// NameServers and DS are the zone's recorded lists.
+	NameServers, DS []string
+	// The zone's records as looked up; a Failed flag means the lookup failed.
+	CAA       []CAARecord
+	CAAFailed bool
+	NSFound   []string
+	NSFailed  bool
+	DSFound   []string
+	DSFailed  bool
+	Blues     []blueFacts
+}
+
+// blueFacts is what was gathered about one blue portal.
+type blueFacts struct {
+	Name string
+	// Added is when it was added, 0 if not recorded.
+	Added int64
+	// Issued are the grants the registry issued for it, newest first.
+	Issued []registry.Issued
+	// ExpectedInRed: the last push was accepted and listed its grant as not
+	// left out, so red's status must have an entry for it.
+	ExpectedInRed bool
+	// LeftOut is red's reason when red left its grant out of the last
+	// accepted push; LeftOutNow says it did.
+	LeftOutNow bool
+	LeftOut    string
+	// What red says: Entry is true if red's document has an entry for it.
+	Entry         bool
+	Connected     bool
+	LastConnected int64
+	Displaced     int
+	// RelayBad: red relayed something as the report that is not this
+	// portal's. RelayOld: red relayed a report older than one already seen.
+	RelayBad, RelayOld bool
+	// Report is the newest report the registry holds, or nil.
+	Report *grant.Report
+	// Memory is what check saw last time, if anything.
+	Memory    registry.CheckMemory
+	HasMemory bool
+	// Names are the active names, in ascending order, with the fixed text
+	// of the check each failed ("" if none).
+	Names []nameFacts
+}
+
+type nameFacts struct {
+	Name    string
+	Failure string
+}
+
+// outside shows text that came from a report or from red: printable ASCII
+// only, cut to 200 characters, in brackets after the word reported.
+func outside(s string) string {
+	s = notify.Clean(s)
+	if len(s) > maxOutsideLength {
+		s = s[:maxOutsideLength]
+	}
+	return "reported [" + s + "]"
+}
+
+// judgeFindings returns the findings, in order: for each red its own, then its zone's,
+// then for each of its portals theirs.
+func judgeFindings(in checkFacts) []string {
+	var out []string
+	for _, red := range in.Reds {
+		subject := "red " + red.Name
+		add := func(s, text string) { out = append(out, s+": "+text) }
+		switch red.Read {
+		case readFailed:
+			add(subject, "could not be read back")
+		case readUnusable:
+			add(subject, "gave no usable status")
+		}
+		if red.Pending {
+			add(subject, "a change is pending push")
+		}
+		if red.LastPush.Attempted && red.LastPush.Outcome == registry.OutcomeRefused {
+			add(subject, "the last push was refused, "+outside(red.LastPush.Detail))
+		}
+		out = append(out, judgeZone(red)...)
+		for _, b := range red.Blues {
+			out = append(out, judgeBlue(in.Now, red, b)...)
+		}
+	}
+	return out
+}
+
+// judgeZone judges the DNS records of a red portal's zone.
+func judgeZone(red redFacts) []string {
+	var out []string
+	add := func(text string) { out = append(out, "zone "+red.Zone+": "+text) }
+	if red.CAAFailed {
+		add("the CAA records could not be looked up")
+	} else if !forbidsAll(red.CAA) {
+		add("the CAA records are not the single record that forbids all issuance")
+	}
+	if len(red.NameServers) == 0 || len(red.DS) == 0 {
+		add("no name servers and DS records are recorded")
+		return out
+	}
+	if red.NSFailed {
+		add("the name servers could not be looked up")
+	} else if !slices.Equal(red.NSFound, red.NameServers) {
+		add("the name servers are not the ones recorded")
+	}
+	if red.DSFailed {
+		add("the DS records could not be looked up")
+	} else if !slices.Equal(red.DSFound, red.DS) {
+		add("the DS records are not the ones recorded")
+	}
+	return out
+}
+
+// forbidsAll reports whether recs is exactly one record: flag 0, tag issue,
+// and a value with no issuer and no parameters.
+func forbidsAll(recs []CAARecord) bool {
+	if len(recs) != 1 || recs[0].Flag != 0 || recs[0].Tag != "issue" {
+		return false
+	}
+	v, err := ParseCAAValue(recs[0].Value)
+	return err == nil && v.Issuer == "" && len(v.Params) == 0
+}
+
+// findIssued returns the index of the issued row with this hash, or -1.
+func findIssued(list []registry.Issued, h grant.Held) int {
+	return slices.IndexFunc(list, func(i registry.Issued) bool { return i.Held.Hash == h.Hash })
+}
+
+// judgeBlue judges one portal.
+func judgeBlue(now int64, red redFacts, b blueFacts) []string {
+	var out []string
+	add := func(text string) { out = append(out, "portal "+b.Name+": "+text) }
+	rep := b.Report
+
+	if b.RelayBad {
+		add("red relayed something that is not this portal's report")
+	}
+	if b.RelayOld {
+		add("red relayed a report older than one already seen")
+	}
+	if red.Read == readOK && b.ExpectedInRed && !b.Entry {
+		add("red's status has no entry for this portal, though its grant was accepted")
+	}
+	if rep == nil {
+		if b.Added == 0 || now-b.Added > pairedGrace {
+			add("has no report and was paired more than a day ago")
+		}
+	} else {
+		if now-rep.Time > reportMaxAge {
+			add("its newest report is more than a day old")
+		}
+		if rep.Time-now > reportMaxAhead {
+			add("its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind")
+		}
+	}
+
+	// What it holds against what the registry issued.
+	if len(b.Issued) > 0 && rep != nil {
+		newest := b.Issued[0]
+		switch {
+		case rep.Grant == nil:
+			if rep.Time > newest.Signed+takeGrace {
+				add("has not taken its newest grant")
+			}
+		default:
+			i := findIssued(b.Issued, *rep.Grant)
+			switch {
+			case i < 0:
+				add("holds a grant the registry never issued")
+			case i > 0:
+				if rep.Time > newest.Signed+takeGrace {
+					add("has not taken its newest grant")
+				}
+			}
+			if i >= 0 {
+				g := b.Issued[i]
+				if now > g.Signed+(g.Expires-g.Signed)/2 {
+					add("its grant is past half its life")
+				}
+			}
+		}
+	}
+	if len(red.Statements) > 0 && rep != nil {
+		newest := red.Statements[0]
+		switch {
+		case rep.Statement == nil:
+			if rep.Time > newest.Signed+takeGrace {
+				add("has not taken its newest tunnel statement")
+			}
+		default:
+			i := findIssued(red.Statements, *rep.Statement)
+			switch {
+			case i < 0:
+				add("holds a tunnel statement the registry never issued")
+			case i > 0 && rep.Time > newest.Signed+takeGrace:
+				add("has not taken its newest tunnel statement")
+			}
+		}
+	}
+
+	// Counts and state, against what check saw last time.
+	if rep != nil {
+		var rose []string
+		if rep.Counts.GrantsRefused > b.Memory.GrantsRefused {
+			rose = append(rose, "refusals")
+		}
+		if rep.Counts.Displacements > b.Memory.Displacements {
+			rose = append(rose, "displacements")
+		}
+		if rep.Counts.Alarms > b.Memory.Alarms {
+			rose = append(rose, "alarms")
+		}
+		if len(rose) > 0 {
+			add("counts have risen since the last check: " + strings.Join(rose, ", "))
+		}
+		if b.HasMemory && b.Memory.StateCreated != 0 && b.Memory.StateCreated != rep.StateCreated {
+			add("has new state")
+		}
+	}
+	if red.Read == readOK && b.Entry {
+		if b.Displaced > 0 && uint64(b.Displaced) > b.Memory.RedDisplaced {
+			add("red says second tunnels have displaced it more often since the last check")
+		}
+		if !b.Connected {
+			long := b.LastConnected > 0 && now-b.LastConnected > disconnectedFor
+			never := b.LastConnected == 0 && (b.Added == 0 || now-b.Added > disconnectedFor)
+			if long || never {
+				add("red says it has been disconnected for more than three days")
+			}
+		}
+	}
+	if b.LeftOutNow {
+		add("red left its grant out of the last accepted push, " + outside(b.LeftOut))
+	}
+	if rep != nil {
+		for _, c := range rep.Certificates {
+			if c.NotAfter != 0 && c.NotAfter-now < certMinLeft {
+				add("the certificate for " + c.Name + " has less than two days left")
+			}
+			if c.Failures >= certMaxFailures {
+				text := "the certificate for " + c.Name + " has failed three attempts or more in a row"
+				if c.LastError != "" {
+					text += ", " + outside(c.LastError)
+				}
+				add(text)
+			}
+		}
+	}
+	for _, n := range b.Names {
+		if n.Failure != "" {
+			out = append(out, "name "+n.Name+": "+n.Failure)
+		}
+	}
+	return out
+}
+
+// memoryAfter is what check remembers of a portal once it has judged it; ok
+// is false for a portal with no report, which is left as it was.
+func memoryAfter(now int64, b blueFacts) (registry.CheckMemory, bool) {
+	if b.Report == nil {
+		return registry.CheckMemory{}, false
+	}
+	m := registry.CheckMemory{
+		GrantsRefused: b.Report.Counts.GrantsRefused,
+		Displacements: b.Report.Counts.Displacements,
+		Alarms:        b.Report.Counts.Alarms,
+		RedDisplaced:  b.Memory.RedDisplaced,
+		StateCreated:  b.Report.StateCreated,
+		At:            now,
+	}
+	if b.Entry {
+		m.RedDisplaced = uint64(max(b.Displaced, 0))
+	}
+	return m, true
+}

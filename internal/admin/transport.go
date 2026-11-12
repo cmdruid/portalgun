@@ -17,6 +17,9 @@ import (
 // of red's answer. Whatever it returns is hostile input.
 type Transport interface {
 	Push(ctx context.Context, destination string, file []byte) ([]byte, error)
+	// Status runs red's status command and returns what it wrote, at most
+	// push.MaxStatus+1 bytes.
+	Status(ctx context.Context, destination string) ([]byte, error)
 }
 
 // pushLimit is how long one push may take, connecting included.
@@ -31,7 +34,7 @@ type ExecTransport struct {
 }
 
 // sshArgs is the whole argument list, in order.
-func (t ExecTransport) sshArgs(destination string) []string {
+func (t ExecTransport) sshArgs(destination, command string) []string {
 	return []string{
 		"-T",
 		"-o", "BatchMode=yes",
@@ -40,7 +43,7 @@ func (t ExecTransport) sshArgs(destination string) []string {
 		"-o", "IdentityFile=" + filepath.Join(t.Dir, "keys", "ssh"),
 		"-o", "IdentitiesOnly=yes",
 		"-o", "ConnectTimeout=15",
-		"--", destination, push.CommandPush,
+		"--", destination, command,
 	}
 }
 
@@ -51,11 +54,25 @@ func (t ExecTransport) sshArgs(destination string) []string {
 // 255) or could not be run is an error; any other exit gives whatever was
 // written, which the caller judges.
 func (t ExecTransport) Push(ctx context.Context, destination string, file []byte) ([]byte, error) {
+	return t.run(ctx, destination, push.CommandPush, file, push.MaxAnswer)
+}
+
+// Status runs the program with the remote command status and nothing on its
+// standard input, and returns what it wrote to standard output, at most
+// push.MaxStatus+1 bytes; failures are judged as Push judges them.
+func (t ExecTransport) Status(ctx context.Context, destination string) ([]byte, error) {
+	return t.run(ctx, destination, push.CommandStatus, nil, push.MaxStatus)
+}
+
+// run is the one way the program is run: limit is the longest answer.
+func (t ExecTransport) run(ctx context.Context, destination, command string, file []byte, limit int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, t.SSH, t.sshArgs(destination)...)
+	cmd := exec.CommandContext(ctx, t.SSH, t.sshArgs(destination, command)...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-	cmd.Stdin = bytes.NewReader(file)
+	if file != nil {
+		cmd.Stdin = bytes.NewReader(file)
+	}
 	cmd.Stderr = nil
 	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
@@ -65,17 +82,17 @@ func (t ExecTransport) Push(ctx context.Context, destination string, file []byte
 	if err := cmd.Start(); err != nil {
 		return nil, errors.New("admin: cannot run the ssh program")
 	}
-	out, _ := io.ReadAll(io.LimitReader(stdout, push.MaxAnswer+1))
-	if len(out) > push.MaxAnswer {
+	out, _ := io.ReadAll(io.LimitReader(stdout, int64(limit)+1))
+	if len(out) > limit {
 		cancel()
 	}
 	werr := cmd.Wait()
-	if ctx.Err() != nil && len(out) <= push.MaxAnswer {
-		return nil, errors.New("admin: the push timed out")
+	if ctx.Err() != nil && len(out) <= limit {
+		return nil, errors.New("admin: the ssh program timed out")
 	}
 	var ee *exec.ExitError
 	switch {
-	case werr == nil, len(out) > push.MaxAnswer:
+	case werr == nil, len(out) > limit:
 		return out, nil
 	case errors.As(werr, &ee) && ee.ExitCode() != 255 && ee.ExitCode() >= 0:
 		return out, nil

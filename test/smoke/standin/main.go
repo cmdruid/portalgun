@@ -188,6 +188,23 @@ func serveDoH(w http.ResponseWriter, r *http.Request, recordsPath string) {
 			Hdr: dns.RR_Header{Name: qq.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
 			A:   net.IPv4(127, 0, 0, 1),
 		})
+	case dns.TypeNS:
+		if strings.EqualFold(dns.Fqdn(qq.Name), "example.test.") {
+			m.Answer = append(m.Answer, &dns.NS{
+				Hdr: dns.RR_Header{Name: qq.Name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60},
+				Ns:  "ns1.example.test.",
+			})
+		}
+	case dns.TypeDS:
+		if strings.EqualFold(dns.Fqdn(qq.Name), "example.test.") {
+			m.Answer = append(m.Answer, &dns.DS{
+				Hdr:        dns.RR_Header{Name: qq.Name, Rrtype: dns.TypeDS, Class: dns.ClassINET, Ttl: 60},
+				KeyTag:     12345,
+				Algorithm:  13,
+				DigestType: 2,
+				Digest:     "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+			})
+		}
 	case dns.TypeCAA:
 		for _, v := range caaValues(recordsPath, qq.Name) {
 			m.Answer = append(m.Answer, &dns.CAA{

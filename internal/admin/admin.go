@@ -53,6 +53,8 @@ const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--res
   name add <name> --blue <blue> --mode open --port <port> [--account <account>:<number>]
   name verify <name> | name rm <name> | name list
   push [<red>] | push --reset-clock
+  status [<red>]
+  check [--notify <program>]
 `
 
 // Env is everything a run depends on, so that a test can supply it.
@@ -212,6 +214,10 @@ func parseCommand(args []string) parsed {
 	switch args[0] {
 	case "push":
 		return parsePush(rest)
+	case "status":
+		return parseStatus(rest)
+	case "check":
+		return parseCheck(rest)
 	case "red", "blue", "name":
 		if len(rest) == 0 {
 			return usageErr("")

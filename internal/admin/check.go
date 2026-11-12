@@ -1,0 +1,409 @@
+package admin
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/notify"
+	"github.com/cmdruid/portalgun/internal/push"
+	"github.com/cmdruid/portalgun/internal/registry"
+	"github.com/cmdruid/portalgun/internal/signed"
+)
+
+// portalRead is what reading back one blue portal gave.
+type portalRead struct {
+	blue registry.Blue
+	// entry is red's entry for the portal, nil if red has none or could not
+	// be read.
+	entry              *push.PortalStatus
+	relayBad, relayOld bool
+	// report is the newest stored report that opens under the registry's
+	// key for the portal, nil if there is none.
+	report *grant.Report
+	// seen is when the admin saw it.
+	seen int64
+}
+
+// redRead is what reading back one red portal gave.
+type redRead struct {
+	red     registry.Red
+	state   readState
+	portals []portalRead
+}
+
+// openReport opens an envelope under the portal key the registry holds and
+// checks that the report names that key.
+func openReport(envelope []byte, b registry.Blue) (*grant.Report, bool) {
+	key, err := signed.ParsePublicKey(signed.Ed25519, b.Pair.PortalKey)
+	if err != nil {
+		return nil, false
+	}
+	payload, err := signed.Open(signed.Report, envelope, key, grant.MaxReport)
+	if err != nil {
+		return nil, false
+	}
+	rep, err := grant.ParseReport(payload)
+	if err != nil || rep.PortalKey != b.Pair.PortalKey {
+		return nil, false
+	}
+	return rep, true
+}
+
+// readBack reads one red portal's status and keeps the reports that are
+// blue's own. Only a registry failure is an error.
+func (r *runner) readBack(red registry.Red) (redRead, error) {
+	rr := redRead{red: red}
+	blues, err := r.reg.ListBlues(red.Name)
+	if err != nil {
+		return rr, err
+	}
+	var st *push.Status
+	raw, terr := r.env.Transport.Status(r.ctx, red.Destination)
+	if terr != nil {
+		rr.state = readFailed
+	} else if st, err = push.ParseStatus(raw); err != nil {
+		rr.state = readUnusable
+		st = nil
+	}
+	byKey := map[string]*push.PortalStatus{}
+	if st != nil {
+		for i := range st.Portals {
+			byKey[st.Portals[i].PortalKey] = &st.Portals[i]
+		}
+	}
+	for _, b := range blues {
+		pr := portalRead{blue: b, entry: byKey[b.Pair.PortalKey]}
+		if pr.entry != nil && len(pr.entry.Report) > 0 {
+			envelope := []byte(pr.entry.Report)
+			rep, ok := openReport(envelope, b)
+			if !ok {
+				pr.relayBad = true
+			} else {
+				kept, err := r.reg.SaveReport(b.Name, envelope, rep.Time, r.now())
+				switch {
+				case errors.Is(err, registry.ErrInvalid):
+					pr.relayBad = true
+				case err != nil:
+					return rr, err
+				case !kept:
+					old, ok, err := r.reg.Report(b.Name)
+					if err != nil {
+						return rr, err
+					}
+					if ok && old.Time > rep.Time {
+						pr.relayOld = true
+					}
+				}
+			}
+		}
+		stored, ok, err := r.reg.Report(b.Name)
+		if err != nil {
+			return rr, err
+		}
+		if ok {
+			if rep, good := openReport(stored.Envelope, b); good {
+				pr.report, pr.seen = rep, stored.Seen
+			}
+		}
+		rr.portals = append(rr.portals, pr)
+	}
+	return rr, nil
+}
+
+// readAll reads back the given red portals.
+func (r *runner) readAll(reds []registry.Red) ([]redRead, error) {
+	var out []redRead
+	for _, red := range reds {
+		rr, err := r.readBack(red)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rr)
+	}
+	return out, nil
+}
+
+// ---- status ----
+
+func parseStatus(rest []string) parsed {
+	pos, ok := parseMixed(newFlagSet("status"), rest)
+	if !ok || len(pos) > 1 {
+		return usageErr("")
+	}
+	return parsed{act: func(r *runner) int {
+		var reds []registry.Red
+		if len(pos) == 1 {
+			red, err := r.reg.GetRed(pos[0])
+			if err != nil {
+				return r.regErr(err)
+			}
+			reds = []registry.Red{red}
+		} else {
+			var err error
+			if reds, err = r.reg.ListReds(); err != nil {
+				return r.regErr(err)
+			}
+		}
+		return r.cmdStatus(reds)
+	}}
+}
+
+// when is a time as RFC 3339 UTC, or "never" for 0.
+func when(t int64) string {
+	if t <= 0 {
+		return "never"
+	}
+	return rfc3339(t)
+}
+
+func (r *runner) cmdStatus(reds []registry.Red) int {
+	reads, err := r.readAll(reds)
+	if err != nil {
+		return r.regErr(err)
+	}
+	code := exitOK
+	for _, rr := range reads {
+		switch rr.state {
+		case readFailed:
+			r.say("red %s: could not be read back", rr.red.Name)
+			code = exitFail
+		case readUnusable:
+			r.say("red %s: gave no usable status", rr.red.Name)
+			code = exitFail
+		default:
+			r.say("red %s: read back", rr.red.Name)
+		}
+		statements, err := r.reg.IssuedStatements(rr.red.Name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		for _, p := range rr.portals {
+			issued, err := r.reg.IssuedGrants(p.blue.Name)
+			if err != nil {
+				return r.regErr(err)
+			}
+			r.printPortal(p, issued, statements)
+		}
+	}
+	return code
+}
+
+// issuedWord says whether a held grant or statement is one the registry
+// issued, and the newest.
+func issuedWord(list []registry.Issued, h grant.Held) string {
+	switch i := findIssued(list, h); {
+	case i == 0:
+		return "the newest issued"
+	case i > 0:
+		return "issued, but not the newest"
+	}
+	return "never issued by the registry"
+}
+
+func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued) {
+	name := p.blue.Name
+	if p.entry == nil {
+		r.say("portal %s: red has no entry for it", name)
+	} else {
+		conn := "not connected"
+		if p.entry.Connected {
+			conn = "connected"
+		}
+		r.say("portal %s: red says %s, last connected %s, displaced %d times (red's word)",
+			name, conn, when(p.entry.LastConnected), p.entry.Displaced)
+	}
+	if p.relayBad {
+		r.say("portal %s: red relayed something that is not this portal's report", name)
+	}
+	if p.relayOld {
+		r.say("portal %s: red relayed a report older than one already seen", name)
+	}
+	rep := p.report
+	if rep == nil {
+		r.say("portal %s: no report", name)
+		return
+	}
+	r.say("portal %s: newest report made %s, seen %s, state created %s", name,
+		rfc3339(rep.Time), rfc3339(p.seen), rfc3339(rep.StateCreated))
+	if rep.Grant == nil {
+		r.say("portal %s: holds no grant", name)
+	} else {
+		r.say("portal %s: holds grant serial %d, %s", name, rep.Grant.Serial, issuedWord(issued, *rep.Grant))
+	}
+	if rep.Statement == nil {
+		r.say("portal %s: holds no tunnel statement", name)
+	} else {
+		r.say("portal %s: holds tunnel statement serial %d, %s", name, rep.Statement.Serial,
+			issuedWord(statements, *rep.Statement))
+	}
+	r.say("portal %s: refusals %d, displacements %d, alarms %d", name,
+		rep.Counts.GrantsRefused, rep.Counts.Displacements, rep.Counts.Alarms)
+	if rf := rep.LastRefusal; rf != nil {
+		r.say("portal %s: last refusal at %s of a %s, serial %d, %s", name,
+			rfc3339(rf.Time), rf.What, rf.Serial, outside(rf.Reason))
+	}
+	for _, c := range rep.Certificates {
+		line := fmt.Sprintf("portal %s: certificate %s", name, c.Name)
+		if c.Wildcard {
+			line += " (wildcard)"
+		}
+		line += fmt.Sprintf(": expires %s, last attempt %s, failures %d", when(c.NotAfter), when(c.LastAttempt), c.Failures)
+		if c.LastError != "" {
+			line += ", last error " + outside(c.LastError)
+		}
+		r.say("%s", line)
+	}
+}
+
+// ---- check ----
+
+func parseCheck(rest []string) parsed {
+	fs := newFlagSet("check")
+	program := fs.String("notify", "", "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 0 {
+		return usageErr("")
+	}
+	prog := *program
+	return parsed{act: func(r *runner) int { return r.cmdCheck(prog) }}
+}
+
+func (r *runner) cmdCheck(program string) int {
+	if program != "" {
+		if err := notify.Check(program); err != nil {
+			fmt.Fprintln(r.env.Stderr, "portalgun: the notify program cannot be used; nothing was checked")
+			return exitUsage
+		}
+	}
+	reds, err := r.reg.ListReds()
+	if err != nil {
+		return r.regErr(err)
+	}
+	reads, err := r.readAll(reds)
+	if err != nil {
+		return r.regErr(err)
+	}
+	facts := checkFacts{Now: r.now()}
+	for _, rr := range reads {
+		rf, err := r.gather(rr)
+		if err != nil {
+			return r.regErr(err)
+		}
+		facts.Reds = append(facts.Reds, rf)
+	}
+	findings := judgeFindings(facts)
+	for _, rf := range facts.Reds {
+		for _, b := range rf.Blues {
+			if m, ok := memoryAfter(facts.Now, b); ok {
+				if err := r.reg.SetCheckMemory(b.Name, m); err != nil {
+					return r.regErr(err)
+				}
+			}
+		}
+	}
+	if len(findings) == 0 {
+		r.say("nothing needs attention")
+		return exitOK
+	}
+	for _, f := range findings {
+		r.say("%s", f)
+	}
+	if program != "" {
+		if err := notify.Run(r.ctx, program, findings, 0); err != nil {
+			fmt.Fprintln(r.env.Stderr, "portalgun: the notify program did not run to a good end")
+		}
+	}
+	return exitFail
+}
+
+// gather collects the facts about one red portal, doing the DNS lookups.
+func (r *runner) gather(rr redRead) (redFacts, error) {
+	red := rr.red
+	lastPush, err := r.reg.GetPush(red.Name)
+	if err != nil {
+		return redFacts{}, err
+	}
+	stmts, err := r.reg.IssuedStatements(red.Name)
+	if err != nil {
+		return redFacts{}, err
+	}
+	pushed, err := r.reg.PushedGrants(red.Name)
+	if err != nil {
+		return redFacts{}, err
+	}
+	rf := redFacts{
+		Name: red.Name, Zone: red.Zone, Pending: red.Pending, LastPush: lastPush, Read: rr.state,
+		Statements: stmts, NameServers: red.NameServers, DS: red.DS,
+	}
+	r.lookupZone(&rf)
+	for _, p := range rr.portals {
+		b := p.blue
+		issued, err := r.reg.IssuedGrants(b.Name)
+		if err != nil {
+			return redFacts{}, err
+		}
+		bf := blueFacts{
+			Name: b.Name, Added: b.Added, Issued: issued, Report: p.report,
+			RelayBad: p.relayBad, RelayOld: p.relayOld,
+		}
+		for _, pg := range pushed {
+			if pg.Blue != b.Name {
+				continue
+			}
+			bf.ExpectedInRed = lastPush.Outcome == registry.OutcomeAccepted && !pg.LeftOut
+			bf.LeftOutNow, bf.LeftOut = pg.LeftOut, pg.Reason
+		}
+		if p.entry != nil {
+			bf.Entry, bf.Connected = true, p.entry.Connected
+			bf.LastConnected, bf.Displaced = p.entry.LastConnected, p.entry.Displaced
+		}
+		mem, has, err := r.reg.GetCheckMemory(b.Name)
+		if err != nil {
+			return redFacts{}, err
+		}
+		bf.Memory, bf.HasMemory = mem, has
+		active, err := r.reg.ActiveNames(b.Name)
+		if err != nil {
+			return redFacts{}, err
+		}
+		for _, n := range active {
+			bf.Names = append(bf.Names, nameFacts{Name: n.Name, Failure: r.checkStatic(n, b, red)})
+		}
+		rf.Blues = append(rf.Blues, bf)
+	}
+	return rf, nil
+}
+
+// lookupZone looks up the zone's CAA, name servers and DS records.
+func (r *runner) lookupZone(rf *redFacts) {
+	zone, err := names.Parse(rf.Zone)
+	if err != nil {
+		rf.CAAFailed, rf.NSFailed, rf.DSFailed = true, true, true
+		return
+	}
+	caa, err := r.env.Resolver.CAA(r.ctx, zone)
+	switch {
+	case errors.Is(err, ErrNoSuchName):
+	case err != nil:
+		rf.CAAFailed = true
+	default:
+		rf.CAA = caa
+	}
+	ns, err := r.env.Resolver.NameServers(r.ctx, zone)
+	if err != nil {
+		rf.NSFailed = true
+	}
+	for _, n := range ns {
+		rf.NSFound = append(rf.NSFound, n.String())
+	}
+	ds, err := r.env.Resolver.DS(r.ctx, zone)
+	if err != nil {
+		rf.DSFailed = true
+	}
+	rf.DSFound = slices.Compact(slices.Sorted(slices.Values(ds)))
+	slices.Sort(rf.NSFound)
+	rf.NSFound = slices.Compact(rf.NSFound)
+}

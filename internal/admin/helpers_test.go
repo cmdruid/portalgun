@@ -38,13 +38,41 @@ type fakeResolver struct {
 	addrErr map[string]error
 	caa     map[string][]CAARecord
 	caaErr  map[string]error
+	// The zone's name servers and DS records, and the errors to give instead.
+	ns, ds       []string
+	nsErr, dsErr error
 }
 
 func newFakeResolver() *fakeResolver {
 	return &fakeResolver{
 		addrs: map[string][]netip.Addr{}, addrErr: map[string]error{},
 		caa: map[string][]CAARecord{}, caaErr: map[string]error{},
+		ns: []string{"ns1.example.test", "ns2.example.test"},
+		ds: []string{"12345 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"},
+		// The zone's one record, which forbids every authority.
 	}
+}
+
+func (f *fakeResolver) NameServers(_ context.Context, z names.Name) ([]names.Name, error) {
+	if f.nsErr != nil {
+		return nil, f.nsErr
+	}
+	var out []names.Name
+	for _, s := range f.ns {
+		n, err := names.Parse(s)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+func (f *fakeResolver) DS(_ context.Context, z names.Name) ([]string, error) {
+	if f.dsErr != nil {
+		return nil, f.dsErr
+	}
+	return f.ds, nil
 }
 
 func (f *fakeResolver) Addresses(_ context.Context, n names.Name) ([]netip.Addr, error) {
@@ -84,6 +112,10 @@ func (f *fakeResolver) publish(name string) {
 // swapTransport lets a test change what the admin talks to.
 type swapTransport struct{ inner Transport }
 
+func (s *swapTransport) Status(ctx context.Context, d string) ([]byte, error) {
+	return s.inner.Status(ctx, d)
+}
+
 func (s *swapTransport) Push(ctx context.Context, d string, file []byte) ([]byte, error) {
 	return s.inner.Push(ctx, d, file)
 }
@@ -93,6 +125,10 @@ type transportFunc func(ctx context.Context, d string, file []byte) ([]byte, err
 
 func (f transportFunc) Push(ctx context.Context, d string, file []byte) ([]byte, error) {
 	return f(ctx, d, file)
+}
+
+func (f transportFunc) Status(context.Context, string) ([]byte, error) {
+	return nil, errors.New("no status")
 }
 
 // redHost is a red portal running in this process: the real service and the
@@ -107,6 +143,16 @@ type redHost struct {
 func (h *redHost) Push(ctx context.Context, _ string, file []byte) ([]byte, error) {
 	var out bytes.Buffer
 	err := push.Receive(ctx, push.CommandPush, bytes.NewReader(file), &out, h.spool,
+		push.Options{Poll: 2 * time.Millisecond, Wait: 10 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func (h *redHost) Status(ctx context.Context, _ string) ([]byte, error) {
+	var out bytes.Buffer
+	err := push.Receive(ctx, push.CommandStatus, bytes.NewReader(nil), &out, h.spool,
 		push.Options{Poll: 2 * time.Millisecond, Wait: 10 * time.Second})
 	if err != nil {
 		return nil, err

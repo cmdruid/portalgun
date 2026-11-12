@@ -176,6 +176,23 @@ func (r *runner) signAndPush(redName string) int {
 		return r.fail("the file to push is too large")
 	}
 
+	// Recorded before the push goes out: a grant red took but did not
+	// acknowledge is still known as issued.
+	issued := make([]registry.IssuedGrant, len(pushed))
+	for i, p := range pushed {
+		issued[i] = registry.IssuedGrant{
+			Blue:   p.Blue,
+			Issued: registry.Issued{Held: p.Held, Signed: p.Signed, Expires: p.Expires},
+		}
+	}
+	stmtIssued := registry.Issued{
+		Held:   grant.Held{Serial: stmt.Serial, Hash: grant.Hash(stmtPayload)},
+		Signed: now, Expires: expires,
+	}
+	if err := r.reg.RecordIssued(redName, now, stmtIssued, issued); err != nil {
+		return r.fail("what was signed could not be recorded; nothing was pushed")
+	}
+
 	reply, perr := r.env.Transport.Push(r.ctx, red.Destination, file)
 	v := judge(file, reply, perr, len(blues))
 

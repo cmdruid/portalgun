@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,6 +52,34 @@ func TestExecTransport(t *testing.T) {
 	}
 	if env, _ := os.ReadFile(filepath.Join(work, "env")); strings.Contains(string(env), "PORTALGUN_TEST_SECRET") {
 		t.Fatal("the environment was not cleared")
+	}
+}
+
+// Proves SPEC §9: the exec transport asks for status with the same fixed options, the word status, nothing on standard input, and reads at most push.MaxStatus+1 bytes.
+func TestExecTransportStatus(t *testing.T) {
+	work := t.TempDir()
+	script := filepath.Join(work, "fakessh")
+	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + work + "/args\ncat > " + work + "/stdin\nprintf STATUS\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := ExecTransport{SSH: script, Dir: "/adm"}.Status(context.Background(), "red@example.test")
+	if err != nil || string(out) != "STATUS" {
+		t.Fatalf("%q %v", out, err)
+	}
+	args, _ := os.ReadFile(filepath.Join(work, "args"))
+	if !strings.HasSuffix(string(args), "--\nred@example.test\nstatus\n") || !strings.Contains(string(args), "UserKnownHostsFile=/adm/known_hosts") {
+		t.Fatalf("arguments:\n%s", args)
+	}
+	if in, _ := os.ReadFile(filepath.Join(work, "stdin")); len(in) != 0 {
+		t.Fatalf("stdin %q", in)
+	}
+	big := filepath.Join(work, "bigssh")
+	if err := os.WriteFile(big, []byte("#!/bin/sh\nhead -c 17000000 /dev/zero\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := (ExecTransport{SSH: big, Dir: "/adm"}).Status(context.Background(), "d"); err != nil || len(out) != push.MaxStatus+1 {
+		t.Fatalf("oversize: %d %v", len(out), err)
 	}
 }
 
@@ -159,6 +188,56 @@ func TestDoHAnswers(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9: the DoH client reads a zone's name servers and DS records, sorted and without repeats, a DS record as four fields with the digest in upper-case hex, and ignores records the zone does not own.
+func TestDoHNameServersAndDS(t *testing.T) {
+	d := dohServer(t, func(q *dns.Msg, w http.ResponseWriter) {
+		name := q.Question[0].Name
+		switch q.Question[0].Qtype {
+		case dns.TypeNS:
+			hdr := dns.RR_Header{Name: name, Rrtype: dns.TypeNS, Class: dns.ClassINET}
+			reply(w, answerTo(q, dns.RcodeSuccess,
+				&dns.NS{Hdr: hdr, Ns: "NS2.example.test."}, &dns.NS{Hdr: hdr, Ns: "ns1.example.test."},
+				&dns.NS{Hdr: hdr, Ns: "ns1.example.test."},
+				&dns.NS{Hdr: dns.RR_Header{Name: "other.example.test.", Rrtype: dns.TypeNS, Class: dns.ClassINET}, Ns: "ns9.example.test."}))
+		case dns.TypeDS:
+			hdr := dns.RR_Header{Name: name, Rrtype: dns.TypeDS, Class: dns.ClassINET}
+			reply(w, answerTo(q, dns.RcodeSuccess,
+				&dns.DS{Hdr: hdr, KeyTag: 20326, Algorithm: 8, DigestType: 2, Digest: "e06d44b80b8f1d39"},
+				&dns.DS{Hdr: hdr, KeyTag: 1234, Algorithm: 13, DigestType: 2, Digest: "ABCDEF"},
+				&dns.DS{Hdr: hdr, KeyTag: 1234, Algorithm: 13, DigestType: 2, Digest: "abcdef"}))
+		}
+	})
+	z := mustName(t, "example.test")
+	ns, err := d.NameServers(context.Background(), z)
+	if err != nil || len(ns) != 2 || ns[0].String() != "ns1.example.test" || ns[1].String() != "ns2.example.test" {
+		t.Fatalf("%v %v", ns, err)
+	}
+	ds, err := d.DS(context.Background(), z)
+	want := []string{"1234 13 2 ABCDEF", "20326 8 2 E06D44B80B8F1D39"}
+	if err != nil || !slices.Equal(ds, want) {
+		t.Fatalf("%q %v", ds, err)
+	}
+}
+
+// Proves SPEC §9: a name server that is not a valid name makes the lookup fail, and a zone with no records gives an empty list.
+func TestDoHNameServersInvalid(t *testing.T) {
+	d := dohServer(t, func(q *dns.Msg, w http.ResponseWriter) {
+		if q.Question[0].Qtype == dns.TypeNS {
+			reply(w, answerTo(q, dns.RcodeSuccess, &dns.NS{
+				Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeNS, Class: dns.ClassINET}, Ns: "bad name!."}))
+			return
+		}
+		reply(w, answerTo(q, dns.RcodeSuccess))
+	})
+	z := mustName(t, "example.test")
+	if _, err := d.NameServers(context.Background(), z); !errors.Is(err, ErrLookup) {
+		t.Errorf("NS: %v", err)
+	}
+	if ds, err := d.DS(context.Background(), z); err != nil || len(ds) != 0 {
+		t.Errorf("DS: %v %v", ds, err)
+	}
+}
+
 // Proves SPEC §9: the DoH client reports a name error, an alias, a wrong question, an oversize answer and a failing server each as its own fixed error.
 func TestDoHFailures(t *testing.T) {
 	n := mustName(t, "app.example.test")
@@ -220,6 +299,12 @@ func TestDoHFailures(t *testing.T) {
 			}
 			if _, err := d.CAA(context.Background(), n); !errors.Is(err, row.want) {
 				t.Errorf("CAA: %v", err)
+			}
+			if _, err := d.NameServers(context.Background(), n); !errors.Is(err, row.want) {
+				t.Errorf("NameServers: %v", err)
+			}
+			if _, err := d.DS(context.Background(), n); !errors.Is(err, row.want) {
+				t.Errorf("DS: %v", err)
 			}
 		})
 	}
