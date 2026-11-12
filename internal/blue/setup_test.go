@@ -2,7 +2,9 @@ package blue
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -400,7 +402,13 @@ func TestLoadConfigStrict(t *testing.T) {
 // nonces and new accounts, with an account address chosen by the test, or
 // a directory larger than blue reads.
 type fakeAuthority struct {
-	srv      *httptest.Server
+	srv *httptest.Server
+	// dirPath is the directory's path, different for every fake authority.
+	// The ACME client library keeps each directory it has read for the
+	// whole process, by its address; a fake authority that came up on a
+	// port an earlier authority had used would otherwise be given that
+	// one's directory.
+	dirPath  string
 	location string
 	hugeDir  bool
 	caa      []string // the directory's CAA identities; set before Setup
@@ -411,8 +419,13 @@ type fakeAuthority struct {
 func startFakeAuthority(t *testing.T, location string, hugeDir bool) *fakeAuthority {
 	t.Helper()
 	f := &fakeAuthority{location: location, hugeDir: hugeDir, caa: []string{"fake-ca.example.test"}}
+	var id [8]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		t.Fatal(err)
+	}
+	f.dirPath = "/dir/" + hex.EncodeToString(id[:])
 	mux := http.NewServeMux()
-	mux.HandleFunc("/dir", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(f.dirPath, func(w http.ResponseWriter, r *http.Request) {
 		base := "https://" + r.Host
 		w.Header().Set("Content-Type", "application/json")
 		if f.hugeDir {
@@ -450,7 +463,7 @@ func (f *fakeAuthority) opts() SetupOptions {
 	roots := x509.NewCertPool()
 	roots.AddCert(f.srv.Certificate())
 	return SetupOptions{
-		Authority: Authority{DirectoryURL: f.srv.URL + "/dir", Roots: roots, Profile: "shortlived"},
+		Authority: Authority{DirectoryURL: f.srv.URL + f.dirPath, Roots: roots, Profile: "shortlived"},
 		AgreeTOS:  true,
 	}
 }
