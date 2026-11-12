@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -106,7 +106,9 @@ type Registry struct {
 	db *sql.DB
 }
 
-const schema = `
+// schemaV1 is the version-1 schema text. A fresh file is created from it and
+// then migrated, so a fresh file and an upgraded one are the same.
+const schemaV1 = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE red (
   name TEXT PRIMARY KEY,
@@ -178,8 +180,9 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. It refuses with ErrSchema a file whose
-// schema version it does not know. The file is kept with a rollback journal,
+// current schema, if dir has none. A file of schema version 1 is upgraded to
+// version 2 in one transaction. It refuses with ErrSchema a file whose
+// schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
 func Open(dir *state.Dir) (*Registry, error) {
@@ -215,17 +218,70 @@ func initSchema(t *tx) error {
 		return ErrSchema // not a database at all
 	}
 	if n == 0 {
-		if _, err := t.exec(schema); err != nil {
+		if _, err := t.exec(schemaV1); err != nil {
+			return err
+		}
+		if _, err := t.exec(migrateV1toV2); err != nil {
 			return err
 		}
 		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
 	}
 	v, ok, err := t.meta("schema_version")
-	if err != nil || !ok || v != strconv.Itoa(SchemaVersion) {
+	if err != nil || !ok {
 		return ErrSchema
 	}
-	return nil
+	switch v {
+	case "1":
+		if _, err := t.exec(migrateV1toV2); err != nil {
+			return err
+		}
+		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
+	case strconv.Itoa(SchemaVersion):
+		return nil
+	}
+	return ErrSchema
 }
+
+// migrateV1toV2 takes a version-1 file to version 2. Rows that exist already
+// get the defaults: 0 for a time that was not recorded, an empty list for DNS
+// that was not recorded.
+const migrateV1toV2 = `
+ALTER TABLE red ADD COLUMN added INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE red ADD COLUMN name_servers TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE red ADD COLUMN ds TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE blue ADD COLUMN added INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE issued_grant (
+  blue TEXT NOT NULL REFERENCES blue(name),
+  hash TEXT NOT NULL,
+  serial INTEGER NOT NULL,
+  signed INTEGER NOT NULL,
+  expires INTEGER NOT NULL,
+  PRIMARY KEY (blue, hash)
+) WITHOUT ROWID;
+CREATE TABLE issued_statement (
+  red TEXT NOT NULL REFERENCES red(name),
+  hash TEXT NOT NULL,
+  serial INTEGER NOT NULL,
+  signed INTEGER NOT NULL,
+  expires INTEGER NOT NULL,
+  PRIMARY KEY (red, hash)
+) WITHOUT ROWID;
+CREATE TABLE report (
+  blue TEXT PRIMARY KEY REFERENCES blue(name),
+  envelope BLOB NOT NULL,
+  report_time INTEGER NOT NULL,
+  seen INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE check_memory (
+  blue TEXT PRIMARY KEY REFERENCES blue(name),
+  grants_refused INTEGER NOT NULL,
+  displacements INTEGER NOT NULL,
+  alarms INTEGER NOT NULL,
+  red_displaced INTEGER NOT NULL,
+  state_created INTEGER NOT NULL,
+  at INTEGER NOT NULL
+) WITHOUT ROWID;
+`
 
 // Close closes the file.
 func (r *Registry) Close() error {

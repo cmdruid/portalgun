@@ -191,7 +191,7 @@ func parseBlueAdd(rest []string) parsed {
 		if _, err := r.reg.GetBlue(name); err == nil {
 			return r.fail("refused: a blue portal of that name exists; re-pairing comes in a later version")
 		}
-		if err := r.reg.AddBlue(name, red, *pair); err != nil {
+		if err := r.reg.AddBlueAt(name, red, *pair, r.now()); err != nil {
 			return r.regErr(err)
 		}
 		b, err := r.reg.GetBlue(name)

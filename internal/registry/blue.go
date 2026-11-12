@@ -18,16 +18,19 @@ type Blue struct {
 	// blue portals), certificate key fingerprint, authority, account address
 	// and the formats it accepts.
 	Pair pairing.Pair
+	// Added is when the blue portal was added, Unix seconds. 0 means "before
+	// this was recorded": blue portals that came from a version-1 file.
+	Added int64
 }
 
-const blueCols = `name, red, portal_key, certificate_key, authority, account, formats`
+const blueCols = `name, red, portal_key, certificate_key, authority, account, formats, added`
 
 func scanBlue(s scanner) (Blue, error) {
 	var b Blue
 	var f string
 	b.Pair.Format = pairing.Format
 	if err := s.Scan(&b.Name, &b.Red, &b.Pair.PortalKey, &b.Pair.CertificateKey,
-		&b.Pair.Authority, &b.Pair.Account, &f); err != nil {
+		&b.Pair.Authority, &b.Pair.Account, &f, &b.Added); err != nil {
 		return Blue{}, err
 	}
 	var err error
@@ -58,15 +61,19 @@ func (t *tx) portalKeyTaken(key, except string) (bool, error) {
 	return t.has(`SELECT 1 FROM blue WHERE portal_key = ? AND name <> ?`, key, except)
 }
 
-// AddBlue registers a blue portal paired to red portal red. The red portal's
-// pending flag is set.
+// AddBlueAt registers a blue portal paired to red portal red, at time at
+// (Unix seconds above zero, kept as Blue.Added). The red portal's pending flag
+// is set.
 //
 // Refused: ErrInvalid for a name that is not one label, a pair that fails
 // pairing.Pair.Validate, or a pair whose formats include none that this
 // program signs (grant.OldestFormat to grant.Format); ErrNotFound if the red
 // portal is not registered; ErrExists if a blue portal of that name (under any
 // red) is registered or another blue portal has the portal key.
-func (r *Registry) AddBlue(name, red string, pair pairing.Pair) error {
+func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
 	if !names.ValidLabel(name) {
 		return invalid("a blue portal's name is one label in canonical form")
 	}
@@ -89,8 +96,8 @@ func (r *Registry) AddBlue(name, red string, pair pairing.Pair) error {
 			}
 			return exists("another blue portal has this portal key")
 		}
-		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?)`, name, red,
-			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, encodeFormats(pair.Formats))
+		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?,?)`, name, red,
+			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, encodeFormats(pair.Formats), at)
 		if err != nil {
 			return err
 		}
@@ -131,8 +138,8 @@ func (r *Registry) ListBlues(red string) ([]Blue, error) {
 
 // RemoveBlue removes a blue portal at time at. In the same transaction its
 // names are removed, each name that was active has its holding closed at at
-// and is held back (see AddName), the record of its last grant is dropped, and
-// its red portal becomes pending. ErrNotFound if there is no such portal.
+// and is held back (see AddName), the record of its last grant, every grant issued for it, its stored
+// report and what check remembered of it are dropped, and its red portal becomes pending. ErrNotFound if there is no such portal.
 func (r *Registry) RemoveBlue(name string, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -159,6 +166,9 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 		for _, q := range []string{
 			`DELETE FROM name WHERE blue = ?`,
 			`DELETE FROM blue_grant WHERE blue = ?`,
+			`DELETE FROM issued_grant WHERE blue = ?`,
+			`DELETE FROM report WHERE blue = ?`,
+			`DELETE FROM check_memory WHERE blue = ?`,
 			`DELETE FROM blue WHERE name = ?`,
 		} {
 			if _, err := t.exec(q, name); err != nil {
@@ -174,7 +184,9 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 // pairing again"). The same rules apply as for AddBlue, except that the portal
 // key may be its own. Each active name's holding is closed at time at and
 // reopened with the new fields (a new key does not hold the name back: it is
-// the same blue portal), and the red portal becomes pending.
+// the same blue portal), the grants issued for the old key, its stored report
+// and what check remembered of it are deleted, and the red portal becomes
+// pending.
 func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -197,6 +209,15 @@ func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, encodeFormats(pair.Formats), name)
 		if err != nil {
 			return err
+		}
+		for _, q := range []string{
+			`DELETE FROM issued_grant WHERE blue = ?`,
+			`DELETE FROM report WHERE blue = ?`,
+			`DELETE FROM check_memory WHERE blue = ?`,
+		} {
+			if _, err := t.exec(q, name); err != nil {
+				return err
+			}
 		}
 		var active []string
 		err = t.scanAll(`SELECT name FROM name WHERE blue = ? AND state = ?`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {

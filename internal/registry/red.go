@@ -2,7 +2,9 @@ package registry
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"sort"
 
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -28,6 +30,14 @@ type Red struct {
 	// Pending is true while what red holds may differ from what the registry
 	// says it should hold; see the package comment.
 	Pending bool
+	// NameServers and DS are the zone's name servers (canonical names) and
+	// DS record texts as recorded by AddSignedRed or SetZoneRecords, each
+	// sorted ascending. An empty list means "not recorded": reds added by
+	// AddRed and reds from a version-1 file have empty lists.
+	NameServers, DS []string
+	// Added is when AddSignedRed recorded the red, Unix seconds; 0 means
+	// "before this was recorded" (AddRed, version-1 file).
+	Added int64
 }
 
 func validDestination(s string) bool {
@@ -50,7 +60,7 @@ func parseTunnelKey(s string) (string, error) {
 	return k.String(), nil
 }
 
-const redCols = `name, zone, destination, tunnel_key, formats, pending`
+const redCols = `name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added`
 
 type scanner interface{ Scan(...any) error }
 
@@ -58,10 +68,14 @@ func scanRed(s scanner) (Red, error) {
 	var r Red
 	var f string
 	var p int
-	if err := s.Scan(&r.Name, &r.Zone, &r.Destination, &r.TunnelKey, &f, &p); err != nil {
+	var ns, ds string
+	if err := s.Scan(&r.Name, &r.Zone, &r.Destination, &r.TunnelKey, &f, &p, &ns, &ds, &r.Added); err != nil {
 		return Red{}, err
 	}
 	var err error
+	if json.Unmarshal([]byte(ns), &r.NameServers) != nil || json.Unmarshal([]byte(ds), &r.DS) != nil {
+		return Red{}, ErrStorage
+	}
 	if r.Formats, err = decodeFormats(f); err != nil {
 		return Red{}, err
 	}
@@ -89,7 +103,97 @@ func (t *tx) setPending(red string) error {
 // a zone that is not a valid name of at least two labels, a bad destination or
 // a bad tunnel key; ErrExists if the name or the tunnel key is registered, or
 // if the zone equals, lies under or lies above the zone of another red portal.
+//
+// A red added this way has no recorded name servers or DS records and Added is
+// 0; see AddSignedRed.
 func (r *Registry) AddRed(name, zone, destination, tunnelKey string) error {
+	return r.addRed(name, zone, destination, tunnelKey, nil, nil, 0)
+}
+
+// AddSignedRed registers a red portal as AddRed does, with every rule of
+// AddRed, and records the zone's name servers and DS records and the time it
+// was added (Red.Added). at is Unix seconds above zero. nameServers is 1 to
+// 16 valid names (names.Parse), none twice; ds is 1 to 16 texts of 1 to 200
+// bytes of printable ASCII (0x20 to 0x7E), none twice. Both are stored sorted
+// ascending and returned so. An empty ds is refused with ErrInvalid wrapped
+// with a text saying the zone has no DS record: a zone that is not signed is
+// not recorded.
+func (r *Registry) AddSignedRed(name, zone, destination, tunnelKey string, nameServers, ds []string, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	ns, dss, err := checkZoneRecords(nameServers, ds)
+	if err != nil {
+		return err
+	}
+	return r.addRed(name, zone, destination, tunnelKey, ns, dss, at)
+}
+
+// checkZoneRecords validates and sorts the recorded DNS of a zone.
+func checkZoneRecords(nameServers, ds []string) (ns, dss []string, err error) {
+	if len(ds) == 0 {
+		return nil, nil, invalid("the zone has no DS record, so it is not signed")
+	}
+	if len(nameServers) < 1 || len(nameServers) > 16 {
+		return nil, nil, invalid("a zone has 1 to 16 name servers")
+	}
+	if len(ds) > 16 {
+		return nil, nil, invalid("a zone has 1 to 16 DS records")
+	}
+	seen := map[string]bool{}
+	for _, s := range nameServers {
+		n, err := names.Parse(s)
+		if err != nil {
+			return nil, nil, invalid("a name server is a valid name")
+		}
+		if seen[n.String()] {
+			return nil, nil, invalid("a name server is listed once")
+		}
+		seen[n.String()] = true
+		ns = append(ns, n.String())
+	}
+	seen = map[string]bool{}
+	for _, s := range ds {
+		if len(s) < 1 || !printable(s, 200) {
+			return nil, nil, invalid("a DS record is 1 to 200 bytes of printable ASCII")
+		}
+		if seen[s] {
+			return nil, nil, invalid("a DS record is listed once")
+		}
+		seen[s] = true
+		dss = append(dss, s)
+	}
+	sort.Strings(ns)
+	sort.Strings(dss)
+	return ns, dss, nil
+}
+
+func encodeList(l []string) string {
+	if l == nil {
+		l = []string{}
+	}
+	b, _ := json.Marshal(l)
+	return string(b)
+}
+
+// SetZoneRecords replaces the recorded name servers and DS records of red
+// portal red, for a later re-check, with the rules of AddSignedRed. It does
+// not set the pending flag. ErrNotFound if red is not registered.
+func (r *Registry) SetZoneRecords(red string, nameServers, ds []string) error {
+	ns, dss, err := checkZoneRecords(nameServers, ds)
+	if err != nil {
+		return err
+	}
+	return r.do(true, func(t *tx) error {
+		if _, err := t.red(red); err != nil {
+			return err
+		}
+		_, err := t.exec(`UPDATE red SET name_servers = ?, ds = ? WHERE name = ?`, encodeList(ns), encodeList(dss), red)
+		return err
+	})
+}
+
+func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []string, at int64) error {
 	z, key, err := checkRed(name, zone, destination, tunnelKey)
 	if err != nil {
 		return err
@@ -130,8 +234,8 @@ func (r *Registry) AddRed(name, zone, destination, tunnelKey string) error {
 				return exists("a zone may not equal, lie under or lie above another red portal's zone")
 			}
 		}
-		_, err = t.exec(`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending) VALUES(?,?,?,?,?,1)`,
-			name, z.String(), destination, key, encodeFormats([]int{1}))
+		_, err = t.exec(`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added) VALUES(?,?,?,?,?,1,?,?,?)`,
+			name, z.String(), destination, key, encodeFormats([]int{1}), encodeList(ns), encodeList(ds), at)
 		return err
 	})
 }
@@ -177,7 +281,8 @@ func (r *Registry) ListReds() ([]Red, error) {
 	return out, err
 }
 
-// RemoveRed removes a red portal and what is recorded of its pushes. A red
+// RemoveRed removes a red portal, what is recorded of its pushes and the
+// statements issued for it. A red
 // portal that still has blue portals is refused with ErrInUse; ErrNotFound if
 // there is none of that name.
 func (r *Registry) RemoveRed(name string) error {
@@ -191,8 +296,12 @@ func (r *Registry) RemoveRed(name string) error {
 			}
 			return ErrInUse
 		}
-		_, err := t.exec(`DELETE FROM red WHERE name = ?`, name)
-		return err
+		for _, q := range []string{`DELETE FROM issued_statement WHERE red = ?`, `DELETE FROM red WHERE name = ?`} {
+			if _, err := t.exec(q, name); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

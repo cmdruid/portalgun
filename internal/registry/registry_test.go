@@ -81,7 +81,7 @@ func addRed(t *testing.T, r *Registry, name, zone string) {
 func addBlue(t *testing.T, r *Registry, name, red string) pairing.Pair {
 	t.Helper()
 	p := newPair(t)
-	if err := r.AddBlue(name, red, p); err != nil {
+	if err := r.AddBlueAt(name, red, p, 1); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -349,12 +349,12 @@ func TestBlueRules(t *testing.T) {
 		{"SPEC §9: the portal must accept a format this program signs.", "blue2", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{2} }), ErrInvalid},
 	}
 	for _, c := range rows {
-		if err := r.AddBlue(c.name, c.red, c.pair); !errors.Is(err, c.want) {
+		if err := r.AddBlueAt(c.name, c.red, c.pair, 1); !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v", c.proof, err)
 		}
 	}
 	// Proves SPEC §9: a pair that accepts the format this program signs and a newer one is taken.
-	if err := r.AddBlue("blue3", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{1, 2} })); err != nil {
+	if err := r.AddBlueAt("blue3", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{1, 2} }), 1); err != nil {
 		t.Fatal(err)
 	}
 	addBlue(t, r, "aaa", "red2")
@@ -752,7 +752,7 @@ func TestPendingFlag(t *testing.T) {
 		}
 	}
 	// Proves SPEC §4: removing a pending name does not change red's file.
-	if err := r.AddBlue("blue9", "red1", newPair(t)); err != nil {
+	if err := r.AddBlueAt("blue9", "red1", newPair(t), 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddName("z.example.test", "blue9", grant.ModeOpen, 80, nil, 4); err != nil {
@@ -769,7 +769,7 @@ func TestPendingFlag(t *testing.T) {
 
 func pairAdd(t *testing.T, r *Registry, name string) (pairing.Pair, error) {
 	p := newPair(t)
-	return p, r.AddBlue(name, "red1", p)
+	return p, r.AddBlueAt(name, "red1", p, 1)
 }
 
 func TestRecordPush(t *testing.T) {
@@ -936,11 +936,11 @@ func TestErrorsDoNotRepeatInput(t *testing.T) {
 	errs = append(errs, r.AddRed("red1", "q.test", "h", edKey(t)))
 	errs = append(errs, r.AddRed("red9", "q.test", secret+" x", edKey(t)))
 	errs = append(errs, r.AddRed("red9", "q.test", "h", secret))
-	errs = append(errs, r.AddBlue(secret+"!", "red1", newPair(t)))
-	errs = append(errs, r.AddBlue("b2", secret, newPair(t)))
+	errs = append(errs, r.AddBlueAt(secret+"!", "red1", newPair(t), 1))
+	errs = append(errs, r.AddBlueAt("b2", secret, newPair(t), 1))
 	p := newPair(t)
 	p.Authority = secret
-	errs = append(errs, r.AddBlue("b2", "red1", p))
+	errs = append(errs, r.AddBlueAt("b2", "red1", p, 1))
 	errs = append(errs, r.AddName(secret+"!.example.test", "blue1", grant.ModeOpen, 1, nil, 1))
 	errs = append(errs, r.AddName("a."+secret+".example.test", "blue1", grant.ModeOpen, 1, nil, 1))
 	errs = append(errs, r.AddName("a.example.test", secret, grant.ModeOpen, 1, nil, 1))
