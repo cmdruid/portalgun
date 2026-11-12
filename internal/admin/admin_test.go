@@ -209,7 +209,7 @@ func TestNoAnswer(t *testing.T) {
 		{"garbage", func([]byte) []byte { return []byte("garbage") }},
 		// Proves SPEC §9: an answer about another file counts as no answer.
 		{"other file", func([]byte) []byte {
-			a := push.NewRefused([]byte("another file"), push.ReasonSize)
+			a := push.NewRefused([]byte("another file"), push.ReasonSize, "")
 			b, _ := a.Marshal()
 			return b
 		}},
@@ -264,7 +264,7 @@ func TestLeftOutReported(t *testing.T) {
 	f.addBlue("b2")
 	f.tr.inner = transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
 		a := push.Answer{
-			Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted,
+			Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
 			LeftOut: []push.LeftOut{{Index: 1, Reason: push.GrantNameHeld}},
 		}
 		return a.Marshal()
@@ -284,8 +284,9 @@ func TestLeftOutReported(t *testing.T) {
 // Proves SPEC §9: the judging of red's reply, by a hand-made answer.
 func TestJudge(t *testing.T) {
 	file := []byte("the file")
+	stmt := push.FileHash([]byte("the file's statement"))
 	answer := func(mut func(a *push.Answer)) []byte {
-		a := push.Answer{Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, LeftOut: []push.LeftOut{}}
+		a := push.Answer{Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, Held: stmt, LeftOut: []push.LeftOut{}}
 		mut(&a)
 		b, err := a.Marshal()
 		if err != nil {
@@ -319,20 +320,24 @@ func TestJudge(t *testing.T) {
 		{"other file", answer(func(a *push.Answer) { a.File = push.FileHash([]byte("x")) }), nil, registry.OutcomeNoAnswer},
 		// Proves SPEC §9: bytes that are no answer are no answer.
 		{"garbage", []byte("{}"), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §10: an accepted answer that says red holds another statement than the file's contradicts itself, and so is no answer.
+		{"accepted, holding another statement", answer(func(a *push.Answer) { a.Held = push.FileHash([]byte("x")) }), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §10: a refusal held-differs is a refusal, whatever red says it holds.
+		{"refused held-differs", answer(func(a *push.Answer) { a.Result, a.Reason, a.Held = push.Refused, push.ReasonHeldDiffers, "" }), nil, registry.OutcomeRefused},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			if got := judge(file, row.reply, row.err, 2).Outcome; got != row.want {
+			if got := judge(file, row.reply, row.err, 2, stmt).Outcome; got != row.want {
 				t.Fatalf("got %s want %s", got, row.want)
 			}
 		})
 	}
-	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, 2); v.Detail != "busy" {
+	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, 2, stmt); v.Detail != "busy" {
 		t.Fatalf("detail %q", v.Detail)
 	}
-	// Proves SPEC §10: the admin shows red's words for a file that is expired, dated ahead, older or too long-lived.
-	for _, word := range []string{push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime} {
-		if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, word }), nil, 2); v.Detail != word || v.Outcome != registry.OutcomeRefused {
+	// Proves SPEC §10: the admin shows red's words for a file that is expired, dated ahead, older, too long-lived, or that names another statement than red holds.
+	for _, word := range []string{push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime, push.ReasonHeldDiffers} {
+		if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, word }), nil, 2, stmt); v.Detail != word || v.Outcome != registry.OutcomeRefused {
 			t.Errorf("%s: outcome %s, detail %q", word, v.Outcome, v.Detail)
 		}
 	}

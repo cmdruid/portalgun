@@ -483,12 +483,20 @@ func cmdNameList(r *runner) int {
 func parsePush(rest []string) parsed {
 	fs := newFlagSet("push")
 	reset := fs.Bool("reset-clock", false, "")
+	takeOver := fs.Bool("take-over", false, "")
 	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) > 1 || (*reset && len(pos) > 0) {
+	if !ok || len(pos) > 1 || (*reset && len(pos) > 0) || (*reset && *takeOver) {
 		return usageErr("")
 	}
 	if *reset {
 		return parsed{act: cmdResetClock}
+	}
+	if *takeOver {
+		red := ""
+		if len(pos) == 1 {
+			red = pos[0]
+		}
+		return parsed{act: func(r *runner) int { return r.takeOver(red) }}
 	}
 	if len(pos) == 1 {
 		red := pos[0]
@@ -497,9 +505,40 @@ func parsePush(rest []string) parsed {
 	return parsed{act: func(r *runner) int { return r.pushAll() }}
 }
 
+// takeOver is `push --take-over [<red>]` (SPEC §10, "a push says what it
+// replaces"): it says what taking over means, and only when the words
+// "take over" are typed on standard input does it push to red, or to every
+// red portal if red is empty, naming "any". Anything else: nothing is signed
+// or sent, and the status is 1.
+func (r *runner) takeOver(red string) int {
+	if red != "" {
+		if _, err := r.reg.GetRed(red); err != nil {
+			return r.regErr(err)
+		}
+	}
+	r.say("Taking over makes the public host hold what this registry says, whatever it holds now.")
+	r.say("Portals and names removed since a backup of this registry was taken would come back.")
+	r.say("`portalgun reconcile`, which will compare the two, does not exist yet. Type the words take over to go on:")
+	line, _ := bufio.NewReader(io.LimitReader(r.env.Stdin, 256)).ReadString('\n')
+	if strings.TrimSuffix(line, "\n") != "take over" {
+		return r.fail("not confirmed; nothing was signed or sent")
+	}
+	if red != "" {
+		r.logAction("push --take-over " + red)
+		return r.signAndPushNaming(red, true)
+	}
+	r.logAction("push --take-over")
+	return r.pushEach(func(name string) int { return r.signAndPushNaming(name, true) })
+}
+
 // pushAll signs and pushes every red portal, in ascending order. The status
 // is 1 if any failed before a push, else 3 if any is not accepted, else 0.
 func (r *runner) pushAll() int {
+	return r.pushEach(r.signAndPush)
+}
+
+// pushEach is pushAll with each in place of signAndPush.
+func (r *runner) pushEach(each func(red string) int) int {
 	reds, err := r.reg.ListReds()
 	if err != nil {
 		return r.regErr(err)
@@ -510,7 +549,7 @@ func (r *runner) pushAll() int {
 	}
 	code := exitOK
 	for _, red := range reds {
-		switch c := r.signAndPush(red.Name); {
+		switch c := each(red.Name); {
 		case c == exitFail:
 			code = exitFail
 		case c == exitPending && code != exitFail:

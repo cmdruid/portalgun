@@ -121,12 +121,15 @@ RECORDS=$WORK/standin-dir/caa-records
 
 # portalgun clears the environment of its ssh program except PATH, so the
 # stand-in for ssh has its paths written in. It ignores every option and
-# runs the push receiver as the locked account's command would.
+# runs the push receiver as the locked account's command would. As ssh does,
+# it joins the words after the destination with one space: that is the
+# remote command, `push <what it replaces>` or `status`.
 SPOOL=$WORK/spool
 cat >"$WORK/fake-ssh" <<FAKE
 #!/bin/sh
-for cmd in "\$@"; do :; done
-SSH_ORIGINAL_COMMAND="\$cmd" exec "$BIN/portal-red" receive --spool "$SPOOL"
+while [ "\$#" -gt 0 ] && [ "\$1" != "--" ]; do shift; done
+shift 2
+SSH_ORIGINAL_COMMAND="\$*" exec "$BIN/portal-red" receive --spool "$SPOOL"
 FAKE
 chmod 0700 "$WORK/fake-ssh"
 

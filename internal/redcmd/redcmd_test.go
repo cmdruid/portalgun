@@ -129,18 +129,54 @@ func TestUsageRefusals(t *testing.T) {
 func TestReceiveRefusesEverythingButPush(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
 	for _, cmd := range []string{"push; sh", " push", "push\n", "", "scp -t /", "sh", "push x", "PUSH", "push\x00", "status ", "status;id", "STATUS", " status", "status x", "status\n"} {
+		refusedReceive(t, spool, cmd)
+	}
+	if _, err := os.Stat(spool); !os.IsNotExist(err) {
+		t.Errorf("the spool was created: %v", err)
+	}
+}
+
+// refusedReceive runs receive with cmd as the command SSH recorded, and
+// checks that it is refused with one fixed line, having read nothing and
+// written nothing.
+func refusedReceive(t *testing.T, spool, cmd string) {
+	t.Helper()
+	{
 		in := &readFlag{}
 		var out, errb bytes.Buffer
 		code := Run(context.Background(), []string{"receive", "--spool", spool}, env(map[string]string{"SSH_ORIGINAL_COMMAND": cmd}), in, &out, &errb)
 		if code == 0 || out.Len() != 0 || in.read {
 			t.Errorf("%q: %d, %d bytes out, read=%v", cmd, code, out.Len(), in.read)
 		}
-		if strings.Count(errb.String(), "\n") != 1 || strings.Contains(errb.String(), "scp") {
+		if strings.Count(errb.String(), "\n") != 1 || strings.Contains(errb.String(), "scp") || strings.Contains(errb.String(), "id") {
 			t.Errorf("%q: stderr %q", cmd, errb.String())
 		}
 	}
-	if _, err := os.Stat(spool); !os.IsNotExist(err) {
-		t.Errorf("the spool was created: %v", err)
+}
+
+func TestReceivePushNamesWhatItReplaces(t *testing.T) {
+	hash := push.FileHash([]byte("a statement"))
+	for _, cmd := range []string{
+		// Proves SPEC §10: the bare word push, which names nothing it replaces, is refused and nothing is created in the spool.
+		"push",
+		// Proves SPEC §10: two spaces after push are refused and nothing is created in the spool.
+		"push  none",
+		// Proves SPEC §10: a trailing space is refused and nothing is created in the spool.
+		"push none ",
+		// Proves SPEC §10: none has one spelling; NONE is refused and nothing is created in the spool.
+		"push NONE",
+		// Proves SPEC §10: a second command after what a push replaces is refused and nothing is created in the spool.
+		"push any; id",
+		// Proves SPEC §10: a hash of 42 characters is refused and nothing is created in the spool.
+		"push " + hash[:42],
+		// Proves SPEC §10: a hash of 44 characters is refused and nothing is created in the spool.
+		"push " + hash + "A",
+	} {
+		spool := filepath.Join(t.TempDir(), "spool")
+		refusedReceive(t, spool, cmd)
+		if _, err := os.Stat(spool); !os.IsNotExist(err) {
+			t.Errorf("%q: the spool was created: %v", cmd, err)
+		}
 	}
 }
 
@@ -172,7 +208,7 @@ func TestRoundTrip(t *testing.T) {
 		done <- Run(ctx, []string{"run", "--state", state, "--spool", spool, "--listen", "127.0.0.1:0", "--listen-http", ""}, env(nil), strings.NewReader(""), &bytes.Buffer{}, &runErr)
 	}()
 
-	code, answer, errText := run(ctx, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push"}), string(file), "receive", "--spool", spool)
+	code, answer, errText := run(ctx, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push none"}), string(file), "receive", "--spool", spool)
 	if code != 0 || errText != "" {
 		t.Fatalf("receive: %d %q", code, errText)
 	}
@@ -276,7 +312,7 @@ func TestReceiveStatus(t *testing.T) {
 	}
 
 	file := pushedFile(t, admin, redKey)
-	code, _, errText = run(ctx, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push"}), string(file), "receive", "--spool", spool)
+	code, _, errText = run(ctx, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push none"}), string(file), "receive", "--spool", spool)
 	if code != 0 {
 		t.Fatalf("push: %d %q", code, errText)
 	}
@@ -341,7 +377,7 @@ func TestReceiveBusy(t *testing.T) {
 	}
 	in := &readFlag{}
 	var out, errb bytes.Buffer
-	code := Run(context.Background(), []string{"receive", "--spool", spool}, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push"}), in, &out, &errb)
+	code := Run(context.Background(), []string{"receive", "--spool", spool}, env(map[string]string{"SSH_ORIGINAL_COMMAND": "push none"}), in, &out, &errb)
 	a, err := push.ParseAnswer(out.Bytes())
 	if code != 0 || in.read || err != nil || a.Reason != push.ReasonBusy {
 		t.Fatalf("push: %d read=%v %+v %v", code, in.read, a, err)

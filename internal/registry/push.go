@@ -33,7 +33,8 @@ type Push struct {
 	Detail string
 	// Statement and StatementSigned are the serial number and hash, and the
 	// signing time, of the tunnel statement in the last accepted push; zero
-	// before the first accepted push.
+	// before the first accepted push, and again after ReplaceRedHost until
+	// the next. A refused or failed attempt does not change them.
 	Statement       grant.Held
 	StatementSigned int64
 }

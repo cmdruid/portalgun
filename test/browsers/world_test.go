@@ -97,27 +97,28 @@ func tail(s string, n int) string {
 }
 
 // receiver is the push's far end without SSH: each push runs portal-red's
-// own `receive` command on a pipe.
+// own `receive` command on a pipe. The command is `push` and what the push
+// replaces, joined by one space as SSH joins the words of a remote command.
 type receiver struct {
 	spool string
 	down  bool
 }
 
-func (r *receiver) Push(ctx context.Context, _ string, file []byte) ([]byte, error) {
-	return r.receive(ctx, "push", bytes.NewReader(file))
+func (r *receiver) Push(ctx context.Context, _, expect string, file []byte) ([]byte, error) {
+	return r.receive(ctx, "push "+expect, bytes.NewReader(file))
 }
 
 func (r *receiver) Status(ctx context.Context, _ string) ([]byte, error) {
 	return r.receive(ctx, "status", bytes.NewReader(nil))
 }
 
-func (r *receiver) receive(ctx context.Context, word string, in io.Reader) ([]byte, error) {
+func (r *receiver) receive(ctx context.Context, command string, in io.Reader) ([]byte, error) {
 	if r.down {
 		return nil, errors.New("unreachable")
 	}
 	env := func(k string) string {
 		if k == "SSH_ORIGINAL_COMMAND" {
-			return word
+			return command
 		}
 		return ""
 	}

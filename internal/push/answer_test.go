@@ -102,7 +102,7 @@ func (w *world) file(statement []byte, grants ...[]byte) []byte {
 
 func (w *world) answer(file []byte) Answer {
 	p, err := grant.OpenPushed(file, w.admin.Public(), w.redPub)
-	return NewAnswer(file, p, err)
+	return NewAnswer(file, p, err, "")
 }
 
 // Proves SPEC §9: a refused file gets one reason from the fixed list, and
@@ -177,19 +177,19 @@ func TestNewAnswerReasons(t *testing.T) {
 // grant and "spelling" for a file; the state and busy reasons are red's own.
 func TestNewAnswerUnmapped(t *testing.T) {
 	file := []byte("x")
-	if a := NewAnswer(file, nil, errors.New("unknown")); a.Reason != ReasonSpelling || a.Result != Refused {
+	if a := NewAnswer(file, nil, errors.New("unknown"), ""); a.Reason != ReasonSpelling || a.Result != Refused {
 		t.Errorf("unmapped file error: %+v", a)
 	}
-	if a := NewAnswer(file, nil, nil); a.Reason != ReasonSpelling || a.Result != Refused {
+	if a := NewAnswer(file, nil, nil, ""); a.Reason != ReasonSpelling || a.Result != Refused {
 		t.Errorf("nil, nil: %+v", a)
 	}
 	p := &grant.Pushed{Rejected: []grant.Rejected{{Index: 3, Err: errors.New("unknown")}}}
-	a := NewAnswer(file, p, nil)
+	a := NewAnswer(file, p, nil, "")
 	if a.Result != Accepted || len(a.LeftOut) != 1 || a.LeftOut[0] != (LeftOut{3, GrantOther}) {
 		t.Errorf("unmapped grant error: %+v", a)
 	}
 	for _, r := range []string{ReasonState, ReasonBusy, ReasonSize} {
-		a := NewRefused(file, r)
+		a := NewRefused(file, r, "")
 		if _, err := a.Marshal(); err != nil {
 			t.Errorf("%s: %v", r, err)
 		}
@@ -216,7 +216,7 @@ func TestNewAnswerAcceptance(t *testing.T) {
 		{grant.ErrLifetime, ReasonLifetime},
 	}
 	for _, r := range rows {
-		a := NewAnswer(file, nil, r.err)
+		a := NewAnswer(file, nil, r.err, "")
 		if a.Result != Refused || a.Reason != r.want {
 			t.Errorf("%v: %+v, want refused for %q", r.err, a, r.want)
 			continue
@@ -233,7 +233,7 @@ func TestNewAnswerAcceptance(t *testing.T) {
 
 	// Proves SPEC §10: a grant not signed with the file's statement is left out with "other-push".
 	p := &grant.Pushed{Rejected: []grant.Rejected{{Index: 1, Err: grant.ErrNameHeld}, {Index: 2, Err: grant.ErrOtherPush}}}
-	a := NewAnswer(file, p, nil)
+	a := NewAnswer(file, p, nil, "")
 	if a.Result != Accepted || len(a.LeftOut) != 2 || a.LeftOut[1] != (LeftOut{2, GrantOtherPush}) || a.LeftOut[0] != (LeftOut{1, GrantNameHeld}) {
 		t.Fatalf("other push: %+v", a)
 	}
@@ -247,7 +247,38 @@ func TestNewAnswerAcceptance(t *testing.T) {
 }
 
 func goodAnswer() Answer {
-	return Answer{Format: 1, Formats: []int{1}, File: FileHash([]byte("f")), Result: Accepted, LeftOut: []LeftOut{{2, GrantSignature}}}
+	return Answer{Format: 1, Formats: []int{1}, File: FileHash([]byte("f")), Result: Accepted, Held: FileHash([]byte("s")), LeftOut: []LeftOut{{2, GrantSignature}}}
+}
+
+// Proves SPEC §10: every answer says which statement red holds after the
+// push: an accepted file's own, a refused file's the one held before, or
+// none.
+func TestAnswerHeld(t *testing.T) {
+	w := newWorld(t)
+	file := w.file(w.statement(w.admin, w.redPub))
+	p, err := grant.OpenPushed(file, w.admin.Public(), w.redPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := FileHash([]byte("before"))
+	if a := NewAnswer(file, p, nil, before); a.Result != Accepted || a.Held != grant.Hash(p.StatementPayload) {
+		t.Errorf("accepted: held %q", a.Held)
+	}
+	if a := NewAnswer(file, nil, grant.ErrSerialLower, before); a.Result != Refused || a.Held != before {
+		t.Errorf("refused: held %q", a.Held)
+	}
+	if a := NewRefused(file, ReasonHeldDiffers, ""); a.Held != "" || a.Reason != ReasonHeldDiffers {
+		t.Errorf("held none: %+v", a)
+	}
+	for _, a := range []Answer{NewRefused(file, ReasonHeldDiffers, before), NewRefused(file, ReasonHeldDiffers, "")} {
+		b, err := a.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ParseAnswer(b); err != nil || got.Held != a.Held || got.Reason != ReasonHeldDiffers {
+			t.Errorf("ParseAnswer: %v %+v", err, got)
+		}
+	}
 }
 
 // Proves SPEC §10: an answer has one spelling, byte for byte what Marshal
@@ -258,15 +289,15 @@ func TestAnswerSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"format":1,"formats":[1],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[{"index":2,"reason":"signature"}]}`
+	want := `{"format":1,"formats":[1],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[{"index":2,"reason":"signature"}]}`
 	if string(b) != want {
 		t.Fatalf("Marshal wrote %s", b)
 	}
 	got, err := ParseAnswer(b)
-	if err != nil || got.File != a.File || len(got.LeftOut) != 1 {
+	if err != nil || got.File != a.File || got.Held != a.Held || len(got.LeftOut) != 1 {
 		t.Fatalf("ParseAnswer: %v %+v", err, got)
 	}
-	empty := Answer{Format: 1, Formats: []int{1, 2}, File: a.File, Result: Accepted, LeftOut: []LeftOut{}}
+	empty := Answer{Format: 1, Formats: []int{1, 2}, File: a.File, Result: Accepted, Held: a.Held, LeftOut: []LeftOut{}}
 	if b, _ := empty.Marshal(); !strings.HasSuffix(string(b), `"left_out":[]}`) {
 		t.Errorf("empty list written as %s", b)
 	}
@@ -282,9 +313,23 @@ func TestAnswerSpelling(t *testing.T) {
 		{"two objects", append(append([]byte{}, b...), b...), ErrSpelling},
 		{"unknown field", mut(`"left_out"`, `"extra":1,"left_out"`), ErrSpelling},
 		{"capitalised field", mut(`"result"`, `"Result"`), ErrSpelling},
-		{"reordered fields", []byte(`{"formats":[1],"format":1,"file":"` + a.File + `","result":"accepted","reason":"","left_out":[]}`), ErrSpelling},
+		{"reordered fields", []byte(`{"formats":[1],"format":1,"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[]}`), ErrSpelling},
+		// Proves SPEC §10: the answer's held statement has one place in the one spelling.
+		{"held after the list", []byte(`{"format":1,"formats":[1],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[],"held":"` + a.Held + `"}`), ErrSpelling},
+		// Proves SPEC §10: an answer without the held statement is not in the one spelling.
+		{"held missing", mut(`"held":"`+a.Held+`",`, ``), ErrInvalid},
+		// Proves SPEC §10: an accepted file's answer always names the statement red now holds.
+		{"accepted holding none", mut(`"held":"`+a.Held+`"`, `"held":""`), ErrInvalid},
+		// Proves SPEC §10: the held statement is a hash of 43 characters, or empty.
+		{"held short", mut(a.Held, a.Held[1:]), ErrInvalid},
+		// Proves SPEC §10: the held statement is a hash of 43 characters, or empty.
+		{"held long", mut(a.Held, a.Held+"A"), ErrInvalid},
+		// Proves SPEC §10: the held statement is a hash, not a word.
+		{"held a word", mut(`"held":"`+a.Held+`"`, `"held":"none"`), ErrInvalid},
+		// Proves SPEC §10: the held statement is a string.
+		{"held null", mut(`"held":"`+a.Held+`"`, `"held":null`), ErrInvalid},
 		{"null list", mut(`[{"index":2,"reason":"signature"}]`, `null`), ErrInvalid},
-		{"missing list", []byte(`{"format":1,"formats":[1],"file":"` + a.File + `","result":"accepted","reason":""}`), ErrInvalid},
+		{"missing list", []byte(`{"format":1,"formats":[1],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `"}`), ErrInvalid},
 		{"format 2", mut(`"format":1,`, `"format":2,`), ErrFormat},
 		{"formats not consecutive", mut(`"formats":[1]`, `"formats":[1,3]`), ErrInvalid},
 		{"formats descending", mut(`"formats":[1]`, `"formats":[2,1]`), ErrInvalid},
@@ -349,12 +394,14 @@ func FuzzParseAnswer(f *testing.F) {
 	a := goodAnswer()
 	b, _ := a.Marshal()
 	f.Add(b)
-	r := NewRefused([]byte("x"), ReasonState)
+	r := NewRefused([]byte("x"), ReasonState, "")
 	b, _ = r.Marshal()
 	f.Add(b)
+	f.Add([]byte(`{"format":1,"formats":[1,2],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[]}`))
+	f.Add([]byte(`{"format":1,"formats":[1,2],"file":"` + a.File + `","result":"refused","reason":"held-differs","held":"","left_out":[]}`))
 	f.Add([]byte(`{"format":1,"formats":[1,2],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[]}`))
-	for _, reason := range []string{ReasonExpired, ReasonFuture, ReasonOlder, ReasonLifetime} {
-		r := NewRefused([]byte("x"), reason)
+	for _, reason := range []string{ReasonExpired, ReasonFuture, ReasonOlder, ReasonLifetime, ReasonHeldDiffers} {
+		r := NewRefused([]byte("x"), reason, FileHash([]byte("held")))
 		b, _ = r.Marshal()
 		f.Add(b)
 	}

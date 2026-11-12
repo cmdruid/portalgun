@@ -31,7 +31,7 @@ func TestReceiveOneAtATime(t *testing.T) {
 	spool := mkSpool(t)
 	holdLock(t, spool)
 	var out bytes.Buffer
-	if err := Receive(context.Background(), "push", failReader{t}, &out, spool, fast); err != nil {
+	if err := Receive(context.Background(), "push none", failReader{t}, &out, spool, fast); err != nil {
 		t.Fatal(err)
 	}
 	a, err := ParseAnswer(out.Bytes())
@@ -50,11 +50,11 @@ func TestReceiveOneAtATime(t *testing.T) {
 // Proves SPEC §9: a request is handled once the one before it has ended: the lock is given back.
 func TestReceiveLockGivenBack(t *testing.T) {
 	spool := mkSpool(t)
-	startService(t, spool, okAnswer)
+	startPushService(t, spool, okAnswer)
 	for i := range 3 {
 		file := []byte("file " + strconv.Itoa(i))
 		var out bytes.Buffer
-		if err := Receive(context.Background(), "push", bytes.NewReader(file), &out, spool, fast); err != nil {
+		if err := Receive(context.Background(), "push none", bytes.NewReader(file), &out, spool, fast); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(out.Bytes(), okAnswer(file, nil)) {
@@ -86,7 +86,7 @@ func TestSubmitRefusesFullSpool(t *testing.T) {
 	}
 	var out bytes.Buffer
 	file := []byte("the file")
-	if err := Receive(context.Background(), "push", bytes.NewReader(file), &out, spool, fast); err != nil {
+	if err := Receive(context.Background(), "push none", bytes.NewReader(file), &out, spool, fast); err != nil {
 		t.Fatal(err)
 	}
 	a, err := ParseAnswer(out.Bytes())

@@ -106,10 +106,22 @@ func (h *host) stopService() {
 	}
 }
 
-// push submits a file and returns the answer, which must be an answer.
+// push submits a file naming "any" as what it replaces, so that every
+// other rule is judged, and returns the answer, which must be an answer.
 func (h *host) push(file []byte) *push.Answer {
 	h.t.Helper()
-	b, err := push.Submit(context.Background(), h.spool, push.KindPush, file, fastPush)
+	return h.pushNaming(push.ExpectAny, file)
+}
+
+// pushNaming submits a file naming expect as what it replaces, and returns
+// the answer, which must be an answer.
+func (h *host) pushNaming(expect string, file []byte) *push.Answer {
+	h.t.Helper()
+	req, err := push.PushRequest(expect, file)
+	if err != nil {
+		h.t.Fatalf("PushRequest: %v", err)
+	}
+	b, err := push.Submit(context.Background(), h.spool, push.KindPush, req, fastPush)
 	if err != nil {
 		h.t.Fatalf("Submit: %v", err)
 	}

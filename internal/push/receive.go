@@ -24,7 +24,8 @@ import (
 // For push it reads at most grant.MaxPushed+1 bytes from in;
 // if there are more than grant.MaxPushed it writes a "refused" answer with
 // reason "size" itself (its File is the hash of the bytes it read) and
-// returns nil. Otherwise it Submits the file to the spool and, if the answer
+// returns nil. Otherwise it Submits the file, with what the command says it
+// replaces on a line before it (PushRequest), to the spool and, if the answer
 // that comes back is an Answer (ParseAnswer) about this very file (its File
 // is the file's FileHash), writes the bytes exactly as the service wrote them
 // to out and returns nil. With no answer in time it writes nothing and
@@ -51,14 +52,14 @@ func Receive(ctx context.Context, original string, in io.Reader, out io.Writer, 
 	defer lock.Close()
 	switch cmd.Name {
 	case CommandPush:
-		return receivePush(ctx, in, out, spool, opts)
+		return receivePush(ctx, cmd.Expect, in, out, spool, opts)
 	case CommandStatus:
 		return receiveStatus(ctx, out, spool, opts)
 	}
 	return ErrCommand
 }
 
-func receivePush(ctx context.Context, in io.Reader, out io.Writer, spool string, opts Options) error {
+func receivePush(ctx context.Context, expect string, in io.Reader, out io.Writer, spool string, opts Options) error {
 	file, err := io.ReadAll(io.LimitReader(in, grant.MaxPushed+1))
 	if err != nil {
 		return ErrSpool
@@ -66,7 +67,11 @@ func receivePush(ctx context.Context, in io.Reader, out io.Writer, spool string,
 	if len(file) > grant.MaxPushed {
 		return writeRefused(out, file, ReasonSize)
 	}
-	answer, err := Submit(ctx, spool, KindPush, file, opts)
+	req, err := PushRequest(expect, file)
+	if err != nil {
+		return err // not reached: ParseCommand checked expect, and the size is checked above
+	}
+	answer, err := Submit(ctx, spool, KindPush, req, opts)
 	if errors.Is(err, ErrBusy) {
 		return writeRefused(out, file, ReasonBusy)
 	}
@@ -81,9 +86,10 @@ func receivePush(ctx context.Context, in io.Reader, out io.Writer, spool string,
 	return err
 }
 
-// writeRefused writes Receive's own "refused" answer about file.
+// writeRefused writes Receive's own "refused" answer about file. The locked
+// account does not know what red holds, so the answer's Held is empty.
 func writeRefused(out io.Writer, file []byte, reason string) error {
-	a := NewRefused(file, reason)
+	a := NewRefused(file, reason, "")
 	b, err := a.Marshal()
 	if err != nil {
 		return err

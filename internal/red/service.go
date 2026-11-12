@@ -78,7 +78,8 @@ type ServiceConfig struct {
 //
 // It serves on the listener only once a first file has been loaded, from the
 // state or from the spool. Every Poll it takes the oldest file from the spool
-// (push.Next), one at a time, and judges it with grant.OpenPushed and then
+// (push.Next), one at a time, refuses it "held-differs" if it names another
+// statement than the one red holds (push.Replaces), and judges it with grant.OpenPushed and then
 // grant.AcceptPushed, by the clock and against the statement it holds. A
 // file refused as a whole is answered "refused" with the reason and changes
 // nothing. A file accepted is first written to the state (the file in force
@@ -387,15 +388,22 @@ func (s *service) step() bool {
 	var a push.Answer
 	switch {
 	case errors.Is(err, push.ErrFileSize):
-		a = push.NewRefused(nil, push.ReasonSize)
+		a = push.NewRefused(nil, push.ReasonSize, s.held.Hash)
 	case err != nil:
-		a = push.NewRefused(nil, push.ReasonBusy)
+		a = push.NewRefused(nil, push.ReasonBusy, s.held.Hash)
 	default:
-		a = s.take(file)
+		expect, pushed, serr := push.SplitPushRequest(file)
+		if serr != nil {
+			// Only another account's own writing gets here: the locked
+			// account writes nothing ParseCommand did not accept.
+			a = push.NewRefused(file, push.ReasonSpelling, s.held.Hash)
+			break
+		}
+		a = s.take(expect, pushed)
 	}
 	b, err := a.Marshal()
 	if err != nil { // not reached: every answer built here is valid
-		a = push.NewRefused(file, push.ReasonBusy)
+		a = push.NewRefused(file, push.ReasonBusy, s.held.Hash)
 		b, _ = a.Marshal()
 	}
 	if err := push.Reply(s.cfg.Spool, id, push.KindPush, b); err != nil {
@@ -419,16 +427,26 @@ func (s *service) status(id string) {
 	}
 }
 
-// take judges a file, and if it is accepted writes it to the state and
-// loads it. It returns the answer.
-func (s *service) take(file []byte) push.Answer {
+// take judges a file pushed naming expect as what it replaces, and if it is
+// accepted writes it to the state and loads it. It returns the answer, whose
+// Held is what red holds once the file is handled.
+//
+// Before any other rule, a push that names another statement than the one
+// red holds, or none while red holds one, is refused "held-differs" (SPEC
+// §10, "a push says what it replaces"; push.Replaces), and changes nothing.
+// "any" passes this rule only: every other still applies.
+func (s *service) take(expect string, file []byte) push.Answer {
+	if !push.Replaces(expect, s.held.Hash) {
+		s.log.Warn("a pushed file was refused", "reason", push.ReasonHeldDiffers)
+		return push.NewRefused(file, push.ReasonHeldDiffers, s.held.Hash)
+	}
 	p, err := grant.OpenPushed(file, s.admin, s.own)
 	var held grant.Accepted
 	if err == nil {
 		held, err = grant.AcceptPushed(p, s.held, s.cfg.Clock.Now().Unix())
 	}
 	if err != nil {
-		a := push.NewAnswer(file, nil, err)
+		a := push.NewAnswer(file, nil, err, s.held.Hash)
 		s.log.Warn("a pushed file was refused", "reason", a.Reason)
 		return a
 	}
@@ -436,18 +454,18 @@ func (s *service) take(file []byte) push.Answer {
 	had := rerr == nil
 	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 		s.log.Error("the file in force could not be read from the state")
-		return push.NewRefused(file, push.ReasonState)
+		return push.NewRefused(file, push.ReasonState, s.held.Hash)
 	}
 	if !had || !bytes.Equal(cur, file) {
 		if had {
 			if err := s.cfg.State.Write(pushedPrev, cur); err != nil {
 				s.log.Error("the state could not be written")
-				return push.NewRefused(file, push.ReasonState)
+				return push.NewRefused(file, push.ReasonState, s.held.Hash)
 			}
 		}
 		if err := s.cfg.State.Write(pushedFile, file); err != nil {
 			s.log.Error("the state could not be written")
-			return push.NewRefused(file, push.ReasonState)
+			return push.NewRefused(file, push.ReasonState, s.held.Hash)
 		}
 	}
 	// Only the grants the judgement kept are put in force.
@@ -459,12 +477,12 @@ func (s *service) take(file []byte) push.Answer {
 		} else {
 			_ = s.cfg.State.Remove(pushedFile)
 		}
-		return push.NewRefused(file, push.ReasonStatement)
+		return push.NewRefused(file, push.ReasonStatement, s.held.Hash)
 	}
 	s.held = held
 	s.loaded = true
 	s.rec.sync() // restores the records of portals new to the file, removes the rest
-	a := push.NewAnswer(file, p, nil)
+	a := push.NewAnswer(file, p, nil, s.held.Hash)
 	s.log.Info("a pushed file was accepted", "grants", len(p.Grants), "left_out", len(a.LeftOut))
 	return a
 }

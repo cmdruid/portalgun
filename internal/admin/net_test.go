@@ -34,7 +34,8 @@ func TestExecTransport(t *testing.T) {
 	}
 	t.Setenv("PORTALGUN_TEST_SECRET", "x")
 	tr := ExecTransport{SSH: script, Dir: "/adm"}
-	out, err := tr.Push(context.Background(), "red@example.test", []byte("the file"))
+	held := push.FileHash([]byte("a statement"))
+	out, err := tr.Push(context.Background(), "red@example.test", held, []byte("the file"))
 	if err != nil || string(out) != "ANSWER" {
 		t.Fatalf("%q %v", out, err)
 	}
@@ -42,10 +43,34 @@ func TestExecTransport(t *testing.T) {
 	want := strings.Join([]string{
 		"-T", "-F", "none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
 		"-o", "UserKnownHostsFile=/adm/known_hosts", "-o", "IdentityFile=/adm/keys/ssh",
-		"-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=15", "--", "red@example.test", "push",
+		"-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=15", "--", "red@example.test", "push", held,
 	}, "\n") + "\n"
 	if string(args) != want {
 		t.Fatalf("arguments:\n%s", args)
+	}
+	// Proves SPEC §10: the remote command is two words, which SSH joins with one space into exactly what the locked account accepts.
+	list := strings.Split(strings.TrimSuffix(string(args), "\n"), "\n")
+	remote := strings.Join(list[slices.Index(list, "red@example.test")+1:], " ")
+	if c, err := push.ParseCommand(remote); err != nil || c != (push.Command{Name: push.CommandPush, Expect: held}) {
+		t.Fatalf("remote command %q: %v", remote, err)
+	}
+	for _, e := range []string{push.ExpectNone, push.ExpectAny} {
+		if _, err := tr.Push(context.Background(), "red@example.test", e, []byte("the file")); err != nil {
+			t.Fatal(err)
+		}
+		if args, _ := os.ReadFile(filepath.Join(work, "args")); !strings.HasSuffix(string(args), "--\nred@example.test\npush\n"+e+"\n") {
+			t.Fatalf("%s: arguments:\n%s", e, args)
+		}
+	}
+	// Proves SPEC §10: the admin names nothing but a statement's hash, none or any: anything else runs nothing.
+	_ = os.Remove(filepath.Join(work, "args"))
+	for _, e := range []string{"", "push", "NONE", "none; id", held + "A", held[1:]} {
+		if _, err := tr.Push(context.Background(), "red@example.test", e, []byte("the file")); err == nil {
+			t.Errorf("%q was sent", e)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "args")); !os.IsNotExist(err) {
+		t.Fatal("the program was run for an expectation not in its form")
 	}
 	if in, _ := os.ReadFile(filepath.Join(work, "stdin")); string(in) != "the file" {
 		t.Fatalf("stdin %q", in)
@@ -90,7 +115,7 @@ func TestExecTransportExits(t *testing.T) {
 		if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		return ExecTransport{SSH: script, Dir: t.TempDir()}.Push(context.Background(), "d", []byte("f"))
+		return ExecTransport{SSH: script, Dir: t.TempDir()}.Push(context.Background(), "d", push.ExpectNone, []byte("f"))
 	}
 	if _, err := run("exit 255\n"); err == nil {
 		t.Error("exit 255 must be an error")
@@ -103,7 +128,7 @@ func TestExecTransportExits(t *testing.T) {
 	if err != nil || len(out) != push.MaxAnswer+1 {
 		t.Errorf("oversize: %d %v", len(out), err)
 	}
-	if _, err := (ExecTransport{SSH: "/nonexistent/ssh"}).Push(context.Background(), "d", nil); err == nil {
+	if _, err := (ExecTransport{SSH: "/nonexistent/ssh"}).Push(context.Background(), "d", push.ExpectNone, nil); err == nil {
 		t.Error("missing program must be an error")
 	}
 }

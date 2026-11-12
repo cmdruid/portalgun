@@ -44,6 +44,10 @@ const (
 	ReasonFuture    = "future"    // signed, or numbered, too far ahead of red's clock
 	ReasonOlder     = "older"     // older than the file red holds, or another statement with its number
 	ReasonLifetime  = "lifetime"  // the statement is valid for longer than the longest lifetime
+	// ReasonHeldDiffers: the push named another statement than the one red
+	// holds, or none when red holds one (SPEC §10, "a push says what it
+	// replaces"). The answer's Held says which red holds.
+	ReasonHeldDiffers = "held-differs"
 )
 
 // The reasons one grant is left out. In an answer, LeftOut's Reason is one of
@@ -81,7 +85,7 @@ type LeftOut struct {
 // Answer is red's answer to a push, as JSON in its one accepted spelling:
 //
 //	{"format":1,"formats":[1],"file":"<43 chars>","result":"accepted",
-//	 "reason":"","left_out":[{"index":2,"reason":"signature"}]}
+//	 "reason":"","held":"<43 chars>","left_out":[{"index":2,"reason":"signature"}]}
 //
 // (on one line) with those fields in that order and no other bytes. Admin
 // side: believe it only as far as you believe red (SPEC §9); what a portal
@@ -102,6 +106,13 @@ type Answer struct {
 	// Reason is, for Refused, one of the Reason* constants; for Accepted it
 	// is the empty string.
 	Reason string `json:"reason"`
+	// Held is the hash of the statement red holds after handling this push,
+	// as grant.Hash writes it (43 characters): the file's own statement when
+	// it was accepted, the one red held before when it was refused, and the
+	// empty string when red holds none. An accepted answer always has one.
+	// The locked account's own refusals ("busy" before the file reached the
+	// service, "size") cannot know what red holds and say "".
+	Held string `json:"held"`
 	// LeftOut lists, for Accepted, the grants left out, in ascending order of
 	// Index, each with a Grant* reason. It is never nil: an accepted file
 	// that left nothing out has an empty list, written "[]". For Refused it
@@ -126,9 +137,10 @@ func SupportedFormats() []int {
 }
 
 // NewRefused returns the answer for a whole file refused for reason (one of
-// the Reason* constants).
-func NewRefused(file []byte, reason string) Answer {
-	return Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Refused, Reason: reason, LeftOut: []LeftOut{}}
+// the Reason* constants), while red holds the statement whose hash is held
+// ("" for none).
+func NewRefused(file []byte, reason, held string) Answer {
+	return Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Refused, Reason: reason, Held: held, LeftOut: []LeftOut{}}
 }
 
 // NewAnswer builds the answer for file from what red's judgement of it
@@ -146,11 +158,16 @@ func NewRefused(file []byte, reason string) Answer {
 // a name or wildcard already held "name-held"; a grant not signed with the
 // statement "other-push"; anything else "other". A nil p with a nil err
 // counts as a refused file ("spelling").
-func NewAnswer(file []byte, p *grant.Pushed, err error) Answer {
+//
+// held is the hash of the statement red held before this file ("" for
+// none): a refused file's answer names it, and an accepted file's names the
+// hash of the file's own statement (grant.Hash of p.StatementPayload).
+func NewAnswer(file []byte, p *grant.Pushed, err error, held string) Answer {
 	if err != nil || p == nil {
-		return NewRefused(file, fileReason(err))
+		return NewRefused(file, fileReason(err), held)
 	}
-	a := Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Accepted, LeftOut: []LeftOut{}}
+	a := Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Accepted,
+		Held: grant.Hash(p.StatementPayload), LeftOut: []LeftOut{}}
 	for _, r := range p.Rejected {
 		a.LeftOut = append(a.LeftOut, LeftOut{Index: r.Index, Reason: grantReason(r.Err)})
 	}
@@ -204,7 +221,7 @@ func grantReason(err error) string {
 func validFileReason(s string) bool {
 	switch s {
 	case ReasonSize, ReasonSpelling, ReasonFormat, ReasonStatement, ReasonState, ReasonBusy,
-		ReasonExpired, ReasonFuture, ReasonOlder, ReasonLifetime:
+		ReasonExpired, ReasonFuture, ReasonOlder, ReasonLifetime, ReasonHeldDiffers:
 		return true
 	}
 	return false
@@ -220,7 +237,8 @@ func validGrantReason(s string) bool {
 
 // Validate checks a: Format is Format (ErrFormat); Formats holds one number
 // from 1, or two from 1 where the second follows the first; File is 43
-// characters of base64url for 32 bytes; Result is Accepted or Refused;
+// characters of base64url for 32 bytes; Held is the empty string or such a
+// hash, and not empty for Accepted; Result is Accepted or Refused;
 // Reason is a file reason for Refused and empty for Accepted; LeftOut is not
 // nil, is empty for Refused, and for Accepted lists indexes from 0 in strictly
 // ascending order with grant reasons (ErrInvalid for each rule broken).
@@ -243,6 +261,9 @@ func (a *Answer) Validate() error {
 	if h, ok := signed.DecodeText(a.File); !ok || len(h) != sha256.Size {
 		return ErrInvalid
 	}
+	if a.Held != "" && !validHash(a.Held) {
+		return ErrInvalid
+	}
 	if a.LeftOut == nil {
 		return ErrInvalid
 	}
@@ -252,7 +273,7 @@ func (a *Answer) Validate() error {
 			return ErrInvalid
 		}
 	case Accepted:
-		if a.Reason != "" {
+		if a.Reason != "" || a.Held == "" {
 			return ErrInvalid
 		}
 		prev := -1

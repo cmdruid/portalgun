@@ -50,10 +50,14 @@ type pushDirect struct {
 	pushes atomic.Int64
 }
 
-func (p *pushDirect) Push(_ context.Context, _ string, file []byte) ([]byte, error) {
+// Push plays a red that accepts whatever it is given: it ignores what the
+// push names as the statement it replaces (expect), which the service, not
+// red.Load, compares with what it holds. Its answer to a refused file says
+// red holds none: this red keeps no statement of its own.
+func (p *pushDirect) Push(_ context.Context, _, _ string, file []byte) ([]byte, error) {
 	p.pushes.Add(1)
 	pushed, err := p.red.Load(file)
-	a := push.NewAnswer(file, pushed, err)
+	a := push.NewAnswer(file, pushed, err, "")
 	return a.Marshal()
 }
 

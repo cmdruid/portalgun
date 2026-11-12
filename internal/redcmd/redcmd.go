@@ -1,7 +1,8 @@
 // Package redcmd is the program portal-red (SPEC §9): `init`, which prepares
 // red's state, and with --new-key replaces its tunnel key; `run`, the
 // service; and `receive`, the command the locked account is locked to, which
-// takes the words `push` and `status`.
+// takes `push` with what the push replaces (`push none`, `push any` or `push`
+// and a statement's hash) and `status`.
 //
 // Every argument and every byte on standard input is hostile or mistyped.
 // Nothing this program prints repeats an argument, the content of a file or

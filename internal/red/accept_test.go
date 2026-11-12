@@ -2,6 +2,7 @@ package red
 
 import (
 	"bytes"
+	"context"
 	"testing"
 	"time"
 
@@ -241,3 +242,113 @@ func TestServiceRebuiltAcceptsAny(t *testing.T) {
 	h.mustAccept(push1)
 	h.mustTunnel(b)
 }
+
+// mustRefuseNaming pushes file naming expect, and checks that it is refused
+// for reason, that the answer names held as what red holds, and that red's
+// state is as it was.
+func (h *host) mustRefuseNaming(expect string, file []byte, reason, held string) {
+	h.t.Helper()
+	pushed, prev := h.stored("pushed"), h.stored("pushed.prev")
+	a := h.pushNaming(expect, file)
+	if a.Result != push.Refused || a.Reason != reason || a.Held != held || len(a.LeftOut) != 0 {
+		h.t.Fatalf("answer %+v, want refused for %q holding %q", a, reason, held)
+	}
+	if !bytes.Equal(h.stored("pushed"), pushed) || !bytes.Equal(h.stored("pushed.prev"), prev) {
+		h.t.Fatal("a refused file changed the state")
+	}
+}
+
+// Proves SPEC §10: a push that names the statement red holds is accepted, and the answer names the new statement as the one red holds.
+func TestServiceHeldNamed(t *testing.T) {
+	h, clk := clockHost(t)
+	h.run()
+	a := newPortal(t, "alpha")
+	hosts := map[*testPortal]string{a: "a.example.test"}
+	first := h.pushNaming(push.ExpectNone, h.fileAt(acceptStart, 1, hosts, a))
+	if first.Result != push.Accepted || first.Held == "" {
+		t.Fatalf("first push naming none: %+v", first)
+	}
+	clk.Advance(time.Minute)
+	second := h.pushNaming(first.Held, h.fileAt(acceptStart+60, 2, hosts, a))
+	if second.Result != push.Accepted || second.Held == "" || second.Held == first.Held {
+		t.Fatalf("second push naming the first: %+v", second)
+	}
+	// The same file again, naming what red now holds, which is its own statement.
+	if again := h.pushNaming(second.Held, h.fileAt(acceptStart+60, 2, hosts, a)); again.Result != push.Accepted || again.Held != second.Held {
+		t.Fatalf("the same file again: %+v", again)
+	}
+	h.mustTunnel(a)
+}
+
+// Proves SPEC §10: a push that names another statement than the one red holds is refused.
+func TestServiceHeldDiffers(t *testing.T) {
+	h, clk := clockHost(t)
+	h.run()
+	a, b := newPortal(t, "alpha"), newPortal(t, "beta")
+	// Proves SPEC §10: a push that names a statement while red holds none is refused, and the answer says red holds none.
+	h.mustRefuseNaming(grantHashOf("a statement red never held"), h.fileAt(acceptStart, 1, map[*testPortal]string{a: "a.example.test"}, a), push.ReasonHeldDiffers, "")
+	if h.stored("pushed") != nil {
+		t.Fatal("a refused file was stored")
+	}
+	first := h.pushNaming(push.ExpectNone, h.fileAt(acceptStart, 1, map[*testPortal]string{a: "a.example.test"}, a))
+	clk.Advance(time.Minute)
+	second := h.pushNaming(first.Held, h.fileAt(acceptStart+60, 2, map[*testPortal]string{a: "a.example.test", b: "b.example.test"}, a, b))
+	if first.Result != push.Accepted || second.Result != push.Accepted {
+		t.Fatalf("the first two pushes: %+v %+v", first, second)
+	}
+	clk.Advance(time.Minute)
+	third := h.fileAt(acceptStart+120, 3, map[*testPortal]string{a: "a.example.test"}, a)
+	// Proves SPEC §10: a push that names a statement red held before, not the one it holds now, is refused.
+	h.mustRefuseNaming(first.Held, third, push.ReasonHeldDiffers, second.Held)
+	// Proves SPEC §10: a push that names none while red holds a statement is refused.
+	h.mustRefuseNaming(push.ExpectNone, third, push.ReasonHeldDiffers, second.Held)
+	// Proves SPEC §10: the statement a push names is compared before any other rule: an expired file naming the wrong one is refused held-differs.
+	h.mustRefuseNaming(first.Held, h.fileAt(acceptStart-30*day-60, 4, map[*testPortal]string{a: "a.example.test"}, a), push.ReasonHeldDiffers, second.Held)
+	// What red serves is the second file still: beta is there.
+	h.mustTunnel(b)
+	h.mustTunnel(a)
+}
+
+// Proves SPEC §10: a push that names any is not compared with what red holds, and every other rule still applies: an older file is refused as older.
+func TestServiceHeldAny(t *testing.T) {
+	h, clk := clockHost(t)
+	h.run()
+	a := newPortal(t, "alpha")
+	hosts := map[*testPortal]string{a: "a.example.test"}
+	old := h.fileAt(acceptStart, 1, hosts, a)
+	first := h.pushNaming(push.ExpectAny, old)
+	if first.Result != push.Accepted {
+		t.Fatalf("any on an empty red: %+v", first)
+	}
+	clk.Advance(time.Minute)
+	second := h.pushNaming(push.ExpectAny, h.fileAt(acceptStart+60, 2, hosts, a))
+	if second.Result != push.Accepted || second.Held == first.Held {
+		t.Fatalf("any on a red that holds a statement: %+v", second)
+	}
+	h.mustRefuseNaming(push.ExpectAny, old, push.ReasonOlder, second.Held)
+	h.mustRefuseNaming(push.ExpectAny, h.fileAt(acceptStart-30*day-60, 3, hosts, a), push.ReasonExpired, second.Held)
+}
+
+// Proves SPEC §10: what a push replaces is read strictly from the spool: a request whose first line is not in its form is refused, and changes nothing.
+func TestServiceRequestNotInForm(t *testing.T) {
+	h, _ := clockHost(t)
+	h.run()
+	a := newPortal(t, "alpha")
+	file := h.fileAt(acceptStart, 1, map[*testPortal]string{a: "a.example.test"}, a)
+	for _, req := range [][]byte{file, append([]byte("NONE\n"), file...), append([]byte("none \n"), file...)} {
+		b, err := push.Submit(context.Background(), h.spool, push.KindPush, req, fastPush)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ans, err := push.ParseAnswer(b)
+		if err != nil || ans.Result != push.Refused || ans.Reason != push.ReasonSpelling || ans.Held != "" {
+			t.Fatalf("answer %v %+v", err, ans)
+		}
+	}
+	if h.stored("pushed") != nil {
+		t.Fatal("a request not in its form was stored")
+	}
+}
+
+// grantHashOf is the hash of a statement payload that red never saw.
+func grantHashOf(s string) string { return push.FileHash([]byte(s)) }

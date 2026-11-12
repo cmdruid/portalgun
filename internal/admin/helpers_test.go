@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,14 +119,36 @@ func (s *swapTransport) Status(ctx context.Context, d string) ([]byte, error) {
 	return s.inner.Status(ctx, d)
 }
 
-func (s *swapTransport) Push(ctx context.Context, d string, file []byte) ([]byte, error) {
-	return s.inner.Push(ctx, d, file)
+func (s *swapTransport) Push(ctx context.Context, d, expect string, file []byte) ([]byte, error) {
+	return s.inner.Push(ctx, d, expect, file)
 }
 
-// transportFunc is a Transport made of a function.
+// stmtHashOf returns the hash of the statement in a pushed file, as an
+// accepted answer names it in its held field: the far end a test plays
+// accepts the file, and so holds its statement. The file is the admin's own
+// and is read without checking its signature.
+func stmtHashOf(file []byte) string {
+	var f struct {
+		Statement struct {
+			Payload string `json:"payload"`
+		} `json:"statement"`
+	}
+	if err := json.Unmarshal(file, &f); err != nil {
+		panic(err)
+	}
+	payload, ok := signed.DecodeText(f.Statement.Payload)
+	if !ok {
+		panic("no statement payload")
+	}
+	return grant.Hash(payload)
+}
+
+// transportFunc is a Transport made of a function. What a push names as the
+// statement it replaces is not given to the function: it stands for a far
+// end that does not look at it.
 type transportFunc func(ctx context.Context, d string, file []byte) ([]byte, error)
 
-func (f transportFunc) Push(ctx context.Context, d string, file []byte) ([]byte, error) {
+func (f transportFunc) Push(ctx context.Context, d, _ string, file []byte) ([]byte, error) {
 	return f(ctx, d, file)
 }
 
@@ -139,11 +163,16 @@ type redHost struct {
 	pub   signed.PublicKey
 	state *state.Dir
 	spool string
+	// pushes counts the connections made to push.
+	pushes atomic.Int64
 }
 
-func (h *redHost) Push(ctx context.Context, _ string, file []byte) ([]byte, error) {
+// Push runs the locked account's command as SSH would hand it over: the
+// remote command's two words joined by one space.
+func (h *redHost) Push(ctx context.Context, _, expect string, file []byte) ([]byte, error) {
+	h.pushes.Add(1)
 	var out bytes.Buffer
-	err := push.Receive(ctx, push.CommandPush, bytes.NewReader(file), &out, h.spool,
+	err := push.Receive(ctx, push.CommandPush+" "+expect, bytes.NewReader(file), &out, h.spool,
 		push.Options{Poll: 2 * time.Millisecond, Wait: 10 * time.Second})
 	if err != nil {
 		return nil, err

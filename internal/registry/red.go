@@ -314,8 +314,12 @@ func (r *Registry) RemoveRed(name string) error {
 // ReplaceRedHost replaces the tunnel key and the SSH destination of a red
 // portal, for a host that has been rebuilt (SPEC §4). The red becomes
 // pending, and its formats go back to [1]: what the old host stated says
-// nothing about the new one. The new key must not belong to another red portal (ErrExists); it
-// may equal the red's own.
+// nothing about the new one. The statement of the last accepted push is
+// forgotten (GetPush's Statement and StatementSigned become zero): the host
+// set up again holds none, and the next push names none (SPEC §10, "a push
+// says what it replaces"). The record of the last attempt is kept. The new
+// key must not belong to another red portal (ErrExists); it may equal the
+// red's own.
 func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 	if !validDestination(destination) {
 		return invalid("an SSH destination is 1 to 255 printable bytes, no space, not beginning with a hyphen")
@@ -334,7 +338,8 @@ func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 			}
 			return exists("another red portal has this tunnel key")
 		}
-		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ?, formats = ? WHERE name = ?`,
+		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ?, formats = ?,
+			push_stmt_serial = 0, push_stmt_hash = '', push_stmt_signed = 0 WHERE name = ?`,
 			destination, key, defaultFormats, name); err != nil {
 			return err
 		}

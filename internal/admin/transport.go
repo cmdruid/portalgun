@@ -16,7 +16,10 @@ import (
 // Transport carries a pushed file to a red portal and brings back the bytes
 // of red's answer. Whatever it returns is hostile input.
 type Transport interface {
-	Push(ctx context.Context, destination string, file []byte) ([]byte, error)
+	// Push sends file, naming expect as what it replaces (SPEC §10, "a push
+	// says what it replaces"): the hash of the statement the admin believes
+	// red holds, push.ExpectNone or push.ExpectAny.
+	Push(ctx context.Context, destination, expect string, file []byte) ([]byte, error)
 	// Status runs red's status command and returns what it wrote, at most
 	// push.MaxStatus+1 bytes.
 	Status(ctx context.Context, destination string) ([]byte, error)
@@ -35,8 +38,11 @@ type ExecTransport struct {
 
 // sshArgs is the whole argument list, in order. "-F none" reads no
 // configuration file, so that none on the admin host can change the rest.
-func (t ExecTransport) sshArgs(destination, command string) []string {
-	return []string{
+// command is the remote command's words, each its own argument after the
+// destination; SSH joins them with one space, which is what the far end
+// sees as SSH_ORIGINAL_COMMAND.
+func (t ExecTransport) sshArgs(destination string, command ...string) []string {
+	return append([]string{
 		"-T",
 		"-F", "none",
 		"-o", "BatchMode=yes",
@@ -45,32 +51,37 @@ func (t ExecTransport) sshArgs(destination, command string) []string {
 		"-o", "IdentityFile=" + filepath.Join(t.Dir, "keys", "ssh"),
 		"-o", "IdentitiesOnly=yes",
 		"-o", "ConnectTimeout=15",
-		"--", destination, command,
-	}
+		"--", destination,
+	}, command...)
 }
 
-// Push runs the program with file on its standard input and returns what it
-// wrote to standard output, at most push.MaxAnswer+1 bytes (so that an answer
-// that is too long is seen to be). Its standard error is discarded and its
-// environment holds PATH alone. A program that could not connect (exit status
-// 255) or could not be run is an error; any other exit gives whatever was
-// written, which the caller judges.
-func (t ExecTransport) Push(ctx context.Context, destination string, file []byte) ([]byte, error) {
-	return t.run(ctx, destination, push.CommandPush, file, push.MaxAnswer)
+// Push runs the program with the remote command `push <expect>` and file on
+// its standard input, and returns what it wrote to standard output, at most
+// push.MaxAnswer+1 bytes (so that an answer that is too long is seen to be).
+// An expect that push.ValidExpect refuses is an error, and nothing is run.
+// Its standard error is discarded and its environment holds PATH alone. A
+// program that could not connect (exit status 255) or could not be run is an
+// error; any other exit gives whatever was written, which the caller judges.
+func (t ExecTransport) Push(ctx context.Context, destination, expect string, file []byte) ([]byte, error) {
+	if !push.ValidExpect(expect) {
+		return nil, errors.New("admin: what the push replaces is not in its form")
+	}
+	return t.run(ctx, destination, file, push.MaxAnswer, push.CommandPush, expect)
 }
 
 // Status runs the program with the remote command status and nothing on its
 // standard input, and returns what it wrote to standard output, at most
 // push.MaxStatus+1 bytes; failures are judged as Push judges them.
 func (t ExecTransport) Status(ctx context.Context, destination string) ([]byte, error) {
-	return t.run(ctx, destination, push.CommandStatus, nil, push.MaxStatus)
+	return t.run(ctx, destination, nil, push.MaxStatus, push.CommandStatus)
 }
 
-// run is the one way the program is run: limit is the longest answer.
-func (t ExecTransport) run(ctx context.Context, destination, command string, file []byte, limit int) ([]byte, error) {
+// run is the one way the program is run: limit is the longest answer, and
+// command the remote command's words.
+func (t ExecTransport) run(ctx context.Context, destination string, file []byte, limit int, command ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, t.SSH, t.sshArgs(destination, command)...)
+	cmd := exec.CommandContext(ctx, t.SSH, t.sshArgs(destination, command...)...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 	if file != nil {
 		cmd.Stdin = bytes.NewReader(file)

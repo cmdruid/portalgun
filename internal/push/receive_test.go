@@ -22,11 +22,11 @@ func (r failReader) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// Proves SPEC §9: the locked account's command refuses everything but its
+// Proves SPEC §10: the locked account's command refuses everything but its
 // one job, reading nothing and creating nothing in the spool.
 func TestReceiveRefusesOtherCommands(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
-	for _, in := range []string{"", " push", "push ", "push\n", "push; sh", "scp -t /", "sh", "push x", "status ", "status;id", "STATUS", " status", "status x"} {
+	for _, in := range []string{"", "push", "push  none", "push none ", "push NONE", "push any; id", "push " + aHash()[1:], "push " + aHash() + "A", " push", "push ", "push\n", "push; sh", "scp -t /", "sh", "push x", "status ", "status;id", "STATUS", " status", "status x"} {
 		var out bytes.Buffer
 		err := Receive(context.Background(), in, failReader{t}, &out, spool, fast)
 		if !errors.Is(err, ErrCommand) || out.Len() != 0 {
@@ -38,19 +38,39 @@ func TestReceiveRefusesOtherCommands(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: for push the account hands the file to the service and
-// writes the service's answer, exactly as it wrote it.
+// startPushService is startService for the requests Receive writes: answer
+// is given the file after the request's first line, and a request not in
+// its form is answered with nothing.
+func startPushService(t *testing.T, spool string, answer func(file []byte, err error) []byte) *service {
+	return startService(t, spool, func(req []byte, err error) []byte {
+		_, f, serr := SplitPushRequest(req)
+		if serr != nil {
+			return nil
+		}
+		return answer(f, err)
+	})
+}
+
+// Proves SPEC §10: for push the account hands the file, with what the
+// push replaces, to the service and writes the service's answer, exactly as
+// it wrote it.
 func TestReceivePush(t *testing.T) {
-	spool := filepath.Join(t.TempDir(), "spool")
 	file := []byte("the file")
-	var seen []byte
-	startService(t, spool, func(f []byte, _ error) []byte { seen = f; return okAnswer(f, nil) })
-	var out bytes.Buffer
-	if err := Receive(context.Background(), "push", bytes.NewReader(file), &out, spool, fast); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(seen, file) || !bytes.Equal(out.Bytes(), okAnswer(file, nil)) {
-		t.Fatalf("service saw %q, answer %q", seen, out.Bytes())
+	for _, e := range []string{ExpectNone, ExpectAny, aHash()} {
+		spool := filepath.Join(t.TempDir(), "spool")
+		var seen []byte
+		startService(t, spool, func(req []byte, _ error) []byte {
+			seen = req
+			_, f, _ := SplitPushRequest(req)
+			return okAnswer(f, nil)
+		})
+		var out bytes.Buffer
+		if err := Receive(context.Background(), "push "+e, bytes.NewReader(file), &out, spool, fast); err != nil {
+			t.Fatal(err)
+		}
+		if string(seen) != e+"\n"+string(file) || !bytes.Equal(out.Bytes(), okAnswer(file, nil)) {
+			t.Fatalf("service saw %q, answer %q", seen, out.Bytes())
+		}
 	}
 }
 
@@ -69,10 +89,10 @@ func TestReceiveNoAnswer(t *testing.T) {
 	for what, ans := range cases {
 		spool := filepath.Join(t.TempDir(), "spool")
 		if ans != nil {
-			startService(t, spool, ans)
+			startPushService(t, spool, ans)
 		}
 		var out bytes.Buffer
-		err := Receive(context.Background(), "push", bytes.NewReader(file), &out, spool, Options{Poll: time.Millisecond, Wait: 200 * time.Millisecond})
+		err := Receive(context.Background(), "push none", bytes.NewReader(file), &out, spool, Options{Poll: time.Millisecond, Wait: 200 * time.Millisecond})
 		if !errors.Is(err, ErrNoAnswer) || out.Len() != 0 {
 			t.Errorf("%s: %v, %d bytes written", what, err, out.Len())
 		}
@@ -86,7 +106,7 @@ func TestReceiveTooLarge(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
 	var out bytes.Buffer
 	in := io.LimitReader(zeroReader{}, grant.MaxPushed*2)
-	if err := Receive(context.Background(), "push", in, &out, spool, fast); err != nil {
+	if err := Receive(context.Background(), "push none", in, &out, spool, fast); err != nil {
 		t.Fatal(err)
 	}
 	a, err := ParseAnswer(out.Bytes())

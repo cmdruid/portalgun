@@ -19,7 +19,7 @@ import (
 // acceptAll answers every push as accepted, stating formats.
 func acceptAll(formats ...int) Transport {
 	return transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
-		a := push.Answer{Format: push.Format, Formats: formats, File: push.FileHash(file), Result: push.Accepted, LeftOut: []push.LeftOut{}}
+		a := push.Answer{Format: push.Format, Formats: formats, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
 		return a.Marshal()
 	})
 }

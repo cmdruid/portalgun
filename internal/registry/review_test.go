@@ -30,6 +30,30 @@ func TestReplaceRedHostResetsFormats(t *testing.T) {
 	}
 }
 
+// Proves SPEC §10: a red set up again holds nothing, so the registry forgets the statement of the last accepted push and the next push names none; the record of the last attempt stays.
+func TestReplaceRedHostForgetsStatement(t *testing.T) {
+	r := newReg(t)
+	addRed(t, r, "red1", "example.test")
+	err := r.RecordPush("red1", 10, OutcomeAccepted, "", &Accepted{
+		Formats: []int{1}, Statement: grant.Held{Serial: 5, Hash: hash(t)}, StatementSigned: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := r.GetPush("red1"); p.Statement.Hash == "" {
+		t.Fatal("the accepted statement was not recorded")
+	}
+	if err := r.ReplaceRedHost("red1", "new@host", edKey(t)); err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.GetPush("red1")
+	if err != nil || p.Statement != (grant.Held{}) || p.StatementSigned != 0 {
+		t.Fatalf("after a rebuild: %v %+v", err, p)
+	}
+	if !p.Attempted || p.Outcome != OutcomeAccepted || p.At != 10 {
+		t.Fatalf("the last attempt was forgotten: %+v", p)
+	}
+}
+
 func TestReportDatedAhead(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")

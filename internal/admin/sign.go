@@ -33,7 +33,8 @@ func fileReason(reason string) string {
 	switch reason {
 	case push.ReasonSize, push.ReasonSpelling, push.ReasonFormat,
 		push.ReasonStatement, push.ReasonState, push.ReasonBusy,
-		push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime:
+		push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime,
+		push.ReasonHeldDiffers:
 		return reason
 	}
 	return "other"
@@ -50,12 +51,13 @@ func grantReason(reason string) string {
 }
 
 // judge decides what a push came to. file is what was sent, reply and perr
-// are what the transport returned, and grants is the number of grants in
-// file. A transport error is unreachable. A reply that is not an answer,
-// is about another file, is in a format this program does not read, accepts
-// the file while stating formats that leave out the file's own, or names a
-// grant that is not in the file is no answer.
-func judge(file, reply []byte, perr error, grants int) verdict {
+// are what the transport returned, grants is the number of grants in file,
+// and stmt the hash of its statement. A transport error is unreachable. A
+// reply that is not an answer, is about another file, is in a format this
+// program does not read, accepts the file while stating formats that leave
+// out the file's own, accepts it while saying red holds another statement
+// than the file's, or names a grant that is not in the file is no answer.
+func judge(file, reply []byte, perr error, grants int, stmt string) verdict {
 	if perr != nil {
 		return verdict{Outcome: registry.OutcomeUnreachable, Detail: "unreachable"}
 	}
@@ -70,7 +72,7 @@ func judge(file, reply []byte, perr error, grants int) verdict {
 	case push.Accepted:
 		// Red cannot have accepted a file in a format it says it does not
 		// read: the answer contradicts itself.
-		if !hasFormat(a.Formats, grant.Format) {
+		if !hasFormat(a.Formats, grant.Format) || a.Held != stmt {
 			return noAnswer
 		}
 		for _, l := range a.LeftOut {
@@ -121,10 +123,47 @@ func (r *runner) waitPastNewest() error {
 // pushes them and records what came of it, printing one result line (SPEC
 // §9). It returns the exit status: 0 accepted, 1 refused or failed before
 // anything was pushed, 3 the change is kept but the push did not go through.
+//
+// The push names the statement it replaces (SPEC §10, "a push says what it
+// replaces"): that of the last push red accepted from this registry, or none
+// (expectOf).
 func (r *runner) signAndPush(redName string) int {
+	return r.signAndPushNaming(redName, false)
+}
+
+// expectOf is what a push names as the statement it replaces, from the
+// record of the last push: the statement of the last push red accepted, or
+// push.ExpectNone if it has accepted none since red was recorded.
+func expectOf(last registry.Push) string {
+	if last.Statement.Hash == "" {
+		return push.ExpectNone
+	}
+	return last.Statement.Hash
+}
+
+// signAndPushNaming is signAndPush; with takeOver the push names
+// push.ExpectAny, so that red does not compare it with what it holds
+// (`push --take-over`).
+//
+// If red refuses the push "held-differs" and the statement it says it holds
+// is one this registry signed for it (IssuedStatements: a push red took
+// whose answer was lost), nothing is recorded of that refusal and the same
+// file is sent once more naming that statement; what comes back is judged as
+// usual. If red still refuses it "held-differs", or holds a statement this
+// registry did not sign, or none, the refusal is recorded and the operator
+// is told what that looks like and how to take the host over.
+func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	red, err := r.reg.GetRed(redName)
 	if err != nil {
 		return r.regErr(err)
+	}
+	expect := push.ExpectAny
+	if !takeOver {
+		last, err := r.reg.GetPush(redName)
+		if err != nil {
+			return r.regErr(err)
+		}
+		expect = expectOf(last)
 	}
 	signer, err := r.loadSigner()
 	if err != nil {
@@ -238,8 +277,15 @@ func (r *runner) signAndPush(redName string) int {
 		return r.fail("what was signed could not be recorded; nothing was pushed")
 	}
 
-	reply, perr := r.env.Transport.Push(r.ctx, red.Destination, file)
-	v := judge(file, reply, perr, len(blues))
+	stmtHash := grant.Hash(stmtPayload)
+	reply, perr := r.env.Transport.Push(r.ctx, red.Destination, expect, file)
+	v := judge(file, reply, perr, len(blues), stmtHash)
+	if again, ok, err := r.heldIsOurs(redName, expect, v); err != nil {
+		return r.regErr(err)
+	} else if ok {
+		reply, perr = r.env.Transport.Push(r.ctx, red.Destination, again, file)
+		v = judge(file, reply, perr, len(blues), stmtHash)
+	}
 
 	var acc *registry.Accepted
 	var lefts []leftOut
@@ -273,8 +319,66 @@ func (r *runner) signAndPush(redName string) int {
 		registry.OutcomeNoAnswer:    "red gave no usable answer",
 	}[v.Outcome]
 	r.say("red %s: pending (%s)", red.Name, cause)
+	if v.Outcome == registry.OutcomeRefused && v.Detail == push.ReasonHeldDiffers {
+		ours, err := r.issuedHere(redName, v.Reply.Held)
+		if err != nil {
+			return r.regErr(err)
+		}
+		r.explainHeldDiffers(red.Name, v.Reply.Held, ours)
+	}
 	r.say("the change is kept; `portalgun push` sends it later")
 	return exitPending
+}
+
+// heldIsOurs reports whether a push that named expect and came to v should
+// be sent once more, and what it should then name: red refused it
+// "held-differs", and the statement red says it holds is one this registry
+// signed for it (a push red took whose answer was lost). A registry failure
+// is an error.
+func (r *runner) heldIsOurs(redName, expect string, v verdict) (string, bool, error) {
+	if v.Outcome != registry.OutcomeRefused || v.Detail != push.ReasonHeldDiffers ||
+		expect == push.ExpectAny || v.Reply.Held == "" || v.Reply.Held == expect {
+		return "", false, nil
+	}
+	ours, err := r.issuedHere(redName, v.Reply.Held)
+	if err != nil || !ours {
+		return "", false, err
+	}
+	return v.Reply.Held, true, nil
+}
+
+// issuedHere reports whether hash is that of a statement this registry
+// signed for red portal redName.
+func (r *runner) issuedHere(redName, hash string) (bool, error) {
+	if hash == "" {
+		return false, nil
+	}
+	issued, err := r.reg.IssuedStatements(redName)
+	if err != nil {
+		return false, err
+	}
+	for _, s := range issued {
+		if s.Held.Hash == hash {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// explainHeldDiffers tells the operator, in fixed lines, what a push refused
+// "held-differs" means; held is the statement red said it holds, and ours
+// whether this registry signed it.
+func (r *runner) explainHeldDiffers(redName, held string, ours bool) {
+	switch {
+	case held == "":
+		r.say("red %s: the public host holds no statement, where this registry expected the one it last pushed there", redName)
+	case ours:
+		r.say("red %s: the public host holds a statement this registry signed, but not the one it last pushed there", redName)
+	default:
+		r.say("red %s: the public host holds a statement this registry did not sign", redName)
+	}
+	r.say("this is what a registry restored from a backup looks like, or a public host that was set up again by other means")
+	r.say("settle by hand what differs; then `portalgun push --take-over %s` pushes regardless", redName)
 }
 
 // describe is for messages that name a push outcome; kept for list output.

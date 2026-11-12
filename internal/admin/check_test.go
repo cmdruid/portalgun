@@ -30,11 +30,11 @@ type far struct {
 	statusFn func() ([]byte, error)
 }
 
-func (x *far) Push(ctx context.Context, d string, file []byte) ([]byte, error) {
+func (x *far) Push(ctx context.Context, d, expect string, file []byte) ([]byte, error) {
 	if x.pushFn != nil {
 		return x.pushFn(file)
 	}
-	return x.real.Push(ctx, d, file)
+	return x.real.Push(ctx, d, expect, file)
 }
 
 func (x *far) Status(context.Context, string) ([]byte, error) { return x.statusFn() }
@@ -507,7 +507,7 @@ func TestCheckReportRules(t *testing.T) {
 		{"left out", func(w *world) {
 			w.far.pushFn = func(file []byte) ([]byte, error) {
 				a := push.Answer{
-					Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted,
+					Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
 					LeftOut: []push.LeftOut{{Index: 0, Reason: push.GrantSignature}},
 				}
 				return a.Marshal()
@@ -517,7 +517,7 @@ func TestCheckReportRules(t *testing.T) {
 		// Proves SPEC §9: a push red refused is a finding with red's reason.
 		{"push refused", func(w *world) {
 			w.far.pushFn = func(file []byte) ([]byte, error) {
-				a := push.NewRefused(file, push.ReasonBusy)
+				a := push.NewRefused(file, push.ReasonBusy, "")
 				return a.Marshal()
 			}
 			text, _ := w.pairString()

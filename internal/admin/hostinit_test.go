@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
@@ -131,13 +132,15 @@ func (h *fakeHost) reset() {
 
 // destRecorder passes pushes on and records where they were sent.
 type destRecorder struct {
-	inner Transport
-	dests []string
+	inner   Transport
+	dests   []string
+	expects []string // what each push named as the statement it replaces
 }
 
-func (d *destRecorder) Push(ctx context.Context, dest string, file []byte) ([]byte, error) {
+func (d *destRecorder) Push(ctx context.Context, dest, expect string, file []byte) ([]byte, error) {
 	d.dests = append(d.dests, dest)
-	return d.inner.Push(ctx, dest, file)
+	d.expects = append(d.expects, expect)
+	return d.inner.Push(ctx, dest, expect, file)
 }
 
 func (d *destRecorder) Status(ctx context.Context, dest string) ([]byte, error) {
@@ -560,6 +563,7 @@ func TestRedInitAgainReplacesKey(t *testing.T) {
 		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	first, _ := f.keyFile(sshKeyFile)
+	firstHeld := stmtHashOf(f.red.pushedBytes())
 	// The host refuses: the old key stays, the new one waits beside it.
 	f.host.set("root.code", "19")
 	if r := f.init(); r.code != 1 {
@@ -591,8 +595,13 @@ func TestRedInitAgainReplacesKey(t *testing.T) {
 	if root[len(root)-1] != "new" {
 		t.Fatalf("the re-init asked the host for %q", root[len(root)-1])
 	}
-	if len(f.rec.dests) != 2 {
-		t.Fatalf("pushes %d", len(f.rec.dests))
+	// The re-init's push names none. The red in this process kept its file,
+	// which a host set up again would not: it holds the statement of the
+	// first init's push, one this registry signed, so the admin sends the
+	// same file again naming it.
+	if len(f.rec.dests) != 3 || f.rec.expects[0] != push.ExpectNone || f.rec.expects[1] != push.ExpectNone ||
+		f.rec.expects[2] != firstHeld {
+		t.Fatalf("pushes %d, naming %q", len(f.rec.dests), f.rec.expects)
 	}
 	// Another zone for the same red is refused before anything connects.
 	f.host.reset()
@@ -625,8 +634,9 @@ func TestRedInitAgainNewTunnelKey(t *testing.T) {
 	if words := strings.Fields(f.host.args("root")[len(f.host.args("root"))-1]); words[len(words)-1] != "new" {
 		t.Fatalf("a re-init asked the host for %q", words[len(words)-1])
 	}
-	if len(f.rec.dests) != 2 {
-		t.Fatalf("pushes %d", len(f.rec.dests))
+	// Proves SPEC §10: a red set up again holds nothing, and the push after `red init` again names none and is accepted, with no confirmation.
+	if len(f.rec.dests) != 2 || f.rec.expects[0] != push.ExpectNone || f.rec.expects[1] != push.ExpectNone {
+		t.Fatalf("pushes %d, naming %q", len(f.rec.dests), f.rec.expects)
 	}
 	// The statement names the new key: the red that holds it took the file.
 	p := second.open(f.adminKey)

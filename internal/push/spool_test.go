@@ -3,6 +3,7 @@ package push
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,16 +21,36 @@ const within = 10 * time.Second
 
 var fast = Options{Poll: 2 * time.Millisecond, Wait: within}
 
-// Proves SPEC §9: the locked account's command accepts exactly the word
-// push or the word status, with nothing around it.
+// aHash() is a statement's hash as grant.Hash writes it.
+func aHash() string { return grant.Hash([]byte("a statement")) }
+
+// Proves SPEC §10: the locked account's command accepts exactly the word
+// status, or push, one space, and what the push replaces (a statement's
+// hash, none or any), with nothing around it.
 func TestParseCommand(t *testing.T) {
-	for _, w := range []string{"push", "status"} {
-		c, err := ParseCommand(w)
-		if err != nil || c.Name != w {
-			t.Fatalf("%s: %v %+v", w, err, c)
+	for _, c := range []struct{ in, name, expect string }{
+		{"status", CommandStatus, ""},
+		{"push none", CommandPush, ExpectNone},
+		{"push any", CommandPush, ExpectAny},
+		{"push " + aHash(), CommandPush, aHash()},
+	} {
+		got, err := ParseCommand(c.in)
+		if err != nil || got != (Command{Name: c.name, Expect: c.expect}) {
+			t.Fatalf("%q: %v %+v", c.in, err, got)
 		}
 	}
 	for _, in := range []string{
+		// Proves SPEC §10: the bare word push, which names nothing it replaces, is refused.
+		"push",
+		// Proves SPEC §10: push and what it replaces are separated by exactly one space.
+		"push  none", "push\tnone", "pushnone", " push none", "push none ", "push none\n", "push\nnone",
+		// Proves SPEC §10: the words none and any have one spelling.
+		"push NONE", "push None", "push ANY", "push nothing", "push all", "push -", "push \"none\"",
+		// Proves SPEC §10: what a push replaces is one thing: no second word, no shell.
+		"push any; id", "push none none", "push any && id", "push none\x00", "push " + aHash() + " any", "push $(id)",
+		// Proves SPEC §10: a statement's hash is exactly 43 characters of base64url in their one spelling.
+		"push " + aHash()[1:], "push " + aHash() + "A", "push " + aHash() + "=", "push " + strings.ToUpper(aHash()[:1]) + aHash()[1:42] + "+",
+		"push " + aHash()[:42] + "/", "push " + strings.Repeat("A", 42) + "B", "push " + strings.Repeat("A", 43) + "\n",
 		"", " ", "push ", " push", "push\n", "push\r\n", "\npush", "push\x00", "push;sh", "push; sh",
 		"push x", "push --reset-clock", "Push", "PUSH", "push\tx", "pus", "pushh", "status ", " status", "status\n", "status;id", "status;", "STATUS", "Status", "status x",
 		"status\x00", "statu", "statuss", "push status", "status push", "status -v", "push\tstatus",
@@ -46,22 +67,136 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: nothing but push and status is ever accepted, and nothing
-// panics.
+// isHash reports, apart from the code under test, whether s is a SHA-256
+// hash in base64url's one spelling with no padding.
+func isHash(s string) bool {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	return err == nil && len(b) == 32 && base64.RawURLEncoding.EncodeToString(b) == s
+}
+
+// Proves SPEC §10: nothing but status, push none, push any and push with a
+// statement's hash is ever accepted, and nothing panics.
 func FuzzParseCommand(f *testing.F) {
-	for _, s := range []string{"push", "status", "", "push ", "status ", "status;id", "STATUS", "sh", "push\n", "scp -t /"} {
+	for _, s := range []string{"push", "status", "", "push ", "status ", "status;id", "STATUS", "sh", "push\n", "scp -t /",
+		"push none", "push any", "push " + aHash(), "push  none", "push none ", "push any; id", "push " + aHash()[1:], "push " + aHash() + "A"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
 		c, err := ParseCommand(in)
 		if err == nil {
-			if in != "push" && in != "status" || c.Name != in {
-				t.Fatal("accepted something other than push or status")
+			switch {
+			case in == "status" && c == (Command{Name: CommandStatus}):
+			case (in == "push none" || in == "push any") && c == (Command{Name: CommandPush, Expect: in[5:]}):
+			case strings.HasPrefix(in, "push ") && isHash(in[5:]) && c == (Command{Name: CommandPush, Expect: in[5:]}):
+			default:
+				t.Fatal("accepted something other than status or push with what it replaces")
 			}
 			return
 		}
 		if !errors.Is(err, ErrCommand) || c != (Command{}) {
 			t.Fatal("a refusal that is not ErrCommand, or that returns a command")
+		}
+	})
+}
+
+func TestReplaces(t *testing.T) {
+	other := grant.Hash([]byte("another statement"))
+	for _, c := range []struct {
+		expect, held string
+		want         bool
+	}{
+		// Proves SPEC §10: a push that names the statement red holds may replace it.
+		{aHash(), aHash(), true},
+		// Proves SPEC §10: a push that names another statement than the one red holds is refused.
+		{aHash(), other, false},
+		// Proves SPEC §10: a push that names a statement while red holds none is refused.
+		{aHash(), "", false},
+		// Proves SPEC §10: a push that names none while red holds a statement is refused.
+		{ExpectNone, aHash(), false},
+		// Proves SPEC §10: a push that names none may replace nothing.
+		{ExpectNone, "", true},
+		// Proves SPEC §10: a push that names any is not compared with what red holds.
+		{ExpectAny, aHash(), true},
+		// Proves SPEC §10: a push that names any is not compared with what red holds.
+		{ExpectAny, "", true},
+		// Proves SPEC §10: what a push may name has one spelling; anything else replaces nothing.
+		{"", "", false},
+		// Proves SPEC §10: what a push may name has one spelling; anything else replaces nothing.
+		{"NONE", "", false},
+		// Proves SPEC §10: what a push may name has one spelling; anything else replaces nothing.
+		{aHash() + "=", aHash() + "=", false},
+	} {
+		if got := Replaces(c.expect, c.held); got != c.want {
+			t.Errorf("Replaces(%q, %q) = %v", c.expect, c.held, got)
+		}
+	}
+}
+
+// Proves SPEC §10: what a push replaces travels to the service on the
+// request's first line, and the service reads it strictly: one of the three
+// forms, one line feed, then the file under its own limit.
+func TestPushRequest(t *testing.T) {
+	file := []byte("the file\nwith a line\n")
+	for _, e := range []string{ExpectNone, ExpectAny, aHash()} {
+		req, err := PushRequest(e, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(req) != e+"\n"+string(file) {
+			t.Fatalf("request %q", req)
+		}
+		got, f, err := SplitPushRequest(req)
+		if err != nil || got != e || !bytes.Equal(f, file) {
+			t.Fatalf("%s: %v %q %q", e, err, got, f)
+		}
+	}
+	if _, f, err := SplitPushRequest([]byte("none\n")); err != nil || len(f) != 0 {
+		t.Errorf("an empty file: %v", err)
+	}
+	if _, err := PushRequest("push", file); !errors.Is(err, ErrRequest) {
+		t.Errorf("a bad expectation: %v", err)
+	}
+	if _, err := PushRequest(ExpectAny, make([]byte, grant.MaxPushed+1)); !errors.Is(err, ErrFileSize) {
+		t.Errorf("a file too large: %v", err)
+	}
+	big := append([]byte("any\n"), make([]byte, grant.MaxPushed)...)
+	if _, _, err := SplitPushRequest(big); err != nil {
+		t.Errorf("a file at the limit: %v", err)
+	}
+	for _, bad := range []string{
+		"", "none", "\nfile", "NONE\nfile", "none \nfile", " none\nfile", "none\r\nfile", "push none\nfile",
+		aHash()[1:] + "\nfile", aHash() + "A\nfile", strings.Repeat("A", 100) + "\nfile", "nonefile",
+		"SECRET-TEXT\n",
+	} {
+		_, _, err := SplitPushRequest([]byte(bad))
+		if !errors.Is(err, ErrRequest) || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if _, _, err := SplitPushRequest(append(big, 'x')); !errors.Is(err, ErrRequest) {
+		t.Errorf("a file over the limit: %v", err)
+	}
+}
+
+// Proves SPEC §10: the service reads nothing but a request in its form from
+// the spool, and nothing panics.
+func FuzzSplitPushRequest(f *testing.F) {
+	for _, s := range []string{"none\n", "any\nfile", aHash() + "\n{}", "", "\n", "none", "NONE\n", aHash() + "A\n", "none\r\n"} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		e, file, err := SplitPushRequest(in)
+		if err != nil {
+			if !errors.Is(err, ErrRequest) || e != "" || file != nil {
+				t.Fatal("a refusal that returns something")
+			}
+			return
+		}
+		if e != ExpectNone && e != ExpectAny && !isHash(e) {
+			t.Fatal("accepted an expectation not in its form")
+		}
+		if !bytes.Equal(in, append([]byte(e+"\n"), file...)) {
+			t.Fatal("the request is not its expectation, a line feed and its file")
 		}
 	})
 }
@@ -101,7 +236,7 @@ func startKindService(t *testing.T, spool string, answer func(kind Kind, file []
 }
 
 func okAnswer(file []byte, _ error) []byte {
-	a := NewRefused(file, ReasonBusy)
+	a := NewRefused(file, ReasonBusy, "")
 	b, _ := a.Marshal()
 	return b
 }
@@ -200,7 +335,7 @@ func TestSubmitNoAnswer(t *testing.T) {
 // Proves SPEC §9: a file over 16 MB is refused before anything is written.
 func TestSubmitTooLarge(t *testing.T) {
 	spool := filepath.Join(t.TempDir(), "spool")
-	_, err := Submit(context.Background(), spool, KindPush, make([]byte, grant.MaxPushed+1), fast)
+	_, err := Submit(context.Background(), spool, KindPush, make([]byte, maxExpectLine+grant.MaxPushed+1), fast)
 	if !errors.Is(err, ErrFileSize) {
 		t.Fatalf("error %v", err)
 	}
@@ -319,7 +454,7 @@ func TestNextTooLarge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(grant.MaxPushed + 1); err != nil { // sparse: nothing is written
+	if err := f.Truncate(maxExpectLine + grant.MaxPushed + 1); err != nil { // sparse: nothing is written
 		t.Fatal(err)
 	}
 	f.Close()

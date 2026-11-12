@@ -58,7 +58,7 @@ const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--res
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
   name add <name> --blue <blue> --mode open --port <port> [--account <account>:<number>]
   name verify <name> | name rm <name> | name list
-  push [<red>] | push --reset-clock
+  push [<red>] | push --reset-clock | push --take-over [<red>]
   status [<red>]
   check [--notify <program>]
 `

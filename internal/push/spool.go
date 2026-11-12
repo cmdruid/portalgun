@@ -34,7 +34,8 @@ const (
 
 // The errors of the spool.
 var (
-	// ErrFileSize: the file is larger than grant.MaxPushed. Submit returns it
+	// ErrFileSize: the file is larger than grant.MaxPushed (a push request:
+	// than that and its first line together). Submit returns it
 	// before writing anything; Next returns it, with the file's id, for a
 	// file in the spool, which it does not read.
 	ErrFileSize = errors.New("push: file larger than the limit")
@@ -85,7 +86,8 @@ func (o Options) withDefaults() Options {
 // Kind is the kind of a request in the spool.
 type Kind int
 
-// The kinds of request. A push carries a file of at most grant.MaxPushed
+// The kinds of request. A push carries a push request (PushRequest): what
+// it replaces on a first line, then a file of at most grant.MaxPushed
 // bytes and is answered with an Answer; a status request carries nothing and
 // is answered with a status document.
 const (
@@ -111,12 +113,68 @@ func (k Kind) maxAnswer() int64 {
 	return MaxAnswer
 }
 
-// maxFile is the longest file a request of kind k carries.
+// maxFile is the longest file a request of kind k carries: for a push, the
+// line that says what it replaces and the pushed file.
 func (k Kind) maxFile() int64 {
 	if k == KindStatus {
 		return 0
 	}
-	return grant.MaxPushed
+	return maxExpectLine + grant.MaxPushed
+}
+
+// What a push replaces (SPEC §10, "a push says what it replaces") travels
+// to the service as the first line of the push request's file in the spool:
+// the expectation, as ValidExpect accepts it, and one line feed; the pushed
+// file follows, byte for byte. A line in the one file, rather than a second
+// file or a part of the file's name, keeps every property the spool has: the
+// request is still one regular file, opened without following a link,
+// written as ".tmp" and renamed, under a name of the same strict form and
+// read under one size limit; there is no second file that could be missing,
+// swapped or raced, and the name stays free of anything the sender chose.
+// The service reads the line strictly (SplitPushRequest) before it looks at
+// the file: the line is at most maxExpectLine bytes, has nothing ValidExpect
+// refuses, and ends in exactly one line feed.
+const maxExpectLine = 43 + 1
+
+// ErrRequest: a push request in the spool whose first line is not what a
+// push may name, or whose file is larger than grant.MaxPushed.
+var ErrRequest = errors.New("push: the request is not in its form")
+
+// PushRequest returns the bytes of a push request: expect (ValidExpect) on a
+// line of its own, then file (at most grant.MaxPushed bytes). It returns
+// ErrRequest for an expectation ValidExpect refuses and ErrFileSize for a
+// file that is too large.
+func PushRequest(expect string, file []byte) ([]byte, error) {
+	if !ValidExpect(expect) {
+		return nil, ErrRequest
+	}
+	if len(file) > grant.MaxPushed {
+		return nil, ErrFileSize
+	}
+	out := make([]byte, 0, len(expect)+1+len(file))
+	out = append(out, expect...)
+	out = append(out, '\n')
+	return append(out, file...), nil
+}
+
+// SplitPushRequest reads a push request as Next returned it, which another
+// account wrote: the expectation on the first line and the pushed file after
+// it. The first line feed must come within maxExpectLine bytes, the line
+// before it must pass ValidExpect, and the file must be at most
+// grant.MaxPushed bytes; otherwise it returns ErrRequest. It is a pure
+// function, never panics, and its errors hold no part of data.
+func SplitPushRequest(data []byte) (expect string, file []byte, err error) {
+	end := -1
+	for i := 0; i < len(data) && i < maxExpectLine; i++ {
+		if data[i] == '\n' {
+			end = i
+			break
+		}
+	}
+	if end < 0 || !ValidExpect(string(data[:end])) || len(data)-end-1 > grant.MaxPushed {
+		return "", nil, ErrRequest
+	}
+	return string(data[:end]), data[end+1:], nil
 }
 
 // splitName reads the name of an entry of "in" that is not a temporary file:
@@ -230,7 +288,8 @@ var errNotRegular = errors.New("push: not a regular file")
 // Submit hands a request of the given kind to the service through the spool
 // and returns the answer
 // it writes, exactly as the service wrote it (not yet checked: see
-// ParseAnswer and ParseStatus). It refuses a file over grant.MaxPushed, or a
+// ParseAnswer and ParseStatus). It refuses a push request over its limit
+// (its first line and grant.MaxPushed), or a
 // non-empty file for a status request, or an unknown kind, with ErrFileSize
 // before writing anything. It makes the spool's directories if they are
 // missing, writes "in/<id>.<kind>.tmp" and renames it to "in/<id>.<kind>" for a random id
@@ -364,7 +423,8 @@ func takeAnswer(out string, limit int64) ([]byte, bool, error) {
 // at most 64 entries of "in" at each look, in the directory's own order, so
 // a full directory costs it no more than that; what it does not read waits
 // for a later look. A push
-// file larger than grant.MaxPushed is not read: Next returns its id, no data,
+// request larger than its limit (its first line and grant.MaxPushed) is not
+// read: Next returns its id, no data,
 // ok true and ErrFileSize, and the service answers "size" with Reply. A
 // status request's file must be empty: one that is not is removed and
 // answered by nothing. The request stays in "in" until Reply is called for
