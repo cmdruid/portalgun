@@ -60,6 +60,14 @@ func TestJudgeFindings(t *testing.T) {
 		{"refused", func(f *checkFacts) {
 			f.Reds[0].LastPush = registry.Push{Attempted: true, Outcome: registry.OutcomeRefused, Detail: "size"}
 		}, []string{"red r1: the last push was refused, reported [size]"}},
+		// Proves SPEC §4: check fails when a push did not go through, pending or not.
+		{"unreachable at the last push", func(f *checkFacts) {
+			f.Reds[0].LastPush = registry.Push{Attempted: true, Outcome: registry.OutcomeUnreachable, Detail: "unreachable"}
+		}, []string{"red r1: the last push did not go through"}},
+		// Proves SPEC §4: no usable answer to the last push is a push that did not go through.
+		{"no answer at the last push", func(f *checkFacts) {
+			f.Reds[0].LastPush = registry.Push{Attempted: true, Outcome: registry.OutcomeNoAnswer, Detail: "no answer"}
+		}, []string{"red r1: the last push did not go through"}},
 		// Proves SPEC §9: a zone whose CAA records are not the single record forbidding all issuance is a finding (an authority allowed).
 		{"zone CAA allows", func(f *checkFacts) { f.Reds[0].CAA = []CAARecord{{Tag: "issue", Value: "ca.example.test"}} },
 			[]string{"zone example.test: the CAA records are not the single record that forbids all issuance"}},

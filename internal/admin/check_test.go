@@ -501,7 +501,7 @@ func TestCheckReportRules(t *testing.T) {
 			w.far.pushFn = func([]byte) ([]byte, error) { return nil, errors.New("unreachable") }
 			text, _ := w.pairString()
 			w.must(3, "blue", "add", "b3", "--red", "r1", "--pair", text)
-		}, []string{"red r1: a change is pending push"}},
+		}, []string{"red r1: a change is pending push", "red r1: the last push did not go through"}},
 		// Proves SPEC §9: a grant red left out of the last accepted push is a finding with red's reason.
 		{"left out", func(w *world) {
 			w.far.pushFn = func(file []byte) ([]byte, error) {

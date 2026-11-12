@@ -122,8 +122,16 @@ func judgeFindings(in checkFacts) []string {
 		if red.Pending {
 			add(subject, "a change is pending push")
 		}
-		if red.LastPush.Attempted && red.LastPush.Outcome == registry.OutcomeRefused {
-			add(subject, "the last push was refused, "+outside(red.LastPush.Detail))
+		if red.LastPush.Attempted {
+			switch red.LastPush.Outcome {
+			case registry.OutcomeAccepted:
+			case registry.OutcomeRefused:
+				add(subject, "the last push was refused, "+outside(red.LastPush.Detail))
+			default:
+				// A weekly push that changes nothing leaves nothing pending;
+				// if it did not go through, the grants are not renewed.
+				add(subject, "the last push did not go through")
+			}
 		}
 		out = append(out, judgeZone(red)...)
 		for _, b := range red.Blues {
