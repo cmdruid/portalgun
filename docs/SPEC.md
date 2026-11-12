@@ -1839,7 +1839,7 @@ operator needs: everything it knows arrives by push.
   is forbidden, and so does base64url. Verifiers accept only the canonical
   form of each, and take the signature algorithm from the kind of object,
   never from a field inside it.
-- **Proposed (2026-11-12), where the lists above were silent.** Settled
+- **Decided (2026-11-12), where the lists above were silent.** Settled
   when the formats were first written as code:
   - A grant also carries its portal's wildcard label, if it has one. The
     zone is not a field: the tunnel address is `tunnel.<zone>`, and every
