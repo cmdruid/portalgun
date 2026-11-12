@@ -1032,6 +1032,68 @@ portal, so this costs seconds, not minutes.) What it found:
 - The public host had no `nft`; the set-up installed it, and its one
   table sits beside the host's own firewall without touching it.
 
+**The reviews of phase A (2026-11-12).** Four independent reviewers, each
+given the programs and this specification and nothing of the authors'
+account: one reading the code as code, and three as attackers, from the
+positions of a hostile public host, of the web and of unprivileged local
+users, and of keys and copies in the wrong hands. None found a way to
+read or alter a visitor's traffic, to obtain a certificate for another's
+name, to make blue serve what the admin had not signed, or to escape the
+locked account. What they did find, each shown with a test where it
+could be, and each fix begun from a test that failed without it:
+
+- *Blue forgot time and its grant when it restarted.* The time floor
+  reached disk only when something was accepted or refused, so a restart
+  lost what blue had measured since; with its clock set back and a
+  restart each week, one old grant re-sent by red stayed in force 84 days
+  after signing. And blue held its grant only in memory, so after a
+  restart a red that sent the statement and withheld the grant left it
+  serving nothing while its report still named the grant it remembered.
+- *A signature dated two minutes ahead moved blue's time two minutes
+  ahead*, and a chain of them moved it a month in a minute, after which
+  every honest grant was refused: reachable by whoever held the signing
+  key, against §4's "nobody holding a stolen key can jump the number out
+  of the admin's reach".
+- *Red's answer to a push could stop the admin signing.* The admin kept
+  the formats red said it supported and refused to sign when they lacked
+  its own, before recording anything, so `check` stayed quiet until
+  grants were half spent, and rebuilding red did not clear it.
+- *A few clients could make blue hold memory without end*, through
+  HTTP/2 streams that accept no data: 230 MB from one address inside
+  red's limits, and past blue's memory limit from five.
+- *One address could take all eight of a name's challenge places* and
+  keep its certificate from renewing.
+- *A registry restored from a backup pushes like any other*, since
+  `reconcile` is not built: removed portals and names come back.
+- Smaller ones: pushes signed in the same second could be mixed; serial
+  numbers ran ahead of the clock by one for each portal in each push; a
+  report dated ahead of the admin's clock froze `check` on that report;
+  `check` did not notice a portal that served nothing; two portals could
+  be registered with one certificate key or account; the resolver's
+  answers were taken without asking whether it had validated them, and a
+  truncated answer was taken whole; `red init` run again kept the tunnel
+  key, against §12; red waited without limit on a portal that stopped
+  answering, and forgot which statement it held if its stored file would
+  not load; the push credential alone could fill red's spool; a
+  connection could escape being closed if its grant changed during its
+  handshake; the clock was read twice for one judgement; one shortage of
+  file descriptors stopped blue's control socket for good; the notify
+  program was checked by one path and run by another.
+
+All of these are fixed except the restored registry, which waits for the
+owner's choice of guard. What the fixes changed in the rules is below
+(§10, "What the reviews changed"). Recorded and not changed, because the
+means are not built yet or the limits of this design already admit them:
+a hostile red together with a copy of a portal's state cannot be told
+from the real portal by anyone but that portal's own operator; replacing
+a portal's keys does not hold its names back, and a 90-day certificate
+taken with the copied account is found only by `certs`; red can make
+blue hold a bounded amount of memory for each tunnel before its
+statement is checked; a leaked file signing key has no command for its
+recovery yet; the TPM key has no password, so the key file together with
+access to the TPM device on the admin host can sign; over IPv6 "many
+addresses" are cheap, since a source is one /64.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
@@ -2396,6 +2458,67 @@ owner.
   had passed its signing time. After `push --reset-clock` with the
   admin's clock ninety seconds back, red refused the file as older and
   accepted the next one two minutes later.
+- **Proposed (2026-11-12): what the reviews changed.** Each is how the
+  programs now work; each replaces or sharpens the text named.
+  - *Blue's time floor* (§4) is written to disk with every change to
+    blue's memory and once a minute besides, so a restart loses at most
+    the time blue was down. It is raised to an accepted signing time only
+    as far as blue's own time: a signature dated ahead, within the two
+    minutes allowed, is accepted and does not move the floor.
+  - *Blue keeps the grant and the statement it accepted* (§7 said so; now
+    it is so): each is written before it takes effect, checked again when
+    blue starts, and served from at once. A report's grant is the one in
+    force, and none when none is.
+  - *Overdue* (§9, "Blue's alarm, exactly") is judged from the signing
+    time of the last grant blue accepted, or from the state's creation if
+    it has accepted none; no longer from whether a grant is in force at
+    the moment blue starts. The same grant sent again changes nothing and
+    writes nothing; refusals reach disk and the log at most once in five
+    seconds, with their count exact. Alarms of each kind have room of
+    their own, and a certificate alarm that had to wait says how many
+    names are in trouble.
+  - *One push, one signing time, one serial number* (§4). The admin signs
+    a push only at a time later than the last, waiting a second if it
+    must, and gives the statement and every grant of the push the same
+    serial number. No two pushes share a signing time, which red's rule
+    for grants signed with the statement relies on.
+  - *Red's stated formats are advice* (§10): they never stop the admin
+    signing. A file red cannot read is a refused push like any other.
+  - *`check`* (§9) also fails for an active name whose portal reports no
+    certificate for it an hour after it became active; and a report dated
+    more than two minutes ahead is reported and not kept.
+  - *Two portals may not share a certificate key or an account* (§4,
+    "Pairing").
+  - *The resolver must vouch for what it answers* (§9): the admin asks it
+    to validate and refuses an answer it did not validate, or a truncated
+    one.
+  - *`red init` again makes a new tunnel key* (§12 said so), and red then
+    forgets the file it held, which was for the old key.
+  - *Red* (§10, §11): an open of a stream to a portal, and a send of a
+    grant to it, each have ten seconds; a portal that does not take them
+    loses that connection or its tunnel. If red's stored file will not
+    load when it starts, red still holds the statement it can read from
+    it, or from the one before. The locked account serves one request at
+    a time; at most eight wait in the spool, and red reads at most 64
+    entries of it at a look. One source may hold three of a name's eight
+    challenge places, and when either is full the oldest is closed for
+    the new one. (Three, not two: the test authority validates from three
+    places at one address.) Red's status record is written under one
+    budget of once a minute for each portal, whatever the reason: a
+    portal that comes and goes cannot make red write faster.
+  - *Blue's limits* (§11), new: 100 streams on one HTTP/2 connection; an
+    answer that cannot move 4 kB toward the visitor in 30 seconds is
+    ended, which is not a limit on how long an answer may take; a silent
+    HTTP/2 connection is asked for a sign of life after the idle limit
+    and closed if none comes in 15 seconds; 1000 requests in flight in
+    one portal, and a fixed 503 beyond; a challenge handshake has five
+    seconds, not fifteen. With these, the most blue can be made to hold
+    is reckoned at 870 MB, under its 1 GB limit.
+  - *A name blue does not serve is closed with nothing sent* (§8), as red
+    closes it, where before blue's TLS answered with an alert.
+  - *The notify and alarm programs* (§9): the path may hold no symbolic
+    link, and every directory above the program must be one nobody else
+    can write.
 - **Report:** format version; the portal's public key; the fields of §4.
   A pending request in it holds an identifier, the name asked for, the
   port, the mode, the account's name and number, and the time it was
