@@ -85,10 +85,11 @@ func (s *state) serve(ctx context.Context, ln net.Listener) error {
 	return lnErr
 }
 
-// admit counts a connection just accepted toward the total and its source's
-// count, and sets its keep-alive. A connection over either limit, or whose
-// address cannot be carried, is closed at once, with nothing read and nothing
-// sent, and admit returns false.
+// admit counts a connection just accepted as waiting for its hello, closing
+// the waiting connections the limiter evicts for it, and sets its
+// keep-alive. A connection whose address cannot be carried, or that finds
+// the total full with nothing waiting, is closed at once, with nothing read
+// and nothing sent, and admit returns false.
 func (srv *server) admit(conn net.Conn) (*place, netip.AddrPort, bool) {
 	s := srv.s
 	client, ok := clientAddr(conn)
@@ -101,7 +102,8 @@ func (srv *server) admit(conn net.Conn) (*place, netip.AddrPort, bool) {
 		s.log.Info("connection refused: its address cannot be carried")
 		return nil, netip.AddrPort{}, false
 	}
-	pl, reason := s.lim.accept(src)
+	pl, evicted, reason := s.lim.wait(src, func() { _ = conn.Close() })
+	s.evict(evicted)
 	if pl == nil {
 		_ = conn.Close()
 		s.log.Info("connection refused: limit reached", "limit", reason, "client", client.Addr().String())
@@ -109,6 +111,15 @@ func (srv *server) admit(conn net.Conn) (*place, netip.AddrPort, bool) {
 	}
 	setKeepAlive(conn)
 	return pl, client, true
+}
+
+// evict closes the connections the limiter took out for newer ones, with
+// nothing sent, and logs each.
+func (s *state) evict(evicted []eviction) {
+	for _, e := range evicted {
+		e.close()
+		s.log.Info("connection closed for a newer one: limit reached", "limit", e.word, "full", e.full)
+	}
 }
 
 // handle reads a connection's hello and routes it. pl is the connection's
@@ -125,7 +136,7 @@ func (srv *server) handle(conn net.Conn, pl *place, client netip.AddrPort) {
 	_ = conn.SetReadDeadline(time.Time{})
 	if !stop() || err != nil {
 		_ = conn.Close()
-		if err != nil {
+		if err != nil && !pl.evicted() { // an eviction has its own line
 			s.log.Info("connection refused", "client", logClient, "reason", err.Error())
 		}
 		return
@@ -136,6 +147,14 @@ func (srv *server) handle(conn net.Conn, pl *place, client netip.AddrPort) {
 		if !h.tunnel {
 			_ = conn.Close()
 			s.log.Info("connection refused: tunnel name without the tunnel protocol", "client", logClient)
+			return
+		}
+		// The tunnel leaves the total for the tunnel handshakes; it leaves
+		// those too once it is up (runTunnel).
+		evicted, ok := pl.handshake()
+		s.evict(evicted)
+		if !ok {
+			_ = conn.Close() // evicted while its hello was read
 			return
 		}
 		srv.runTunnel(rc, pl, logClient)
@@ -228,16 +247,20 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 			pt = s.portals[key]
 		}
 	}
-	reason := ""
+	reason, waiting := "", true
 	if pt != nil {
 		// Counted under mu, so that a tunnel or a grant that ends meanwhile
 		// finds the connection among its portal's.
-		if reason = pl.enter(pt.key, name, h.challenge); reason == "" {
+		if reason, waiting = pl.enter(pt.key, name, h.challenge); waiting && reason == "" {
 			c.portal = pt
 			pt.add(c)
 		}
 	}
 	s.mu.Unlock()
+	if !waiting {
+		_ = conn.Close() // evicted while its hello was read
+		return
+	}
 	if pt == nil {
 		_ = conn.Close()
 		s.log.Info("connection refused: no connected portal holds the name", "name", name.String(), "client", logClient)

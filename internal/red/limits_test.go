@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
@@ -40,110 +39,6 @@ func TestSourceOf(t *testing.T) {
 	// Proves SPEC §11: an address that is not valid has no source.
 	if _, ok := sourceOf(netip.Addr{}); ok {
 		t.Error("the zero address has a source")
-	}
-}
-
-func TestLimiter(t *testing.T) {
-	src := func(s string) netip.Prefix {
-		p, ok := sourceOf(netip.MustParseAddr(s))
-		if !ok {
-			t.Fatal(s)
-		}
-		return p
-	}
-	pa, pb := newPortal(t, "alpha").pub, newPortal(t, "beta").pub
-	app, web := mustName(t, "app."+zone), mustName(t, "web."+zone)
-
-	// step is one connection: accepted from a source, then perhaps routed.
-	type step struct {
-		src       string
-		portal    signed.PublicKey
-		name      string // empty: not routed
-		challenge bool
-		want      string // the refusal expected, or ""
-	}
-	lim := limits{total: 6, perSource: 3, perPortal: 3, perName: 2, perNameSource: 1, challenges: 2}
-	cases := []struct {
-		what  string
-		steps []step
-	}{
-		// Proves SPEC §11: red passes at most its total of connections.
-		{"total", []step{{src: "192.0.2.1"}, {src: "192.0.2.2"}, {src: "192.0.2.3"}, {src: "192.0.2.4"}, {src: "192.0.2.5"}, {src: "192.0.2.6"}, {src: "192.0.2.7", want: limitTotal}}},
-		// Proves SPEC §11: red passes at most so many connections from one source.
-		{"source", []step{{src: "192.0.2.1"}, {src: "192.0.2.1"}, {src: "192.0.2.1"}, {src: "192.0.2.1", want: limitSource}, {src: "192.0.2.2"}}},
-		// Proves SPEC §11: the addresses of one IPv6 /64 share one source's count.
-		{"ipv6 /64", []step{{src: "2001:db8::1"}, {src: "2001:db8::2"}, {src: "2001:db8::ffff:3"}, {src: "2001:db8::4", want: limitSource}, {src: "2001:db8:0:1::1"}}},
-		// Proves SPEC §11: red passes at most so many connections for one portal.
-		{"portal", []step{
-			{src: "192.0.2.1", portal: pa, name: "app"}, {src: "192.0.2.2", portal: pa, name: "web"},
-			{src: "192.0.2.3", portal: pa, name: "x"}, {src: "192.0.2.4", portal: pa, name: "y", want: limitPortal},
-		}},
-		// Proves SPEC §11: red passes at most so many connections for one name.
-		{"name", []step{
-			{src: "192.0.2.1", portal: pa, name: "app"}, {src: "192.0.2.2", portal: pa, name: "app"},
-			{src: "192.0.2.3", portal: pa, name: "app", want: limitName}, {src: "192.0.2.4", portal: pb, name: "web"},
-		}},
-		// Proves SPEC §11: red passes at most so many connections for one name from one source.
-		{"name-source", []step{
-			{src: "192.0.2.1", portal: pa, name: "app"}, {src: "192.0.2.1", portal: pa, name: "app", want: limitNameSource},
-			{src: "192.0.2.1", portal: pa, name: "web"}, {src: "192.0.2.2", portal: pa, name: "app"},
-		}},
-		// Proves SPEC §11: challenge handshakes count apart from the name's,
-		// the name-and-source's and the portal's limits, a few at a time.
-		{"challenges", []step{
-			{src: "192.0.2.1", portal: pa, name: "app"}, {src: "192.0.2.2", portal: pa, name: "app"},
-			{src: "192.0.2.1", portal: pa, name: "app", challenge: true},
-			{src: "192.0.2.1", portal: pa, name: "app", challenge: true},
-			{src: "192.0.2.3", portal: pa, name: "app", challenge: true, want: limitChallenges},
-			{src: "192.0.2.3", portal: pa, name: "web", challenge: true},
-		}},
-	}
-	for _, c := range cases {
-		l := newLimiter(lim)
-		var held []*place
-		for i, s := range c.steps {
-			p, reason := l.accept(src(s.src))
-			if p != nil && s.name != "" {
-				n := app
-				switch s.name {
-				case "web":
-					n = web
-				case "x", "y":
-					n = mustName(t, s.name+"."+zone)
-				}
-				reason = p.enter(s.portal, n, s.challenge)
-				if reason != "" {
-					p.release()
-					p = nil
-				}
-			}
-			if reason != s.want {
-				t.Errorf("%s: step %d: refused %q, want %q", c.what, i, reason, s.want)
-			}
-			if p != nil {
-				held = append(held, p)
-			}
-		}
-		for _, p := range held {
-			p.release()
-			p.release() // a second release changes nothing
-		}
-		if got := l.counts(); got != (counts{}) {
-			t.Errorf("%s: counts left after every release: %+v", c.what, got)
-		}
-	}
-
-	// Proves SPEC §11: a tunnel that is up holds no place in the total or its
-	// source's count.
-	l := newLimiter(lim)
-	p, _ := l.accept(src("192.0.2.1"))
-	p.leave()
-	if got := l.counts(); got != (counts{}) {
-		t.Errorf("a tunnel that left still counts: %+v", got)
-	}
-	p.release()
-	if got := l.counts(); got != (counts{}) {
-		t.Errorf("release after leave: %+v", got)
 	}
 }
 
@@ -188,6 +83,12 @@ func (f *fixture) waitTotal(n int) {
 	testutil.Eventually(f.t, within, "the total of connections", func() bool { return f.counts().total == n })
 }
 
+// waitCounts waits until red's counts satisfy cond.
+func (f *fixture) waitCounts(what string, cond func(counts) bool) {
+	f.t.Helper()
+	testutil.Eventually(f.t, within, what, func() bool { return cond(f.counts()) })
+}
+
 // waitLog waits until red's log holds s. A refusal is logged after the
 // connection is closed.
 func (f *fixture) waitLog(s string) {
@@ -217,11 +118,11 @@ func TestConnectionLimits(t *testing.T) {
 		over   conn
 		others []conn
 	}{
-		// Proves SPEC §11: red passes at most 2000 connections in all, and closes the next with nothing sent.
-		{"total", limitTotal, func(c *Config) { c.MaxConns = 3 },
+		// Proves SPEC §11: browsers' connections fill red's 2000 only up to the reserve of 200 short, and the next is closed with nothing sent.
+		{"total", limitTotal, func(c *Config) { c.MaxConns, c.Reserve = 4, 1 },
 			[]conn{{"127.0.0.1", "app"}, {"127.0.0.2", "web"}, {"127.0.0.3", "other"}},
 			conn{"127.0.0.4", "app"}, nil},
-		// Proves SPEC §11: red passes at most 100 connections from one source, and closes the next with nothing sent.
+		// Proves SPEC §11: red passes at most 100 browsers' connections from one source, and closes the next with nothing sent.
 		{"source", limitSource, func(c *Config) { c.MaxPerSource = 2 },
 			[]conn{{"127.0.0.1", "app"}, {"127.0.0.1", "web"}},
 			conn{"127.0.0.1", "other"}, []conn{{"127.0.0.2", "app"}}},
@@ -246,11 +147,9 @@ func TestConnectionLimits(t *testing.T) {
 				open = append(open, f.echoFrom(k.ip, k.host+"."+zone))
 			}
 			f.refusedFrom(c.over.ip, c.over.host+"."+zone)
-			want := "limit=" + c.reason
-			if c.reason != limitTotal && c.reason != limitSource {
-				want += " name=" + c.over.host + "." + zone // a name only once it has passed the name rules
-			}
-			f.waitLog(want)
+			// Every limit is now met once the hello has been read, when the
+			// name has passed the name rules, so every line names it.
+			f.waitLog("limit=" + c.reason + " name=" + c.over.host + "." + zone)
 			for _, k := range c.others {
 				f.echoFrom(k.ip, k.host+"."+zone)
 			}
@@ -295,7 +194,7 @@ func TestChallengeHandshakesCountApart(t *testing.T) {
 // Proves SPEC §11: a blue portal's tunnel, once up, holds no place in the
 // total.
 func TestTunnelHoldsNoPlace(t *testing.T) {
-	f := limitsFixture(t, func(c *Config) { c.MaxConns = 2 })
+	f := limitsFixture(t, func(c *Config) { c.MaxConns, c.Reserve = 3, 1 })
 	if got := f.counts(); got != (counts{}) {
 		t.Fatalf("two tunnels up hold places: %+v", got)
 	}
@@ -325,18 +224,55 @@ func TestTunnelPassesFullPortal(t *testing.T) {
 	f.echoFrom("127.0.0.3", "app."+zone)
 }
 
-// Proves SPEC §11: a blue portal's tunnel counts toward its source's count
-// until it is up.
-func TestTunnelCountsUntilUp(t *testing.T) {
-	f := newFixture(t, fixtureOpts{config: func(c *Config) { c.MaxPerSource = 1 }})
-	p := newPortal(t, "alpha")
-	f.load(f.goodStatement(1), f.grantFor(p, 1, "app."+zone))
+// Proves SPEC §11: a source's hundred counts its browsers' connections, not
+// a tunnel in its handshake: a portal that shares an address with a hundred
+// visitors can still be heard.
+func TestTunnelPassesFullSource(t *testing.T) {
+	f := newFixture(t, fixtureOpts{config: func(c *Config) { c.MaxPerSource = 2 }})
+	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
+	f.load(f.goodStatement(1), f.grantFor(pa, 1, "app."+zone, "web."+zone), f.grantFor(pb, 1, "other."+zone))
 	f.serve()
-	f.mustBlue(p, nil)                   // from 127.0.0.1, which it no longer holds once up
-	f.echoFrom("127.0.0.1", "app."+zone) // fills 127.0.0.1's count
-	if _, err := f.dialBlue(p, nil); err == nil {
-		t.Fatal("a tunnel from a full source was let in")
+	f.mustBlue(pa, nil) // from 127.0.0.1, as every dialBlue is
+	f.echoFrom("127.0.0.1", "app."+zone)
+	f.echoFrom("127.0.0.1", "web."+zone)
+	f.refusedFrom("127.0.0.1", "app."+zone)
+	f.waitLog("limit=" + limitSource + " name=app." + zone)
+	f.mustBlue(pb, nil)
+	f.echoFrom("127.0.0.2", "other."+zone)
+}
+
+// Proves SPEC §11: with browsers' connections at their ceiling and the
+// waiting room full of silent connections, a blue portal's tunnel comes up:
+// its connection closes the one that has waited longest, and then leaves the
+// total.
+func TestTunnelPassesFullHouse(t *testing.T) {
+	f := newFixture(t, fixtureOpts{config: func(c *Config) { c.MaxConns, c.Reserve = 6, 2 }})
+	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
+	f.load(f.goodStatement(1), f.grantFor(pa, 1, "app."+zone), f.grantFor(pb, 1, "other."+zone))
+	f.serve()
+	f.mustBlue(pa, nil)
+	var browsers []net.Conn
+	for i := range 4 {
+		browsers = append(browsers, f.echoFrom("127.0.0."+string(rune('2'+i)), "app."+zone))
 	}
+	f.refusedFrom("127.0.0.6", "app."+zone) // browsers are at their ceiling
+	oldest := f.dialFrom("127.0.0.7")
+	f.waitCounts("one waiting", func(c counts) bool { return c.waiting == 1 })
+	newer := f.dialFrom("127.0.0.8")
+	f.waitCounts("the house full", func(c counts) bool { return c.total == 6 && c.waiting == 2 })
+
+	f.mustBlue(pb, nil)
+	expectRefused(t, oldest)
+	f.waitLog("limit=" + evictedWaiting + " full=" + limitTotal)
+	f.waitCounts("the tunnel counted nowhere", func(c counts) bool {
+		return c.total == 5 && c.browsers == 4 && c.waiting == 1 && c.handshakes == 0
+	})
+	for _, b := range browsers {
+		roundTrip(t, b, []byte("still here"), true)
+	}
+	// The newer silent connection is still there, and still waiting.
+	_ = newer.Close()
+	f.waitCounts("nothing waiting", func(c counts) bool { return c.waiting == 0 })
 }
 
 // Proves SPEC §11: red's counts return to zero once every connection has

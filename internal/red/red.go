@@ -40,19 +40,35 @@ type Config struct {
 	// Default 10 s (SPEC §11).
 	HelloTimeout time.Duration
 
-	// The connection limits (SPEC §11). Each is the default when zero. A
-	// source is one IPv4 address or one IPv6 /64.
+	// The connection limits (SPEC §11, "A full house"). Each is the default
+	// when zero; none may be negative. A source is one IPv4 address or one
+	// IPv6 /64. A connection is waiting until its hello has been read; it
+	// is then a browser's connection, or a blue portal's tunnel in its
+	// handshake, and a tunnel that is up counts nowhere.
 	//
-	// MaxConns and MaxPerSource count a connection from the moment it is
-	// accepted until it is closed; a blue portal's tunnel stops counting
-	// once it is up. Default 2000 and 100.
-	MaxConns, MaxPerSource int
-	// MaxPerPortal, MaxPerName and MaxPerNameSource count a connection once
-	// its hello has been read and its name found in a grant. Default 1000,
-	// 200 and 20. A challenge handshake, whose hello offers "acme-tls/1"
-	// and no other protocol, is counted toward none of them but toward
-	// MaxChallengesPerName instead. Default 8.
+	// MaxConns counts waiting connections and browsers' connections
+	// together. Default 2000. Browsers' connections may fill it only up to
+	// MaxConns - Reserve, and one over that is closed. Default 200; it must
+	// be smaller than MaxConns. When MaxConns is full, the connection that
+	// has waited longest for its hello is closed for the new one. One
+	// source may have MaxWaitingPerSource waiting, default 8; beyond that,
+	// its own longest-waiting connection is closed for the new one.
+	MaxConns, Reserve, MaxWaitingPerSource int
+	// MaxPerSource counts a source's browsers' connections, from when the
+	// hello is read. Default 100.
+	MaxPerSource int
+	// MaxPerPortal, MaxPerName and MaxPerNameSource count a browser's
+	// connection once its hello has been read and its name found in a
+	// grant. Default 1000, 200 and 20. A challenge handshake, whose hello
+	// offers "acme-tls/1" and no other protocol, is counted toward none of
+	// them but toward MaxChallengesPerName instead. Default 8.
 	MaxPerPortal, MaxPerName, MaxPerNameSource, MaxChallengesPerName int
+	// MaxTunnelHandshakes and MaxTunnelHandshakesPerSource count the
+	// tunnels in their handshake, in all and from one source, apart from
+	// MaxConns and MaxPerSource. Default 64 and 4. When either is full, the
+	// one longest in its handshake (for the source's limit, that source's)
+	// is closed for the new one.
+	MaxTunnelHandshakes, MaxTunnelHandshakesPerSource int
 
 	// Tunnel holds the tunnel's timers.
 	Tunnel tunnel.Config
@@ -130,11 +146,11 @@ func (r *Red) Load(pushed []byte) (*grant.Pushed, error) {
 // Red never stops reading a tunnel because a browser is slow, and one slow
 // connection does not slow another.
 //
-// Each connection is held to the limits of Config, and one that would exceed
-// a limit is closed with nothing sent, as every refusal is: a connection over
-// MaxConns or MaxPerSource as soon as it is accepted, before anything is
-// read; one over its portal's or its name's limits once its hello has been
-// read. A TCP connection gets keep-alive probes after 60 s of silence, every
+// Each connection is held to the limits of Config. One that would exceed a
+// limit is closed with nothing sent, as every refusal is, once its hello has
+// been read; where a full limit makes room by closing the oldest waiting
+// connection or tunnel handshake, that one is closed with nothing sent. A
+// TCP connection gets keep-alive probes after 60 s of silence, every
 // 15 s, and is ended after 4 go unanswered.
 func (r *Red) Serve(ctx context.Context, ln net.Listener) error {
 	return r.impl.serve(ctx, ln)

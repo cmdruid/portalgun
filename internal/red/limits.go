@@ -1,6 +1,8 @@
 package red
 
 import (
+	"container/list"
+	"errors"
 	"net"
 	"net/netip"
 	"sync"
@@ -12,12 +14,16 @@ import (
 
 // The defaults of the connection limits (SPEC §11).
 const (
-	defaultMaxConns             = 2000
-	defaultMaxPerSource         = 100
-	defaultMaxPerPortal         = 1000
-	defaultMaxPerName           = 200
-	defaultMaxPerNameSource     = 20
-	defaultMaxChallengesPerName = 8
+	defaultMaxConns                     = 2000
+	defaultMaxPerSource                 = 100
+	defaultMaxPerPortal                 = 1000
+	defaultMaxPerName                   = 200
+	defaultMaxPerNameSource             = 20
+	defaultMaxChallengesPerName         = 8
+	defaultReserve                      = 200
+	defaultMaxWaitingPerSource          = 8
+	defaultMaxTunnelHandshakes          = 64
+	defaultMaxTunnelHandshakesPerSource = 4
 )
 
 // The TCP keep-alive of red's connections to browsers (SPEC §11, "Red's
@@ -28,7 +34,8 @@ const (
 	keepAliveCount    = 4
 )
 
-// The reasons a limit refuses a connection. Each is a fixed word, safe to log.
+// The reasons a limit refuses or evicts a connection. Each is a fixed word,
+// safe to log.
 const (
 	limitTotal      = "total"
 	limitSource     = "source"
@@ -36,6 +43,14 @@ const (
 	limitName       = "name"
 	limitNameSource = "name-source"
 	limitChallenges = "challenges"
+	// The limits whose being full evicts the oldest connection rather than
+	// refusing the new one.
+	limitWaitingSource          = "waiting-source"
+	limitTunnelHandshakes       = "tunnel-handshakes"
+	limitTunnelHandshakesSource = "tunnel-handshakes-source"
+	// The words of the log line of a connection closed for a newer one.
+	evictedWaiting   = "evicted-waiting"
+	evictedHandshake = "evicted-tunnel-handshake"
 )
 
 // challengeProto is the protocol a certificate-challenge handshake offers,
@@ -62,6 +77,48 @@ func sourceOf(a netip.Addr) (netip.Prefix, bool) {
 type limits struct {
 	total, perSource                              int
 	perPortal, perName, perNameSource, challenges int
+	// reserve is how far short of total browsers' connections stop, so
+	// that there is always room to wait in.
+	reserve             int
+	waitingPerSource    int
+	handshakes          int
+	handshakesPerSource int
+}
+
+// limitsOf returns the limits of cfg, each zero replaced by its default. It
+// refuses a negative limit, and a reserve that is not smaller than the
+// total.
+func limitsOf(cfg Config) (limits, error) {
+	lim := limits{}
+	for _, l := range []struct {
+		dst *int
+		v   int
+		def int
+	}{
+		{&lim.total, cfg.MaxConns, defaultMaxConns},
+		{&lim.perSource, cfg.MaxPerSource, defaultMaxPerSource},
+		{&lim.perPortal, cfg.MaxPerPortal, defaultMaxPerPortal},
+		{&lim.perName, cfg.MaxPerName, defaultMaxPerName},
+		{&lim.perNameSource, cfg.MaxPerNameSource, defaultMaxPerNameSource},
+		{&lim.challenges, cfg.MaxChallengesPerName, defaultMaxChallengesPerName},
+		{&lim.reserve, cfg.Reserve, defaultReserve},
+		{&lim.waitingPerSource, cfg.MaxWaitingPerSource, defaultMaxWaitingPerSource},
+		{&lim.handshakes, cfg.MaxTunnelHandshakes, defaultMaxTunnelHandshakes},
+		{&lim.handshakesPerSource, cfg.MaxTunnelHandshakesPerSource, defaultMaxTunnelHandshakesPerSource},
+	} {
+		switch {
+		case l.v < 0:
+			return limits{}, errors.New("red: config has a negative connection limit")
+		case l.v == 0:
+			*l.dst = l.def
+		default:
+			*l.dst = l.v
+		}
+	}
+	if lim.reserve >= lim.total {
+		return limits{}, errors.New("red: config's reserve is not smaller than its total of connections")
+	}
+	return lim, nil
 }
 
 // nameSource is the key of the count of one name from one source.
@@ -70,23 +127,92 @@ type nameSource struct {
 	src  netip.Prefix
 }
 
+// queue is a set of places in order of arrival, oldest first, as a whole and
+// for each source. Adding a place, removing one and finding the oldest are
+// cheap and need no clock. Its map keeps no source with no place.
+type queue struct {
+	all    list.List
+	source map[netip.Prefix]*list.List
+}
+
+func (q *queue) init() { q.source = make(map[netip.Prefix]*list.List) }
+
+func (q *queue) len() int { return q.all.Len() }
+
+func (q *queue) sourceLen(src netip.Prefix) int {
+	if l := q.source[src]; l != nil {
+		return l.Len()
+	}
+	return 0
+}
+
+// push adds p as the newest.
+func (q *queue) push(p *place) {
+	p.inAll = q.all.PushBack(p)
+	l := q.source[p.src]
+	if l == nil {
+		l = list.New()
+		q.source[p.src] = l
+	}
+	p.inSource = l.PushBack(p)
+}
+
+// remove takes p out. p must be in q.
+func (q *queue) remove(p *place) {
+	q.all.Remove(p.inAll)
+	l := q.source[p.src]
+	l.Remove(p.inSource)
+	if l.Len() == 0 {
+		delete(q.source, p.src)
+	}
+	p.inAll, p.inSource = nil, nil
+}
+
+// oldest returns the oldest place of all, or nil.
+func (q *queue) oldest() *place {
+	if e := q.all.Front(); e != nil {
+		return e.Value.(*place)
+	}
+	return nil
+}
+
+// oldestOf returns src's oldest place, or nil.
+func (q *queue) oldestOf(src netip.Prefix) *place {
+	if l := q.source[src]; l != nil {
+		return l.Front().Value.(*place)
+	}
+	return nil
+}
+
 // limiter counts the connections red holds, by stage, against limits. All
 // its logic is here and nothing in it touches the network, a disk or a
-// clock. Its maps never keep a key whose count is zero.
+// clock: where a connection must be closed for a newer one, the limiter
+// returns the handle its caller gave for it, and the caller closes it. Its
+// maps never keep a key whose count is zero, nor its queues a place that has
+// left the stage they hold.
+//
+// The stages (SPEC §11, "A full house"): a connection is waiting until its
+// hello has been read; then it is a browser's connection (an ordinary one or
+// a challenge handshake), or a tunnel in its handshake and then a tunnel
+// that is up, which counts nowhere. Port 80's connections are held from
+// accept to close, and count in the total and their source's count alone.
 type limiter struct {
 	lim limits
 
 	mu         sync.Mutex
-	total      int
-	source     map[netip.Prefix]int
+	total      int                  // waiting, browsers' and held connections
+	browsers   int                  // browsers' connections, challenges included
+	source     map[netip.Prefix]int // browsers' and held connections
 	portal     map[signed.PublicKey]int
 	name       map[names.Name]int
 	nameSource map[nameSource]int
 	challenge  map[names.Name]int
+	waiting    queue
+	handshakes queue
 }
 
 func newLimiter(lim limits) *limiter {
-	return &limiter{
+	l := &limiter{
 		lim:        lim,
 		source:     make(map[netip.Prefix]int),
 		portal:     make(map[signed.PublicKey]int),
@@ -94,24 +220,43 @@ func newLimiter(lim limits) *limiter {
 		nameSource: make(map[nameSource]int),
 		challenge:  make(map[names.Name]int),
 	}
+	l.waiting.init()
+	l.handshakes.init()
+	return l
 }
 
-// The stages of a place after it has been routed.
+// The stages of a place.
 const (
-	routeNone = iota
-	routeOrdinary
-	routeChallenge
+	stageClosed    = iota // released, or evicted: it holds nothing
+	stageHeld             // port 80: the total and its source's count
+	stageWaiting          // the total and the waiting queue
+	stageOrdinary         // the total, browsers, source, portal, name, name-source
+	stageChallenge        // the total, browsers, source, the name's challenges
+	stageHandshake        // the handshake queue alone
+	stageUp               // nothing
 )
 
-// place is what one connection holds in a limiter. It is used by one
-// goroutine at a time; the limiter's mutex guards the counts.
+// place is what one connection holds in a limiter. Its fields are guarded by
+// the limiter's mutex, since an eviction changes them from another
+// goroutine.
 type place struct {
 	l      *limiter
 	src    netip.Prefix
-	conn   bool // counted in the total and its source's count
-	route  int
+	close  func() // the caller's handle: closes the connection
+	stage  int
 	portal signed.PublicKey
 	name   names.Name
+
+	inAll, inSource *list.Element // its place in a queue
+}
+
+// eviction is a connection a limiter took out for a newer one. The caller
+// calls close, outside the limiter, and logs word and the limit that was
+// full.
+type eviction struct {
+	close func()
+	word  string // evictedWaiting or evictedHandshake
+	full  string // the limit that was full
 }
 
 func inc[K comparable](m map[K]int, k K) { m[k]++ }
@@ -123,7 +268,8 @@ func dec[K comparable](m map[K]int, k K) {
 }
 
 // accept counts a new connection from src in the total and its source's
-// count. It returns nil and the reason if either is full.
+// count, as port 80 does: if either is full, the new connection is refused,
+// and accept returns nil and the reason.
 func (l *limiter) accept(src netip.Prefix) (*place, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -135,93 +281,201 @@ func (l *limiter) accept(src netip.Prefix) (*place, string) {
 	}
 	l.total++
 	inc(l.source, src)
-	return &place{l: l, src: src, conn: true}, ""
+	return &place{l: l, src: src, stage: stageHeld}, ""
 }
 
-// enter counts the place's connection, whose hello asked for name held by
-// portal, toward the portal's, the name's and the name-and-source's counts;
-// or, for a challenge handshake, toward the name's count of challenge
-// handshakes alone. It returns the reason if a count is full, and then
-// counts nothing more. A place enters once; later calls do nothing.
-func (p *place) enter(portal signed.PublicKey, name names.Name, challenge bool) string {
-	if p.route != routeNone {
-		return ""
+// wait counts a new connection from src as waiting for its hello; closeConn
+// is the handle that closes it. When src already has its most waiting, its
+// oldest waiting place is evicted; when the total is then full, the oldest
+// waiting place of all is. wait returns the new place and the evictions for
+// the caller to carry out; or, when the total is full and nothing is
+// waiting, nil and the reason.
+func (l *limiter) wait(src netip.Prefix, closeConn func()) (*place, []eviction, string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var ev []eviction
+	if l.waiting.sourceLen(src) >= l.lim.waitingPerSource {
+		if old := l.waiting.oldestOf(src); old != nil {
+			l.dropWaitingLocked(old)
+			ev = append(ev, eviction{close: old.close, word: evictedWaiting, full: limitWaitingSource})
+		}
 	}
+	if l.total >= l.lim.total {
+		old := l.waiting.oldest()
+		if old == nil {
+			return nil, ev, limitTotal
+		}
+		l.dropWaitingLocked(old)
+		ev = append(ev, eviction{close: old.close, word: evictedWaiting, full: limitTotal})
+	}
+	p := &place{l: l, src: src, close: closeConn, stage: stageWaiting}
+	l.total++
+	l.waiting.push(p)
+	return p, ev, ""
+}
+
+// dropWaitingLocked takes a waiting place out of everything it holds.
+func (l *limiter) dropWaitingLocked(p *place) {
+	l.waiting.remove(p)
+	l.total--
+	p.stage = stageClosed
+}
+
+// enter makes the waiting place, whose hello asked for name held by portal,
+// a browser's connection. It counts it toward its source's count and the
+// portal's, the name's and the name-and-source's counts; or, for a challenge
+// handshake, toward its source's count and the name's count of challenge
+// handshakes. It returns the reason if browsers' connections already fill
+// the total short of the reserve or if a count is full, and then counts
+// nothing more: the place is still waiting. It returns false if the place is
+// no longer waiting: it was evicted, and its eviction has been logged.
+func (p *place) enter(portal signed.PublicKey, name names.Name, challenge bool) (string, bool) {
 	l := p.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if p.stage != stageWaiting {
+		return "", false
+	}
+	switch {
+	case l.browsers >= l.lim.total-l.lim.reserve:
+		return limitTotal, true
+	case l.source[p.src] >= l.lim.perSource:
+		return limitSource, true
+	}
 	if challenge {
 		if l.challenge[name] >= l.lim.challenges {
-			return limitChallenges
+			return limitChallenges, true
 		}
 		inc(l.challenge, name)
-		p.route, p.portal, p.name = routeChallenge, portal, name
-		return ""
+		p.stage = stageChallenge
+	} else {
+		ns := nameSource{name: name, src: p.src}
+		switch {
+		case l.portal[portal] >= l.lim.perPortal:
+			return limitPortal, true
+		case l.name[name] >= l.lim.perName:
+			return limitName, true
+		case l.nameSource[ns] >= l.lim.perNameSource:
+			return limitNameSource, true
+		}
+		inc(l.portal, portal)
+		inc(l.name, name)
+		inc(l.nameSource, ns)
+		p.stage = stageOrdinary
 	}
-	ns := nameSource{name: name, src: p.src}
-	switch {
-	case l.portal[portal] >= l.lim.perPortal:
-		return limitPortal
-	case l.name[name] >= l.lim.perName:
-		return limitName
-	case l.nameSource[ns] >= l.lim.perNameSource:
-		return limitNameSource
-	}
-	inc(l.portal, portal)
-	inc(l.name, name)
-	inc(l.nameSource, ns)
-	p.route, p.portal, p.name = routeOrdinary, portal, name
-	return ""
+	l.waiting.remove(p)
+	l.browsers++
+	inc(l.source, p.src)
+	p.portal, p.name = portal, name
+	return "", true
 }
 
-// leave gives back the place's share of the total and its source's count,
-// as a tunnel does once it is up. It may be called more than once.
+// handshake makes the waiting place a tunnel in its handshake: it leaves the
+// total and joins the tunnel handshakes. When its source already has its
+// most handshakes, that source's oldest is evicted; when the handshakes are
+// then full, the oldest of all is. It returns the evictions for the caller to
+// carry out, and false if the place is no longer waiting: it was evicted, and
+// its eviction has been logged.
+func (p *place) handshake() ([]eviction, bool) {
+	l := p.l
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if p.stage != stageWaiting {
+		return nil, false
+	}
+	l.waiting.remove(p)
+	l.total--
+	var ev []eviction
+	if l.handshakes.sourceLen(p.src) >= l.lim.handshakesPerSource {
+		if old := l.handshakes.oldestOf(p.src); old != nil {
+			l.dropHandshakeLocked(old)
+			ev = append(ev, eviction{close: old.close, word: evictedHandshake, full: limitTunnelHandshakesSource})
+		}
+	}
+	if l.handshakes.len() >= l.lim.handshakes {
+		if old := l.handshakes.oldest(); old != nil {
+			l.dropHandshakeLocked(old)
+			ev = append(ev, eviction{close: old.close, word: evictedHandshake, full: limitTunnelHandshakes})
+		}
+	}
+	p.stage = stageHandshake
+	l.handshakes.push(p)
+	return ev, true
+}
+
+// dropHandshakeLocked takes a place in its handshake out of the handshakes.
+func (l *limiter) dropHandshakeLocked(p *place) {
+	l.handshakes.remove(p)
+	p.stage = stageClosed
+}
+
+// leave marks the place's tunnel as up: it leaves the tunnel handshakes and
+// counts nowhere. It may be called more than once, and does nothing to a
+// place in any other stage.
 func (p *place) leave() {
 	l := p.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	p.leaveLocked()
+	if p.stage == stageHandshake {
+		l.handshakes.remove(p)
+		p.stage = stageUp
+	}
 }
 
-func (p *place) leaveLocked() {
-	if !p.conn {
-		return
-	}
-	p.conn = false
-	p.l.total--
-	dec(p.l.source, p.src)
+// evicted reports whether the place was taken out for a newer one (or has
+// been released).
+func (p *place) evicted() bool {
+	p.l.mu.Lock()
+	defer p.l.mu.Unlock()
+	return p.stage == stageClosed
 }
 
 // release gives back everything the place holds. It may be called more than
-// once.
+// once, and after the place was evicted, and then does nothing.
 func (p *place) release() {
 	l := p.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	p.leaveLocked()
-	switch p.route {
-	case routeChallenge:
-		dec(l.challenge, p.name)
-	case routeOrdinary:
+	switch p.stage {
+	case stageHeld:
+		l.total--
+		dec(l.source, p.src)
+	case stageWaiting:
+		l.dropWaitingLocked(p)
+	case stageOrdinary:
+		l.total--
+		l.browsers--
+		dec(l.source, p.src)
 		dec(l.portal, p.portal)
 		dec(l.name, p.name)
 		dec(l.nameSource, nameSource{name: p.name, src: p.src})
+	case stageChallenge:
+		l.total--
+		l.browsers--
+		dec(l.source, p.src)
+		dec(l.challenge, p.name)
+	case stageHandshake:
+		l.handshakes.remove(p)
 	}
-	p.route = routeNone
+	p.stage = stageClosed
 }
 
-// counts is a limiter's counts at one moment: the total, and how many keys
+// counts is a limiter's counts at one moment: the total, the browsers'
+// connections, the waiting ones and the tunnel handshakes, and how many keys
 // each map holds.
 type counts struct {
-	total, sources, portals, names, nameSources, challenges int
+	total, browsers, sources, portals, names, nameSources, challenges int
+	waiting, waitingSources, handshakes, handshakeSources             int
 }
 
 func (l *limiter) counts() counts {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return counts{
-		total: l.total, sources: len(l.source), portals: len(l.portal),
+		total: l.total, browsers: l.browsers, sources: len(l.source), portals: len(l.portal),
 		names: len(l.name), nameSources: len(l.nameSource), challenges: len(l.challenge),
+		waiting: l.waiting.len(), waitingSources: len(l.waiting.source),
+		handshakes: l.handshakes.len(), handshakeSources: len(l.handshakes.source),
 	}
 }
 

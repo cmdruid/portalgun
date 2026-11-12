@@ -84,27 +84,9 @@ func newState(cfg Config) (*state, error) {
 	if cfg.HelloTimeout == 0 {
 		cfg.HelloTimeout = defaultHelloTimeout
 	}
-	lim := limits{}
-	for _, l := range []struct {
-		dst *int
-		v   int
-		def int
-	}{
-		{&lim.total, cfg.MaxConns, defaultMaxConns},
-		{&lim.perSource, cfg.MaxPerSource, defaultMaxPerSource},
-		{&lim.perPortal, cfg.MaxPerPortal, defaultMaxPerPortal},
-		{&lim.perName, cfg.MaxPerName, defaultMaxPerName},
-		{&lim.perNameSource, cfg.MaxPerNameSource, defaultMaxPerNameSource},
-		{&lim.challenges, cfg.MaxChallengesPerName, defaultMaxChallengesPerName},
-	} {
-		switch {
-		case l.v < 0:
-			return nil, errors.New("red: config has a negative connection limit")
-		case l.v == 0:
-			*l.dst = l.def
-		default:
-			*l.dst = l.v
-		}
+	lim, err := limitsOf(cfg)
+	if err != nil {
+		return nil, err
 	}
 	id, err := tunnel.NewIdentity(cfg.Key)
 	if err != nil {
