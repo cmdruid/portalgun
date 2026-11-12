@@ -98,6 +98,28 @@ type Config struct {
 	// Zero means ten minutes.
 	DisplacedCalm time.Duration
 
+	// Certificates (SPEC §5, "renewal and retry, as the library allows").
+	// Zero means the value given; a negative value is treated as zero.
+
+	// RenewWhenLeft is the fraction of a certificate's lifetime left when
+	// it is renewed, unless the authority's renewal information says sooner.
+	// Zero, or anything not between 0 and 1, means 0.5.
+	RenewWhenLeft float64
+	// CertCheckEvery is how often the certificate library looks for
+	// certificates to renew. Zero means one hour.
+	CertCheckEvery time.Duration
+	// CertsAtOnce is how many names may be in their first attempt to obtain
+	// a certificate at once; the others wait their turn, in ascending order.
+	// Zero means three.
+	CertsAtOnce int
+	// CertRestartEvery is the least time between two restarts of one name's
+	// attempts, which start the library's delays again, when a tunnel comes
+	// up or a grant arrives. Zero means 15 minutes.
+	CertRestartEvery time.Duration
+	// CertUrgentEvery is how often the renewal of a certificate with less
+	// than two days left, still failing, is restarted. Zero means four hours.
+	CertUrgentEvery time.Duration
+
 	// The data path's limits (SPEC §11). Zero means the value in the table
 	// of §11; a negative value is treated as zero.
 

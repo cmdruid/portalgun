@@ -426,6 +426,8 @@ func (f *fakeCerts) expiry(n names.Name) (time.Time, bool) {
 
 func (f *fakeCerts) stop() {}
 
+func (f *fakeCerts) tick() {}
+
 func (f *fakeCerts) tunnelUp() {
 	f.mu.Lock()
 	f.ups++

@@ -298,6 +298,9 @@ func (p *portal) checkAlarms() {
 		}
 	}
 	p.alarmCertificates(troubled)
+	// The certificate rules that depend on time passing run here too
+	// (restartUrgent): this loop already looks every AlarmEvery.
+	certs.tick()
 }
 
 // nudgeChecks asks checkLoop to look at the conditions again soon. It never
