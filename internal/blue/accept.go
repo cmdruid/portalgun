@@ -157,12 +157,13 @@ func (p *portal) status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := Status{
-		Grant:        p.mem.Grant,
-		Statement:    p.mem.Statement,
-		Floor:        p.floor.Value(p.clock),
-		Refused:      p.mem.Refused,
-		Alarms:       p.mem.Alarms,
-		StateCreated: p.mem.StateCreated,
+		Grant:         p.mem.Grant,
+		Statement:     p.mem.Statement,
+		Floor:         p.floor.Value(p.clock),
+		Refused:       p.mem.Refused,
+		Alarms:        p.mem.Alarms,
+		Displacements: p.mem.Displacements,
+		StateCreated:  p.mem.StateCreated,
 	}
 	if r := p.mem.LastRefusal; r != nil {
 		c := *r

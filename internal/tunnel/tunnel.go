@@ -121,11 +121,16 @@ const (
 	// TypeReport, blue to red: the envelope of a signed report, which red
 	// relays and cannot alter.
 	TypeReport MessageType = "report"
+	// TypeDisplaced, red to blue: a second tunnel from blue's key has
+	// replaced this one, which red is about to close (SPEC §5, "reconnection
+	// and displacement"). It carries nothing.
+	TypeDisplaced MessageType = "displaced"
 )
 
 // Message is one control message. A statement, a grant and a report carry
 // Envelope and no Formats; a hello carries Formats (at least one, at most
-// eight, each from 1 to 1000, ascending) and no Envelope.
+// eight, each from 1 to 1000, ascending) and no Envelope; a displaced message
+// carries neither.
 type Message struct {
 	Type     MessageType     `json:"type"`
 	Formats  []int           `json:"formats,omitempty"`
@@ -207,8 +212,8 @@ func (r *Red) PortalKey() signed.PublicKey {
 	return r.impl.portal
 }
 
-// Send sends a control message to blue. Red may send a statement or a grant;
-// anything else is refused with ErrMessage and is not sent.
+// Send sends a control message to blue. Red may send a statement, a grant or
+// a displaced message; anything else is refused with ErrMessage and is not sent.
 func (r *Red) Send(ctx context.Context, m Message) error {
 	return r.impl.send(ctx, m, redSends)
 }
@@ -308,8 +313,8 @@ func (b *Blue) Send(ctx context.Context, m Message) error {
 	return b.impl.send(ctx, m, blueSends)
 }
 
-// Receive returns red's next control message. Red may send a grant or a
-// statement. A message of another type, or one that does not decode, closes
+// Receive returns red's next control message. Red may send a grant, a
+// statement or a displaced message. A message of another type, or one that does not decode, closes
 // the tunnel and is reported as ErrMessage. After the tunnel ends Receive
 // returns an error wrapping ErrClosed.
 func (b *Blue) Receive(ctx context.Context) (Message, error) {

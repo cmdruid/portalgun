@@ -61,6 +61,8 @@ var (
 type handler struct {
 	p   *portal
 	fwd *forwarder
+	// conns is the tunnel's registry of browser connections.
+	conns *browserConns
 
 	mu     sync.Mutex
 	closed bool
@@ -93,6 +95,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.fwd.serve(w, r, target{port: port, name: name, websocket: up == upgradeWebSocket})
+	// A connection given up to a WebSocket has been closed by the proxy
+	// once serve returns; the registry forgets it.
+	if c, ok := connFrom(r.Context()); ok && h.conns != nil {
+		h.conns.handlerDone(c)
+	}
 }
 
 // requestShape is the rule for what a request may ask of blue (SPEC §11):

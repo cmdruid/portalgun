@@ -63,7 +63,7 @@ type portal struct {
 	judge sync.Mutex
 
 	mu    sync.Mutex
-	certs certSource  // while Run runs
+	certs certSource  // while Run runs, across its tunnels
 	mem   memory      // what blue remembers, as last written or to be written
 	floor grant.Floor // blue's time floor
 
@@ -72,10 +72,18 @@ type portal struct {
 	// file never cross. It is taken after judge and before mu.
 	wmu sync.Mutex
 
+	// conns is the current tunnel's registry of browser connections, or
+	// nil while there is no tunnel. Guarded by mu.
+	conns *browserConns
+	// waited, if set by a test, is told each wait before a reconnection.
+	waited func(time.Duration)
+
 	// reportNudge and checkNudge tell the reporting goroutine and the
-	// alarm's checks that something changed; sending on them never blocks.
+	// alarm's checks that something changed, and servedNudge the loop that
+	// watches the grant's expiry; sending on them never blocks.
 	reportNudge chan struct{}
 	checkNudge  chan struct{}
+	servedNudge chan struct{}
 	// alarmQ holds the lines waiting for cfg.Alarm.
 	alarmQ chan string
 
@@ -126,6 +134,7 @@ func newPortal(cfg Config) (*portal, error) {
 		mem: mem, floor: grant.FloorFrom(mem.Floor, c),
 		reportNudge: make(chan struct{}, 1),
 		checkNudge:  make(chan struct{}, 1),
+		servedNudge: make(chan struct{}, 1),
 		alarmQ:      make(chan string, alarmQueue),
 		alarmStates: make(map[string]alarmEntry),
 	}
@@ -166,53 +175,16 @@ func (p *portal) dial(ctx context.Context) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", p.cfg.TunnelAddr)
 }
 
+// run is Run. What lives for the whole of it is made here: the certificate
+// source (and with it the held loopback port), the alarm's deliveries and
+// checks, the reporting goroutine and the loop that closes connections of
+// names no longer served. The grant in force and the memory live in the
+// portal itself. Everything that belongs to one tunnel is made and ended by
+// serveTunnel, once for each tunnel, inside reconnect.
 func (p *portal) run(ctx context.Context) error {
 	if !p.ran.CompareAndSwap(false, true) {
 		return errRunning
 	}
-	// The alarm's deliveries and its checks run for as long as Run does,
-	// whether or not the tunnel is up.
-	actx, stop := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		p.deliverAlarms(actx)
-	}()
-	go func() {
-		defer wg.Done()
-		p.checkLoop(actx)
-	}()
-	err := p.runOnce(ctx)
-	stop()
-	wg.Wait()
-	if ctx.Err() != nil {
-		return nil
-	}
-	return err
-}
-
-func (p *portal) runOnce(ctx context.Context) error {
-	conn, err := p.dial(ctx)
-	if err != nil {
-		return err
-	}
-	id, err := tunnel.NewIdentity(p.keys.portal)
-	if err != nil {
-		_ = conn.Close()
-		return err
-	}
-	tb, err := tunnel.Dial(ctx, conn, p.cfg.TunnelName.String(), id, []int{grant.Format}, p.verifyStatement, p.cfg.Tunnel)
-	if err != nil {
-		p.log.Warn("tunnel not set up")
-		return err
-	}
-	defer tb.Close()
-	p.up.Store(true)
-	defer p.up.Store(false)
-	p.log.Info("tunnel up")
-
-	ln := newStreamListener()
 	certs, err := p.newCerts(p)
 	if err != nil {
 		return err
@@ -220,19 +192,73 @@ func (p *portal) runOnce(ctx context.Context) error {
 	p.mu.Lock()
 	p.certs = certs
 	p.mu.Unlock()
+
+	actx, stop := context.WithCancel(ctx)
+	// tunnels hands each tunnel that comes up to the reporting goroutine.
+	tunnels := make(chan *tunnel.Blue, 1)
+	var wg sync.WaitGroup
+	wg.Go(func() { p.deliverAlarms(actx) })
+	wg.Go(func() { p.checkLoop(actx) })
+	wg.Go(func() { p.reportLoop(actx, tunnels) })
+	wg.Go(func() { p.servedLoop(actx) })
+
+	p.reconnect(ctx, certs, tunnels)
+
+	stop()
+	wg.Wait()
+	// Last, the certificate source, when nothing is left to ask it.
+	p.mu.Lock()
+	p.certs = nil
+	p.mu.Unlock()
+	certs.stop()
+	return nil
+}
+
+// serveTunnel serves one tunnel until it ends, and ends everything that
+// belonged to it: its stream listener, its TLS and HTTP server, the
+// handlers' requests and connections to services, and the registry of its
+// browser connections. Every browser connection is a stream of the tunnel,
+// so none outlives it. It returns true if red said the tunnel was displaced;
+// blue then closes it itself.
+//
+// The HTTP server, its handler and its forwarder are made for each tunnel
+// rather than once for the whole Run: a server, once closed, cannot serve
+// again, and ending them with the tunnel is what ends the tunnel's requests
+// and closes their connections to services, with no bookkeeping of which
+// tunnel a connection came from. What they cost to make is small beside a
+// reconnection.
+func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSource, tunnels chan *tunnel.Blue) bool {
+	defer tb.Close()
+	p.up.Store(true)
+	defer p.up.Store(false)
+	p.log.Info("tunnel up")
+	certs.tunnelUp()
+	// The reporting goroutine reports on this tunnel at once. It takes each
+	// tunnel only after the one before has ended; an earlier tunnel it has
+	// not taken yet is ended, and is replaced. Only this goroutine sends.
+	select {
+	case <-tunnels:
+	default:
+	}
+	tunnels <- tb
+
+	reg := newBrowserConns()
+	p.mu.Lock()
+	p.conns = reg
+	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
-		p.certs = nil
+		p.conns = nil
 		p.mu.Unlock()
-		certs.stop()
 	}()
 
+	ln := newStreamListener()
 	lim := p.cfg.limits()
 	// The data path's limits are kept by the network's deadlines, which run
 	// on the machine's clock; so they are measured on it too, not on
 	// Config.Clock, which only blue's rules about grants read.
 	fwd := newForwarder(p.log, lim, time.Now)
-	h := &handler{p: p, fwd: fwd}
+	h := &handler{p: p, fwd: fwd, conns: reg}
 	hsConfig := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		NextProtos:         []string{"h2", "http/1.1"},
@@ -256,22 +282,31 @@ func (p *portal) runOnce(ctx context.Context) error {
 		// The server's own log holds what clients sent; it is dropped.
 		ErrorLog:    log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnContext: func(cctx context.Context, c net.Conn) context.Context {
+			if tc, ok := c.(*tls.Conn); ok {
+				return context.WithValue(cctx, connKey{}, tc)
+			}
+			return cctx
+		},
+		// The registry follows the server's connections: one it closes is
+		// forgotten; one it gives up to a WebSocket stays until the handler
+		// that took it returns (handler.ServeHTTP).
+		ConnState: func(c net.Conn, s http.ConnState) {
+			tc, ok := c.(*tls.Conn)
+			if !ok {
+				return
+			}
+			switch s {
+			case http.StateClosed:
+				reg.remove(tc)
+			case http.StateHijacked:
+				reg.hijack(tc)
+			}
+		},
 	}
-	rctx, stopReports := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		_ = srv.Serve(ln)
-	}()
-	go func() {
-		// The one goroutine that sends reports; the hello went first, in
-		// tunnel.Dial.
-		defer wg.Done()
-		p.reportLoop(rctx, tb)
-	}()
-	go func() {
-		defer wg.Done()
+	wg.Go(func() { _ = srv.Serve(ln) })
+	wg.Go(func() {
 		var handshakes sync.WaitGroup
 		defer handshakes.Wait()
 		for {
@@ -279,19 +314,28 @@ func (p *portal) runOnce(ctx context.Context) error {
 			if err != nil {
 				return
 			}
-			handshakes.Add(1)
-			go func() {
-				defer handshakes.Done()
-				if tc, ok := handshake(ctx, c, hsConfig, lim.handshake, time.Now); ok {
-					ln.hand(tc)
+			handshakes.Go(func() {
+				tc, ok := handshake(ctx, c, hsConfig, lim.handshake, time.Now)
+				if !ok {
+					return
 				}
-			}()
+				// The connection is recorded under its name before the
+				// server has it, as the grant in force serves the name now;
+				// if it no longer does, the connection is closed at once.
+				n, err := names.FromHandshake(tc.ConnectionState().ServerName)
+				if err != nil || !reg.add(tc, n, p.inForce()) {
+					closeNow(tc)
+					return
+				}
+				if !ln.hand(tc) {
+					reg.remove(tc)
+				}
+			})
 		}
-	}()
+	})
 	// Stop everything in order: no new streams, no server, no handlers, no
-	// connections to services, then the certificate source (deferred above).
+	// connections to services.
 	defer func() {
-		stopReports()
 		_ = tb.Close()
 		_ = ln.Close()
 		_ = srv.Close()
@@ -306,7 +350,7 @@ func (p *portal) runOnce(ctx context.Context) error {
 			if ctx.Err() == nil {
 				p.log.Warn("tunnel ended")
 			}
-			return err
+			return false
 		}
 		switch m.Type {
 		case tunnel.TypeGrant:
@@ -319,6 +363,11 @@ func (p *portal) runOnce(ctx context.Context) error {
 			if p.verifyStatement(m.Envelope, tb.RedKey()) == nil {
 				p.nudgeReport()
 			}
+		case tunnel.TypeDisplaced:
+			// Believed only as far as this: the tunnel ends, and the next
+			// attempt waits the longest delay (reconnect).
+			p.log.Warn("tunnel displaced: red says another tunnel from this portal's key replaced it")
+			return true
 		default:
 			p.log.Info("control message ignored", "type", string(m.Type))
 		}
@@ -326,13 +375,16 @@ func (p *portal) runOnce(ctx context.Context) error {
 }
 
 // applyGrant judges a grant's envelope and, if it is accepted and recorded,
-// puts it in force in one step and tells certs which names to keep. A grant
-// that fails is ignored and the one in force stays.
+// puts it in force in one step, closes the connections of names it no
+// longer serves as they were served, and tells certs which names to keep. A
+// grant that fails is ignored and the one in force stays.
 func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	g := p.acceptGrant(envelope)
 	if g == nil {
 		return false
 	}
+	p.sweepConns()
+	p.nudgeServed()
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		if servedInThisStep(e) {

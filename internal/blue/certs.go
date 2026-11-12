@@ -39,6 +39,10 @@ type certSource interface {
 	// attempts returns what the source knows of its attempts to obtain or
 	// renew n's certificate in this run.
 	attempts(n names.Name) certAttempts
+	// tunnelUp is called each time a tunnel has come up. The source lives
+	// for the whole of Run, across tunnels; the authority's challenge can
+	// only reach blue while a tunnel is up.
+	tunnelUp()
 	// stop ends everything the source started and waits for it.
 	stop()
 }
@@ -429,6 +433,9 @@ func (m *magic) manage(ctx context.Context, n names.Name) {
 	// the cache; a report made now holds its expiry.
 	m.changed()
 }
+
+// tunnelUp does nothing yet: certmagic keeps its own retry delays.
+func (m *magic) tunnelUp() {}
 
 func (m *magic) stop() {
 	m.mu.Lock()

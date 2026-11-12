@@ -155,6 +155,7 @@ func blueSeedPrefix() []byte {
 func hostileSeeds(first uint32) [][]byte {
 	grant, _ := EncodeMessage(Message{Type: TypeGrant, Envelope: []byte(`{"g":1}`)})
 	report, _ := EncodeMessage(Message{Type: TypeReport, Envelope: []byte(`{"r":1}`)})
+	displaced, _ := EncodeMessage(Message{Type: TypeDisplaced})
 	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
 	var flood, pings []byte
 	for i := range uint32(200) {
@@ -168,6 +169,9 @@ func hostileSeeds(first uint32) [][]byte {
 			dataFrame(first, flSYN, []byte("203.0.113.7:51234\nGET / HTTP/1.1\r\n\r\n")),
 			frameHdr(frWindow, 0, first, 1000), dataFrame(first, flFIN, []byte("x")),
 			frameHdr(frPing, flSYN, 0, 1), frameHdr(frPing, flACK, 0, 0)),
+		// A displaced message, and one after a grant.
+		dataFrame(1, 0, frame(displaced)),
+		cat(dataFrame(1, 0, frame(grant)), dataFrame(1, 0, frame(displaced)), dataFrame(1, 0, frame(displaced))),
 		// A huge declared length.
 		frameHdr(frData, flSYN, first, 0xFFFFFFF0),
 		frameHdr(frData, 0, 1, 0xFFFFFFF0),

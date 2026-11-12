@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/testutil"
-	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
 func ctxWithin(t *testing.T) context.Context {
@@ -33,21 +31,27 @@ func okService(t *testing.T) *httptest.Server {
 }
 
 // Proves SPEC §10 "Tunnel handshake": a statement that fails blue's check
-// ends the tunnel before anything else is accepted, and Run reports it.
+// ends the tunnel before anything else is accepted; Run does not end, and
+// tries again.
 func TestRunRefusesBadStatement(t *testing.T) {
 	f := startFixture(t, fixtureOpts{
-		expectDialFail: true,
+		noTunnel: true,
 		statement: func(f *fixture) []byte {
 			return statementEnv(t, f.admin, "tunnel.other.test", f.redID.Public())
 		},
+		config: func(c *Config) { c.ReconnectMin, c.ReconnectMax = time.Millisecond, 5*time.Millisecond },
 	})
+	testutil.Eventually(t, within, "three attempts refused", func() bool { return f.blue.Status().Refused >= 3 })
+	if r := f.blue.Status().LastRefusal; r == nil || r.What != "statement" || r.Reason != reason(errStatementTunnel) {
+		t.Fatalf("last refusal %+v; want the statement's tunnel", r)
+	}
 	select {
 	case err := <-f.done:
-		if !errors.Is(err, tunnel.ErrStatement) || !errors.Is(err, errStatementTunnel) {
-			t.Fatalf("Run: %v; want the statement refused", err)
-		}
-	case <-time.After(within):
-		t.Fatal("Run did not return")
+		t.Fatalf("Run returned %v", err)
+	default:
+	}
+	if f.blue.Overview().TunnelUp {
+		t.Fatal("a tunnel came up with a refused statement")
 	}
 	if got := f.blue.Serving(); len(got) != 0 {
 		t.Fatalf("serving %v without a tunnel", got)
@@ -84,21 +88,6 @@ func TestRunStops(t *testing.T) {
 	})
 	if err := f.blue.Run(context.Background()); err == nil {
 		t.Fatal("second Run accepted")
-	}
-}
-
-// Proves SPEC §4: when red ends the tunnel, Run returns its reason.
-func TestRunReturnsWhenTunnelEnds(t *testing.T) {
-	f := startFixture(t, fixtureOpts{})
-	f.red.Close()
-	select {
-	case err := <-f.done:
-		if err == nil || !errors.Is(err, tunnel.ErrClosed) {
-			t.Fatalf("Run: %v; want the tunnel's end", err)
-		}
-		f.done <- nil
-	case <-time.After(within):
-		t.Fatal("Run did not return")
 	}
 }
 
@@ -280,8 +269,8 @@ func TestRequestRule(t *testing.T) {
 }
 
 // Proves SPEC §5: the grant in force at the time of the request decides; a
-// name removed by a new grant is refused with 421 on a connection opened
-// before.
+// connection opened for a name that a new grant removes is closed, and a
+// request on it reaches nothing.
 func TestRequestAfterNameRemoved(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	svc := okService(t)
@@ -299,8 +288,13 @@ func TestRequestAfterNameRemoved(t *testing.T) {
 	}
 	f.sendGrant(static("www.example.test", grant.ModeOpen, port))
 	f.waitServing("www.example.test")
-	if code, body := rawRequest(t, tc, br, "app.example.test"); code != 421 || body != bodyMisdirected {
-		t.Fatalf("status %d after the name was removed; want 421", code)
+	_ = tc.SetDeadline(time.Now().Add(within))
+	if _, err := io.WriteString(tc, "GET / HTTP/1.1\r\nHost: app.example.test\r\n\r\n"); err == nil {
+		if res, err := http.ReadResponse(br, nil); err == nil {
+			t.Fatalf("status %d after the name was removed; want the connection closed", res.StatusCode)
+		} else if isTimeout(err) {
+			t.Fatal("the connection was not closed")
+		}
 	}
 }
 

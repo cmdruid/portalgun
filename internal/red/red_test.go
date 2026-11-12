@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
@@ -237,6 +238,94 @@ func TestTunnelReplaced(t *testing.T) {
 	f.echoConn("app." + zone)
 	if second.streams() != 1 {
 		t.Fatal("new connection did not reach the second tunnel")
+	}
+}
+
+// Proves SPEC §5: when a second tunnel arrives from a portal's key, red sends
+// the first one a displaced message, and closes it only after that.
+func TestDisplacedToldBeforeClosed(t *testing.T) {
+	f := newFixture(t, fixtureOpts{})
+	p := newPortal(t, "alpha")
+	f.load(f.goodStatement(1), f.grantFor(p, 1, "app."+zone))
+	f.serve()
+	first := f.mustBlue(p, nil)
+	if m := first.next(t); m.Type != tunnel.TypeGrant {
+		t.Fatalf("first message %q", m.Type)
+	}
+	second := f.mustBlue(p, nil)
+	if m := first.next(t); m.Type != tunnel.TypeDisplaced || m.Envelope != nil || m.Formats != nil {
+		t.Fatalf("the old tunnel got %+v; want a displaced message", m)
+	}
+	select {
+	case <-first.b.Done():
+	case <-time.After(within):
+		t.Fatal("the old tunnel was not closed")
+	}
+	select {
+	case m := <-second.msgs:
+		if m.Type != tunnel.TypeGrant {
+			t.Fatalf("the new tunnel got %q", m.Type)
+		}
+	case <-time.After(within):
+		t.Fatal("the new tunnel got no grant")
+	}
+	select {
+	case m := <-second.msgs:
+		t.Fatalf("the new tunnel got %q", m.Type)
+	default:
+	}
+	if !f.r.Connected(p.pub) {
+		t.Fatal("not connected after the displacement")
+	}
+}
+
+// Proves SPEC §5: an old tunnel that neither reads nor closes when it is
+// displaced does not delay the new one, and is closed within about a second.
+func TestStalledOldTunnelDoesNotDelayNew(t *testing.T) {
+	f := newFixture(t, fixtureOpts{})
+	p := newPortal(t, "alpha")
+	f.load(f.goodStatement(1), f.grantFor(p, 1, "app."+zone))
+	f.serve()
+
+	// A blue end that never reads a control message and never closes.
+	conn, err := net.Dial("tcp", f.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := tunnel.NewIdentity(p.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	stalled, err := tunnel.Dial(ctx, conn, tunnelHost, id, []int{1}, func([]byte, signed.PublicKey) error { return nil }, fastTunnel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close()
+	testutil.Eventually(t, within, "portal connected", func() bool { return f.r.Connected(p.pub) })
+
+	start := time.Now()
+	second := f.mustBlue(p, nil)
+	select {
+	case m := <-second.msgs:
+		if m.Type != tunnel.TypeGrant {
+			t.Fatalf("the new tunnel got %q", m.Type)
+		}
+	case <-time.After(within):
+		t.Fatal("the new tunnel got no grant")
+	}
+	select {
+	case <-stalled.Done():
+		if time.Since(start) < displaceWait/2 {
+			t.Fatal("the stalled tunnel was closed before red's wait")
+		}
+	case <-time.After(within):
+		t.Fatal("the stalled tunnel was not closed")
+	}
+	f.echoConn("app." + zone)
+	if second.streams() != 1 {
+		t.Fatal("a new connection did not reach the new tunnel")
 	}
 }
 

@@ -30,6 +30,8 @@ func checkMessage(m Message) bool {
 			prev = f
 		}
 		return true
+	case TypeDisplaced:
+		return len(m.Formats) == 0 && len(m.Envelope) == 0
 	}
 	return false
 }

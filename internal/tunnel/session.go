@@ -451,8 +451,10 @@ type redSession struct {
 // redTakes: blue sends hellos and reports.
 func redTakes(t MessageType) bool { return t == TypeHello || t == TypeReport }
 
-// redSends: red sends statements and grants.
-func redSends(t MessageType) bool { return t == TypeStatement || t == TypeGrant }
+// redSends: red sends statements, grants and displaced messages.
+func redSends(t MessageType) bool {
+	return t == TypeStatement || t == TypeGrant || t == TypeDisplaced
+}
 
 // startRed runs red's end on transport after the handshake: it starts the
 // multiplexer, opens the control stream and sends statementFrame, a framed
@@ -555,8 +557,10 @@ type browserConn struct {
 // RemoteAddr returns the browser's address from the opening line.
 func (c *browserConn) RemoteAddr() net.Addr { return c.remote }
 
-// blueTakes: red sends grants and statements.
-func blueTakes(t MessageType) bool { return t == TypeGrant || t == TypeStatement }
+// blueTakes: red sends grants, statements and displaced messages.
+func blueTakes(t MessageType) bool {
+	return t == TypeGrant || t == TypeStatement || t == TypeDisplaced
+}
 
 // blueSends: blue sends reports.
 func blueSends(t MessageType) bool { return t == TypeReport }

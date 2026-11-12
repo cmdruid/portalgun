@@ -335,8 +335,11 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	defer srv.Close()
 	logger.Info("service started")
+	// Run keeps connecting to red until ctx ends, whether red can be
+	// reached at the start or not, and whenever the tunnel ends; it returns
+	// an error only if it cannot run at all.
 	if err := b.Run(ctx); err != nil {
-		return fail(stderr, "the tunnel ended")
+		return fail(stderr, "the portal could not run")
 	}
 	logger.Info("service stopped")
 	return exitOK

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
@@ -112,7 +113,9 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	}
 	if old != nil {
 		s.log.Info("tunnel replaced by a new one from the same portal", "portal", pt.name, "client", logClient)
-		_ = old.tun.Close()
+		// The old tunnel is told, and closed, on a goroutine of its own:
+		// a slow or stalled old tunnel never holds up the new one.
+		srv.spawn(func() { displace(srv.ctx, old.tun) })
 	}
 	s.log.Info("tunnel up", "portal", pt.name, "client", logClient)
 	s.changed(key)
@@ -147,6 +150,39 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	if ended {
 		s.changed(key)
 	}
+}
+
+// displaceWait is the most time red gives a displaced tunnel: to take the
+// displaced message and, as a blue portal does on reading it, to close the
+// tunnel itself. Then red closes it anyway.
+const displaceWait = time.Second
+
+// displace tells the blue end of tun that a second tunnel from its key has
+// replaced it, and closes tun (SPEC §5, "reconnection and displacement").
+// Blue closes a tunnel it was told is displaced; red waits for that, so that
+// the message is read before the tunnel ends, but never longer than
+// displaceWait from the start, however slowly the old tunnel takes data or
+// whether it closes at all. A send not done by then is abandoned.
+func displace(ctx context.Context, tun *tunnel.Red) {
+	ctx, cancel := context.WithTimeout(ctx, displaceWait)
+	defer cancel()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		_ = tun.Send(ctx, tunnel.Message{Type: tunnel.TypeDisplaced})
+	}()
+	select {
+	case <-sent:
+		select {
+		case <-tun.Done():
+		case <-ctx.Done():
+		}
+	case <-tun.Done():
+	case <-ctx.Done():
+	}
+	_ = tun.Close()
+	// A send still waiting for the control stream ends with the tunnel.
+	<-sent
 }
 
 // changed tells the service that the notes of key changed.

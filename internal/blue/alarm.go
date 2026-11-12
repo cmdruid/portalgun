@@ -7,13 +7,14 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// The kinds of blue's alarm (SPEC §9, "Blue's alarm, exactly"). Displacement
-// joins them with reconnection, in a later step.
+// The kinds of blue's alarm (SPEC §9, "Blue's alarm, exactly", and §5,
+// "reconnection and displacement").
 const (
 	alarmGrantOverdue = "grant-overdue"
 	alarmRefused      = "refused"
 	alarmClockBehind  = "clock-behind"
 	alarmCertificate  = "certificate"
+	alarmDisplaced    = "displaced"
 )
 
 // The words that follow a kind on an alarm's line, where one applies. A
@@ -280,6 +281,7 @@ func (p *portal) checkAlarms() {
 	p.alarmCondition(alarmGrantOverdue, word, overdue)
 
 	p.alarmPoke(alarmRefused)
+	p.alarmPoke(alarmDisplaced)
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.

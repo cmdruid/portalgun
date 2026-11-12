@@ -77,6 +77,27 @@ type Config struct {
 	// depend on time passing. Zero means one minute.
 	AlarmEvery time.Duration
 
+	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
+	// the value given; a negative value is treated as zero.
+
+	// ReconnectMin is the first delay before connecting again. Zero means
+	// one second.
+	ReconnectMin time.Duration
+	// ReconnectMax is the longest delay, and the delay after a
+	// displacement. Zero means 60 seconds. It is never less than
+	// ReconnectMin.
+	ReconnectMax time.Duration
+	// ReconnectReset is how long a tunnel must have stayed up to put the
+	// delay back to ReconnectMin. Zero means one minute.
+	ReconnectReset time.Duration
+	// DisplacedRun is how many displacements in a row raise the alarm and
+	// keep blue to the longest delay. Zero means three.
+	DisplacedRun int
+	// DisplacedCalm is how long a tunnel must have stayed up for the
+	// displacements before it not to count as in a row with those after it.
+	// Zero means ten minutes.
+	DisplacedCalm time.Duration
+
 	// The data path's limits (SPEC §11). Zero means the value in the table
 	// of §11; a negative value is treated as zero.
 
@@ -186,9 +207,36 @@ func New(cfg Config) (*Blue, error) {
 	return &Blue{impl: p}, nil
 }
 
-// Run connects to red and serves until ctx ends or the tunnel does. It
-// returns nil if ctx ended, and otherwise the reason the tunnel ended.
-// (Reconnecting, with its delays, is added in a later step.)
+// Run connects to red and serves until ctx ends, connecting again whenever
+// the tunnel could not be set up or has ended. It returns nil when ctx ends,
+// and an error only if it cannot start at all: when it has already been
+// called, or the certificate source cannot be made.
+//
+// Reconnecting (SPEC §5, "reconnection and displacement"). The first attempt
+// is made at once. Before each later one blue waits a random time between
+// half the delay and all of it. The delay starts at ReconnectMin and doubles
+// after each attempt up to ReconnectMax; a tunnel that stayed up for
+// ReconnectReset puts it back to ReconnectMin. A dial that fails, a handshake
+// that fails, a statement refused and a tunnel that ends all count alike.
+// What blue has lives across attempts: the grant in force, the memory, the
+// certificates in hand (served again as soon as a tunnel is back), the alarm
+// and its checks. While there is no tunnel, Overview says so and no report
+// is sent; one is sent as soon as a tunnel is back.
+//
+// Displacement. When red says on a tunnel that another tunnel from blue's
+// key has replaced it, blue counts it (in the memory and in its reports),
+// ends that tunnel, and waits ReconnectMax (randomised as above) before the
+// next attempt. DisplacedRun displacements with no tunnel lasting
+// DisplacedCalm between them raise the alarm, and from then on every wait is
+// ReconnectMax until a tunnel has lasted DisplacedCalm. Blue never stops
+// trying: red's word costs a wait and nothing more. A tunnel that ends
+// without that message is not a displacement.
+//
+// Connections no longer served. When a name stops being served (a grant
+// accepted no longer holds it, or changes its entry's port or mode, or the
+// grant in force expires by blue's time), blue closes the browser
+// connections open for it at once, WebSocket connections included, and the
+// requests in flight on them end. Other names' connections are untouched.
 //
 // Connecting. Blue dials TunnelAddr and sets up the tunnel (tunnel.Dial) with
 // its portal key. The statement red presents is accepted only if it opens as
@@ -304,6 +352,10 @@ type Status struct {
 	LastRefusal *grant.Refusal
 	// Alarms counts the alarms raised since the state was created.
 	Alarms uint64
+	// Displacements counts the times red said, since the state was
+	// created, that another tunnel from this portal's key had replaced
+	// this portal's.
+	Displacements uint64
 	// StateCreated is when the state was created, by blue's time, in
 	// seconds since 1970.
 	StateCreated int64

@@ -16,6 +16,7 @@ func TestMessageRoundTrip(t *testing.T) {
 		{Type: TypeReport, Envelope: []byte(`{"x":"<&>é"}`)},
 		{Type: TypeHello, Formats: []int{1}},
 		{Type: TypeHello, Formats: []int{1, 2, 3, 4, 5, 6, 7, 1000}},
+		{Type: TypeDisplaced},
 	} {
 		b, err := EncodeMessage(m)
 		if err != nil {
@@ -36,6 +37,10 @@ func TestMessageRoundTrip(t *testing.T) {
 	}
 	b, _ = EncodeMessage(Message{Type: TypeGrant, Envelope: []byte(`{"a":"<"}`)})
 	if string(b) != `{"type":"grant","envelope":{"a":"<"}}` {
+		t.Fatalf("spelling %s", b)
+	}
+	b, _ = EncodeMessage(Message{Type: TypeDisplaced})
+	if string(b) != `{"type":"displaced"}` {
 		t.Fatalf("spelling %s", b)
 	}
 }
@@ -72,6 +77,10 @@ func TestEncodeMessageRefusals(t *testing.T) {
 		{"formats descending", Message{Type: TypeHello, Formats: []int{2, 1}}},
 		// Proves SPEC §10: formats are not repeated.
 		{"formats repeated", Message{Type: TypeHello, Formats: []int{1, 1}}},
+		// Proves SPEC §5: a displaced message carries no envelope.
+		{"displaced with envelope", Message{Type: TypeDisplaced, Envelope: []byte(`{}`)}},
+		// Proves SPEC §5: a displaced message carries no formats.
+		{"displaced with formats", Message{Type: TypeDisplaced, Formats: []int{1}}},
 		// Proves SPEC §10: an envelope is a JSON object.
 		{"envelope an array", Message{Type: TypeGrant, Envelope: []byte(`[]`)}},
 		// Proves SPEC §10: an envelope is a JSON object.
@@ -156,6 +165,16 @@ func TestDecodeMessageRefusals(t *testing.T) {
 		{"stray byte", "{\"type\":\"hello\",\"formats\":[1]}\x00"},
 		// Proves SPEC §10: a hello carries no envelope.
 		{"hello with envelope", `{"type":"hello","formats":[1],"envelope":{}}`},
+		// Proves SPEC §5: a displaced message carries no envelope.
+		{"displaced with envelope", `{"type":"displaced","envelope":{}}`},
+		// Proves SPEC §5: a displaced message carries no formats.
+		{"displaced with formats", `{"type":"displaced","formats":[1]}`},
+		// Proves SPEC §5: a displaced message carries no empty fields either.
+		{"displaced with empty formats", `{"type":"displaced","formats":[]}`},
+		// Proves SPEC §5: a displaced message has no unknown fields.
+		{"displaced with a reason", `{"type":"displaced","reason":"x"}`},
+		// Proves SPEC §5: a displaced message is spelled in one way.
+		{"displaced with space", `{"type":"displaced" }`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := DecodeMessage([]byte(tc.in)); !errors.Is(err, ErrMessage) {
@@ -206,10 +225,12 @@ func FuzzDecodeMessage(f *testing.F) {
 		{Type: TypeGrant, Envelope: []byte(`{"a":[1,{"b":"é"}]}`)},
 		{Type: TypeReport, Envelope: []byte(`{}`)},
 		{Type: TypeHello, Formats: []int{1, 2, 1000}},
+		{Type: TypeDisplaced},
 	} {
 		b, _ := EncodeMessage(m)
 		f.Add(b)
 	}
+	f.Add([]byte(`{"type":"displaced","envelope":{}}`))
 	f.Add([]byte(`{"type":"hello","type":"hello","formats":[1]}`))
 	f.Add([]byte(`{"type":"grant","formats":[],"envelope":{}}`))
 	f.Add([]byte(`{"type":"grant","envelope":{"a": 1}}`))

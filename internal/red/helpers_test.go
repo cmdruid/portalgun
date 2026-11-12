@@ -323,6 +323,10 @@ func (f *fixture) dialBlue(p *testPortal, h handler) (*blue, error) {
 				return
 			}
 			bl.msgs <- m
+			if m.Type == tunnel.TypeDisplaced {
+				// As a blue portal does: a displaced tunnel is closed.
+				_ = b.Close()
+			}
 		}
 	}()
 	go func() {

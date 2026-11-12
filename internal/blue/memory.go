@@ -14,7 +14,7 @@ import (
 
 // memoryFile is blue's memory in its state directory: what it last accepted,
 // its time floor, its refusals, when its state was created and how many
-// alarms it has raised (SPEC §4).
+// alarms it has raised, and how many displacements red has told of (SPEC §4).
 const (
 	memoryFile = "memory.json"
 	maxMemory  = 4 << 10
@@ -37,6 +37,9 @@ type memory struct {
 	StateCreated int64 `json:"state_created,omitempty"`
 	// Alarms counts the alarms raised since the state was created.
 	Alarms uint64 `json:"alarms,omitempty"`
+	// Displacements counts the displacements red has told of since the
+	// state was created.
+	Displacements uint64 `json:"displacements,omitempty"`
 }
 
 // readMemory reads the memory in dir. A missing file is an empty memory; a

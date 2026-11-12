@@ -43,9 +43,7 @@ func makeReport(in reportInput) *grant.Report {
 		Requests:     []grant.Request{},   // requests arrive in phase B
 		Counts: grant.Counts{
 			GrantsRefused: in.mem.Refused,
-			// Displacements are counted once blue reconnects and can be
-			// displaced, in a later step.
-			Displacements: 0,
+			Displacements: in.mem.Displacements,
 			Alarms:        in.mem.Alarms,
 		},
 	}
@@ -95,17 +93,31 @@ func (p *portal) currentReport() *grant.Report {
 // maxReportedFailures is the most failures a report may carry.
 const maxReportedFailures = 1_000_000
 
-// reportLoop is the one goroutine that sends reports on tb, until ctx ends or
-// the tunnel does: one at once, then one every reportEvery, and one within
-// reportSoon of each nudge, but never two closer than reportSoon. Nudges that
-// arrive while a report is due make no more reports. A send that fails is
-// not tried again: the next report carries the whole state anyway.
-func (p *portal) reportLoop(ctx context.Context, tb *tunnel.Blue) {
+// reportLoop is the one goroutine that sends reports, for the whole of Run:
+// it takes each tunnel from tunnels as it comes up and reports on it
+// (reportOn) until it ends; while there is none, nothing is sent.
+func (p *portal) reportLoop(ctx context.Context, tunnels <-chan *tunnel.Blue) {
 	signer, err := signed.Ed25519Signer(p.keys.portal)
 	if err != nil {
 		p.log.Warn("reports cannot be signed")
 		return
 	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case tb := <-tunnels:
+			p.reportOn(ctx, tb, signer)
+		}
+	}
+}
+
+// reportOn sends reports on tb until ctx ends or the tunnel does: one at
+// once, then one every reportEvery, and one within reportSoon of each nudge,
+// but never two closer than reportSoon. Nudges that arrive while a report is
+// due make no more reports. A send that fails is not tried again: the next
+// report carries the whole state anyway.
+func (p *portal) reportOn(ctx context.Context, tb *tunnel.Blue, signer signed.Signer) {
 	every, soon := p.reportTimes()
 
 	// The first report holds everything that happened before it.

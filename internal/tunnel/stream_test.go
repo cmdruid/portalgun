@@ -305,13 +305,32 @@ func TestControlMessages(t *testing.T) {
 			t.Fatalf("red sent a %s: %v", typ, err)
 		}
 	}
-	for _, m := range []Message{{Type: TypeGrant, Envelope: []byte(`{}`)}, {Type: TypeStatement, Envelope: []byte(`{}`)}, {Type: TypeHello, Formats: []int{1}}} {
+	for _, m := range []Message{{Type: TypeGrant, Envelope: []byte(`{}`)}, {Type: TypeStatement, Envelope: []byte(`{}`)}, {Type: TypeHello, Formats: []int{1}}, {Type: TypeDisplaced}} {
 		if err := p.blue.Send(ctx, m); !errors.Is(err, ErrMessage) {
 			t.Fatalf("blue sent a %s: %v", m.Type, err)
 		}
 	}
 	if isClosed(p.red.Done()) || isClosed(p.blue.Done()) {
 		t.Fatal("a refused Send closed the tunnel")
+	}
+}
+
+// Proves SPEC §5: red can tell blue it was displaced; blue receives the
+// message, which carries nothing, and the tunnel stays up until one side
+// closes it.
+func TestDisplacedMessage(t *testing.T) {
+	p := newPair(t, pairOpts{cfg: fastConfig()})
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if err := p.red.Send(ctx, Message{Type: TypeDisplaced}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := p.blue.Receive(ctx)
+	if err != nil || m.Type != TypeDisplaced || m.Envelope != nil || m.Formats != nil {
+		t.Fatalf("displaced: %+v %v", m, err)
+	}
+	if isClosed(p.red.Done()) || isClosed(p.blue.Done()) {
+		t.Fatal("the message closed the tunnel")
 	}
 }
 
@@ -327,6 +346,7 @@ func TestWrongMessageTypeCloses(t *testing.T) {
 		{"red sends a hello", "blue", Message{Type: TypeHello, Formats: []int{1}}},
 		{"blue sends a grant", "red", Message{Type: TypeGrant, Envelope: []byte(`{}`)}},
 		{"blue sends a statement", "red", Message{Type: TypeStatement, Envelope: []byte(`{}`)}},
+		{"blue sends displaced", "red", Message{Type: TypeDisplaced}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

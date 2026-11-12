@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -313,6 +315,9 @@ type fakeCerts struct {
 	certs map[names.Name]*tls.Certificate
 	kept  map[names.Name]bool
 	tried map[names.Name]certAttempts
+	// issued counts the certificates issued; ups the calls of tunnelUp.
+	issued int
+	ups    int
 }
 
 // attempt records one attempt for n; the caller holds f.mu.
@@ -392,6 +397,7 @@ func (f *fakeCerts) set(want []names.Name) {
 			continue
 		}
 		f.attempt(n, true)
+		f.issued++
 		next[n] = c
 	}
 	f.certs, f.kept = next, kept
@@ -420,8 +426,24 @@ func (f *fakeCerts) expiry(n names.Name) (time.Time, bool) {
 
 func (f *fakeCerts) stop() {}
 
+func (f *fakeCerts) tunnelUp() {
+	f.mu.Lock()
+	f.ups++
+	f.mu.Unlock()
+}
+
+// counts returns how many certificates the fake has issued and how many
+// times it was told a tunnel came up.
+func (f *fakeCerts) counts() (issued, ups int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.issued, f.ups
+}
+
 // fixture is a blue portal running against a test red built on
-// tunnel.Accept, with certificates from a testCA.
+// tunnel.Accept, with certificates from a testCA. Each time blue dials, the
+// test red accepts a new tunnel; the test takes them one by one
+// (nextTunnel), and f.red is the one taken last.
 type fixture struct {
 	t      testing.TB
 	admin  signed.Signer
@@ -438,17 +460,35 @@ type fixture struct {
 	serial int64
 	fake   *fakeCerts // blue's certificate source; nil with a real authority
 
-	// What blue sent red after its hello, and when red read each.
+	// stmt is the statement red presents on the next tunnel.
+	stmt atomic.Pointer[[]byte]
+	// failDials is how many of blue's first dials fail, as if nothing
+	// listened.
+	failDials atomic.Int64
+	// dials counts blue's dials; tunnels gets each tunnel red accepts.
+	dials   atomic.Int64
+	tunnels chan *tunnel.Red
+	// waits gets each wait blue chose before connecting again.
+	waits chan time.Duration
+
+	// What blue sent red after its hello, on every tunnel, and every tunnel
+	// red accepted.
 	rmu      sync.Mutex
 	messages []tunnel.Message
+	reds     []*tunnel.Red
 }
 
 type fixtureOpts struct {
 	// statement replaces the statement red presents.
 	statement func(f *fixture) []byte
-	// expectDialFail: the tunnel is not expected to come up; the test reads
-	// Run's error from fixture.done itself.
-	expectDialFail bool
+	// statementFor, if set, gives the statement red presents on blue's
+	// dial number n (from 1), in place of statement.
+	statementFor func(f *fixture, n int64) []byte
+	// failDials is how many of blue's first dials fail.
+	failDials int64
+	// noTunnel: the tunnel is not expected to come up at the start; the
+	// test takes it itself, if at all.
+	noTunnel bool
 	// authority, if set, is used with blue's own certificate source in place
 	// of the testCA.
 	authority *Authority
@@ -465,6 +505,10 @@ func tunnelCfg() tunnel.Config {
 	return tunnel.Config{HandshakeTimeout: 5 * time.Second}
 }
 
+// errTestUnreachable is what the test red's dial returns while it is
+// unreachable.
+var errTestUnreachable = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+
 // startFixture starts blue and the test red, and waits until red has the
 // tunnel. It does not send a grant.
 func startFixture(t testing.TB, o fixtureOpts) *fixture {
@@ -477,7 +521,11 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, admin: newAdmin(t), redID: newRedID(t), keys: keys, ca: newTestCA(t), log: &recorder{}, clock: testutil.NewClock(time.Now()), done: make(chan error, 1)}
+	f := &fixture{
+		t: t, admin: newAdmin(t), redID: newRedID(t), keys: keys, ca: newTestCA(t), log: &recorder{},
+		clock: testutil.NewClock(time.Now()), done: make(chan error, 1),
+		tunnels: make(chan *tunnel.Red, 1000), waits: make(chan time.Duration, 1000),
+	}
 	f.roots = f.ca.roots
 	authority := Authority{DirectoryURL: "https://127.0.0.1:1/dir", Profile: "shortlived"}
 	if o.authority != nil {
@@ -487,22 +535,37 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	if o.statement != nil {
 		stmt = o.statement(f)
 	}
+	f.stmt.Store(&stmt)
+	f.failDials.Store(o.failDials)
 
-	redCh := make(chan *tunnel.Red, 1)
+	var accepts sync.WaitGroup
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		n := f.dials.Add(1)
+		if n <= f.failDials.Load() {
+			return nil, errTestUnreachable
+		}
 		c, s, err := tcpPair()
 		if err != nil {
-			close(redCh)
 			return nil, err
 		}
-		go func() {
-			r, err := tunnel.Accept(context.Background(), s, f.redID, stmt, func(k signed.PublicKey) bool { return k == keys.Portal }, tunnelCfg())
+		st := *f.stmt.Load()
+		if o.statementFor != nil {
+			st = o.statementFor(f, n)
+		}
+		accepts.Go(func() {
+			r, err := tunnel.Accept(context.Background(), s, f.redID, st, func(k signed.PublicKey) bool { return k == keys.Portal }, tunnelCfg())
 			if err != nil {
-				close(redCh)
 				return
 			}
-			redCh <- r
-		}()
+			f.rmu.Lock()
+			f.reds = append(f.reds, r)
+			f.rmu.Unlock()
+			select {
+			case f.tunnels <- r:
+			default:
+				r.Close()
+			}
+		})
 		return c, nil
 	}
 	cfg := Config{
@@ -529,8 +592,14 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p := b.impl
+	p.waited = func(d time.Duration) {
+		select {
+		case f.waits <- d:
+		default:
+		}
+	}
 	if o.authority == nil {
-		p := b.impl
 		f.fake = &fakeCerts{ca: f.ca, key: p.keys.cert, now: p.timeNow, changed: p.certChanged}
 		if o.fake != nil {
 			o.fake(f.fake)
@@ -543,9 +612,6 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	go func() { f.done <- b.Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()
-		if o.expectDialFail {
-			return
-		}
 		select {
 		case err := <-f.done:
 			if err != nil {
@@ -554,26 +620,43 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		case <-time.After(within):
 			t.Errorf("Run did not return after its context ended")
 		}
-		if f.red != nil {
-			f.red.Close()
+		accepts.Wait()
+		f.rmu.Lock()
+		reds := f.reds
+		f.rmu.Unlock()
+		for _, r := range reds {
+			r.Close()
 		}
 	})
-	if o.expectDialFail {
+	if o.noTunnel {
 		return f
 	}
-	select {
-	case r, ok := <-redCh:
-		if !ok {
-			t.Fatal("red: tunnel not accepted")
+	f.nextTunnel()
+	return f
+}
+
+// nextTunnel waits for the next tunnel red accepts on which blue sends its
+// hello, makes it f.red, and from then on collects everything blue sends on
+// it. A tunnel that blue closed without a hello (its statement refused) is
+// passed over.
+func (f *fixture) nextTunnel() {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	for {
+		select {
+		case r := <-f.tunnels:
+			f.red = r
+		case <-ctx.Done():
+			f.t.Fatal("red: no tunnel")
 		}
-		f.red = r
-	case <-time.After(within):
-		t.Fatal("red: no tunnel")
-	}
-	ctx2, cancel2 := context.WithTimeout(context.Background(), within)
-	defer cancel2()
-	if m, err := f.red.Receive(ctx2); err != nil || m.Type != tunnel.TypeHello {
-		t.Fatalf("red: no hello: %v", err)
+		m, err := f.red.Receive(ctx)
+		if err == nil && m.Type == tunnel.TypeHello {
+			break
+		}
+		if ctx.Err() != nil {
+			f.t.Fatalf("red: no hello: %v", err)
+		}
 	}
 	// Red keeps reading, as it must: everything blue sends from now on is
 	// collected.
@@ -589,7 +672,42 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 			f.rmu.Unlock()
 		}
 	}()
-	return f
+}
+
+// endTunnel closes the current tunnel from red's side and waits until blue
+// says it is down.
+func (f *fixture) endTunnel() {
+	f.t.Helper()
+	f.red.Close()
+	testutil.Eventually(f.t, within, "blue sees the tunnel down", func() bool { return !f.blue.Overview().TunnelUp })
+}
+
+// displace sends displaced on the current tunnel, as red does when another
+// tunnel from blue's key arrives, and waits until blue has closed it.
+func (f *fixture) displace() {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if err := f.red.Send(ctx, tunnel.Message{Type: tunnel.TypeDisplaced}); err != nil {
+		f.t.Fatalf("send displaced: %v", err)
+	}
+	select {
+	case <-f.red.Done():
+	case <-time.After(within):
+		f.t.Fatal("blue did not close a displaced tunnel")
+	}
+}
+
+// nextWait returns the next wait blue chose before connecting again.
+func (f *fixture) nextWait() time.Duration {
+	f.t.Helper()
+	select {
+	case d := <-f.waits:
+		return d
+	case <-time.After(within):
+		f.t.Fatal("blue chose no wait")
+		return 0
+	}
 }
 
 // reportCount returns how many reports red has received so far.

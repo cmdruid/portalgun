@@ -390,3 +390,53 @@ func TestRunServesControlSocket(t *testing.T) {
 		t.Fatal("socket left after run stopped")
 	}
 }
+
+// Proves SPEC §4: a portal started before red can be reached does not exit:
+// it keeps trying until it is stopped, and serves `names`, with the tunnel
+// down, meanwhile.
+func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
+	p := startPebble(t)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	if r := runMain(t, "init", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
+		t.Fatalf("init: exit %d: %s", r.code, r.stderr)
+	}
+	// An address where nothing listens.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+
+	path := sockPath(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out, errb lockedBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--socket", path, "--dial", addr}, strings.NewReader(""), &out, &errb)
+	}()
+
+	testutil.Eventually(t, within, "three attempts to reach red", func() bool {
+		return strings.Count(errb.String(), "red not reached") >= 3
+	})
+	select {
+	case code := <-done:
+		t.Fatalf("run exited with %d while red could not be reached: %s", code, errb.String())
+	default:
+	}
+	names := runMain(t, "names", "--socket", path)
+	if names.code != 0 || !strings.Contains(names.stdout, "tunnel  down") {
+		t.Fatalf("names: exit %d:\n%s", names.code, names.stdout)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("run exit %d: %s", code, errb.String())
+		}
+	case <-time.After(within):
+		t.Fatal("run did not stop")
+	}
+}

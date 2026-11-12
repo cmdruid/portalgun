@@ -3,7 +3,9 @@ package blue
 import (
 	"bufio"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +14,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
 	"github.com/cmdruid/portalgun/internal/testutil"
-	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
 const day = 24 * time.Hour
@@ -222,14 +223,14 @@ func TestStatementRefusedThroughRun(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f := startFixture(t, fixtureOpts{expectDialFail: true, statement: c.stmt})
+			// One attempt only: the next would come an hour later.
+			f := startFixture(t, fixtureOpts{noTunnel: true, statement: c.stmt, config: func(c *Config) { c.ReconnectMin = time.Hour }})
+			testutil.Eventually(t, within, "the statement refused", func() bool { return f.blue.Status().Refused >= 1 })
+			f.nextWait()
 			select {
 			case err := <-f.done:
-				if !errors.Is(err, tunnel.ErrStatement) {
-					t.Fatalf("Run: %v; want the statement refused", err)
-				}
-			case <-time.After(within):
-				t.Fatal("Run did not return")
+				t.Fatalf("Run returned %v after a refused statement", err)
+			default:
 			}
 			serial := c.serial
 			if serial < 0 {
@@ -369,8 +370,22 @@ func TestTimeFromFloor(t *testing.T) {
 	if got := f.blue.Serving(); len(got) != 0 {
 		t.Fatalf("serving %v after the grant expired", got)
 	}
-	if code, body := rawRequest(t, tc, br, "app.example.test"); code != 421 || body != bodyMisdirected {
-		t.Fatalf("status %d after expiry; want 421", code)
+	// A request on a connection opened before the expiry is refused with
+	// 421, or finds the connection already closed: blue closes the
+	// connections of an expired grant's names (TestExpiredGrantClosesConnections).
+	_ = tc.SetDeadline(time.Now().Add(within))
+	if _, err := io.WriteString(tc, "GET / HTTP/1.1\r\nHost: app.example.test\r\n\r\n"); err == nil {
+		res, err := http.ReadResponse(br, nil)
+		switch {
+		case err == nil:
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.StatusCode != 421 || string(b) != bodyMisdirected {
+				t.Fatalf("status %d after expiry; want 421", res.StatusCode)
+			}
+		case isTimeout(err):
+			t.Fatal("no answer after expiry, and the connection not closed")
+		}
 	}
 	if _, err := f.dialTLS(ctxWithin(t), "app.example.test"); !isRemoteRefusal(err) {
 		t.Fatalf("handshake after expiry: %v; want refused", err)
