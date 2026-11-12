@@ -907,7 +907,7 @@ other port. In HTTP/2 the host is the request's authority; a separate
 `Host` header that disagrees is discarded, and blue forwards exactly the
 value it checked.
 
-**Proposed (2026-11-12), where the rule above was silent.** These are the
+**Decided (2026-11-12), where the rule above was silent.** These are the
 strict readings, chosen when the name rules were first written as code:
 
 - A label is 1 to 63 characters and does not begin or end with a hyphen.
@@ -1489,7 +1489,7 @@ there is one, there is nothing for another page to borrow.
 **Decided: one state directory per role**, written so that a crash or a full
 disk cannot damage it: every file is replaced by writing a new one and
 renaming it, and keys are kept apart from state that changes.
-(**Proposed, 2026-11-12:** a state directory and every file in it are
+(**Decided, 2026-11-12:** a state directory and every file in it are
 readable and writable by their own account only, and a program refuses to
 use a state directory that others can read or write.)
 
