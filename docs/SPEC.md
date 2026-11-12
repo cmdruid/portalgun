@@ -839,7 +839,8 @@ What building them found, to be weighed at the reviews (plan step 10):
   holding the SSH key but not the signing key could put back an earlier
   file, and with it a portal or a name removed since, until that file's
   grants expire. Blue's own rule against a lower serial number does not
-  cover a portal that was removed.
+  cover a portal that was removed. (Settled 2026-11-12: §10, "What red
+  accepts".)
 - The locked account's command waits without limit for the file on its
   standard input; only its wait for the answer is bounded.
 - The certificate library's client keeps each authority's directory in
@@ -1265,9 +1266,10 @@ first hour and at most three an hour after that. The one call that makes
 a single attempt asked for an email address on standard input, as found
 before, so blue cannot use it and cannot run the retries itself.
 
-**Proposed (2026-11-12): renewal and retry, as the library allows.** The
+**Decided (2026-11-12): renewal and retry, as the library allows.** The
 rules above stand where the library can be set to them, and are met as
-nearly as it allows where it cannot:
+nearly as it allows where it cannot. Proposed, built and tested, then
+confirmed by the owner:
 
 - Blue sets the fraction to a half and the look to hourly, as above.
 - "A few at a time" is three: at most three names are in their first
@@ -1286,7 +1288,8 @@ nearly as it allows where it cannot:
   set back delays renewal for as long as it stays back; blue's alarm for
   a clock behind its floor (§4) is what tells the operator.
 
-**Proposed (2026-11-12): reconnection and displacement, exactly.**
+**Decided (2026-11-12): reconnection and displacement, exactly.**
+Proposed, built and tested, then confirmed by the owner.
 
 - Blue's delay before reconnecting starts at one second and doubles to
   sixty; each wait is a random time between half the delay and all of
@@ -2308,6 +2311,33 @@ owner.
     earlier grant in the file holds.
   - Sizes: a tunnel statement at most 4 kB, a report 256 kB, a pushed file
     16 MB.
+- **Decided (2026-11-12): what red accepts.** Red at first checked a
+  pushed file's signatures and form and nothing about time or order, so
+  inside a grant's thirty days someone holding the SSH key, without the
+  signing key, could put back an earlier file, and with it a portal the
+  admin had removed, which still held its last grant (§4, "The first
+  commands"). The owner chose that red apply to a file what blue applies
+  to a grant:
+  - a file whose statement has expired by red's clock is refused;
+  - so is one whose statement was signed more than two minutes ahead of
+    red's clock, which also stops an admin clock that has run ahead at
+    its first push;
+  - so is one whose statement has a lower serial number than the one red
+    holds; the same number is accepted only for the same statement;
+  - and because the file itself is not signed, only the statement and
+    each grant in it, a grant whose signing time is not the statement's
+    is left out: the admin signs everything in one push at one time, so
+    nobody can put an old grant beside a new statement.
+
+  What remains: a red that has been rebuilt holds nothing to compare
+  with, and accepts any file still within its thirty days. A grant can
+  still be dropped from a file, which cuts that portal off and which
+  `check` reports; closing that needs the statement to list its grants,
+  a change of format left for the review of phase E. After `push
+  --reset-clock` the admin may wait up to two minutes before red accepts
+  a file again, as with blue. These rules are applied to what arrives
+  through the locked account; red's clock now has to be right, as §11
+  already says of all three.
 - **Report:** format version; the portal's public key; the fields of §4.
   A pending request in it holds an identifier, the name asked for, the
   port, the mode, the account's name and number, and the time it was
@@ -2322,7 +2352,10 @@ owner.
 - **File pushed to red:** the tunnel statement and the grants of its blue
   portals. Red checks the file's form, the statement's signature and that
   the statement names red's own key, and refuses the whole file otherwise,
-  carrying on with what it had. A single grant that fails its check is left
+  carrying on with what it had. It also refuses a file that is expired,
+  dated ahead, or older than the one it holds, and leaves out a grant
+  that was not signed with the file's statement ("What red accepts",
+  below). A single grant that fails its check is left
   out and reported, without affecting the others. An accepted file replaces
   the one in use in one step, and the previous good file is kept. Red's
   answer to the push says which of these happened.
