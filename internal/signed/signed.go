@@ -93,8 +93,8 @@ func ParsePublicKey(alg Algorithm, text string) (PublicKey, error) {
 	if alg != ECDSAP256 && alg != Ed25519 {
 		return PublicKey{}, ErrKey
 	}
-	raw, err := b64.DecodeString(text)
-	if err != nil {
+	raw, ok := decodeOneSpelling(text)
+	if !ok {
 		return PublicKey{}, ErrKey
 	}
 	switch alg {
@@ -256,12 +256,12 @@ func Open(kind Kind, envelope []byte, key PublicKey, maxPayload int) ([]byte, er
 	if !ok {
 		return nil, ErrForm
 	}
-	payload, err := b64.DecodeString(p)
-	if err != nil {
+	payload, ok := decodeOneSpelling(p)
+	if !ok {
 		return nil, ErrForm
 	}
-	sig, err := b64.DecodeString(sg)
-	if err != nil || len(sig) != sigLen {
+	sig, ok := decodeOneSpelling(sg)
+	if !ok || len(sig) != sigLen {
 		return nil, ErrForm
 	}
 	if len(payload) > maxPayload {
@@ -299,6 +299,31 @@ const (
 )
 
 var b64 = base64.RawURLEncoding.Strict()
+
+// EncodeText writes bytes as base64url without padding, the form in which
+// keys, hashes, payloads and signatures are written.
+func EncodeText(b []byte) string {
+	return b64.EncodeToString(b)
+}
+
+// DecodeText reads what EncodeText writes, and reports false for text that
+// is not in that one spelling: padding, stray bits, a character outside the
+// alphabet, or a line break.
+func DecodeText(text string) ([]byte, bool) {
+	return decodeOneSpelling(text)
+}
+
+// decodeOneSpelling decodes base64url text and accepts it only if encoding
+// the result gives the same text back. The standard decoder skips carriage
+// returns and line feeds wherever they appear, even in strict mode, so a
+// decode that succeeds does not show that the text was in its one spelling.
+func decodeOneSpelling(text string) ([]byte, bool) {
+	raw, err := b64.DecodeString(text)
+	if err != nil || b64.EncodeToString(raw) != text {
+		return nil, false
+	}
+	return raw, true
+}
 
 func prefixOf(k Kind) (string, bool) {
 	switch k {

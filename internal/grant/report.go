@@ -1,0 +1,104 @@
+package grant
+
+// Report is the payload of a blue portal's report: a snapshot of the whole of
+// its state (SPEC §4). The admin reads it as hostile input.
+type Report struct {
+	Format       int    `json:"format"`
+	PortalKey    string `json:"portal_key"`    // the portal's Ed25519 key
+	Time         int64  `json:"time"`          // the portal's clock, seconds since 1970
+	StateCreated int64  `json:"state_created"` // when its state was created
+
+	// Grant and Statement say what the portal holds; nil if it holds none.
+	Grant     *Held `json:"grant,omitempty"`
+	Statement *Held `json:"statement,omitempty"`
+
+	Certificates []Certificate `json:"certificates"` // never nil; ascending by Name, then Wildcard false before true
+	LastRefusal  *Refusal      `json:"last_refusal,omitempty"`
+	Links        []LinkCount   `json:"links"`    // never nil; one for each link name, ascending by Name
+	Requests     []Request     `json:"requests"` // never nil; ascending by ID
+	Counts       Counts        `json:"counts"`
+}
+
+// Held identifies a grant or statement a portal holds.
+type Held struct {
+	Serial int64  `json:"serial"`
+	Hash   string `json:"hash"` // as Hash returns it
+}
+
+// Certificate is the state of one certificate.
+type Certificate struct {
+	Name        string `json:"name"`                   // the name; for a wildcard, "<label>.<zone>"
+	Wildcard    bool   `json:"wildcard,omitempty"`     // whether it is the wildcard certificate for names under Name
+	NotAfter    int64  `json:"not_after,omitempty"`    // when it expires; 0 if there is none yet
+	LastAttempt int64  `json:"last_attempt,omitempty"` // when it was last attempted; 0 if never
+	Failures    int    `json:"failures,omitempty"`     // attempts that have failed in a row
+	LastError   string `json:"last_error,omitempty"`   // the last error, as a short text
+}
+
+// Refusal is the last grant or statement a portal refused.
+type Refusal struct {
+	What   string `json:"what"`             // "grant" or "statement"
+	Serial int64  `json:"serial,omitempty"` // its serial number, if it could be read
+	Reason string `json:"reason"`           // why, as a short fixed text
+	Time   int64  `json:"time"`
+}
+
+// LinkCount says how many links and sessions of a link name are live.
+type LinkCount struct {
+	Name     string `json:"name"`
+	Links    int    `json:"links"`
+	Sessions int    `json:"sessions"`
+}
+
+// Request is a local account's pending request for a name (SPEC §6).
+type Request struct {
+	ID      string  `json:"id"` // 128 random bits as 32 lower-case hex digits
+	Name    string  `json:"name"`
+	Port    int     `json:"port"`
+	Mode    Mode    `json:"mode"`
+	Account Account `json:"account"`
+	Made    int64   `json:"made"`
+}
+
+// Counts are running counts since the portal's state was created.
+type Counts struct {
+	GrantsRefused uint64 `json:"grants_refused"`
+	Displacements uint64 `json:"displacements"`
+	Alarms        uint64 `json:"alarms"`
+}
+
+// Validate checks every field of r. A report that is not valid in any part is
+// refused whole.
+//
+//   - Format as for a grant (ErrFormat). PortalKey an Ed25519 public key.
+//     Time and StateCreated at least 1.
+//   - Grant and Statement, if present: Serial at least 1 and Hash the
+//     base64url, without padding, of exactly 32 bytes.
+//   - Certificates not nil, in order, no two alike in both Name and Wildcard;
+//     each Name a valid name; NotAfter, LastAttempt and Failures not
+//     negative; Failures at most 1,000,000; LastError at most 200 bytes, all
+//     printable ASCII (0x20 to 0x7E).
+//   - LastRefusal, if present: What is "grant" or "statement"; Serial not
+//     negative; Reason from 1 to 100 bytes of printable ASCII; Time at
+//     least 1.
+//   - Links not nil, in order, no Name twice; each Name a valid name; Links
+//     from 0 to 256 and Sessions from 0 to 1024.
+//   - Requests not nil, at most 16, in order, no ID twice; each ID 32
+//     lower-case hex digits; Name a valid name; Port from 1024 to 65535; Mode
+//     open or link; Account as in a grant; Made at least 1; and no more than
+//     four with the same Account.UID.
+func (r *Report) Validate() error {
+	panic("not implemented")
+}
+
+// Marshal validates r and returns its payload in the one accepted spelling.
+// It returns ErrSize if the payload would exceed MaxReport.
+func (r *Report) Marshal() ([]byte, error) {
+	panic("not implemented")
+}
+
+// ParseReport reads a report's payload, with the checks of ParseGrant in the
+// same order and the limit MaxReport.
+func ParseReport(payload []byte) (*Report, error) {
+	panic("not implemented")
+}

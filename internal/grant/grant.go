@@ -1,0 +1,177 @@
+// Package grant defines what the admin signs and what a blue portal reports
+// (SPEC §10): the grant, the tunnel statement, the report, and the file
+// pushed to red. It reads and writes their payloads and checks their form.
+//
+// This package checks form only: that a payload is spelled the one accepted
+// way and that every field obeys the rules for its kind. Whether a grant is
+// fresh, in order and meant for this portal is decided elsewhere (SPEC §4),
+// with a clock.
+//
+// One spelling. A payload is accepted only if it is byte for byte what
+// Marshal would write for the same content. That one check refuses unknown
+// fields, repeated fields, other spellings of a number or a string, spare
+// space and fields in another order. Lists that have a natural order must be
+// in it, so the same content never has two payloads.
+//
+// Payloads come from other machines and may be hostile. Every Parse function
+// has a size limit, never panics, and returns errors that contain no part of
+// the input: each is one of the package's error values, or ErrInvalid wrapped
+// with a fixed text that names the rule broken.
+package grant
+
+import (
+	"errors"
+
+	"github.com/cmdruid/portalgun/internal/names"
+)
+
+const (
+	// Format is the format this program writes.
+	Format = 1
+	// OldestFormat is the oldest format this program reads. A program reads
+	// the current format and the one before it; there is no format before 1.
+	OldestFormat = 1
+
+	// Size limits on payloads, in bytes (SPEC §10, §11).
+	MaxGrant     = 256_000
+	MaxStatement = 4_000
+	MaxReport    = 256_000
+	MaxPushed    = 16_000_000
+)
+
+// The reasons a payload is refused.
+var (
+	// ErrSize: the payload is longer than the limit for its kind.
+	ErrSize = errors.New("grant: larger than the limit for its kind")
+	// ErrSpelling: the payload is not valid JSON for its kind, or is not byte
+	// for byte what Marshal would write for the same content.
+	ErrSpelling = errors.New("grant: not in the one accepted spelling")
+	// ErrFormat: the payload's format is not one this program reads.
+	ErrFormat = errors.New("grant: format not supported")
+	// ErrInvalid: a field breaks a rule. Always wrapped with a fixed text
+	// naming the rule, as in fmt.Errorf("%w: %s", ErrInvalid, rule).
+	ErrInvalid = errors.New("grant: invalid")
+)
+
+// Mode is an access mode.
+type Mode string
+
+// The access modes a grant may carry.
+const (
+	ModeOpen Mode = "open"
+	ModeLink Mode = "link"
+)
+
+// EntryKind says what an entry of a grant is.
+type EntryKind string
+
+// The kinds of entry.
+const (
+	// KindStatic is a name of its own: one label directly under the zone.
+	KindStatic EntryKind = "static"
+	// KindFixed is a name set by the admin under the portal's wildcard.
+	KindFixed EntryKind = "fixed"
+	// KindRandom is the portal's list of random names under its wildcard,
+	// with the block of ports they may be mapped to.
+	KindRandom EntryKind = "random"
+)
+
+// Account is a local account on the private machine: its name and its number.
+type Account struct {
+	Name string `json:"name"`
+	UID  uint32 `json:"uid"`
+}
+
+// Entry is one entry of a grant. Which fields are set depends on Kind; a
+// field that does not belong to the kind must be empty or zero.
+type Entry struct {
+	Kind EntryKind `json:"kind"`
+
+	// Static and fixed entries.
+	Name       string   `json:"name,omitempty"`       // the full name
+	Mode       Mode     `json:"mode,omitempty"`       // open or link
+	Port       int      `json:"port,omitempty"`       // the service's port on 127.0.0.1
+	Account    *Account `json:"account,omitempty"`    // the owner, if the name has one
+	Generation uint64   `json:"generation,omitempty"` // link entries: at least 1; otherwise 0
+
+	// The random entry.
+	Names     []string `json:"names,omitempty"`      // full names, ascending, no repeats
+	FirstPort int      `json:"first_port,omitempty"` // the port block, both ends included
+	LastPort  int      `json:"last_port,omitempty"`
+}
+
+// Grant is the payload of a grant: what one blue portal may serve.
+type Grant struct {
+	Format       int    `json:"format"`
+	OldestFormat int    `json:"oldest_format"` // the oldest format this portal may accept
+	Portal       string `json:"portal"`        // the portal's name, one label
+	PortalKey    string `json:"portal_key"`    // its Ed25519 key, as signed.PublicKey.String
+	Tunnel       string `json:"tunnel"`        // red's tunnel address, "tunnel.<zone>"
+	Serial       int64  `json:"serial"`
+	Signed       int64  `json:"signed"`  // seconds since 1970
+	Expires      int64  `json:"expires"` // seconds since 1970
+	// Wildcard is the label of the portal's wildcard, "*.<label>.<zone>", or
+	// empty if it has none.
+	Wildcard string `json:"wildcard,omitempty"`
+	// Entries is never nil in a valid Grant; a portal with no names has an
+	// empty list, written as [].
+	Entries []Entry `json:"entries"`
+}
+
+// Validate checks every field of g against the rules below, and returns nil
+// or ErrFormat or a wrapped ErrInvalid.
+//
+//   - Format is between OldestFormat (the constant) and Format (the
+//     constant), else ErrFormat. The field OldestFormat is at least 1 and at
+//     most the field Format.
+//   - Portal is one label (names.ValidLabel). PortalKey is an Ed25519 public
+//     key in its accepted form.
+//   - Tunnel is a name whose first label is "tunnel" and which has at least
+//     one more label. The rest of it is the zone.
+//   - Serial and Signed are at least 1, and Expires is after Signed.
+//   - Wildcard, if set, is one label, is not reserved (names.Reserved).
+//   - Entries is not nil. Static and fixed entries come first, in ascending
+//     order of Name; at most one random entry comes last.
+//   - A static entry's Name is exactly one label under the zone; that label
+//     is not reserved and is not the Wildcard label.
+//   - A fixed entry needs a Wildcard, and its Name is exactly one label under
+//     "<wildcard>.<zone>".
+//   - A static or fixed entry has Mode open or link; Port from 1 to 65535;
+//     Generation at least 1 if Mode is link and 0 otherwise; and an Account,
+//     if present, whose Name matches ^[a-z_][a-z0-9_-]{0,31}$ and whose UID
+//     is neither 0 nor 65534. Its Names, FirstPort and LastPort are empty.
+//   - The random entry needs a Wildcard. Its Names is not empty, each is
+//     exactly one label under "<wildcard>.<zone>", and they are in strictly
+//     ascending order. FirstPort and LastPort are from 1 to 65535 and
+//     FirstPort is not above LastPort. Every other field of it is empty.
+//   - No name appears twice in the grant, in any entry.
+//   - An entry of any other Kind is invalid.
+func (g *Grant) Validate() error {
+	panic("not implemented")
+}
+
+// Zone returns the zone of a valid grant: Tunnel without its first label. It
+// returns the zero Name if Tunnel is not valid.
+func (g *Grant) Zone() names.Name {
+	panic("not implemented")
+}
+
+// Marshal validates g and returns its payload in the one accepted spelling.
+// It returns ErrSize if the payload would exceed MaxGrant.
+func (g *Grant) Marshal() ([]byte, error) {
+	panic("not implemented")
+}
+
+// ParseGrant reads a grant's payload. In order: ErrSize if it is longer than
+// MaxGrant; ErrSpelling if it is not JSON for a Grant with no unknown field;
+// the result of Validate; ErrSpelling if it is not byte for byte what Marshal
+// writes for the same content.
+func ParseGrant(payload []byte) (*Grant, error) {
+	panic("not implemented")
+}
+
+// Hash returns the hash by which a grant or a statement is known: the SHA-256
+// of its payload, as base64url without padding.
+func Hash(payload []byte) string {
+	panic("not implemented")
+}
