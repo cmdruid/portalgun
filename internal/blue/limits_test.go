@@ -196,10 +196,10 @@ func (l smallBuffers) Accept() (net.Conn, error) {
 func TestSlowServiceFastClient(t *testing.T) {
 	// More than the buffers between the client and the service hold, so
 	// that the service's pace holds the client back for many windows.
-	const size = 2 << 20
+	const size = 3 << 20
 	svc := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 32 kB every 50 ms is 640 kB a second, below the rate.
-		tick := time.NewTicker(50 * time.Millisecond)
+		// 32 kB every 20 ms is 1.6 MB a second, below the rate.
+		tick := time.NewTicker(20 * time.Millisecond)
 		defer tick.Stop()
 		buf := make([]byte, 32<<10)
 		var n int
@@ -217,12 +217,12 @@ func TestSlowServiceFastClient(t *testing.T) {
 	svc.Start()
 	t.Cleanup(svc.Close)
 	f := startFixture(t, fixtureOpts{config: func(c *Config) {
-		// The window is long beside anything a loaded test machine does to
-		// the client, which runs in this same process: with a window of a
-		// tenth of a second the client was once found "slow" because its
-		// goroutine was not run in time (the slow gate, 2026-11-12).
-		c.BodyWindow = 500 * time.Millisecond
-		c.BodyRate = 800 << 10 // 800 kB a second: 400 kB each window
+		// Over HTTP/2 this once failed with 408, and not for a loaded
+		// machine: the stream's read deadline, left set after a read,
+		// fired while blue was held up writing to the service, and the
+		// rest of the body was refused (TestBodyNoDeadlineWhileNotReading).
+		c.BodyWindow = 100 * time.Millisecond
+		c.BodyRate = 2 << 20 // 2 MB a second: 200 kB each window
 	}})
 	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -90,43 +91,103 @@ func http2Config(lim limits) *http.HTTP2Config {
 
 // stallWriter is a response's writer that keeps the write stall rule: each
 // piece written, and each flush, must be done within stall of its start, or
-// the server resets the stream (HTTP/2) or closes the connection (HTTP/1.1),
-// by the write deadline (http.ResponseController.SetWriteDeadline). Each
-// piece is flushed as it is written, so that its write is the one the
-// deadline bounds. Time the service takes to answer does not count: the
-// deadline is set when a piece is offered, not when the last one went.
+// it is cut: blue sets the write deadline (http.ResponseController
+// .SetWriteDeadline) to a moment long past, which resets the stream (HTTP/2)
+// or ends the write and so the connection (HTTP/1.1). Each piece is flushed
+// as it is written, so that its write is the one that is timed.
+//
+// Time the service takes to answer does not count, so no deadline of blue's
+// is left pending while blue is not writing. The HTTP/2 server's write
+// deadline for a stream is a timer which, when it fires, resets the stream
+// whether or not anything is being written then: a deadline left set after a
+// write, or set when the request came in, would cut a healthy browser's
+// answer from a service slower than stall to begin it or to go on with it.
+// So each write has a timer of blue's own, which does nothing unless that
+// same write is still under way when it fires. Only once the handler is done
+// (end), when nothing more waits on the service, is a deadline set ahead,
+// for what the server itself still has to write.
 type stallWriter struct {
 	http.ResponseWriter
 	rc    *http.ResponseController
 	stall time.Duration
 	now   func() time.Time
+	after afterFunc
+
+	mu       sync.Mutex
+	writes   uint64 // the number of the latest write
+	writing  bool   // that write is under way
+	cut      bool   // a write was cut
+	done     bool   // the handler is done; timers may no longer use rc
+	hijacked bool
 }
 
-func newStallWriter(w http.ResponseWriter, stall time.Duration, now func() time.Time) *stallWriter {
-	return &stallWriter{ResponseWriter: w, rc: http.NewResponseController(w), stall: stall, now: now}
+// newStallWriter wraps w. A write deadline that an earlier request on the
+// same HTTP/1.1 connection left for the server's own writes is cleared.
+func newStallWriter(w http.ResponseWriter, stall time.Duration, now func() time.Time, after afterFunc) *stallWriter {
+	sw := &stallWriter{ResponseWriter: w, rc: http.NewResponseController(w), stall: stall, now: now, after: after}
+	_ = sw.rc.SetWriteDeadline(time.Time{})
+	return sw
 }
 
-// arm gives what is written next stall to be taken.
-func (w *stallWriter) arm() {
-	_ = w.rc.SetWriteDeadline(w.now().Add(w.stall))
+// timed runs op, one write of the answer, and cuts it if it is still under
+// way after stall.
+func (w *stallWriter) timed(op func() error) error {
+	w.mu.Lock()
+	if w.cut {
+		w.mu.Unlock()
+		return os.ErrDeadlineExceeded
+	}
+	w.writes++
+	write := w.writes
+	w.writing = true
+	w.mu.Unlock()
+
+	stop := w.after(w.stall, func() { w.expire(write) })
+	err := op()
+	stop()
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.writing = false
+	if w.cut && err == nil {
+		err = os.ErrDeadlineExceeded
+	}
+	return err
+}
+
+// expire is the timer of the write numbered write: if that write is still
+// under way, it is cut; otherwise nothing is done.
+func (w *stallWriter) expire(write uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.done || w.hijacked || !w.writing || w.writes != write {
+		return
+	}
+	w.cut = true
+	_ = w.rc.SetWriteDeadline(time.Unix(1, 0))
 }
 
 func (w *stallWriter) WriteHeader(code int) {
-	w.arm()
-	w.ResponseWriter.WriteHeader(code)
+	// An informational answer (1xx) is written at once.
+	_ = w.timed(func() error {
+		w.ResponseWriter.WriteHeader(code)
+		return nil
+	})
 }
 
 func (w *stallWriter) Write(p []byte) (int, error) {
 	n := 0
 	for len(p) > 0 {
 		k := min(len(p), writePiece)
-		w.arm()
-		m, err := w.ResponseWriter.Write(p[:k])
-		n += m
+		err := w.timed(func() error {
+			m, err := w.ResponseWriter.Write(p[:k])
+			n += m
+			if err != nil {
+				return err
+			}
+			return w.rc.Flush()
+		})
 		if err != nil {
-			return n, err
-		}
-		if err := w.rc.Flush(); err != nil {
 			return n, err
 		}
 		p = p[k:]
@@ -136,15 +197,30 @@ func (w *stallWriter) Write(p []byte) (int, error) {
 
 // FlushError is what http.ResponseController.Flush calls.
 func (w *stallWriter) FlushError() error {
-	w.arm()
-	return w.rc.Flush()
+	return w.timed(w.rc.Flush)
 }
 
 // Hijack gives the connection up to a WebSocket with no write deadline of
 // blue's left on it: after an upgrade the stall rule does not apply.
 func (w *stallWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.mu.Lock()
+	w.hijacked = true
+	w.mu.Unlock()
 	_ = w.rc.SetWriteDeadline(time.Time{})
 	return w.rc.Hijack()
+}
+
+// end is called when the handler returns. What the server writes after it,
+// the end of the answer and anything it held back, must be taken within
+// stall: nothing waits on the service any more, so a deadline set now runs
+// only while the browser is being written to.
+func (w *stallWriter) end() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.done = true
+	if !w.hijacked && !w.cut {
+		_ = w.rc.SetWriteDeadline(w.now().Add(w.stall))
+	}
 }
 
 func (w *stallWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

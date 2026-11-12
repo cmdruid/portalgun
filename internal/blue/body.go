@@ -53,36 +53,54 @@ func bodyAllowance(waited time.Duration, got int64, window time.Duration, need i
 	return rest
 }
 
-// bodyMeter is a request body that keeps the rule. Before each read it sets
-// the connection's (HTTP/1) or the stream's (HTTP/2) read deadline to the
-// moment the rule would be broken, so that a client that sends nothing cannot
-// hold a read for ever; a read that reaches it ends the request.
+// afterFunc calls f in its own goroutine once d has passed, unless the stop
+// it returns is called first; stop reports whether it was in time. In
+// production it is time.AfterFunc.
+type afterFunc func(d time.Duration, f func()) (stop func() bool)
+
+// bodyMeter is a request body that keeps the rule. A read that has waited as
+// long as the rule allows is cut: blue sets the read deadline of the
+// connection (HTTP/1) or the stream (HTTP/2) to a moment long past, which
+// ends the read at once, and with it the request.
+//
+// Blue never leaves a read deadline pending. The HTTP/2 server's read
+// deadline for a stream is a timer which, when it fires, ends the stream's
+// body for good, whether or not anything is reading it then. A deadline left
+// set after a read returned fired while the proxy was busy passing the body
+// on to a slow service, and a client that had sent everything in time was
+// refused. So each read has a timer of blue's own, which does nothing unless
+// that same read is still waiting when it fires.
 type bodyMeter struct {
 	body   io.ReadCloser
 	length int64 // the body's length if known, else -1
 	rc     *http.ResponseController
 	now    func() time.Time
+	after  afterFunc
 	window time.Duration
 	need   int64
 
 	mu       sync.Mutex
 	finished bool // the handler is done; rc may no longer be used
 	broken   bool
-	read     int64 // bytes read in all
+	cut      bool // a read was cut: blue set a deadline in the past
+	read     int64
 	waited   time.Duration
 	got      int64
-	// While a read is under way: when it began and how long it may wait.
+	// While a read is under way: its number, when it began, how long it may
+	// wait, and how to stop its timer (nil if it has none).
+	reads    uint64
 	reading  bool
 	began    time.Time
 	allowing time.Duration
+	stop     func() bool
 }
 
-func newBodyMeter(body io.ReadCloser, length int64, rc *http.ResponseController, lim limits, now func() time.Time) *bodyMeter {
+func newBodyMeter(body io.ReadCloser, length int64, rc *http.ResponseController, lim limits, now func() time.Time, after afterFunc) *bodyMeter {
 	need := lim.bodyRate * int64(lim.bodyWindow) / int64(time.Second)
 	if need < 1 {
 		need = 1
 	}
-	return &bodyMeter{body: body, length: length, rc: rc, now: now, window: lim.bodyWindow, need: need}
+	return &bodyMeter{body: body, length: length, rc: rc, now: now, after: after, window: lim.bodyWindow, need: need}
 }
 
 func (m *bodyMeter) Read(p []byte) (int, error) {
@@ -93,15 +111,14 @@ func (m *bodyMeter) Read(p []byte) (int, error) {
 	}
 	began := m.now()
 	allow := bodyAllowance(m.waited, m.got, m.window, m.need)
-	if m.length >= 0 && m.read >= m.length {
-		// All of a body of known length has arrived; what remains is the
-		// end, which needs nothing from the network. No deadline is left
-		// for the server's own read that follows the end of a body.
-		_ = m.rc.SetReadDeadline(time.Time{})
-	} else {
-		_ = m.rc.SetReadDeadline(began.Add(allow))
+	m.reads++
+	m.reading, m.began, m.allowing, m.stop = true, began, allow, nil
+	// Once all of a body of known length has arrived, what remains is the
+	// end, which needs nothing from the network and is not timed.
+	if m.length < 0 || m.read < m.length {
+		read := m.reads
+		m.stop = m.after(allow, func() { m.expire(read) })
 	}
-	m.reading, m.began, m.allowing = true, began, allow
 	m.mu.Unlock()
 
 	n, err := m.body.Read(p)
@@ -109,18 +126,33 @@ func (m *bodyMeter) Read(p []byte) (int, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stop != nil {
+		// A timer that fires from here on finds this read over.
+		m.stop()
+		m.stop = nil
+	}
 	m.reading = false
 	m.read += int64(n)
 	var slow bool
 	m.waited, m.got, slow = bodyStep(m.waited, m.got, d, int64(n), m.window, m.need)
-	if slow || (err != nil && isTimeout(err)) {
+	if slow || m.cut || (err != nil && isTimeout(err)) {
 		m.broken = true
 		return 0, errSlowBody
 	}
-	if err == io.EOF && !m.finished {
-		_ = m.rc.SetReadDeadline(time.Time{})
-	}
 	return n, err
+}
+
+// expire is the timer of the read numbered read. If that read is still
+// waiting, it has waited as long as the rule allows, and is cut; otherwise
+// nothing is done.
+func (m *bodyMeter) expire(read uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.finished || !m.reading || m.reads != read {
+		return
+	}
+	m.cut = true
+	_ = m.rc.SetReadDeadline(time.Unix(1, 0))
 }
 
 // Close does nothing: the server closes the request's body.
@@ -131,18 +163,20 @@ func (m *bodyMeter) Close() error { return nil }
 func (m *bodyMeter) broke() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.broken || (m.reading && m.now().Sub(m.began) >= m.allowing)
+	return m.broken || m.cut || (m.reading && m.now().Sub(m.began) >= m.allowing)
 }
 
-// finish is called when the handler returns: no read after it touches the
-// connection. It clears blue's read deadline, unless the body broke the rule,
-// and reports whether it did.
+// finish is called when the handler returns: after it, no timer of blue's
+// touches the connection. It reports whether the body broke the rule. The
+// only deadline of blue's a connection can hold then is a cut's, and a cut
+// ends the stream (HTTP/2) or the connection (HTTP/1).
 func (m *bodyMeter) finish() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	broken := m.broken || (m.reading && m.now().Sub(m.began) >= m.allowing)
-	if !m.finished && !broken {
-		_ = m.rc.SetReadDeadline(time.Time{})
+	broken := m.broken || m.cut || (m.reading && m.now().Sub(m.began) >= m.allowing)
+	if m.stop != nil {
+		m.stop()
+		m.stop = nil
 	}
 	m.finished = true
 	return broken

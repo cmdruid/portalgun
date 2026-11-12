@@ -70,7 +70,13 @@ type handler struct {
 	active sync.WaitGroup
 }
 
-func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	// Whatever is written for this request, blue's own answers included,
+	// must be taken by the browser within WriteStall (stallWriter).
+	sw := newStallWriter(rw, h.fwd.lim.writeStall, h.fwd.now, h.fwd.after)
+	defer sw.end()
+	var w http.ResponseWriter = sw
+
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -81,9 +87,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	defer h.active.Done()
 
-	// Whatever is written for this request, blue's own answers included,
-	// must be taken by the browser within WriteStall (stallWriter).
-	_ = http.NewResponseController(w).SetWriteDeadline(h.fwd.now().Add(h.fwd.lim.writeStall))
 	// At most MaxRequests in flight in the portal; a WebSocket counts until
 	// its handler returns, which is when it closes.
 	if !h.p.admit.enter(h.fwd.lim.maxRequests) {
@@ -268,6 +271,8 @@ type forwarder struct {
 	lim       limits
 	// now is the machine's clock, which the network's deadlines run on.
 	now func() time.Time
+	// after runs a function once a time has passed, by the same clock.
+	after afterFunc
 }
 
 // target is where a request that passed the rules goes.
@@ -306,7 +311,7 @@ func loopback(port int) string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 
-func newForwarder(lg *slog.Logger, lim limits, now func() time.Time) *forwarder {
+func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after afterFunc) *forwarder {
 	var d net.Dialer
 	t := &http.Transport{
 		Proxy: nil, // never a proxy from the environment
@@ -331,7 +336,7 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time) *forwarder 
 		// is sent (SPEC §11); then the round trip ends with a timeout error.
 		ResponseHeaderTimeout: lim.serviceWait,
 	}
-	f := &forwarder{transport: t, log: lg, lim: lim, now: now}
+	f := &forwarder{transport: t, log: lg, lim: lim, now: now, after: after}
 	f.proxy = &httputil.ReverseProxy{
 		Rewrite:        rewrite,
 		Transport:      t,
@@ -451,15 +456,15 @@ func (f *forwarder) logAnswer(name names.Name, code int, rule string) {
 	f.log.Info("request answered by blue", "name", name.String(), "status", code, "rule", rule)
 }
 
+// serve forwards r. w is the request's stallWriter.
 func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target) {
 	ex := &exchange{target: t, w: w}
-	sw := newStallWriter(w, f.lim.writeStall, f.now)
 	out := r.WithContext(context.WithValue(r.Context(), exchangeKey{}, ex))
 	// After an upgrade there is no request body rule; an upgrade request's
 	// body is not metered, so that no read deadline of blue's is left on a
 	// connection the service then talks over.
 	if !t.websocket && r.Body != nil && r.Body != http.NoBody {
-		ex.meter = newBodyMeter(r.Body, r.ContentLength, http.NewResponseController(w), f.lim, f.now)
+		ex.meter = newBodyMeter(r.Body, r.ContentLength, http.NewResponseController(w), f.lim, f.now, f.after)
 		out.Body = ex.meter
 	}
 	defer func() {
@@ -473,7 +478,7 @@ func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target) {
 			f.logAnswer(t.name, http.StatusRequestTimeout, ruleSlowBody)
 		}
 	}()
-	f.proxy.ServeHTTP(sw, out)
+	f.proxy.ServeHTTP(w, out)
 }
 
 func (f *forwarder) close() {

@@ -193,6 +193,32 @@ func TestWriteStallSparesSlowHTTP1(t *testing.T) {
 	}
 }
 
+// Proves SPEC §11: the write stall limit counts only time the browser takes to accept the answer: a service that takes longer than WriteStall to begin its answer, and again between its pieces, does not get a browser that takes everything at once cut.
+func TestWriteStallSparesSlowService(t *testing.T) {
+	const stall = 100 * time.Millisecond
+	f, _ := startData(t, func(c *Config) { c.WriteStall = stall }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pause := func() {
+			tm := time.NewTimer(3 * stall)
+			defer tm.Stop()
+			<-tm.C
+		}
+		pause()
+		_, _ = io.WriteString(w, "first;")
+		w.(http.Flusher).Flush()
+		pause()
+		_, _ = io.WriteString(w, "second")
+	}))
+	for _, p := range protocols {
+		t.Run(p.name, func(t *testing.T) {
+			req, _ := http.NewRequest("GET", "https://app.example.test/", nil)
+			resp, got := do(t, f.client("app.example.test", p.h2), req)
+			if resp.StatusCode != 200 || got != "first;second" {
+				t.Fatalf("status %d body %q", resp.StatusCode, got)
+			}
+		})
+	}
+}
+
 // Proves SPEC §11: one HTTP/2 connection may have at most MaxStreams streams open; the server says so, and a stream beyond them is refused.
 func TestMaxStreams(t *testing.T) {
 	var held counter
@@ -483,4 +509,114 @@ func TestUnservedNameSilent(t *testing.T) {
 // stream with nothing sent: no alert, only the end of the stream.
 func isSilentRefusal(err error) bool {
 	return err != nil && !isRemoteRefusal(err) && (errors.Is(err, io.EOF) || strings.Contains(err.Error(), "EOF"))
+}
+
+// deadlineWriter is a response writer that keeps the write deadlines it is
+// given. With block set, each write waits until a deadline in the past ends
+// it, as a write to a browser that takes nothing does.
+type deadlineWriter struct {
+	header http.Header
+	block  bool
+	mu     sync.Mutex
+	set    []time.Time
+	ended  chan struct{}
+	once   sync.Once
+}
+
+func newDeadlineWriter(block bool) *deadlineWriter {
+	return &deadlineWriter{header: http.Header{}, block: block, ended: make(chan struct{})}
+}
+
+func (w *deadlineWriter) Header() http.Header { return w.header }
+func (w *deadlineWriter) WriteHeader(int)     {}
+func (w *deadlineWriter) FlushError() error   { return nil }
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	if !w.block {
+		return len(p), nil
+	}
+	<-w.ended
+	return 0, errors.New("write deadline passed")
+}
+
+func (w *deadlineWriter) SetWriteDeadline(t time.Time) error {
+	w.mu.Lock()
+	w.set = append(w.set, t)
+	w.mu.Unlock()
+	if !t.IsZero() && t.Before(time.Now()) {
+		w.once.Do(func() { close(w.ended) })
+	}
+	return nil
+}
+
+// pending returns the deadlines w was given that would still fire after now.
+func (w *deadlineWriter) pending(now time.Time) []time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var p []time.Time
+	for _, t := range w.set {
+		if t.After(now) {
+			p = append(p, t)
+		}
+	}
+	return p
+}
+
+// Proves SPEC §11: the write stall limit counts only time the browser takes to accept the answer: no write deadline of blue's is left set between writes, while blue waits on the service, and a timer of blue's that fires then cuts nothing.
+func TestWriteStallNoDeadlineBetweenWrites(t *testing.T) {
+	w := newDeadlineWriter(false)
+	mt := &meterTimers{}
+	clk := testutil.NewClock(time.Now())
+	sw := newStallWriter(w, time.Second, clk.Now, mt.after)
+	sw.WriteHeader(200)
+	if _, err := sw.Write(make([]byte, 3*writePiece)); err != nil {
+		t.Fatal(err)
+	}
+	if err := http.NewResponseController(sw).Flush(); err != nil {
+		t.Fatal(err)
+	}
+	// Blue waits on the service now.
+	if d := w.pending(time.Now()); len(d) > 0 {
+		t.Fatalf("deadlines left set between writes: %v", d)
+	}
+	if mt.fire() == 0 {
+		t.Fatal("no write was timed")
+	}
+	if _, err := sw.Write([]byte("more")); err != nil {
+		t.Fatalf("a write after the timers fired: %v", err)
+	}
+	// Once the handler is done, what the server still writes is bounded.
+	sw.end()
+	if d := w.pending(time.Now()); len(d) != 1 {
+		t.Fatalf("deadlines after the handler: %v; want one", d)
+	}
+}
+
+// Proves SPEC §11: a response that cannot make progress for WriteStall is ended: a write still under way when its time is up is cut.
+func TestWriteStallCutsWriteUnderWay(t *testing.T) {
+	w := newDeadlineWriter(true)
+	mt := &meterTimers{}
+	clk := testutil.NewClock(time.Now())
+	sw := newStallWriter(w, time.Second, clk.Now, mt.after)
+	done := make(chan error, 1)
+	go func() {
+		_, err := sw.Write([]byte("x"))
+		done <- err
+	}()
+	testutil.Eventually(t, within, "the write under way", func() bool {
+		sw.mu.Lock()
+		defer sw.mu.Unlock()
+		return sw.writing
+	})
+	mt.fire()
+	if err := <-done; err == nil {
+		t.Fatal("the stalled write was not ended")
+	}
+	if _, err := sw.Write([]byte("y")); err == nil {
+		t.Fatal("a write after the cut succeeded")
+	}
+	sw.end()
+	if d := w.pending(time.Now()); len(d) > 0 {
+		t.Fatalf("deadlines set ahead after a cut: %v", d)
+	}
 }

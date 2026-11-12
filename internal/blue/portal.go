@@ -292,7 +292,9 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	// The data path's limits are kept by the network's deadlines, which run
 	// on the machine's clock; so they are measured on it too, not on
 	// Config.Clock, which only blue's rules about grants read.
-	fwd := newForwarder(p.log, lim, time.Now)
+	fwd := newForwarder(p.log, lim, time.Now, func(d time.Duration, f func()) func() bool {
+		return time.AfterFunc(d, f).Stop
+	})
 	h := &handler{p: p, fwd: fwd, conns: reg}
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{
