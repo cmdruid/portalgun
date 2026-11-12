@@ -184,7 +184,7 @@ type Status struct {
 
 // Status returns the portal's memory as it now stands.
 func (b *Blue) Status() Status {
-	panic("not implemented")
+	return b.impl.status()
 }
 
 // Serving returns the names blue is serving with a certificate in hand, in

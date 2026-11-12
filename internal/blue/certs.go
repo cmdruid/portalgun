@@ -111,7 +111,7 @@ func newMagic(p *portal, in *streamListener) (certSource, error) {
 
 	m := &magic{
 		log:     p.log,
-		now:     p.now,
+		now:     p.timeNow,
 		in:      in,
 		managed: make(map[names.Name]context.CancelFunc),
 		port:    port,

@@ -75,7 +75,7 @@ func (p *portal) route(r *http.Request) (int, bool) {
 	if err != nil || host != hs {
 		return 0, false
 	}
-	e, ok := lookupServed(p.grant.Load(), hs)
+	e, ok := lookupServed(p.inForce(), hs)
 	if !ok {
 		return 0, false
 	}

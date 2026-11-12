@@ -22,49 +22,97 @@ var (
 	errGrantParse  = errors.New("blue: grant does not parse")
 	errGrantPortal = errors.New("blue: grant is for another portal key")
 	errGrantTunnel = errors.New("blue: grant names another tunnel")
+
+	// errNotRecorded refuses what passed every check but could not be
+	// written to blue's memory.
+	errNotRecorded = errors.New("blue: could not be recorded")
 )
 
-// checkStatement is the whole of blue's check of red's tunnel statement
+// checkStatement is the whole of blue's judgement of red's tunnel statement
 // (SPEC §4, §10 "Tunnel handshake"): it opens as a Statement under admin,
-// parses, names tunnel as its address, and names redKey, the key red proved
-// in this handshake, as its key. Checks of time and serial are added here.
-func checkStatement(envelope []byte, redKey, admin signed.PublicKey, tunnel names.Name) (*grant.Statement, error) {
+// parses, names tunnel as its address, names redKey, the key red proved in
+// this handshake, as its key, and passes grant.AcceptStatement against held,
+// the statement blue last accepted, at now, blue's time. It returns the
+// statement, what to remember of it, and its serial number, which is set
+// whenever the payload parsed, refused or not.
+func checkStatement(envelope []byte, redKey, admin signed.PublicKey, tunnel names.Name, held grant.Accepted, now int64) (*grant.Statement, grant.Accepted, int64, error) {
 	payload, err := signed.Open(signed.Statement, envelope, admin, grant.MaxStatement)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errStatementOpen, err)
+		return nil, held, 0, fmt.Errorf("%w: %w", errStatementOpen, err)
 	}
 	st, err := grant.ParseStatement(payload)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errStatementParse, err)
+		return nil, held, 0, fmt.Errorf("%w: %w", errStatementParse, err)
 	}
 	if tunnel.IsZero() || st.Tunnel != tunnel.String() {
-		return nil, errStatementTunnel
+		return nil, held, st.Serial, errStatementTunnel
 	}
 	if redKey.IsZero() || st.TunnelKey != redKey.String() {
-		return nil, errStatementKey
+		return nil, held, st.Serial, errStatementKey
 	}
-	return st, nil
+	next, err := grant.AcceptStatement(st, payload, held, now)
+	if err != nil {
+		return nil, held, st.Serial, err
+	}
+	return st, next, st.Serial, nil
 }
 
-// checkGrant is the whole of blue's check of a grant (SPEC §4): it opens as
-// a Grant under admin, parses, carries portal, blue's own key, and names
-// tunnel. Checks of time and serial are added here.
-func checkGrant(envelope []byte, admin, portal signed.PublicKey, tunnel names.Name) (*grant.Grant, error) {
+// checkGrant is the whole of blue's judgement of a grant (SPEC §4): it opens
+// as a Grant under admin, parses, carries portal, blue's own key, names
+// tunnel, and passes grant.AcceptGrant against held, the grant blue last
+// accepted, at now, blue's time. It returns the grant, what to remember of
+// it, and its serial number, which is set whenever the payload parsed,
+// refused or not.
+func checkGrant(envelope []byte, admin, portal signed.PublicKey, tunnel names.Name, held grant.Accepted, now int64) (*grant.Grant, grant.Accepted, int64, error) {
 	payload, err := signed.Open(signed.Grant, envelope, admin, grant.MaxGrant)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errGrantOpen, err)
+		return nil, held, 0, fmt.Errorf("%w: %w", errGrantOpen, err)
 	}
 	g, err := grant.ParseGrant(payload)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errGrantParse, err)
+		return nil, held, 0, fmt.Errorf("%w: %w", errGrantParse, err)
 	}
 	if portal.IsZero() || g.PortalKey != portal.String() {
-		return nil, errGrantPortal
+		return nil, held, g.Serial, errGrantPortal
 	}
 	if tunnel.IsZero() || g.Tunnel != tunnel.String() {
-		return nil, errGrantTunnel
+		return nil, held, g.Serial, errGrantTunnel
 	}
-	return g, nil
+	next, err := grant.AcceptGrant(g, payload, held, now)
+	if err != nil {
+		return nil, held, g.Serial, err
+	}
+	return g, next, g.Serial, nil
+}
+
+// reason returns the fixed text recorded and logged for a refusal: for an
+// acceptance rule the rule's own text, otherwise one of blue's own per cause.
+// It never holds anything taken from the input, and is at most 100 printable
+// ASCII bytes.
+func reason(err error) string {
+	for _, rule := range []error{
+		grant.ErrLifetime, grant.ErrFuture, grant.ErrExpired, grant.ErrSerialAhead,
+		grant.ErrSerialLower, grant.ErrSerialReused, grant.ErrFormatRetired,
+	} {
+		if errors.Is(err, rule) {
+			return rule.Error()
+		}
+	}
+	switch {
+	case errors.Is(err, errStatementOpen), errors.Is(err, errGrantOpen):
+		return "does not open under the admin key"
+	case errors.Is(err, errStatementParse), errors.Is(err, errGrantParse):
+		return "does not parse"
+	case errors.Is(err, errGrantPortal):
+		return "not for this portal"
+	case errors.Is(err, errStatementTunnel), errors.Is(err, errGrantTunnel):
+		return "names another tunnel"
+	case errors.Is(err, errStatementKey):
+		return "names another key than the one red proved"
+	case errors.Is(err, errNotRecorded):
+		return "could not be recorded"
+	}
+	return "refused"
 }
 
 // servedInThisStep reports whether blue serves an entry in this step: static

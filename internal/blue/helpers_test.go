@@ -86,7 +86,22 @@ func newRedID(t testing.TB) *tunnel.Identity {
 
 func statementEnv(t testing.TB, admin signed.Signer, tunnelName string, key signed.PublicKey) []byte {
 	t.Helper()
-	st := grant.Statement{Format: 1, Tunnel: tunnelName, TunnelKey: key.String(), Serial: 1, Signed: 1, Expires: 2}
+	return statementWith(t, admin, tunnelName, key, nil)
+}
+
+// lifetime is how long the helpers' grants and statements are valid for.
+const lifetime = 30 * 24 * 3600
+
+// statementWith builds a statement signed now (by the machine's clock, which
+// a fixture's test clock starts from) and lets edit change it before it is
+// signed.
+func statementWith(t testing.TB, admin signed.Signer, tunnelName string, key signed.PublicKey, edit func(*grant.Statement)) []byte {
+	t.Helper()
+	now := time.Now().Unix()
+	st := grant.Statement{Format: 1, Tunnel: tunnelName, TunnelKey: key.String(), Serial: 1, Signed: now, Expires: now + lifetime}
+	if edit != nil {
+		edit(&st)
+	}
 	payload, err := st.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -110,8 +125,9 @@ func fixedEntry(name string, port int) grant.Entry {
 	return grant.Entry{Kind: grant.KindFixed, Name: name, Mode: grant.ModeOpen, Port: port}
 }
 
-// grantFor builds a grant for portal with entries (in any order) and lets
-// edit change it before it is signed.
+// grantFor builds a grant for portal with entries (in any order), signed now
+// (by the machine's clock, which a fixture's test clock starts from) and
+// valid for 30 days, and lets edit change it before it is signed.
 func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial int64, entries []grant.Entry, edit func(*grant.Grant)) []byte {
 	t.Helper()
 	es := append([]grant.Entry{}, entries...)
@@ -130,9 +146,10 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 		}
 		return 0
 	})
+	now := time.Now().Unix()
 	g := grant.Grant{
 		Format: 1, OldestFormat: 1, Portal: "blue1", PortalKey: portal.String(),
-		Tunnel: testTunnel, Serial: serial, Signed: 1, Expires: 2, Entries: es,
+		Tunnel: testTunnel, Serial: serial, Signed: now, Expires: now + lifetime, Entries: es,
 	}
 	for _, e := range es {
 		if e.Kind != grant.KindStatic {
@@ -153,20 +170,36 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 	return env
 }
 
-// recorder is a slog handler that keeps the messages logged.
+// recorder is a slog handler that keeps the messages logged, and each record
+// whole as a line of text.
 type recorder struct {
-	mu   sync.Mutex
-	msgs []string
+	mu    sync.Mutex
+	msgs  []string
+	lines []string
 }
 
 func (r *recorder) Enabled(context.Context, slog.Level) bool { return true }
 func (r *recorder) WithAttrs([]slog.Attr) slog.Handler       { return r }
 func (r *recorder) WithGroup(string) slog.Handler            { return r }
 func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
+	var b strings.Builder
+	b.WriteString(rec.Level.String() + " " + rec.Message)
+	rec.Attrs(func(a slog.Attr) bool {
+		b.WriteString(" " + a.Key + "=" + a.Value.String())
+		return true
+	})
 	r.mu.Lock()
 	r.msgs = append(r.msgs, rec.Message)
+	r.lines = append(r.lines, b.String())
 	r.mu.Unlock()
 	return nil
+}
+
+// all returns every record logged so far, as lines of text.
+func (r *recorder) all() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string{}, r.lines...)
 }
 
 func (r *recorder) count(msg string) int {
@@ -304,6 +337,7 @@ type fixture struct {
 	ca     *testCA
 	roots  *x509.CertPool // what the test browser trusts
 	log    *recorder
+	clock  *testutil.Clock // blue's clock, starting at the machine's time; nil with a real authority
 	cancel context.CancelFunc
 	done   chan error
 	serial int64
@@ -333,7 +367,7 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, admin: newAdmin(t), redID: newRedID(t), keys: keys, ca: newTestCA(t), log: &recorder{}, done: make(chan error, 1)}
+	f := &fixture{t: t, admin: newAdmin(t), redID: newRedID(t), keys: keys, ca: newTestCA(t), log: &recorder{}, clock: testutil.NewClock(time.Now()), done: make(chan error, 1)}
 	f.roots = f.ca.roots
 	authority := Authority{DirectoryURL: "https://127.0.0.1:1/dir", Profile: "shortlived"}
 	if o.authority != nil {
@@ -361,16 +395,24 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		}()
 		return c, nil
 	}
-	b, err := New(Config{
+	cfg := Config{
 		State:       dir,
 		TunnelAddr:  testTunnel + ":443",
 		TunnelName:  mustName(t, testTunnel),
 		AdminKey:    f.admin.Public(),
 		Authority:   authority,
 		Tunnel:      tunnelCfg(),
+		Clock:       f.clock,
 		DialContext: dial,
 		Log:         slog.New(f.log),
-	})
+	}
+	if o.authority != nil {
+		// A real authority issues certificates by the machine's clock, and
+		// blue judges them by its own: a test clock that stands still would
+		// find a certificate issued after it not yet valid.
+		cfg.Clock, f.clock = nil, nil
+	}
+	b, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

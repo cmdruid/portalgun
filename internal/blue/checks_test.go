@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -37,7 +38,7 @@ func TestCheckStatement(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := checkStatement(c.env, c.key, admin.Public(), tn)
+			_, _, _, err := checkStatement(c.env, c.key, admin.Public(), tn, grant.Accepted{}, time.Now().Unix())
 			if c.want == nil {
 				if err != nil {
 					t.Fatalf("refused: %v", err)
@@ -80,7 +81,7 @@ func TestCheckGrant(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			g, err := checkGrant(c.env, admin.Public(), keys.Portal, tn)
+			g, _, _, err := checkGrant(c.env, admin.Public(), keys.Portal, tn, grant.Accepted{}, time.Now().Unix())
 			if c.want == nil {
 				if err != nil || g == nil {
 					t.Fatalf("refused: %v", err)
@@ -144,7 +145,7 @@ func TestGate(t *testing.T) {
 		fixedEntry("grafana.hive.example.test", 3000),
 		{Kind: grant.KindRandom, Names: []string{"amber-otter-k7m2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
 	}, nil)
-	g, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel))
+	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -44,19 +45,32 @@ type portal struct {
 	keys *privateKeys
 	pub  Keys
 	log  *slog.Logger
-	now  func() time.Time
+	// clock is cfg.Clock, or the machine's. Blue's time is always
+	// floor.Now(clock), never the wall clock alone.
+	clock clock.Clock
 
 	// newCerts makes the certificate source for Run; newMagic unless a test
 	// replaces it.
 	newCerts certSourceFactory
+	// write replaces the memory file; a write to the state directory unless
+	// a test replaces it.
+	write func([]byte) error
 
 	ran atomic.Bool
 
-	// grant is the grant in force, or nil.
+	// grant is the grant last accepted, or nil. It is in force only while
+	// blue's time is before its expiry (inForce).
 	grant atomic.Pointer[grant.Grant]
 
+	// judge is held while a grant or statement is judged and recorded, so
+	// that one acceptance or refusal is recorded at a time. It is taken
+	// before mu.
+	judge sync.Mutex
+
 	mu    sync.Mutex
-	certs certSource // while Run runs
+	certs certSource  // while Run runs
+	mem   memory      // what blue remembers, as last written or to be written
+	floor grant.Floor // blue's time floor
 }
 
 func newPortal(cfg Config) (*portal, error) {
@@ -87,7 +101,34 @@ func newPortal(cfg Config) (*portal, error) {
 	if lg == nil {
 		lg = slog.New(slog.DiscardHandler)
 	}
-	return &portal{cfg: cfg, keys: keys, pub: pub, log: lg, now: time.Now, newCerts: newMagic}, nil
+	mem, err := readMemory(cfg.State)
+	if err != nil {
+		return nil, err
+	}
+	c := cfg.Clock
+	if c == nil {
+		c = clock.System()
+	}
+	p := &portal{
+		cfg: cfg, keys: keys, pub: pub, log: lg, clock: c, newCerts: newMagic,
+		mem: mem, floor: grant.FloorFrom(mem.Floor, c),
+	}
+	p.write = func(data []byte) error { return cfg.State.Write(memoryFile, data) }
+	p.checkClock()
+	return p, nil
+}
+
+// timeNow is blue's time with the wall clock's precision: the later of the
+// wall clock and the time floor.
+func (p *portal) timeNow() time.Time {
+	wall := p.clock.Now()
+	p.mu.Lock()
+	floor := p.floor.Value(p.clock)
+	p.mu.Unlock()
+	if floor > wall.Unix() {
+		return time.Unix(floor, 0)
+	}
+	return wall
 }
 
 func (p *portal) dial(ctx context.Context) (net.Conn, error) {
@@ -96,11 +137,6 @@ func (p *portal) dial(ctx context.Context) (net.Conn, error) {
 	}
 	var d net.Dialer
 	return d.DialContext(ctx, "tcp", p.cfg.TunnelAddr)
-}
-
-func (p *portal) verifyStatement(statement []byte, redKey signed.PublicKey) error {
-	_, err := checkStatement(statement, redKey, p.cfg.AdminKey, p.cfg.TunnelName)
-	return err
 }
 
 func (p *portal) run(ctx context.Context) error {
@@ -214,17 +250,14 @@ func (p *portal) runOnce(ctx context.Context) error {
 	}
 }
 
-// applyGrant checks a grant's envelope and, if it passes, puts it in force
-// in one step and tells certs which names to keep. A grant that fails is
-// ignored and the one in force stays.
+// applyGrant judges a grant's envelope and, if it is accepted and recorded,
+// puts it in force in one step and tells certs which names to keep. A grant
+// that fails is ignored and the one in force stays.
 func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
-	g, err := checkGrant(envelope, p.cfg.AdminKey, p.pub.Portal, p.cfg.TunnelName)
-	if err != nil {
-		p.log.Warn("grant refused", "reason", err.Error())
+	g := p.acceptGrant(envelope)
+	if g == nil {
 		return false
 	}
-	p.grant.Store(g)
-	p.log.Info("grant accepted", "serial", g.Serial)
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		if servedInThisStep(e) {
@@ -248,7 +281,7 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 // certificate, offering HTTP/2 and HTTP/1.1, or, if it is the authority's,
 // the challenge certificate.
 func (p *portal) configForClient(hello *tls.ClientHelloInfo, certs certSource) (*tls.Config, error) {
-	n, _, ok := gate(hello.ServerName, p.grant.Load())
+	n, _, ok := gate(hello.ServerName, p.inForce())
 	if !ok {
 		return nil, errRefused
 	}
@@ -275,7 +308,7 @@ func (p *portal) serving() []names.Name {
 		return nil
 	}
 	var out []names.Name
-	for _, n := range servedNames(p.grant.Load()) {
+	for _, n := range servedNames(p.inForce()) {
 		if certs.has(n) {
 			out = append(out, n)
 		}

@@ -1,0 +1,94 @@
+package blue
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/state"
+)
+
+// memoryFile is blue's memory in its state directory: what it last accepted,
+// its time floor, and its refusals (SPEC §4).
+const (
+	memoryFile = "memory.json"
+	maxMemory  = 4 << 10
+)
+
+// errMemory is returned by New for a memory file that cannot be trusted.
+// Starting from nothing would forget the serial numbers, so blue does not.
+var errMemory = errors.New("blue: the memory file in the state directory cannot be read")
+
+// memory is the content of memoryFile.
+type memory struct {
+	Grant       grant.Accepted `json:"grant"`
+	Statement   grant.Accepted `json:"statement"`
+	Floor       int64          `json:"floor"` // the floor's value when written, seconds since 1970
+	Refused     uint64         `json:"refused"`
+	LastRefusal *grant.Refusal `json:"last_refusal,omitempty"`
+}
+
+// readMemory reads the memory in dir. A missing file is an empty memory; a
+// file that is too large, does not parse strictly, or holds an impossible
+// value is an error.
+func readMemory(dir *state.Dir) (memory, error) {
+	data, err := dir.Read(memoryFile, maxMemory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return memory{}, nil
+	}
+	if err != nil {
+		return memory{}, fmt.Errorf("%w: %w", errMemory, err)
+	}
+	var m memory
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return memory{}, errMemory
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return memory{}, errMemory
+	}
+	if !m.valid() {
+		return memory{}, errMemory
+	}
+	return m, nil
+}
+
+// valid reports whether m holds only values blue itself could have written.
+func (m memory) valid() bool {
+	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 {
+		return false
+	}
+	if (m.Grant.Serial == 0) != (m.Grant.Hash == "") || (m.Statement.Serial == 0) != (m.Statement.Hash == "") {
+		return false
+	}
+	if r := m.LastRefusal; r != nil {
+		if (r.What != "grant" && r.What != "statement") || !fixedText(r.Reason) || m.Refused == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// fixedText reports whether s is 1 to 100 printable ASCII bytes, the form of
+// a recorded reason.
+func fixedText(s string) bool {
+	if len(s) < 1 || len(s) > 100 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// encode returns m as it is written to memoryFile.
+func (m memory) encode() ([]byte, error) {
+	return json.Marshal(m)
+}
