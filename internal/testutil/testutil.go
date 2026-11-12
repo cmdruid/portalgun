@@ -109,3 +109,11 @@ func (p *Pebble) Stop() error {
 	}
 	return p.stop()
 }
+
+// QuietPort returns a loopback TCP port that is free now and lies below the
+// range the kernel gives out by itself, so that no other process asking for
+// "any port" can be handed it before the caller binds it. Use it for a port
+// that a test chooses first and something binds later.
+func QuietPort() (int, error) {
+	return quietPort()
+}

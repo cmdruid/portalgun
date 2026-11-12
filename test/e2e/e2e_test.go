@@ -42,7 +42,10 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(workDir)
-	if tlsPort, err = freeTCPPort(); err != nil {
+	// Each test binds this port in turn, and the authority connects to it.
+	// It is chosen outside the range the kernel hands out by itself, so
+	// that no other test process can be given it between two of ours.
+	if tlsPort, err = testutil.QuietPort(); err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: free port:", err)
 		return 1
 	}

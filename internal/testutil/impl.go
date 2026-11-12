@@ -2,12 +2,14 @@ package testutil
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -307,4 +309,37 @@ func (p *Pebble) log() string {
 		return ""
 	}
 	return string(b)
+}
+
+// quietPort tries ports below the kernel's own range until one binds.
+func quietPort() (int, error) {
+	low := 32768
+	if b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range"); err == nil {
+		if f := strings.Fields(string(b)); len(f) == 2 {
+			if n, err := strconv.Atoi(f[0]); err == nil {
+				low = n
+			}
+		}
+	}
+	const floor = 10000
+	if low-floor < 1000 {
+		// The kernel's range leaves no room below it; fall back.
+		return freePort()
+	}
+	var last error
+	for range 200 {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(low-floor)))
+		if err != nil {
+			return 0, err
+		}
+		port := floor + int(n.Int64())
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			last = err
+			continue
+		}
+		l.Close()
+		return port, nil
+	}
+	return 0, last
 }

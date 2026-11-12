@@ -187,13 +187,29 @@ func TestCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("portal-red init: exit %d: %s", code, out)
 	}
 	tunnelKey := strings.TrimSpace(out)
-	var redLog syncBuffer
+	var redLog, blueLog syncBuffer
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("portal-red log:\n%s\nportal-blue log:\n%s\nauthority log:\n%s", redLog.String(), blueLog.String(), authority.Log())
+		}
+	})
+	redEnded := make(chan int, 1)
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen},
+		redEnded <- redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
+	// A service that could not start says so here, not thirty seconds later
+	// as a push without an answer.
+	stillRunning := func() {
+		t.Helper()
+		select {
+		case code := <-redEnded:
+			t.Fatalf("portal-red run ended with status %d:\n%s", code, redLog.String())
+		default:
+		}
+	}
 
 	// Proves SPEC §9: a change is kept and reported as pending when red cannot be reached, and `push` sends it later.
 	far.down = true
@@ -202,7 +218,10 @@ func TestCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("an unreachable red was not reported as pending:\n%s", out)
 	}
 	far.down = false
-	must(0, "push")
+	if code, out := portalgun("push"); code != 0 {
+		stillRunning()
+		t.Fatalf("portalgun push: exit %d:\n%s", code, out)
+	}
 
 	// Pairing (SPEC §4): the invite goes to the private machine, the pairing string comes back.
 	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
@@ -219,18 +238,12 @@ func TestCommandsEndToEnd(t *testing.T) {
 	pair := strings.TrimSpace(out)
 	must(0, "blue", "add", "private", "--red", "red1", "--pair", pair)
 
-	var blueLog syncBuffer
 	running.Add(1)
 	go func() {
 		defer running.Done()
 		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("portal-red log:\n%s\nportal-blue log:\n%s\nauthority log:\n%s", redLog.String(), blueLog.String(), authority.Log())
-		}
-	})
 
 	// A static name: pending until its records are found.
 	out = must(0, "name", "add", cmdName, "--blue", "private", "--mode", "open", "--port", port)

@@ -93,7 +93,18 @@ ok "built portalgun, portal-red and portal-blue without cgo"
 # with their own settings for the variables it ends with.
 # ======================================================================
 
-TLS_PORT=$(freeport)
+# Red binds this port some seconds from now. It is taken from below the
+# range the kernel hands out by itself, so nothing else is given it meanwhile.
+TLS_PORT=$(python3 -I -c 'import random, socket
+while True:
+    p = random.randrange(10000, 30000)
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", p))
+    except OSError:
+        continue
+    print(p)
+    break')
 mkdir "$WORK/standin-dir"
 step "stand-in"
 background standin.log "$BIN/standin" --dir "$WORK/standin-dir" --tls-port "$TLS_PORT"
