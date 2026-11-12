@@ -51,6 +51,12 @@ type connRecord struct {
 // before the server has it, and removed when the server closes it or, for
 // one the server gave up to a WebSocket (hijacked), when the handler that
 // took it has returned, since the proxy closes it then.
+//
+// Registration and sweep are ordered by mu: each reads the grant in force
+// while it holds mu. A grant is put in force before its sweep runs, so a
+// connection registered before the sweep takes mu is looked at by it, and
+// one registered after reads the new grant: none is recorded under a grant
+// that a sweep has already passed.
 type browserConns struct {
 	mu    sync.Mutex
 	conns map[*tls.Conn]connRecord
@@ -60,16 +66,17 @@ func newBrowserConns() *browserConns {
 	return &browserConns{conns: make(map[*tls.Conn]connRecord)}
 }
 
-// add records c, opened for n, as g serves n now. If g does not serve n, c
-// is not recorded and add returns false: the caller closes it.
-func (b *browserConns) add(c *tls.Conn, n names.Name, g *grant.Grant) bool {
-	s := servedAsIn(g, n)
+// add records c, opened for n, as the grant in force (inForce, read under
+// mu) serves n at this moment. If it does not serve n, c is not recorded and
+// add returns false: the caller closes it.
+func (b *browserConns) add(c *tls.Conn, n names.Name, inForce func() *grant.Grant) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := servedAsIn(inForce(), n)
 	if !s.ok {
 		return false
 	}
-	b.mu.Lock()
 	b.conns[c] = connRecord{name: n, served: s}
-	b.mu.Unlock()
 	return true
 }
 
@@ -100,13 +107,14 @@ func (b *browserConns) handlerDone(c *tls.Conn) {
 	b.mu.Unlock()
 }
 
-// sweep closes every connection whose name g no longer serves as it did when
-// the connection was opened (stillServed), and forgets it. It returns how
-// many it closed.
-func (b *browserConns) sweep(g *grant.Grant, log *slog.Logger) int {
+// sweep closes every connection whose name the grant in force (inForce,
+// read under mu) no longer serves as it did when the connection was opened
+// (stillServed), and forgets it. It returns how many it closed.
+func (b *browserConns) sweep(inForce func() *grant.Grant, log *slog.Logger) int {
 	var gone []*tls.Conn
 	var gonenames []names.Name
 	b.mu.Lock()
+	g := inForce()
 	for c, r := range b.conns {
 		if !stillServed(r.served, g, r.name) {
 			gone = append(gone, c)
@@ -153,7 +161,7 @@ func (p *portal) sweepConns() {
 	reg := p.conns
 	p.mu.Unlock()
 	if reg != nil {
-		reg.sweep(p.inForce(), p.log)
+		reg.sweep(p.inForce, p.log)
 	}
 }
 

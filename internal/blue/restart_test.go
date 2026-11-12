@@ -467,7 +467,7 @@ func TestAlarmKindsHaveRoom(t *testing.T) {
 	}
 	// Nothing runs the alarm program yet: every alarm waits.
 	for i := range 20 {
-		p.alarmCondition(alarmCertificate, "n"+string(rune('a'+i))+".example.test", true)
+		p.alarmCondition(alarmCertificate, "n"+string(rune('a'+i))+".example.test", true, p.clock.Elapsed())
 	}
 	p.raise(alarmRefused, "grant")
 	p.raise(alarmClockBehind, "")

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
@@ -130,16 +131,17 @@ type alarmEntry struct {
 	word  string
 }
 
-// alarmCondition looks at a condition of kind: present or not. For
+// alarmCondition looks at a condition of kind: present or not at at, the
+// measured time of the reading the condition was judged from. For
 // certificate, word is the name and each name is judged on its own.
-func (p *portal) alarmCondition(kind, word string, present bool) {
+func (p *portal) alarmCondition(kind, word string, present bool, at time.Duration) {
 	key := kind
 	if kind == alarmCertificate {
 		key = kind + " " + word
 	}
 	p.amu.Lock()
 	e := p.alarmStates[key]
-	s, raise := e.state.observe(present, p.clock.Elapsed())
+	s, raise := e.state.observe(present, at)
 	if !present && !s.raised {
 		delete(p.alarmStates, key)
 	} else {
@@ -180,8 +182,9 @@ func (p *portal) alarmPoke(kind string) {
 }
 
 // alarmCertificates looks at the certificate alarm of every name: those in
-// troubled have its cause, every other name it has seen before does not.
-func (p *portal) alarmCertificates(troubled []names.Name) {
+// troubled have its cause, every other name it has seen before does not,
+// as judged at at.
+func (p *portal) alarmCertificates(troubled []names.Name, at time.Duration) {
 	in := make(map[string]bool, len(troubled))
 	for _, n := range troubled {
 		in[n.String()] = true
@@ -198,10 +201,10 @@ func (p *portal) alarmCertificates(troubled []names.Name) {
 	}
 	p.amu.Unlock()
 	for _, n := range troubled {
-		p.alarmCondition(alarmCertificate, n.String(), true)
+		p.alarmCondition(alarmCertificate, n.String(), true, at)
 	}
 	for _, w := range gone {
-		p.alarmCondition(alarmCertificate, w, false)
+		p.alarmCondition(alarmCertificate, w, false, at)
 	}
 }
 
@@ -347,19 +350,26 @@ func (p *portal) checkLoop(ctx context.Context) {
 	}
 }
 
-// checkAlarms looks at every condition of blue's alarm once.
+// checkAlarms looks at every condition of blue's alarm once, all judged
+// from one reading of the clock, taken with the floor: the wall time and the
+// measured time are never read apart for one judgement.
 func (p *portal) checkAlarms() {
 	p.mu.Lock()
-	behind := p.floor.ClockBehind(p.clock, clockSlack)
+	r := clock.Read(p.clock)
+	behind := p.floor.ClockBehindAt(r, clockSlack)
+	now := p.floor.NowAt(r)
 	created, signedAt := p.mem.StateCreated, p.mem.GrantSigned
 	certs := p.certs
 	p.mu.Unlock()
-	p.alarmCondition(alarmClockBehind, "", behind)
+	p.alarmCondition(alarmClockBehind, "", behind, r.Elapsed)
 
-	g := p.inForce()
-	now := p.blueNow()
+	// The grant in force at that reading (inForce, at the time now).
+	g := p.grant.Load()
+	if g != nil && now >= g.Expires {
+		g = nil
+	}
 	overdue, word := grantOverdue(signedAt, created, now)
-	p.alarmCondition(alarmGrantOverdue, word, overdue)
+	p.alarmCondition(alarmGrantOverdue, word, overdue, r.Elapsed)
 
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)
@@ -378,7 +388,7 @@ func (p *portal) checkAlarms() {
 			troubled = append(troubled, n)
 		}
 	}
-	p.alarmCertificates(troubled)
+	p.alarmCertificates(troubled, r.Elapsed)
 	// The certificate rules that depend on time passing run here too
 	// (restartUrgent): this loop already looks every AlarmEvery.
 	certs.tick()

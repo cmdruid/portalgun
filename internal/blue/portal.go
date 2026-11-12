@@ -94,6 +94,13 @@ type portal struct {
 	conns *browserConns
 	// waited, if set by a test, is told each wait before a reconnection.
 	waited func(time.Duration)
+	// registering, if set by a test, is called by each browser connection's
+	// handshake goroutine once its handshake is done and before the
+	// connection is recorded in the registry.
+	registering atomic.Pointer[func()]
+	// admit counts the requests in flight across every tunnel, against
+	// MaxRequests.
+	admit admission
 
 	// reportNudge and checkNudge tell the reporting goroutine and the
 	// alarm's checks that something changed, and servedNudge the loop that
@@ -176,14 +183,14 @@ func newPortal(cfg Config) (*portal, error) {
 // timeNow is blue's time with the wall clock's precision: the later of the
 // wall clock and the time floor.
 func (p *portal) timeNow() time.Time {
-	wall := p.clock.Now()
 	p.mu.Lock()
-	floor := p.floor.Value(p.clock)
+	r := clock.Read(p.clock)
+	floor := p.floor.ValueAt(r)
 	p.mu.Unlock()
-	if floor > wall.Unix() {
+	if floor > r.Wall.Unix() {
 		return time.Unix(floor, 0)
 	}
-	return wall
+	return r.Wall
 }
 
 func (p *portal) dial(ctx context.Context) (net.Conn, error) {
@@ -287,11 +294,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	// Config.Clock, which only blue's rules about grants read.
 	fwd := newForwarder(p.log, lim, time.Now)
 	h := &handler{p: p, fwd: fwd, conns: reg}
-	hsConfig := &tls.Config{
-		MinVersion:         tls.VersionTLS12,
-		NextProtos:         []string{"h2", "http/1.1"},
-		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) },
-	}
+	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{
 		Handler: h,
 		// Blue completes each handshake itself, within HandshakeLimit
@@ -307,6 +310,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 		ReadHeaderTimeout: lim.header,
 		IdleTimeout:       lim.idle,
 		MaxHeaderBytes:    lim.maxHeaderBytes,
+		HTTP2:             http2Config(lim),
 		// The server's own log holds what clients sent; it is dropped.
 		ErrorLog:    log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -343,15 +347,20 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 				return
 			}
 			handshakes.Go(func() {
-				tc, ok := handshake(ctx, c, hsConfig, lim.handshake, time.Now)
+				tc, ok := handshake(ctx, c, configFor, lim, time.Now)
 				if !ok {
 					return
 				}
 				// The connection is recorded under its name before the
-				// server has it, as the grant in force serves the name now;
-				// if it no longer does, the connection is closed at once.
+				// server has it, as the grant in force serves the name at
+				// the moment of recording, read under the registry's lock
+				// (browserConns); if it no longer does, the connection is
+				// closed at once.
 				n, err := names.FromHandshake(tc.ConnectionState().ServerName)
-				if err != nil || !reg.add(tc, n, p.inForce()) {
+				if hook := p.registering.Load(); hook != nil {
+					(*hook)()
+				}
+				if err != nil || !reg.add(tc, n, p.inForce) {
 					closeNow(tc)
 					return
 				}
@@ -434,9 +443,9 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 
 // configForClient is the gate at the handshake: the hello's server name must
 // be a valid name that the grant in force serves; otherwise the handshake
-// ends without a certificate. A hello that passes gets the name's
-// certificate, offering HTTP/2 and HTTP/1.1, or, if it is the authority's,
-// the challenge certificate.
+// ends without a certificate, and with nothing written (handshake). A hello
+// that passes gets the name's certificate, offering HTTP/2 and HTTP/1.1, or,
+// if it is the authority's, the challenge certificate.
 func (p *portal) configForClient(hello *tls.ClientHelloInfo, certs certSource) (*tls.Config, error) {
 	n, _, ok := gate(hello.ServerName, p.inForce())
 	if !ok {

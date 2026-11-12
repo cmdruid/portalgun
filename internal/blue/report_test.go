@@ -25,6 +25,40 @@ func (f *fixture) sendRefused() {
 	f.sendEnvelope(grantFor(f.t, f.admin, f.redID.Public(), f.serial+100, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, nil))
 }
 
+// Proves SPEC §4 ("blue signs its reports", with this version's SendTimeout): a report that red does not take in time ends the tunnel, with one fixed log line, and blue connects again by its ordinary rule.
+func TestReportSendTimeout(t *testing.T) {
+	f := startFixture(t, fixtureOpts{noTunnel: true, config: func(c *Config) {
+		fastReports(time.Millisecond, time.Millisecond)(c)
+		c.SendTimeout = 200 * time.Millisecond
+	}})
+	var r *tunnel.Red
+	select {
+	case r = <-f.tunnels:
+	case <-time.After(within):
+		t.Fatal("red: no tunnel")
+	}
+	// Red takes blue's hello and then reads nothing more, though it keeps
+	// the tunnel alive.
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if m, err := r.Receive(ctx); err != nil || m.Type != tunnel.TypeHello {
+		t.Fatalf("hello: %v", err)
+	}
+	testutil.Eventually(t, within, "the tunnel ended for a report not taken", func() bool {
+		return f.log.count(msgReportNotTaken) == 1
+	})
+	select {
+	case <-r.Done():
+	case <-time.After(within):
+		t.Fatal("the tunnel was not closed")
+	}
+	select {
+	case <-f.tunnels:
+	case <-time.After(within):
+		t.Fatal("blue did not connect again")
+	}
+}
+
 // fastReports sets the report timers in milliseconds.
 func fastReports(soon, every time.Duration) func(*Config) {
 	return func(c *Config) { c.ReportSoon, c.ReportEvery = soon, every }

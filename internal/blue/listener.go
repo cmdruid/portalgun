@@ -5,25 +5,56 @@ import (
 	"crypto/tls"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // handshake completes the TLS handshake on a browser's stream c, as a server
-// with cfg, and returns the TLS connection. The whole handshake, from the
-// first byte of the hello to the client's last message, must end within
-// limit of the call (SPEC §11): a stream on which no hello arrives, or a
-// handshake that stalls midway, is closed then, as is one that fails or is
-// refused, and so is every stream once ctx ends.
+// with the configuration configFor gives for its hello, and returns the TLS
+// connection. The whole handshake, from the first byte of the hello to the
+// client's last message, must end within the handshake limit of the call
+// (SPEC §11): a stream on which no hello arrives, or a handshake that stalls
+// midway, is closed then, as is one that fails or is refused, and so is
+// every stream once ctx ends.
+//
+// A challenge handshake (isChallengeHello: the authority's validation, which
+// is through in well under a second) has a shorter limit of its own: as soon
+// as its hello is read, the deadline is brought forward to the challenge
+// limit from then, so that a stranger's stalled one cannot hold one of the
+// name's few challenge places at red for the whole handshake limit.
+//
+// A hello that configFor refuses (a name not served) gets nothing: the
+// stream is closed without a byte written, not even an alert, as red closes
+// what it refuses, so that refusals look alike (SPEC §11). The refusal is
+// decided from the hello before anything is written; once it is, quietConn
+// lets nothing more through.
 //
 // http.Server would bound a handshake by the smallest of its read limits
 // (Server.tlsHandshakeTimeout: ReadHeaderTimeout here) and nothing else, so
 // blue does the handshake itself and hands the server finished connections.
-func handshake(ctx context.Context, c net.Conn, cfg *tls.Config, limit time.Duration, now func() time.Time) (*tls.Conn, bool) {
-	if err := c.SetDeadline(now().Add(limit)); err != nil {
+func handshake(ctx context.Context, c net.Conn, configFor func(*tls.ClientHelloInfo) (*tls.Config, error), lim limits, now func() time.Time) (*tls.Conn, bool) {
+	deadline := now().Add(lim.handshake)
+	if err := c.SetDeadline(deadline); err != nil {
 		_ = c.Close()
 		return nil, false
 	}
-	tc := tls.Server(c, cfg)
+	qc := &quietConn{Conn: c}
+	cfg := &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		conf, err := configFor(hello)
+		if err != nil {
+			qc.mute.Store(true)
+			return nil, err
+		}
+		if isChallengeHello(hello) {
+			if d := now().Add(lim.challengeHandshake); d.Before(deadline) {
+				if err := c.SetDeadline(d); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return conf, nil
+	}}
+	tc := tls.Server(qc, cfg)
 	if err := tc.HandshakeContext(ctx); err != nil {
 		_ = c.Close()
 		return nil, false
@@ -33,6 +64,21 @@ func handshake(ctx context.Context, c net.Conn, cfg *tls.Config, limit time.Dura
 		return nil, false
 	}
 	return tc, true
+}
+
+// quietConn is a browser's stream under its TLS connection. Once mute is
+// set, when the hello's name has been refused, nothing more is written to
+// the stream.
+type quietConn struct {
+	net.Conn
+	mute atomic.Bool
+}
+
+func (c *quietConn) Write(p []byte) (int, error) {
+	if c.mute.Load() {
+		return 0, errRefused
+	}
+	return c.Conn.Write(p)
 }
 
 // streamListener is the one listener the TLS server for browsers serves on.

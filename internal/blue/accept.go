@@ -1,6 +1,7 @@
 package blue
 
 import (
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/signed"
 )
@@ -143,10 +144,11 @@ func (p *portal) remember(change func(*memory), signed int64, file string, envel
 // of the memory, and when Run ends.
 func (p *portal) refuse(what string, serial int64, err error) {
 	why := reason(err)
-	now := p.clock.Elapsed()
 	p.mu.Lock()
+	r := clock.Read(p.clock)
+	now := r.Elapsed
 	p.mem.Refused++
-	p.mem.LastRefusal = &grant.Refusal{What: what, Serial: max(serial, 0), Reason: why, Time: p.floor.Now(p.clock)}
+	p.mem.LastRefusal = &grant.Refusal{What: what, Serial: max(serial, 0), Reason: why, Time: p.floor.NowAt(r)}
 	due := !p.refusalOutSet || now-p.refusalOut >= p.cfg.refusalWriteEvery()
 	unlogged := p.refusalsUnlogged
 	if due {
@@ -245,12 +247,13 @@ func (p *portal) persist(m memory, floor grant.Floor) error {
 // accepted. Nothing is refused on that account.
 func (p *portal) checkClock() {
 	p.mu.Lock()
-	behind := p.floor.ClockBehind(p.clock, clockSlack)
+	r := clock.Read(p.clock)
+	behind := p.floor.ClockBehindAt(r, clockSlack)
 	p.mu.Unlock()
 	if behind {
 		p.log.Warn("clock is behind the time floor")
 	}
-	p.alarmCondition(alarmClockBehind, "", behind)
+	p.alarmCondition(alarmClockBehind, "", behind, r.Elapsed)
 }
 
 // status returns a copy of the memory as it stands.

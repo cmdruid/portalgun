@@ -41,6 +41,7 @@ const (
 	ruleUnreachable = "service cannot be reached"
 	ruleBadAnswer   = "service answer refused"
 	ruleServiceWait = "service did not answer in time"
+	ruleBusy        = "too many requests in flight"
 )
 
 var (
@@ -79,6 +80,18 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.active.Add(1)
 	h.mu.Unlock()
 	defer h.active.Done()
+
+	// Whatever is written for this request, blue's own answers included,
+	// must be taken by the browser within WriteStall (stallWriter).
+	_ = http.NewResponseController(w).SetWriteDeadline(h.fwd.now().Add(h.fwd.lim.writeStall))
+	// At most MaxRequests in flight in the portal; a WebSocket counts until
+	// its handler returns, which is when it closes.
+	if !h.p.admit.enter(h.fwd.lim.maxRequests) {
+		h.p.admit.refused(h.fwd.log, h.fwd.now())
+		fixed(w, http.StatusServiceUnavailable, bodyClosing)
+		return
+	}
+	defer h.p.admit.leave()
 
 	name, port, ok := h.p.route(r)
 	if !ok {
@@ -440,6 +453,7 @@ func (f *forwarder) logAnswer(name names.Name, code int, rule string) {
 
 func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target) {
 	ex := &exchange{target: t, w: w}
+	sw := newStallWriter(w, f.lim.writeStall, f.now)
 	out := r.WithContext(context.WithValue(r.Context(), exchangeKey{}, ex))
 	// After an upgrade there is no request body rule; an upgrade request's
 	// body is not metered, so that no read deadline of blue's is left on a
@@ -459,7 +473,7 @@ func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target) {
 			f.logAnswer(t.name, http.StatusRequestTimeout, ruleSlowBody)
 		}
 	}()
-	f.proxy.ServeHTTP(w, out)
+	f.proxy.ServeHTTP(sw, out)
 }
 
 func (f *forwarder) close() {

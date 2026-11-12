@@ -141,10 +141,19 @@ func FloorFrom(saved int64, c clock.Clock) Floor {
 // it was set to plus the whole seconds measured since. The zero Floor gives
 // 0. It is what a portal writes to disk.
 func (f Floor) Value(c clock.Clock) int64 {
+	return f.valueAt(c.Elapsed())
+}
+
+// ValueAt is Value at the moment r was read.
+func (f Floor) ValueAt(r clock.Reading) int64 {
+	return f.valueAt(r.Elapsed)
+}
+
+func (f Floor) valueAt(elapsed time.Duration) int64 {
 	if !f.set {
 		return 0
 	}
-	d := c.Elapsed() - f.at
+	d := elapsed - f.at
 	if d <= 0 {
 		return f.base
 	}
@@ -156,17 +165,23 @@ func (f Floor) Value(c clock.Clock) int64 {
 }
 
 // Now returns the portal's time, in seconds since 1970: the later of the
-// floor's Value and the wall clock.
+// floor's Value and the wall clock, both from one reading of c.
 func (f Floor) Now(c clock.Clock) int64 {
-	return max(f.Value(c), c.Now().Unix())
+	return f.NowAt(clock.Read(c))
+}
+
+// NowAt is Now at the moment r was read.
+func (f Floor) NowAt(r clock.Reading) int64 {
+	return max(f.ValueAt(r), r.Wall.Unix())
 }
 
 // Raise returns the floor after the portal accepted something signed at
 // signed: RaisedFloor of signed, the floor's present Value and the wall
-// clock, measured from this moment. It never lowers the floor, and never
-// lifts it past the portal's own time (Now).
+// clock, measured from this moment, all from one reading of c. It never
+// lowers the floor, and never lifts it past the portal's own time (Now).
 func (f Floor) Raise(signed int64, c clock.Clock) Floor {
-	return Floor{base: RaisedFloor(signed, f.Value(c), c.Now().Unix()), at: c.Elapsed(), set: true}
+	r := clock.Read(c)
+	return Floor{base: RaisedFloor(signed, f.ValueAt(r), r.Wall.Unix()), at: r.Elapsed, set: true}
 }
 
 // RaisedFloor is the rule of Raise (SPEC §4): the floor's value after the
@@ -184,12 +199,18 @@ func RaisedFloor(signed, floor, wall int64) int64 {
 
 // ClockBehind reports whether the wall clock is more than slack seconds
 // earlier than the floor's Value: the clock has been set back, or was wrong
-// when something was accepted.
+// when something was accepted. Both are taken from one reading of c, so that
+// a clock set, or moved, between two reads cannot decide it.
 func (f Floor) ClockBehind(c clock.Clock, slack int64) bool {
+	return f.ClockBehindAt(clock.Read(c), slack)
+}
+
+// ClockBehindAt is ClockBehind at the moment r was read.
+func (f Floor) ClockBehindAt(r clock.Reading, slack int64) bool {
 	if !f.set {
 		return false
 	}
-	limit := f.Value(c)
+	limit := f.ValueAt(r)
 	switch {
 	case slack > 0 && limit < math.MinInt64+slack:
 		limit = math.MinInt64
@@ -198,7 +219,7 @@ func (f Floor) ClockBehind(c clock.Clock, slack int64) bool {
 	default:
 		limit -= slack
 	}
-	return c.Now().Unix() < limit
+	return r.Wall.Unix() < limit
 }
 
 // accept applies the checks in their order. oldest is the grant's

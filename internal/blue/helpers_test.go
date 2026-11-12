@@ -307,6 +307,9 @@ type fakeCerts struct {
 	// failing makes every attempt fail, as an authority that cannot be
 	// reached would.
 	failing bool
+	// challengeCert, if set, is the certificate a challenge hello gets, as
+	// while the authority validates a name. Guarded by mu.
+	challengeCert *tls.Certificate
 	// now is blue's time, for the attempts; changed is told of each.
 	now     func() time.Time
 	changed func()
@@ -357,11 +360,14 @@ func (f *fakeCerts) failAgain() {
 }
 
 func (f *fakeCerts) certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.Certificate, error) {
-	if isChallengeHello(hello) {
-		return nil, errNotChallenge
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if isChallengeHello(hello) {
+		if f.challengeCert != nil {
+			return f.challengeCert, nil
+		}
+		return nil, errNotChallenge
+	}
 	c, ok := f.certs[n]
 	if !ok {
 		return nil, errNoCertificate

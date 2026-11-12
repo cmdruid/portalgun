@@ -77,6 +77,8 @@ type Server struct {
 	mu     sync.Mutex
 	closed bool
 	conns  map[*net.UnixConn]struct{}
+	// done is closed by Close, to end a wait between two accepts.
+	done chan struct{}
 }
 
 // Listen makes the socket at cfg.Path and starts serving it.
@@ -173,6 +175,7 @@ func Listen(cfg Config) (*Server, error) {
 		log:   lg,
 		slots: make(chan struct{}, cfg.MaxConns),
 		conns: make(map[*net.UnixConn]struct{}),
+		done:  make(chan struct{}),
 	}
 	s.cfg.Path = path
 	s.wg.Add(1)
@@ -211,24 +214,45 @@ func clearStale(path string) error {
 // Path returns the socket's absolute path.
 func (s *Server) Path() string { return s.cfg.Path }
 
+// The wait after an accept that failed: it starts at acceptBackoffMin and
+// doubles, up to acceptBackoffMax, while accepts keep failing.
+const (
+	acceptBackoffMin = 5 * time.Millisecond
+	acceptBackoffMax = time.Second
+)
+
+// accept takes callers until Close. An accept that fails for any reason but
+// the listener's closing (a shortage of file descriptors, EMFILE or ENFILE;
+// a caller gone before it was taken, ECONNABORTED; and the like) is tried
+// again after a short wait, as red's accept loop and net/http do: a brief
+// shortage must not leave the service running with a dead control socket.
+// The first failure of a run of them is logged once.
 func (s *Server) accept() {
 	defer s.wg.Done()
+	var backoff time.Duration
 	for {
 		c, err := s.ln.AcceptUnix()
 		if err != nil {
 			s.mu.Lock()
 			closed := s.closed
 			s.mu.Unlock()
-			if closed {
+			if closed || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
+			if backoff == 0 {
+				s.log.Warn("control socket could not accept a caller; trying again")
 			}
-			s.log.Warn("control socket stopped accepting")
-			return
+			backoff = min(max(2*backoff, acceptBackoffMin), acceptBackoffMax)
+			t := time.NewTimer(backoff)
+			select {
+			case <-t.C:
+			case <-s.done:
+				t.Stop()
+				return
+			}
+			continue
 		}
+		backoff = 0
 		select {
 		case s.slots <- struct{}{}:
 		default:
@@ -333,6 +357,7 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.closed = true
+	close(s.done)
 	err := s.ln.Close()
 	for c := range s.conns {
 		_ = c.Close()

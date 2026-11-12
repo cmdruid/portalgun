@@ -120,6 +120,12 @@ type h2Conn struct {
 
 func (f *fixture) rawH2(t *testing.T) *h2Conn {
 	t.Helper()
+	return f.rawH2With(t)
+}
+
+// rawH2With is rawH2 with settings sent as the browser's own.
+func (f *fixture) rawH2With(t *testing.T, settings ...http2.Setting) *h2Conn {
+	t.Helper()
 	tc, err := f.dialTLS(ctxWithin(t), "app.example.test", "h2")
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +139,7 @@ func (f *fixture) rawH2(t *testing.T) *h2Conn {
 		t.Fatal(err)
 	}
 	c := &h2Conn{t: t, tc: tc, fr: http2.NewFramer(tc, tc), dec: hpack.NewDecoder(4096, nil)}
-	if err := c.fr.WriteSettings(); err != nil {
+	if err := c.fr.WriteSettings(settings...); err != nil {
 		t.Fatal(err)
 	}
 	for {

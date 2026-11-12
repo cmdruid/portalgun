@@ -250,12 +250,23 @@ func TestLimitsDefaults(t *testing.T) {
 	want := limits{
 		handshake: 15 * time.Second, header: 15 * time.Second, idle: 2 * time.Minute,
 		maxHeaderBytes: 64 << 10, serviceWait: 120 * time.Second, bodyRate: 1000, bodyWindow: 30 * time.Second,
+		challengeHandshake: 5 * time.Second, maxStreams: 100, writeStall: 30 * time.Second, pingTimeout: 15 * time.Second,
+		maxRequests: 1000,
 	}
 	if got != want {
 		t.Fatalf("defaults %+v; want %+v", got, want)
 	}
-	set := Config{HandshakeLimit: 1, HeaderLimit: 2, IdleLimit: 3, MaxHeaderBytes: 4, ServiceWait: 5, BodyRate: 6, BodyWindow: 7}.limits()
-	if set != (limits{1, 2, 3, 4, 5, 6, 7}) {
+	set := Config{
+		HandshakeLimit: 1, HeaderLimit: 2, IdleLimit: 3, MaxHeaderBytes: 4, ServiceWait: 5, BodyRate: 6, BodyWindow: 7,
+		ChallengeHandshakeLimit: 8, MaxStreams: 9, WriteStall: 10, PingTimeout: 11, MaxRequests: 12,
+	}.limits()
+	if set != (limits{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}) {
 		t.Fatalf("set %+v", set)
+	}
+	if got := (Config{}).sendTimeout(); got != 10*time.Second {
+		t.Fatalf("send timeout %v", got)
+	}
+	if got := (Config{SendTimeout: 13}).sendTimeout(); got != 13 {
+		t.Fatalf("send timeout %v", got)
 	}
 }

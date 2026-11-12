@@ -168,8 +168,9 @@ func TestHandshakeGate(t *testing.T) {
 				t.Fatal("handshake completed")
 			}
 			t.Logf("refused: %v", err)
-			if !isRemoteRefusal(err) {
-				t.Fatalf("handshake failed on the client's side, not blue's: %v", err)
+			// Proves SPEC §11: a refused name gets nothing, not even an alert: blue closes the stream, as red does.
+			if !isSilentRefusal(err) {
+				t.Fatalf("handshake did not end in a silent close: %v", err)
 			}
 		})
 	}

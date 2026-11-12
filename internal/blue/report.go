@@ -2,6 +2,7 @@ package blue
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,10 @@ const (
 	defaultReportSoon  = 10 * time.Second
 	defaultAlarmEvery  = time.Minute
 )
+
+// msgReportNotTaken is the one line logged when a report is not taken by red
+// within SendTimeout, and the tunnel is ended for it.
+const msgReportNotTaken = "tunnel ended: red did not take a report in time"
 
 // reportInput is everything a report is made from, taken in one moment.
 type reportInput struct {
@@ -199,8 +204,21 @@ func (p *portal) sendReport(ctx context.Context, tb *tunnel.Blue, signer signed.
 		p.log.Warn("report not sent", "reason", "it could not be signed")
 		return
 	}
-	if err := tb.Send(ctx, tunnel.Message{Type: tunnel.TypeReport, Envelope: env}); err != nil {
-		if ctx.Err() == nil {
+	// Each send is bounded: a red that keeps the tunnel alive but does not
+	// read its control stream would otherwise stall reporting for good,
+	// without a word. A send not done in time ends the tunnel; blue then
+	// connects again by its ordinary rule (reconnect).
+	sctx, cancel := context.WithTimeout(ctx, p.cfg.sendTimeout())
+	err = tb.Send(sctx, tunnel.Message{Type: tunnel.TypeReport, Envelope: env})
+	timedOut := errors.Is(sctx.Err(), context.DeadlineExceeded)
+	cancel()
+	if err != nil {
+		switch {
+		case ctx.Err() != nil:
+		case timedOut:
+			p.log.Warn(msgReportNotTaken)
+			_ = tb.Close()
+		default:
 			p.log.Warn("report not sent", "reason", "the tunnel did not take it")
 		}
 		return

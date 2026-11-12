@@ -156,6 +156,35 @@ type Config struct {
 	// 1000 bytes a second and 30 seconds.
 	BodyRate   int
 	BodyWindow time.Duration
+	// ChallengeHandshakeLimit is how long a handshake whose hello offers the
+	// certificate-challenge protocol alone (the authority's validation,
+	// which is through in well under a second) may take, from the moment
+	// red opens its stream; the deadline is shortened to it as soon as the
+	// hello is read. Zero means 5 seconds.
+	ChallengeHandshakeLimit time.Duration
+	// MaxStreams is the most streams one HTTP/2 connection may have open
+	// at once. Zero means 100.
+	MaxStreams int
+	// WriteStall is how long a response may go without making progress:
+	// when no piece of it (at most 4 kB) can be written to the
+	// browser's stream (HTTP/2) or connection (HTTP/1.1) for that long, the
+	// stream is reset or the connection closed. It is not a limit on how
+	// long a response may take: one that keeps moving is never cut. It is
+	// also how long an HTTP/2 connection may go without writing a byte
+	// while it has something to write. Zero means 30 seconds.
+	WriteStall time.Duration
+	// PingTimeout is how long an HTTP/2 connection waits for the answer to
+	// the ping it sends after IdleLimit with nothing received; unanswered,
+	// the connection is closed. Zero means 15 seconds.
+	PingTimeout time.Duration
+	// MaxRequests is the most requests in flight in the portal at once,
+	// across all names and connections; a WebSocket counts while it is
+	// open. One more is answered 503 by blue. Zero means 1000.
+	MaxRequests int
+	// SendTimeout is how long the sending of one report may take; a send
+	// that does not complete in it ends the tunnel, and blue connects again
+	// by its ordinary rule. Zero means 10 seconds.
+	SendTimeout time.Duration
 }
 
 // limits are the data path's limits with the defaults filled in.
@@ -165,17 +194,27 @@ type limits struct {
 	serviceWait             time.Duration
 	bodyRate                int64
 	bodyWindow              time.Duration
+	challengeHandshake      time.Duration
+	maxStreams              int
+	writeStall, pingTimeout time.Duration
+	maxRequests             int
 }
 
-// The defaults of SPEC §11.
+// The defaults of SPEC §11, and of the limits this version adds to them.
 const (
-	defaultHandshakeLimit = 15 * time.Second
-	defaultHeaderLimit    = 15 * time.Second
-	defaultIdleLimit      = 2 * time.Minute
-	defaultMaxHeaderBytes = 64 << 10
-	defaultServiceWait    = 120 * time.Second
-	defaultBodyRate       = 1000
-	defaultBodyWindow     = 30 * time.Second
+	defaultHandshakeLimit          = 15 * time.Second
+	defaultHeaderLimit             = 15 * time.Second
+	defaultIdleLimit               = 2 * time.Minute
+	defaultMaxHeaderBytes          = 64 << 10
+	defaultServiceWait             = 120 * time.Second
+	defaultBodyRate                = 1000
+	defaultBodyWindow              = 30 * time.Second
+	defaultChallengeHandshakeLimit = 5 * time.Second
+	defaultMaxStreams              = 100
+	defaultWriteStall              = 30 * time.Second
+	defaultPingTimeout             = 15 * time.Second
+	defaultMaxRequests             = 1000
+	defaultSendTimeout             = 10 * time.Second
 )
 
 func orDefault[T time.Duration | int](v, def T) T {
@@ -194,7 +233,18 @@ func (c Config) limits() limits {
 		serviceWait:    orDefault(c.ServiceWait, defaultServiceWait),
 		bodyRate:       int64(orDefault(c.BodyRate, defaultBodyRate)),
 		bodyWindow:     orDefault(c.BodyWindow, defaultBodyWindow),
+
+		challengeHandshake: orDefault(c.ChallengeHandshakeLimit, defaultChallengeHandshakeLimit),
+		maxStreams:         orDefault(c.MaxStreams, defaultMaxStreams),
+		writeStall:         orDefault(c.WriteStall, defaultWriteStall),
+		pingTimeout:        orDefault(c.PingTimeout, defaultPingTimeout),
+		maxRequests:        orDefault(c.MaxRequests, defaultMaxRequests),
 	}
+}
+
+// sendTimeout is SendTimeout with its default filled in.
+func (c Config) sendTimeout() time.Duration {
+	return orDefault(c.SendTimeout, defaultSendTimeout)
 }
 
 // Keys are a portal's public halves, which the admin registers at pairing.
@@ -352,8 +402,9 @@ func New(cfg Config) (*Blue, error) {
 //
 // Browsers. Each stream red opens is a browser's TLS connection. Blue reads
 // the server name from its hello; if it is not a valid name
-// (names.FromHandshake) that the grant in force serves, blue ends the
-// handshake without a certificate. Otherwise it completes TLS with that
+// (names.FromHandshake) that the grant in force serves, blue closes the
+// stream with nothing written, as red closes what it refuses. Otherwise it
+// completes TLS with that
 // name's certificate, offering HTTP/2 and HTTP/1.1, or answers the
 // authority's challenge for that name.
 //
@@ -381,6 +432,16 @@ func New(cfg Config) (*Blue, error) {
 // HTTP/1 connection, ending an HTTP/2 stream) for a request body slower than
 // BodyRate over BodyWindow of time spent waiting for the browser. The other
 // limits of Config hold for each browser connection.
+//
+// What a browser can make blue hold is bounded too: at most MaxStreams
+// streams on one HTTP/2 connection and MaxRequests requests in flight in the
+// portal (one more is answered 503, logged at most once a second); a
+// response that makes no progress for WriteStall is ended (its stream reset,
+// its HTTP/1.1 connection closed); an HTTP/2 connection with nothing
+// received for IdleLimit is pinged, and closed if the ping is not answered
+// within PingTimeout. A handshake whose hello offers the challenge protocol
+// alone must end within ChallengeHandshakeLimit. A hello for a name blue
+// does not serve gets nothing: the stream is closed with no byte written.
 func (b *Blue) Run(ctx context.Context) error {
 	return b.impl.run(ctx)
 }

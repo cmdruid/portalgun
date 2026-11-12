@@ -390,7 +390,7 @@ func TestTimeFromFloor(t *testing.T) {
 			t.Fatal("no answer after expiry, and the connection not closed")
 		}
 	}
-	if _, err := f.dialTLS(ctxWithin(t), "app.example.test"); !isRemoteRefusal(err) {
+	if _, err := f.dialTLS(ctxWithin(t), "app.example.test"); !isSilentRefusal(err) {
 		t.Fatalf("handshake after expiry: %v; want refused", err)
 	}
 }
@@ -446,7 +446,7 @@ func TestGrantNotRecordedIsRefused(t *testing.T) {
 	if got := f.blue.Serving(); len(got) != 0 {
 		t.Fatalf("serving %v", got)
 	}
-	if _, err := f.dialTLS(ctxWithin(t), "app.example.test"); !isRemoteRefusal(err) {
+	if _, err := f.dialTLS(ctxWithin(t), "app.example.test"); !isSilentRefusal(err) {
 		t.Fatalf("handshake: %v; want refused", err)
 	}
 	s := f.blue.Status()

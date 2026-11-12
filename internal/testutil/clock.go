@@ -16,7 +16,7 @@ type Clock struct {
 	elapsed time.Duration
 }
 
-var _ clock.Clock = (*Clock)(nil)
+var _ clock.Reader = (*Clock)(nil)
 
 // NewClock returns a Clock whose wall time is wall and whose measured time
 // starts at zero.
@@ -36,6 +36,14 @@ func (c *Clock) Elapsed() time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.elapsed
+}
+
+// Read returns the wall time and the measured time at one moment: nothing
+// that moves the clock comes between them.
+func (c *Clock) Read() clock.Reading {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return clock.Reading{Wall: c.wall, Elapsed: c.elapsed}
 }
 
 // Advance lets d pass: the wall time and the measured time both move forward
@@ -70,7 +78,7 @@ type RunningClock struct {
 	skipped time.Duration // added to both
 }
 
-var _ clock.Clock = (*RunningClock)(nil)
+var _ clock.Reader = (*RunningClock)(nil)
 
 // NewRunningClock returns a RunningClock that agrees with the machine's.
 func NewRunningClock() *RunningClock {
@@ -90,6 +98,16 @@ func (c *RunningClock) Elapsed() time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return time.Since(c.start) + c.skipped
+}
+
+// Read returns the wall time and the measured time at one moment: both from
+// one reading of the machine's clock, with nothing that shifts or skips the
+// clock between them.
+func (c *RunningClock) Read() clock.Reading {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	return clock.Reading{Wall: now.Round(0).Add(c.shift + c.skipped), Elapsed: now.Sub(c.start) + c.skipped}
 }
 
 // ShiftWall moves the wall time by d, forwards or backwards, and leaves the

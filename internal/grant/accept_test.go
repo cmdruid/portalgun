@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
@@ -450,6 +451,76 @@ func TestFloorClockBehind(t *testing.T) {
 	if f.ClockBehind(c, 0) {
 		t.Fatal("clock ahead of floor is not behind")
 	}
+}
+
+// tornClock is a clock that another goroutine moves forward by step between
+// any two of its reads, once torn is set: each call of Now or Elapsed
+// returns the time as it stands, and then both move on. Its Read returns
+// both times from one moment, as a clock's lock makes them.
+type tornClock struct {
+	wall    time.Time
+	elapsed time.Duration
+	step    time.Duration
+	torn    bool
+}
+
+func (c *tornClock) move() {
+	if c.torn {
+		c.wall = c.wall.Add(c.step)
+		c.elapsed += c.step
+	}
+}
+
+func (c *tornClock) Now() time.Time {
+	defer c.move()
+	return c.wall
+}
+
+func (c *tornClock) Elapsed() time.Duration {
+	defer c.move()
+	return c.elapsed
+}
+
+func (c *tornClock) Read() clock.Reading {
+	defer c.move()
+	return clock.Reading{Wall: c.wall, Elapsed: c.elapsed}
+}
+
+// Proves SPEC §4: the floor judges from one reading of the clock: a clock
+// moved between two reads cannot clear "the clock is behind", nor give the
+// portal's time, or a raised floor, from two different moments.
+func TestFloorJudgesFromOneReading(t *testing.T) {
+	// floorAt returns a clock at epoch and a floor of value v on it; the
+	// clock is torn from then on.
+	floorAt := func(v int64) (*tornClock, Floor) {
+		c := &tornClock{wall: epoch, step: time.Hour}
+		f := FloorFrom(v, c)
+		c.torn = true
+		return c, f
+	}
+	t.Run("clock behind", func(t *testing.T) {
+		c, f := floorAt(epoch.Unix() + 3600) // the wall clock an hour behind the floor
+		if !f.ClockBehind(c, 300) {
+			t.Fatal("a clock moved between two reads cleared clock-behind")
+		}
+	})
+	t.Run("now", func(t *testing.T) {
+		c, f := floorAt(epoch.Unix() - 1800) // the wall clock half an hour ahead
+		if got := f.Now(c); got != epoch.Unix() {
+			t.Fatalf("Now %d; want %d, the wall clock at the one reading", got, epoch.Unix())
+		}
+	})
+	t.Run("raise", func(t *testing.T) {
+		c, f := floorAt(epoch.Unix())
+		// Signed far ahead: the floor rises to the wall clock at most, and
+		// counts from the same moment.
+		g := f.Raise(epoch.Unix()+100*3600, c)
+		c.torn = false
+		// One read has moved the clock an hour since that moment.
+		if got, want := g.Value(c), epoch.Unix()+3600; got != want {
+			t.Fatalf("raised floor %d; want %d, from one reading", got, want)
+		}
+	})
 }
 
 // Proves SPEC §4: a clock set back cannot keep an old grant alive, nor make a new one look future-dated.
