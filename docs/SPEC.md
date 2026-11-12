@@ -983,6 +983,49 @@ building them found:
   load could come and go between two looks; they now wait for the count
   of ended attempts.
 
+**The real machines (2026-11-12).** The admin run from an ordinary
+account with a file key; a public host (Debian 13) prepared by `red init`
+over the operator's login; a portal on the confined machine (Debian 12)
+under an account of its own; a zone that is really signed; and the
+certificate authority's staging service. **Tested:** `red init` copied
+`portal-red`, made the two accounts, the unit and the firewall table,
+recorded the host's SSH key, and its first push went through the locked
+account and was accepted; the fingerprint it recorded was the one the
+host itself showed. From outside: the locked account answered any other
+command with a refusal; port 80 redirected a name in the zone and
+answered 400 to a foreign one; a connection for a name nobody holds was
+closed with nothing sent. `portal-blue init` opened an account with the
+staging service; the portal was paired, its tunnel came up and it took
+its grant. `name verify` refused the name until its own address record
+existed, then activated it; eight seconds after the grant blue held a
+certificate (160 hours, the short-lived profile), and a request over the
+internet reached the test service over HTTP/2 with the visitor's address
+and `https` beside it. `status` and `check` read the portal's signed
+report back through the locked account. The units scored 1.9 and 1.7 on
+the service manager's own measure of exposure. What it found:
+
+- **The resolver wanted HTTP/2.** The client that asks the resolver spoke
+  HTTP/1.1, which the test's stand-in accepted and the real resolver
+  answers with an error. It was the first lookup of a real zone that
+  showed it; the stand-in now refuses anything older.
+- **A wildcard address record stops covering a name the moment that name
+  has a record of its own.** The zone had one left from the spikes, so
+  the name resolved until its CAA record was added and then did not. A
+  static name needs its own address record, as §5 says; an old wildcard
+  only hides the lack of one.
+- **A resolver's servers disagree for a while after a change.** For half
+  an hour some answered with the record and some with an earlier "none",
+  which they had been asked for too early, as §5 warns. `name verify`
+  passed on a later try; `check` may report a record as wrong, then
+  right, until they agree.
+- **The public host's own firewall limits new SSH connections**, here to
+  six in thirty seconds from one address. A burst of logins was refused
+  for a minute, and `status` said the host could not be read back. Each
+  admin command opens one connection, which stays well under it; a
+  script that asks in a loop must leave time between its questions.
+- The public host had no `nft`; the set-up installed it, and its one
+  table sits beside the host's own firewall without touching it.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).

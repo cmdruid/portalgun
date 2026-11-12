@@ -137,16 +137,20 @@ echo "note: the WebSocket round trip is left to the browser step: open https://$
 
 # ------------------------------------------------------------------ the admin
 
+# Each `status` and each `check` is one SSH connection to the public host,
+# and a host's firewall may refuse an address that opens more than a few in
+# half a minute (found on the first real host: six in thirty seconds). So
+# these two loops ask no more than once in twenty seconds.
 step "status"
 seen=no
 out=
-for _ in $(seq 1 60); do
+for _ in $(seq 1 15); do
 	out=$(portalgun status 2>&1) || true
 	if printf '%s\n' "$out" | grep "portal $BLUE_NAME: certificate $NAME" >/dev/null; then
 		seen=yes
 		break
 	fi
-	sleep 5
+	sleep 20
 done
 [ "$seen" = yes ] || { printf '%s\n' "$out" >&2; false; }
 ok "portalgun status shows the portal with a certificate for $NAME"
@@ -154,12 +158,12 @@ ok "portalgun status shows the portal with a certificate for $NAME"
 step "check"
 healthy=no
 out=
-for _ in $(seq 1 24); do
+for _ in $(seq 1 6); do
 	if out=$(portalgun check 2>&1); then
 		healthy=yes
 		break
 	fi
-	sleep 5
+	sleep 20
 done
 [ "$healthy" = yes ] || { printf '%s\n' "$out" >&2; false; }
 ok "portalgun check finds nothing that needs attention"
