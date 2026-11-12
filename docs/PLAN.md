@@ -200,12 +200,16 @@ internal/signed     envelopes, prefixes, verification; signers (file, TPM)
 internal/grant      grants, statements, reports, the pushed file; acceptance rules; the time floor
 internal/state      files replaced by write-and-rename
 internal/tunnel     handshake, multiplexer session, control stream
+internal/pairing    the invite and the pairing string
 internal/registry   the admin's SQLite file
 internal/admin      commands, push, check, DNS lookups over HTTPS
-internal/red        routing, limits, push receiver, status
+internal/push       red's answer to a push, the locked account's command, the spool
+internal/red        routing, limits, the service that takes pushed files, status
+internal/redcmd     portal-red's commands
 internal/blue       certificates, proxy, state, reports, alarm
+internal/bluecmd    portal-blue's commands
 internal/link       phase B: links, sessions, the headers blue sets and the rule on other pages' requests, as rules with no network
-internal/control    phase B: blue's control socket, its messages, the caller's account and a port's owner from the kernel
+internal/control    blue's control socket and its messages (one request, `names`, from step 5); phase B: the other requests and a port's owner from the kernel
 internal/testutil   the test clock, the Pebble launcher, key fixtures, waiting helpers
 test/e2e            the three programs on loopback against Pebble
 test/smoke          the script for the real machines; also runs against loopback
@@ -484,7 +488,7 @@ Phase A, step by step. Agents on one line run in parallel.
 | 2 Formats | done 2026-11-12. `make check` and `make check-slow` pass, with nine fuzz tests. The TPM signer comes at step 9; until then the admin signs with a key in a file |
 | 3 Walking skeleton | done 2026-11-12. One request end to end against the test authority, on go-yamux; no fallback needed. The programs under `cmd/` come with their commands in step 5; blue reconnecting comes in step 8 |
 | 4 Acceptance rules | done 2026-11-12. The rules, the time floor and blue's memory of what it accepted, with end-to-end cases for a lower serial, a future date, a clock set back and an expired grant. The admin's rule against signing with a clock gone back is written; the command that overrides it comes with the registry in step 5 |
-| 5 Registry and commands | in progress 2026-11-12. Design settled and written into SPEC §9 as Proposed. Narrower than the specification until later steps: `name add` accepts `open` only (blue serves `link` from phase B); a removed name can be added again only to the portal that held it, since `check` and `certs`, which end the hold-back, come later; the SSH host key is recorded from step 9 |
+| 5 Registry and commands | done 2026-11-12. The registry, the admin's commands with signing and the push, red's service and the locked account's command, `portal-blue init`, `run` and `names`, an end-to-end test driven by commands alone, and the smoke script on loopback (`make smoke`). What the commands had to settle is in SPEC §9 as Proposed, for the owner to confirm. Narrower than the specification until later steps: `name add` accepts `open` only (blue serves `link` from phase B) and an account only with its number; a removed name can be added again only to the portal that held it, since `check` and `certs`, which end the hold-back, come later; the SSH key and the recorded host key come with `red init` in step 9; `portal-blue run` ends when its tunnel does, until reconnecting arrives in step 8. For the reviews of step 10: the four points in SPEC §4, "The first commands" |
 | 6 Reports and checking | not started |
 | 7 Data path rules | not started |
 | 8 Life over time | not started |

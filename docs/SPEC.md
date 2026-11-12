@@ -823,6 +823,31 @@ library:
   authority's renewal information says, and looks every ten minutes. This
   is from its source; the renewal spike of the plan is still to run.
 
+**The first commands (2026-11-12).** The three programs, built, on one
+machine's loopback against the test authority, with a stand-in for SSH
+that runs the locked account's command on a pipe and a stand-in resolver.
+**Tested:** an operator's commands alone, in the order of "Pairing" above,
+published a service at a static name on a certificate blue obtained
+under the account its pairing string named; the name was refused while
+its CAA record was missing and activated once the record `name add` had
+printed was found; a public host that could not be reached left the
+change pending, and `push` sent it later; removing the name ended it at
+red. The locked account's command refused every command line but `push`.
+What building them found, to be weighed at the reviews (plan step 10):
+
+- Red accepts any pushed file the admin signed, however old. Someone
+  holding the SSH key but not the signing key could put back an earlier
+  file, and with it a portal or a name removed since, until that file's
+  grants expire. Blue's own rule against a lower serial number does not
+  cover a portal that was removed.
+- The locked account's command waits without limit for the file on its
+  standard input; only its wait for the answer is bounded.
+- The certificate library's client keeps each authority's directory in
+  memory for the whole process, and looks blue's account up with the
+  authority at its first order in each run.
+- `portalgun` exits with success when red accepted the file but left a
+  grant out; it names the portal and red's reason.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).

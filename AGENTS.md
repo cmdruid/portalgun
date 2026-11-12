@@ -19,6 +19,7 @@ failure.
 | Slice | `go test -race -count=1 ./internal/<pkg>/`, and `go test -run '^$' -fuzz '^FuzzX$' -fuzztime 10s ./internal/<pkg>/` for each fuzz test whose code changed | when a unit of behaviour is complete |
 | Full | `make check` | before a step is called done, and before every commit |
 | Slow | `make check-slow` | at the end of a step that adds a fuzz test, and of each phase |
+| Smoke | `make smoke` | when a command, its output or a program's start-up changed: the built programs, run as an operator would, on loopback |
 
 `make check` needs no network. It builds the pinned test certificate
 authority into `bin/` the first time. If `go` is not on your `PATH`, pass
@@ -33,6 +34,7 @@ internal/state       files replaced by write-and-rename
 internal/testutil    helpers for tests: the test certificate authority, waiting
 internal/pinned      holds chosen dependencies until real code imports them
 test/e2e             the programs on loopback against the test authority
+test/smoke           the operator's commands against the built programs
 tools/               a separate module that pins the check tools
 docs/                the specification and the plan
 ```
