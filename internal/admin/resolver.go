@@ -1,0 +1,197 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/miekg/dns"
+
+	"github.com/cmdruid/portalgun/internal/names"
+)
+
+// CAARecord is one CAA record.
+type CAARecord struct {
+	Flag       uint8
+	Tag, Value string
+}
+
+// The errors a Resolver returns. Their texts are fixed.
+var (
+	// ErrNoSuchName: the name does not exist (a name error from the resolver).
+	ErrNoSuchName = errors.New("admin: no such name")
+	// ErrLookup: the lookup failed, or the answer was not usable.
+	ErrLookup = errors.New("admin: lookup failed")
+	// ErrAlias: the name is an alias (it holds a CNAME record).
+	ErrAlias = errors.New("admin: the name is an alias")
+)
+
+// Resolver looks names up. Everything it returns is hostile input.
+type Resolver interface {
+	// Addresses returns the address records owned by name; an empty list
+	// with a nil error means the name exists and has none.
+	Addresses(ctx context.Context, name names.Name) ([]netip.Addr, error)
+	// CAA returns the CAA records owned by name.
+	CAA(ctx context.Context, name names.Name) ([]CAARecord, error)
+}
+
+// The DoH client's limits.
+const (
+	dohTimeout   = 10 * time.Second
+	dohMaxAnswer = 64 * 1024
+)
+
+// DoH is a Resolver that asks a public resolver over HTTPS (RFC 8484, POST).
+type DoH struct {
+	url    string
+	client *http.Client
+}
+
+// NewDoH returns a DoH client for the resolver at address, which must be an
+// https URL. roots are the roots to trust for it; nil means the system's.
+// Redirects are not followed and no proxy is taken from the environment.
+func NewDoH(address string, roots *x509.CertPool) (*DoH, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, ErrLookup
+	}
+	tr := &http.Transport{
+		Proxy:               nil,
+		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: dohTimeout,
+		DisableKeepAlives:   true,
+	}
+	return &DoH{
+		url: address,
+		client: &http.Client{
+			Transport:     tr,
+			Timeout:       dohTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
+}
+
+// ask sends one question and returns the answer section's records owned by
+// name, after checking the response answers that question. nxdomain is true
+// for a name error.
+func (d *DoH) ask(ctx context.Context, name names.Name, qtype uint16) (rrs []dns.RR, nxdomain bool, err error) {
+	q := new(dns.Msg)
+	q.SetQuestion(dns.Fqdn(name.String()), qtype)
+	q.Id = 0
+	q.RecursionDesired = true
+	wire, err := q.Pack()
+	if err != nil {
+		return nil, false, ErrLookup
+	}
+	ctx, cancel := context.WithTimeout(ctx, dohTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.url, bytes.NewReader(wire))
+	if err != nil {
+		return nil, false, ErrLookup
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return nil, false, ErrLookup
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "application/dns-message") {
+		return nil, false, ErrLookup
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, dohMaxAnswer+1))
+	if err != nil || len(body) > dohMaxAnswer {
+		return nil, false, ErrLookup
+	}
+	var m dns.Msg
+	if m.Unpack(body) != nil {
+		return nil, false, ErrLookup
+	}
+	if !m.Response || m.Id != q.Id || m.Opcode != dns.OpcodeQuery || len(m.Question) != 1 {
+		return nil, false, ErrLookup
+	}
+	qq := m.Question[0]
+	if qq.Qtype != qtype || qq.Qclass != dns.ClassINET || !strings.EqualFold(dns.Fqdn(qq.Name), dns.Fqdn(name.String())) {
+		return nil, false, ErrLookup
+	}
+	switch m.Rcode {
+	case dns.RcodeSuccess:
+	case dns.RcodeNameError:
+		return nil, true, nil
+	default:
+		return nil, false, ErrLookup
+	}
+	owner := dns.Fqdn(name.String())
+	for _, rr := range m.Answer {
+		h := rr.Header()
+		if h == nil || h.Class != dns.ClassINET || !strings.EqualFold(dns.Fqdn(h.Name), owner) {
+			continue
+		}
+		if h.Rrtype == dns.TypeCNAME {
+			return nil, false, ErrAlias
+		}
+		if h.Rrtype == qtype {
+			rrs = append(rrs, rr)
+		}
+	}
+	return rrs, false, nil
+}
+
+// Addresses asks for the A and AAAA records of name.
+func (d *DoH) Addresses(ctx context.Context, name names.Name) ([]netip.Addr, error) {
+	var out []netip.Addr
+	nx := 0
+	for _, t := range []uint16{dns.TypeA, dns.TypeAAAA} {
+		rrs, nxd, err := d.ask(ctx, name, t)
+		if err != nil {
+			return nil, err
+		}
+		if nxd {
+			nx++
+			continue
+		}
+		for _, rr := range rrs {
+			var ip []byte
+			switch r := rr.(type) {
+			case *dns.A:
+				ip = r.A
+			case *dns.AAAA:
+				ip = r.AAAA
+			}
+			if a, ok := netip.AddrFromSlice(ip); ok {
+				out = append(out, a.Unmap())
+			}
+		}
+	}
+	if nx == 2 {
+		return nil, ErrNoSuchName
+	}
+	return out, nil
+}
+
+// CAA asks for the CAA records of name.
+func (d *DoH) CAA(ctx context.Context, name names.Name) ([]CAARecord, error) {
+	rrs, nxd, err := d.ask(ctx, name, dns.TypeCAA)
+	if err != nil {
+		return nil, err
+	}
+	if nxd {
+		return nil, ErrNoSuchName
+	}
+	var out []CAARecord
+	for _, rr := range rrs {
+		if c, ok := rr.(*dns.CAA); ok {
+			out = append(out, CAARecord{Flag: c.Flag, Tag: c.Tag, Value: c.Value})
+		}
+	}
+	return out, nil
+}

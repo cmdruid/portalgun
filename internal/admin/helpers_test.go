@@ -1,0 +1,316 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/pairing"
+	"github.com/cmdruid/portalgun/internal/push"
+	"github.com/cmdruid/portalgun/internal/red"
+	"github.com/cmdruid/portalgun/internal/registry"
+	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/state"
+	"github.com/cmdruid/portalgun/internal/testutil"
+)
+
+const (
+	testZone      = "example.test"
+	testDest      = "red@example.test"
+	testAuthority = "ca.example.test"
+	testAccount   = "https://ca.example.test/acct/1"
+	badArg        = "Bad_Name.example.test"
+)
+
+// fakeResolver answers from maps. A name with no entry is "no such name".
+type fakeResolver struct {
+	addrs   map[string][]netip.Addr
+	addrErr map[string]error
+	caa     map[string][]CAARecord
+	caaErr  map[string]error
+}
+
+func newFakeResolver() *fakeResolver {
+	return &fakeResolver{
+		addrs: map[string][]netip.Addr{}, addrErr: map[string]error{},
+		caa: map[string][]CAARecord{}, caaErr: map[string]error{},
+	}
+}
+
+func (f *fakeResolver) Addresses(_ context.Context, n names.Name) ([]netip.Addr, error) {
+	if err := f.addrErr[n.String()]; err != nil {
+		return nil, err
+	}
+	a, ok := f.addrs[n.String()]
+	if !ok {
+		return nil, ErrNoSuchName
+	}
+	return a, nil
+}
+
+func (f *fakeResolver) CAA(_ context.Context, n names.Name) ([]CAARecord, error) {
+	if err := f.caaErr[n.String()]; err != nil {
+		return nil, err
+	}
+	c, ok := f.caa[n.String()]
+	if !ok {
+		return nil, ErrNoSuchName
+	}
+	return c, nil
+}
+
+func goodCAA() CAARecord {
+	return CAARecord{Tag: "issue", Value: testAuthority + "; accounturi=" + testAccount + "; validationmethods=tls-alpn-01"}
+}
+
+// publish makes the records of a static name right.
+func (f *fakeResolver) publish(name string) {
+	ip := netip.MustParseAddr("192.0.2.7")
+	f.addrs["tunnel."+testZone] = []netip.Addr{ip}
+	f.addrs[name] = []netip.Addr{ip}
+	f.caa[name] = []CAARecord{goodCAA()}
+}
+
+// swapTransport lets a test change what the admin talks to.
+type swapTransport struct{ inner Transport }
+
+func (s *swapTransport) Push(ctx context.Context, d string, file []byte) ([]byte, error) {
+	return s.inner.Push(ctx, d, file)
+}
+
+// transportFunc is a Transport made of a function.
+type transportFunc func(ctx context.Context, d string, file []byte) ([]byte, error)
+
+func (f transportFunc) Push(ctx context.Context, d string, file []byte) ([]byte, error) {
+	return f(ctx, d, file)
+}
+
+// redHost is a red portal running in this process: the real service and the
+// real receiving end.
+type redHost struct {
+	t     *testing.T
+	pub   signed.PublicKey
+	state *state.Dir
+	spool string
+}
+
+func (h *redHost) Push(ctx context.Context, _ string, file []byte) ([]byte, error) {
+	var out bytes.Buffer
+	err := push.Receive(ctx, push.CommandPush, bytes.NewReader(file), &out, h.spool,
+		push.Options{Poll: 2 * time.Millisecond, Wait: 10 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func startRed(t *testing.T, adminKey signed.PublicKey) *redHost {
+	t.Helper()
+	dir, err := state.Open(filepath.Join(t.TempDir(), "red"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, err := names.Parse(testZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := red.Init(dir, zone, adminKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &redHost{t: t, pub: pub, state: dir, spool: filepath.Join(t.TempDir(), "spool")}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- red.RunService(ctx, red.ServiceConfig{State: dir, Spool: h.spool, Listener: ln, Poll: 2 * time.Millisecond})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("red service did not stop")
+		}
+	})
+	return h
+}
+
+func (h *redHost) pushedBytes() []byte {
+	b, err := h.state.Read("pushed", grant.MaxPushed)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (h *redHost) open(adminKey signed.PublicKey) *grant.Pushed {
+	h.t.Helper()
+	b := h.pushedBytes()
+	if b == nil {
+		h.t.Fatal("red holds no pushed file")
+	}
+	p, err := grant.OpenPushed(b, adminKey, h.pub)
+	if err != nil {
+		h.t.Fatalf("OpenPushed: %v", err)
+	}
+	return p
+}
+
+// fixture is one admin directory with its fakes.
+type fixture struct {
+	t        *testing.T
+	dir      string
+	clk      *testutil.Clock
+	res      *fakeResolver
+	tr       *swapTransport
+	red      *redHost
+	adminKey signed.PublicKey
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	return &fixture{
+		t:   t,
+		dir: filepath.Join(t.TempDir(), "admin"),
+		clk: testutil.NewClock(time.Unix(1_800_000_000, 0)),
+		res: newFakeResolver(),
+		tr:  &swapTransport{inner: transportFunc(func(context.Context, string, []byte) ([]byte, error) { return nil, errors.New("no transport") })},
+	}
+}
+
+type result struct {
+	code     int
+	out, err string
+}
+
+func (r result) all() string { return r.out + r.err }
+
+func (f *fixture) runIn(stdin string, args ...string) result {
+	f.t.Helper()
+	var out, errb bytes.Buffer
+	code := Run(context.Background(), Env{
+		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr,
+		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
+	}, args)
+	return result{code, out.String(), errb.String()}
+}
+
+func (f *fixture) run(args ...string) result { return f.runIn("", args...) }
+
+func (f *fixture) must(want int, args ...string) result {
+	f.t.Helper()
+	r := f.runIn("", args...)
+	if r.code != want {
+		f.t.Fatalf("%v: exit %d, want %d\nstdout: %s\nstderr: %s", args[:min(len(args), 2)], r.code, want, r.out, r.err)
+	}
+	return r
+}
+
+// adminKeyFromInit runs the unprepared `red init` and reads the admin key
+// from the command it prints.
+func (f *fixture) adminKeyFromInit() signed.PublicKey {
+	f.t.Helper()
+	r := f.must(0, "red", "init", "r1", testDest, "--zone", testZone)
+	for _, l := range strings.Split(r.out, "\n") {
+		if strings.HasPrefix(l, "portal-red init ") {
+			fields := strings.Fields(l)
+			k, err := signed.ParsePublicKey(signed.ECDSAP256, fields[len(fields)-1])
+			if err != nil {
+				f.t.Fatalf("admin key: %v", err)
+			}
+			return k
+		}
+	}
+	f.t.Fatal("no portal-red command printed")
+	return signed.PublicKey{}
+}
+
+// initRed registers red "r1" on a running in-process red whose admin key is
+// the admin's own, or adminOverride.
+func (f *fixture) initRed(adminOverride *signed.PublicKey) {
+	f.t.Helper()
+	f.adminKey = f.adminKeyFromInit()
+	key := f.adminKey
+	if adminOverride != nil {
+		key = *adminOverride
+	}
+	f.red = startRed(f.t, key)
+	f.tr.inner = f.red
+	f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
+}
+
+// pairString makes the pairing string of a new blue portal.
+func (f *fixture) pairString() (string, ed25519.PublicKey) {
+	f.t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	s, err := signed.Ed25519Signer(priv)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	fp := make([]byte, 32)
+	rand.Read(fp)
+	p := pairing.Pair{
+		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
+		Authority: testAuthority, Account: testAccount, Formats: []int{1},
+	}
+	text, err := p.Encode()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return text, pub
+}
+
+func (f *fixture) addBlue(name string) signed.PublicKey {
+	f.t.Helper()
+	text, _ := f.pairString()
+	f.must(0, "blue", "add", name, "--red", "r1", "--pair", text)
+	p, err := pairing.ParsePair(text)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	k, err := signed.ParsePublicKey(signed.Ed25519, p.PortalKey)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return k
+}
+
+// withReg runs fn with the registry open, between runs.
+func (f *fixture) withReg(fn func(r *registry.Registry)) {
+	f.t.Helper()
+	d, err := state.Open(f.dir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	r, err := registry.Open(d)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer r.Close()
+	fn(r)
+}
+
+// activeName adds name for blue and verifies it.
+func (f *fixture) activeName(name, blue string) {
+	f.t.Helper()
+	f.must(0, "name", "add", name, "--blue", blue, "--mode", "open", "--port", "8080")
+	f.res.publish(name)
+	f.must(0, "name", "verify", name)
+}

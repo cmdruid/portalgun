@@ -1,0 +1,491 @@
+package admin
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/pairing"
+	"github.com/cmdruid/portalgun/internal/registry"
+)
+
+// The fixed texts of the name-verification failures (SPEC §9).
+const (
+	msgNoAddress   = "the name has no address record"
+	msgDiffer      = "the name's addresses differ from the tunnel's"
+	msgNoCAA       = "the name has no CAA record"
+	msgManyCAA     = "the name has more than one CAA record"
+	msgWrongCAA    = "the CAA record is not the one that was printed"
+	msgAlias       = "the name is an alias, and an alias cannot carry its own CAA record"
+	msgLookup      = "a lookup failed"
+	msgTunnelLook  = "the tunnel name's addresses could not be looked up"
+	msgEarlyAnswer = "a resolver asked before the records existed may go on answering \"no such name\" for as long as the zone allows, which can be an hour; run the command again later"
+	msgBackup      = "a new backup of the admin directory is due"
+)
+
+// regErr prints the fixed line for a registry error and returns the exit
+// status. The registry's errors hold no input; the two whose wrapped text
+// names the rule broken are printed with it.
+func (r *runner) regErr(err error) int {
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		return r.fail("refused: no such red portal, blue portal or name is registered")
+	case errors.Is(err, registry.ErrInvalid):
+		return r.fail("refused: " + err.Error())
+	case errors.Is(err, registry.ErrExists):
+		return r.fail("refused: " + err.Error())
+	case errors.Is(err, registry.ErrInUse):
+		return r.fail("refused: the red portal still has blue portals")
+	case errors.Is(err, registry.ErrHeldBack):
+		return r.fail("refused: this name was held by another portal and is held back")
+	case errors.Is(err, registry.ErrClockBehind):
+		return r.fail("the clock is earlier than the newest signing time on record; `portalgun push --reset-clock` resets it")
+	case errors.Is(err, registry.ErrSignerChanged):
+		return r.fail("the signing key is not the one the registry records")
+	case errors.Is(err, registry.ErrSchema):
+		return r.fail("the registry file is not one this program reads")
+	}
+	return r.fail("the registry failed (storage)")
+}
+
+func parseNoArgs(rest []string, fn func(r *runner) int) parsed {
+	pos, ok := parseMixed(newFlagSet(""), rest)
+	if !ok || len(pos) != 0 {
+		return usageErr("")
+	}
+	return parsed{act: fn}
+}
+
+func parseOne(rest []string, fn func(r *runner, arg string) int) parsed {
+	pos, ok := parseMixed(newFlagSet(""), rest)
+	if !ok || len(pos) != 1 {
+		return usageErr("")
+	}
+	arg := pos[0]
+	return parsed{act: func(r *runner) int { return fn(r, arg) }}
+}
+
+// ---- red ----
+
+func parseRedInit(rest []string) parsed {
+	fs := newFlagSet("red init")
+	zone := fs.String("zone", "", "")
+	prepared := fs.String("prepared", "", "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 2 || *zone == "" {
+		return usageErr("")
+	}
+	name, dest, z, key := pos[0], pos[1], *zone, *prepared
+	if key == "" {
+		return parsed{act: func(r *runner) int {
+			zn, err := names.Parse(z)
+			if !names.ValidLabel(name) || err != nil || len(zn.Labels()) < 2 {
+				return r.fail("refused: the red portal's name or its zone is not valid")
+			}
+			signer, err := loadSigner(r.dir, r.reg)
+			if err != nil {
+				return r.fail(err.Error())
+			}
+			r.say("In this version the public host has to be prepared by hand. Run this on it:")
+			r.say("portal-red init --zone %s --admin-key %s", zn.String(), signer.Public().String())
+			r.say("Then run the same `portalgun red init` again with --prepared <tunnel key>, the key that command prints.")
+			return exitOK
+		}}
+	}
+	return parsed{act: func(r *runner) int {
+		if err := r.reg.AddRed(name, z, dest, key); err != nil {
+			return r.regErr(err)
+		}
+		red, err := r.reg.GetRed(name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		r.say("Add these two records to the zone %s:", red.Zone)
+		r.say("tunnel.%s. A/AAAA <the public host's address; fill it in yourself>", red.Zone)
+		r.say("%s. CAA 0 issue \";\"", red.Zone)
+		r.logAction("red init " + red.Name)
+		return r.signAndPush(red.Name)
+	}}
+}
+
+func parseRedShow(rest []string) parsed {
+	return parseOne(rest, func(r *runner, arg string) int {
+		red, err := r.reg.GetRed(arg)
+		if err != nil {
+			return r.regErr(err)
+		}
+		signer, err := loadSigner(r.dir, r.reg)
+		if err != nil {
+			return r.fail(err.Error())
+		}
+		inv := pairing.Invite{Format: pairing.Format, Tunnel: "tunnel." + red.Zone, AdminKey: signer.Public().String()}
+		text, err := inv.Encode()
+		if err != nil {
+			return r.fail("the invite cannot be written")
+		}
+		r.say("%s", text)
+		return exitOK
+	})
+}
+
+func cmdRedList(r *runner) int {
+	reds, err := r.reg.ListReds()
+	if err != nil {
+		return r.regErr(err)
+	}
+	for _, red := range reds {
+		p, err := r.reg.GetPush(red.Name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		state := "current"
+		if red.Pending {
+			state = "pending"
+		}
+		r.say("%s\t%s\t%s\t%s\t%s", red.Name, red.Zone, red.Destination, state, describe(p))
+	}
+	return exitOK
+}
+
+func cmdRedRm(r *runner, arg string) int {
+	red, err := r.reg.GetRed(arg)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if err := r.reg.RemoveRed(red.Name); err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("red rm " + red.Name)
+	r.say("red %s removed", red.Name)
+	return exitOK
+}
+
+// ---- blue ----
+
+func parseBlueAdd(rest []string) parsed {
+	fs := newFlagSet("blue add")
+	redName := fs.String("red", "", "")
+	pairText := fs.String("pair", "", "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 1 || *redName == "" || *pairText == "" {
+		return usageErr("")
+	}
+	name, red, text := pos[0], *redName, *pairText
+	return parsed{act: func(r *runner) int {
+		pair, err := pairing.ParsePair(text)
+		switch {
+		case errors.Is(err, pairing.ErrFormat):
+			return r.fail("refused: the pairing string is in a format this program does not read")
+		case errors.Is(err, pairing.ErrInvalid):
+			return r.fail("refused: a field of the pairing string breaks its rule")
+		case err != nil:
+			return r.fail("refused: the pairing string is not in the accepted spelling")
+		}
+		if _, err := r.reg.GetBlue(name); err == nil {
+			return r.fail("refused: a blue portal of that name exists; re-pairing comes in a later version")
+		}
+		if err := r.reg.AddBlue(name, red, *pair); err != nil {
+			return r.regErr(err)
+		}
+		b, err := r.reg.GetBlue(name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		r.logAction("blue add " + b.Name + " red " + b.Red)
+		r.say("blue %s added to red %s", b.Name, b.Red)
+		return r.signAndPush(b.Red)
+	}}
+}
+
+func cmdBlueRm(r *runner, arg string) int {
+	b, err := r.reg.GetBlue(arg)
+	if err != nil {
+		return r.regErr(err)
+	}
+	active, err := r.reg.ActiveNames(b.Name)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if err := r.reg.RemoveBlue(b.Name, r.now()); err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("blue rm " + b.Name)
+	r.say("blue %s removed", b.Name)
+	for _, n := range active {
+		r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
+	}
+	r.say("%s", msgBackup)
+	return r.signAndPush(b.Red)
+}
+
+func cmdBlueList(r *runner) int {
+	blues, err := r.reg.ListBlues("")
+	if err != nil {
+		return r.regErr(err)
+	}
+	for _, b := range blues {
+		r.say("%s\t%s\t%s\t%s\t%s", b.Name, b.Red, b.Pair.PortalKey, b.Pair.Authority, b.Pair.Account)
+	}
+	return exitOK
+}
+
+// ---- names ----
+
+func caaLine(name string, p pairing.Pair) string {
+	return fmt.Sprintf("%s. CAA 0 issue \"%s; accounturi=%s; validationmethods=tls-alpn-01\"", name, p.Authority, p.Account)
+}
+
+func parseNameAdd(rest []string) parsed {
+	fs := newFlagSet("name add")
+	blue := fs.String("blue", "", "")
+	mode := fs.String("mode", "", "")
+	port := fs.String("port", "", "")
+	account := fs.String("account", "", "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 1 || *blue == "" || *port == "" {
+		return usageErr("")
+	}
+	switch *mode {
+	case "open":
+	case "link":
+		return usageErr("link names come in a later version; only --mode open is available")
+	default:
+		return usageErr("")
+	}
+	p, err := strconv.Atoi(*port)
+	if err != nil {
+		return usageErr("the port must be a number")
+	}
+	var acct *grant.Account
+	if *account != "" {
+		an, num, found := strings.Cut(*account, ":")
+		if !found {
+			return usageErr("an account needs both its name and its number for now: <account>:<number>")
+		}
+		uid, err := strconv.ParseUint(num, 10, 32)
+		if err != nil {
+			return usageErr("the account's number must be a number")
+		}
+		acct = &grant.Account{Name: an, UID: uint32(uid)}
+	}
+	name, blueName := pos[0], *blue
+	return parsed{act: func(r *runner) int {
+		if err := r.reg.AddName(name, blueName, grant.ModeOpen, p, acct, r.now()); err != nil {
+			return r.regErr(err)
+		}
+		n, err := r.reg.GetName(name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		b, err := r.reg.GetBlue(n.Blue)
+		if err != nil {
+			return r.regErr(err)
+		}
+		red, err := r.reg.GetRed(b.Red)
+		if err != nil {
+			return r.regErr(err)
+		}
+		r.logAction("name add " + n.Name + " blue " + b.Name)
+		r.say("Add these two records:")
+		r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
+		r.say("%s", caaLine(n.Name, b.Pair))
+		r.say("The name is pending until `portalgun name verify` finds them.")
+		r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
+		return exitOK
+	}}
+}
+
+func sameAddrs(a, b []netip.Addr) bool {
+	norm := func(in []netip.Addr) []netip.Addr {
+		out := slices.Clone(in)
+		slices.SortFunc(out, netip.Addr.Compare)
+		return slices.Compact(out)
+	}
+	return slices.Equal(norm(a), norm(b))
+}
+
+// checkStatic looks up a static name's records and returns the fixed text of
+// the first check that fails, or "" if every check passes.
+func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red) string {
+	nm, err1 := names.Parse(n.Name)
+	tn, err2 := names.Parse("tunnel." + red.Zone)
+	if err1 != nil || err2 != nil {
+		return msgLookup
+	}
+	addrs, err := r.env.Resolver.Addresses(r.ctx, nm)
+	switch {
+	case errors.Is(err, ErrAlias):
+		return msgAlias
+	case errors.Is(err, ErrNoSuchName):
+		return msgNoAddress
+	case err != nil:
+		return msgLookup
+	case len(addrs) == 0:
+		return msgNoAddress
+	}
+	taddrs, err := r.env.Resolver.Addresses(r.ctx, tn)
+	if err != nil {
+		return msgTunnelLook
+	}
+	if !sameAddrs(addrs, taddrs) {
+		return msgDiffer
+	}
+	recs, err := r.env.Resolver.CAA(r.ctx, nm)
+	switch {
+	case errors.Is(err, ErrAlias):
+		return msgAlias
+	case errors.Is(err, ErrNoSuchName):
+		return msgNoCAA
+	case err != nil:
+		return msgLookup
+	case len(recs) == 0:
+		return msgNoCAA
+	case len(recs) > 1:
+		return msgManyCAA
+	case !caaMatches(recs[0], b.Pair.Authority, b.Pair.Account):
+		return msgWrongCAA
+	}
+	return ""
+}
+
+func cmdNameVerify(r *runner, arg string) int {
+	n, err := r.reg.GetName(arg)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if n.State == registry.StateActive {
+		r.say("name %s is already active", n.Name)
+		return exitOK
+	}
+	b, err := r.reg.GetBlue(n.Blue)
+	if err != nil {
+		return r.regErr(err)
+	}
+	red, err := r.reg.GetRed(b.Red)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if why := r.checkStatic(n, b, red); why != "" {
+		r.fail("name " + n.Name + " stays pending: " + why)
+		fmt.Fprintln(r.env.Stderr, "portalgun: "+msgEarlyAnswer)
+		return exitFail
+	}
+	if err := r.reg.ActivateName(n.Name, r.now()); err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("name verify " + n.Name)
+	r.say("name %s is active", n.Name)
+	return r.signAndPush(red.Name)
+}
+
+func cmdNameRm(r *runner, arg string) int {
+	n, err := r.reg.GetName(arg)
+	if err != nil {
+		return r.regErr(err)
+	}
+	b, err := r.reg.GetBlue(n.Blue)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if err := r.reg.RemoveName(n.Name, r.now()); err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("name rm " + n.Name)
+	if n.State != registry.StateActive {
+		r.say("name %s was pending and is gone", n.Name)
+		return exitOK
+	}
+	r.say("name %s removed", n.Name)
+	r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
+	r.say("%s", msgBackup)
+	return r.signAndPush(b.Red)
+}
+
+func cmdNameList(r *runner) int {
+	all, err := r.reg.ListNames("")
+	if err != nil {
+		return r.regErr(err)
+	}
+	for _, n := range all {
+		acct := "-"
+		if n.Account != nil {
+			acct = n.Account.Name + ":" + strconv.FormatUint(uint64(n.Account.UID), 10)
+		}
+		r.say("%s\t%s\t%s\t%d\t%s\t%s", n.Name, n.Blue, n.Mode, n.Port, acct, n.State)
+	}
+	return exitOK
+}
+
+// ---- push ----
+
+func parsePush(rest []string) parsed {
+	fs := newFlagSet("push")
+	reset := fs.Bool("reset-clock", false, "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) > 1 || (*reset && len(pos) > 0) {
+		return usageErr("")
+	}
+	if *reset {
+		return parsed{act: cmdResetClock}
+	}
+	if len(pos) == 1 {
+		red := pos[0]
+		return parsed{act: func(r *runner) int { return r.signAndPush(red) }}
+	}
+	return parsed{act: func(r *runner) int { return r.pushAll() }}
+}
+
+// pushAll signs and pushes every red portal, in ascending order. The status
+// is 1 if any failed before a push, else 3 if any is not accepted, else 0.
+func (r *runner) pushAll() int {
+	reds, err := r.reg.ListReds()
+	if err != nil {
+		return r.regErr(err)
+	}
+	if len(reds) == 0 {
+		r.say("no red portals are registered")
+		return exitOK
+	}
+	code := exitOK
+	for _, red := range reds {
+		switch c := r.signAndPush(red.Name); {
+		case c == exitFail:
+			code = exitFail
+		case c == exitPending && code != exitFail:
+			code = exitPending
+		}
+	}
+	return code
+}
+
+func cmdResetClock(r *runner) int {
+	sg, err := r.reg.GetSigning()
+	if err != nil {
+		return r.regErr(err)
+	}
+	now := r.now()
+	newest := "none"
+	if sg.Newest > 0 {
+		newest = rfc3339(sg.Newest)
+	}
+	r.say("newest signing time on record: %s", newest)
+	r.say("the clock's time:               %s", rfc3339(now))
+	r.say("Resetting sets the signing time and the serial number to the clock's time. Type the word reset to go on:")
+	line, _ := bufio.NewReader(io.LimitReader(r.env.Stdin, 256)).ReadString('\n')
+	if strings.TrimSuffix(line, "\n") != "reset" {
+		return r.fail("not confirmed; nothing was changed")
+	}
+	if err := r.reg.ResetClock(now); err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("push --reset-clock")
+	r.say("the signing time and the serial number are reset")
+	return r.pushAll()
+}

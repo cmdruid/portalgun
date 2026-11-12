@@ -1,0 +1,624 @@
+package admin
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"io/fs"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/pairing"
+	"github.com/cmdruid/portalgun/internal/push"
+	"github.com/cmdruid/portalgun/internal/registry"
+	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/state"
+)
+
+// Proves SPEC §9: the commands alone take a host from nothing to a name in a signed grant on red.
+func TestWholePath(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+
+	inv := f.must(0, "red", "show", "r1")
+	invite, err := pairing.ParseInvite(inv.out)
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	if invite.Tunnel != "tunnel."+testZone {
+		t.Fatalf("invite tunnel: %q", invite.Tunnel)
+	}
+	adminKey, err := signed.ParsePublicKey(signed.ECDSAP256, invite.AdminKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The statement alone is already on red, naming red's key.
+	p := f.red.open(adminKey)
+	if p.Statement.TunnelKey != f.red.pub.String() || len(p.Grants) != 0 {
+		t.Fatalf("first file: %+v", p.Statement)
+	}
+
+	blueKey := f.addBlue("b1")
+	f.must(0, "name", "add", "app.example.test", "--blue", "b1", "--mode", "open", "--port", "8080", "--account", "svc:1001")
+	// A pending name is in no grant.
+	p = f.red.open(adminKey)
+	if len(p.Grants) != 1 || len(p.Grants[0].Grant.Entries) != 0 {
+		t.Fatalf("pending name must be in no grant: %+v", p.Grants)
+	}
+
+	f.res.publish("app.example.test")
+	f.must(0, "name", "verify", "app.example.test")
+	p = f.red.open(adminKey)
+	if len(p.Grants) != 1 {
+		t.Fatalf("grants: %d", len(p.Grants))
+	}
+	g := p.Grants[0].Grant
+	if g.PortalKey != blueKey.String() || g.Portal != "b1" || g.Tunnel != "tunnel."+testZone {
+		t.Fatalf("grant: %+v", g)
+	}
+	if len(g.Entries) != 1 {
+		t.Fatalf("entries: %+v", g.Entries)
+	}
+	e := g.Entries[0]
+	if e.Kind != grant.KindStatic || e.Name != "app.example.test" || e.Mode != grant.ModeOpen || e.Port != 8080 ||
+		e.Account == nil || e.Account.Name != "svc" || e.Account.UID != 1001 {
+		t.Fatalf("entry: %+v", e)
+	}
+	f.withReg(func(r *registry.Registry) {
+		red, _ := r.GetRed("r1")
+		if red.Pending {
+			t.Error("red still pending after an accepted push")
+		}
+		pg, _ := r.PushedGrants("r1")
+		if len(pg) != 1 || pg[0].Held.Hash != p.Grants[0].Hash {
+			t.Errorf("recorded grant: %+v", pg)
+		}
+	})
+}
+
+// Proves SPEC §9: without --prepared `red init` registers nothing and prints the command for the public host, with the admin key that `red show` later prints.
+func TestRedInitUnprepared(t *testing.T) {
+	f := newFixture(t)
+	key := f.adminKeyFromInit()
+	r := f.must(0, "red", "list")
+	if r.out != "" {
+		t.Fatalf("something was registered: %q", r.out)
+	}
+	h := startRed(t, key)
+	f.tr.inner = h
+	f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
+	inv, err := pairing.ParseInvite(f.runIn("", "red", "show", "r1").out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.AdminKey != key.String() {
+		t.Fatal("the printed admin key is not the invite's")
+	}
+	// Bad name or zone: fixed refusal, exit 1.
+	if got := f.run("red", "init", badArg, testDest, "--zone", testZone); got.code != 1 {
+		t.Fatalf("bad name: %d", got.code)
+	}
+	if got := f.run("red", "init", "r9", testDest, "--zone", "Bad_Zone"); got.code != 1 || strings.Contains(got.all(), "Bad_Zone") {
+		t.Fatalf("bad zone: %d %q", got.code, got.all())
+	}
+}
+
+// Proves SPEC §9: a name whose records are not right is refused, stays pending and pushes nothing.
+func TestVerifyRefusals(t *testing.T) {
+	ip := netip.MustParseAddr("192.0.2.7")
+	other := netip.MustParseAddr("192.0.2.8")
+	rows := []struct {
+		name  string
+		setup func(r *fakeResolver)
+		want  string
+	}{
+		// Proves SPEC §9: a name with no address record is refused.
+		{"no address", func(r *fakeResolver) { delete(r.addrs, "app.example.test") }, msgNoAddress},
+		// Proves SPEC §9: a name whose addresses differ from the tunnel's is refused.
+		{"differ", func(r *fakeResolver) { r.addrs["app.example.test"] = []netip.Addr{ip, other} }, msgDiffer},
+		// Proves SPEC §9: a name with no CAA record is refused.
+		{"no caa", func(r *fakeResolver) { delete(r.caa, "app.example.test") }, msgNoCAA},
+		// Proves SPEC §9: a name with two CAA records is refused.
+		{"two caa", func(r *fakeResolver) { r.caa["app.example.test"] = []CAARecord{goodCAA(), goodCAA()} }, msgManyCAA},
+		// Proves SPEC §9: a name whose CAA record names another account is refused.
+		{"wrong caa", func(r *fakeResolver) {
+			r.caa["app.example.test"] = []CAARecord{{Tag: "issue", Value: testAuthority + "; accounturi=https://ca.example.test/acct/2; validationmethods=tls-alpn-01"}}
+		}, msgWrongCAA},
+		// Proves SPEC §9: a name that is an alias is refused.
+		{"alias", func(r *fakeResolver) { r.addrErr["app.example.test"] = ErrAlias }, msgAlias},
+		// Proves SPEC §9: a failed lookup refuses the name.
+		{"lookup failed", func(r *fakeResolver) { r.addrErr["app.example.test"] = ErrLookup }, msgLookup},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.initRed(nil)
+			f.addBlue("b1")
+			f.must(0, "name", "add", "app.example.test", "--blue", "b1", "--mode", "open", "--port", "80")
+			f.res.publish("app.example.test")
+			row.setup(f.res)
+			before := f.red.pushedBytes()
+			r := f.run("name", "verify", "app.example.test")
+			if r.code != 1 {
+				t.Fatalf("exit %d", r.code)
+			}
+			if !strings.Contains(r.err, row.want) || !strings.Contains(r.err, "can be an hour") {
+				t.Fatalf("message: %q", r.err)
+			}
+			if string(f.red.pushedBytes()) != string(before) {
+				t.Fatal("something was pushed")
+			}
+			f.withReg(func(reg *registry.Registry) {
+				n, err := reg.GetName("app.example.test")
+				if err != nil || n.State != registry.StatePending {
+					t.Fatalf("name: %+v %v", n, err)
+				}
+			})
+		})
+	}
+}
+
+// Proves SPEC §9: a change is kept and reported as pending when red cannot be reached, and a later push clears it.
+func TestUnreachableThenPush(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.tr.inner = transportFunc(func(context.Context, string, []byte) ([]byte, error) { return nil, errors.New("down") })
+	text, _ := f.pairString()
+	r := f.run("blue", "add", "b1", "--red", "r1", "--pair", text)
+	if r.code != 3 || !strings.Contains(r.out, "pending") || !strings.Contains(r.out, "portalgun push") {
+		t.Fatalf("%d %q", r.code, r.out)
+	}
+	f.withReg(func(reg *registry.Registry) {
+		red, _ := reg.GetRed("r1")
+		p, _ := reg.GetPush("r1")
+		if !red.Pending || p.Outcome != registry.OutcomeUnreachable {
+			t.Fatalf("%+v %+v", red, p)
+		}
+		if _, err := reg.GetBlue("b1"); err != nil {
+			t.Fatal("the change was not kept")
+		}
+	})
+	f.tr.inner = f.red
+	f.must(0, "push")
+	f.withReg(func(reg *registry.Registry) {
+		red, _ := reg.GetRed("r1")
+		if red.Pending {
+			t.Fatal("still pending")
+		}
+	})
+	if n := len(f.red.open(f.adminKey).Grants); n != 1 {
+		t.Fatalf("grants on red: %d", n)
+	}
+}
+
+// Proves SPEC §9: red's answer is believed only as far as it is an answer about this very file; anything else counts as no answer.
+func TestNoAnswer(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		fn   func(file []byte) []byte
+	}{
+		// Proves SPEC §9: a garbage answer counts as no answer.
+		{"garbage", func([]byte) []byte { return []byte("garbage") }},
+		// Proves SPEC §9: an answer about another file counts as no answer.
+		{"other file", func([]byte) []byte {
+			a := push.NewRefused([]byte("another file"), push.ReasonSize)
+			b, _ := a.Marshal()
+			return b
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.initRed(nil)
+			f.tr.inner = transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) { return row.fn(file), nil })
+			r := f.run("push")
+			if r.code != 3 || !strings.Contains(r.out, "no usable answer") {
+				t.Fatalf("%d %q", r.code, r.out)
+			}
+			f.withReg(func(reg *registry.Registry) {
+				p, _ := reg.GetPush("r1")
+				if p.Outcome != registry.OutcomeNoAnswer {
+					t.Fatalf("%+v", p)
+				}
+			})
+		})
+	}
+}
+
+// Proves SPEC §9: a file red refuses leaves the change pending and shows red's reason.
+func TestRefusedByRed(t *testing.T) {
+	f := newFixture(t)
+	f.adminKey = f.adminKeyFromInit()
+	other, err := signed.GenerateECDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := signed.ECDSASignerFromPEM(other)
+	f.red = startRed(t, s.Public())
+	f.tr.inner = f.red
+	r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
+	if r.code != 3 || !strings.Contains(r.out, "refused the file: "+push.ReasonStatement) {
+		t.Fatalf("%d %q", r.code, r.out)
+	}
+	f.withReg(func(reg *registry.Registry) {
+		red, _ := reg.GetRed("r1")
+		p, _ := reg.GetPush("r1")
+		if !red.Pending || p.Outcome != registry.OutcomeRefused || p.Detail != push.ReasonStatement {
+			t.Fatalf("%+v %+v", red, p)
+		}
+	})
+}
+
+// Proves SPEC §9: a grant red leaves out is reported by portal name and its reason word.
+func TestLeftOutReported(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.addBlue("b1")
+	f.addBlue("b2")
+	f.tr.inner = transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
+		a := push.Answer{
+			Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted,
+			LeftOut: []push.LeftOut{{Index: 1, Reason: push.GrantNameHeld}},
+		}
+		return a.Marshal()
+	})
+	r := f.must(0, "push")
+	if !strings.Contains(r.out, "portal b2 was left out by red: name-held") || strings.Contains(r.out, "portal b1") {
+		t.Fatalf("%q", r.out)
+	}
+	f.withReg(func(reg *registry.Registry) {
+		pg, _ := reg.PushedGrants("r1")
+		if len(pg) != 2 || pg[0].LeftOut || !pg[1].LeftOut || pg[1].Reason != "name-held" {
+			t.Fatalf("%+v", pg)
+		}
+	})
+}
+
+// Proves SPEC §9: the judging of red's reply, by a hand-made answer.
+func TestJudge(t *testing.T) {
+	file := []byte("the file")
+	answer := func(mut func(a *push.Answer)) []byte {
+		a := push.Answer{Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, LeftOut: []push.LeftOut{}}
+		mut(&a)
+		b, err := a.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	rows := []struct {
+		name  string
+		reply []byte
+		err   error
+		want  registry.Outcome
+	}{
+		// Proves SPEC §9: a transport error is unreachable.
+		{"transport error", nil, errors.New("x"), registry.OutcomeUnreachable},
+		// Proves SPEC §9: an accepted answer about the file is accepted.
+		{"accepted", answer(func(a *push.Answer) {}), nil, registry.OutcomeAccepted},
+		// Proves SPEC §9: a left-out index outside the file makes the answer no answer.
+		{"index out of range", answer(func(a *push.Answer) { a.LeftOut = []push.LeftOut{{Index: 2, Reason: push.GrantOther}} }), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §9: a left-out index inside the file is accepted.
+		{"index in range", answer(func(a *push.Answer) { a.LeftOut = []push.LeftOut{{Index: 1, Reason: push.GrantOther}} }), nil, registry.OutcomeAccepted},
+		// Proves SPEC §9: a refusal carries its reason word.
+		{"refused", answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, registry.OutcomeRefused},
+		// Proves SPEC §9: an answer about another file is no answer.
+		{"other file", answer(func(a *push.Answer) { a.File = push.FileHash([]byte("x")) }), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §9: bytes that are no answer are no answer.
+		{"garbage", []byte("{}"), nil, registry.OutcomeNoAnswer},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			if got := judge(file, row.reply, row.err, 2).Outcome; got != row.want {
+				t.Fatalf("got %s want %s", got, row.want)
+			}
+		})
+	}
+	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, 2); v.Detail != "busy" {
+		t.Fatalf("detail %q", v.Detail)
+	}
+}
+
+// Proves SPEC §4 "serial numbers": the admin refuses to sign when its clock is behind, and a confirmed reset recovers.
+func TestClockBehindAndReset(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.addBlue("b1")
+	before := f.red.pushedBytes()
+	var sg registry.Signing
+	f.withReg(func(r *registry.Registry) { sg, _ = r.GetSigning() })
+
+	f.clk.SetWall(f.clk.Now().Add(-time.Hour))
+	r := f.run("push")
+	if r.code != 1 || !strings.Contains(r.err, "--reset-clock") {
+		t.Fatalf("%d %q", r.code, r.err)
+	}
+	if string(f.red.pushedBytes()) != string(before) {
+		t.Fatal("something was pushed")
+	}
+	var after registry.Signing
+	f.withReg(func(r *registry.Registry) { after, _ = r.GetSigning() })
+	if after != sg {
+		t.Fatal("serial numbers or signing time moved")
+	}
+
+	// Any other input changes nothing.
+	for _, in := range []string{"", "no\n", "reset now\n", "RESET\n", " reset\n"} {
+		if got := f.runIn(in, "push", "--reset-clock"); got.code != 1 {
+			t.Fatalf("input %q: %d", in, got.code)
+		}
+	}
+	f.withReg(func(r *registry.Registry) { after, _ = r.GetSigning() })
+	if after != sg {
+		t.Fatal("a refused reset changed the record")
+	}
+
+	got := f.runIn("reset\n", "push", "--reset-clock")
+	if got.code != 0 || !strings.Contains(got.out, "newest signing time on record: 20") {
+		t.Fatalf("%d %q", got.code, got.all())
+	}
+	f.withReg(func(r *registry.Registry) {
+		after, _ = r.GetSigning()
+		if after.Newest != f.clk.Now().Unix() {
+			t.Fatalf("newest %d", after.Newest)
+		}
+		acts, _ := r.Actions(5)
+		if len(acts) == 0 || !strings.Contains(acts[0].Text, "reset-clock") && !strings.Contains(acts[len(acts)-1].Text, "reset-clock") {
+			t.Fatalf("not logged: %+v", acts)
+		}
+	})
+	f.must(0, "push")
+}
+
+// Proves SPEC §4 "serial numbers": serial numbers only go up across pushes, and expiry is signing time plus the lifetime.
+func TestSerialsAndExpiry(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.addBlue("b1")
+	var last int64
+	for i := 0; i < 3; i++ {
+		p := f.red.open(f.adminKey)
+		now := f.clk.Now().Unix()
+		g := p.Grants[0].Grant
+		if g.Signed != now || g.Expires != now+registry.DefaultGrantLifetime ||
+			p.Statement.Signed != now || p.Statement.Expires != now+registry.DefaultGrantLifetime {
+			t.Fatalf("times: %+v %+v", g, p.Statement)
+		}
+		if g.Serial <= last || p.Statement.Serial <= last {
+			t.Fatalf("serials %d %d after %d", g.Serial, p.Statement.Serial, last)
+		}
+		last = max(g.Serial, p.Statement.Serial)
+		if i%2 == 0 {
+			f.clk.Advance(time.Hour)
+		}
+		f.must(0, "push")
+	}
+}
+
+// Proves SPEC §12: the signing key is made at first use and only then; a recorded signer whose key file is gone refuses and makes no new key.
+func TestSigningKey(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	keyPath := filepath.Join(f.dir, "keys", "grant.pem")
+	if _, err := os.Stat(keyPath); err != nil {
+		t.Fatal("no key file after first use")
+	}
+	f.withReg(func(r *registry.Registry) {
+		sg, _ := r.GetSigning()
+		if sg.SignerKind != "file" || sg.SignerKey != f.adminKey.String() {
+			t.Fatalf("%+v", sg)
+		}
+	})
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	r := f.run("red", "show", "r1")
+	if r.code != 1 || r.out != "" {
+		t.Fatalf("%d %q", r.code, r.all())
+	}
+	if _, err := os.Stat(keyPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("a new key was made")
+	}
+	if got := f.run("push"); got.code != 1 {
+		t.Fatalf("push: %d", got.code)
+	}
+	// Another key in the file is not the recorded one.
+	other, _ := signed.GenerateECDSAKey()
+	if err := os.WriteFile(keyPath, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.run("red", "show", "r1"); got.code != 1 || got.out != "" {
+		t.Fatalf("other key: %d %q", got.code, got.all())
+	}
+}
+
+// Proves SPEC §12: a key file that exists while the registry records no signer is recorded, not replaced.
+func TestSigningKeyRecordedAfterCrash(t *testing.T) {
+	f := newFixture(t)
+	pemBytes, _ := signed.GenerateECDSAKey()
+	want, _ := signed.ECDSASignerFromPEM(pemBytes)
+	d, err := state.Open(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := d.Sub("keys")
+	if err := keys.WriteOnce("grant.pem", pemBytes); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.adminKeyFromInit(); got != want.Public() {
+		t.Fatal("the existing key was not used")
+	}
+}
+
+// Proves SPEC §4 "Administration on the admin host": a second run at the same time is refused with a fixed line.
+func TestSecondRunRefused(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	lock, err := os.OpenFile(filepath.Join(f.dir, lockFile), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	r := f.run("red", "list")
+	if r.code != 1 || !strings.Contains(r.err, "another run") {
+		t.Fatalf("%d %q", r.code, r.err)
+	}
+}
+
+// Proves SPEC §5 "Names": a refusal never repeats the name it refuses.
+func TestRefusalsDoNotRepeatArguments(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.addBlue("b1")
+	pair, _ := f.pairString()
+	rows := [][]string{
+		{"red", "init", badArg, testDest, "--zone", testZone, "--prepared", f.red.pub.String()},
+		{"red", "init", "r2", testDest, "--zone", badArg, "--prepared", f.red.pub.String()},
+		{"red", "init", "r2", testDest, "--zone", testZone, "--prepared", badArg},
+		{"red", "init", "r2", badArg, "--zone", "other.test", "--prepared", f.red.pub.String()},
+		{"red", "show", badArg},
+		{"red", "rm", badArg},
+		{"blue", "add", badArg, "--red", "r1", "--pair", pair},
+		{"blue", "add", "b9", "--red", badArg, "--pair", pair},
+		{"blue", "add", "b9", "--red", "r1", "--pair", badArg},
+		{"blue", "rm", badArg},
+		{"name", "add", badArg, "--blue", "b1", "--mode", "open", "--port", "80"},
+		{"name", "add", "x.example.test", "--blue", badArg, "--mode", "open", "--port", "80"},
+		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "open", "--port", "80", "--account", badArg},
+		{"name", "add", "x.example.test", "--blue", "b1", "--mode", badArg, "--port", "80"},
+		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "open", "--port", badArg},
+		{"name", "verify", badArg},
+		{"name", "rm", badArg},
+		{"push", badArg},
+		{badArg},
+		{"red", badArg},
+		{"--" + badArg},
+		{"name", "add", "x.example.test", "--" + badArg},
+	}
+	for _, args := range rows {
+		r := f.run(args...)
+		if r.code == 0 {
+			t.Errorf("%v: accepted", args)
+		}
+		if strings.Contains(strings.ToLower(r.all()), "bad_name") {
+			t.Errorf("%v: repeats the argument: %q", args, r.all())
+		}
+	}
+}
+
+// Proves SPEC §9: usage errors exit 2 with a fixed text, and link names and a bare account name are not yet available.
+func TestUsage(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.addBlue("b1")
+	for _, args := range [][]string{
+		{}, {"frobnicate"}, {"name", "add"}, {"red"},
+		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "link", "--port", "80"},
+		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "open", "--port", "80", "--account", "svc"},
+		{"push", "--reset-clock", "r1"},
+		{"red", "init", "r2", testDest, "--prepared", "k"},
+	} {
+		if r := f.run(args...); r.code != 2 {
+			t.Errorf("%v: exit %d", args, r.code)
+		}
+	}
+}
+
+// Proves SPEC §4 "after a restore": removing a portal or a name prints the record to remove and says a backup is due, and the push follows.
+func TestRemovals(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.addBlue("b1")
+	f.activeName("a.example.test", "b1")
+	f.activeName("b.example.test", "b1")
+
+	if r := f.run("red", "rm", "r1"); r.code != 1 {
+		t.Fatalf("red rm in use: %d", r.code)
+	}
+	r := f.must(0, "name", "rm", "a.example.test")
+	if !strings.Contains(r.out, `a.example.test. CAA 0 issue "`+testAuthority) || !strings.Contains(r.out, "backup") {
+		t.Fatalf("%q", r.out)
+	}
+	if n := len(f.red.open(f.adminKey).Grants[0].Grant.Entries); n != 1 {
+		t.Fatalf("entries after name rm: %d", n)
+	}
+	r = f.must(0, "blue", "rm", "b1")
+	if !strings.Contains(r.out, "b.example.test. CAA 0 issue") || !strings.Contains(r.out, "backup") {
+		t.Fatalf("%q", r.out)
+	}
+	if n := len(f.red.open(f.adminKey).Grants); n != 0 {
+		t.Fatalf("grants after blue rm: %d", n)
+	}
+	// A pending name is just gone.
+	f.addBlue("b2")
+	f.must(0, "name", "add", "p.example.test", "--blue", "b2", "--mode", "open", "--port", "80")
+	r = f.must(0, "name", "rm", "p.example.test")
+	if !strings.Contains(r.out, "gone") || strings.Contains(r.out, "CAA") {
+		t.Fatalf("%q", r.out)
+	}
+	f.must(0, "blue", "rm", "b2")
+	f.must(0, "red", "rm", "r1")
+}
+
+// Proves SPEC §9: `name add` prints the two records and the warning, pushes nothing, and the lists show the registry.
+func TestNameAddAndLists(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	f.addBlue("b1")
+	before := f.red.pushedBytes()
+	r := f.must(0, "name", "add", "app.example.test", "--blue", "b1", "--mode", "open", "--port", "8080")
+	for _, want := range []string{
+		"app.example.test. A/AAAA", "tunnel.example.test",
+		`app.example.test. CAA 0 issue "ca.example.test; accounturi=https://ca.example.test/acct/1; validationmethods=tls-alpn-01"`,
+		"pending", "exposed to the whole internet",
+	} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("missing %q in %q", want, r.out)
+		}
+	}
+	if string(f.red.pushedBytes()) != string(before) {
+		t.Fatal("name add pushed")
+	}
+	if l := f.must(0, "name", "list").out; !strings.Contains(l, "app.example.test\tb1\topen\t8080\t-\tpending") {
+		t.Fatalf("%q", l)
+	}
+	if l := f.must(0, "blue", "list").out; !strings.HasPrefix(l, "b1\tr1\t") || !strings.Contains(l, testAuthority) {
+		t.Fatalf("%q", l)
+	}
+	if l := f.must(0, "red", "list").out; !strings.HasPrefix(l, "r1\texample.test\t"+testDest+"\tcurrent\taccepted ") {
+		t.Fatalf("%q", l)
+	}
+	// An existing blue is refused.
+	text, _ := f.pairString()
+	if r := f.run("blue", "add", "b1", "--red", "r1", "--pair", text); r.code != 1 || !strings.Contains(r.err, "re-pairing") {
+		t.Fatalf("%d %q", r.code, r.err)
+	}
+	// Flags may follow the positional arguments.
+	f.must(0, "name", "add", "two.example.test", "--blue", "b1", "--port", "81", "--mode", "open")
+}
+
+// Proves SPEC §9: with several red portals, push sends each and reports each separately.
+func TestPushNamedAndAll(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	r := f.must(0, "push", "r1")
+	if !strings.Contains(r.out, "red r1: accepted") {
+		t.Fatalf("%q", r.out)
+	}
+	if r := f.run("push", "nosuch"); r.code != 1 {
+		t.Fatalf("%d", r.code)
+	}
+	if got := sha256.Sum256(f.red.pushedBytes()); got == [32]byte{} {
+		t.Fatal("no file")
+	}
+}

@@ -1,0 +1,247 @@
+// Package admin is the program portalgun (SPEC §9): the registry's commands,
+// the signing of what red is sent, and the push.
+//
+// It runs as root on the admin host. Red is not trusted: whatever comes back
+// from a push is hostile input, and so is every DNS answer. Arguments are
+// typed by the operator, but no message repeats one (SPEC §5: "A refusal
+// never repeats the name it refuses"): every error line is a fixed text, and
+// the standard flag package's own messages, which repeat the input, are
+// discarded. A name is printed only after the registry has accepted it.
+package admin
+
+import (
+	"context"
+	"crypto/x509"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/cmdruid/portalgun/internal/clock"
+	"github.com/cmdruid/portalgun/internal/registry"
+	"github.com/cmdruid/portalgun/internal/state"
+)
+
+// The defaults of the global flags.
+const (
+	DefaultDir      = "/var/lib/portalgun"
+	DefaultSSH      = "ssh"
+	DefaultResolver = "https://dns.quad9.net/dns-query"
+)
+
+// The exit statuses.
+const (
+	exitOK      = 0
+	exitFail    = 1
+	exitUsage   = 2
+	exitPending = 3
+)
+
+// lockFile is the file in the admin directory that a run holds locked.
+const lockFile = "lock"
+
+const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--resolver <https URL>] [--resolver-roots <PEM file>] <command>
+  red init <red> <ssh-destination> --zone <zone> --prepared <tunnel key>
+  red show <red> | red list | red rm <red>
+  blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
+  name add <name> --blue <blue> --mode open --port <port> [--account <account>:<number>]
+  name verify <name> | name rm <name> | name list
+  push [<red>] | push --reset-clock
+`
+
+// Env is everything a run depends on, so that a test can supply it.
+type Env struct {
+	// Dir is the admin directory.
+	Dir       string
+	Clock     clock.Clock
+	Resolver  Resolver
+	Transport Transport
+	Stdin     io.Reader
+	Stdout    io.Writer
+	Stderr    io.Writer
+}
+
+// Main builds the real dependencies from the global flags and runs the
+// command in args (the arguments after the program's name). It returns the
+// exit status.
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := newFlagSet("portalgun")
+	dir := fs.String("dir", DefaultDir, "")
+	ssh := fs.String("ssh", DefaultSSH, "")
+	resolver := fs.String("resolver", DefaultResolver, "")
+	roots := fs.String("resolver-roots", "", "")
+	if err := fs.Parse(args); err != nil || fs.NArg() == 0 {
+		io.WriteString(stderr, usageText)
+		return exitUsage
+	}
+	var pool *x509.CertPool
+	if *roots != "" {
+		pem, err := os.ReadFile(*roots)
+		pool = x509.NewCertPool()
+		if err != nil || !pool.AppendCertsFromPEM(pem) {
+			fmt.Fprintln(stderr, "portalgun: the resolver roots file cannot be used")
+			return exitUsage
+		}
+	}
+	doh, err := NewDoH(*resolver, pool)
+	if err != nil {
+		fmt.Fprintln(stderr, "portalgun: the resolver must be an https address")
+		return exitUsage
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return Run(ctx, Env{
+		Dir: *dir, Clock: clock.System(), Resolver: doh,
+		Transport: ExecTransport{SSH: *ssh, Dir: *dir},
+		Stdin:     stdin, Stdout: stdout, Stderr: stderr,
+	}, fs.Args())
+}
+
+// newFlagSet returns a flag set that prints nothing: its own messages repeat
+// the input.
+func newFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	return fs
+}
+
+// parseMixed parses args so that flags may stand before or after the
+// positional arguments, and returns the positional ones.
+func parseMixed(fs *flag.FlagSet, args []string) ([]string, bool) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, false
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, true
+		}
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+}
+
+// action is a parsed command, ready to run with the registry open.
+type action func(r *runner) int
+
+// parsed is the result of reading a command line: an action, or the fixed
+// text of why it is a usage error (empty for the general usage).
+type parsed struct {
+	act action
+	msg string
+}
+
+func usageErr(msg string) parsed { return parsed{msg: msg} }
+
+// runner is one run of one command.
+type runner struct {
+	env Env
+	ctx context.Context
+	dir *state.Dir
+	reg *registry.Registry
+}
+
+func (r *runner) say(format string, a ...any) { fmt.Fprintf(r.env.Stdout, format+"\n", a...) }
+
+func (r *runner) fail(text string) int {
+	fmt.Fprintln(r.env.Stderr, "portalgun: "+text)
+	return exitFail
+}
+
+func (r *runner) now() int64 { return r.env.Clock.Now().Unix() }
+
+func rfc3339(unix int64) string { return time.Unix(unix, 0).UTC().Format(time.RFC3339) }
+
+// logAction records an action; text is built from validated names only.
+func (r *runner) logAction(text string) {
+	if err := r.reg.LogAction(r.now(), text); err != nil {
+		fmt.Fprintln(r.env.Stderr, "portalgun: the action could not be recorded in the log")
+	}
+}
+
+// Run runs one command, given as the arguments after the global flags, and
+// returns the exit status: 0 done, 1 refused or failed, 2 usage, 3 the change
+// was made and kept but the push did not go through.
+func Run(ctx context.Context, env Env, args []string) int {
+	p := parseCommand(args)
+	if p.act == nil {
+		if p.msg == "" {
+			io.WriteString(env.Stderr, usageText)
+		} else {
+			fmt.Fprintln(env.Stderr, "portalgun: "+p.msg)
+		}
+		return exitUsage
+	}
+	r := &runner{env: env, ctx: ctx}
+	dir, err := state.Open(env.Dir)
+	if err != nil {
+		return r.fail("the admin directory cannot be opened, or others can read it")
+	}
+	r.dir = dir
+	lock, err := os.OpenFile(filepath.Join(dir.Path(), lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return r.fail("the admin directory's lock file cannot be opened")
+	}
+	defer lock.Close()
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return r.fail("another run of portalgun holds the admin directory; try again when it is done")
+	}
+	reg, err := registry.Open(dir)
+	if err != nil {
+		return r.fail("the registry cannot be opened")
+	}
+	defer reg.Close()
+	r.reg = reg
+	return p.act(r)
+}
+
+// parseCommand reads the command word and the arguments after it.
+func parseCommand(args []string) parsed {
+	if len(args) == 0 {
+		return usageErr("")
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "push":
+		return parsePush(rest)
+	case "red", "blue", "name":
+		if len(rest) == 0 {
+			return usageErr("")
+		}
+		sub := args[0] + " " + rest[0]
+		rest = rest[1:]
+		switch sub {
+		case "red init":
+			return parseRedInit(rest)
+		case "red show":
+			return parseRedShow(rest)
+		case "red list":
+			return parseNoArgs(rest, cmdRedList)
+		case "red rm":
+			return parseOne(rest, cmdRedRm)
+		case "blue add":
+			return parseBlueAdd(rest)
+		case "blue rm":
+			return parseOne(rest, cmdBlueRm)
+		case "blue list":
+			return parseNoArgs(rest, cmdBlueList)
+		case "name add":
+			return parseNameAdd(rest)
+		case "name verify":
+			return parseOne(rest, cmdNameVerify)
+		case "name rm":
+			return parseOne(rest, cmdNameRm)
+		case "name list":
+			return parseNoArgs(rest, cmdNameList)
+		}
+	}
+	return usageErr("")
+}
