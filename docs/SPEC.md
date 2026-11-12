@@ -2338,6 +2338,15 @@ owner.
   a file again, as with blue. These rules are applied to what arrives
   through the locked account; red's clock now has to be right, as §11
   already says of all three.
+  **Tested (2026-11-12):** a first push held portals A and B and a second
+  removed B; the second push's statement beside the first push's grants
+  was accepted with B's grant left out, and B's tunnel was refused; the
+  first push sent again whole was refused as older, and still was after
+  red had been stopped and started. An expired file, and one signed three
+  minutes ahead, were refused; the second was accepted once red's clock
+  had passed its signing time. After `push --reset-clock` with the
+  admin's clock ninety seconds back, red refused the file as older and
+  accepted the next one two minutes later.
 - **Report:** format version; the portal's public key; the fields of §4.
   A pending request in it holds an identifier, the name asked for, the
   port, the mode, the account's name and number, and the time it was
