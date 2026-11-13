@@ -23,11 +23,13 @@ type service struct {
 	press   pressRecord
 	results chan []byte
 	links   []linkRequest // requests that reached the link name
+	probes  []linkRequest // requests to the probe paths of the open name
 }
 
 // linkRequest is one request the service received on the link name.
 type linkRequest struct {
 	Path   string
+	Method string
 	Header http.Header
 }
 
@@ -49,7 +51,7 @@ func newService() *service { return &service{results: make(chan []byte, 4)} }
 func (s *service) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.small, s.forged, s.probed, s.press, s.links = nil, nil, false, pressRecord{}, nil
+	s.small, s.forged, s.probed, s.press, s.links, s.probes = nil, nil, false, pressRecord{}, nil, nil
 	for len(s.results) > 0 {
 		<-s.results
 	}
@@ -74,22 +76,62 @@ var frames = websocket.Codec{
 }
 
 func (s *service) handler() http.Handler {
-	open := s.nameHandler()
+	open, sibling := s.nameHandler(), s.siblingHandler()
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
 			host = r.Host
 		}
-		if host != linkGateName {
+		switch host {
+		case siblingName:
+			sibling.ServeHTTP(rw, r)
+			return
+		case linkGateName:
+		default:
 			open.ServeHTTP(rw, r)
 			return
 		}
 		s.mu.Lock()
-		s.links = append(s.links, linkRequest{Path: r.URL.Path, Header: r.Header.Clone()})
+		s.links = append(s.links, linkRequest{Path: r.URL.Path, Method: r.Method, Header: r.Header.Clone()})
 		s.mu.Unlock()
 		rw.Header().Set("Cache-Control", "no-store")
-		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(rw, `<!doctype html><meta charset="utf-8"><title>service</title><p>service-page-ok</p>`)
+		switch r.URL.Path {
+		case "/ws":
+			echo().ServeHTTP(rw, r)
+		case "/own":
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(rw, ownPage)
+		case "/own-get", "/own-post":
+			io.WriteString(rw, "own-ok")
+		case "/sw-page":
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(rw, workerPage)
+		case "/sw.js":
+			rw.Header().Set("Content-Type", "text/javascript")
+			io.WriteString(rw, workerScript)
+		default:
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(rw, `<!doctype html><meta charset="utf-8"><title>service</title><p>service-page-ok</p>`)
+		}
+	})
+}
+
+// echo is the websocket that sends every message back.
+func echo() http.Handler {
+	return websocket.Handler(func(ws *websocket.Conn) {
+		ws.MaxPayloadBytes = 1 << 20
+		// The library closes only the connection when a handler returns;
+		// Close also sends the close frame the browser waits for.
+		defer ws.Close()
+		for {
+			var p payload
+			if err := frames.Receive(ws, &p); err != nil {
+				return
+			}
+			if err := frames.Send(ws, p); err != nil {
+				return
+			}
+		}
 	})
 }
 
@@ -98,6 +140,21 @@ func (s *service) linkRequests() []linkRequest {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]linkRequest(nil), s.links...)
+}
+
+// probe records a request to one of the open name's probe paths: what a
+// request made by a page on a sibling looks like when nothing refuses it.
+func (s *service) probe(r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.probes = append(s.probes, linkRequest{Path: r.URL.Path, Method: r.Method, Header: r.Header.Clone()})
+}
+
+// probeRequests is a copy of what the open name's probe paths received.
+func (s *service) probeRequests() []linkRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]linkRequest(nil), s.probes...)
 }
 
 // nameHandler serves the open name.
@@ -147,21 +204,17 @@ func (s *service) nameHandler() http.Handler {
 		rw.Header().Set("Cache-Control", "no-store")
 		io.WriteString(rw, "slow answer")
 	})
-	mux.Handle("/ws", websocket.Handler(func(ws *websocket.Conn) {
-		ws.MaxPayloadBytes = 1 << 20
-		// The library closes only the connection when a handler returns;
-		// Close also sends the close frame the browser waits for.
-		defer ws.Close()
-		for {
-			var p payload
-			if err := frames.Receive(ws, &p); err != nil {
-				return
-			}
-			if err := frames.Send(ws, p); err != nil {
-				return
-			}
-		}
-	}))
+	mux.HandleFunc("/ws", func(rw http.ResponseWriter, r *http.Request) {
+		s.probe(r)
+		echo().ServeHTTP(rw, r)
+	})
+	for _, p := range []string{"/victim", "/.portalgun/link", "/.portalgun/logout"} {
+		mux.HandleFunc(p, func(rw http.ResponseWriter, r *http.Request) {
+			s.probe(r)
+			rw.Header().Set("Cache-Control", "no-store")
+			io.WriteString(rw, "probed")
+		})
+	}
 	mux.HandleFunc("/upgrade-probe", func(rw http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.probed = true

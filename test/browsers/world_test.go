@@ -38,7 +38,10 @@ const (
 	gateName = "gate.example.test"
 	// linkGateName is served in link mode, for the account svc.
 	linkGateName = "links.example.test"
-	svcUID       = 4321
+	// siblingName is served in open mode: the page of it that an attacker
+	// has taken over, in the same zone as the others.
+	siblingName = "sibling.example.test"
+	svcUID      = 4321
 )
 
 var (
@@ -329,6 +332,7 @@ func startWorld(t *testing.T) *world {
 	}
 	addName(gateName, "--mode", "open")
 	addName(linkGateName, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+	addName(siblingName, "--mode", "open")
 
 	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkGateName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
 	linkIdentifier := regexp.MustCompile(`link ([0-9a-f]{32}), expires `)
@@ -372,6 +376,7 @@ func startWorld(t *testing.T) *world {
 		})
 	}
 	served(gateName, "/ping", 200)
+	served(siblingName, "/ping", 200)
 	// A link name answers 401 to a request without a session; the service
 	// hears nothing of it.
 	served(linkGateName, "/", 401)
