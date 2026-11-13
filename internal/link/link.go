@@ -9,8 +9,11 @@
 package link
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/names"
@@ -50,21 +53,36 @@ func (t Token) Reveal() string { return t.s }
 type Hash [32]byte
 
 // Hash returns the token's hash.
-func (t Token) Hash() Hash { panic("link: not built") }
+func (t Token) Hash() Hash { return hashOf(t.s) }
 
 // NewToken reads 32 bytes from rand and returns them as a token.
-func NewToken(rand io.Reader) (Token, error) { panic("link: not built") }
+func NewToken(rand io.Reader) (Token, error) {
+	b, err := readRandom(rand, 32)
+	if err != nil {
+		return Token{}, err
+	}
+	return Token{s: base64.RawURLEncoding.EncodeToString(b)}, nil
+}
 
 // TokenFromQuery reads a token from a request's raw query, which must be,
 // as text and in whole, "t=" followed by SecretLen characters of the
 // base64url alphabet (A-Z a-z 0-9 - _). No query parser is used: a second
 // parameter, a second t, an escape, padding or any other byte makes it not
 // a token (SPEC §6, "The exchange").
-func TokenFromQuery(rawQuery string) (Token, bool) { panic("link: not built") }
+func TokenFromQuery(rawQuery string) (Token, bool) {
+	const p = "t="
+	if len(rawQuery) != len(p)+SecretLen || rawQuery[:len(p)] != p {
+		return Token{}, false
+	}
+	if !validSecret(rawQuery[len(p):]) {
+		return Token{}, false
+	}
+	return Token{s: rawQuery[len(p):]}, true
+}
 
 // TokenFromBody reads a token from the whole body of a confirmation, by
 // the rule of TokenFromQuery.
-func TokenFromBody(body []byte) (Token, bool) { panic("link: not built") }
+func TokenFromBody(body []byte) (Token, bool) { return TokenFromQuery(string(body)) }
 
 // ID identifies a link or a session: 128 random bits as 32 lower-case
 // hexadecimal digits. It is not a secret, and is unrelated to the token
@@ -72,10 +90,21 @@ func TokenFromBody(body []byte) (Token, bool) { panic("link: not built") }
 type ID string
 
 // NewID reads 16 bytes from rand.
-func NewID(rand io.Reader) (ID, error) { panic("link: not built") }
+func NewID(rand io.Reader) (ID, error) {
+	b, err := readRandom(rand, 16)
+	if err != nil {
+		return "", err
+	}
+	return ID(hex.EncodeToString(b)), nil
+}
 
 // Valid reports whether id is 32 lower-case hexadecimal digits.
-func (id ID) Valid() bool { panic("link: not built") }
+func (id ID) Valid() bool {
+	if len(id) != 32 {
+		return false
+	}
+	return isLowerHex(string(id))
+}
 
 // Options are what the maker of a link chose.
 type Options struct {
@@ -134,7 +163,23 @@ const (
 )
 
 // String is a short fixed word for the log.
-func (u Unusable) String() string { panic("link: not built") }
+func (u Unusable) String() string {
+	switch u {
+	case Usable:
+		return "usable"
+	case NotAToken:
+		return "not-a-token"
+	case Unknown:
+		return "unknown"
+	case OtherName:
+		return "other-name"
+	case Expired:
+		return "expired"
+	case Spent:
+		return "spent"
+	}
+	return "invalid"
+}
 
 // Errors.
 var (
@@ -157,14 +202,26 @@ const MaxState = 16 << 20
 // could not be saved is thereby never in force (SPEC §6: a use is counted
 // and saved before the session cookie is sent).
 type Store struct {
-	// unexported: links by token hash, sessions by cookie hash
+	links    map[Hash]Link       // by the hash of the token
+	sessions map[Hash]sessionRec // by the hash of the cookie's value
 }
 
 // NewStore returns an empty store.
-func NewStore() *Store { panic("link: not built") }
+func NewStore() *Store {
+	return &Store{links: map[Hash]Link{}, sessions: map[Hash]sessionRec{}}
+}
 
 // Clone returns a copy that shares nothing with s.
-func (s *Store) Clone() *Store { panic("link: not built") }
+func (s *Store) Clone() *Store {
+	c := NewStore()
+	for h, l := range s.links {
+		c.links[h] = l
+	}
+	for h, r := range s.sessions {
+		c.sessions[h] = r
+	}
+	return c
+}
 
 // NewLink makes a link for name with options o at time now, and returns
 // its token, which is not kept. Options are checked: TTL, Session and Idle
@@ -172,13 +229,48 @@ func (s *Store) Clone() *Store { panic("link: not built") }
 // the payload's rule come with the step that adds the options to the
 // command.)
 func (s *Store) NewLink(name names.Name, o Options, now time.Time, rand io.Reader) (Token, Link, error) {
-	panic("link: not built")
+	if o.TTL <= 0 || o.Session <= 0 || o.Idle <= 0 || o.Uses < 1 {
+		return Token{}, Link{}, ErrOptions
+	}
+	id, err := NewID(rand)
+	if err != nil {
+		return Token{}, Link{}, err
+	}
+	t, err := NewToken(rand)
+	if err != nil {
+		return Token{}, Link{}, err
+	}
+	h := t.Hash()
+	if _, dup := s.links[h]; dup || s.linkIDUsed(id) {
+		// Only a broken source of bytes repeats itself.
+		return Token{}, Link{}, ErrRandom
+	}
+	l := Link{
+		ID: id, Name: name, Payload: o.Payload,
+		Made: now, Expires: now.Add(o.TTL), UsesLeft: o.Uses,
+		Session: o.Session, Idle: o.Idle,
+	}
+	s.links[h] = l
+	return t, l, nil
 }
 
 // Check reports whether t is a link of name that could be confirmed at
 // now. It changes nothing: opening a link uses nothing (SPEC §6).
 func (s *Store) Check(name names.Name, t Token, now time.Time) (Link, Unusable) {
-	panic("link: not built")
+	l, ok := s.links[t.Hash()]
+	if !ok {
+		return Link{}, Unknown
+	}
+	if l.Name != name {
+		return Link{}, OtherName
+	}
+	if !now.Before(l.Expires) {
+		return Link{}, Expired
+	}
+	if l.UsesLeft < 1 {
+		return Link{}, Spent
+	}
+	return l, Usable
 }
 
 // Confirm checks t as Check does and, if it is usable, counts one use and
@@ -186,7 +278,31 @@ func (s *Store) Check(name names.Name, t Token, now time.Time) (Link, Unusable) 
 // cookie's value (SecretLen characters), which is not kept. The session
 // expires at now plus the link's Session, whatever the link's own expiry.
 func (s *Store) Confirm(name names.Name, t Token, now time.Time, rand io.Reader) (Session, string, Unusable, error) {
-	panic("link: not built")
+	l, u := s.Check(name, t, now)
+	if u != Usable {
+		return Session{}, "", u, nil
+	}
+	id, err := NewID(rand)
+	if err != nil {
+		return Session{}, "", Usable, err
+	}
+	c, err := NewToken(rand)
+	if err != nil {
+		return Session{}, "", Usable, err
+	}
+	h := c.Hash()
+	if _, dup := s.sessions[h]; dup || s.sessionIDUsed(id) {
+		return Session{}, "", Usable, ErrRandom
+	}
+	th := t.Hash()
+	l.UsesLeft--
+	s.links[th] = l
+	sess := Session{
+		ID: id, Link: l.ID, Name: name, Payload: l.Payload,
+		Made: now, Expires: now.Add(l.Session), Last: now,
+	}
+	s.sessions[h] = sessionRec{Session: sess, Idle: l.Idle}
+	return sess, c.Reveal(), Usable, nil
 }
 
 // Lookup finds the live session of name whose cookie has this value. A
@@ -196,33 +312,82 @@ func (s *Store) Confirm(name names.Name, t Token, now time.Time, rand io.Reader)
 // is not SecretLen base64url characters is no session. Lookup changes
 // nothing; Touch records the use.
 func (s *Store) Lookup(name names.Name, cookieValue string, now time.Time) (Session, bool) {
-	panic("link: not built")
+	if !validSecret(cookieValue) {
+		return Session{}, false
+	}
+	r, ok := s.sessions[hashOf(cookieValue)]
+	if !ok || r.Name != name || !r.live(now) {
+		return Session{}, false
+	}
+	return r.Session, true
 }
 
 // Touch sets the session's Last to now, if now is later. It reports
 // whether the session exists.
-func (s *Store) Touch(id ID, now time.Time) bool { panic("link: not built") }
+func (s *Store) Touch(id ID, now time.Time) bool {
+	for h, r := range s.sessions {
+		if r.ID != id {
+			continue
+		}
+		if now.After(r.Last) {
+			r.Last = now
+			s.sessions[h] = r
+		}
+		return true
+	}
+	return false
+}
 
 // Counts returns how many links and sessions of name are live at now.
 func (s *Store) Counts(name names.Name, now time.Time) (links, sessions int) {
-	panic("link: not built")
+	for _, l := range s.links {
+		if l.Name == name && now.Before(l.Expires) && l.UsesLeft >= 1 {
+			links++
+		}
+	}
+	for _, r := range s.sessions {
+		if r.Name == name && r.live(now) {
+			sessions++
+		}
+	}
+	return links, sessions
 }
 
 // Encode returns the store in its one saved form: JSON with a version,
 // links and sessions in ascending order of ID, times in seconds since
 // 1970, hashes in lower-case hexadecimal. It holds no token and no cookie
 // value.
-func (s *Store) Encode() ([]byte, error) { panic("link: not built") }
+func (s *Store) Encode() ([]byte, error) { return s.encode() }
 
 // Decode reads what Encode wrote, strictly: at most MaxState bytes, no
 // unknown field, nothing after the value, every field valid, no ID or hash
 // twice, every session's link present or not as it may be (a session may
 // outlive its link). Anything else is ErrState, which never repeats the
 // input.
-func Decode(b []byte) (*Store, error) { panic("link: not built") }
+func Decode(b []byte) (*Store, error) { return decode(b) }
 
 // SessionCookie returns the value of the session cookie among a request's
 // Cookie header lines. Exactly one cookie named CookieName, exactly, must
 // be present: none, or two or more, in one line or several, is no session
 // (SPEC §6).
-func SessionCookie(cookieLines []string) (string, bool) { panic("link: not built") }
+func SessionCookie(cookieLines []string) (string, bool) {
+	value, found := "", false
+	for _, line := range cookieLines {
+		cs, err := http.ParseCookie(line)
+		if err != nil {
+			// A line that does not parse may hide a second session
+			// cookie: fail closed.
+			return "", false
+		}
+		for _, c := range cs {
+			if c.Name != CookieName {
+				continue
+			}
+			if found {
+				return "", false
+			}
+			value, found = c.Value, true
+		}
+	}
+	return value, found
+}
