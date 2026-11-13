@@ -11,7 +11,7 @@ portal\-blue \- the private machine's portal for portalgun
 .B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
 .B portal\-blue names [\-\-socket \fIpath\fB]
 .B portal\-blue link new \fIname\fB [\-\-ttl 24h] [\-\-uses 1] [\-\-session 12h] [\-\-idle 2h]
-.B "           [\-\-payload \fItext\fB] [\-\-socket \fIpath\fB]"
+.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB] [\-\-socket \fIpath\fB]"
 .B portal\-blue link list \fIname\fB [\-\-socket \fIpath\fB]
 .B portal\-blue link revoke \fIname id\fB [\-\-socket \fIpath\fB]
 .B portal\-blue link revoke \fIname\fB \-\-all [\-\-socket \fIpath\fB]
@@ -228,6 +228,21 @@ It cannot be longer than the session's lifetime.
 .BI \-\-payload " text"
 Up to 1024 bytes of printable ASCII that does not begin or end with a space.
 The default is none.
+.TP
+.BI \-\-payload\-file " path"
+The payload is the content of the file at
+.IR path ,
+or of standard input if
+.I path
+is
+.BR \- ,
+with one trailing newline removed if there is one, so that a file written
+by
+.B echo
+works.
+The same rule applies as to
+.BR \-\-payload ,
+which cannot be given with it.
 .PP
 A duration is a whole number and one unit: s, m, h or d, as in
 .BR 90m ,
@@ -249,6 +264,11 @@ it.
 Put there whatever tells your service who the visitor is or what they may
 do, and read it with your own software.
 It is not in the link, so the visitor never sees it and cannot change it.
+A payload given on the command line with
+.B \-\-payload
+can be seen by every other account on this machine while the command runs;
+.B \-\-payload\-file
+keeps it off the command line.
 .PP
 A link's identifier and a session's identifier are each 128 random bits,
 written as 32 lower\-case hexadecimal digits, never used twice and unrelated

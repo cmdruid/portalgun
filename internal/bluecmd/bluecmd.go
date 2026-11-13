@@ -49,7 +49,7 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -88,7 +88,7 @@ type Options struct {
 
 // MainOptions is MainContext with opts.
 func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	_ = stdin // no command reads standard input
+	// Only `link new --payload-file -` reads standard input.
 	if len(args) == 0 {
 		return usage(stderr)
 	}
@@ -105,7 +105,7 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 		}
 		switch args[1] {
 		case "new":
-			return cmdLinkNew(ctx, args[2:], stdout, stderr)
+			return cmdLinkNew(ctx, args[2:], stdin, stdout, stderr)
 		case "list":
 			return cmdLinkList(ctx, args[2:], stdout, stderr)
 		case "revoke":

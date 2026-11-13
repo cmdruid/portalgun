@@ -1,11 +1,13 @@
 package bluecmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 
 	"github.com/cmdruid/portalgun/internal/control"
@@ -149,11 +151,38 @@ func parseInterleaved(fl *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// readPayload reads the payload of --payload-file: the content of the file
+// at path, or of stdin for "-", with one trailing newline removed if
+// present, so that `echo text > file` gives "text". At most maxPayload+2
+// bytes are read: a payload, its newline and one byte more, enough to know
+// that a longer one is too long (it is returned as read, and its check
+// refuses it). It reports false if the file cannot be read.
+func readPayload(path string, stdin io.Reader) (string, bool) {
+	r := stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return "", false
+		}
+		defer f.Close()
+		r = f
+	}
+	b, err := io.ReadAll(io.LimitReader(r, maxPayload+2))
+	if err != nil {
+		return "", false
+	}
+	if len(b) <= maxPayload+1 {
+		b = bytes.TrimSuffix(b, []byte("\n"))
+	}
+	return string(b), true
+}
+
 // cmdLinkNew is `portal-blue link new <name>`: it asks the service for a
 // link and prints it alone on standard output, and its identifier and
 // expiry on standard error. The answer is checked as hostile input: the
-// link must be exactly the one form for the name asked for.
-func cmdLinkNew(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+// link must be exactly the one form for the name asked for. The payload is
+// --payload, or the content of --payload-file (readPayload), never both.
+func cmdLinkNew(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fl := newFlags("link new")
 	socket := fl.String("socket", DefaultSocket, "")
 	ttlFlag := fl.String("ttl", "24h", "")
@@ -161,8 +190,14 @@ func cmdLinkNew(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	sessionFlag := fl.String("session", "12h", "")
 	idleFlag := fl.String("idle", "", "")
 	payload := fl.String("payload", "", "")
+	payloadFile := fl.String("payload-file", "", "")
 	pos, err := parseWithOne(fl, args)
 	if err != nil || len(pos) != 1 {
+		return usage(stderr)
+	}
+	given := map[string]bool{}
+	fl.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["payload"] && given["payload-file"] {
 		return usage(stderr)
 	}
 	ttl, ok1 := parseDuration(*ttlFlag)
@@ -180,6 +215,14 @@ func cmdLinkNew(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		if idle, ok = parseDuration(*idleFlag); !ok {
 			return usage(stderr)
 		}
+	}
+	if given["payload-file"] {
+		p, ok := readPayload(*payloadFile, stdin)
+		if !ok {
+			fmt.Fprintln(stderr, programName+": the payload file cannot be read")
+			return exitUsage
+		}
+		*payload = p
 	}
 	if !payloadCarried(*payload) {
 		fmt.Fprintln(stderr, programName+": the payload must be at most 1024 bytes of printable ASCII")

@@ -1,8 +1,12 @@
 package bluecmd
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/control"
 )
@@ -115,6 +119,72 @@ func TestLinkNewBadOptions(t *testing.T) {
 		}
 		if c.message != strings.HasPrefix(r.stderr, "portal-blue: the payload must be") {
 			t.Errorf("%q: stderr %q", c.args[0], r.stderr)
+		}
+	}
+}
+
+// runMainIn is runMain with stdin as standard input.
+func runMainIn(t *testing.T, stdin string, args ...string) result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var out, errb lockedBuffer
+	code := MainContext(ctx, args, strings.NewReader(stdin), &out, &errb)
+	return result{code: code, stdout: out.String(), stderr: errb.String()}
+}
+
+// Proves the review of phase B (SPEC §6, "Making a link"): `link new
+// --payload-file` takes the payload from a file, or from standard input
+// for "-", so that it is not on the command line where every account on
+// the machine can read it: the file's content with one trailing newline
+// removed, under the same checks as --payload.
+func TestLinkNewPayloadFile(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, c := range []struct {
+		what  string
+		args  []string
+		stdin string
+		want  string
+	}{
+		{"echo into a file", []string{"--payload-file", file("echo", `{"user":"ada"}`+"\n")}, "", `{"user":"ada"}`},
+		{"no newline", []string{"--payload-file", file("plain", "ada")}, "", "ada"},
+		{"standard input", []string{"--payload-file", "-"}, "from-stdin\n", "from-stdin"},
+		{"empty", []string{"--payload-file", file("empty", "")}, "", ""},
+		{"the most", []string{"--payload-file", file("most", strings.Repeat("a", 1024)+"\n")}, "", strings.Repeat("a", 1024)},
+	} {
+		path, got := stubLinks(t, func(control.Request) []byte { return linkAnswer(t, "wiki.example.test") })
+		r := runMainIn(t, c.stdin, append([]string{"link", "new", "wiki.example.test", "--socket", path}, c.args...)...)
+		if r.code != 0 {
+			t.Fatalf("%s: exit %d: %s", c.what, r.code, r.stderr)
+		}
+		if g := got(); len(g) != 1 || g[0].Payload != c.want {
+			t.Errorf("%s: sent %+v", c.what, g)
+		}
+	}
+	for _, c := range []struct {
+		what   string
+		args   []string
+		stdin  string
+		stderr string
+	}{
+		{"both", []string{"--payload", "a", "--payload-file", file("both", "b")}, "", usageLine + "\n"},
+		{"two newlines", []string{"--payload-file", file("two", "a\n\n")}, "", "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
+		{"too long", []string{"--payload-file", file("long", strings.Repeat("a", 1025))}, "", "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
+		{"far too long", []string{"--payload-file", "-"}, strings.Repeat("a", 1<<20), "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
+		{"not ASCII", []string{"--payload-file", file("utf8", "caf\xc3\xa9\n")}, "", "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
+		{"missing", []string{"--payload-file", filepath.Join(dir, "missing")}, "", "portal-blue: the payload file cannot be read\n"},
+	} {
+		path, got := stubLinks(t, func(control.Request) []byte { return linkAnswer(t, "wiki.example.test") })
+		r := runMainIn(t, c.stdin, append([]string{"link", "new", "wiki.example.test", "--socket", path}, c.args...)...)
+		if r.code != 2 || r.stdout != "" || r.stderr != c.stderr || len(got()) != 0 {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q, sent %d", c.what, r.code, r.stdout, r.stderr, len(got()))
 		}
 	}
 }
