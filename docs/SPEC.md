@@ -1080,8 +1080,24 @@ could be, and each fix begun from a test that failed without it:
   file descriptors stopped blue's control socket for good; the notify
   program was checked by one path and run by another.
 
-All of these are fixed except the restored registry, which waits for the
-owner's choice of guard. What the fixes changed in the rules is below
+All of these are fixed, the restored registry by the guard the owner
+chose (§10, "A push says what it replaces").
+
+Fixing them broke something, and the gates caught it. Blue set a read
+deadline before each read of a request's body and left it set when the
+read returned. Over HTTP/2 that deadline is a timer which, when it
+fires, ends the stream's body for good whether or not anyone is reading;
+so it could fire while blue was writing to a slow service, and a client
+that had done nothing wrong got 408. The fault was as old as the rule;
+the smaller windows of the HTTP/2 limits brought it out. The new rule for
+answers that make no progress had the same fault the other way round: a
+service slow to begin its answer had a healthy client's stream ended.
+Both now time only the read or the write that is under way. The first
+sign was one failed test in the slow gate, which the integrator took for
+a loaded machine and answered by loosening the test; run alone with its
+first settings it failed every time. The settings are back, with a test
+of the exact cause beside them. A failing test is reproduced before it is
+explained. What the fixes changed in the rules is below
 (§10, "What the reviews changed"). Recorded and not changed, because the
 means are not built yet or the limits of this design already admit them:
 a hostile red together with a copy of a portal's state cannot be told
