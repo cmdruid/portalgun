@@ -1977,10 +1977,14 @@ button from a script on the page.
 9. **Proposed: when blue cannot save its state.** Nothing that must be
    saved first happens: no link is made, no use is counted and so no
    session begins, no request is recorded. Ending is different: a
-   revocation, a sign-out, or the end of a name's links by a grant takes
-   effect at once in memory even when it cannot be saved. The caller is
-   told it was not saved and blue raises its alarm, because after a
-   restart what was ended would be back.
+   revocation or a sign-out takes effect at once in memory even when it
+   cannot be saved. The caller is told it was not saved and blue raises
+   its alarm, because after a restart what was ended would be back. A
+   grant that ends a name's links (below, step B5) is stricter still: blue
+   saves the endings first and accepts the grant only then, so that no
+   restart can bring back links the admin ended; if they cannot be saved
+   the grant is refused as one that could not be recorded, the old one
+   stays, and the alarm is raised.
 10. **Proposed: `register`.** `--mode` must be given, `open` or `link`, as
     for `name add`. The asker passes the check of the port when at least
     one socket listens on that port for connections to `127.0.0.1`, and
@@ -2025,16 +2029,84 @@ each waits for the owner's word.
   and the link's identifier and expiry on standard error, so that a
   program can read the link and a person both.
 - **A links file that cannot be read when blue starts** is logged, and
-  blue starts with no links: none can be gained that way. The alarm for it
-  comes with the next step.
-- **Not yet as proposed above:** when a confirmation cannot be saved, the
-  visitor is shown the page for an unusable link. With the limits of the
-  next step it becomes a page saying to try later, since the link is still
-  good.
+  blue starts with no links: none can be gained that way. Blue raises its
+  alarm for it ("A link's life", below).
 - **Still to come in this phase,** and so true of no build until then:
   the rule on requests that other pages cause, without which another site
   can make a visitor's browser confirm a link; the removal of blue's
   cookie before forwarding; the framing header.
+
+### A link's life
+
+Step B3 of the plan (2026-11-12) built the rest of a link's life, and the
+admin's side of ending links from step B5. The numbered points of "Before
+phase B is built" are built as written. Where the text was still silent it
+did the following. Proposed, built and tested; each waits for the owner's
+word.
+
+- **Ending a session ends what it had open, wherever it is.** Blue closes
+  every connection that carried a request of the session, and cancels
+  every answer of the session still in flight, on every connection: an
+  open WebSocket, a streamed answer, a request the service has not yet
+  answered. A browser puts all its tabs' requests to a name on one
+  connection, so signing out in one tab must end the stream in another on
+  that same connection, while the sign-out's own answer still arrives.
+- **How soon.** Revoking, signing out and a replacing confirmation end
+  things at once. Expiry and idleness are found by a pass that runs every
+  fifteen seconds: it removes links that are spent or expired and sessions
+  that are over, closes what those sessions had open, and saves the links
+  file if anything changed, a session's last activity included. So a
+  session that has run out may keep an open connection for up to fifteen
+  seconds, and a request made in that time is still refused.
+- **Signing out** is `POST /.portalgun/logout`; any other method is `405`.
+  It always answers with the cookie expired and a page that says "Signed
+  out. This browser no longer has access. A new link is needed to come
+  back.", whether or not there was a session.
+- **A browser that already has a session** is told so on the confirmation
+  page: "This browser already has access by another link. Continuing
+  replaces it." Confirming makes the new session and ends the old one in
+  one saved step. A name that already has its 1024 sessions answers "try
+  later" even then: nothing is ended to make room.
+- **"Try again later"** is a `503` page, for a link that is good but cannot
+  be used just now: the name has its 1024 sessions, the use could not be
+  saved, or the machine gave no random bytes. Every link that is not
+  usable still gets the one `403` page.
+- **At most eight sessions on one connection.** A connection that presents
+  a ninth is closed. A browser presents one.
+- **A new kind of alarm, `links`,** beside those of §9, in three forms:
+  `links unread` (the links file could not be read when blue started),
+  `links unsaved` (a change could not be saved: an ending that is in force
+  only in memory, a link or session not made, or the fifteen-second save),
+  and `links account <name>` (the name's account no longer holds its
+  number; raised once for that name until a new grant is accepted, and
+  noticed only when that account next asks). Each form keeps the rule of
+  §9 by itself, raised when its cause appears and no more than once an
+  hour, as a certificate's alarm does for each name.
+- **The control socket's requests** are `link-new` with every option,
+  `link-list`, `link-revoke` with a link's identifier and
+  `link-revoke-all`. A listing leaves payloads out: 256 of them would not
+  fit one answer. A revocation's answer says how many sessions ended and
+  whether the change was saved. New words of refusal: "options not
+  allowed", "too many links", "no such link"; the last is said only to a
+  caller who may manage the name, and everyone else is told "not allowed"
+  whatever they asked about.
+- **`portal-blue link new`** takes a duration as a whole number and one
+  unit, `s`, `m`, `h` or `d` (`90m`, `24h`, `7d`). Without `--idle`, the
+  idle timeout is two hours, or the session's lifetime if that is shorter.
+- **`portal-blue link list <name>`** prints a line for each link and then
+  one for each session, the fields separated by tabs:
+  `link <id> expires <time> uses-left <n> session <duration> idle <duration>`
+  and `session <id> link <link id> made <time> expires <time> last <time>`.
+  A session whose link is spent is still listed, under that link's
+  identifier, and `link revoke` with that identifier still ends it.
+- **`portal-blue link revoke <name> <id>|--all`** prints `revoked; <n>
+  sessions ended`. If the change is in force but could not be saved it
+  says so and exits 1, since a restart would bring the link back.
+- **`portalgun link revoke --all <name>`** raises the name's generation
+  and pushes at once, as `name rm` does; it refuses an `open` name. The
+  registry's file format goes to version 3 for the memory of each name's
+  highest generation, and an older file is brought forward when first
+  opened: a build from before then refuses that file.
 
 ## 7. What each machine holds
 
