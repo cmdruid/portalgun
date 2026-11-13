@@ -108,7 +108,7 @@ func TestLinkNewRefused(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: `link new` takes one name and no option but the socket;
+// Proves SPEC §9: `link new` takes one name and only its own options;
 // anything else prints the usage, and a name that is not valid is refused
 // without being repeated.
 func TestLinkNewUsage(t *testing.T) {
@@ -117,7 +117,7 @@ func TestLinkNewUsage(t *testing.T) {
 		{"link", "SECRET"},
 		{"link", "new"},
 		{"link", "new", "a.example.test", "b.example.test"},
-		{"link", "new", "a.example.test", "--ttl", "1h"},
+		{"link", "new", "a.example.test", "--unknown", "1h"},
 	} {
 		r := runMain(t, args...)
 		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || !strings.HasPrefix(r.stderr, "usage: ") {

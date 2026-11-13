@@ -1,5 +1,5 @@
 // Package bluecmd is the portal-blue program (SPEC §9): `init`, `run`,
-// `names` and `link new`. It is a package so that tests can run the
+// `names` and the `link` commands. It is a package so that tests can run the
 // program in-process.
 //
 // Nothing it prints repeats an argument, a file's content or what the
@@ -30,7 +30,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/link"
-	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/notify"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -50,7 +49,7 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--socket <path>]"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -95,10 +94,18 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 	case "names":
 		return cmdNames(ctx, args[1:], stdout, stderr)
 	case "link":
-		if len(args) < 2 || args[1] != "new" {
+		if len(args) < 2 {
 			return usage(stderr)
 		}
-		return cmdLinkNew(ctx, args[2:], stdout, stderr)
+		switch args[1] {
+		case "new":
+			return cmdLinkNew(ctx, args[2:], stdout, stderr)
+		case "list":
+			return cmdLinkList(ctx, args[2:], stdout, stderr)
+		case "revoke":
+			return cmdLinkRevoke(ctx, args[2:], stdout, stderr)
+		}
+		return usage(stderr)
 	default:
 		return usage(stderr)
 	}
@@ -550,56 +557,6 @@ func cmdNames(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, "the service's answer is not in the accepted form")
 	}
 	printNames(stdout, n)
-	return exitOK
-}
-
-// linkRefusal is the line `link new` prints for a refusal of link-new. The
-// one for "not allowed" says only that this account may not (SPEC §6).
-func linkRefusal(reason string) string {
-	switch reason {
-	case control.ReasonNotAllowed:
-		return "this account may not make links for that name"
-	case control.ReasonNotLinkName:
-		return "that name is not a link name in force"
-	case control.ReasonNotSaved:
-		return "the service could not save the link, so none was made"
-	}
-	return "the service refused: " + clean(reason)
-}
-
-// cmdLinkNew is `portal-blue link new <name>`: it asks the service for a
-// link and prints it alone on standard output, and its identifier and
-// expiry on standard error. The answer is checked as hostile input: the
-// link must be exactly the one form for the name asked for.
-func cmdLinkNew(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fl := newFlags("link new")
-	socket := fl.String("socket", DefaultSocket, "")
-	pos, err := parseWithOne(fl, args)
-	if err != nil || len(pos) != 1 {
-		return usage(stderr)
-	}
-	n, err := names.Parse(pos[0])
-	if err != nil {
-		return fail(stderr, "the name is not a valid name")
-	}
-	ctx, cancel := context.WithTimeout(ctx, namesTimeout)
-	defer cancel()
-	out, err := control.Call(ctx, *socket, control.LinkNewRequest(n, 86400, 1, 43200, 7200, ""))
-	if err != nil {
-		if errors.Is(err, control.ErrNoService) {
-			return fail(stderr, "the service is not running, or its control socket cannot be reached")
-		}
-		return fail(stderr, "the service did not answer")
-	}
-	m, err := control.ParseLinkMade(out, n)
-	if err != nil {
-		if r, rerr := control.ParseRefusal(out); rerr == nil {
-			return fail(stderr, linkRefusal(r.Refused))
-		}
-		return fail(stderr, "the service's answer is not in the accepted form")
-	}
-	fmt.Fprintln(stdout, m.Link)
-	fmt.Fprintf(stderr, "link %s, expires %s\n", m.ID, when(m.Expires))
 	return exitOK
 }
 
