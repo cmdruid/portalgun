@@ -1,4 +1,4 @@
-# portalgun specification (draft 11)
+# portalgun specification (draft 12)
 
 Status: design draft. **Decided** marks what the owner has settled;
 **Proposed** is a recommendation not yet confirmed; **Open** is undecided;
@@ -22,7 +22,12 @@ signed on the admin host; an account can ask for a name and the admin
 approve it (§6). The exchange, and what a service behind a link receives,
 are set out in full, with the findings of a review of them. Draft 11
 changes one decided point before magic links are built: a name's account
-is always given with its number (§6).
+is always given with its number (§6). Draft 12 holds what building magic
+links settled and what its reviews changed, confirmed by the owner (§6,
+from "Before phase B is built" on), and with it three changes to decided
+text: blue asks a service to close each connection after its answer
+(§11), `portal-blue register` must be told the mode, and the admin no
+longer refuses blue's own account as a name's account (§6).
 
 ## 1. Goals
 
@@ -1586,8 +1591,10 @@ account can have links made only by those two.
   number the kernel reports, and only while that number still belongs to
   that name on the machine; if it does not, because the account was
   removed and its number given to another, blue refuses and reports it.
-- The admin refuses root, the `nobody` account and blue's own account as
-  a name's account.
+- The admin refuses root and the `nobody` account as a name's account.
+  (**Decided 2026-11-12:** it no longer refuses blue's own account, which
+  it cannot know. Blue's own account may manage every name's links in any
+  case, so naming it gains nothing; and blue refuses a request from it.)
 - Accounts are the machine's local ones. Accounts served from a directory
   are not supported in this version.
 
@@ -1601,7 +1608,7 @@ phase B is built".)
 Or the account can ask, and the admin approve:
 
 1. **Asking.** On the private machine, as the account:
-   `portal-blue register <name> --port <port> [--mode link]`. Blue records
+   `portal-blue register <name> --port <port> --mode <open|link>`. Blue records
    who asked, name and number, from the kernel, and holds the request as
    pending. Nothing is served. **Blue refuses the request unless the
    asking account is the one listening on that port**, which the kernel
@@ -1889,8 +1896,9 @@ there is one, there is nothing for another page to borrow.
 
 Planning phase B (2026-11-12) found points where this section is silent,
 and one where decided text could not be built as written. The owner
-decided the first two the same day; each of the others is **Proposed**
-until the owner confirms it.
+decided the first two the same day, and the others on 2026-11-12 once
+they were built and reviewed. Where "The reviews of phase B" below says
+otherwise, that is the newer.
 
 **Tested (2026-11-12), in the test jail,** by a small program run under
 the confinement of blue's own unit. It read the true account number of
@@ -1930,7 +1938,7 @@ button from a script on the page.
    private machine after the admin had signed: whichever account held
    that name at that moment, with nothing in the admin's record of which
    it approved. The entry of §10 already requires the number.
-3. **Proposed: accounts blue cannot name.** A caller whose number has no
+3. **Decided (2026-11-12): accounts blue cannot name.** A caller whose number has no
    entry in the machine's account file (an account served from a
    directory, or one the service manager makes for the moment) may ask for
    `names` and nothing else. When a name's granted account fails the check
@@ -1938,24 +1946,25 @@ button from a script on the page.
    name), blue refuses the caller as it refuses any other account, writes
    that to its log, and raises its alarm once for that name until a new
    grant arrives. The alarm's count is what its report carries.
-4. **Proposed: a generation number is never used twice for a name.** The
+4. **Decided (2026-11-12): a generation number is never used twice for a name.** The
    registry remembers the highest generation it ever signed for each name,
-   after the name's removal too, and a `link` name added again starts one
-   above it. Without this, a name removed and added again between two
+   after the name's removal too, and a `link` name added again starts
+   above it: at the time of the change, or one above the highest if that
+   is larger ("The reviews of phase B"). Without this, a name removed and added again between two
    pushes, or while red holds a push back, arrives at blue unchanged and
    its old links live on: "a name that returns starts with no links" holds
    only if blue saw the name gone. Found by reading the registry, which
    today starts every `link` name at 1; the step that builds this starts
    with the failing test.
-5. **Proposed: what blue keeps.** A token and a session cookie's value are
+5. **Decided (2026-11-12): what blue keeps.** A token and a session cookie's value are
    each 32 random bytes written as 43 characters. Blue keeps the SHA-256
    hash of those characters and never the characters. Identifiers are
    written as 32 lower-case hexadecimal digits, as a request's already is.
    Links and sessions outlive a restart of blue; the connections they held
    do not.
-6. **Proposed: expiry reads the later of blue's clock and its time floor**
+6. **Decided (2026-11-12): expiry reads the later of blue's clock and its time floor**
    (§4), so that a clock set back gives no link or session more life.
-7. **Proposed: blue's own answers on a `link` name.** Every one carries
+7. **Decided (2026-11-12): blue's own answers on a `link` name.** Every one carries
    `Cache-Control: no-store`. Its pages (the confirmation, the page for an
    unusable link, the page after signing out, and the pages of the `401`
    and the `403`) also carry `Referrer-Policy: no-referrer` and a content
@@ -1968,13 +1977,13 @@ button from a script on the page.
    An address under `/.portalgun/` is never the service's, so nothing
    there carries it, a refusal included; "every answer blue gives by
    itself, with its header" in §13 means those two.
-8. **Proposed: at a limit.** `link new` for a name with 256 live links is
+8. **Decided (2026-11-12): at a limit.** `link new` for a name with 256 live links is
    refused and says so. A confirmation on a name with 1024 live sessions
    is answered with a page saying to try later (`503`), and the link's use
    is not counted. Nothing is ended to make room. Links that are spent or
    expired, and sessions that have ended, do not count and are removed. A
    `register` over either of its limits is refused and says which.
-9. **Proposed: when blue cannot save its state.** Nothing that must be
+9. **Decided (2026-11-12): when blue cannot save its state.** Nothing that must be
    saved first happens: no link is made, no use is counted and so no
    session begins, no request is recorded. Ending is different: a
    revocation or a sign-out takes effect at once in memory even when it
@@ -1985,16 +1994,16 @@ button from a script on the page.
    restart can bring back links the admin ended; if they cannot be saved
    the grant is refused as one that could not be recorded, the old one
    stays, and the alarm is raised.
-10. **Proposed: `register`.** `--mode` must be given, `open` or `link`, as
-    for `name add`. The asker passes the check of the port when at least
-    one socket listens on that port for connections to `127.0.0.1`, and
-    every socket listening on that port, on any address, is the asker's.
+10. **Decided (2026-11-12): `register`.** `--mode` must be given, `open` or `link`, as
+    for `name add`. The asker passes the check of the port when the
+    socket that takes blue's own connection to `127.0.0.1` on that port is
+    the asker's, and every socket listening on that port, on any address,
+    is the asker's ("The reviews of phase B").
 
 ### What the first link had to settle
 
 Step B2 of the plan (2026-11-12) built one link from end to end. Where the
-text above is silent, it did the following. Proposed, built and tested;
-each waits for the owner's word.
+text above is silent, it did the following. Proposed, built and tested, then confirmed by the owner (2026-11-12).
 
 - **The session cookie carries `Max-Age`**, the session's lifetime in
   seconds, so that closing the browser does not end a session meant to
@@ -2042,8 +2051,7 @@ each waits for the owner's word.
 Step B3 of the plan (2026-11-12) built the rest of a link's life, and the
 admin's side of ending links from step B5. The numbered points of "Before
 phase B is built" are built as written. Where the text was still silent it
-did the following. Proposed, built and tested; each waits for the owner's
-word.
+did the following. Proposed, built and tested, then confirmed by the owner (2026-11-12).
 
 - **Ending a session ends what it had open, wherever it is.** Blue closes
   every connection that carried a request of the session, and cancels
@@ -2105,9 +2113,10 @@ word.
   says so and exits 1, since a restart would bring the link back.
 - **`portalgun link revoke --all <name>`** raises the name's generation
   and pushes at once, as `name rm` does; it refuses an `open` name. The
-  registry's file format goes to version 3 for the memory of each name's
-  highest generation, and an older file is brought forward when first
-  opened: a build from before then refuses that file.
+  registry's file format changed for the memory of each name's highest
+  generation (it is at version 5 by the end of phase B), and an older
+  file is brought forward when first opened: a build from before then
+  refuses that file.
 
 ### Other pages, and a changed entry
 
@@ -2118,8 +2127,7 @@ its form post, its WebSocket, its frame, its own link posted for the
 visitor and its attempt to sign the visitor out were all refused; a link
 followed from the sibling, the name's own page and a service worker that
 answers only GET kept working. Where the text was silent the build did
-the following. Proposed, built and tested; each waits for the owner's
-word.
+the following. Proposed, built and tested, then confirmed by the owner (2026-11-12).
 
 **Tested (2026-11-12), what the browsers sent,** Chromium 151 and Firefox
 159. A sibling's `fetch`, form and frame arrive marked `same-site`. On
@@ -2156,8 +2164,7 @@ destination `empty`, and Firefox marks the forwarded request
 
 ### The admin's side of requests
 
-Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and
-tested; each waits for the owner's word.
+Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and tested, then confirmed by the owner (2026-11-12).
 
 - **`portalgun request list [<red>]`** takes each portal's newest report
   as `status` does, and prints a line for each pending request that was
@@ -2176,23 +2183,23 @@ tested; each waits for the owner's word.
   the request's values and prints what it prints. It refuses a portal
   that is not registered, a portal with no valid report, a request the
   newest report does not hold, and a request that is not valid, each in
-  fixed words. The recorded action says which request was approved.
+  fixed words; and, since the reviews, anything but a request it listed,
+  from a report read at that moment ("The reviews of phase B"). The
+  recorded action says which request was approved.
 - **`request dismiss <blue> <id>`** hides a request the newest report
-  holds. A dismissed request can still be approved by its identifier.
-  Dismissals are kept in the registry (its file format goes to version
-  4) and go when the portal is removed.
-- **Blue's own account as a name's account.** "A name's account" has the
-  admin refuse it, but the admin does not know which account a portal
-  runs under, so `name add` and `request approve` cannot. Blue itself
-  refuses a request from its own account. **Open:** whether that is
-  enough, or the pairing string should carry the account's name.
+  holds. A request that was listed before it was dismissed can still be
+  approved by its identifier. Dismissals are kept in the registry and go
+  when the portal is removed.
+- **Blue's own account as a name's account.** The admin does not know
+  which account a portal runs under, so it cannot refuse it, and no
+  longer claims to ("A name's account"). Blue refuses a request from its
+  own account.
 
 ### Asking for a name, on the private machine
 
 Step B6 of the plan (2026-11-12), blue's half. Points 3, 8, 9 and 10 of
 "Before phase B is built" are built as written. Where the text was silent
-the build did the following. Proposed, built and tested; each waits for
-the owner's word.
+the build did the following. Proposed, built and tested, then confirmed by the owner (2026-11-12).
 
 - **Who may ask.** Any caller the socket admits whose number has exactly
   one entry in the account file, under a name that appears there once.
@@ -2202,13 +2209,12 @@ the owner's word.
   tunnel, not a reserved label, not a name or wildcard label that the
   grant blue last accepted already holds, and not a name with a request
   pending, whoever made it: one request for a name at a time.
-- **Which ports.** 1024 to 65535. Blue reads the kernel's tables of TCP
-  sockets when the request is made. If it cannot read them, or any row of
-  them, it refuses every request and says so in its log: a row it skipped
-  could be another account's listener. A socket counts as taking
-  connections to `127.0.0.1` if it listens on `127.0.0.1`, on `0.0.0.0`,
-  or on `::`, which takes them too unless set otherwise, and blue cannot
-  tell.
+- **Which ports.** 1024 to 65535. When the request is made blue connects
+  to `127.0.0.1` on the port and reads the kernel's tables of TCP
+  sockets for the other end of that connection and for the port's
+  listeners ("The reviews of phase B"). If it cannot read them, or any
+  row of them, or nothing takes the connection, it refuses the request
+  and says so in its log.
 - **Withdrawing.** An account withdraws its own request; root and blue's
   own account may withdraw any. A bystander who tries is told only that
   it has no pending request for that name.
@@ -2242,8 +2248,7 @@ Step B9 of the plan (2026-11-12): an independent code review, and three
 security reviews, from the web, from the private machine, and from a
 hostile public host and a hostile portal. Each finding acted on was first
 shown by a test that failed, and then fixed. What they changed in the
-rules is below. Proposed, built and tested; each waits for the owner's
-word. Where a point above says otherwise, this is the newer.
+rules is below. Proposed, built and tested, then confirmed by the owner (2026-11-12). Where a point above says otherwise, this is the newer.
 
 **Found, shown and fixed.**
 
@@ -2356,19 +2361,24 @@ word. Where a point above says otherwise, this is the newer.
   file under the lock that every session look-up takes; a few clients
   can hold the portal's thousand requests in flight from an `open` name.
 
-**Open, for the owner.**
+**Decided by the owner (2026-11-12),** on the reviews' open points.
 
-- Whether blue should also refuse a body on GET and HEAD. Recommended:
-  no. It would not protect a service that ignores `Connection: close`,
-  which is exposed through a POST as well, and it changes `open` traffic.
-- Whether an open WebSocket or an answer still streaming counts as a
-  session's activity. Today only a new request does, so a page that lives
-  on one WebSocket is cut off after the idle timeout while in use.
-  Recommended: yes, it counts; the session's own lifetime still ends it.
-- Whether signing out should also clear the name's stored data in that
-  browser (`Clear-Site-Data: "storage"`), which removes a service worker.
-  Recommended: no. A hostile worker can keep the sign-out from arriving,
-  and the service's own stored data would go too.
+- **Blue does not refuse a body on GET or HEAD.** It would not protect a
+  service that ignores `Connection: close`, which is exposed through a
+  POST as well, and it would change `open` traffic. A service behind
+  portalgun must close a connection when asked to; every common server
+  does.
+- **An open WebSocket, or an answer still in flight, counts as a
+  session's activity.** A page that lives on one WebSocket is not cut off
+  by the idle timeout while it is in use. When nothing of the session is
+  in flight any more, the idle timeout runs from that moment. The
+  session's own lifetime still ends it, with whatever it has open.
+- **Signing out does not clear the name's stored data in the browser.** A
+  hostile service worker could keep the sign-out from arriving, and the
+  service's own stored data would go too. For the threat model of phase
+  E.
+- **Members of the group that may open the control socket are trusted
+  not to squat on requests,** as stated above.
 
 ## 7. What each machine holds
 
@@ -2658,7 +2668,7 @@ portal-blue run                                            the service: dial red
 portal-blue names                                          tunnel state, names, ports, certificate state
 portal-blue map <random-name> <port>                       serve a random name from a port in the portal's block
 portal-blue unmap <random-name>                            stop serving it
-portal-blue register <name> --port <port> [--mode <mode>]  ask the admin for a name, owned by the calling account
+portal-blue register <name> --port <port> --mode <mode>    ask the admin for a name, owned by the calling account
 portal-blue register --cancel <name>                       withdraw the request
 portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload …]
 portal-blue link list <name>
@@ -3195,8 +3205,12 @@ the owner.
   open there at once, ten from one source.
 - **What blue sets on a request.** `X-Forwarded-For` with the visitor's
   address, alone, and `X-Forwarded-Proto: https`. The address is the one
-  red gave at the start of the stream: it is red's word. Nothing else is
-  added, and the host is passed as it came.
+  red gave at the start of the stream: it is red's word. And `Connection:
+  close`: blue makes a connection to the service for each request and
+  asks the service to close it after the answer, so that no two requests
+  ever share one (**Decided 2026-11-12**, after a review showed one
+  visitor receiving another's answer: §6, "The reviews of phase B").
+  Nothing else is added, and the host is passed as it came.
 - **What blue removes from a request**, by the name lower-cased with `_`
   read as `-`: `forwarded`, `x-real-ip`, and every name beginning
   `x-forwarded-` or `x-portalgun-`. The underscore spelling is covered
