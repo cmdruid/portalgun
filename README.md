@@ -9,8 +9,24 @@ and decides which names exist, where they lead and who may pass.
 by name, without being able to read them. `portal-blue` runs beside each private
 service, dials out, and answers for the names it was granted.
 
-> **Status: design.** Nothing is built yet. The architecture is tested by
-> spikes and written up in [docs/SPEC.md](docs/SPEC.md).
+> **Status: two phases built, not yet for production.** What works today,
+> tested end to end on loopback and on real machines against a certificate
+> authority's staging service:
+>
+> - a name of its own, such as `notes.example.org`, published from a private
+>   machine through a public host that cannot read the traffic, with its
+>   certificate obtained and renewed on the private machine;
+> - magic links on such a name: the account that owns a service makes, lists
+>   and revokes links, a browser confirms one and gets a session, and the
+>   service is told which link each request came by;
+> - an account on the private machine asking for a name, and the admin
+>   approving it.
+>
+> Not built yet: names under a wildcard, the commands for rebuilding a host
+> and rotating keys, the load tests, and the review of the whole that comes
+> before any production certificate. The design and every decision are in
+> [docs/SPEC.md](docs/SPEC.md); the order of work and where it stands are in
+> [docs/PLAN.md](docs/PLAN.md). Each program has a manual page under `man/`.
 
 ## The two needs
 

@@ -2424,6 +2424,19 @@ service under the owner.
 The public host ran the build of phase A: red's code did not change in
 phase B.
 
+**Accepted by the owner (2026-11-13), step B10.** The owner followed a
+link made in the jail by the name's account, in Safari 26.4 on a Mac,
+over the internet. The confirmation page came, the press gave the
+session, and the test service's page showed what it had received: the
+link's identifier, the payload byte for byte, a session identifier, the
+visitor's address and `https`, `Connection: close`, and no cookie of
+blue's. The page's own WebSocket answered. The link was then revoked in
+the jail, which reported one session ended, and the owner's reload showed
+"A link is needed". This is the first run in Safari: until now §6 judged
+that browser from its documentation. It sent `Sec-Fetch-Site:
+same-origin` on the page's own requests, as the rule needs. A sibling
+name's attacks have still been tried only in Chromium and Firefox.
+
 ## 7. What each machine holds
 
 | | Admin host | Red portal | Blue portal |
