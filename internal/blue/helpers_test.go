@@ -624,6 +624,10 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		Clock:       f.clock,
 		DialContext: dial,
 		Log:         slog.New(f.log),
+		// A confirmation counts once its page has been served for this
+		// long; the tests' own pages are read at once. The rule itself is
+		// tested by a handler on a clock of the test's (doubleclick_test).
+		ConfirmAfter: time.Nanosecond,
 	}
 	if o.authority != nil {
 		// A real authority issues certificates by the machine's clock, and

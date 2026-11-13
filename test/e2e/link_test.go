@@ -299,6 +299,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	}
 
 	// Proves SPEC §6: confirming answers 303 to / with the session cookie and its attributes exactly.
+	afterReading(time.Now())
 	resp, _ := send("POST", "https://"+linkName+"/.portalgun/link", "t="+token, http.Header{"Sec-Fetch-Site": {"same-origin"}, "Origin": {"null"}})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Fatalf("confirming: %d to %q", resp.StatusCode, resp.Header.Get("Location"))

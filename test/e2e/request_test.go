@@ -431,6 +431,8 @@ func TestRequestEndToEnd(t *testing.T) {
 // the session cookie's value.
 func (r *reqWorld) confirm(token string) string {
 	r.t.Helper()
+	r.send("GET", "/.portalgun/link?t="+token, "", "")
+	afterReading(time.Now())
 	resp, body := r.send("POST", "/.portalgun/link", "t="+token, "")
 	if resp.StatusCode != http.StatusSeeOther {
 		r.t.Fatalf("the confirmation: %d %q", resp.StatusCode, body)

@@ -60,6 +60,9 @@ ws.onclose = e => { r.closed = true; r.code = e.code; done(r); };`,
 		"frame": `const f = document.createElement("iframe");
 f.onload = () => { let readable = false; try { readable = !!f.contentDocument; } catch (e) {} done({loaded: true, readable: readable}); };
 f.src = BASE + PATH; document.body.appendChild(f);`,
+		// The script given, run on the sibling's page (the double-click of
+		// doubleclick_test.go).
+		"eval": `(async () => { try { const r = await eval(Q.get("js")); done({r: r}); } catch (e) { done({error: String(e)}); } })();`,
 		// A plain link, followed by the test with a real click.
 		"link": `const a = document.createElement("a"); a.id = "go"; a.href = BASE + PATH; a.textContent = "go to the service";
 document.body.appendChild(a); done({ready: true});`,
@@ -284,8 +287,10 @@ func TestBrowserSibling(t *testing.T) {
 				before = reached()
 			}
 
-			// The visitor signs in: the link, the button, the service.
+			// The visitor signs in: the link, the page read, the button,
+			// the service.
 			open(b, address)
+			readPage()
 			if err := b.Press("button"); err != nil {
 				t.Fatalf("press: %v", err)
 			}
@@ -365,6 +370,7 @@ func TestBrowserSibling(t *testing.T) {
 				stillSignedIn(t, "after the attacker's confirmation")
 				other := start(t, bin, proxyPort)
 				open(other, address2)
+				readPage()
 				if err := other.Press("button"); err != nil {
 					t.Fatalf("press: %v", err)
 				}

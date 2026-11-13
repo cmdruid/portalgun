@@ -469,6 +469,13 @@ func (s *Store) Touch(id ID, now time.Time) bool {
 	return false
 }
 
+// Holds reports whether the store holds a link whose token hashes to h with
+// a use left, whatever its expiry.
+func (s *Store) Holds(h Hash) bool {
+	l, ok := s.links[h]
+	return ok && l.UsesLeft >= 1
+}
+
 // Counts returns how many links and sessions of name are live at now.
 func (s *Store) Counts(name names.Name, now time.Time) (links, sessions int) {
 	for _, l := range s.links {

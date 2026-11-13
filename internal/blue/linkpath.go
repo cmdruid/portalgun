@@ -40,6 +40,7 @@ const expiredCookie = link.CookieName + "=; Path=/; Max-Age=0; Secure; HttpOnly;
 // log names them by.
 const (
 	ruleLinkPage        = "link page"
+	ruleLinkTooSoon     = "link confirmed too soon after its page"
 	ruleLinkUnusable    = "link not usable"
 	ruleLinkLater       = "link usable but not now"
 	ruleLinkConfirmed   = "link confirmed"
@@ -247,16 +248,15 @@ func (h *handler) exchange(w http.ResponseWriter, r *http.Request, name names.Na
 			h.unusable(w, name, link.NotAToken)
 			return
 		}
-		// Opening a link uses nothing and changes nothing.
+		// Opening a link uses nothing and changes nothing, but when its
+		// page was served.
 		now := h.p.timeNow()
 		if _, u := h.p.checkLink(name, tok, now); u != link.Usable {
 			h.unusable(w, name, u)
 			return
 		}
-		value, ok := link.SessionCookie(r.Header["Cookie"])
-		replaces := ok && h.p.sessionLive(name, value, now)
 		h.fwd.logAnswer(name, http.StatusOK, ruleLinkPage)
-		ownPage(w, http.StatusOK, confirmationPage(name, tok, replaces))
+		h.page(w, r, name, tok, now)
 	case http.MethodPost:
 		h.confirm(w, r, name)
 	default:
@@ -266,9 +266,21 @@ func (h *handler) exchange(w http.ResponseWriter, r *http.Request, name names.Na
 	}
 }
 
+// page serves the confirmation page of tok, a usable link of name, and
+// records when, on the data path's steady clock.
+func (h *handler) page(w http.ResponseWriter, r *http.Request, name names.Name, tok link.Token, now time.Time) {
+	value, ok := link.SessionCookie(r.Header["Cookie"])
+	replaces := ok && h.p.sessionLive(name, value, now)
+	h.p.pageShown(tok.Hash(), h.fwd.now())
+	ownPage(w, http.StatusOK, confirmationPage(name, tok, replaces))
+}
+
 // confirm is POST /.portalgun/link: the body must be "t=" and the token,
-// at most maxConfirmBody bytes, read under the rule for slow bodies. A use
-// is counted and saved before the cookie is sent.
+// at most maxConfirmBody bytes, read under the rule for slow bodies. A
+// confirmation of a usable link that comes less than ConfirmAfter after its
+// page was last served, or before blue has served it at all, is answered
+// with the page, as the GET is, and changes nothing else. A use is counted
+// and saved before the cookie is sent.
 func (h *handler) confirm(w http.ResponseWriter, r *http.Request, name names.Name) {
 	body, ok := h.readConfirmBody(w, r)
 	if !ok {
@@ -282,7 +294,12 @@ func (h *handler) confirm(w http.ResponseWriter, r *http.Request, name names.Nam
 	}
 	now := h.p.timeNow()
 	old, hasOld := link.SessionCookie(r.Header["Cookie"])
-	made, u, err := h.p.confirmLink(name, tok, now, old, hasOld)
+	made, u, err := h.p.confirmLink(name, tok, now, old, hasOld, h.fwd.now(), h.fwd.lim.confirmAfter)
+	if errors.Is(err, errTooSoon) {
+		h.fwd.logAnswer(name, http.StatusOK, ruleLinkTooSoon)
+		h.page(w, r, name, tok, now)
+		return
+	}
 	if err != nil {
 		// The link is good, but its use was not counted and no session
 		// exists: the visitor is told to try later, and the log says why.

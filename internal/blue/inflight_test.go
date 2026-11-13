@@ -300,6 +300,7 @@ func TestReplacingEndsItsStreamsOnTheSameConnection(t *testing.T) {
 	waitOn(t, b.held, "the other session's stream held")
 	m.until("both streams begin", func() bool { return m.streams[1].body == "first" && m.streams[3].body == "first" })
 
+	w.showPage(t, linkHost, tok3)
 	m.send(5, "POST", link.Path, c1, []byte("t="+tok3))
 	m.until("the confirmation answered and the old session's stream ended", func() bool { return m.done(5) && m.done(1) })
 	got := m.streams[5]

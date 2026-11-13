@@ -20,6 +20,7 @@ func TestDefaultsAreTheTable(t *testing.T) {
 		bodyRate: 1000, bodyWindow: 30 * time.Second,
 		challengeHandshake: 5 * time.Second, maxStreams: 100,
 		writeStall: 30 * time.Second, pingTimeout: 15 * time.Second, maxRequests: 1000,
+		confirmAfter: time.Second,
 	}
 	if got != want {
 		t.Errorf("defaults\n got %+v\nwant %+v", got, want)

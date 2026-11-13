@@ -78,7 +78,9 @@ func TestBrowserLink(t *testing.T) {
 			}
 			heard(0, "opening the link")
 
-			// 4: pressing lands on the service's page.
+			// 4: pressing, once the page has been read, lands on the
+			// service's page.
+			readPage()
 			if err := b.Press("button"); err != nil {
 				t.Fatalf("press: %v", err)
 			}

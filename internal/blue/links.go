@@ -334,7 +334,28 @@ func (p *portal) change(f func(next *link.Store) error) error {
 	}
 	p.links = next
 	p.linksSaved = encodedHash(data)
+	p.forgetPagesLocked()
 	return nil
+}
+
+// forgetPagesLocked forgets when the confirmation page was served of every
+// link the store no longer holds with a use left. The caller holds lmu.
+func (p *portal) forgetPagesLocked() {
+	for h := range p.pages {
+		if !p.links.Holds(h) {
+			delete(p.pages, h)
+		}
+	}
+}
+
+// pageShown records that the confirmation page of the link whose token
+// hashes to h was served at at, by the data path's steady clock.
+func (p *portal) pageShown(h link.Hash, at time.Time) {
+	p.lmu.Lock()
+	defer p.lmu.Unlock()
+	if p.links.Holds(h) {
+		p.pages[h] = at
+	}
 }
 
 // saveLinksLocked writes the store in force, if it differs from what was
@@ -367,6 +388,7 @@ func (p *portal) saveLinksLocked() error {
 func (p *portal) endLinks(f func(s *link.Store) ([]link.ID, bool), spare *tls.Conn) (ended []link.ID, found, saved bool) {
 	p.lmu.Lock()
 	ended, found = f(p.links)
+	p.forgetPagesLocked()
 	saved = true
 	if found {
 		saved = p.saveLinksLocked() == nil
@@ -628,7 +650,13 @@ type confirmed struct {
 // change. An unusable link changes nothing; a change that could not be made
 // or saved did not happen (errNotSaved, link.ErrRandom,
 // link.ErrSessionsFull).
-func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old string, hasOld bool) (confirmed, link.Unusable, error) {
+//
+// A usable link whose confirmation page blue last served less than wait
+// before at (the data path's steady time), or has not served since it
+// started, is not confirmed (errTooSoon, with link.Usable), and the page is
+// recorded as served at at: the caller serves it. Judged under lmu with the
+// rest, so that a link spent meanwhile is reported spent.
+func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old string, hasOld bool, at time.Time, wait time.Duration) (confirmed, link.Unusable, error) {
 	cur, ok := p.entryInForce(name)
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
@@ -641,6 +669,11 @@ func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old
 	}
 	if !ok || l.Entry != cur {
 		return confirmed{}, link.OtherEntry, nil
+	}
+	h := tok.Hash()
+	if shown, ok := p.pages[h]; !ok || at.Sub(shown) < wait {
+		p.pages[h] = at
+		return confirmed{}, link.Usable, errTooSoon
 	}
 	var was link.Session
 	replacing := false
@@ -672,6 +705,9 @@ func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old
 
 // errNotUsable ends a change whose link turned out not usable.
 var errNotUsable = errors.New("blue: link not usable")
+
+// errTooSoon is a confirmation that came too soon after its link's page.
+var errTooSoon = errors.New("blue: link confirmed too soon after its page")
 
 // session returns the live session of name whose cookie has value, made
 // under the name's entry in force, and records its use in memory; the

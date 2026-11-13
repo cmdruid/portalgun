@@ -142,6 +142,12 @@ type portal struct {
 	// and a making change is in force only once saved (change).
 	lmu   sync.Mutex
 	links *link.Store
+	// pages holds, by the hash of a link's token, when blue last served
+	// the link's confirmation page, on the steady clock of the data path:
+	// a confirmation counts only ConfirmAfter after it (pageRead). It is
+	// kept in memory alone, and holds only links the store holds with a
+	// use left (forgetPagesLocked).
+	pages map[link.Hash]time.Time
 	// linksSaved is the hash of the links as last saved (or read at start),
 	// so that a save that would write the same is not made.
 	linksSaved [32]byte
@@ -222,6 +228,7 @@ func newPortal(cfg Config) (*portal, error) {
 		accountAlarmed: make(map[names.Name]bool),
 		regs:           make(map[*browserConns]struct{}),
 		forwards:       make(map[link.ID]map[*forwardHold]struct{}),
+		pages:          make(map[link.Hash]time.Time),
 	}
 	p.write = cfg.State.Write
 	p.refusedOnDisk = mem.Refused

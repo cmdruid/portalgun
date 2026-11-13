@@ -58,6 +58,7 @@ func (p *portal) linksPass() error {
 	p.lmu.Lock()
 	ended := p.links.Prune(now)
 	other, gone := p.links.EndOthers(keep)
+	p.forgetPagesLocked()
 	err := p.saveLinksLocked()
 	p.lmu.Unlock()
 	for _, id := range ended {

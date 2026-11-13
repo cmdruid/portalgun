@@ -976,3 +976,24 @@ func TestEndOthers(t *testing.T) {
 		})
 	}
 }
+
+// Proves SPEC §6: Holds says whether a link of that hash is held with a use
+// left: not once spent, revoked, or for a hash no link has.
+func TestHolds(t *testing.T) {
+	a := mustName(t, "a.example.test")
+	s, tok, l, r := newStoreWith(t, a, DefaultOptions())
+	if !s.Holds(tok.Hash()) || s.Holds(hashOf(secret('x'))) {
+		t.Fatal("Holds of a new link, or of no link")
+	}
+	if _, _, _, err := s.Confirm(a, tok, t0, r); err != nil {
+		t.Fatal(err)
+	}
+	if s.Holds(tok.Hash()) {
+		t.Fatal("Holds of a spent link")
+	}
+	tok2, l2, _ := s.NewLink(a, testEntry, DefaultOptions(), t0, r)
+	s.Revoke(a, l2.ID)
+	if s.Holds(tok2.Hash()) || l.ID == l2.ID {
+		t.Fatal("Holds of a revoked link")
+	}
+}

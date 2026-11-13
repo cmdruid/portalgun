@@ -158,10 +158,21 @@ func sessionCookie(t *testing.T, resp *http.Response) string {
 	return cs[0].Value
 }
 
-// confirm confirms token on host in a browser with no session, and returns
-// the session cookie's value.
+// showPage opens token's link on host, on a connection of its own, as a
+// browser does before its visitor presses the button: a confirmation counts
+// only once its page has been served (SPEC §6).
+func (f *fixture) showPage(t *testing.T, host, token string) {
+	t.Helper()
+	if st := f.statusWith(t, host, link.Path+"?t="+token); st != http.StatusOK {
+		t.Fatalf("the confirmation page: %d", st)
+	}
+}
+
+// confirm confirms token on host in a browser with no session, once its
+// page has been shown, and returns the session cookie's value.
 func (f *fixture) confirm(t *testing.T, host, token string) string {
 	t.Helper()
+	f.showPage(t, host, token)
 	rc := f.rawTo(t, host)
 	rc.write(request("POST", host, link.Path, "t="+token))
 	resp, _ := rc.response("POST")
@@ -625,6 +636,7 @@ func TestConfirmTryLater(t *testing.T) {
 	})
 	app := mustName(t, linkHost)
 	made, token := w.makeLink(t, linkHost, link.DefaultOptions())
+	w.showPage(t, linkHost, token)
 
 	// Proves SPEC §6: a confirmation that cannot be saved is told to try later.
 	failing.Store(true)
@@ -712,6 +724,7 @@ func TestConfirmRace(t *testing.T) {
 		o := link.DefaultOptions()
 		o.Uses = uses
 		_, token := w.makeLink(t, linkHost, o)
+		w.showPage(t, linkHost, token)
 		const n = 20
 		conns := make([]*rawConn, n)
 		for i := range conns {
@@ -837,6 +850,7 @@ func TestReplacedSessionClosesConnections(t *testing.T) {
 		t.Fatalf("with the old session: %d", resp.StatusCode)
 	}
 	_, token := w.makeLink(t, linkHost, link.DefaultOptions())
+	w.showPage(t, linkHost, token)
 	rc.write(request("POST", linkHost, link.Path, "t="+token, old))
 	resp, _ := rc.response("POST")
 	if resp.StatusCode != http.StatusSeeOther {

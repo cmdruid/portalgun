@@ -150,8 +150,20 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := made.URL[len(made.URL)-link.SecretLen:]
-	// The confirmation as a browser posts it.
+	// The page, read; then the confirmation as a browser posts it.
 	c, err := w.dialTLS(rulesLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	_, _ = io.WriteString(c, "GET /.portalgun/link?t="+token+" HTTP/1.1\r\nHost: "+rulesLink+"\r\n\r\n")
+	presp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: "GET"})
+	c.Close()
+	if err != nil || presp.StatusCode != http.StatusOK {
+		t.Fatalf("opening: %v", err)
+	}
+	afterReading(time.Now())
+	c, err = w.dialTLS(rulesLink)
 	if err != nil {
 		t.Fatal(err)
 	}

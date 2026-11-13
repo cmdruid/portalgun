@@ -221,6 +221,16 @@ type Config struct {
 	// connections on the port and the request is refused. Zero means two
 	// seconds.
 	PortWait time.Duration
+
+	// ConfirmAfter is how long after blue last served a link's
+	// confirmation page a confirmation of it counts. One that comes sooner,
+	// or for a link whose page blue has not served since it started, is
+	// answered with the page again, which is thereby served again, and
+	// changes nothing: a double-click begun on another site, whose first
+	// click sends the tab to a link, cannot land its second on the button.
+	// Measured on the machine's steady clock, as the data path's limits
+	// are. Zero means one second.
+	ConfirmAfter time.Duration
 }
 
 // limits are the data path's limits with the defaults filled in.
@@ -234,6 +244,7 @@ type limits struct {
 	maxStreams              int
 	writeStall, pingTimeout time.Duration
 	maxRequests             int
+	confirmAfter            time.Duration
 }
 
 // The defaults of SPEC §11, and of the limits this version adds to them.
@@ -251,6 +262,7 @@ const (
 	defaultPingTimeout             = 15 * time.Second
 	defaultMaxRequests             = 1000
 	defaultSendTimeout             = 10 * time.Second
+	defaultConfirmAfter            = time.Second
 )
 
 func orDefault[T time.Duration | int](v, def T) T {
@@ -275,6 +287,7 @@ func (c Config) limits() limits {
 		writeStall:         orDefault(c.WriteStall, defaultWriteStall),
 		pingTimeout:        orDefault(c.PingTimeout, defaultPingTimeout),
 		maxRequests:        orDefault(c.MaxRequests, defaultMaxRequests),
+		confirmAfter:       orDefault(c.ConfirmAfter, defaultConfirmAfter),
 	}
 }
 

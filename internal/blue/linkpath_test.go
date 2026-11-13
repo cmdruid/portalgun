@@ -437,6 +437,7 @@ func TestLinkOwnPaths(t *testing.T) {
 		t.Fatal("the service saw a request under /.portalgun/")
 	}
 	// None of it used the link.
+	w.showPage(t, linkHost, token)
 	resp, _ := send(t, c, "POST", base+link.Path, "t="+token, nil)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("the link was used by the refused requests: %d", resp.StatusCode)
@@ -514,6 +515,7 @@ func TestOpenNameUntouched(t *testing.T) {
 		t.Fatalf("a content policy was added to an open name's answer: %q", v)
 	}
 	// The open name's traffic used nothing of the link name's.
+	w.showPage(t, linkHost, token)
 	resp, _ = send(t, w.browser(linkHost, false), "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("confirm: %d", resp.StatusCode)
@@ -526,6 +528,7 @@ func TestLinkWebSocket(t *testing.T) {
 	w := startLinks(t, nil)
 	c := w.browser(linkHost, false)
 	_, token := w.newLink(t)
+	w.showPage(t, linkHost, token)
 	resp, _ := send(t, c, "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	cookie := resp.Cookies()[0].Value
 
@@ -687,6 +690,7 @@ func TestLinkNotSaved(t *testing.T) {
 	}
 	failing.Store(false)
 	made, token := w.newLink(t)
+	w.showPage(t, linkHost, token)
 	c := w.browser(linkHost, false)
 	failing.Store(true)
 	resp, body := send(t, c, "POST", "https://"+linkHost+link.Path, "t="+token, nil)
@@ -733,6 +737,7 @@ func TestLinkExpiry(t *testing.T) {
 	c := w.browser(linkHost, false)
 	_, token := w.newLink(t)
 	unused, _ := w.newLink(t)
+	w.showPage(t, linkHost, token)
 	resp, _ := send(t, c, "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	cookie := http.Header{"Cookie": {link.CookieName + "=" + resp.Cookies()[0].Value}}
 	if resp, _ := send(t, c, "GET", "https://"+linkHost+"/", "", cookie); resp.StatusCode != 200 {
@@ -804,6 +809,7 @@ func TestLinkReportCounts(t *testing.T) {
 	w.waitReport("one link, no session", func(r *grant.Report) bool {
 		return len(r.Links) == 1 && r.Links[0] == grant.LinkCount{Name: linkHost, Links: 1, Sessions: 0}
 	})
+	w.showPage(t, linkHost, token)
 	send(t, w.browser(linkHost, false), "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	w.waitReport("the link spent, one session", func(r *grant.Report) bool {
 		return len(r.Links) == 1 && r.Links[0] == grant.LinkCount{Name: linkHost, Links: 0, Sessions: 1}
@@ -850,6 +856,9 @@ func TestLinksSurviveRestart(t *testing.T) {
 	g := s.start(c, cfg)
 	g.serial = f.serial
 	testutil.Eventually(t, within, "the stored grant served again", func() bool { return g.servingIs(linkHost) })
+	// What blue remembers of the pages it served is gone with the restart:
+	// the page is shown again first.
+	g.showPage(t, linkHost, token)
 	resp, _ := send(t, (&linkWorld{fixture: g}).browser(linkHost, false), "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("a link made before the restart: %d", resp.StatusCode)

@@ -147,6 +147,7 @@ func TestOtherPagesExchange(t *testing.T) {
 		"Sec-Fetch-Site: same-site", "Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document", "Origin: "+sibling))
 	wantOtherPage(t, resp, body, true)
 	// Proves SPEC §6: the confirmation as a browser sends it (Sec-Fetch-Site: same-origin, Origin: null) succeeds; the link's one use was still there.
+	w.showPage(t, linkHost, token)
 	resp, _ = w.sendRaw(t, linkHost, "POST", raw1("POST", linkHost, link.Path, "t="+token,
 		"Sec-Fetch-Site: same-origin", "Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document", "Sec-Fetch-User: ?1", "Origin: null"))
 	if resp.StatusCode != http.StatusSeeOther {
