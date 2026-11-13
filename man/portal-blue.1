@@ -187,8 +187,8 @@ Do not put such a service behind a link.
 The admin gives each
 .B link
 name an account: the user account on this machine that owns the service.
-Only that account, root and the service's own account can make, list and
-revoke links for the name.
+Only that account, root and the account that portal\-blue itself runs as
+can make, list and revoke links for the name.
 Run these commands as the account:
 .PP
 .nf
@@ -198,7 +198,9 @@ Run these commands as the account:
 .B portal\-blue link revoke app.example.test \-\-all
 .fi
 .PP
-A program can do the same through the control socket.
+A program that needs a link runs
+.B link new
+and reads the link, alone on the first line, from its standard output.
 .PP
 .B link new
 takes these options:
@@ -405,7 +407,9 @@ any upgrade whose
 .B Origin
 is not the name itself;
 .IP \(bu 3
-a request that is not GET, HEAD or OPTIONS, whose
+from a client that sends no
+.B Sec\-Fetch\-Site
+at all, a request that is not GET, HEAD or OPTIONS whose
 .B Origin
 is missing or is not the name itself.
 This covers
@@ -445,14 +449,16 @@ The line can only narrow what you sent.
 .SS When a session ends
 Ending a session closes its connections, including WebSockets and answers
 still streaming.
-A session ends by sign\-out, expiry, idleness or revocation.
-Revocation and sign\-out take effect at once.
+A session ends by sign\-out, expiry, idleness or revocation, and when the
+same browser confirms another link, which replaces it.
+Revocation, sign\-out and replacement take effect at once.
 Expiry and idleness are found by a pass every fifteen seconds, so a session
 that has run out may keep a connection open that long; a request made in
 that time is still refused.
 .PP
 All of a name's links and sessions end when the admin runs
-.BR "portalgun link revoke \-\-all" ,
+.B "portalgun link revoke \-\-all"
+and its grant reaches blue,
 when a grant arrives in which the name is gone or its mode, its account or
 its generation number differs from before, and when blue loses its state.
 A name that returns starts with no links.
@@ -579,7 +585,8 @@ neither is given.
 .PP
 Who may ask: any account that the control socket admits, except root, the
 .B nobody
-account and the service's own account, and one that does not have exactly
+account and the account that portal\-blue itself runs as, and one that does
+not have exactly
 one entry in the machine's account file.
 Blue records who asked, by name and by number, from the kernel.
 .PP
@@ -612,8 +619,8 @@ Blue sends the request to the admin host at once in its signed report.
 .B register \-\-cancel
 withdraws the request, and prints
 .BR "request for \fIname\fB withdrawn" .
-An account can withdraw only its own requests; root and the service's own
-account can withdraw anyone's.
+An account can withdraw only its own requests; root and the account that
+portal\-blue itself runs as can withdraw anyone's.
 An account with no request for the name is told so.
 .PP
 After that, on the admin host,

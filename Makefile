@@ -5,15 +5,16 @@
 #   make browsers     real headless browsers against the system on loopback
 #   make tools        build the pinned test certificate authority into bin/
 #   make units        verify the unit files under deploy/ with systemd-analyze
+#   make man          check that the manual pages format with no warning
 
 GO       ?= go
 TOOLS    := -modfile=tools/go.mod
 FUZZTIME ?= 30s
 PEBBLE   := github.com/letsencrypt/pebble/v2
 
-.PHONY: check check-slow fmt-check vet staticcheck test tools smoke browsers units clean test-tpm
+.PHONY: check check-slow fmt-check vet staticcheck test tools smoke browsers units man clean test-tpm
 
-check: fmt-check vet staticcheck test
+check: fmt-check vet staticcheck man test
 
 fmt-check:
 	@out=$$(git ls-files -co --exclude-standard '*.go' | xargs -r gofmt -l); \
@@ -54,6 +55,16 @@ units:
 	  sed 's|^ExecStart=.*|ExecStart=/bin/true|' "$$f" >"$$tmp/$$(basename $$f)"; \
 	done; \
 	cd "$$tmp" && systemd-analyze verify ./*.service ./*.timer && echo "units: ok"
+
+# The manual pages must format with no warning at all. Where groff is not
+# installed the pages are not checked, and the target says so.
+man:
+	@if ! command -v groff >/dev/null 2>&1; then \
+	  echo "man: groff is not installed; manual pages not checked"; exit 0; fi; \
+	for f in man/*.[0-9]; do \
+	  out=$$(groff -man -ww -z "$$f" 2>&1); \
+	  if [ -n "$$out" ]; then echo "$$f:"; echo "$$out"; exit 1; fi; \
+	done; echo "man: ok"
 
 # The TPM tests against the host's real TPM, as root from this checkout:
 #   sudo make test-tpm GO=/path/to/go
