@@ -1,4 +1,4 @@
-# portalgun specification (draft 10)
+# portalgun specification (draft 11)
 
 Status: design draft. **Decided** marks what the owner has settled;
 **Proposed** is a recommendation not yet confirmed; **Open** is undecided;
@@ -20,7 +20,9 @@ traffic alone except on `link` names. Magic links are now made by blue on
 the private machine, for the local account that owns a name, and no longer
 signed on the admin host; an account can ask for a name and the admin
 approve it (§6). The exchange, and what a service behind a link receives,
-are set out in full, with the findings of a review of them.
+are set out in full, with the findings of a review of them. Draft 11
+changes one decided point before magic links are built: a name's account
+is always given with its number (§6).
 
 ## 1. Goals
 
@@ -1589,9 +1591,12 @@ account can have links made only by those two.
 - Accounts are the machine's local ones. Accounts served from a directory
   are not supported in this version.
 
-The admin can set it directly: `portalgun name add … --account sheepdog`,
-or `portalgun name set <name> --account sheepdog`. Given only a name, blue
-binds the number when it first accepts the entry.
+The admin can set it directly, always with its number, which `id` shows
+on the private machine: `portalgun name add … --account sheepdog:997`, or
+`portalgun name set <name> --account sheepdog:997`. (**Decided
+2026-11-12**, replacing a rule that let the admin give the name alone and
+had blue bind the number when it first accepted the entry: see "Before
+phase B is built".)
 
 Or the account can ask, and the admin approve:
 
@@ -1883,9 +1888,9 @@ there is one, there is nothing for another page to borrow.
 ### Before phase B is built
 
 Planning phase B (2026-11-12) found points where this section is silent,
-and one where decided text cannot be built as written. Each is
-**Proposed** until the owner confirms it, except the second, which touches
-decided text and is **Open**.
+and one where decided text could not be built as written. The owner
+decided the first two the same day; each of the others is **Proposed**
+until the owner confirms it.
 
 **Tested (2026-11-12), in the test jail,** by a small program run under
 the confinement of blue's own unit. It read the true account number of
@@ -1905,23 +1910,24 @@ the visitor's own act (`Sec-Fetch-User: ?1`), and the browser then held
 the `__Host-` cookie and sent it. The spikes before this one pressed the
 button from a script on the page.
 
-1. **Proposed: who the control socket admits.** Root, blue's own account,
-   and the members of one group on the private machine,
-   `portal-blue-callers`, which the installer makes. The socket's own mode
-   keeps everyone else out, and whoever administers the machine decides
-   who is in the group. Each request is then judged by its own rule:
-   `names` and `register` for any caller admitted, the `link` commands for
-   the name's account. Not every local account, as the spike ran: `names`
-   shows every name and port, and from phase C `map` lets a caller publish
-   a port.
-2. **Open, with a recommendation: an account is always given with its
-   number.** "A name's account" lets the admin write `--account sheepdog`
-   and has blue bind the number when it first accepts the entry.
-   Recommended instead: the admin always gives both (`--account
-   sheepdog:997`, read with `id` on the private machine), or approves a
-   request, which carries both from the kernel. A grant that names an
-   account without its number leaves the number to be chosen on the
-   private machine after the admin has signed: whichever account holds
+1. **Decided (2026-11-12): who the control socket admits.** Root, blue's
+   own account, and the members of blue's own group, `portal-blue`. The
+   socket's own mode keeps everyone else out, and whoever administers the
+   machine decides who is in the group. Each request is then judged by its
+   own rule: `names` and `register` for any caller admitted, the `link`
+   commands for the name's account. Not every local account, as the spike
+   ran: `names` shows every name and port, and from phase C `map` lets a
+   caller publish a port. Because the group is blue's own, blue keeps
+   everything else it owns closed to it: its state directory and every
+   file in it belong to its account alone, so that membership opens the
+   socket and nothing more.
+2. **Decided (2026-11-12): an account is always given with its number.**
+   "A name's account" used to let the admin write `--account sheepdog`
+   and had blue bind the number when it first accepted the entry. Now the
+   admin always gives both (`--account sheepdog:997`), or approves a
+   request, which carries both from the kernel. A grant that named an
+   account without its number would leave the number to be chosen on the
+   private machine after the admin had signed: whichever account held
    that name at that moment, with nothing in the admin's record of which
    it approved. The entry of §10 already requires the number.
 3. **Proposed: accounts blue cannot name.** A caller whose number has no
@@ -2209,14 +2215,14 @@ portalgun red show <red>                                   print its invite
 portalgun red list|rm
 portalgun blue add <blue> --red <red> --pair <string>
 portalgun blue rm|list
-portalgun name add <name> --blue <blue> --mode <mode> --port <port> [--account <account>[:<number>]]
+portalgun name add <name> --blue <blue> --mode <mode> --port <port> [--account <account>:<number>]
                                                            a static name: prints its two DNS records; the name is pending
 portalgun name add '*.<label>' --blue <blue> [--random N --ports RANGE]
                                                            a wildcard: prints its three DNS records; pending
-portalgun name add <name>.<label> --mode <mode> --port <port> [--account <account>[:<number>]]
+portalgun name add <name>.<label> --mode <mode> --port <port> [--account <account>:<number>]
                                                            a fixed name under a wildcard already granted: no DNS, active at once
 portalgun name verify <name>                               look up a pending name's records; activate it if they are right
-portalgun name set <name> [--mode <mode>] [--port <port>] [--ports RANGE] [--account <account>[:<number>]]
+portalgun name set <name> [--mode <mode>] [--port <port>] [--ports RANGE] [--account <account>:<number>]
 portalgun name move <name> --to <blue>
 portalgun name rm <name>                                   also removes one random name
 portalgun name list

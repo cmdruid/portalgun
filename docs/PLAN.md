@@ -371,7 +371,7 @@ size, stops and is re-planned with the owner.
 | B5 | **The admin ends links.** Blue ends a name's links and sessions when a grant arrives without the name, or with another mode, account or generation; `portalgun link revoke --all`; a generation never used twice for a name | First the failing test: a name removed and added again between two pushes. A table of entry changes at blue. End to end: `link revoke --all` and a push close an open WebSocket and spend every link, and a new link works |
 | B6 | **Requests.** `portal-blue register` and `--cancel`; the port's owner read from the kernel through one small function; the limits and the seven-day lapse; the request in blue's report; `portalgun request list`, `approve`, `dismiss`; blue dropping a request once granted | End to end, by commands: a request filed, shown, approved, its records verified, the name served, a link made on it. Refused: a port the asker is not listening on, a fifth request, a name that exists, a request the newest report no longer holds; a request with escape codes is shown escaped and cannot be approved |
 | B7 | **Help text and manual pages.** Each command's help read against what it now does; `man/` with a page for each program; in `portal-blue`'s, the advice for sites (SPEC §5) and what a service may rely on (SPEC §6); the installers put the pages in place | The pages pass the manual formatter's own check with no warning; a test fails if a command a program accepts is missing from its page |
-| B8 | **The real machines.** The new build on the public host and in the test jail; the installer makes the callers' group. The smoke script for real machines makes an owner and a bystander account in the jail, runs a test service under the owner, and removes all three after | On staging: the owner makes a link and the bystander cannot, nor revoke one; root can; the bystander cannot register the owner's port; an account deleted and its number given to another is refused. Headless Chromium and Firefox follow a link over the internet and press the button; a page on a sibling name tries a WebSocket, a GET and a frame, and is refused |
+| B8 | **The real machines.** The new build on the public host and in the test jail; the installer leaves the socket open to blue's group. The smoke script for real machines makes an owner and a bystander account in the jail, runs a test service under the owner, and removes all three after | On staging: the owner makes a link and the bystander cannot, nor revoke one; root can; the bystander cannot register the owner's port; an account deleted and its number given to another is refused. Headless Chromium and Firefox follow a link over the internet and press the button; a page on a sibling name tries a WebSocket, a GET and a frame, and is refused |
 | B9 | **Reviews.** An independent code review, and three security reviews: from the web (a sibling page, a link's holder, a scanner that presses buttons); from the private machine (a bystander account, a name's own account, a service that misbehaves); from a hostile public host and a hostile portal whose text reaches the admin. Fixes, each from a failing test | Every finding verified, then closed or recorded; `make check`, `make check-slow`, `make smoke` and `make browsers` pass |
 | B10 | **Acceptance**, and the first consumer. With the owner watching: the smoke script of B8 on the reviewed build, and a link opened in the owner's browser. Then `sheepdogd` behind a `link` name on staging, as the owner decides | The owner's browser reaches the test service by a link, and loses it when the link is revoked |
 
@@ -382,15 +382,15 @@ grant. B6 follows both. B7 can start once B6's commands are fixed.
 Needed from the owner in phase B:
 
 1. Before B2: a word on the points of SPEC §6, "Before phase B is built".
-   The first two shape B2: who the control socket admits, and whether an
-   account is always given with its number. The rest can be confirmed as
-   their steps end.
+   The first two shape B2, and the owner decided them on 2026-11-12: the
+   control socket admits blue's own group, and an account is always given
+   with its number. The rest are confirmed as their steps end.
 2. Before B8: the two DNS records for a `link` name on the real zone, as
    `name add` will print them, and the two for an `open` sibling name to
    play the attacker. The test name of phase A serves as the sibling if
    its records are still there.
 3. At B10, for `sheepdogd`: an account `sheepdog` in the test jail, in the
-   callers' group, with `sheepdogd` running under it and listening on
+   group `portal-blue`, with `sheepdogd` running under it and listening on
    `127.0.0.1`; and what in `sheepdog` asks for links and reads the three
    headers. That code is in the owner's repository, which this work does
    not edit. `sheepdogd` must not be run under an account the service
@@ -567,7 +567,7 @@ Phase B, step by step.
 | 10 Reviews | done 2026-11-12. An independent code review and three security reviews, from a hostile public host, from the web and local users, and from stolen keys and recovery; a pass listing rules without a named test. Every finding was reproduced by a test that failed before its fix, and fixed or recorded (SPEC §4, "The reviews of phase A"). The owner decided the guard for a restored registry (built), blue's new limits, and what is left for later: IPv6 sources to the load spike, key rotation to phase D with `reconcile`, a password on the TPM key to the real installation. `make check`, `make check-slow`, `make smoke` and `make browsers` pass on the result, and the pair on the real machines runs it. What the fixes changed in the rules is in SPEC §10, confirmed by the owner |
 | 11 Acceptance on staging | done 2026-11-12. On the reviewed build, with the owner watching: the smoke script for real machines passed in full (the name served over the internet with the visitor's address and `https` beside it, a streamed answer, `status` and `check` clean, port 80 redirecting), and the owner's browser showed the page with its WebSocket answering. The zone holds the record that forbids all issuance and the name's own two records. **Phase A is complete.** The test name was taken down the same day at the owner's word; the public host and the jail's portal stay installed and connected with no names. The admin for them runs from the owner's account with no timers, so the grant lapses thirty days after the last push unless `portalgun push` is run |
 | B1 Spikes | done 2026-11-12. The browser gate can press the confirmation page's button in both browsers with no library; under its unit's confinement blue can read a caller's account and a port's owner. Results in SPEC §6, "Before phase B is built" |
-| B2 One link, end to end | not started. Waits for the owner's word on the plan and on the first two points of SPEC §6, "Before phase B is built" |
+| B2 One link, end to end | started 2026-11-12 |
 | B3 A link's life | not started |
 | B4 Other pages, and what the service receives | not started |
 | B5 The admin ends links | not started |
