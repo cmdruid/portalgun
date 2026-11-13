@@ -85,6 +85,13 @@ type Config struct {
 	// Rand is the source of random bytes for links, sessions and their
 	// identifiers. Nil means crypto/rand.Reader.
 	Rand io.Reader
+	// Listeners returns the machine's listening TCP sockets, each with its
+	// local address, its port and its owner's number, by which blue judges
+	// whether an account asking for a name is the one listening on its
+	// port (SPEC §6, "A name's account"). Nil means the kernel's tables,
+	// /proc/net/tcp and /proc/net/tcp6, each read with a limit of 16 MiB.
+	// An error refuses every request until a reading succeeds.
+	Listeners func() ([]Socket, error)
 	// AlarmEvery is how often blue looks at the alarm's conditions that
 	// depend on time passing. Zero means one minute.
 	AlarmEvery time.Duration
@@ -103,7 +110,8 @@ type Config struct {
 	// no longer live, closes the connections of the sessions that ended so,
 	// and saves the links if they changed, a session's last activity
 	// included (SPEC §6: saved at least once a minute). They are saved once
-	// more when Run ends. Zero means 15 seconds.
+	// more when Run ends. The same pass removes the requests for names
+	// that have lapsed (seven days by blue's time). Zero means 15 seconds.
 	LinksEvery time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
@@ -437,6 +445,15 @@ func New(cfg Config) (*Blue, error) {
 // saves the links if they changed, sessions' last activity included.
 // NewLink, Links, RevokeLink and RevokeLinks are the control socket's link
 // requests.
+//
+// Requests for names (SPEC §6, "A name's account"). Register and
+// CancelRequest are the control socket's register and register-cancel.
+// Pending requests are kept in the state directory, each saved before it
+// is made, and carried in every report; a report follows at once when one
+// is made, withdrawn, lapses (seven days by blue's time, found by the pass
+// every LinksEvery) or arrives (a grant accepted that serves its name). A
+// requests file that cannot be read at start raises the alarm ("requests
+// unread") and blue starts with none.
 //
 // Certificates. For each name it serves, blue obtains a certificate from the
 // Authority, with the given profile, answering the TLS-ALPN challenge through

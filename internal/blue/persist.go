@@ -38,6 +38,7 @@ func (p *portal) linksLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		failing.note(p, p.linksPass())
+		p.requestsPass()
 	}
 }
 

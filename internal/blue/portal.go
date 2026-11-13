@@ -18,6 +18,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
+	pending "github.com/cmdruid/portalgun/internal/request"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
@@ -128,7 +129,8 @@ type portal struct {
 	alarmStates map[string]alarmEntry
 
 	// lmu guards links, every link and session of the portal, and
-	// linksSaved. It comes last in the order judge, wmu, mu, lmu: while it
+	// linksSaved. It comes after the others in the order judge, wmu, mu,
+	// lmu (rmu, below, is never taken with it): while it
 	// is held none of the others is taken (blue's time is read before it
 	// is), nor a registry's lock (browserConns.mu, which is taken before mu,
 	// since a registry reads blue's time under it), and it is never held
@@ -141,6 +143,22 @@ type portal struct {
 	// linksSaved is the hash of the links as last saved (or read at start),
 	// so that a save that would write the same is not made.
 	linksSaved [32]byte
+
+	// rmu guards requests, the pending requests for names, with
+	// requestsSaved and requestsFailing. In the order judge, wmu, mu, lmu,
+	// rmu it comes last, and it is a leaf: nothing else is taken while it
+	// is held (blue's time, the account file and the machine's sockets are
+	// read before it). Register takes it under judge, so that no name is
+	// asked for while a grant that may hold it is judged. The write of the
+	// requests file is done under it, so that one change is saved at a
+	// time and a request is made only once saved.
+	rmu      sync.Mutex
+	requests *pending.Store
+	// requestsSaved is the hash of the requests as last saved (or read at
+	// start); requestsFailing says the last save failed, so that a failure
+	// that keeps on is logged once.
+	requestsSaved   [32]byte
+	requestsFailing bool
 
 	// fmu guards forwards: the forwarded requests in flight of each
 	// session, so that ending a session cancels them wherever they are
@@ -222,6 +240,7 @@ func newPortal(cfg Config) (*portal, error) {
 		p.linksSaved = encodedHash(data)
 	}
 	p.endUnservedLinks()
+	p.loadRequests()
 	p.checkClock()
 	return p, nil
 }

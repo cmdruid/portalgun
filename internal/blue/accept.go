@@ -116,6 +116,9 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	}
 	p.closeEnded(ended)
 	p.log.Info("grant accepted", "serial", g.Serial)
+	// A request for a name the grant now serves has arrived (SPEC §6), under
+	// judge, so that none is made for it meanwhile.
+	p.dropGranted(g)
 	p.checkClock()
 	// The grant is in force only now: report it, and look again at whether
 	// a grant is overdue.

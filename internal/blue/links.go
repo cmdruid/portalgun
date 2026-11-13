@@ -192,6 +192,28 @@ func accountHolds(passwd []byte, name string, uid uint32) bool {
 	return named == 1 && numbered == 1 && match
 }
 
+// accountNamed is accountHolds the other way: the name of the one entry of
+// the account file passwd that carries uid, if exactly one entry carries it
+// and that entry's name appears once (so that accountHolds(passwd, name,
+// uid) holds). Lines are read as accountHolds reads them.
+func accountNamed(passwd []byte, uid uint32) (string, bool) {
+	name, found := "", 0
+	for line := range strings.SplitSeq(string(passwd), "\n") {
+		f := strings.SplitN(line, ":", 4)
+		if len(f) < 3 {
+			continue
+		}
+		if n, ok := plainUint32(f[2]); ok && n == uid {
+			name = f[0]
+			found++
+		}
+	}
+	if found != 1 || !accountHolds(passwd, name, uid) {
+		return "", false
+	}
+	return name, true
+}
+
 // plainUint32 reads s as decimal digits alone, no sign, space or other
 // byte, fitting 32 bits.
 func plainUint32(s string) (uint32, bool) {

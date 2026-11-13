@@ -34,6 +34,7 @@ type reportInput struct {
 	grant, statement *grant.Held
 	certs            []grant.Certificate // one for each name served, in any order
 	links            []grant.LinkCount   // one for each link name served, in any order
+	requests         []grant.Request     // the pending requests, in any order
 }
 
 // makeReport is the rule of what a report holds (SPEC §4, "blue signs its
@@ -49,7 +50,7 @@ func makeReport(in reportInput) *grant.Report {
 		StateCreated: in.mem.StateCreated,
 		Certificates: []grant.Certificate{},
 		Links:        []grant.LinkCount{},
-		Requests:     []grant.Request{}, // requests arrive in a later step of phase B
+		Requests:     []grant.Request{},
 		Counts: grant.Counts{
 			GrantsRefused: in.mem.Refused,
 			Displacements: in.mem.Displacements,
@@ -74,6 +75,8 @@ func makeReport(in reportInput) *grant.Report {
 	r.Links = append(r.Links, in.links...)
 	slices.SortFunc(r.Links, func(a, b grant.LinkCount) int { return strings.Compare(a.Name, b.Name) })
 	r.Links = slices.CompactFunc(r.Links, func(a, b grant.LinkCount) bool { return a.Name == b.Name })
+	r.Requests = append(r.Requests, in.requests...)
+	slices.SortFunc(r.Requests, func(a, b grant.Request) int { return strings.Compare(a.ID, b.ID) })
 	return r
 }
 
@@ -120,7 +123,9 @@ func (p *portal) currentReport() *grant.Report {
 	// clock's precision, as the store judges them; lmu is taken after mu
 	// was let go.
 	links := p.linkCounts(g, p.timeNow())
-	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links})
+	// The pending requests, under rmu alone.
+	requests := p.requestList()
+	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links, requests: requests})
 }
 
 // maxReportedFailures is the most failures a report may carry.

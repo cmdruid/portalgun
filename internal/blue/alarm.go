@@ -24,6 +24,9 @@ const (
 	// longer holds its number (SPEC §6, "Before phase B is built", items 3
 	// and 9).
 	alarmLinks = "links"
+	// alarmRequests is raised when the requests file could not be read at
+	// start ("requests unread"): blue started with no pending requests.
+	alarmRequests = "requests"
 )
 
 // The details of the links alarm, the word after its kind. linksAccount is
@@ -235,6 +238,11 @@ func (p *portal) alarmLinks(detail string, name string) {
 		word += " " + name
 	}
 	p.alarmEventAs(alarmLinks+" "+word, alarmLinks, word)
+}
+
+// alarmRequests raises the requests alarm with detail (requestsUnread).
+func (p *portal) alarmRequests(detail string) {
+	p.alarmEventAs(alarmRequests+" "+detail, alarmRequests, detail)
 }
 
 // alarmAccountMoved raises the links alarm for name, whose account no longer
@@ -451,6 +459,7 @@ func (p *portal) checkAlarms() {
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)
 	p.alarmPokeLinks()
+	p.alarmPoke(alarmRequests + " " + requestsUnread)
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.
