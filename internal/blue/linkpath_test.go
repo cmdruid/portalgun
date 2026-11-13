@@ -749,6 +749,53 @@ func TestLinkExpiry(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6 ("Before phase B is built", item 6): expiry reads the later
+// of blue's clock and its time floor, so a wall clock set back below the
+// floor gives no link, and no session, more life: not a link's lifetime, a
+// session's lifetime or its idle timeout.
+func TestLinkExpiryClockSetBack(t *testing.T) {
+	w := startLinks(t, nil)
+	app := mustName(t, linkHost)
+	start := w.clock.Now()
+	short := link.Options{TTL: time.Hour, Uses: 3, Session: 30 * time.Minute, Idle: 30 * time.Minute}
+	_, tok := w.makeLink(t, linkHost, short)
+	lived := w.confirm(t, linkHost, tok) // its lifetime ends first
+	idle := link.Options{TTL: time.Hour, Uses: 1, Session: 3 * time.Hour, Idle: 20 * time.Minute}
+	_, itok := w.makeLink(t, linkHost, idle)
+	idler := w.confirm(t, linkHost, itok) // its idle timeout ends first
+
+	// Idle for 25 minutes, then the clock goes back to the start.
+	w.clock.Advance(25 * time.Minute)
+	w.clock.SetWall(start)
+	if now := w.blue.impl.timeNow(); now.Before(start.Add(25*time.Minute - time.Second)) {
+		t.Fatalf("blue's time %v went back with the clock", now.Sub(start))
+	}
+	if _, sess := w.linkLives(t, app, itok, idler); sess {
+		t.Fatal("a session idle past its timeout lives with the clock set back")
+	}
+	if _, sess := w.linkLives(t, app, tok, lived); !sess {
+		t.Fatal("a session within its lifetime has ended")
+	}
+	// 35 minutes on by the floor: the session's lifetime is over.
+	w.clock.Advance(10 * time.Minute)
+	w.clock.SetWall(start)
+	if _, sess := w.linkLives(t, app, tok, lived); sess {
+		t.Fatal("a session past its lifetime lives with the clock set back")
+	}
+	if st := w.statusWith(t, linkHost, "/", lived); st != http.StatusUnauthorized {
+		t.Fatalf("the ended session: %d", st)
+	}
+	// 65 minutes on: the link's own lifetime is over.
+	w.clock.Advance(30 * time.Minute)
+	w.clock.SetWall(start)
+	if l, _ := w.linkLives(t, app, tok, lived); l {
+		t.Fatal("a link past its lifetime is usable with the clock set back")
+	}
+	if st := w.statusWith(t, linkHost, link.Path+"?t="+tok); st != http.StatusForbidden {
+		t.Fatalf("the expired link: %d", st)
+	}
+}
+
 // Proves SPEC §10: blue's report counts the live links and sessions of each
 // link name it serves, and no open name.
 func TestLinkReportCounts(t *testing.T) {
