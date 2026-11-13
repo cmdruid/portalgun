@@ -2236,6 +2236,140 @@ the owner's word.
   what the rule is: only the account whose service listens on that port,
   alone, can ask for a name for it.
 
+### The reviews of phase B
+
+Step B9 of the plan (2026-11-12): an independent code review, and three
+security reviews, from the web, from the private machine, and from a
+hostile public host and a hostile portal. Each finding acted on was first
+shown by a test that failed, and then fixed. What they changed in the
+rules is below. Proposed, built and tested; each waits for the owner's
+word. Where a point above says otherwise, this is the newer.
+
+**Found, shown and fixed.**
+
+- *A request smuggled to a service inside another's body.* Blue kept a
+  pool of connections to each service and used one for many requests, of
+  any name, session or visitor on that port. A service that leaves a
+  request's body unread took those bytes for a second request, which blue
+  had never seen: it could carry `X-Portalgun-` headers of the sender's
+  choosing, and its answer went to the next visitor, whose own answer went
+  to the sender. Shown against a simple service: a client with no session,
+  on an `open` name sharing the port, read a link visitor's answer. **Now
+  blue makes a connection to the service for each request and asks the
+  service to close it after the answer** (`Connection: close`, which
+  §11's list of what blue adds to a request now includes). No two requests
+  share a connection, so no answer can reach another visitor. A service
+  that ignores `Connection: close` and also leaves bodies unread would
+  still act on such a second request, though its answer reaches nobody.
+- *A double-click took the visitor's press.* A page elsewhere asked for a
+  double-click: its first click sent the tab to the attacker's link, and
+  its second landed on "Continue", which stands at a fixed place. The
+  press was the visitor's own, so the rule passed it, and the browser then
+  held the attacker's session in place of the visitor's. Shown in both
+  browsers with the clicks 80 to 250 milliseconds apart. **Now a
+  confirmation counts only if it comes at least one second after blue
+  last served that link's confirmation page.** One that comes sooner, or
+  for a link whose page blue has not served since it started, is answered
+  with the page again and changes nothing. Whoever keeps clicking faster
+  than once a second never confirms.
+- *An older links file brought ended links back.* Blue's check at start
+  asked only whether a name was still a `link` name, so a links file from
+  before a grant that ended the name's links, put back beside the newer
+  grant (a partial restore), made them usable again. **Now each link and
+  session records the entry it was made under**: the generation, and the
+  account's name and number. Blue ends those whose record differs from
+  the grant it last accepted, at start, when a grant is accepted and in
+  the fifteen-second pass, and refuses any it meets before that. A links
+  file whose links lack the record is refused whole.
+- *A restored registry signed a generation a second time.* The registry
+  gave each new generation as one more than the highest it remembered, so
+  a registry restored from an older copy gave again a number it had given
+  after that copy was made, and `link revoke --all` then ended nothing.
+  **Now a new generation is the time of the change, in seconds, or one
+  more than the highest remembered if that is larger** (replacing "starts
+  one above" in point 4 of "Before phase B is built").
+- *`request approve` acted on any report it held, however old,* and said
+  nothing when the public host could not be read: a request withdrawn
+  long before could still be approved. And a portal could send a known
+  identifier again with another port and account, which `approve` took
+  without showing either. **Now `request approve` goes on only from the
+  portal's newest report, read from the public host at that moment and no
+  more than an hour old, for a request made less than seven days ago that
+  `request list` has shown.** It prints what it approves first. The
+  registry remembers what `request list` showed (its file format is now
+  version 5); a request whose identifier was seen before with other
+  content is marked not valid and cannot be approved or dismissed. A
+  request dismissed without ever being listed can therefore not be
+  approved.
+- *`register` could pass for another account's port.* The kernel's table
+  of sockets is read in several steps, and a socket closed between two of
+  them makes the kernel skip the row after it, which can be the real
+  owner's listener; the table then shows only the asker's sockets. Shown
+  on the real kernel. **Now blue connects to `127.0.0.1` on the port and
+  finds the other end of that very connection in the table: its owner is
+  who takes connections there, and it must be the asker.** A row skipped
+  only makes the request fail. Every socket listening on the port, on any
+  address, must still be the asker's as well. (This replaces the last
+  sentence of point 10 of "Before phase B is built", and "Which ports" in
+  "Asking for a name, on the private machine": blue no longer judges from
+  a listener's address whether it takes connections to `127.0.0.1`.)
+- *One account could keep everyone from the control socket,* by holding
+  all sixteen places with connections that send nothing. **Now one
+  account has at most two connections at once.**
+- *Smaller:* every answer blue gives by itself on a `link` name now
+  carries `Cache-Control: no-store`, the `502`, `504`, `408`, `400` and
+  `405` among them; a service's `1xx` answers and its trailers get the
+  same removals as its answer; `request list` marks a name that is held
+  back; a grant drops the request for every name it holds, of any kind;
+  `link list` and `link revoke` work under the grant blue last accepted
+  even when it has expired, while `link new` needs one in force; `link
+  new --payload-file <file>` (or `-` for standard input) keeps a payload
+  off the command line, where other accounts on the machine can read it
+  while the command runs.
+
+**Found and stated, with no change.**
+
+- A hostile public host can spend a single-use link by cutting the
+  connection after blue has counted the use and before the browser has
+  the cookie. It can tell a confirmation from other traffic by its size
+  and timing, count them, and match one in time to a link's handing out.
+  It cannot learn a token, a cookie or which link was used. It could
+  already keep every visitor from a name.
+- A page on any other name of the zone can make one browser drop a
+  visitor's session cookie (`Clear-Site-Data`), as §5 says of open sites.
+  The session stays on blue; the visitor needs a new link. Blue itself
+  must never send that header for cookies: it would clear every name.
+- A withheld grant keeps a name's links alive until the grant blue holds
+  expires, up to thirty days, and its account can make new ones
+  meanwhile. `check` shows it: the portal has not taken its newest grant,
+  or its report is old.
+- Members of the group that may open the control socket are trusted not
+  to squat: four accounts can fill the sixteen pending requests, an
+  account can keep a name asked for by withdrawing and asking again, and
+  "already asked for" tells a member which names others asked for.
+  Whoever administers the machine decides who is in the group, and root
+  can withdraw any request.
+- A name's account removed and made again with the same name and number
+  manages the old name's links. Links made before an account was removed
+  work until they end by themselves.
+- For the load test of phase E: each confirmation saves the whole links
+  file under the lock that every session look-up takes; a few clients
+  can hold the portal's thousand requests in flight from an `open` name.
+
+**Open, for the owner.**
+
+- Whether blue should also refuse a body on GET and HEAD. Recommended:
+  no. It would not protect a service that ignores `Connection: close`,
+  which is exposed through a POST as well, and it changes `open` traffic.
+- Whether an open WebSocket or an answer still streaming counts as a
+  session's activity. Today only a new request does, so a page that lives
+  on one WebSocket is cut off after the idle timeout while in use.
+  Recommended: yes, it counts; the session's own lifetime still ends it.
+- Whether signing out should also clear the name's stored data in that
+  browser (`Clear-Site-Data: "storage"`), which removes a service worker.
+  Recommended: no. A hostile worker can keep the sign-out from arriving,
+  and the service's own stored data would go too.
+
 ## 7. What each machine holds
 
 | | Admin host | Red portal | Blue portal |
