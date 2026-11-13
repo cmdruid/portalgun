@@ -22,7 +22,9 @@ const (
 	msgNotNewest   = "refused: the portal's report read just now is not its newest; a request is approved only from its newest report"
 	msgReportOld   = "refused: the portal's report is more than an hour old"
 	msgLapsed      = "refused: the request has lapsed; the account must ask again"
+	msgListFirst   = "refused: run request list first; a request is approved as it was listed"
 	reasonLapsed   = "the request has lapsed"
+	reasonReused   = "the identifier was used before for another request"
 )
 
 const (
@@ -36,10 +38,12 @@ const (
 
 // requestFacts is what the admin knows of a request beyond the request
 // itself: the zone of the portal's red portal, whether the name exists
-// already, and the admin's clock (Unix seconds).
+// already, whether the registry saw the request's identifier for that portal
+// with other content, and the admin's clock (Unix seconds).
 type requestFacts struct {
 	Zone   string
 	Exists bool
+	Reused bool
 	Now    int64
 }
 
@@ -48,12 +52,16 @@ type requestFacts struct {
 func lapsed(made, now int64) bool { return made <= now-requestLapse }
 
 // judgeRequest is the admin's judgement of a request: "" if it could be
-// approved as it stands, else the fixed reason it could not. A request that
-// has lapsed cannot; then it applies the rules `name add` applies to what an
-// operator types, by the registry's own check of a name's values and place,
-// and then whether the name exists already. It is pure: it looks at no file,
-// and the reason never holds any part of the request.
+// approved as it stands, else the fixed reason it could not. A request whose
+// identifier was used before for other content cannot, nor one that has
+// lapsed; then it applies the rules `name add` applies to what an operator
+// types, by the registry's own check of a name's values and place, and then
+// whether the name exists already. It is pure: it looks at no file, and the
+// reason never holds any part of the request.
 func judgeRequest(q grant.Request, f requestFacts) string {
+	if f.Reused {
+		return reasonReused
+	}
 	if lapsed(q.Made, f.Now) {
 		return reasonLapsed
 	}
@@ -100,6 +108,15 @@ func requestLine(blue string, q grant.Request, reason string) string {
 		line += "\tnot valid: " + reason
 	}
 	return line
+}
+
+// approvingLine is the line `request approve` prints before it changes
+// anything: what it approves. Every field that came from a report goes
+// through the display rule.
+func approvingLine(q grant.Request) string {
+	return "approving " + shown(q.Name) + ", port " + strconv.Itoa(q.Port) + ", mode " + shown(string(q.Mode)) +
+		", account " + shown(q.Account.Name) + ":" + strconv.FormatUint(uint64(q.Account.UID), 10) +
+		", asked " + rfc3339(q.Made)
 }
 
 func parseRequest(rest []string) parsed {
@@ -176,14 +193,24 @@ func (r *runner) cmdRequestList(pos []string) int {
 				return r.regErr(err)
 			}
 			for _, q := range p.report.Requests {
-				if slices.Contains(dismissed, q.ID) {
+				m, err := r.reg.RecallRequest(p.blue.Name, q)
+				if err != nil {
+					return r.regErr(err)
+				}
+				reused := m == registry.RequestOther
+				if !reused && slices.Contains(dismissed, q.ID) {
 					continue
 				}
 				exists, err := r.nameExists(q.Name)
 				if err != nil {
 					return r.regErr(err)
 				}
-				f := requestFacts{Zone: rr.red.Zone, Exists: exists, Now: r.now()}
+				if !reused {
+					if _, err := r.reg.RememberRequest(p.blue.Name, q, true, r.now()); err != nil {
+						return r.regErr(err)
+					}
+				}
+				f := requestFacts{Zone: rr.red.Zone, Exists: exists, Reused: reused, Now: r.now()}
 				r.say("%s", requestLine(p.blue.Name, q, judgeRequest(q, f)))
 			}
 		}
@@ -273,9 +300,19 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 	if !ok {
 		return code
 	}
+	m, err := r.reg.RecallRequest(blue, q)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if m == registry.RequestOther {
+		return r.fail(msgReqNotValid + reasonReused)
+	}
 	now := r.now()
 	if lapsed(q.Made, now) {
 		return r.fail(msgLapsed)
+	}
+	if m != registry.RequestListed {
+		return r.fail(msgListFirst)
 	}
 	exists, err := r.nameExists(q.Name)
 	if err != nil {
@@ -284,6 +321,7 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 	if reason := judgeRequest(q, requestFacts{Zone: red.Zone, Exists: exists, Now: now}); reason != "" {
 		return r.fail(msgReqNotValid + reason)
 	}
+	r.say("%s", approvingLine(q))
 	acct := q.Account
 	return r.addName(q.Name, blue, q.Mode, q.Port, &acct, " by approval of request "+q.ID)
 }
@@ -292,9 +330,14 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 // error. It works from the stored report when the public host cannot be read
 // back, and then says so and exits 1.
 func (r *runner) cmdRequestDismiss(blue, id string) int {
-	_, _, code, ok := r.requestOf(blue, id, false)
+	q, _, code, ok := r.requestOf(blue, id, false)
 	if !ok {
 		return code
+	}
+	if m, err := r.reg.RememberRequest(blue, q, false, r.now()); err != nil {
+		return r.regErr(err)
+	} else if m == registry.RequestOther {
+		return r.fail(msgReqNotValid + reasonReused)
 	}
 	if err := r.reg.DismissRequest(blue, id, r.now()); err != nil {
 		return r.regErr(err)

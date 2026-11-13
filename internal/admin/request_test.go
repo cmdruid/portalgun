@@ -198,7 +198,7 @@ func TestRequestListHostUnreachable(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: request approve does what name add does with the request's values, with the same output, the same registry row and, once verified and pushed, a grant entry that carries the account by name and number and, for a link name, as generation the time of the approval.
+// Proves SPEC §9: request approve, of a request request list showed, says first in one line what it approves and then does what name add does with the request's values, with the same output, the same registry row and, once verified and pushed, a grant entry that carries the account by name and number and, for a link name, as generation the time of the approval.
 func TestRequestApprove(t *testing.T) {
 	for _, row := range []struct {
 		mode grant.Mode
@@ -216,12 +216,15 @@ func TestRequestApprove(t *testing.T) {
 			if row.mode == grant.ModeLink {
 				gen = uint64(w.nowUnix())
 			}
+			w.must(0, "request", "list")
 			got := w.must(0, "request", "approve", "b1", reqID(row.id))
 			// The same values by name add, in a second fixture whose portal b1 is paired alike.
 			w2 := newWorld(t)
 			want := w2.must(0, "name", "add", row.name, "--blue", "b1", "--mode", string(q.Mode),
 				"--port", itoa(int64(q.Port)), "--account", row.acct)
-			if got.out != want.out || got.err != "" {
+			approving := "approving " + row.name + ", port " + itoa(int64(q.Port)) + ", mode " + string(row.mode) +
+				", account " + row.acct + ", asked " + rfc3339(q.Made) + "\n"
+			if got.out != approving+want.out || got.err != "" {
 				t.Fatalf("approve printed %q (stderr %q), name add %q", got.out, got.err, want.out)
 			}
 			rowOf := func(w *world) string {
@@ -278,6 +281,7 @@ func TestRequestApprove(t *testing.T) {
 // Proves SPEC §9: request approve refuses, with a fixed sentence and exit 1, a request that is not valid, one the newest report does not hold and a portal that is not registered, and changes nothing.
 func TestRequestApproveRefusals(t *testing.T) {
 	w, _ := requestWorld(t)
+	w.must(0, "request", "list")
 	before := w.must(0, "name", "list").out
 	for _, row := range []struct {
 		args []string
@@ -351,9 +355,10 @@ func TestRequestUnverifiedReports(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a dismissed request can still be approved by its identifier, and dismissing one the newest report does not hold is refused.
+// Proves SPEC §9: a dismissed request that request list showed can still be approved by its identifier, and dismissing one the newest report does not hold is refused.
 func TestRequestDismissThenApprove(t *testing.T) {
 	w, _ := requestWorld(t)
+	w.must(0, "request", "list")
 	w.must(0, "request", "dismiss", "b1", reqID(1))
 	if l := w.must(0, "request", "list").out; strings.Contains(l, reqID(1)) {
 		t.Fatalf("still shown: %q", l)
@@ -581,5 +586,87 @@ func TestApproveRefusal(t *testing.T) {
 		if got := approveRefusal(row.state, row.p, now); got != row.want {
 			t.Errorf("%s: got %q, want %q", row.name, got, row.want)
 		}
+	}
+}
+
+const (
+	reasonReusedText = "the identifier was used before for another request"
+	wantReused       = "portalgun: refused: the request is not valid: " + reasonReusedText + "\n"
+	wantListFirst    = "portalgun: refused: run request list first; a request is approved as it was listed\n"
+)
+
+// Proves SPEC §6: when the portal's next report carries an identifier request list showed with other content (another port and account), request list marks it, and request approve and request dismiss refuse it and change nothing.
+func TestRequestIDReusedAfterList(t *testing.T) {
+	w, reqs := requestWorld(t)
+	w.must(0, "request", "list")
+	changed := reqs[0]
+	changed.Port, changed.Account.UID, changed.Mode = 5432, 1002, grant.ModeOpen
+	w.again(func(rp *grant.Report) { rp.Requests = []grant.Request{changed} })
+	w.refusedUnchanged(wantReused, "b1", reqID(1))
+	r := w.run("request", "dismiss", "b1", reqID(1))
+	if r.code != 1 || r.out != "" || r.err != wantReused {
+		t.Fatalf("dismiss: %d %q %q", r.code, r.out, r.err)
+	}
+	want := requestLine("b1", changed, reasonReusedText)
+	if got := lines(w.must(0, "request", "list").out); !slices.Equal(got, []string{want}) {
+		t.Fatalf("list: %q", got)
+	}
+	// Still refused once listed: the first content seen is the one kept.
+	w.refusedUnchanged(wantReused, "b1", reqID(1))
+}
+
+// Proves SPEC §6: an identifier the admin dismissed, carried again for another name, is shown marked by request list (not hidden by the dismissal of the earlier content), and request approve and request dismiss refuse it.
+func TestRequestIDReusedAfterDismiss(t *testing.T) {
+	w, reqs := requestWorld(t)
+	w.must(0, "request", "dismiss", "b1", reqID(1))
+	changed := reqs[0]
+	changed.Name = "admin.example.test"
+	w.again(func(rp *grant.Report) { rp.Requests = []grant.Request{changed} })
+	want := requestLine("b1", changed, reasonReusedText)
+	if got := lines(w.must(0, "request", "list").out); !slices.Equal(got, []string{want}) {
+		t.Fatalf("list: %q", got)
+	}
+	w.refusedUnchanged(wantReused, "b1", reqID(1))
+	if r := w.run("request", "dismiss", "b1", reqID(1)); r.code != 1 || r.err != wantReused {
+		t.Fatalf("dismiss: %d %q %q", r.code, r.out, r.err)
+	}
+}
+
+// Proves SPEC §6: request approve refuses a request request list has not shown, so that what is approved is what the operator was shown, and approves it once listed.
+func TestRequestApproveNeedsList(t *testing.T) {
+	w, _ := requestWorld(t)
+	w.refusedUnchanged(wantListFirst, "b1", reqID(1))
+	// A dismissal is not a listing.
+	w.must(0, "request", "dismiss", "b1", reqID(2))
+	w.refusedUnchanged(wantListFirst, "b1", reqID(2))
+	w.must(0, "request", "list")
+	if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.HasPrefix(r.out, "approving open1.example.test, port 8080, mode open, account svc:1001, asked ") {
+		t.Fatalf("%q", r.out)
+	}
+}
+
+// Proves SPEC §6: a dismissed request listed again with the same content stays hidden.
+func TestRequestDismissedStaysHidden(t *testing.T) {
+	w, reqs := requestWorld(t)
+	w.must(0, "request", "list")
+	w.must(0, "request", "dismiss", "b1", reqID(1))
+	w.again(func(rp *grant.Report) { rp.Requests = slices.Clone(reqs) })
+	l := w.must(0, "request", "list").out
+	if strings.Contains(l, reqID(1)) || len(lines(l)) != len(reqs)-1 {
+		t.Fatalf("%q", l)
+	}
+}
+
+// Proves SPEC §8: the line request approve prints first shows every field of the request through the display rule.
+func TestApprovingLineDisplayRule(t *testing.T) {
+	q := req(1, "a\x1b[31m.example.test", grant.Mode("li\x07nk"), 8080, "sv\x00c", 1001)
+	line := approvingLine(q)
+	for i := 0; i < len(line); i++ {
+		if line[i] < 0x20 || line[i] > 0x7e {
+			t.Fatalf("%q", line)
+		}
+	}
+	if !strings.HasPrefix(line, "approving ") || !strings.Contains(line, ", port 8080, mode ") || !strings.HasSuffix(line, ":1001, asked "+rfc3339(q.Made)) {
+		t.Fatalf("%q", line)
 	}
 }

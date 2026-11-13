@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1, 2 or 3 is upgraded to
-// version 4 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1, 2, 3 or 4 is
+// upgraded to version 5 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -221,50 +221,31 @@ func initSchema(t *tx) error {
 		if _, err := t.exec(schemaV1); err != nil {
 			return err
 		}
-		if _, err := t.exec(migrateV1toV2); err != nil {
-			return err
-		}
-		if _, err := t.exec(migrateV2toV3); err != nil {
-			return err
-		}
-		if _, err := t.exec(migrateV3toV4); err != nil {
-			return err
-		}
-		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
+		return t.migrateFrom(1)
 	}
 	v, ok, err := t.meta("schema_version")
 	if err != nil || !ok {
 		return ErrSchema
 	}
 	switch v {
-	case "1":
-		if _, err := t.exec(migrateV1toV2); err != nil {
-			return err
-		}
-		if _, err := t.exec(migrateV2toV3); err != nil {
-			return err
-		}
-		if _, err := t.exec(migrateV3toV4); err != nil {
-			return err
-		}
-		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
-	case "2":
-		if _, err := t.exec(migrateV2toV3); err != nil {
-			return err
-		}
-		if _, err := t.exec(migrateV3toV4); err != nil {
-			return err
-		}
-		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
-	case "3":
-		if _, err := t.exec(migrateV3toV4); err != nil {
-			return err
-		}
-		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
+	case "1", "2", "3", "4":
+		from, _ := strconv.Atoi(v)
+		return t.migrateFrom(from)
 	case strconv.Itoa(SchemaVersion):
 		return nil
 	}
 	return ErrSchema
+}
+
+// migrateFrom takes a file of version from, 1 to 4, to the current version.
+func (t *tx) migrateFrom(from int) error {
+	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5}
+	for _, q := range steps[from-1:] {
+		if _, err := t.exec(q); err != nil {
+			return err
+		}
+	}
+	return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
 }
 
 // migrateV1toV2 takes a version-1 file to version 2. Rows that exist already
@@ -327,6 +308,21 @@ const migrateV3toV4 = `
 CREATE TABLE dismissed_request (
   blue TEXT NOT NULL REFERENCES blue(name),
   id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (blue, id)
+) WITHOUT ROWID;
+`
+
+// migrateV4toV5 takes a version-4 file to version 5: the registry remembers
+// every request of a blue portal's account that the admin has seen, by portal
+// and identifier, with the hash of its content and whether `request list`
+// showed it.
+const migrateV4toV5 = `
+CREATE TABLE seen_request (
+  blue TEXT NOT NULL REFERENCES blue(name),
+  id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  listed INTEGER NOT NULL,
   at INTEGER NOT NULL,
   PRIMARY KEY (blue, id)
 ) WITHOUT ROWID;

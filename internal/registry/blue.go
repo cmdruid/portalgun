@@ -185,6 +185,7 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 			`DELETE FROM report WHERE blue = ?`,
 			`DELETE FROM check_memory WHERE blue = ?`,
 			`DELETE FROM dismissed_request WHERE blue = ?`,
+			`DELETE FROM seen_request WHERE blue = ?`,
 			`DELETE FROM blue WHERE name = ?`,
 		} {
 			if _, err := t.exec(q, name); err != nil {
