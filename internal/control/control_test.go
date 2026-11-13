@@ -41,7 +41,7 @@ func sampleNames() *Names {
 }
 
 func namesHandler(t *testing.T) Handler {
-	return func(r Request) []byte {
+	return func(_ Caller, r Request) []byte {
 		if r.Kind != RequestNames {
 			t.Errorf("request kind %v", r.Kind)
 			return nil
@@ -131,7 +131,7 @@ func TestParseRequest(t *testing.T) {
 		{`{"request":"names","x":1}`, false},
 		// Proves SPEC §10: a repeated field is refused.
 		{`{"request":"names","request":"names"}`, false},
-		// Proves SPEC §10 (Proposed, §9): no request but names exists yet.
+		// Proves SPEC §10 (Proposed, §9): no request but names and link-new exists yet.
 		{`{"request":"map"}`, false},
 		// Proves SPEC §10: an empty request is refused.
 		{``, false},
@@ -221,11 +221,11 @@ func TestServerAnswers(t *testing.T) {
 // Proves SPEC §10 (Proposed, §9): an answer is at most 256 kB; a handler
 // whose answer is larger, or that has none, makes a fixed refusal.
 func TestServerAnswerLimit(t *testing.T) {
-	big := listen(t, Config{Handler: func(Request) []byte { return bytes.Repeat([]byte("a"), MaxAnswer+1) }})
+	big := listen(t, Config{Handler: func(Caller, Request) []byte { return bytes.Repeat([]byte("a"), MaxAnswer+1) }})
 	wantRefusal(t, call(t, big.Path(), NamesRequest()), ReasonNoAnswer)
-	none := listen(t, Config{Handler: func(Request) []byte { return nil }})
+	none := listen(t, Config{Handler: func(Caller, Request) []byte { return nil }})
 	wantRefusal(t, call(t, none.Path(), NamesRequest()), ReasonNoAnswer)
-	exact := listen(t, Config{Handler: func(Request) []byte { return bytes.Repeat([]byte("a"), MaxAnswer) }})
+	exact := listen(t, Config{Handler: func(Caller, Request) []byte { return bytes.Repeat([]byte("a"), MaxAnswer) }})
 	if out := call(t, exact.Path(), NamesRequest()); len(out) != MaxAnswer {
 		t.Fatalf("answer of %d bytes; want %d", len(out), MaxAnswer)
 	}
@@ -312,9 +312,9 @@ func TestSeventeenthClosed(t *testing.T) {
 	})
 }
 
-// Proves SPEC §10 (Proposed, §9): the socket is open to the service's own
-// account only: its file is mode 0600 whatever the umask, and no temporary
-// name is left beside it.
+// Proves SPEC §6: the socket admits root, the service's own account and its
+// group, and nobody else: its file is mode 0660 whatever the umask, and no
+// temporary name is left beside it.
 func TestSocketMode(t *testing.T) {
 	old := syscall.Umask(0)
 	path := sockPath(t)
@@ -328,8 +328,11 @@ func TestSocketMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode()&fs.ModeSocket == 0 || info.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %v; want a socket with 0600", info.Mode())
+	if info.Mode()&fs.ModeSocket == 0 || info.Mode().Perm() != 0o660 {
+		t.Fatalf("socket mode %v; want a socket with 0660", info.Mode())
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Gid) != os.Getegid() || int(st.Uid) != os.Geteuid() {
+		t.Fatal("socket file does not belong to the service's own account and group")
 	}
 	ents, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {

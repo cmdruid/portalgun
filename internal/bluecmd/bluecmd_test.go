@@ -229,7 +229,7 @@ func stubNames() *control.Names {
 // socket and prints the tunnel's state, the grant and each name.
 func TestNamesPrintsTable(t *testing.T) {
 	path := sockPath(t)
-	s, err := control.Listen(control.Config{Path: path, Handler: func(control.Request) []byte {
+	s, err := control.Listen(control.Config{Path: path, Handler: func(control.Caller, control.Request) []byte {
 		b, _ := stubNames().Marshal()
 		return b
 	}})

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
@@ -127,12 +129,101 @@ func ParseNames(b []byte) (*Names, error) {
 	return n, nil
 }
 
+// LinkMade is the answer to the link-new request: the link's identifier,
+// the link itself, and when it expires, in seconds since 1970.
+type LinkMade struct {
+	ID      string `json:"id"`
+	Link    string `json:"link"`
+	Expires int64  `json:"expires"`
+}
+
+// linkQuery is what stands between a link's name and its token.
+const linkQuery = link.Path + "?t="
+
+// LinkFor returns the link for name with token, as a link-new answer
+// carries it: "https://" + name + "/.portalgun/link?t=" + token.
+func LinkFor(name names.Name, token string) string {
+	return "https://" + name.String() + linkQuery + token
+}
+
+// linkName returns the name a link is for, if the link is exactly
+// "https://", a valid name in its one spelling, "/.portalgun/link?t=" and
+// 43 characters of the base64url alphabet.
+func linkName(s string) (names.Name, bool) {
+	rest, ok := strings.CutPrefix(s, "https://")
+	if !ok {
+		return names.Name{}, false
+	}
+	host, token, ok := strings.Cut(rest, linkQuery)
+	if !ok {
+		return names.Name{}, false
+	}
+	n, err := names.Parse(host)
+	if err != nil || n.String() != host {
+		return names.Name{}, false
+	}
+	if _, ok := link.TokenFromQuery("t=" + token); !ok {
+		return names.Name{}, false
+	}
+	return n, true
+}
+
+// Validate checks m: the identifier is 32 lower-case hexadecimal digits,
+// the link has the one form LinkFor writes, for a valid name, and the
+// expiry is after 0.
+func (m *LinkMade) Validate() error {
+	if m == nil || !link.ID(m.ID).Valid() || m.Expires <= 0 {
+		return ErrAnswer
+	}
+	if _, ok := linkName(m.Link); !ok {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates m and returns it in its one spelling.
+func (m *LinkMade) Marshal() ([]byte, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(m)
+}
+
+// ParseLinkMade reads the answer to a link-new request for name, accepting
+// it only if it is at most MaxAnswer bytes, valid, byte for byte what
+// Marshal writes, and its link is for name and no other. The caller treats
+// the answer as hostile: a link for another name is refused.
+func ParseLinkMade(b []byte, name names.Name) (*LinkMade, error) {
+	m := new(LinkMade)
+	if err := parseStrict(b, m); err != nil {
+		return nil, err
+	}
+	again, err := m.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	if n, ok := linkName(m.Link); !ok || name.IsZero() || n != name {
+		return nil, ErrAnswer
+	}
+	return m, nil
+}
+
 // The reasons a request is refused. The list is fixed.
 const (
 	ReasonNotUnderstood = "request not understood"
 	ReasonTooLarge      = "request too large"
 	ReasonNotAdmitted   = "caller not admitted"
 	ReasonNoAnswer      = "no answer"
+	// ReasonNotAllowed: the caller may not do this, for a reason it is not
+	// entitled to know (SPEC §6: an account asking about a name it does
+	// not own is told only that it may not).
+	ReasonNotAllowed = "not allowed"
+	// ReasonNotLinkName: the name is not a link name of the grant in
+	// force. Told only to root and the service's own account.
+	ReasonNotLinkName = "not a link name in force"
+	// ReasonNotSaved: what was asked could not be saved, and so did not
+	// happen.
+	ReasonNotSaved = "could not be saved"
 )
 
 // Refusal is the answer to a request that is refused.
@@ -142,7 +233,8 @@ type Refusal struct {
 
 func validReason(s string) bool {
 	switch s {
-	case ReasonNotUnderstood, ReasonTooLarge, ReasonNotAdmitted, ReasonNoAnswer:
+	case ReasonNotUnderstood, ReasonTooLarge, ReasonNotAdmitted, ReasonNoAnswer,
+		ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved:
 		return true
 	}
 	return false

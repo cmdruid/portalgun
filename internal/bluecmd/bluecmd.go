@@ -374,7 +374,7 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 
 // namesHandler answers the names request from the portal's overview.
 func namesHandler(b *blue.Blue) control.Handler {
-	return func(r control.Request) []byte {
+	return func(_ control.Caller, r control.Request) []byte {
 		if r.Kind != control.RequestNames {
 			return nil
 		}

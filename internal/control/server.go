@@ -40,8 +40,18 @@ var (
 
 // Handler answers an accepted request. Its answer is sent as it is if it is
 // at most MaxAnswer bytes; nil, or a longer answer, is sent as the refusal
-// ReasonNoAnswer.
-type Handler func(Request) []byte
+// ReasonNoAnswer. The caller is who the kernel says sent it.
+type Handler func(Caller, Request) []byte
+
+// Caller is the account that sent a request, as the kernel reports it.
+type Caller struct {
+	// UID is the caller's account number.
+	UID uint32
+}
+
+// CallerFunc names the account at the other end of a connection. It
+// reports false if it cannot; such a caller is refused.
+type CallerFunc func(*net.UnixConn) (Caller, bool)
 
 // Config says how the socket is served.
 type Config struct {
@@ -49,6 +59,10 @@ type Config struct {
 	Path string
 	// Handler answers accepted requests.
 	Handler Handler
+	// Caller names each caller. Nil means the kernel (SO_PEERCRED), which
+	// is the only source in ordinary use; a test may replace it to play
+	// other accounts in one process.
+	Caller CallerFunc
 	// ReadTimeout is how long a caller has to send its whole request;
 	// DefaultReadTimeout if 0.
 	ReadTimeout time.Duration
@@ -67,7 +81,6 @@ type Config struct {
 type Server struct {
 	cfg  Config
 	ln   *net.UnixListener
-	uid  int
 	info os.FileInfo // the socket file as made, to remove only our own
 	log  *slog.Logger
 
@@ -83,14 +96,17 @@ type Server struct {
 
 // Listen makes the socket at cfg.Path and starts serving it.
 //
-// The socket is never reachable by another account, not even for a
-// moment, whatever the process's umask: it is bound inside a new directory
-// of mode 0700 beside cfg.Path, which no other account can enter, set to
-// mode 0600 there, and only then renamed to cfg.Path, without replacing
-// anything (RENAME_NOREPLACE). Connecting to a Unix socket needs write
-// permission on the file, so from cfg.Path it admits blue's own account
-// alone (and root). Each caller's account is also checked from the kernel
-// (SO_PEERCRED): only the service's own is answered.
+// The socket admits root, the service's own account and the members of the
+// service's own group, and nobody else, not even for a moment, whatever
+// the process's umask (SPEC §6, "Before phase B is built", item 1): it is
+// bound inside a new directory of mode 0700 beside cfg.Path, which no other
+// account can enter, set to mode 0660 there, and only then renamed to
+// cfg.Path, without replacing anything (RENAME_NOREPLACE). Connecting to a
+// Unix socket needs write permission on the file, and the file, made by
+// the service, has the service's group, so the file's mode is the gate.
+// Each caller's account number is then read from the kernel (SO_PEERCRED,
+// or cfg.Caller) and handed to the handler; a caller whose account cannot
+// be read is refused (ReasonNotAdmitted).
 //
 // If cfg.Path already holds a socket on which nothing answers, left by an
 // earlier run, it is removed. A socket that answers, or that this process
@@ -109,6 +125,9 @@ func Listen(cfg Config) (*Server, error) {
 	}
 	if cfg.MaxConns <= 0 {
 		cfg.MaxConns = DefaultMaxConns
+	}
+	if cfg.Caller == nil {
+		cfg.Caller = PeerCaller
 	}
 	lg := cfg.Log
 	if lg == nil {
@@ -153,7 +172,7 @@ func Listen(cfg Config) (*Server, error) {
 		_ = ln.Close()
 		return nil, e
 	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
+	if err := os.Chmod(tmp, SocketMode); err != nil {
 		return fail(ErrListen)
 	}
 	if err := unix.Renameat2(unix.AT_FDCWD, tmp, unix.AT_FDCWD, path, unix.RENAME_NOREPLACE); err != nil {
@@ -170,7 +189,6 @@ func Listen(cfg Config) (*Server, error) {
 	s := &Server{
 		cfg:   cfg,
 		ln:    ln,
-		uid:   os.Geteuid(),
 		info:  info,
 		log:   lg,
 		slots: make(chan struct{}, cfg.MaxConns),
@@ -294,10 +312,9 @@ func (s *Server) untrack(c *net.UnixConn) {
 
 // serve reads one request, sends one answer, and closes the connection.
 func (s *Server) serve(c *net.UnixConn) {
-	if !s.admitted(c) {
-		s.answer(c, refusalBytes(ReasonNotAdmitted))
-		return
-	}
+	// The kernel's account of the caller is fixed when it connects; it is
+	// read first, and nothing in the request can change it.
+	caller, admitted := s.cfg.Caller(c)
 	if err := c.SetReadDeadline(time.Now().Add(s.cfg.ReadTimeout)); err != nil {
 		return
 	}
@@ -305,6 +322,12 @@ func (s *Server) serve(c *net.UnixConn) {
 	if err != nil {
 		// Not finished in time, or the connection failed: dropped without
 		// an answer.
+		return
+	}
+	if !admitted {
+		// Refused once the request is read, so that the caller, which
+		// sends its whole request before it reads, is told.
+		s.answer(c, refusalBytes(ReasonNotAdmitted))
 		return
 	}
 	if len(req) > MaxRequest {
@@ -316,7 +339,7 @@ func (s *Server) serve(c *net.UnixConn) {
 		s.answer(c, refusalBytes(ReasonNotUnderstood))
 		return
 	}
-	out := s.cfg.Handler(r)
+	out := s.cfg.Handler(caller, r)
 	if out == nil || len(out) > MaxAnswer {
 		out = refusalBytes(ReasonNoAnswer)
 	}
@@ -331,21 +354,25 @@ func (s *Server) answer(c *net.UnixConn, b []byte) {
 	_ = c.CloseWrite()
 }
 
-// admitted reports whether the caller runs as the service's own account,
-// as the kernel says.
-func (s *Server) admitted(c *net.UnixConn) bool {
+// SocketMode is the socket file's mode: read and write for the service's
+// account and its group, nothing for others.
+const SocketMode = 0o660
+
+// PeerCaller is the kernel's account of the caller at the other end of c
+// (SO_PEERCRED): the account that connected, whatever the caller says.
+func PeerCaller(c *net.UnixConn) (Caller, bool) {
 	raw, err := c.SyscallConn()
 	if err != nil {
-		return false
+		return Caller{}, false
 	}
 	var cred *unix.Ucred
 	var cerr error
 	if err := raw.Control(func(fd uintptr) {
 		cred, cerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); err != nil || cerr != nil || cred == nil {
-		return false
+		return Caller{}, false
 	}
-	return int(cred.Uid) == s.uid
+	return Caller{UID: cred.Uid}, true
 }
 
 // Close stops accepting, closes every connection, waits for the handlers,
