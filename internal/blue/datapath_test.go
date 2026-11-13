@@ -58,6 +58,9 @@ func TestPassThroughRequestHeaders(t *testing.T) {
 			// more of a GET without a body: the host is not a header here.
 			want.Set("X-Forwarded-For", browserAddr.Addr().String())
 			want.Set("X-Forwarded-Proto", "https")
+			// And what asks the service to close the connection after its
+			// answer: no connection to a service carries two requests.
+			want.Set("Connection", "close")
 			if !sameHeader(got, want) {
 				t.Fatalf("service saw\n%v\nwant\n%v", got, want)
 			}
@@ -272,7 +275,8 @@ func TestForgedHeadersRemoved(t *testing.T) {
 				"X-Keep":            {"kept"},
 				"X-Forwarded-For":   {"192.0.2.7"},
 				"X-Forwarded-Proto": {"https"},
-				"Accept-Encoding":   {"gzip"}, // Go's client adds it
+				"Accept-Encoding":   {"gzip"},  // Go's client adds it
+				"Connection":        {"close"}, // blue's, for the service
 				"User-Agent":        {"Go-http-client/" + map[bool]string{false: "1.1", true: "2.0"}[p.h2]},
 			}
 			if !sameHeader(got, want) {
@@ -297,7 +301,7 @@ func TestConnectionCannotUndoBlue(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	got := <-seen
-	want := http.Header{"X-Forwarded-For": {"192.0.2.7"}, "X-Forwarded-Proto": {"https"}}
+	want := http.Header{"X-Forwarded-For": {"192.0.2.7"}, "X-Forwarded-Proto": {"https"}, "Connection": {"close"}}
 	if !sameHeader(got, want) {
 		t.Fatalf("service saw %v; want %v", got, want)
 	}

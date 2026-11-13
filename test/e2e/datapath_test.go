@@ -141,9 +141,13 @@ func TestHeadersEndToEnd(t *testing.T) {
 	if got := h.Values("X-Forwarded-Proto"); len(got) != 1 || got[0] != "https" {
 		t.Errorf("X-Forwarded-Proto: %q", got)
 	}
-	// Proves SPEC §11: blue adds nothing else. Accept-Encoding and User-Agent are the Go client's own, Content-Length is HTTP's.
+	// Proves SPEC §6: blue asks the service to close the connection after its answer, so that no two requests share one.
+	if got := h.Values("Connection"); len(got) != 1 || got[0] != "close" {
+		t.Errorf("Connection: %q, want close", got)
+	}
+	// Proves SPEC §11: blue adds nothing else. Accept-Encoding and User-Agent are the Go client's own, Content-Length is HTTP's, Connection: close blue's for its connection to the service.
 	allowed := map[string]bool{"Authorization": true, "Cookie": true, "X-Custom-Thing": true, "X-Forwarded-For": true,
-		"X-Forwarded-Proto": true, "Accept-Encoding": true, "User-Agent": true, "Content-Length": true}
+		"X-Forwarded-Proto": true, "Accept-Encoding": true, "User-Agent": true, "Content-Length": true, "Connection": true}
 	for k := range h {
 		if !allowed[k] {
 			t.Errorf("the service saw a header nobody sent: %s: %q", k, h[k])

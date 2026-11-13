@@ -453,7 +453,6 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 		_ = srv.Close()
 		wg.Wait()
 		h.closeAndWait()
-		fwd.close()
 	}()
 
 	for {

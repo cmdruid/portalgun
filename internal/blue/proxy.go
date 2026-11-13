@@ -282,10 +282,9 @@ func visitor(remote string) (string, bool) {
 
 // forwarder sends requests to services on 127.0.0.1, by plain HTTP.
 type forwarder struct {
-	proxy     *httputil.ReverseProxy
-	transport *http.Transport
-	log       *slog.Logger
-	lim       limits
+	proxy *httputil.ReverseProxy
+	log   *slog.Logger
+	lim   limits
 	// now is the machine's clock, which the network's deadlines run on.
 	now func() time.Time
 	// after runs a function once a time has passed, by the same clock.
@@ -349,14 +348,23 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 			return c, nil
 		},
 		// Pass bodies through as the service sent them.
-		DisableCompression:  true,
-		MaxIdleConnsPerHost: 16,
-		IdleConnTimeout:     lim.idle,
+		DisableCompression: true,
+		// No connection to a service is ever used for a second request: each
+		// forwarded request is sent on a connection of its own, with
+		// "Connection: close", and the connection is closed after the answer.
+		// A service that leaves a body unread (a GET's, which blue forwards)
+		// would otherwise parse it as a request blue never saw, with headers
+		// only blue may set, and its answer would go to whichever visitor's
+		// request next rode that connection, on any name of the port. With
+		// no connection kept idle, the transport also never reads a service's
+		// bytes while no request awaits them. A WebSocket's connection is its
+		// own already.
+		DisableKeepAlives: true,
 		// How long a service may take to begin its answer once the request
 		// is sent (SPEC §11); then the round trip ends with a timeout error.
 		ResponseHeaderTimeout: lim.serviceWait,
 	}
-	f := &forwarder{transport: t, log: lg, lim: lim, now: now, after: after}
+	f := &forwarder{log: lg, lim: lim, now: now, after: after}
 	f.proxy = &httputil.ReverseProxy{
 		Rewrite:        rewrite,
 		Transport:      t,
@@ -570,8 +578,4 @@ func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target) {
 		}
 	}()
 	f.proxy.ServeHTTP(w, out)
-}
-
-func (f *forwarder) close() {
-	f.transport.CloseIdleConnections()
 }
