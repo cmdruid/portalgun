@@ -60,6 +60,7 @@ const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--res
   name verify <name> | name rm <name> | name list
   link revoke --all <name>
   push [<red>] | push --reset-clock | push --take-over [<red>]
+  request list [<red>] | request approve <blue> <id> | request dismiss <blue> <id>
   status [<red>]
   check [--notify <program>]
 `
@@ -316,6 +317,8 @@ func parseCommand(args []string) parsed {
 			return usageErr("")
 		}
 		return parseLinkRevoke(rest[1:])
+	case "request":
+		return parseRequest(rest)
 	case "red", "blue", "name":
 		if len(rest) == 0 {
 			return usageErr("")

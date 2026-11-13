@@ -325,37 +325,43 @@ func parseNameAdd(rest []string) parsed {
 		acct = &grant.Account{Name: an, UID: uint32(uid)}
 	}
 	name, blueName := pos[0], *blue
-	return parsed{act: func(r *runner) int {
-		if err := r.reg.AddName(name, blueName, m, p, acct, r.now()); err != nil {
-			return r.regErr(err)
-		}
-		n, err := r.reg.GetName(name)
-		if err != nil {
-			return r.regErr(err)
-		}
-		b, err := r.reg.GetBlue(n.Blue)
-		if err != nil {
-			return r.regErr(err)
-		}
-		red, err := r.reg.GetRed(b.Red)
-		if err != nil {
-			return r.regErr(err)
-		}
-		r.logAction("name add " + n.Name + " blue " + b.Name)
-		r.say("Add these two records:")
-		r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
-		r.say("%s", caaLine(n.Name, b.Pair))
-		r.say("The name is pending until `portalgun name verify` finds them.")
-		switch {
-		case n.Mode == grant.ModeOpen:
-			r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
-		case n.Account != nil:
-			r.say("A link name: once it is active, nobody reaches the service without a link, which the account %s makes on the private machine (`portal-blue link new`).", n.Account.Name)
-		default:
-			r.say("A link name with no account: once it is active, nobody reaches the service without a link, which only root makes on the private machine (`portal-blue link new`).")
-		}
-		return exitOK
-	}}
+	return parsed{act: func(r *runner) int { return r.addName(name, blueName, m, p, acct, "") }}
+}
+
+// addName is what `name add` does with its values, and what `request approve`
+// does with a request's: it registers the name as pending, records the action
+// (with via, if not empty, after it) and prints the DNS records and the
+// warning or the link-name line.
+func (r *runner) addName(name, blueName string, m grant.Mode, p int, acct *grant.Account, via string) int {
+	if err := r.reg.AddName(name, blueName, m, p, acct, r.now()); err != nil {
+		return r.regErr(err)
+	}
+	n, err := r.reg.GetName(name)
+	if err != nil {
+		return r.regErr(err)
+	}
+	b, err := r.reg.GetBlue(n.Blue)
+	if err != nil {
+		return r.regErr(err)
+	}
+	red, err := r.reg.GetRed(b.Red)
+	if err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("name add " + n.Name + " blue " + b.Name + via)
+	r.say("Add these two records:")
+	r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
+	r.say("%s", caaLine(n.Name, b.Pair))
+	r.say("The name is pending until `portalgun name verify` finds them.")
+	switch {
+	case n.Mode == grant.ModeOpen:
+		r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
+	case n.Account != nil:
+		r.say("A link name: once it is active, nobody reaches the service without a link, which the account %s makes on the private machine (`portal-blue link new`).", n.Account.Name)
+	default:
+		r.say("A link name with no account: once it is active, nobody reaches the service without a link, which only root makes on the private machine (`portal-blue link new`).")
+	}
+	return exitOK
 }
 
 func sameAddrs(a, b []netip.Addr) bool {

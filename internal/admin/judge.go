@@ -110,11 +110,18 @@ type nameFacts struct {
 // outside shows text that came from a report or from red: printable ASCII
 // only, cut to 200 characters, in brackets after the word reported.
 func outside(s string) string {
+	return "reported [" + shown(s) + "]"
+}
+
+// shown is the display rule's cleaning alone: printable ASCII only, cut to
+// 200 characters. A table whose columns are fields of a report uses it, with
+// no brackets, because a column is plainly a report's.
+func shown(s string) string {
 	s = notify.Clean(s)
 	if len(s) > maxOutsideLength {
 		s = s[:maxOutsideLength]
 	}
-	return "reported [" + s + "]"
+	return s
 }
 
 // judgeFindings returns the findings, in order: for each red its own, then its zone's,
