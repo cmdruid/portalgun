@@ -222,6 +222,12 @@ func TestBlueAnswersOnALinkName(t *testing.T) {
 				return orig(name, data)
 			}
 		}
+		prev := o.config
+		o.config = func(c *Config) {
+			prev(c)
+			slowBodyConfig(c)
+			c.ServiceWait = testWindow
+		}
 	})
 	_, token := w.newLink(t)
 	_, spare := w.newLink(t)
@@ -257,6 +263,17 @@ func TestBlueAnswersOnALinkName(t *testing.T) {
 		{name: "refused", method: "GET", req: raw1("GET", linkHost, "/", "", "Sec-Fetch-Site: cross-site", "Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty", cookieLine(cookie)), status: 403, answer: "refused"},
 		// Proves SPEC §13: the rule's 403 under /.portalgun/ carries no X-Portalgun-Answer.
 		{name: "refused own", method: "POST", req: raw1("POST", linkHost, logoutPath, "", "Sec-Fetch-Site: cross-site", cookieLine(cookie)), status: 403},
+		// Proves SPEC §6 ("Before phase B is built", item 7): the 400 of an upgrade that is not a WebSocket's carries Cache-Control: no-store.
+		{name: "upgrade 400", method: "GET", req: raw1("GET", linkHost, "/", "", "Upgrade: h2c", "Connection: Upgrade", cookieLine(cookie)), status: 400},
+		// Proves SPEC §6 ("Before phase B is built", item 7): the 405 of CONNECT carries Cache-Control: no-store.
+		{name: "connect 405", method: "CONNECT", req: "CONNECT " + linkHost + ":443 HTTP/1.1\r\nHost: " + linkHost + ":443\r\n\r\n", status: 405},
+		// Proves SPEC §6 ("Before phase B is built", item 7): the 502 given in the service's place carries Cache-Control: no-store.
+		{name: "bad gateway", method: "GET", req: raw1("GET", linkHost, "/drop", "", cookieLine(cookie)), status: 502},
+		// Proves SPEC §6 ("Before phase B is built", item 7): the 504 given in the service's place carries Cache-Control: no-store.
+		{name: "gateway timeout", method: "GET", req: raw1("GET", linkHost, "/hang", "", cookieLine(cookie)), status: 504},
+		// Proves SPEC §6 ("Before phase B is built", item 7): the 408 of a body too slow carries Cache-Control: no-store.
+		{name: "slow body", method: "POST", req: "POST /hang HTTP/1.1\r\nHost: " + linkHost + "\r\nSec-Fetch-Site: same-origin\r\nOrigin: https://" + linkHost +
+			"\r\n" + cookieLine(cookie) + "\r\nContent-Length: 1000\r\n\r\n0123456789", status: 408},
 		// Proves SPEC §13: the signed-out page carries no X-Portalgun-Answer.
 		{name: "signed out", method: "POST", req: post(logoutPath, "", cookieLine(cookie)), status: 200},
 	} {
@@ -283,6 +300,26 @@ func TestBlueAnswersOnALinkName(t *testing.T) {
 			}
 		})
 	}
+	// Proves SPEC §6 ("Before phase B is built", item 7): an open name's answers are untouched: blue's own there carry none of a link name's headers.
+	t.Run("open name", func(t *testing.T) {
+		for _, c := range []struct {
+			req    string
+			status int
+		}{
+			{raw1("GET", openHost, "/", "", "Upgrade: h2c", "Connection: Upgrade"), 400},
+			{raw1("GET", openHost, "/drop", ""), 502},
+		} {
+			resp, _ := w.sendRaw(t, openHost, "GET", c.req)
+			if resp.StatusCode != c.status {
+				t.Fatalf("status %d; want %d", resp.StatusCode, c.status)
+			}
+			for _, k := range []string{"Cache-Control", "Referrer-Policy", "X-Content-Type-Options", headerAnswer} {
+				if v := resp.Header.Values(k); v != nil {
+					t.Errorf("%d on an open name: %s %q", resp.StatusCode, k, v)
+				}
+			}
+		}
+	})
 }
 
 // ruleService records what it receives and answers as the test tells it:

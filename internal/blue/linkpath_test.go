@@ -40,8 +40,9 @@ type seenRequest struct {
 	header    http.Header
 }
 
-// linkService is a service that records every request it receives and
-// echoes WebSocket messages at /ws.
+// linkService is a service that records every request it receives, echoes
+// WebSocket messages at /ws, closes the connection without an answer at
+// /drop, and does not answer /hang until the request ends.
 type linkService struct {
 	mu   sync.Mutex
 	seen []seenRequest
@@ -51,8 +52,18 @@ func (s *linkService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.seen = append(s.seen, seenRequest{host: r.Host, uri: r.RequestURI, header: r.Header.Clone()})
 	s.mu.Unlock()
-	if r.URL.Path == "/ws" {
+	switch r.URL.Path {
+	case "/ws":
 		websocket.Handler(func(ws *websocket.Conn) { _, _ = io.Copy(ws, ws) }).ServeHTTP(w, r)
+		return
+	case "/drop":
+		// No answer at all: the connection is closed.
+		panic(http.ErrAbortHandler)
+	case "/hang":
+		// No answer until the request ends. The body is read first, so
+		// that the server notices the connection closing.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
 		return
 	}
 	_, _ = io.WriteString(w, "from the service")

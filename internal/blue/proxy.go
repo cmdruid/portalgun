@@ -104,6 +104,11 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	up, code := requestShape(r.Method, r.ProtoMajor, r.ProtoMinor, r.Header)
+	if code != 0 && e.Mode == grant.ModeLink {
+		// Every answer blue gives by itself on a link name carries its own
+		// headers (SPEC §6, "Before phase B is built", item 7).
+		ownHeaders(w.Header())
+	}
 	switch code {
 	case http.StatusMethodNotAllowed:
 		h.fwd.refuse(w, r, name, code, bodyNotAllowed, ruleConnect)
@@ -500,6 +505,12 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 	if ex == nil {
 		fixed(w, http.StatusBadGateway, bodyBadGateway)
 		return
+	}
+	if ex.session != nil {
+		// On a link name, an answer in the service's place is blue's own
+		// and carries its headers (SPEC §6, "Before phase B is built", item
+		// 7). Nothing of the service's answer has been put in w's header.
+		ownHeaders(w.Header())
 	}
 	switch {
 	case ex.meter != nil && ex.meter.broke():
