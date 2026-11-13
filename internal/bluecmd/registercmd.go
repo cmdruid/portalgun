@@ -18,7 +18,7 @@ const (
 	registerPending   = "the admin must approve this request before the name is served; it lapses in seven days unless approved or withdrawn first"
 	cancelNotSaved    = "the service could not save the withdrawal, so the request is still pending"
 	registerNotSaved  = "the service could not save the request, so none was made"
-	registerPortNotMe = "only the account whose service is listening on that port, alone, can ask for a name for it: no other account may listen on that port, on any address, and the service must listen on 127.0.0.1, 0.0.0.0 or ::"
+	registerPortNotMe = "only the account whose service is listening on that port, alone, can ask for a name for it: the service must take connections to 127.0.0.1 on that port, and no other account may listen on that port, on any address"
 )
 
 // registerRefusal is the line `register` prints for a refusal.

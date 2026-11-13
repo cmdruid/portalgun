@@ -78,9 +78,12 @@ type Options struct {
 	// AccountFile returns the machine's account file. Nil means
 	// /etc/passwd.
 	AccountFile func() ([]byte, error)
-	// Listeners returns the machine's listening TCP sockets. Nil means the
-	// kernel's tables.
-	Listeners func() ([]blue.Socket, error)
+	// Sockets returns every row of the machine's tables of TCP sockets.
+	// Nil means the kernel's tables.
+	Sockets func() ([]blue.Socket, error)
+	// DialPort connects to 127.0.0.1 on a port, to judge who listens on
+	// it. Nil means a real TCP connection.
+	DialPort func(ctx context.Context, port int) (net.Conn, error)
 }
 
 // MainOptions is MainContext with opts.
@@ -351,7 +354,8 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		Log:         logger,
 		Alarm:       alarm,
 		AccountFile: opts.AccountFile,
-		Listeners:   opts.Listeners,
+		Sockets:     opts.Sockets,
+		DialPort:    opts.DialPort,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "the portal cannot start from this state directory"))

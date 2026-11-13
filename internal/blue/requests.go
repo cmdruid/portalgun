@@ -28,9 +28,9 @@ var (
 	ErrRequestName = errors.New("blue: that name cannot be asked for on this portal")
 	// ErrRequestPort: the port is a privileged one.
 	ErrRequestPort = errors.New("blue: that port cannot be asked for")
-	// ErrPortNotYours: the caller is not the one account listening on the
-	// port, alone, for connections to 127.0.0.1, or blue could not read the
-	// machine's sockets to know.
+	// ErrPortNotYours: the caller's socket did not take blue's connection
+	// to 127.0.0.1 on the port, or another account also listens on the
+	// port, or blue could not read the machine's sockets to know.
 	ErrPortNotYours = errors.New("blue: the caller is not the only account listening on that port")
 	// ErrNameAskedFor: the name already has a pending request.
 	ErrNameAskedFor = errors.New("blue: the name already has a pending request")
@@ -66,18 +66,20 @@ const (
 //     tunnel name, whose label is reserved or is the grant's wildcard
 //     label, or that the grant last accepted holds (ErrRequestName);
 //   - a port below 1024 (ErrRequestPort);
-//   - a caller that is not the one listening on the port: at least one
-//     socket must listen on it for connections to 127.0.0.1 and every
-//     socket listening on it, on any address, must be the caller's, read
-//     at this moment (ErrPortNotYours, also when the sockets cannot be
-//     read);
+//   - a caller that is not the one listening on the port: blue connects to
+//     127.0.0.1 on the port, and the socket that took the connection must
+//     be the caller's, and every socket listening on the port, on any
+//     address, too (portRule; ErrPortNotYours, also when nothing takes the
+//     connection, the tables cannot be read, or the connection's other end
+//     is not found in them);
 //   - a name with a pending request (ErrNameAskedFor);
 //   - a caller with four pending requests, or a portal with sixteen
 //     (ErrTooManyRequests).
 //
-// It runs under the lock that judges grants, so that no name is asked for
-// in the moment a grant that holds it is accepted. A report follows at
-// once.
+// The port is judged with no lock held; the name is judged again, and the
+// request made, under the lock that judges grants, so that no name is
+// asked for in the moment a grant that holds it is accepted. A report
+// follows at once.
 func (b *Blue) Register(caller uint32, name names.Name, port int, mode grant.Mode) (string, error) {
 	return b.impl.register(caller, name, port, mode)
 }
@@ -139,11 +141,19 @@ func requestable(name names.Name, tunnel names.Name, g *grant.Grant) bool {
 }
 
 func (p *portal) register(caller uint32, name names.Name, port int, mode grant.Mode) (string, error) {
-	p.judge.Lock()
-	defer p.judge.Unlock()
 	refuse := func(reason string, err error) (string, error) {
 		p.log.Warn("request refused", "uid", caller, "name", name.String(), "port", port, "reason", reason)
 		return "", err
+	}
+	// The account file and the port are read, and the connection made,
+	// with no lock held: the acceptance of grants and the making of links
+	// take judge too, and need not wait for them. What judge protects, the
+	// grant's names, is looked at under it, before the port so that the
+	// refusals keep their order, and again after it.
+	nameFree := func() bool {
+		p.judge.Lock()
+		defer p.judge.Unlock()
+		return requestable(name, p.cfg.TunnelName, p.accepted)
 	}
 	acct, ok := p.asker(caller)
 	if !ok {
@@ -152,19 +162,22 @@ func (p *portal) register(caller uint32, name names.Name, port int, mode grant.M
 	if mode != grant.ModeOpen && mode != grant.ModeLink {
 		return refuse("mode not allowed", ErrRequestMode)
 	}
-	if !requestable(name, p.cfg.TunnelName, p.accepted) {
+	if !nameFree() {
 		return refuse("name not allowed", ErrRequestName)
 	}
 	if port < pending.MinPort || port > pending.MaxPort {
 		return refuse("port not allowed", ErrRequestPort)
 	}
-	socks, err := p.listeners()
-	if err != nil {
-		p.log.Warn("the machine's listening sockets cannot be read; requests are refused")
-		return refuse("sockets unread", ErrPortNotYours)
+	if ok, reason := p.portYours(port, caller); !ok {
+		if reason == portReasonUnread {
+			p.log.Warn("the machine's listening sockets cannot be read; requests are refused")
+		}
+		return refuse(reason, ErrPortNotYours)
 	}
-	if !portMine(socks, port, caller) {
-		return refuse("port not yours", ErrPortNotYours)
+	p.judge.Lock()
+	defer p.judge.Unlock()
+	if !requestable(name, p.cfg.TunnelName, p.accepted) {
+		return refuse("name not allowed", ErrRequestName)
 	}
 	now := p.timeNow()
 	p.rmu.Lock()

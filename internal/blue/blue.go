@@ -85,13 +85,6 @@ type Config struct {
 	// Rand is the source of random bytes for links, sessions and their
 	// identifiers. Nil means crypto/rand.Reader.
 	Rand io.Reader
-	// Listeners returns the machine's listening TCP sockets, each with its
-	// local address, its port and its owner's number, by which blue judges
-	// whether an account asking for a name is the one listening on its
-	// port (SPEC §6, "A name's account"). Nil means the kernel's tables,
-	// /proc/net/tcp and /proc/net/tcp6, each read with a limit of 16 MiB.
-	// An error refuses every request until a reading succeeds.
-	Listeners func() ([]Socket, error)
 	// AlarmEvery is how often blue looks at the alarm's conditions that
 	// depend on time passing. Zero means one minute.
 	AlarmEvery time.Duration
@@ -211,6 +204,23 @@ type Config struct {
 	// that does not complete in it ends the tunnel, and blue connects again
 	// by its ordinary rule. Zero means 10 seconds.
 	SendTimeout time.Duration
+
+	// The check of an account asking for a name for a port (SPEC §6, "A
+	// name's account"): blue connects to 127.0.0.1 on the port and finds
+	// the other end of that connection, and the port's listeners, in the
+	// kernel's tables of TCP sockets.
+
+	// Sockets returns every row of the machine's tables of TCP sockets.
+	// Nil means the kernel's tables, /proc/net/tcp and /proc/net/tcp6, each
+	// read with a limit of 16 MiB. An error refuses the request.
+	Sockets func() ([]Socket, error)
+	// DialPort connects to 127.0.0.1 on a port; the connection's
+	// LocalAddr must be a *net.TCPAddr. Nil means a real TCP connection.
+	DialPort func(ctx context.Context, port int) (net.Conn, error)
+	// PortWait is how long the connection may take; then nothing takes
+	// connections on the port and the request is refused. Zero means two
+	// seconds.
+	PortWait time.Duration
 }
 
 // limits are the data path's limits with the defaults filled in.

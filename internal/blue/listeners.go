@@ -1,24 +1,41 @@
 package blue
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
-// Socket is a TCP socket listening on the machine: its local address and
-// port, and the number of the account that owns it.
+// Socket is a row of the kernel's tables of TCP sockets: the socket's local
+// address and port, its remote address and port (the unspecified address
+// and 0 for a listening socket), its state, and the number of the account
+// that owns it.
 type Socket struct {
-	Addr netip.Addr
-	Port int
-	UID  uint32
+	Addr       netip.Addr
+	Port       int
+	Remote     netip.Addr
+	RemotePort int
+	State      uint8
+	UID        uint32
 }
+
+// The states of a row that blue's rules read (the kernel's numbering).
+const (
+	// TCPEstablished is a connected socket, one waiting in its listener's
+	// queue to be accepted included.
+	TCPEstablished uint8 = 0x01
+	// TCPListen is a listening socket.
+	TCPListen uint8 = 0x0A
+)
 
 // The kernel's tables of TCP sockets (SPEC §6, "Before phase B is built",
 // Tested: blue can read them under its unit's confinement).
@@ -26,8 +43,15 @@ const (
 	tcp4Table     = "/proc/net/tcp"
 	tcp6Table     = "/proc/net/tcp6"
 	maxTableBytes = 16 << 20
-	// tcpListen is the state of a listening socket in the tables.
-	tcpListen = "0A"
+)
+
+// The check of the port (portCheck): how many times the tables are read
+// for the row of blue's connection, and how long the connection may take
+// by default.
+const (
+	portReadings     = 5
+	defaultPortWait  = 2 * time.Second
+	loopbackAddrText = "127.0.0.1"
 )
 
 // errSocketTable is a table of sockets that could not be read, or holds a
@@ -35,17 +59,16 @@ const (
 var errSocketTable = errors.New("blue: the machine's table of sockets cannot be read")
 
 // parseSocketTable reads one of the kernel's tables of TCP sockets
-// (/proc/net/tcp, or /proc/net/tcp6 if v6) and returns its listening
-// sockets. The first line is the header and is skipped; an empty line is
-// skipped. Every other line must parse, listening or not, or the whole
-// table is refused (errSocketTable): a row passed over could be another
-// account's listener. A row is fields separated by spaces: the slot
-// ("<digits>:"), the local address, the remote address, the state as two
-// hexadecimal digits, three more, and the owner's number in decimal as the
-// eighth. The local address is the address in hexadecimal (8 digits for
-// IPv4, 32 for IPv6, each group of 8 a 32-bit word in the machine's own
-// byte order), ":" and the port as 4 hexadecimal digits. A row counts when
-// its state is 0A (listening). It is a pure function.
+// (/proc/net/tcp, or /proc/net/tcp6 if v6) and returns every row. The first
+// line is the header and is skipped; an empty line is skipped. Every other
+// line must parse, or the whole table is refused (errSocketTable): a row
+// passed over could be the one that matters. A row is fields separated by
+// spaces: the slot ("<digits>:"), the local address, the remote address,
+// the state as two hexadecimal digits, three more, and the owner's number
+// in decimal as the eighth. An address is the address in hexadecimal (8
+// digits for IPv4, 32 for IPv6, each group of 8 a 32-bit word in the
+// machine's own byte order), ":" and the port as 4 hexadecimal digits. It
+// is a pure function.
 func parseSocketTable(b []byte, v6 bool) ([]Socket, error) {
 	lines := strings.Split(string(b), "\n")
 	if len(lines) == 0 {
@@ -61,46 +84,62 @@ func parseSocketTable(b []byte, v6 bool) ([]Socket, error) {
 		if len(f) == 0 {
 			continue
 		}
-		s, state, ok := parseSocketRow(f, v6)
+		s, ok := parseSocketRow(f, v6)
 		if !ok {
 			return nil, errSocketTable
 		}
-		if state == tcpListen {
-			out = append(out, s)
-		}
+		out = append(out, s)
 	}
 	return out, nil
 }
 
-// parseSocketRow reads one row's fields: its socket and its state.
-func parseSocketRow(f []string, v6 bool) (Socket, string, bool) {
+// parseSocketRow reads one row's fields.
+func parseSocketRow(f []string, v6 bool) (Socket, bool) {
 	if len(f) < 8 {
-		return Socket{}, "", false
+		return Socket{}, false
 	}
 	slot, ok := strings.CutSuffix(f[0], ":")
 	if !ok || !decimal(slot) {
-		return Socket{}, "", false
+		return Socket{}, false
 	}
-	addrHex, portHex, ok := strings.Cut(f[1], ":")
-	if !ok || len(portHex) != 4 || !hexDigits(portHex) {
-		return Socket{}, "", false
-	}
-	addr, ok := kernelAddr(addrHex, v6)
+	addr, port, ok := kernelAddrPort(f[1], v6)
 	if !ok {
-		return Socket{}, "", false
+		return Socket{}, false
 	}
-	port, err := strconv.ParseUint(portHex, 16, 16)
-	if err != nil {
-		return Socket{}, "", false
+	remote, remotePort, ok := kernelAddrPort(f[2], v6)
+	if !ok {
+		return Socket{}, false
 	}
 	if len(f[3]) != 2 || !hexDigits(f[3]) {
-		return Socket{}, "", false
+		return Socket{}, false
+	}
+	state, err := strconv.ParseUint(f[3], 16, 8)
+	if err != nil {
+		return Socket{}, false
 	}
 	uid, ok := plainUint32(f[7])
 	if !ok {
-		return Socket{}, "", false
+		return Socket{}, false
 	}
-	return Socket{Addr: addr, Port: int(port), UID: uid}, strings.ToUpper(f[3]), true
+	return Socket{Addr: addr, Port: port, Remote: remote, RemotePort: remotePort, State: uint8(state), UID: uid}, true
+}
+
+// kernelAddrPort reads an address and port as the kernel's tables write
+// them: the address (kernelAddr), ":" and the port as 4 hexadecimal digits.
+func kernelAddrPort(s string, v6 bool) (netip.Addr, int, bool) {
+	addrHex, portHex, ok := strings.Cut(s, ":")
+	if !ok || len(portHex) != 4 || !hexDigits(portHex) {
+		return netip.Addr{}, 0, false
+	}
+	addr, ok := kernelAddr(addrHex, v6)
+	if !ok {
+		return netip.Addr{}, 0, false
+	}
+	port, err := strconv.ParseUint(portHex, 16, 16)
+	if err != nil {
+		return netip.Addr{}, 0, false
+	}
+	return addr, int(port), true
 }
 
 // kernelAddr reads an address as the kernel's tables write it: 8
@@ -147,41 +186,122 @@ func decimal(s string) bool {
 	return s != ""
 }
 
-// takesLoopback reports whether a socket listening on a takes connections
-// to 127.0.0.1: 127.0.0.1 itself, 0.0.0.0, the same two as IPv4 addresses
-// mapped into IPv6, and :: (which takes IPv4 connections too unless set
-// otherwise, which blue cannot see, so it counts).
-func takesLoopback(a netip.Addr) bool {
-	if a == netip.IPv6Unspecified() {
-		return true
-	}
-	a = a.Unmap()
-	return a == netip.AddrFrom4([4]byte{127, 0, 0, 1}) || a == netip.IPv4Unspecified()
-}
+// portAnswer is what the rule of the port makes of one reading of the
+// tables.
+type portAnswer int
 
-// portMine is the rule of who may ask for a name for a port (SPEC §6,
-// "Before phase B is built", item 10): at least one socket of socks
-// listens on port for connections to 127.0.0.1, and every socket listening
-// on port, on any address, is asker's. It is a pure function.
-func portMine(socks []Socket, port int, asker uint32) bool {
-	loopback := false
+const (
+	// portUnseen: the other end of blue's connection is not among the rows
+	// read. A reading of the tables can pass over a row (a socket listed
+	// before it closed between two reads), so the tables are read again.
+	portUnseen portAnswer = iota
+	// portYours: the asker took blue's connection, and every socket
+	// listening on the port is the asker's.
+	portYours
+	// portNotYours: another account took blue's connection, or another
+	// account also listens on the port.
+	portNotYours
+)
+
+// portRule is the rule of who may ask for a name for a port, over one
+// reading of the tables (SPEC §6, "A name's account": blue refuses the
+// request unless the asking account is the one listening on that port).
+// Blue has connected to 127.0.0.1:port, as it does when it forwards, and
+// near is its own end of that connection. Two conditions must hold:
+//
+//  1. The other end of that connection, the row whose local address and
+//     port are 127.0.0.1:port (or the same mapped into IPv6) and whose
+//     remote address and port are near, is the asker's. That socket was
+//     made by the listener that took the connection and carries its
+//     owner's number, while it waits to be accepted too. No other row can
+//     pass for it: another account would need a socket with exactly those
+//     four values, and it can neither bind 127.0.0.1:port while the
+//     owner's listener holds it (the kernel refuses the address in use,
+//     and shares a port with SO_REUSEPORT only between sockets of one
+//     account) nor make a second socket of a pair of ends already in use
+//     by blue's connection. Every such row must be the asker's; with none,
+//     the answer is portUnseen.
+//  2. Every socket listening on port, on any address, is the asker's.
+//
+// The first condition alone decides who takes connections to 127.0.0.1;
+// it does not rest on the reading being complete, since a row passed over
+// only makes the answer portUnseen. It is a pure function.
+func portRule(socks []Socket, port int, near netip.AddrPort, asker uint32) portAnswer {
+	lo := netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	found := false
 	for _, s := range socks {
-		if s.Port != port {
+		if s.State == TCPListen || s.Port != port || s.Addr.Unmap() != lo ||
+			s.RemotePort != int(near.Port()) || s.Remote.Unmap() != near.Addr().Unmap() {
 			continue
 		}
 		if s.UID != asker {
-			return false
+			return portNotYours
 		}
-		if takesLoopback(s.Addr) {
-			loopback = true
+		found = true
+	}
+	if !found {
+		return portUnseen
+	}
+	for _, s := range socks {
+		if s.State == TCPListen && s.Port == port && s.UID != asker {
+			return portNotYours
 		}
 	}
-	return loopback
+	return portYours
 }
 
-// readSocketTables reads the machine's listening TCP sockets from the
-// kernel's tables, each at most maxTableBytes. A machine without IPv6 has
-// no table for it, and so no IPv6 sockets.
+// The reasons portCheck gives for the log; fixed words.
+const (
+	portReasonNoTaker = "nothing takes connections to 127.0.0.1 on the port"
+	portReasonUnread  = "sockets unread"
+	portReasonUnseen  = "the connection not found in the tables"
+	portReasonNotMine = "port not yours"
+)
+
+// portCheck judges whether asker is the one listening on port (portRule):
+// it connects to 127.0.0.1:port by dial within wait, reads the tables by
+// sockets up to portReadings times while the connection is open, and closes
+// the connection having sent nothing. It returns true, or false and the
+// reason. Nothing taking the connection in time, a reading that fails, or
+// the connection's other end never seen, refuse.
+func portCheck(ctx context.Context, dial func(context.Context, int) (net.Conn, error),
+	sockets func() ([]Socket, error), wait time.Duration, port int, asker uint32) (bool, string) {
+	dctx, cancel := context.WithTimeout(ctx, wait)
+	c, err := dial(dctx, port)
+	cancel()
+	if err != nil {
+		return false, portReasonNoTaker
+	}
+	defer c.Close()
+	ta, ok := c.LocalAddr().(*net.TCPAddr)
+	if !ok {
+		return false, portReasonNoTaker
+	}
+	near := ta.AddrPort()
+	for range portReadings {
+		socks, err := sockets()
+		if err != nil {
+			return false, portReasonUnread
+		}
+		switch portRule(socks, port, near, asker) {
+		case portYours:
+			return true, ""
+		case portNotYours:
+			return false, portReasonNotMine
+		}
+	}
+	return false, portReasonUnseen
+}
+
+// dialLoopback connects to 127.0.0.1:port, as the forwarder does.
+func dialLoopback(ctx context.Context, port int) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp4", net.JoinHostPort(loopbackAddrText, strconv.Itoa(port)))
+}
+
+// readSocketTables reads every row of the kernel's tables of TCP sockets,
+// each table at most maxTableBytes. A machine without IPv6 has no table for
+// it, and so no IPv6 sockets.
 func readSocketTables() ([]Socket, error) {
 	v4, err := readTable(tcp4Table)
 	if err != nil {
@@ -221,11 +341,18 @@ func readTable(path string) ([]byte, error) {
 	return b, nil
 }
 
-// listeners returns the machine's listening TCP sockets, by
-// Config.Listeners or from the kernel's tables.
-func (p *portal) listeners() ([]Socket, error) {
-	if p.cfg.Listeners != nil {
-		return p.cfg.Listeners()
+// portYours is portCheck with the pieces of Config: Sockets, DialPort and
+// PortWait, or the kernel's tables, a real connection and two seconds.
+func (p *portal) portYours(port int, asker uint32) (bool, string) {
+	sockets, dial, wait := p.cfg.Sockets, p.cfg.DialPort, p.cfg.PortWait
+	if sockets == nil {
+		sockets = readSocketTables
 	}
-	return readSocketTables()
+	if dial == nil {
+		dial = dialLoopback
+	}
+	if wait <= 0 {
+		wait = defaultPortWait
+	}
+	return portCheck(context.Background(), dial, sockets, wait, port, asker)
 }

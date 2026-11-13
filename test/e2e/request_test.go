@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,6 +49,8 @@ type reqWorld struct {
 	browser *http.Client
 	dns     *records
 	socks   atomic.Pointer[[]blue.Socket]
+	taken   sync.Map // blue's connections by its own port: the row of their other end
+	near    atomic.Int64
 	// admin runs an admin command and returns its exit status, standard
 	// output and standard error.
 	admin func(args ...string) (int, string, string)
@@ -56,7 +59,7 @@ type reqWorld struct {
 }
 
 // startReqWorld builds the whole system on loopback as an operator would,
-// as startEndWorld does, with Options.Listeners played by the test, and
+// as startEndWorld does, with Options.Sockets and DialPort played by the test, and
 // adds reqFirst as a link name owned by svc so that blue holds a grant.
 func startReqWorld(t *testing.T) *reqWorld {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -102,7 +105,8 @@ func startReqWorld(t *testing.T) *reqWorld {
 			return control.PeerCaller(c)
 		},
 		AccountFile: func() ([]byte, error) { return []byte(accounts), nil },
-		Listeners:   func() ([]blue.Socket, error) { return *r.socks.Load(), nil },
+		Sockets:     r.sockets,
+		DialPort:    r.dial,
 	}
 	r.blue = func(as int64, args ...string) (int, string, string) {
 		t.Helper()
@@ -202,6 +206,53 @@ func (r *reqWorld) waitServed(name string) {
 // listening plays the machine's listening sockets.
 func (r *reqWorld) listening(socks ...blue.Socket) { r.socks.Store(&socks) }
 
+// listener is a row of a socket listening on a:port, owned by uid.
+func listener(a string, port int, uid uint32) blue.Socket {
+	return blue.Socket{Addr: netip.MustParseAddr(a), Port: port, Remote: netip.IPv4Unspecified(), State: blue.TCPListen, UID: uid}
+}
+
+// playedConn is blue's end of a connection the test plays.
+type playedConn struct {
+	net.Conn
+	local *net.TCPAddr
+	done  func()
+}
+
+func (c *playedConn) LocalAddr() net.Addr { return c.local }
+func (c *playedConn) Close() error {
+	c.done()
+	return c.Conn.Close()
+}
+
+// dial plays the kernel taking blue's connection to 127.0.0.1:port: the
+// played listener on 127.0.0.1 or 0.0.0.0 takes it, and the tables then
+// hold its other end under that listener's owner.
+func (r *reqWorld) dial(_ context.Context, port int) (net.Conn, error) {
+	for _, s := range *r.socks.Load() {
+		if s.State != blue.TCPListen || s.Port != port || (s.Addr.String() != "127.0.0.1" && s.Addr.String() != "0.0.0.0") {
+			continue
+		}
+		near := int(40000 + r.near.Add(1)%20000)
+		r.taken.Store(near, blue.Socket{Addr: netip.MustParseAddr("127.0.0.1"), Port: port,
+			Remote: netip.MustParseAddr("127.0.0.1"), RemotePort: near, State: blue.TCPEstablished, UID: s.UID})
+		a, b := net.Pipe()
+		b.Close()
+		return &playedConn{Conn: a, local: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: near}, done: func() { r.taken.Delete(near) }}, nil
+	}
+	return nil, syscall.ECONNREFUSED
+}
+
+// sockets plays the kernel's tables: the listeners and the other ends of
+// blue's open connections.
+func (r *reqWorld) sockets() ([]blue.Socket, error) {
+	out := append([]blue.Socket{}, *r.socks.Load()...)
+	r.taken.Range(func(_, v any) bool {
+		out = append(out, v.(blue.Socket))
+		return true
+	})
+	return out, nil
+}
+
 // requestList returns the lines `portalgun request list` prints.
 func (r *reqWorld) requestList() []string {
 	r.t.Helper()
@@ -257,7 +308,7 @@ func (r *reqWorld) refused(what string, as int64, stderr string, args ...string)
 
 // The sentences of the refusals, as portal-blue prints them.
 const (
-	reqPortNotYours = "portal-blue: only the account whose service is listening on that port, alone, can ask for a name for it: no other account may listen on that port, on any address, and the service must listen on 127.0.0.1, 0.0.0.0 or ::\n"
+	reqPortNotYours = "portal-blue: only the account whose service is listening on that port, alone, can ask for a name for it: the service must take connections to 127.0.0.1 on that port, and no other account may listen on that port, on any address\n"
 	reqNameTaken    = "portal-blue: that name cannot be asked for: it must be one label directly under this portal's zone, not reserved, and not a name the portal already has\n"
 	reqAskedFor     = "portal-blue: that name has already been asked for, and the request is pending\n"
 	reqNoSuch       = "portal-blue: this account has no pending request for that name\n"
@@ -281,10 +332,7 @@ func TestRequestEndToEnd(t *testing.T) {
 	if other > 65535 {
 		other = r.port - 1
 	}
-	r.listening(
-		blue.Socket{Addr: netip.MustParseAddr("127.0.0.1"), Port: r.port, UID: svcUID},
-		blue.Socket{Addr: netip.MustParseAddr("0.0.0.0"), Port: other, UID: bystanderUID},
-	)
+	r.listening(listener("127.0.0.1", r.port, svcUID), listener("0.0.0.0", other, bystanderUID))
 	nobody := strconv.Itoa(r.port - 2)
 
 	// Refusals before the request.

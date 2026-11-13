@@ -592,9 +592,11 @@ Blue records who asked, by name and by number, from the kernel.
 .PP
 The port rule: blue refuses the request unless the asking account is the one
 listening on the port.
-At least one socket must listen on the port for connections to 127.0.0.1
-(an address of 127.0.0.1, 0.0.0.0 or ::), and every socket that listens on the
-port, on any address, must belong to the asking account.
+Blue connects to 127.0.0.1 on the port, as it does when it forwards, and
+sends nothing: the socket that takes the connection must belong to the
+asking account, and every socket that listens on the port, on any address,
+must belong to it too.
+A port where nothing takes the connection within two seconds is refused.
 So an account can ask only for a service it is running, and cannot have a
 name pointed at another account's service.
 The port must be from 1024 to 65535.
