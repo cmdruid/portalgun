@@ -208,10 +208,13 @@ func (b *browserConns) closeSessions(ended map[link.ID]bool, spare *tls.Conn, lo
 	return len(gone)
 }
 
-// closeSessions closes at once every browser connection, on the current
-// tunnel or on one still ending, that carried a request of a session in
-// ended, but spare (nil for none). The caller holds no lock.
+// closeSessions ends at once everything the sessions in ended had open:
+// every request of theirs being forwarded is cancelled, on every connection
+// including spare (cancelForwards), and every browser connection, on the
+// current tunnel or on one still ending, that carried a request of theirs
+// is closed, but spare (nil for none). The caller holds no lock.
 func (p *portal) closeSessions(ended []link.ID, spare *tls.Conn) {
+	p.cancelForwards(ended)
 	set := make(map[link.ID]bool, len(ended))
 	for _, id := range ended {
 		set[id] = true

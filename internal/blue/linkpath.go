@@ -1,6 +1,7 @@
 package blue
 
 import (
+	"context"
 	"errors"
 	"html"
 	"io"
@@ -135,15 +136,25 @@ func isOwnPath(p string) bool {
 	return c == strings.TrimSuffix(link.Prefix, "/") || strings.HasPrefix(c, link.Prefix)
 }
 
+// forwarding is a request of a live session that is to be forwarded: the
+// session, the request with a context that ending the session cancels, and
+// the function the handler calls once the forward has returned.
+type forwarding struct {
+	session link.Session
+	r       *http.Request
+	done    func()
+}
+
 // linkName applies the request path of a link name (SPEC §6, "The
 // exchange"). It answers every path under /.portalgun/ itself, and any
-// request without a live session; it returns the session, and true, only
-// for a request to be forwarded.
+// request without a live session; it returns the forwarding, and true, only
+// for a request to be forwarded. Blue's own answers are never registered
+// with their session, so ending it cannot cancel them.
 //
 // The rule on requests that other pages cause, and the removal of blue's
 // cookie before forwarding, are a later step; they belong at the top of
 // this function and before the forward, respectively.
-func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Name) (link.Session, bool) {
+func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Name) (forwarding, bool) {
 	if isOwnPath(r.URL.Path) {
 		switch r.URL.Path {
 		case link.Path:
@@ -154,7 +165,7 @@ func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Na
 			h.fwd.logAnswer(name, http.StatusNotFound, ruleOwnPath)
 			ownText(w, http.StatusNotFound, bodyNotFound)
 		}
-		return link.Session{}, false
+		return forwarding{}, false
 	}
 	now := h.p.timeNow()
 	if value, ok := link.SessionCookie(r.Header["Cookie"]); ok {
@@ -162,14 +173,19 @@ func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Na
 			switch h.carries(r, name, s.ID) {
 			case seenTooMany:
 				// The connection is closed; there is nobody to answer.
-				return link.Session{}, false
+				return forwarding{}, false
 			case seenRecorded:
-				// Recorded first, then looked at again: a session ended
-				// between the two is either seen ended here, or finds this
-				// connection recorded when its connections are closed.
+				// The connection and the forward are recorded first, then the
+				// session is looked at again: a session ended between the two
+				// is either seen ended here, or finds both recorded when it
+				// closes what it had open.
+				ctx, cancel := context.WithCancelCause(r.Context())
+				forget := h.p.holdForward(s.ID, cancel)
+				done := func() { forget(); cancel(nil) }
 				if h.p.sessionLive(name, value, now) {
-					return s, true
+					return forwarding{session: s, r: r.WithContext(ctx), done: done}, true
 				}
+				done()
 			}
 		}
 	}
@@ -181,7 +197,7 @@ func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Na
 	// the connection gracefully (GOAWAY), letting other streams finish.
 	w.Header().Set("Connection", "close")
 	ownPage(w, http.StatusUnauthorized, pageNoSession)
-	return link.Session{}, false
+	return forwarding{}, false
 }
 
 // exchange answers /.portalgun/link: the confirmation page, the

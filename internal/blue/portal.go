@@ -136,6 +136,13 @@ type portal struct {
 	// so that a save that would write the same is not made.
 	linksSaved [32]byte
 
+	// fmu guards forwards: the forwarded requests in flight of each
+	// session, so that ending a session cancels them wherever they are
+	// (cancelForwards). It is a leaf: nothing else is taken while it is
+	// held, and it is never taken while lmu is.
+	fmu      sync.Mutex
+	forwards map[link.ID]map[*forwardHold]struct{}
+
 	// accountAlarmed holds the names whose account's number has moved and
 	// for which the alarm was raised since the last grant accepted (SPEC §6,
 	// "Before phase B is built", item 3). Guarded by amu.
@@ -188,6 +195,7 @@ func newPortal(cfg Config) (*portal, error) {
 		alarmStates:    make(map[string]alarmEntry),
 		accountAlarmed: make(map[names.Name]bool),
 		regs:           make(map[*browserConns]struct{}),
+		forwards:       make(map[link.ID]map[*forwardHold]struct{}),
 	}
 	p.write = cfg.State.Write
 	p.refusedOnDisk = mem.Refused

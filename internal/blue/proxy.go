@@ -115,19 +115,24 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	t := target{port: e.Port, name: name, websocket: up == upgradeWebSocket}
 	// A link name's own paths and its sessions (SPEC §6). An open name's
 	// traffic is untouched: there /.portalgun/ is a path like any other.
+	// A connection given up to a WebSocket has been closed by the proxy
+	// once serve returns, or has panicked to end its answer; the registry
+	// forgets it.
+	defer func() {
+		if c, ok := connFrom(r.Context()); ok && h.conns != nil {
+			h.conns.handlerDone(c)
+		}
+	}()
 	if e.Mode == grant.ModeLink {
-		s, ok := h.linkName(w, r, name)
+		fw, ok := h.linkName(w, r, name)
 		if !ok {
 			return
 		}
-		t.session = &s
+		defer fw.done()
+		t.session = &fw.session
+		r = fw.r
 	}
 	h.fwd.serve(w, r, t)
-	// A connection given up to a WebSocket has been closed by the proxy
-	// once serve returns; the registry forgets it.
-	if c, ok := connFrom(r.Context()); ok && h.conns != nil {
-		h.conns.handlerDone(c)
-	}
 }
 
 // requestShape is the rule for what a request may ask of blue (SPEC §11):
@@ -435,6 +440,12 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 	case ex.meter != nil && ex.meter.broke():
 		ex.answered = true
 		f.refuse(w, r, ex.name, http.StatusRequestTimeout, bodyRequestTimeout, ruleSlowBody)
+	case errors.Is(context.Cause(r.Context()), errSessionEnded):
+		// The request's session ended while it waited for the service: it
+		// gets no answer at all. A handler that returned having written
+		// nothing would be answered 200 by the server; this ends the stream
+		// (HTTP/2) or the connection (HTTP/1.1) instead.
+		panic(http.ErrAbortHandler)
 	case r.Context().Err() != nil:
 		// The client has gone: there is nobody to answer.
 	case isServiceWait(err):

@@ -43,6 +43,7 @@ const (
 type lifeWorld struct {
 	*fixture
 	svc      *wsService
+	drip     *dripService
 	accounts atomic.Pointer[string]
 	sink     *alarmSink
 	entries  []grant.Entry
@@ -54,7 +55,8 @@ func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 	w.svc.held, w.svc.ended = make(chan struct{}, 64), make(chan struct{}, 64)
 	p := passwdSample
 	w.accounts.Store(&p)
-	srv := httptest.NewServer(w.svc)
+	w.drip = newDripService(w.svc)
+	srv := httptest.NewServer(w.drip)
 	t.Cleanup(srv.Close)
 	o := fixtureOpts{config: func(c *Config) {
 		c.UID = func() uint32 { return selfUID }
