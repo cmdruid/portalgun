@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -123,7 +124,7 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 	svc := &rulesService{}
 	service := httptest.NewServer(svc)
 	t.Cleanup(service.Close)
-	w := startWorld(t, appName)
+	w := startWorld(t, appName, withBlueConfig(func(c *blue.Config) { c.ConfirmAfter = quickConfirm }))
 	port := service.Listener.Addr().(*net.TCPAddr).Port
 	now := w.adminNow()
 	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
@@ -162,7 +163,6 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 	if err != nil || presp.StatusCode != http.StatusOK {
 		t.Fatalf("opening: %v", err)
 	}
-	afterReading(time.Now())
 	c, err = w.dialTLS(rulesLink)
 	if err != nil {
 		t.Fatal(err)

@@ -72,7 +72,8 @@ func startEndWorld(t *testing.T) *endWorld {
 			}
 			return control.PeerCaller(c)
 		},
-		AccountFile: func() ([]byte, error) { return []byte(accounts), nil },
+		AccountFile:  func() ([]byte, error) { return []byte(accounts), nil },
+		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {
 		t.Helper()

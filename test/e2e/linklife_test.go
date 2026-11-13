@@ -84,7 +84,8 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 			}
 			return control.PeerCaller(c)
 		},
-		AccountFile: func() ([]byte, error) { return []byte(accounts), nil },
+		AccountFile:  func() ([]byte, error) { return []byte(accounts), nil },
+		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {
 		t.Helper()
@@ -215,24 +216,20 @@ func (l *lifeWorld) newLink(args ...string) (token, id string) {
 	return m[1], idm[1]
 }
 
-// confirmAfter is blue's ConfirmAfter at its default: a confirmation counts
-// only once its link's page has been served for a second (SPEC §6), as it
-// would have been for a visitor who read it.
-const confirmAfter = time.Second
+// quickConfirm is blue's ConfirmAfter in every world here that makes links:
+// a confirmation counts as soon as its link's page has been served, so that
+// no test waits a real second before it confirms. The page is still opened
+// first: a confirmation whose page blue has not served is not counted (SPEC
+// §6). The one-second default is proved in internal/blue and by the browser
+// gate's double-click test.
+const quickConfirm = time.Nanosecond
 
-// afterReading returns once a page served by shown has been shown for
-// confirmAfter. Blue served it before shown, on the same machine's clock.
-func afterReading(shown time.Time) {
-	<-time.After(time.Until(shown.Add(confirmAfter)))
-}
-
-// confirm opens a link and confirms it once its page has been read, on a
+// confirm opens a link and confirms it once its page has been served, on a
 // client of its own, and returns the cookie's value, or "" with the
 // response when it was refused.
 func (l *lifeWorld) confirm(client *http.Client, token string) (string, *http.Response, string) {
 	l.t.Helper()
 	l.send(client, "GET", "/.portalgun/link?t="+token, "", "")
-	afterReading(time.Now())
 	resp, body := l.send(client, "POST", "/.portalgun/link", "t="+token, "")
 	if resp.StatusCode != http.StatusSeeOther {
 		return "", resp, body

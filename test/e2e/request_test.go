@@ -104,9 +104,10 @@ func startReqWorld(t *testing.T) *reqWorld {
 			}
 			return control.PeerCaller(c)
 		},
-		AccountFile: func() ([]byte, error) { return []byte(accounts), nil },
-		Sockets:     r.sockets,
-		DialPort:    r.dial,
+		AccountFile:  func() ([]byte, error) { return []byte(accounts), nil },
+		Sockets:      r.sockets,
+		DialPort:     r.dial,
+		ConfirmAfter: quickConfirm,
 	}
 	r.blue = func(as int64, args ...string) (int, string, string) {
 		t.Helper()
@@ -432,7 +433,6 @@ func TestRequestEndToEnd(t *testing.T) {
 func (r *reqWorld) confirm(token string) string {
 	r.t.Helper()
 	r.send("GET", "/.portalgun/link?t="+token, "", "")
-	afterReading(time.Now())
 	resp, body := r.send("POST", "/.portalgun/link", "t="+token, "")
 	if resp.StatusCode != http.StatusSeeOther {
 		r.t.Fatalf("the confirmation: %d %q", resp.StatusCode, body)

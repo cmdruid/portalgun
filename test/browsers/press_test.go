@@ -12,7 +12,7 @@ import (
 // Proves SPEC §6: a confirmation pressed in a real browser arrives as same-origin with Origin null.
 func TestBrowserPress(t *testing.T) {
 	chromium, firefox := findChromium(t), findFirefox(t)
-	w := startWorld(t)
+	w := startWorld(t, quickConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName)
 	_, proxyPort, _ := net.SplitHostPort(p.ln.Addr().String())
 

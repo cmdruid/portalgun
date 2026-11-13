@@ -197,9 +197,19 @@ type world struct {
 	linkNew func(t *testing.T) (address, id string)
 }
 
+// quickConfirm is blue's ConfirmAfter in every world but the double-click
+// test's: a confirmation counts as soon as its link's page has been served,
+// so that a test presses the button without waiting a real second. The
+// double-click test keeps blue's default (realConfirm), which it proves.
+const quickConfirm = time.Nanosecond
+
+// realConfirm leaves blue's ConfirmAfter at its default, one second.
+const realConfirm time.Duration = 0
+
 // startWorld sets up the three programs the way an operator would and
-// returns when the name is served over HTTPS.
-func startWorld(t *testing.T) *world {
+// returns when the name is served over HTTPS. confirmAfter is blue's
+// ConfirmAfter (quickConfirm, or realConfirm for blue's default).
+func startWorld(t *testing.T, confirmAfter time.Duration) *world {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
@@ -221,6 +231,7 @@ func startWorld(t *testing.T) *world {
 		AccountFile: func() ([]byte, error) {
 			return []byte("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"), nil
 		},
+		ConfirmAfter: confirmAfter,
 	}
 
 	tmp := t.TempDir()

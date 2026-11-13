@@ -84,6 +84,11 @@ type Options struct {
 	// DialPort connects to 127.0.0.1 on a port, to judge who listens on
 	// it. Nil means a real TCP connection.
 	DialPort func(ctx context.Context, port int) (net.Conn, error)
+	// ConfirmAfter is blue's Config.ConfirmAfter: how long after serving a
+	// link's confirmation page a confirmation counts. Zero means blue's
+	// default, one second; a test sets it shorter so that it need not wait
+	// for time.
+	ConfirmAfter time.Duration
 }
 
 // MainOptions is MainContext with opts.
@@ -356,6 +361,8 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		AccountFile: opts.AccountFile,
 		Sockets:     opts.Sockets,
 		DialPort:    opts.DialPort,
+		// A test's, to confirm a link without waiting a real second.
+		ConfirmAfter: opts.ConfirmAfter,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "the portal cannot start from this state directory"))

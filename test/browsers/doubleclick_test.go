@@ -13,13 +13,15 @@ import (
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// confirmAfter is blue's ConfirmAfter at its default: a confirmation counts
-// only once its link's page has been served for a second (SPEC §6).
+// confirmAfter is blue's ConfirmAfter at its default (realConfirm): a
+// confirmation counts only once its link's page has been served for a second
+// (SPEC §6). Only the double-click test runs blue so.
 const confirmAfter = time.Second
 
 // readPage returns once a page the browser finished loading by now has been
 // shown for confirmAfter, as for a visitor who reads it before pressing.
-// Blue served it before now, on the same machine's clock.
+// Blue served it before now, on the same machine's clock. Only a world with
+// blue's default (realConfirm) needs it.
 func readPage() {
 	<-time.After(confirmAfter)
 }
@@ -107,7 +109,7 @@ func (d *firefoxDriver) doubleClick(t *testing.T, x, y float64, gap time.Duratio
 // clicks 80, 150 and 250 ms apart.
 func TestBrowserDoubleClick(t *testing.T) {
 	chromium, firefox := findChromium(t), findFirefox(t)
-	w := startWorld(t)
+	w := startWorld(t, realConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName, linkGateName, siblingName)
 	_, proxyPort, _ := net.SplitHostPort(p.ln.Addr().String())
 	base := "https://" + linkGateName

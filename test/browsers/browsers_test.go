@@ -336,7 +336,7 @@ type outcome struct {
 func TestBrowserGate(t *testing.T) {
 	// The tools are found before anything is started, so a missing one fails fast.
 	chromium, firefox := findChromium(t), findFirefox(t)
-	w := startWorld(t)
+	w := startWorld(t, quickConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName)
 	_, proxyPort, _ := net.SplitHostPort(p.ln.Addr().String())
 

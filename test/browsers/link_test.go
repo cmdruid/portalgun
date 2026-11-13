@@ -13,7 +13,7 @@ import (
 // Proves SPEC §6: a link's exchange in a real browser: the page uses nothing, the pressed button gives the session cookie, and the service receives blue's three headers.
 func TestBrowserLink(t *testing.T) {
 	chromium, firefox := findChromium(t), findFirefox(t)
-	w := startWorld(t)
+	w := startWorld(t, quickConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName, linkGateName)
 	_, proxyPort, _ := net.SplitHostPort(p.ln.Addr().String())
 	hex32 := regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -78,9 +78,8 @@ func TestBrowserLink(t *testing.T) {
 			}
 			heard(0, "opening the link")
 
-			// 4: pressing, once the page has been read, lands on the
+			// 4: pressing, once the page has been served, lands on the
 			// service's page.
-			readPage()
 			if err := b.Press("button"); err != nil {
 				t.Fatalf("press: %v", err)
 			}
