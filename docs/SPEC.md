@@ -1986,6 +1986,56 @@ button from a script on the page.
     one socket listens on that port for connections to `127.0.0.1`, and
     every socket listening on that port, on any address, is the asker's.
 
+### What the first link had to settle
+
+Step B2 of the plan (2026-11-12) built one link from end to end. Where the
+text above is silent, it did the following. Proposed, built and tested;
+each waits for the owner's word.
+
+- **The session cookie carries `Max-Age`**, the session's lifetime in
+  seconds, so that closing the browser does not end a session meant to
+  last. Without it a browser drops the cookie when it closes.
+- **Reading the session cookie.** A request's cookie lines are split at
+  their semicolons, and a cookie's name is what stands before its first
+  equals sign. Blue looks only for its own cookie's exact name and judges
+  no other cookie's form: a cookie that the service or a sibling name set
+  with an odd value cannot cost a visitor the session. Two cookies of
+  blue's name are still no session.
+- **A number belongs to a name** when the machine's account file
+  (`/etc/passwd`, read as a file) has exactly one entry of that name, that
+  entry carries the number, and no other entry carries it.
+- **Blue's own paths on a `link` name.** A path that is under
+  `/.portalgun/`, or that would be once a service tidied it (`/a/../.portalgun/x`),
+  never reaches the service. `/.portalgun/link` answers GET, HEAD and
+  POST, and any other method with `405`; every other such path answers
+  `404`. A confirmation's body is read up to 64 bytes, under the rule for
+  slow bodies. On an `open` name these paths are the service's, like any
+  other.
+- **The pages' words.** The confirmation page names the site and says
+  "This link lets this browser into" it, with one button, "Continue". The
+  page for an unusable link says "This link cannot be used. It may have
+  expired or been used already. Ask whoever sent it for a new one." The
+  `401` says "A link is needed. This page opens only by a link. Ask
+  whoever runs it for one."
+- **The control socket's words.** The request is `link-new` with the name.
+  A caller that may not is told "not allowed", whatever the reason. Root
+  and blue's own account are told "not a link name in force" when that is
+  why. "could not be saved" means no link was made.
+- **`portal-blue link new` prints** the link, alone, on standard output,
+  and the link's identifier and expiry on standard error, so that a
+  program can read the link and a person both.
+- **A links file that cannot be read when blue starts** is logged, and
+  blue starts with no links: none can be gained that way. The alarm for it
+  comes with the next step.
+- **Not yet as proposed above:** when a confirmation cannot be saved, the
+  visitor is shown the page for an unusable link. With the limits of the
+  next step it becomes a page saying to try later, since the link is still
+  good.
+- **Still to come in this phase,** and so true of no build until then:
+  the rule on requests that other pages cause, without which another site
+  can make a visitor's browser confirm a link; the removal of blue's
+  cookie before forwarding; the framing header.
+
 ## 7. What each machine holds
 
 | | Admin host | Red portal | Blue portal |
