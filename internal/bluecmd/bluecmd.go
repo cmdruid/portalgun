@@ -1,5 +1,5 @@
 // Package bluecmd is the portal-blue program (SPEC §9): `init`, `run`,
-// `names` and the `link` commands. It is a package so that tests can run the
+// `names`, the `link` commands and `register`. It is a package so that tests can run the
 // program in-process.
 //
 // Nothing it prints repeats an argument, a file's content or what the
@@ -49,7 +49,7 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -78,6 +78,9 @@ type Options struct {
 	// AccountFile returns the machine's account file. Nil means
 	// /etc/passwd.
 	AccountFile func() ([]byte, error)
+	// Listeners returns the machine's listening TCP sockets. Nil means the
+	// kernel's tables.
+	Listeners func() ([]blue.Socket, error)
 }
 
 // MainOptions is MainContext with opts.
@@ -106,6 +109,8 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 			return cmdLinkRevoke(ctx, args[2:], stdout, stderr)
 		}
 		return usage(stderr)
+	case "register":
+		return cmdRegister(ctx, args[1:], stdout, stderr)
 	default:
 		return usage(stderr)
 	}
@@ -346,6 +351,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		Log:         logger,
 		Alarm:       alarm,
 		AccountFile: opts.AccountFile,
+		Listeners:   opts.Listeners,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "the portal cannot start from this state directory"))
@@ -409,7 +415,8 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 // controlHandler answers the control socket's requests: names from the
 // portal's overview, for any caller the socket admits; link-new, link-list,
 // link-revoke and link-revoke-all by blue's one rule of who may manage a
-// name's links, with the caller the kernel named.
+// name's links, with the caller the kernel named; register and
+// register-cancel by blue's rules of a request, with that caller too.
 func controlHandler(b *blue.Blue) control.Handler {
 	return func(c control.Caller, r control.Request) []byte {
 		switch r.Kind {
@@ -435,6 +442,10 @@ func controlHandler(b *blue.Blue) control.Handler {
 				return refusalFor(err)
 			}
 			return answer((&control.LinkRevoked{Revoked: true, Sessions: v.Sessions, Saved: v.Saved}).Marshal())
+		case control.RequestRegister:
+			return registerAnswer(b, c, r)
+		case control.RequestRegisterCancel:
+			return cancelAnswer(b, c, r)
 		}
 		return nil
 	}
