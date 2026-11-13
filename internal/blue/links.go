@@ -129,19 +129,24 @@ const (
 // of n (SPEC §6, "A name's account"): g is the grant last accepted and now
 // blue's time, in seconds; caller is the account number the kernel reported
 // and self blue's own; accounts returns the machine's account file, and is
-// called only when the rule needs it.
+// called only when the rule needs it; making says that a link is to be
+// made, rather than listed or revoked.
 //
-// The name must be a static link entry of a grant in force. Then root and
+// The name must be a static link entry of g, and, to make a link, g must be
+// in force at now. Listing and revoking go by g whatever its expiry: the
+// links of a name whose grant has expired come back with a fresh grant of
+// the same entry, so their owner must be able to see and end them
+// meanwhile. Then root and
 // blue's own account may; and the name's account may, if the entry has
 // one, the caller's number is its number, and the account file holds that
 // number under that name and no other (accountHolds). Root and blue's own
 // account are told when the name is not a link name in force; anyone else
 // gets one answer for every refusal (SPEC §6: "an account asking about a
 // name it does not own is told only that it may not").
-func mayManageLinks(g *grant.Grant, now int64, n names.Name, caller, self uint32, accounts func() []byte) (linkVerdict, *grant.Entry) {
+func mayManageLinks(g *grant.Grant, now int64, n names.Name, caller, self uint32, accounts func() []byte, making bool) (linkVerdict, *grant.Entry) {
 	privileged := caller == 0 || caller == self
 	var e *grant.Entry
-	if g != nil && now < g.Expires {
+	if g != nil && (!making || now < g.Expires) {
 		if x, ok := lookupServed(g, n); ok && x.Mode == grant.ModeLink {
 			e = x
 		}
@@ -380,11 +385,13 @@ func (p *portal) endLinks(f func(s *link.Store) ([]link.ID, bool), spare *tls.Co
 	return ended, found, saved
 }
 
-// mayManage applies mayManageLinks at blue's time now and turns its verdict
-// into the request's error. A name's account whose number has moved is
-// logged, and alarmed once for the name until a new grant is accepted.
-func (p *portal) mayManage(caller uint32, name names.Name, now time.Time) error {
-	v, e := mayManageLinks(p.grant.Load(), now.Unix(), name, caller, p.selfUID(), p.accountFile)
+// mayManage applies mayManageLinks to the grant last accepted at blue's time
+// now and turns its verdict into the request's error. A name's account
+// whose number has moved is logged, and alarmed once for the name until a
+// new grant is accepted. The caller holds judge, under which the grant last
+// accepted changes.
+func (p *portal) mayManage(caller uint32, name names.Name, now time.Time, making bool) error {
+	v, e := mayManageLinks(p.accepted, now.Unix(), name, caller, p.selfUID(), p.accountFile, making)
 	switch v {
 	case linkNotLinkName:
 		return ErrNotLinkName
@@ -406,7 +413,7 @@ func (p *portal) newLink(caller uint32, name names.Name, o link.Options) (LinkMa
 	p.judge.Lock()
 	defer p.judge.Unlock()
 	now := p.timeNow()
-	if err := p.mayManage(caller, name, now); err != nil {
+	if err := p.mayManage(caller, name, now, true); err != nil {
 		return LinkMade{}, err
 	}
 	var tok link.Token
@@ -447,8 +454,10 @@ func (p *portal) newLink(caller uint32, name names.Name, o link.Options) (LinkMa
 }
 
 func (p *portal) listLinks(caller uint32, name names.Name) (link.Listing, error) {
+	p.judge.Lock()
+	defer p.judge.Unlock()
 	now := p.timeNow()
-	if err := p.mayManage(caller, name, now); err != nil {
+	if err := p.mayManage(caller, name, now, false); err != nil {
 		return link.Listing{}, err
 	}
 	p.lmu.Lock()
@@ -457,7 +466,9 @@ func (p *portal) listLinks(caller uint32, name names.Name) (link.Listing, error)
 }
 
 func (p *portal) revokeLink(caller uint32, name names.Name, id link.ID) (Revoked, error) {
-	if err := p.mayManage(caller, name, p.timeNow()); err != nil {
+	p.judge.Lock()
+	defer p.judge.Unlock()
+	if err := p.mayManage(caller, name, p.timeNow(), false); err != nil {
 		return Revoked{}, err
 	}
 	if !id.Valid() {
@@ -472,7 +483,9 @@ func (p *portal) revokeLink(caller uint32, name names.Name, id link.ID) (Revoked
 }
 
 func (p *portal) revokeLinks(caller uint32, name names.Name) (Revoked, error) {
-	if err := p.mayManage(caller, name, p.timeNow()); err != nil {
+	p.judge.Lock()
+	defer p.judge.Unlock()
+	if err := p.mayManage(caller, name, p.timeNow(), false); err != nil {
 		return Revoked{}, err
 	}
 	ended, _, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) { return s.RevokeAll(name), true }, nil)

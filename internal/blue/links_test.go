@@ -85,42 +85,57 @@ func TestMayManageLinks(t *testing.T) {
 		caller uint32
 		passwd string
 		want   linkVerdict
+		manage bool // listing or revoking, not making
 	}{
 		// Proves SPEC §6: root may make links for a link name.
-		{"root", g, "wiki.example.test", 0, passwdSample, linkAllowed},
+		{"root", g, "wiki.example.test", 0, passwdSample, linkAllowed, false},
 		// Proves SPEC §6: blue's own account may make links for a link name.
-		{"blue's own", g, "wiki.example.test", self, passwdSample, linkAllowed},
+		{"blue's own", g, "wiki.example.test", self, passwdSample, linkAllowed, false},
 		// Proves SPEC §6: the name's account may make links for it.
-		{"owner", g, "wiki.example.test", 1001, passwdSample, linkAllowed},
+		{"owner", g, "wiki.example.test", 1001, passwdSample, linkAllowed, false},
 		// Proves SPEC §6: the owner's number is refused when the account file gives it to another name.
-		{"owner number, other name", g, "wiki.example.test", 1001, moved, linkAccountMoved},
+		{"owner number, other name", g, "wiki.example.test", 1001, moved, linkAccountMoved, false},
 		// Proves SPEC §6: the owner's number is refused when the account file cannot be read.
-		{"owner, no account file", g, "wiki.example.test", 1001, "", linkAccountMoved},
+		{"owner, no account file", g, "wiki.example.test", 1001, "", linkAccountMoved, false},
 		// Proves SPEC §6: a bystander is told only that it may not.
-		{"bystander", g, "wiki.example.test", 1002, passwdSample, linkNotAllowed},
+		{"bystander", g, "wiki.example.test", 1002, passwdSample, linkNotAllowed, false},
 		// Proves SPEC §6: a link name with no account can have links made only by root and blue's own account.
-		{"no account, bystander", g, "bare.example.test", 1001, passwdSample, linkNotAllowed},
+		{"no account, bystander", g, "bare.example.test", 1001, passwdSample, linkNotAllowed, false},
 		// Proves SPEC §6: root may make links for a link name with no account.
-		{"no account, root", g, "bare.example.test", 0, passwdSample, linkAllowed},
+		{"no account, root", g, "bare.example.test", 0, passwdSample, linkAllowed, false},
 		// Proves SPEC §6: an open name has no links; root is told so.
-		{"open name, root", g, "app.example.test", 0, passwdSample, linkNotLinkName},
+		{"open name, root", g, "app.example.test", 0, passwdSample, linkNotLinkName, false},
 		// Proves SPEC §6: an open name has no links; a bystander is told only that it may not.
-		{"open name, bystander", g, "app.example.test", 1001, passwdSample, linkNotAllowed},
+		{"open name, bystander", g, "app.example.test", 1001, passwdSample, linkNotAllowed, false},
 		// Proves SPEC §6: an unknown name; blue's own account is told it is not a link name in force.
-		{"unknown, blue's own", g, "nope.example.test", self, passwdSample, linkNotLinkName},
+		{"unknown, blue's own", g, "nope.example.test", self, passwdSample, linkNotLinkName, false},
 		// Proves SPEC §6: an unknown name; anyone else is told only that it may not.
-		{"unknown, bystander", g, "nope.example.test", 1002, passwdSample, linkNotAllowed},
+		{"unknown, bystander", g, "nope.example.test", 1002, passwdSample, linkNotAllowed, false},
 		// Proves SPEC §6: a name whose grant has expired is not a link name in force, even for its owner.
-		{"expired, owner", expired, "wiki.example.test", 1001, passwdSample, linkNotAllowed},
+		{"expired, owner", expired, "wiki.example.test", 1001, passwdSample, linkNotAllowed, false},
 		// Proves SPEC §6: a name whose grant has expired is not a link name in force; root is told so.
-		{"expired, root", expired, "wiki.example.test", 0, passwdSample, linkNotLinkName},
+		{"expired, root", expired, "wiki.example.test", 0, passwdSample, linkNotLinkName, false},
 		// Proves SPEC §6: with no grant at all, nothing is a link name in force.
-		{"no grant", nil, "wiki.example.test", 1001, passwdSample, linkNotAllowed},
+		{"no grant", nil, "wiki.example.test", 1001, passwdSample, linkNotAllowed, false},
+		// Proves SPEC §6: the owner may list and revoke the links of a name of the grant last accepted when that grant has expired.
+		{"expired, owner manages", expired, "wiki.example.test", 1001, passwdSample, linkAllowed, true},
+		// Proves SPEC §6: root may list and revoke the links of a name of the grant last accepted when that grant has expired.
+		{"expired, root manages", expired, "wiki.example.test", 0, passwdSample, linkAllowed, true},
+		// Proves SPEC §6: a bystander may not list or revoke links under an expired grant either.
+		{"expired, bystander manages", expired, "wiki.example.test", 1002, passwdSample, linkNotAllowed, true},
+		// Proves SPEC §6: the owner's number moved is refused when managing too.
+		{"expired, moved owner manages", expired, "wiki.example.test", 1001, moved, linkAccountMoved, true},
+		// Proves SPEC §6: an open name of an expired grant has no links to manage; root is told so.
+		{"expired, open name, root manages", expired, "app.example.test", 0, passwdSample, linkNotLinkName, true},
+		// Proves SPEC §6: with no grant at all, there is nothing to manage.
+		{"no grant, root manages", nil, "wiki.example.test", 0, passwdSample, linkNotLinkName, true},
+		// Proves SPEC §6: a grant in force is managed as it is made under.
+		{"owner manages", g, "wiki.example.test", 1001, passwdSample, linkAllowed, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			read := 0
 			accounts := func() []byte { read++; return []byte(c.passwd) }
-			got, _ := mayManageLinks(c.g, now, mustName(t, c.n), c.caller, self, accounts)
+			got, _ := mayManageLinks(c.g, now, mustName(t, c.n), c.caller, self, accounts, !c.manage)
 			if got != c.want {
 				t.Fatalf("verdict %v; want %v", got, c.want)
 			}

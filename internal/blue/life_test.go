@@ -1265,6 +1265,50 @@ func TestTooManySessionsOnOneConnection(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6: while a name's grant has expired, its account, root and
+// blue's own account can still list and revoke its links under the grant
+// last accepted, which a fresh grant with the same entry would bring back;
+// no link can be made until a grant is in force again.
+func TestManageLinksUnderExpiredGrant(t *testing.T) {
+	w := startLife(t, nil)
+	w.sendAccepted(t, w.entries, func(g *grant.Grant) { g.Expires = g.Signed + 3600 })
+	app := mustName(t, linkHost)
+	o := link.DefaultOptions()
+	o.TTL = link.MaxTTL
+	first, err := w.blue.NewLink(ownerUID, app, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := w.blue.NewLink(ownerUID, app, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.clock.Advance(2 * time.Hour)
+	testutil.Eventually(t, within, "the grant expired", func() bool { return w.blue.impl.inForce() == nil })
+	l, err := w.blue.Links(ownerUID, app)
+	if err != nil || len(l.Links) != 2 {
+		t.Fatalf("the owner's listing under an expired grant: %d links, %v", len(l.Links), err)
+	}
+	if _, err := w.blue.RevokeLink(ownerUID, app, link.ID(first.ID)); err != nil {
+		t.Fatalf("the owner's revocation under an expired grant: %v", err)
+	}
+	if _, err := w.blue.RevokeLinks(selfUID, app); err != nil {
+		t.Fatalf("blue's own revocation of all under an expired grant: %v", err)
+	}
+	if l, err := w.blue.Links(0, app); err != nil || len(l.Links) != 0 {
+		t.Fatalf("root's listing after the revocations: %d links (%s), %v", len(l.Links), second.ID, err)
+	}
+	if _, err := w.blue.RevokeLink(otherUID, app, link.ID(first.ID)); !errors.Is(err, ErrLinkNotAllowed) {
+		t.Fatalf("a bystander's revocation: %v", err)
+	}
+	if _, err := w.blue.NewLink(ownerUID, app, o); !errors.Is(err, ErrLinkNotAllowed) {
+		t.Fatalf("the owner made a link under an expired grant: %v", err)
+	}
+	if _, err := w.blue.NewLink(selfUID, app, o); !errors.Is(err, ErrNotLinkName) {
+		t.Fatalf("blue's own account made a link under an expired grant: %v", err)
+	}
+}
+
 // Proves SPEC §6: the request that brings a ninth session to one
 // connection gets no answer at all: the handler aborts, as it does wherever
 // there is nobody to answer, and writes nothing on the closed connection.
