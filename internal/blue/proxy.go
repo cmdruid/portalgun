@@ -124,7 +124,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if e.Mode == grant.ModeLink {
-		fw, ok := h.linkName(w, r, name)
+		fw, ok := h.linkName(w, r, name, up == upgradeWebSocket)
 		if !ok {
 			return
 		}
@@ -362,7 +362,7 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 		Transport:      t,
 		FlushInterval:  -1,
 		ErrorLog:       log.New(io.Discard, "", 0),
-		ModifyResponse: modifyResponse,
+		ModifyResponse: f.modifyResponse,
 		ErrorHandler:   f.failed,
 	}
 	return f
@@ -404,11 +404,18 @@ func rewrite(pr *httputil.ProxyRequest) {
 		pr.Out.Header.Set(headerLink, string(ex.session.Link))
 		pr.Out.Header.Set(headerPayload, ex.session.Payload)
 		pr.Out.Header.Set(headerSession, string(ex.session.ID))
+		// The session cookie is blue's alone: the service never sees it.
+		// Every other cookie passes as it came (SPEC §6).
+		if c := link.WithoutSession(pr.Out.Header["Cookie"]); c != nil {
+			pr.Out.Header["Cookie"] = c
+		} else {
+			delete(pr.Out.Header, "Cookie")
+		}
 	}
 }
 
 // modifyResponse sees a service's answer before anything of it is written.
-func modifyResponse(res *http.Response) error {
+func (f *forwarder) modifyResponse(res *http.Response) error {
 	ex := exchangeFrom(res.Request.Context())
 	if ex == nil {
 		return errNoPort
@@ -418,6 +425,10 @@ func modifyResponse(res *http.Response) error {
 	if res.StatusCode == http.StatusSwitchingProtocols && (!ex.websocket || !isWebSocketAnswer(res.Header)) {
 		return errSwitch
 	}
+	// On a link name, a 101 included.
+	if ex.session != nil {
+		f.linkAnswer(res.Header, ex.name)
+	}
 	// An answer the service sent without a content type goes without one:
 	// a nil value keeps the server from guessing one from the body. (Date is
 	// still added when the service sent none; that is the server's, and
@@ -426,6 +437,52 @@ func modifyResponse(res *http.Response) error {
 		ex.w.Header()["Content-Type"] = nil
 	}
 	return nil
+}
+
+// The fixed words by which the log names what blue changed in a service's
+// answer on a link name.
+const (
+	ruleServiceCookie = "service set a cookie of blue's"
+	ruleServiceAnswer = "service sent X-Portalgun-Answer"
+)
+
+// framePolicy is the content policy line blue adds to every answer of a
+// service on a link name: only the name's own pages may frame it (SPEC §6,
+// "Before phase B is built", item 7).
+const framePolicy = "frame-ancestors 'self'"
+
+// linkAnswer is what blue does to a service's answer on a link name, a
+// WebSocket's 101 included (SPEC §6). Every Set-Cookie line that would set a
+// cookie of blue's (link.SetsBlueCookie) is removed, and every other kept,
+// in its order. X-Portalgun-Answer is removed, in any case, so that a
+// script can trust it to be blue's. One line of framePolicy is added beside
+// whatever content policy the service sent, never in its place: a browser
+// applies every policy it is given, so the line can only narrow. A removal
+// is logged by its rule's fixed word, never with the line.
+func (f *forwarder) linkAnswer(h http.Header, name names.Name) {
+	if lines, ok := h["Set-Cookie"]; ok {
+		kept := make([]string, 0, len(lines))
+		for _, l := range lines {
+			if !link.SetsBlueCookie(l) {
+				kept = append(kept, l)
+			}
+		}
+		if removed := len(lines) - len(kept); removed > 0 {
+			f.log.Warn("service answer changed", "name", name.String(), "rule", ruleServiceCookie, "lines", removed)
+			if len(kept) == 0 {
+				delete(h, "Set-Cookie")
+			} else {
+				h["Set-Cookie"] = kept
+			}
+		}
+	}
+	for k := range h {
+		if asciiFold(k, headerAnswer) {
+			delete(h, k)
+			f.log.Info("service answer changed", "name", name.String(), "rule", ruleServiceAnswer)
+		}
+	}
+	h.Add("Content-Security-Policy", framePolicy)
 }
 
 // failed answers a request that could not be forwarded, or whose answer was

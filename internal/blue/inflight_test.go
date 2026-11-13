@@ -139,6 +139,10 @@ func (m *h2Mux) send(id uint32, method, path, cookie string, body []byte) {
 	if body != nil {
 		fields = append(fields, [2]string{"content-type", "application/x-www-form-urlencoded"})
 	}
+	if method != "GET" && method != "HEAD" {
+		// What a browser sends with a form posted from the name's own page.
+		fields = append(fields, browserPostFields()...)
+	}
 	for _, f := range fields {
 		if err := m.enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]}); err != nil {
 			m.c.t.Fatal(err)

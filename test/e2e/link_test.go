@@ -299,7 +299,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	}
 
 	// Proves SPEC §6: confirming answers 303 to / with the session cookie and its attributes exactly.
-	resp, _ := send("POST", "https://"+linkName+"/.portalgun/link", "t="+token, nil)
+	resp, _ := send("POST", "https://"+linkName+"/.portalgun/link", "t="+token, http.Header{"Sec-Fetch-Site": {"same-origin"}, "Origin": {"null"}})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Fatalf("confirming: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
@@ -354,7 +354,7 @@ func TestLinkEndToEnd(t *testing.T) {
 		t.Fatalf("without the session: %d %q", resp.StatusCode, body)
 	}
 	// Proves SPEC §6: a link of one use cannot be confirmed a second time.
-	resp, body = send("POST", "https://"+linkName+"/.portalgun/link", "t="+token, nil)
+	resp, body = send("POST", "https://"+linkName+"/.portalgun/link", "t="+token, http.Header{"Sec-Fetch-Site": {"same-origin"}, "Origin": {"null"}})
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "This link cannot be used") {
 		t.Fatalf("a second confirmation: %d %q", resp.StatusCode, body)
 	}

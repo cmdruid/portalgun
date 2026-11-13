@@ -111,10 +111,34 @@ func (f *fixture) rawTo(t *testing.T, host string) *rawConn {
 	return &rawConn{t: t, tc: tc, br: bufio.NewReader(tc)}
 }
 
+// browserPostFields are the fetch headers a browser sends with a form
+// posted from the name's own page under the confirmation page's policy
+// (SPEC §6: "Under that policy both browsers send the confirmation with
+// Origin: null", and Sec-Fetch-Site: same-origin), in HTTP/2's spelling.
+func browserPostFields() [][2]string {
+	return [][2]string{{"sec-fetch-site", "same-origin"}, {"sec-fetch-mode", "navigate"}, {"sec-fetch-dest", "document"}, {"origin", "null"}}
+}
+
+// browserPost returns the same fetch headers as a header.
+func browserPost() http.Header {
+	h := http.Header{}
+	for _, f := range browserPostFields() {
+		h.Add(f[0], f[1])
+	}
+	return h
+}
+
 // request is an HTTP/1.1 request written out, with one Cookie line for each
-// of cookies (each a session cookie's value) and body as a form.
+// of cookies (each a session cookie's value) and body as a form. A method
+// other than GET and HEAD carries what a browser sends with a form posted
+// from the name's own page (browserPostFields).
 func request(method, host, path, body string, cookies ...string) string {
 	s := method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\n"
+	if method != "GET" && method != "HEAD" {
+		for _, f := range browserPostFields() {
+			s += f[0] + ": " + f[1] + "\r\n"
+		}
+	}
 	for _, c := range cookies {
 		s += "Cookie: " + link.CookieName + "=" + c + "\r\n"
 	}

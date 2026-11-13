@@ -188,6 +188,11 @@ func (l *lifeWorld) send(client *http.Client, method, path, body, cookie string)
 	if cookie != "" {
 		req.Header.Set("Cookie", lifeCookie+"="+cookie)
 	}
+	if method == "POST" {
+		// What a browser sends with a form posted from the name's own page.
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Origin", "null")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		l.t.Fatalf("%s %s: %v", method, path, err)

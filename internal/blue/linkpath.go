@@ -49,6 +49,7 @@ const (
 	ruleOwnPath         = "path is blue's own"
 	ruleNoSession       = "session required"
 	ruleTooManySessions = "too many sessions on one connection"
+	ruleOtherPage       = "request another page caused"
 )
 
 // The content policy of blue's own pages: nothing loaded, nothing run, no
@@ -71,6 +72,10 @@ const (
 	// counted just now (SPEC §6, "Before phase B is built", items 8 and 9).
 	pageTryLater = pageHead + `Try again later` + pageBody +
 		`<h1>Try again later</h1><p>This link is good, but it cannot be used just now. Try again in a few minutes.</p>` + pageEnd
+	// pageRefused answers a request that the rule on requests other pages
+	// cause refuses (SPEC §6, "What protects a link and its session").
+	pageRefused = pageHead + `Refused` + pageBody +
+		`<h1>Refused</h1><p>This request came from another site, and this page does not take those.</p>` + pageEnd
 	// pageSignedOut answers signing out.
 	pageSignedOut = pageHead + `Signed out` + pageBody +
 		`<h1>Signed out</h1><p>This browser no longer has access. A new link is needed to come back.</p>` + pageEnd
@@ -149,12 +154,26 @@ type forwarding struct {
 // exchange"). It answers every path under /.portalgun/ itself, and any
 // request without a live session; it returns the forwarding, and true, only
 // for a request to be forwarded. Blue's own answers are never registered
-// with their session, so ending it cannot cancel them.
+// with their session, so ending it cannot cancel them. upgrade says that
+// the request asks for an upgrade, which the request-shape rule has already
+// limited to a WebSocket's.
 //
-// The rule on requests that other pages cause, and the removal of blue's
-// cookie before forwarding, are a later step; they belong at the top of
-// this function and before the forward, respectively.
-func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Name) (forwarding, bool) {
+// Before anything else, on every path, the rule on requests that other
+// pages cause (link.Judge) is applied to the header lines exactly as
+// received: a request it refuses is answered 403 by blue, never reaches the
+// service, and changes nothing. Blue's cookie is removed from what is
+// forwarded in rewrite.
+func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Name, upgrade bool) (forwarding, bool) {
+	marks := link.Marks{
+		Site:   r.Header["Sec-Fetch-Site"],
+		Mode:   r.Header["Sec-Fetch-Mode"],
+		Dest:   r.Header["Sec-Fetch-Dest"],
+		Origin: r.Header["Origin"],
+	}
+	if v := link.Judge(name, r.Method, upgrade, marks); v != link.Allowed {
+		h.refused(w, r, name, v)
+		return forwarding{}, false
+	}
 	if isOwnPath(r.URL.Path) {
 		switch r.URL.Path {
 		case link.Path:
@@ -200,7 +219,22 @@ func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Na
 	return forwarding{}, false
 }
 
-// exchange answers /.portalgun/link: the confirmation page, the
+// refused answers a request that the rule on requests other pages cause
+// refuses: 403 with blue's page. An address that is the service's carries
+// X-Portalgun-Answer: refused; one under /.portalgun/ is never the
+// service's, and does not (SPEC §6, "Before phase B is built", item 7). The
+// log holds the rule's fixed word and the part of it that refused, never a
+// header's value.
+func (h *handler) refused(w http.ResponseWriter, r *http.Request, name names.Name, v link.Refused) {
+	h.fwd.log.Info("request answered by blue", "name", name.String(), "status", http.StatusForbidden,
+		"rule", ruleOtherPage, "reason", v.String())
+	if !isOwnPath(r.URL.Path) {
+		w.Header().Set(headerAnswer, "refused")
+	}
+	ownPage(w, http.StatusForbidden, pageRefused)
+}
+
+// exchange answers /.portalgun/link:the confirmation page, the
 // confirmation, or a refusal.
 func (h *handler) exchange(w http.ResponseWriter, r *http.Request, name names.Name) {
 	switch r.Method {

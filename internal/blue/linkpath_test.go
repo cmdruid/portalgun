@@ -140,6 +140,13 @@ func send(t *testing.T, c *http.Client, method, target, body string, header http
 	if body != "" {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
+	// A method other than GET and HEAD carries what a browser sends with a
+	// form posted from the name's own page, unless header says otherwise.
+	if _, given := header["Sec-Fetch-Site"]; method != "GET" && method != "HEAD" && !given {
+		for k, v := range browserPost() {
+			req.Header[k] = v
+		}
+	}
 	for k, v := range header {
 		req.Header[k] = v
 	}
@@ -481,8 +488,22 @@ func TestOpenNameUntouched(t *testing.T) {
 			}
 		}
 	}
+	// Proves SPEC §6: on an open name nothing is judged, a cookie of blue's name passes to the service as it came, and no content policy is added.
+	sent := link.CookieName + "=" + strings.Repeat("A", link.SecretLen) + "; other=1"
+	resp, body := send(t, c, "POST", "https://"+openHost+"/form", "a=1", http.Header{
+		"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"cors"}, "Origin": {"https://b.example.test"}, "Cookie": {sent},
+	})
+	if resp.StatusCode != http.StatusOK || body != "from the service" {
+		t.Fatalf("a request from another site on the open name: %d %q", resp.StatusCode, body)
+	}
+	if v := w.svc.last(t).header.Values("Cookie"); len(v) != 1 || v[0] != sent {
+		t.Fatalf("the open name's service received the cookies %q", v)
+	}
+	if v := resp.Header.Values("Content-Security-Policy"); len(v) != 0 {
+		t.Fatalf("a content policy was added to an open name's answer: %q", v)
+	}
 	// The open name's traffic used nothing of the link name's.
-	resp, _ := send(t, w.browser(linkHost, false), "POST", "https://"+linkHost+link.Path, "t="+token, nil)
+	resp, _ = send(t, w.browser(linkHost, false), "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("confirm: %d", resp.StatusCode)
 	}
