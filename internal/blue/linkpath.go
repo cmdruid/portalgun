@@ -191,8 +191,11 @@ func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Na
 		if s, ok := h.p.session(name, value, now); ok {
 			switch h.carries(r, name, s.ID) {
 			case seenTooMany:
-				// The connection is closed; there is nobody to answer.
-				return forwarding{}, false
+				// The connection is closed; there is nobody to answer. A
+				// handler that returned having written nothing would be
+				// answered 200 by the server, on the closed connection; this
+				// ends the request with no answer at all, as failed does.
+				panic(http.ErrAbortHandler)
 			case seenRecorded:
 				// The connection and the forward are recorded first, then the
 				// session is looked at again: a session ended between the two

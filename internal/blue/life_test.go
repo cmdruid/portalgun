@@ -1265,6 +1265,34 @@ func TestTooManySessionsOnOneConnection(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6: the request that brings a ninth session to one
+// connection gets no answer at all: the handler aborts, as it does wherever
+// there is nobody to answer, and writes nothing on the closed connection.
+func TestNinthSessionAborts(t *testing.T) {
+	w := startLife(t, nil)
+	reg := newBrowserConns()
+	c := pipeConn(t)
+	p := w.blue.impl
+	if !reg.add(c, mustName(t, linkHost), p.inForce) {
+		t.Fatal("the connection was not recorded")
+	}
+	for i := range maxConnSessions {
+		if reg.see(c, link.ID(strings.Repeat(strconv.Itoa(i), 32))) != seenRecorded {
+			t.Fatal("a session was not recorded")
+		}
+	}
+	_, token := w.makeLink(t, linkHost, link.DefaultOptions())
+	cookie := w.confirm(t, linkHost, token)
+	h := testHandler(w.fixture, time.Now, reg)
+	rec, aborted := serve(h, handlerRequest("GET", linkHost, "/", "", c, cookieLine(cookie)))
+	if !aborted {
+		t.Fatalf("the ninth session's request was not aborted; it was answered %d", rec.Code)
+	}
+	if rec.Body.Len() != 0 || rec.Flushed {
+		t.Fatal("something was written for the ninth session's request")
+	}
+}
+
 // Proves SPEC §6: the registry records the sessions each connection has
 // carried, closes the connections of an ended session whichever others they
 // carried, spares the one it is told to (forgetting the ended sessions on
