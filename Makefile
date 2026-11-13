@@ -16,8 +16,14 @@ PEBBLE   := github.com/letsencrypt/pebble/v2
 
 check: fmt-check vet staticcheck man test
 
+# The formatter is the one that came with the Go in use, so that it is found
+# when go is not on the PATH, and the check fails if it cannot be run: a
+# formatter that is missing must not pass for code that is formatted.
+GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
+
 fmt-check:
-	@out=$$(git ls-files -co --exclude-standard '*.go' | xargs -r gofmt -l); \
+	@test -x "$(GOFMT)" || { echo "fmt-check: no gofmt at $(GOFMT)"; exit 1; }; \
+	out=$$(git ls-files -co --exclude-standard '*.go' | xargs -r "$(GOFMT)" -l) || { echo "fmt-check: gofmt failed"; exit 1; }; \
 	if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
 
 vet:
