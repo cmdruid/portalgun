@@ -472,6 +472,41 @@ func cmdNameRm(r *runner, arg string) int {
 	return r.signAndPush(b.Red)
 }
 
+// parseLinkRevoke reads `link revoke --all <name>`. The admin cannot end a
+// single link; that is done on the private machine.
+func parseLinkRevoke(rest []string) parsed {
+	fs := newFlagSet("link revoke")
+	all := fs.Bool("all", false, "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || !*all || len(pos) != 1 {
+		return usageErr("")
+	}
+	name := pos[0]
+	return parsed{act: func(r *runner) int { return cmdLinkRevokeAll(r, name) }}
+}
+
+// cmdLinkRevokeAll ends every link and session of a link name by raising its
+// generation (SPEC §6 "Making a link"), then pushes as `name rm` does.
+func cmdLinkRevokeAll(r *runner, arg string) int {
+	n, err := r.reg.GetName(arg)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if n.Mode != grant.ModeLink {
+		return r.fail("refused: an open name has no links to end")
+	}
+	b, err := r.reg.GetBlue(n.Blue)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if _, err := r.reg.RaiseGeneration(n.Name, r.now()); err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("link revoke --all " + n.Name)
+	r.say("every link and session of %s ends when the portal receives the grant", n.Name)
+	return r.signAndPush(b.Red)
+}
+
 func cmdNameList(r *runner) int {
 	all, err := r.reg.ListNames("")
 	if err != nil {
