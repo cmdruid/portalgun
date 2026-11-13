@@ -614,8 +614,10 @@ func TestSessionCookie(t *testing.T) {
 		{"longer", []string{CookieName + "x=" + w + "; " + c}, v, true},
 		{"longer alone", []string{CookieName + "x=" + w}, "", false},
 		{"shorter beside", []string{"__Host-portalgun.sessio=" + w + "; " + c}, v, true},
-		// Proves SPEC §6: a line that does not parse could hide a second cookie.
-		{"unparsable", []string{c, "garbage"}, "", false},
+		// Proves SPEC §6: every other cookie passes as it came, so the form of another cookie cannot end a session.
+		{"beside odd cookies", []string{"garbage; x=\"a\\\"b\"; y=\xc3\xa9; =z; " + c + "; ;", "w"}, v, true},
+		// Proves SPEC §6: two are no session, whatever stands between them.
+		{"two around odd cookies", []string{c + "; garbage; y=\xc3\xa9", "x=\"; " + CookieName + "=" + w}, "", false},
 	} {
 		got, ok := SessionCookie(tc.lines)
 		if got != tc.want || ok != tc.ok {

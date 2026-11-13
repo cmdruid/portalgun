@@ -13,7 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"net/http"
+	"strings"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/names"
@@ -370,23 +370,24 @@ func Decode(b []byte) (*Store, error) { return decode(b) }
 // Cookie header lines. Exactly one cookie named CookieName, exactly, must
 // be present: none, or two or more, in one line or several, is no session
 // (SPEC §6).
+//
+// A line is split at its semicolons, and a cookie's name is what stands
+// before its first equals sign, as a browser writes them. Nothing else is
+// parsed, and no cookie's form is judged: another cookie, which the service
+// or a sibling name may have set with any value, cannot cost a visitor the
+// session. Blue alone reads this cookie, so this is its whole definition.
 func SessionCookie(cookieLines []string) (string, bool) {
 	value, found := "", false
 	for _, line := range cookieLines {
-		cs, err := http.ParseCookie(line)
-		if err != nil {
-			// A line that does not parse may hide a second session
-			// cookie: fail closed.
-			return "", false
-		}
-		for _, c := range cs {
-			if c.Name != CookieName {
+		for part := range strings.SplitSeq(line, ";") {
+			name, v, ok := strings.Cut(strings.Trim(part, " \t"), "=")
+			if !ok || name != CookieName {
 				continue
 			}
 			if found {
 				return "", false
 			}
-			value, found = c.Value, true
+			value, found = v, true
 		}
 	}
 	return value, found
