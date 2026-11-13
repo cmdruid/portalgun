@@ -388,6 +388,10 @@ func TestSameGrantFloodCostsNothing(t *testing.T) {
 	if l := len(f.log.all()) - lines; l > 10 {
 		t.Fatalf("%d log lines for %d deliveries of the grant in force", l, n)
 	}
+	// The grant is put in force a moment before its acceptance is logged,
+	// so the second line is waited for; a third would be seen with it, since
+	// every delivery before the last grant was judged before it.
+	testutil.Eventually(t, within, "the last grant's acceptance logged", func() bool { return f.log.count("grant accepted") >= 2 })
 	if c := f.log.count("grant accepted"); c != 2 {
 		t.Fatalf("%d grants logged as accepted; want 2", c)
 	}
