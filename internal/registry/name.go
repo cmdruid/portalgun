@@ -146,9 +146,9 @@ func CheckName(name, zone string, mode grant.Mode, port int, account *grant.Acco
 }
 
 // AddName registers a static name for blue portal blue, as pending, at time
-// at. A link name starts one above the highest generation the registry ever
-// gave that name (1 for a name never seen), an open name at 0. account may be
-// nil.
+// at. A link name's generation is the time at in seconds since 1970, or one
+// above the highest generation the registry ever gave that name if that is
+// not smaller; an open name's is 0. account may be nil.
 //
 // Refused: ErrInvalid for a name that is not valid (names.Parse), is not
 // exactly one label under the zone of the blue portal's red portal, has a
@@ -202,13 +202,7 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 		}
 		var gen uint64
 		if mode == grant.ModeLink {
-			var highest uint64
-			err := t.row(`SELECT highest FROM name_generation WHERE name = ?`, name).Scan(&highest)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			gen = highest + 1
-			if err := t.rememberGeneration(name, gen); err != nil {
+			if gen, err = t.newGeneration(name, 0, at); err != nil {
 				return err
 			}
 		}
@@ -229,11 +223,33 @@ func (t *tx) rememberGeneration(name string, gen uint64) error {
 	return err
 }
 
-// RaiseGeneration raises a link name's generation number by one, one above the
-// highest it ever had, and returns the new number (SPEC §6 "Making a link": a
-// change to the name ends its links). If the name is active its red portal
-// becomes pending. ErrNotFound if there is no such name; ErrInvalid if it is
-// not a link name.
+// nextGeneration is the generation a link name is given at time at: the time
+// itself, in seconds since 1970, or one above the larger of highest (the
+// highest the registry remembers for the name) and current (the name's
+// generation now) if that is not smaller. A registry restored from an older
+// copy forgets numbers it gave since, but the time has gone on past them all,
+// as long as the clock has not gone back. It is pure.
+func nextGeneration(highest, current uint64, at int64) uint64 {
+	return max(uint64(at), max(highest, current)+1)
+}
+
+// newGeneration gives name its next generation at time at (current is the
+// name's generation now, 0 for a name being added) and remembers it.
+func (t *tx) newGeneration(name string, current uint64, at int64) (uint64, error) {
+	var highest uint64
+	err := t.row(`SELECT highest FROM name_generation WHERE name = ?`, name).Scan(&highest)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	gen := nextGeneration(highest, current, at)
+	return gen, t.rememberGeneration(name, gen)
+}
+
+// RaiseGeneration gives a link name a new generation number and returns it
+// (SPEC §6 "Making a link": a change to the name ends its links): the time at
+// in seconds since 1970, or one above the highest the name ever had if that is
+// not smaller. If the name is active its red portal becomes pending.
+// ErrNotFound if there is no such name; ErrInvalid if it is not a link name.
 func (r *Registry) RaiseGeneration(name string, at int64) (uint64, error) {
 	if err := checkTime(at); err != nil {
 		return 0, err
@@ -247,13 +263,7 @@ func (r *Registry) RaiseGeneration(name string, at int64) (uint64, error) {
 		if n.Mode != grant.ModeLink {
 			return invalid("only a link name has links to end")
 		}
-		var highest uint64
-		err = t.row(`SELECT highest FROM name_generation WHERE name = ?`, name).Scan(&highest)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		out = max(highest, n.Generation) + 1
-		if err := t.rememberGeneration(name, out); err != nil {
+		if out, err = t.newGeneration(name, n.Generation, at); err != nil {
 			return err
 		}
 		if _, err := t.exec(`UPDATE name SET generation = ? WHERE name = ?`, out, name); err != nil {

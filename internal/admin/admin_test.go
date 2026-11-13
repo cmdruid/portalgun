@@ -644,7 +644,7 @@ func TestNameAddAndLists(t *testing.T) {
 	f.must(0, "name", "add", "two.example.test", "--blue", "b1", "--port", "81", "--mode", "open")
 }
 
-// Proves SPEC §6: `name add --mode link` records a link name with its account, and the grant carries the mode, the account by name and number, and generation 1.
+// Proves SPEC §6: `name add --mode link` records a link name with its account, and the grant carries the mode, the account by name and number, and as generation the time the name was added.
 func TestNameAddLink(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -657,6 +657,7 @@ func TestNameAddLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.addBlue("b1")
+	added := f.clk.Now().Unix()
 	r := f.must(0, "name", "add", "app.example.test", "--blue", "b1", "--mode", "link", "--port", "8080", "--account", "svc:1001")
 	if !strings.Contains(r.out, "the account svc makes") || strings.Contains(r.out, "whole internet") {
 		t.Fatalf("%q", r.out)
@@ -671,7 +672,8 @@ func TestNameAddLink(t *testing.T) {
 		t.Fatalf("grants: %+v", p.Grants)
 	}
 	e := p.Grants[0].Grant.Entries[0]
-	if e.Mode != grant.ModeLink || e.Generation != 1 || e.Account == nil || e.Account.Name != "svc" || e.Account.UID != 1001 {
+	// The generation is the time the name was added, a ten-digit number, and comes back whole from the pushed file.
+	if e.Mode != grant.ModeLink || e.Generation != uint64(added) || e.Generation < 1_000_000_000 || e.Account == nil || e.Account.Name != "svc" || e.Account.UID != 1001 {
 		t.Fatalf("entry: %+v", e)
 	}
 	// A link name may have no account: then only root makes its links.

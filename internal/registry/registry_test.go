@@ -159,7 +159,7 @@ func TestOpenKeepsEverything(t *testing.T) {
 		t.Fatalf("blue lost: %v", err)
 	}
 	n, err := r2.GetName("app.example.test")
-	if err != nil || n.State != StateActive || n.Generation != 1 || n.Account == nil || n.Account.UID != 1000 {
+	if err != nil || n.State != StateActive || n.Generation != 100 || n.Account == nil || n.Account.UID != 1000 {
 		t.Fatalf("name lost: %+v %v", n, err)
 	}
 	h, err := r2.History("app.example.test")
@@ -464,10 +464,10 @@ func TestNameRules(t *testing.T) {
 	if err := r.AddName("web.example.test", "blue1", open, 80, good, 10); err != nil {
 		t.Fatal(err)
 	}
-	// Proves SPEC §10: a link name starts at generation 1 and an open name at 0.
+	// Proves SPEC §10: a link name never seen starts at the generation that is the time it was added, and an open name at 0.
 	a, _ := r.GetName("app.example.test")
 	w, _ := r.GetName("web.example.test")
-	if a.Generation != 1 || w.Generation != 0 || a.State != StatePending || a.Kind != KindStatic || a.Added != 10 {
+	if a.Generation != 10 || w.Generation != 0 || a.State != StatePending || a.Kind != KindStatic || a.Added != 10 {
 		t.Fatalf("%+v %+v", a, w)
 	}
 	// Proves SPEC §10: only active names belong in a grant.

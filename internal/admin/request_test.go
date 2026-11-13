@@ -187,21 +187,24 @@ func TestRequestListHostUnreachable(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: request approve does what name add does with the request's values, with the same output, the same registry row and, once verified and pushed, a grant entry that carries the account by name and number and, for a link name, generation 1.
+// Proves SPEC §9: request approve does what name add does with the request's values, with the same output, the same registry row and, once verified and pushed, a grant entry that carries the account by name and number and, for a link name, as generation the time of the approval.
 func TestRequestApprove(t *testing.T) {
 	for _, row := range []struct {
 		mode grant.Mode
 		id   int
 		name string
 		acct string
-		gen  uint64
 	}{
-		{grant.ModeOpen, 1, "open1.example.test", "svc:1001", 0},
-		{grant.ModeLink, 2, "link1.example.test", "web:1002", 1},
+		{grant.ModeOpen, 1, "open1.example.test", "svc:1001"},
+		{grant.ModeLink, 2, "link1.example.test", "web:1002"},
 	} {
 		t.Run(string(row.mode), func(t *testing.T) {
 			w, reqs := requestWorld(t)
 			q := reqs[row.id-1]
+			gen := uint64(0)
+			if row.mode == grant.ModeLink {
+				gen = uint64(w.nowUnix())
+			}
 			got := w.must(0, "request", "approve", "b1", reqID(row.id))
 			// The same values by name add, in a second fixture whose portal b1 is paired alike.
 			w2 := newWorld(t)
@@ -243,7 +246,7 @@ func TestRequestApprove(t *testing.T) {
 						continue
 					}
 					found = true
-					if e.Mode != row.mode || e.Port != q.Port || e.Generation != row.gen || e.Account == nil ||
+					if e.Mode != row.mode || e.Port != q.Port || e.Generation != gen || e.Account == nil ||
 						e.Account.Name != q.Account.Name || e.Account.UID != q.Account.UID {
 						t.Fatalf("entry %+v", e)
 					}
