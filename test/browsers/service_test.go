@@ -5,6 +5,7 @@ package browsers
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,6 +22,13 @@ type service struct {
 	probed  bool
 	press   pressRecord
 	results chan []byte
+	links   []linkRequest // requests that reached the link name
+}
+
+// linkRequest is one request the service received on the link name.
+type linkRequest struct {
+	Path   string
+	Header http.Header
 }
 
 // pressRecord is what the service saw of the form page and what follows it.
@@ -41,7 +49,7 @@ func newService() *service { return &service{results: make(chan []byte, 4)} }
 func (s *service) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.small, s.forged, s.probed, s.press = nil, nil, false, pressRecord{}
+	s.small, s.forged, s.probed, s.press, s.links = nil, nil, false, pressRecord{}, nil
 	for len(s.results) > 0 {
 		<-s.results
 	}
@@ -66,6 +74,34 @@ var frames = websocket.Codec{
 }
 
 func (s *service) handler() http.Handler {
+	open := s.nameHandler()
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if host != linkGateName {
+			open.ServeHTTP(rw, r)
+			return
+		}
+		s.mu.Lock()
+		s.links = append(s.links, linkRequest{Path: r.URL.Path, Header: r.Header.Clone()})
+		s.mu.Unlock()
+		rw.Header().Set("Cache-Control", "no-store")
+		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(rw, `<!doctype html><meta charset="utf-8"><title>service</title><p>service-page-ok</p>`)
+	})
+}
+
+// linkRequests is a copy of what the service received on the link name.
+func (s *service) linkRequests() []linkRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]linkRequest(nil), s.links...)
+}
+
+// nameHandler serves the open name.
+func (s *service) nameHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/{$}", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")

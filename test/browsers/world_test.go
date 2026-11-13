@@ -17,21 +17,29 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
+	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/redcmd"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-const gateName = "gate.example.test"
+const (
+	gateName = "gate.example.test"
+	// linkGateName is served in link mode, for the account svc.
+	linkGateName = "links.example.test"
+	svcUID       = 4321
+)
 
 var (
 	resolver  *testutil.DNS
@@ -181,6 +189,9 @@ type world struct {
 	svc     *service
 	redLog  syncBuffer
 	blueLog syncBuffer
+	// linkNew makes a link on linkGateName as its account, with
+	// `portal-blue link new`; it returns the link's address and identifier.
+	linkNew func(t *testing.T) (address, id string)
 }
 
 // startWorld sets up the three programs the way an operator would and
@@ -192,6 +203,22 @@ func startWorld(t *testing.T) *world {
 	t.Cleanup(func() { cancel(); running.Wait() })
 
 	w := &world{svc: newService()}
+
+	// The control socket's caller is the account the test plays while a
+	// command runs, and the account file is the test's own.
+	var playing atomic.Int64
+	playing.Store(-1)
+	opts := bluecmd.Options{
+		Caller: func(c *net.UnixConn) (control.Caller, bool) {
+			if v := playing.Load(); v >= 0 {
+				return control.Caller{UID: uint32(v)}, true
+			}
+			return control.PeerCaller(c)
+		},
+		AccountFile: func() ([]byte, error) {
+			return []byte("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"), nil
+		},
+	}
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
@@ -269,7 +296,7 @@ func startWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	var bout bytes.Buffer
-	code = bluecmd.MainContext(ctx, []string{"init", invite, "--agree-tos", "--state", blueState,
+	code = bluecmd.MainOptions(ctx, opts, []string{"init", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")},
 		strings.NewReader(""), &bout, &bout)
@@ -281,23 +308,43 @@ func startWorld(t *testing.T) *world {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &w.blueLog)
 	}()
 
-	out = must(0, "name", "add", gateName, "--blue", "private", "--mode", "open", "--port", port)
-	var caaValue string
-	prefix := gateName + ". CAA 0 issue "
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, prefix) {
-			caaValue = strings.Trim(strings.TrimPrefix(line, prefix), `"`)
+	addName := func(name string, args ...string) {
+		out := must(0, append([]string{"name", "add", name, "--blue", "private", "--port", port}, args...)...)
+		var caaValue string
+		prefix := name + ". CAA 0 issue "
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, prefix) {
+				caaValue = strings.Trim(strings.TrimPrefix(line, prefix), `"`)
+			}
 		}
+		if caaValue == "" {
+			t.Fatalf("name add printed no CAA record:\n%s", out)
+		}
+		dns.publish(name, caaValue)
+		must(0, "name", "verify", name)
 	}
-	if caaValue == "" {
-		t.Fatalf("name add printed no CAA record:\n%s", out)
+	addName(gateName, "--mode", "open")
+	addName(linkGateName, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+
+	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkGateName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
+	linkIdentifier := regexp.MustCompile(`link ([0-9a-f]{32}), expires `)
+	w.linkNew = func(t *testing.T) (string, string) {
+		t.Helper()
+		playing.Store(svcUID)
+		defer playing.Store(-1)
+		var lout, lerr bytes.Buffer
+		code := bluecmd.MainOptions(ctx, opts, []string{"link", "new", linkGateName, "--socket", socket},
+			strings.NewReader(""), &lout, &lerr)
+		m, id := linkAddress.FindStringSubmatch(lout.String()), linkIdentifier.FindStringSubmatch(lerr.String())
+		if code != 0 || m == nil || id == nil {
+			t.Fatalf("link new: exit %d, stdout %q, stderr %q", code, lout.String(), lerr.String())
+		}
+		return m[1], id[1]
 	}
-	dns.publish(gateName, caaValue)
-	must(0, "name", "verify", gateName)
 
 	roots, err := authority.IssuerRoots()
 	if err != nil {
@@ -311,16 +358,22 @@ func startWorld(t *testing.T) *world {
 		ForceAttemptHTTP2: true,
 	}}
 	defer client.CloseIdleConnections()
-	testutil.Eventually(t, 90*time.Second, "the name to be served", func() bool {
-		stillRunning()
-		resp, err := client.Get("https://" + gateName + "/ping")
-		if err != nil {
-			client.CloseIdleConnections()
-			return false
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		return resp.StatusCode == 200
-	})
+	served := func(name, path string, status int) {
+		testutil.Eventually(t, 90*time.Second, name+" to be served", func() bool {
+			stillRunning()
+			resp, err := client.Get("https://" + name + path)
+			if err != nil {
+				client.CloseIdleConnections()
+				return false
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return resp.StatusCode == status
+		})
+	}
+	served(gateName, "/ping", 200)
+	// A link name answers 401 to a request without a session; the service
+	// hears nothing of it.
+	served(linkGateName, "/", 401)
 	return w
 }
