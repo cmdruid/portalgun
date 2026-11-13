@@ -38,13 +38,15 @@ const (
 
 // requestFacts is what the admin knows of a request beyond the request
 // itself: the zone of the portal's red portal, whether the name exists
-// already, whether the registry saw the request's identifier for that portal
-// with other content, and the admin's clock (Unix seconds).
+// already, whether it is held back from the asking portal, whether the
+// registry saw the request's identifier for that portal with other content,
+// and the admin's clock (Unix seconds).
 type requestFacts struct {
-	Zone   string
-	Exists bool
-	Reused bool
-	Now    int64
+	Zone     string
+	Exists   bool
+	HeldBack bool
+	Reused   bool
+	Now      int64
 }
 
 // lapsed reports whether a request made at made has lapsed at now: it was
@@ -55,9 +57,10 @@ func lapsed(made, now int64) bool { return made <= now-requestLapse }
 // approved as it stands, else the fixed reason it could not. A request whose
 // identifier was used before for other content cannot, nor one that has
 // lapsed; then it applies the rules `name add` applies to what an operator
-// types, by the registry's own check of a name's values and place, and then
-// whether the name exists already. It is pure: it looks at no file, and the
-// reason never holds any part of the request.
+// types, by the registry's own check of a name's values and place, then
+// whether the name exists already, and then whether it is held back from the
+// asking portal, in the registry's own words. It is pure: it looks at no
+// file, and the reason never holds any part of the request.
 func judgeRequest(q grant.Request, f requestFacts) string {
 	if f.Reused {
 		return reasonReused
@@ -72,7 +75,24 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 	if f.Exists {
 		return msgNameExists
 	}
+	if f.HeldBack {
+		return strings.TrimPrefix(registry.ErrHeldBack.Error(), "registry: ")
+	}
 	return ""
+}
+
+// requestFactsOf gathers from the registry what judgeRequest needs to know of
+// request q of blue portal blue, beyond zone, reused and now.
+func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool, now int64) (requestFacts, error) {
+	exists, err := r.nameExists(q.Name)
+	if err != nil {
+		return requestFacts{}, err
+	}
+	held, err := r.reg.HeldBackFor(q.Name, blue)
+	if err != nil {
+		return requestFacts{}, err
+	}
+	return requestFacts{Zone: zone, Exists: exists, HeldBack: held, Reused: reused, Now: now}, nil
 }
 
 // approveRefusal says whether a request may be approved from what reading
@@ -201,7 +221,7 @@ func (r *runner) cmdRequestList(pos []string) int {
 				if !reused && slices.Contains(dismissed, q.ID) {
 					continue
 				}
-				exists, err := r.nameExists(q.Name)
+				f, err := r.requestFactsOf(q, p.blue.Name, rr.red.Zone, reused, r.now())
 				if err != nil {
 					return r.regErr(err)
 				}
@@ -210,7 +230,6 @@ func (r *runner) cmdRequestList(pos []string) int {
 						return r.regErr(err)
 					}
 				}
-				f := requestFacts{Zone: rr.red.Zone, Exists: exists, Reused: reused, Now: r.now()}
 				r.say("%s", requestLine(p.blue.Name, q, judgeRequest(q, f)))
 			}
 		}
@@ -314,11 +333,11 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 	if m != registry.RequestListed {
 		return r.fail(msgListFirst)
 	}
-	exists, err := r.nameExists(q.Name)
+	f, err := r.requestFactsOf(q, blue, red.Zone, false, now)
 	if err != nil {
 		return r.regErr(err)
 	}
-	if reason := judgeRequest(q, requestFacts{Zone: red.Zone, Exists: exists, Now: now}); reason != "" {
+	if reason := judgeRequest(q, f); reason != "" {
 		return r.fail(msgReqNotValid + reason)
 	}
 	r.say("%s", approvingLine(q))

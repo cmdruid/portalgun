@@ -81,6 +81,49 @@ func TestJudgeRequest(t *testing.T) {
 	}
 }
 
+func TestJudgeRequestHeldBack(t *testing.T) {
+	good := req(1, "a.example.test", grant.ModeOpen, 8080, "svc", 1001)
+	bad := good
+	bad.Port = 0
+	for _, row := range []struct {
+		q    grant.Request
+		f    requestFacts
+		want string
+	}{
+		// Proves SPEC §5 and §6: a name held back from the asking portal is not valid, in the registry's own words.
+		{good, requestFacts{Zone: testZone, HeldBack: true, Now: judgeNow}, "name is held back"},
+		// Proves SPEC §6: a request that breaks a rule of a name is said to break it before being held back.
+		{bad, requestFacts{Zone: testZone, HeldBack: true, Now: judgeNow}, "a port is 1 to 65535"},
+		// Proves SPEC §6: a name that is not held back is not refused for it.
+		{good, requestFacts{Zone: testZone, Now: judgeNow}, ""},
+	} {
+		if got := judgeRequest(row.q, row.f); got != row.want {
+			t.Errorf("%+v: got %q, want %q", row.f, got, row.want)
+		}
+	}
+}
+
+// Proves SPEC §5 and §6: request list marks a request for a name held back from the asking portal, and request approve refuses it with the same reason and changes nothing, while the portal that held the name may still be given it.
+func TestRequestHeldBackName(t *testing.T) {
+	w := newWorld(t)
+	w.must(0, "name", "rm", "app.example.test")
+	other := req(1, "app.example.test", grant.ModeOpen, 8080, "svc", 1001) // asked by b2
+	own := req(2, "app.example.test", grant.ModeOpen, 8080, "svc", 1001)   // asked by b1, which held it
+	w.clk.Advance(time.Minute)
+	w.refresh("b2", func(rp *grant.Report) { rp.Requests = []grant.Request{other} })
+	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{own} })
+	got := lines(w.must(0, "request", "list").out)
+	slices.Sort(got)
+	want := []string{requestLine("b1", own, ""), requestLine("b2", other, "name is held back")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	w.refusedUnchanged("portalgun: refused: the request is not valid: name is held back\n", "b2", reqID(1))
+	if r := w.must(0, "request", "approve", "b1", reqID(2)); !strings.Contains(r.out, "Add these two records:") {
+		t.Fatalf("%q", r.out)
+	}
+}
+
 // judgeNow is the admin's clock in the judgement's table: a little after the
 // requests of req were made.
 const judgeNow = int64(1_800_000_000)

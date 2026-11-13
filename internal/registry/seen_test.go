@@ -162,6 +162,50 @@ func TestRememberRequest(t *testing.T) {
 	}
 }
 
+// Proves SPEC §5: a name is held back from a blue portal exactly when AddName would refuse it that portal as held back: held by another portal and not released; never for the portal that held it, nor for a name never held.
+func TestHeldBackFor(t *testing.T) {
+	r := newReg(t)
+	addRed(t, r, "red1", "example.test")
+	addBlue(t, r, "blue1", "red1")
+	addBlue(t, r, "blue2", "red1")
+	const nm = "a.example.test"
+	held := func(blue string) bool {
+		t.Helper()
+		h, err := r.HeldBackFor(nm, blue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	if held("blue1") || held("blue2") {
+		t.Fatal("a name never held is held back")
+	}
+	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, nil, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ActivateName(nm, 11); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RemoveName(nm, 12); err != nil {
+		t.Fatal(err)
+	}
+	if held("blue1") || !held("blue2") {
+		t.Fatalf("blue1 %v, blue2 %v", held("blue1"), held("blue2"))
+	}
+	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, nil, 13); !errors.Is(err, ErrHeldBack) {
+		t.Fatal(err)
+	}
+	if _, err := r.HeldBackFor(nm, "nosuch"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := r.Release(nm, 14); err != nil {
+		t.Fatal(err)
+	}
+	if held("blue2") {
+		t.Fatal("released, still held back")
+	}
+}
+
 func TestRequestDigest(t *testing.T) {
 	q := seenReq()
 	// Proves SPEC §6: the digest of a request's content does not depend on its identifier.

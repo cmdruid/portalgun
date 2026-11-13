@@ -190,14 +190,10 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 			}
 			return exists("this name is registered")
 		}
-		var last string
-		var released int
-		err = t.row(`SELECT portal_key, released FROM held_back WHERE name = ?`, name).Scan(&last, &released)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-		case err != nil:
-			return err
-		case released == 0 && last != b.Pair.PortalKey:
+		if held, err := t.heldBackFrom(name, b); err != nil || held {
+			if err != nil {
+				return err
+			}
 			return ErrHeldBack
 		}
 		var gen uint64
@@ -416,6 +412,37 @@ func (r *Registry) Release(name string, at int64) error {
 		}
 		return nil
 	})
+}
+
+// heldBackFrom reports whether name is held back from blue portal b: its last
+// holder's portal key is not b's and it has not been released.
+func (t *tx) heldBackFrom(name string, b Blue) (bool, error) {
+	var last string
+	var released int
+	err := t.row(`SELECT portal_key, released FROM held_back WHERE name = ?`, name).Scan(&last, &released)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return released == 0 && last != b.Pair.PortalKey, nil
+}
+
+// HeldBackFor reports whether name is held back from blue portal blue: whether
+// AddName would refuse that portal the name with ErrHeldBack. ErrNotFound if
+// the blue portal is not registered.
+func (r *Registry) HeldBackFor(name, blue string) (bool, error) {
+	var out bool
+	err := r.do(false, func(t *tx) error {
+		b, err := t.blue(blue)
+		if err != nil {
+			return err
+		}
+		out, err = t.heldBackFrom(name, b)
+		return err
+	})
+	return out, err
 }
 
 // HeldBack reports whether name is held back: its holding was closed and it
