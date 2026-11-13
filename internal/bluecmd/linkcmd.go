@@ -92,12 +92,12 @@ func payloadCarried(p string) bool {
 }
 
 // linkRefusal is the line a link command prints for a refusal. The one for
-// "not allowed" says only that this account may not (SPEC §6); verb is
-// "make" for link new and "manage" for the others.
-func linkRefusal(reason, verb string) string {
+// "not allowed" says only that this account may not (SPEC §6), in the same
+// words for every link command.
+func linkRefusal(reason string) string {
 	switch reason {
 	case control.ReasonNotAllowed:
-		return "this account may not " + verb + " links for that name"
+		return "this account may not manage links for that name"
 	case control.ReasonNotLinkName:
 		return "that name is not a link name in force"
 	case control.ReasonNotSaved:
@@ -196,7 +196,7 @@ func cmdLinkNew(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	m, err := control.ParseLinkMade(out, n)
 	if err != nil {
 		if r, rerr := control.ParseRefusal(out); rerr == nil {
-			return fail(stderr, linkRefusal(r.Refused, "make"))
+			return fail(stderr, linkRefusal(r.Refused))
 		}
 		return fail(stderr, "the service's answer is not in the accepted form")
 	}
@@ -225,7 +225,7 @@ func cmdLinkList(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	l, err := control.ParseLinkList(out)
 	if err != nil {
 		if r, rerr := control.ParseRefusal(out); rerr == nil {
-			return fail(stderr, linkRefusal(r.Refused, "manage"))
+			return fail(stderr, linkRefusal(r.Refused))
 		}
 		return fail(stderr, "the service's answer is not in the accepted form")
 	}
@@ -283,7 +283,7 @@ func cmdLinkRevoke(ctx context.Context, args []string, stdout, stderr io.Writer)
 			if rf.Refused == control.ReasonNotSaved {
 				return fail(stderr, notSavedInForce)
 			}
-			return fail(stderr, linkRefusal(rf.Refused, "manage"))
+			return fail(stderr, linkRefusal(rf.Refused))
 		}
 		return fail(stderr, "the service's answer is not in the accepted form")
 	}

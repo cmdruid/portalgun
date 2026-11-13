@@ -90,8 +90,8 @@ func TestLinkNewHostileAnswer(t *testing.T) {
 
 func TestLinkNewRefused(t *testing.T) {
 	for _, c := range []struct{ reason, want string }{
-		// Proves SPEC §6: "not allowed" says only that this account may not make links for that name.
-		{control.ReasonNotAllowed, "portal-blue: this account may not make links for that name\n"},
+		// Proves SPEC §6: "not allowed" says only that this account may not manage links for that name.
+		{control.ReasonNotAllowed, "portal-blue: this account may not manage links for that name\n"},
 		// Proves SPEC §6: a name that is not a link name in force is said to be so.
 		{control.ReasonNotLinkName, "portal-blue: that name is not a link name in force\n"},
 		// Proves SPEC §6: a link that could not be saved was not made, and the command says so.

@@ -402,9 +402,9 @@ func TestLinkEndToEnd(t *testing.T) {
 		t.Fatal("the service heard a WebSocket without a session")
 	}
 
-	// Proves SPEC §6: a bystander account is told only that it may not make links for the name.
+	// Proves SPEC §6: a bystander account is told only that it may not manage links for the name.
 	code, linkOut, linkErr = portalBlue(bystanderUID, "link", "new", linkName, "--socket", socket)
-	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not make links for that name\n" {
+	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that name\n" {
 		t.Fatalf("link new as a bystander: exit %d, %q %q", code, linkOut, linkErr)
 	}
 	// Proves SPEC §6: root may make a link for any link name.
@@ -414,7 +414,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	// Proves SPEC §6: the owner's number is refused once the account file gives it to another name.
 	setAccounts("root:x:0:0:root:/root:/bin/sh\nnewcomer:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/n:/bin/sh\n")
 	code, linkOut, linkErr = portalBlue(svcUID, "link", "new", linkName, "--socket", socket)
-	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not make links for that name\n" {
+	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that name\n" {
 		t.Fatalf("link new by a number that changed hands: exit %d, %q %q", code, linkOut, linkErr)
 	}
 
