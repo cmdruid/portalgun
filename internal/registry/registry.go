@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1 is upgraded to
-// version 2 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1 or 2 is upgraded to
+// version 3 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -224,6 +224,9 @@ func initSchema(t *tx) error {
 		if _, err := t.exec(migrateV1toV2); err != nil {
 			return err
 		}
+		if _, err := t.exec(migrateV2toV3); err != nil {
+			return err
+		}
 		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
 	}
 	v, ok, err := t.meta("schema_version")
@@ -233,6 +236,14 @@ func initSchema(t *tx) error {
 	switch v {
 	case "1":
 		if _, err := t.exec(migrateV1toV2); err != nil {
+			return err
+		}
+		if _, err := t.exec(migrateV2toV3); err != nil {
+			return err
+		}
+		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
+	case "2":
+		if _, err := t.exec(migrateV2toV3); err != nil {
 			return err
 		}
 		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
@@ -281,6 +292,18 @@ CREATE TABLE check_memory (
   state_created INTEGER NOT NULL,
   at INTEGER NOT NULL
 ) WITHOUT ROWID;
+`
+
+// migrateV2toV3 takes a version-2 file to version 3: the registry remembers,
+// for each name, the highest generation it ever gave it, in a table that the
+// removal of a name or of its portal does not touch. The generations of the
+// link names that exist seed the memory.
+const migrateV2toV3 = `
+CREATE TABLE name_generation (
+  name TEXT PRIMARY KEY,
+  highest INTEGER NOT NULL
+) WITHOUT ROWID;
+INSERT INTO name_generation(name, highest) SELECT name, generation FROM name WHERE generation > 0;
 `
 
 // Close closes the file.

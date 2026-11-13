@@ -41,7 +41,8 @@ type Name struct {
 	// Account is the owning account, or nil.
 	Account *grant.Account
 	State   State
-	// Generation is 1 for a link name and 0 otherwise.
+	// Generation is, for a link name, a number the registry never gave the
+	// name before; 0 for an open name.
 	Generation uint64
 	// Added is the time it was added, Unix seconds.
 	Added int64
@@ -93,7 +94,8 @@ func validAccount(a grant.Account) bool {
 }
 
 // AddName registers a static name for blue portal blue, as pending, at time
-// at. A link name starts at generation 1, an open name at 0. account may be
+// at. A link name starts one above the highest generation the registry ever
+// gave that name (1 for a name never seen), an open name at 0. account may be
 // nil.
 //
 // Refused: ErrInvalid for a name that is not valid (names.Parse), is not
@@ -161,7 +163,15 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 		}
 		var gen uint64
 		if mode == grant.ModeLink {
-			gen = 1
+			var highest uint64
+			err := t.row(`SELECT highest FROM name_generation WHERE name = ?`, name).Scan(&highest)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			gen = highest + 1
+			if err := t.rememberGeneration(name, gen); err != nil {
+				return err
+			}
 		}
 		var an any
 		var au any
@@ -172,6 +182,54 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 			name, blue, string(KindStatic), string(mode), port, an, au, string(StatePending), gen, at)
 		return err
 	})
+}
+
+func (t *tx) rememberGeneration(name string, gen uint64) error {
+	_, err := t.exec(`INSERT INTO name_generation(name, highest) VALUES(?, ?)
+		ON CONFLICT(name) DO UPDATE SET highest = max(highest, excluded.highest)`, name, gen)
+	return err
+}
+
+// RaiseGeneration raises a link name's generation number by one, one above the
+// highest it ever had, and returns the new number (SPEC §6 "Making a link": a
+// change to the name ends its links). If the name is active its red portal
+// becomes pending. ErrNotFound if there is no such name; ErrInvalid if it is
+// not a link name.
+func (r *Registry) RaiseGeneration(name string, at int64) (uint64, error) {
+	if err := checkTime(at); err != nil {
+		return 0, err
+	}
+	var out uint64
+	err := r.do(true, func(t *tx) error {
+		n, err := t.name(name)
+		if err != nil {
+			return err
+		}
+		if n.Mode != grant.ModeLink {
+			return invalid("only a link name has links to end")
+		}
+		var highest uint64
+		err = t.row(`SELECT highest FROM name_generation WHERE name = ?`, name).Scan(&highest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		out = max(highest, n.Generation) + 1
+		if err := t.rememberGeneration(name, out); err != nil {
+			return err
+		}
+		if _, err := t.exec(`UPDATE name SET generation = ? WHERE name = ?`, out, name); err != nil {
+			return err
+		}
+		if n.State == StateActive {
+			var red string
+			if err := t.row(`SELECT red FROM blue WHERE name = ?`, n.Blue).Scan(&red); err != nil {
+				return err
+			}
+			return t.setPending(red)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // GetName returns the name, or ErrNotFound.

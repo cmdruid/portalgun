@@ -37,7 +37,7 @@ func schemaVersionOf(t *testing.T, d *state.Dir) string {
 }
 
 func TestMigrationFromVersion1(t *testing.T) {
-	// Proves SPEC §7: a version-1 registry file is upgraded to version 2 with everything in it kept.
+	// Proves SPEC §7: a version-1 registry file is upgraded to the current version with everything in it kept.
 	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "2" {
+	if v := schemaVersionOf(t, d); v != "3" {
 		t.Fatalf("version %s", v)
 	}
 	red, err := r.GetRed("red1")
@@ -126,7 +126,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 	if _, err := r.SaveReport("blue1", []byte("x"), 5, 6); err != nil {
 		t.Fatal(err)
 	}
-	// Proves SPEC §7: a fresh file is created at version 2.
+	// Proves SPEC §7: a fresh file is created at the current version.
 	d2, err := state.Open(filepath.Join(t.TempDir(), "fresh"))
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = r2.Close()
-	if v := schemaVersionOf(t, d2); v != "2" {
+	if v := schemaVersionOf(t, d2); v != "3" {
 		t.Fatalf("fresh version %s", v)
 	}
 }
