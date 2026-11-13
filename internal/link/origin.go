@@ -30,7 +30,19 @@ const (
 )
 
 // String is a short fixed word for the log.
-func (r Refused) String() string { panic("link: not built") }
+func (r Refused) String() string {
+	switch r {
+	case Allowed:
+		return "allowed"
+	case OtherOrigin:
+		return "other-origin"
+	case UpgradeOrigin:
+		return "upgrade-origin"
+	case ChangeOrigin:
+		return "change-origin"
+	}
+	return "unknown"
+}
 
 // Judge applies the rule to one request on the link name name. method is
 // the request's method as received; upgrade is true if the request asks
@@ -58,5 +70,31 @@ func (r Refused) String() string { panic("link: not built") }
 // another spelling are present and not v. Methods are compared as
 // received: "get" is not GET.
 func Judge(name names.Name, method string, upgrade bool, m Marks) Refused {
-	panic("link: not built")
+	ownOrigin := len(m.Origin) == 1 && m.Origin[0] == "https://"+name.String()
+
+	if upgrade && !ownOrigin {
+		return UpgradeOrigin
+	}
+
+	if m.Site != nil {
+		if hasValue(m.Site, "same-origin") || hasValue(m.Site, "none") {
+			return Allowed
+		}
+		navigation := method == "GET" && hasValue(m.Mode, "navigate") &&
+			(hasValue(m.Dest, "document") || hasValue(m.Dest, "empty"))
+		if navigation {
+			return Allowed
+		}
+		return OtherOrigin
+	}
+
+	if method != "GET" && method != "HEAD" && method != "OPTIONS" && !ownOrigin {
+		return ChangeOrigin
+	}
+	return Allowed
+}
+
+// hasValue reports whether lines is exactly one line equal to v.
+func hasValue(lines []string, v string) bool {
+	return len(lines) == 1 && lines[0] == v
 }
