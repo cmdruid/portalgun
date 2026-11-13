@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -134,14 +135,58 @@ func DefaultOptions() Options {
 // and Idle that is zero. Idle's default is DefaultIdle, or the session's
 // lifetime if that is shorter, so that a short session given without an
 // idle timeout is valid.
-func (o Options) Filled() Options { panic("link: not built") }
+func (o Options) Filled() Options {
+	if o.TTL == 0 {
+		o.TTL = DefaultTTL
+	}
+	if o.Uses == 0 {
+		o.Uses = DefaultUses
+	}
+	if o.Session == 0 {
+		o.Session = DefaultSession
+	}
+	if o.Idle == 0 {
+		o.Idle = min(DefaultIdle, o.Session)
+	}
+	return o
+}
 
 // Validate checks o against SPEC §6: TTL more than 0 and at most MaxTTL;
 // Uses from 1 to MaxUses; Session more than 0 and at most MaxSession; Idle
 // more than 0 and at most Session; each a whole number of seconds; Payload
 // at most MaxPayload bytes, every byte printable ASCII (0x20 to 0x7E),
 // neither beginning nor ending with a space. Anything else is ErrOptions.
-func (o Options) Validate() error { panic("link: not built") }
+func (o Options) Validate() error {
+	switch {
+	case !wholeSeconds(o.TTL, MaxTTL),
+		o.Uses < 1 || o.Uses > MaxUses,
+		!wholeSeconds(o.Session, MaxSession),
+		!wholeSeconds(o.Idle, o.Session),
+		!validPayload(o.Payload):
+		return ErrOptions
+	}
+	return nil
+}
+
+// wholeSeconds reports whether d is a whole number of seconds, more than 0
+// and at most max.
+func wholeSeconds(d, max time.Duration) bool {
+	return d > 0 && d <= max && d%time.Second == 0
+}
+
+// validPayload reports whether p is at most MaxPayload bytes of printable
+// ASCII, neither beginning nor ending with a space.
+func validPayload(p string) bool {
+	if len(p) > MaxPayload {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] > 0x7E {
+			return false
+		}
+	}
+	return !strings.HasPrefix(p, " ") && !strings.HasSuffix(p, " ")
+}
 
 // Link is one link, as blue keeps it. It does not hold the token.
 type Link struct {
@@ -255,8 +300,11 @@ func (s *Store) Clone() *Store {
 // (ErrOptions). A name that has MaxLinks links live at now gets no more
 // (ErrLinksFull): nothing is ended to make room.
 func (s *Store) NewLink(name names.Name, o Options, now time.Time, rand io.Reader) (Token, Link, error) {
-	if o.TTL <= 0 || o.Session <= 0 || o.Idle <= 0 || o.Uses < 1 {
-		return Token{}, Link{}, ErrOptions
+	if err := o.Validate(); err != nil {
+		return Token{}, Link{}, err
+	}
+	if n, _ := s.Counts(name, now); n >= MaxLinks {
+		return Token{}, Link{}, ErrLinksFull
 	}
 	id, err := NewID(rand)
 	if err != nil {
@@ -310,6 +358,9 @@ func (s *Store) Confirm(name names.Name, t Token, now time.Time, rand io.Reader)
 	l, u := s.Check(name, t, now)
 	if u != Usable {
 		return Session{}, "", u, nil
+	}
+	if _, n := s.Counts(name, now); n >= MaxSessions {
+		return Session{}, "", Usable, ErrSessionsFull
 	}
 	id, err := NewID(rand)
 	if err != nil {
@@ -391,7 +442,22 @@ type Listing struct {
 }
 
 // List returns the links and sessions of name that are live at now.
-func (s *Store) List(name names.Name, now time.Time) Listing { panic("link: not built") }
+func (s *Store) List(name names.Name, now time.Time) Listing {
+	var out Listing
+	for _, l := range s.links {
+		if l.Name == name && now.Before(l.Expires) && l.UsesLeft >= 1 {
+			out.Links = append(out.Links, l)
+		}
+	}
+	for _, r := range s.sessions {
+		if r.Name == name && r.live(now) {
+			out.Sessions = append(out.Sessions, r.Session)
+		}
+	}
+	sort.Slice(out.Links, func(i, j int) bool { return out.Links[i].ID < out.Links[j].ID })
+	sort.Slice(out.Sessions, func(i, j int) bool { return out.Sessions[i].ID < out.Sessions[j].ID })
+	return out
+}
 
 // Revoke ends the link of name with this ID, live or not, and every
 // session made by it, live or not, and returns the IDs of the sessions it
@@ -399,23 +465,75 @@ func (s *Store) List(name names.Name, now time.Time) Listing { panic("link: not 
 // nor a session of that link ID. A link or session of another name is
 // never touched (SPEC §6).
 func (s *Store) Revoke(name names.Name, id ID) (ended []ID, found bool) {
-	panic("link: not built")
+	for h, l := range s.links {
+		if l.ID == id && l.Name == name {
+			delete(s.links, h)
+			found = true
+		}
+	}
+	for h, r := range s.sessions {
+		if r.Link == id && r.Name == name {
+			delete(s.sessions, h)
+			ended = append(ended, r.ID)
+			found = true
+		}
+	}
+	sortIDs(ended)
+	return ended, found
 }
 
 // RevokeAll ends every link and session of name and returns the IDs of the
 // sessions it ended. It is also what a change to the name's entry in the
 // grant does (SPEC §6: "ended by a change").
-func (s *Store) RevokeAll(name names.Name) (ended []ID) { panic("link: not built") }
+func (s *Store) RevokeAll(name names.Name) (ended []ID) {
+	for h, l := range s.links {
+		if l.Name == name {
+			delete(s.links, h)
+		}
+	}
+	for h, r := range s.sessions {
+		if r.Name == name {
+			delete(s.sessions, h)
+			ended = append(ended, r.ID)
+		}
+	}
+	sortIDs(ended)
+	return ended
+}
 
 // End ends one session (signing out, or a new confirmation replacing it).
 // It reports whether the session existed.
-func (s *Store) End(id ID) bool { panic("link: not built") }
+func (s *Store) End(id ID) bool {
+	for h, r := range s.sessions {
+		if r.ID == id {
+			delete(s.sessions, h)
+			return true
+		}
+	}
+	return false
+}
 
 // Prune removes every link that is spent or expired at now, and every
 // session that is not live at now, and returns the IDs of the sessions it
 // removed, so that blue can close what they had open. A session outlives
 // the removal of its link.
-func (s *Store) Prune(now time.Time) (ended []ID) { panic("link: not built") }
+func (s *Store) Prune(now time.Time) (ended []ID) {
+	for h, l := range s.links {
+		if !now.Before(l.Expires) || l.UsesLeft < 1 {
+			delete(s.links, h)
+		}
+	}
+	for h, r := range s.sessions {
+		if !r.live(now) {
+			delete(s.sessions, h)
+			ended = append(ended, r.ID)
+		}
+	}
+	sortIDs(ended)
+	return ended
+}
+
+func sortIDs(ids []ID) { sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] }) }
 
 // Encode returns the store in its one saved form: JSON with a version,
 // links and sessions in ascending order of ID, times in seconds since

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mrand "math/rand/v2"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -24,19 +25,9 @@ func mustName(t testing.TB, s string) names.Name {
 	return n
 }
 
-// counter is a source of bytes that never repeats within a test.
-type counter struct{ n uint32 }
-
-func (c *counter) Read(p []byte) (int, error) {
-	for i := range p {
-		c.n++
-		// A multiplicative step spreads the bytes over the whole range.
-		p[i] = byte(c.n * 2654435761 >> 13)
-	}
-	return len(p), nil
-}
-
-func newRand() io.Reader { return &counter{} }
+// newRand is a fixed-seed source of bytes: each call starts the same
+// stream, so a test that needs distinct secrets shares one source.
+func newRand() io.Reader { return mrand.NewChaCha8([32]byte{1}) }
 
 func secret(c byte) string { return strings.Repeat(string(c), SecretLen) }
 
@@ -632,7 +623,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	a, b := mustName(t, "a.example.test"), mustName(t, "b.example.test")
 	r := newRand()
 	s := NewStore()
-	o := Options{TTL: time.Hour, Uses: 2, Session: time.Hour, Idle: 10 * time.Minute, Payload: "héllo \"q\""}
+	o := Options{TTL: time.Hour, Uses: 2, Session: time.Hour, Idle: 10 * time.Minute, Payload: "hello \"q\" \\ {}"}
 	tokA, _, _ := s.NewLink(a, o, t0, r)
 	tokB, _, _ := s.NewLink(b, DefaultOptions(), t0, r)
 	sess, cookie, _, _ := s.Confirm(a, tokA, t0, r)
@@ -783,6 +774,13 @@ func TestDecodeRefuses(t *testing.T) {
 		{"negative idle", doc(link(id1, hashA, "a.example.test", 1, 5, -5), "")},
 		{"zero idle", doc(link(id1, hashA, "a.example.test", 1, 5, 0), "")},
 		{"negative session idle", doc("", session(id2, id1, hashB, "a.example.test", -5))},
+		// Proves SPEC §6: saved state the rules could not have made is refused.
+		{"uses above the limit", doc(link(id1, hashA, "a.example.test", MaxUses+1, 5, 5), "")},
+		{"link payload with a newline", doc(strings.Replace(okLink, `"payload":""`, `"payload":"a\nb"`, 1), "")},
+		{"link payload not ASCII", doc(strings.Replace(okLink, `"payload":""`, `"payload":"hé"`, 1), "")},
+		{"link payload leading space", doc(strings.Replace(okLink, `"payload":""`, `"payload":" a"`, 1), "")},
+		{"link payload too long", doc(strings.Replace(okLink, `"payload":""`, `"payload":"`+strings.Repeat("a", MaxPayload+1)+`"`, 1), "")},
+		{"session payload with DEL", doc("", strings.Replace(session(id2, id1, hashB, "a.example.test", 5), `"payload":""`, `"payload":"a\u007f"`, 1))},
 		// Proves SPEC §6: an unknown version is refused.
 		{"version 0", `{"version":0,"links":[],"sessions":[]}`},
 		{"version 2", `{"version":2,"links":[],"sessions":[]}`},

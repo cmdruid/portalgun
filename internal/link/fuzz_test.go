@@ -65,6 +65,8 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte(good + "x"))
 	f.Add([]byte(`{"version":2}`))
 	f.Add([]byte(`null`))
+	f.Add([]byte(strings.Replace(good, `"uses_left":1`, `"uses_left":11`, 1)))
+	f.Add([]byte(strings.Replace(good, `"payload":""`, `"payload":"a\u0001"`, 1)))
 	f.Add([]byte(``))
 	f.Add(bytes.Repeat([]byte("{"), 100))
 	f.Fuzz(func(t *testing.T, b []byte) {

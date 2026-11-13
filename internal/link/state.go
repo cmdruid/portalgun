@@ -111,7 +111,7 @@ func decode(b []byte) (*Store, error) {
 		if _, dup := s.links[h]; dup {
 			return nil, ErrState
 		}
-		if l.UsesLeft < 0 || l.SessionNS <= 0 || l.IdleNS <= 0 {
+		if l.UsesLeft < 0 || l.UsesLeft > MaxUses || !validPayload(l.Payload) || l.SessionNS <= 0 || l.IdleNS <= 0 {
 			return nil, ErrState
 		}
 		linkIDs[id] = true
@@ -132,7 +132,7 @@ func decode(b []byte) (*Store, error) {
 		if _, dup := s.sessions[h]; dup {
 			return nil, ErrState
 		}
-		if r.IdleNS <= 0 {
+		if r.IdleNS <= 0 || !validPayload(r.Payload) {
 			return nil, ErrState
 		}
 		sessIDs[id] = true
