@@ -136,6 +136,12 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		defer fw.done()
 		t.session = &fw.session
 		r = fw.r
+		// A service's informational answers (a 103), which the proxy writes
+		// as they come without ModifyResponse, and its trailers, which are in
+		// the header map once the proxy returns, are cleaned as its answer is
+		// (SPEC §6).
+		sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
+		defer h.fwd.removeBlues(w.Header(), name)
 	}
 	h.fwd.serve(w, r, t)
 }
@@ -465,37 +471,50 @@ const (
 const framePolicy = "frame-ancestors 'self'"
 
 // linkAnswer is what blue does to a service's answer on a link name, a
-// WebSocket's 101 included (SPEC §6). Every Set-Cookie line that would set a
-// cookie of blue's (link.SetsBlueCookie) is removed, and every other kept,
-// in its order. X-Portalgun-Answer is removed, in any case, so that a
-// script can trust it to be blue's. One line of framePolicy is added beside
-// whatever content policy the service sent, never in its place: a browser
-// applies every policy it is given, so the line can only narrow. A removal
-// is logged by its rule's fixed word, never with the line.
+// WebSocket's 101 included (SPEC §6): what removeBlues removes, and one
+// line of framePolicy added beside whatever content policy the service
+// sent, never in its place: a browser applies every policy it is given, so
+// the line can only narrow.
 func (f *forwarder) linkAnswer(h http.Header, name names.Name) {
-	if lines, ok := h["Set-Cookie"]; ok {
-		kept := make([]string, 0, len(lines))
-		for _, l := range lines {
-			if !link.SetsBlueCookie(l) {
-				kept = append(kept, l)
-			}
+	f.removeBlues(h, name)
+	h.Add("Content-Security-Policy", framePolicy)
+}
+
+// removeBlues removes from a service's header lines on a link name, those
+// of an answer, of an informational answer or of trailers, what only blue
+// may send (SPEC §6). Every Set-Cookie line that would set a cookie of
+// blue's (link.SetsBlueCookie) is removed, and every other kept, in its
+// order. X-Portalgun-Answer is removed, in any case, so that a script can
+// trust it to be blue's. A trailer the server holds under http.TrailerPrefix
+// is judged by the name after the prefix. A removal is logged by its rule's
+// fixed word, never with the line.
+func (f *forwarder) removeBlues(h http.Header, name names.Name) {
+	for k, lines := range h {
+		base := k
+		if len(k) > len(http.TrailerPrefix) && asciiFold(k[:len(http.TrailerPrefix)], http.TrailerPrefix) {
+			base = k[len(http.TrailerPrefix):]
 		}
-		if removed := len(lines) - len(kept); removed > 0 {
-			f.log.Warn("service answer changed", "name", name.String(), "rule", ruleServiceCookie, "lines", removed)
-			if len(kept) == 0 {
-				delete(h, "Set-Cookie")
-			} else {
-				h["Set-Cookie"] = kept
+		switch {
+		case asciiFold(base, "Set-Cookie"):
+			kept := make([]string, 0, len(lines))
+			for _, l := range lines {
+				if !link.SetsBlueCookie(l) {
+					kept = append(kept, l)
+				}
 			}
-		}
-	}
-	for k := range h {
-		if asciiFold(k, headerAnswer) {
+			if removed := len(lines) - len(kept); removed > 0 {
+				f.log.Warn("service answer changed", "name", name.String(), "rule", ruleServiceCookie, "lines", removed)
+				if len(kept) == 0 {
+					delete(h, k)
+				} else {
+					h[k] = kept
+				}
+			}
+		case asciiFold(base, headerAnswer):
 			delete(h, k)
 			f.log.Info("service answer changed", "name", name.String(), "rule", ruleServiceAnswer)
 		}
 	}
-	h.Add("Content-Security-Policy", framePolicy)
 }
 
 // failed answers a request that could not be forwarded, or whose answer was

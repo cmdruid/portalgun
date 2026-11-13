@@ -119,6 +119,11 @@ type stallWriter struct {
 	cut      bool   // a write was cut
 	done     bool   // the handler is done; timers may no longer use rc
 	hijacked bool
+
+	// informational, if set, is given the header lines of each
+	// informational answer (1xx but 101) before it is written. Set before
+	// the request is forwarded.
+	informational func(http.Header)
 }
 
 // newStallWriter wraps w. A write deadline that an earlier request on the
@@ -168,6 +173,9 @@ func (w *stallWriter) expire(write uint64) {
 }
 
 func (w *stallWriter) WriteHeader(code int) {
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols && w.informational != nil {
+		w.informational(w.ResponseWriter.Header())
+	}
 	// An informational answer (1xx) is written at once.
 	_ = w.timed(func() error {
 		w.ResponseWriter.WriteHeader(code)
