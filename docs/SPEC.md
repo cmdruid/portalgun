@@ -2509,9 +2509,9 @@ owner.
   controls for rotating keys, are built with `reconcile` in phase D; and
   that whether the TPM key gets a password is decided when the admin is
   installed for real.
-- **Proposed (2026-11-12): what the reviews changed.** Each is how the
-  programs now work; each replaces or sharpens the text named. (Blue's
-  limits among them are decided, above.)
+- **Decided (2026-11-12): what the reviews changed.** Each is how the
+  programs now work; each replaces or sharpens the text named. Proposed,
+  built and tested, then confirmed by the owner.
   - *Blue's time floor* (§4) is written to disk with every change to
     blue's memory and once a minute besides, so a restart loses at most
     the time blue was down. It is raised to an accepted signing time only
