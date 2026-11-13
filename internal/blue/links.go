@@ -378,6 +378,11 @@ func (p *portal) mayManage(caller uint32, name names.Name, now time.Time) error 
 }
 
 func (p *portal) newLink(caller uint32, name names.Name, o link.Options) (LinkMade, error) {
+	// Under judge, so that no link is made between a grant's endings of the
+	// name's links and its being put in force (acceptGrant): one judged by
+	// the old grant would outlive the change.
+	p.judge.Lock()
+	defer p.judge.Unlock()
 	now := p.timeNow()
 	if err := p.mayManage(caller, name, now); err != nil {
 		return LinkMade{}, err
@@ -451,6 +456,106 @@ func (p *portal) revokeLinks(caller uint32, name names.Name) (Revoked, error) {
 	ended, _, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) { return s.RevokeAll(name), true }, nil)
 	p.log.Info("links revoked", "name", name.String(), "sessions", len(ended), "saved", saved)
 	return Revoked{Sessions: len(ended), Saved: saved}, nil
+}
+
+// linkEntryOf returns g's entry for n if it is a static link entry that blue
+// serves, and nil otherwise; a nil grant has none.
+func linkEntryOf(g *grant.Grant, n names.Name) *grant.Entry {
+	e, ok := lookupServed(g, n)
+	if !ok || e.Mode != grant.ModeLink {
+		return nil
+	}
+	return e
+}
+
+// sameLinkEntry reports whether a and b are both link entries with the
+// same account (both absent, or the same name and number) and the same
+// generation. Nothing else in an entry, its port among them, matters.
+func sameLinkEntry(a, b *grant.Entry) bool {
+	if a == nil || b == nil || a.Generation != b.Generation {
+		return false
+	}
+	if a.Account == nil || b.Account == nil {
+		return a.Account == nil && b.Account == nil
+	}
+	return *a.Account == *b.Account
+}
+
+// linkNamesEnded is the rule of SPEC §6, "a change to the name ends its
+// links": of held, the names that have links or sessions, it returns, in
+// held's order, those whose links a change from the grant old to the grant
+// next ends. A name ends if next does not hold it as a static link entry, if
+// old did not, or if its account or its generation differs between them.
+// Nothing is compared by time, and a grant's serial number and dates do not
+// count. linkNamesEnded(g, g, held) is the names of held that g does not
+// serve as link names.
+func linkNamesEnded(old, next *grant.Grant, held []names.Name) []names.Name {
+	var out []names.Name
+	for _, n := range held {
+		if !sameLinkEntry(linkEntryOf(old, n), linkEntryOf(next, n)) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// endChangedLinks ends, in one saved change, every link and session of each
+// name whose links a change from old to next ends (linkNamesEnded), and
+// returns the sessions it ended. If the change cannot be saved nothing is
+// ended, and the error is errNotSaved. The caller holds judge; lmu is taken
+// and let go here.
+func (p *portal) endChangedLinks(old, next *grant.Grant) ([]link.ID, error) {
+	var ended []link.ID
+	var err error
+	p.lmu.Lock()
+	gone := linkNamesEnded(old, next, p.links.Names())
+	if len(gone) > 0 {
+		err = p.change(func(s *link.Store) error {
+			for _, n := range gone {
+				ended = append(ended, s.RevokeAll(n)...)
+			}
+			return nil
+		})
+	}
+	p.lmu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range gone {
+		p.log.Info("links ended: the name's entry changed", "name", n.String())
+	}
+	return ended, nil
+}
+
+// closeEnded closes at once what the sessions in ended had open, logs how
+// many ended, and tells the report that the counts changed.
+func (p *portal) closeEnded(ended []link.ID) {
+	if len(ended) == 0 {
+		return
+	}
+	p.log.Info("sessions ended", "reason", "the name's entry changed", "sessions", len(ended))
+	p.closeSessions(ended, nil)
+	p.nudgeReport()
+}
+
+// endUnservedLinks is the same rule at start: every link and session of a
+// name that the grant last accepted (the stored one) does not serve as a
+// static link entry is ended, so that a links file and a grant that do not
+// belong together give nothing. It is an ending like a revocation: in
+// force whether or not it is saved, and alarmed if it is not.
+func (p *portal) endUnservedLinks() {
+	var gone []names.Name
+	_, _, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) {
+		gone = linkNamesEnded(p.accepted, p.accepted, s.Names())
+		var ended []link.ID
+		for _, n := range gone {
+			ended = append(ended, s.RevokeAll(n)...)
+		}
+		return ended, len(gone) > 0
+	}, nil)
+	for _, n := range gone {
+		p.log.Info("links ended: the name is not a link name of the stored grant", "name", n.String(), "saved", saved)
+	}
 }
 
 // checkLink reports whether tok is a usable link of name at now. It changes

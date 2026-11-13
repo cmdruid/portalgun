@@ -89,12 +89,32 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	if cur := p.inForce(); next == held && cur != nil && cur.Serial == g.Serial {
 		return cur, false
 	}
-	change := func(m *memory) { m.Grant, m.GrantSigned = next, g.Signed }
-	take := func() { p.grant.Store(g) }
-	if err := p.remember(change, g.Signed, grantFile, envelope, take); err != nil {
+	// A name whose link entry differs from the grant last accepted loses its
+	// links and sessions (SPEC §6, "a change to the name ends its links").
+	// The order matters (SPEC §6, "Before phase B is built", item 9): the
+	// endings are saved first, under lmu alone, which comes after judge and
+	// is let go before remember takes wmu and mu; only then is the grant
+	// recorded and put in force; then what the ended sessions had open is
+	// closed, with no lock held but judge. If the endings cannot be saved,
+	// the grant is refused as one that could not be recorded, and the old
+	// grant and the links stay. If they were saved and the grant then cannot
+	// be recorded, the links stay ended under the old grant: that fails
+	// closed. No link is made meanwhile, since newLink takes judge.
+	ended, err := p.endChangedLinks(p.accepted, g)
+	if err != nil {
+		p.log.Warn("grant not accepted: the links it ends could not be saved")
+		p.alarmLinks(linksUnsaved, "")
 		p.refuse(whatGrant, serial, errNotRecorded)
 		return nil, false
 	}
+	change := func(m *memory) { m.Grant, m.GrantSigned = next, g.Signed }
+	take := func() { p.grant.Store(g); p.accepted = g }
+	if err := p.remember(change, g.Signed, grantFile, envelope, take); err != nil {
+		p.refuse(whatGrant, serial, errNotRecorded)
+		p.closeEnded(ended)
+		return nil, false
+	}
+	p.closeEnded(ended)
 	p.log.Info("grant accepted", "serial", g.Serial)
 	p.checkClock()
 	// The grant is in force only now: report it, and look again at whether

@@ -66,8 +66,14 @@ type portal struct {
 
 	// judge is held while a grant or statement is judged and recorded, so
 	// that one acceptance or refusal is recorded at a time. It is taken
-	// before mu.
+	// before mu. A link is made under it too (newLink), so that none is made
+	// between a grant's endings and its being put in force.
 	judge sync.Mutex
+	// accepted is the grant last accepted, whether or not it is in force by
+	// time; after a restart, the stored one whatever its expiry (loadStored).
+	// A new grant's link entries are compared with it (endChangedLinks). Set
+	// by newPortal, and then only under judge.
+	accepted *grant.Grant
 
 	mu    sync.Mutex
 	certs certSource  // while Run runs, across its tunnels
@@ -215,6 +221,7 @@ func newPortal(cfg Config) (*portal, error) {
 	if data, err := p.links.Encode(); err == nil {
 		p.linksSaved = encodedHash(data)
 	}
+	p.endUnservedLinks()
 	p.checkClock()
 	return p, nil
 }

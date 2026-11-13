@@ -13,7 +13,9 @@ import (
 // Each envelope must open under the admin's key and parse, and its payload
 // must have the very serial number and hash the memory records for it; the
 // grant must also carry blue's own key and name its tunnel. The grant is put
-// in force if blue's time is before its expiry. An envelope that fails any of
+// in force if blue's time is before its expiry, and is the grant last
+// accepted, against which a new one's link entries are compared, whatever
+// its expiry. An envelope that fails any of
 // this, or is missing, is ignored with one fixed log line: the memory's
 // serial number and hash still stand, so what blue accepts next is ordered as
 // before. No acceptance rule is applied again and nothing is counted as
@@ -23,6 +25,7 @@ import (
 func (p *portal) loadStored() {
 	if p.mem.Grant.Serial > 0 {
 		if g, ok := p.storedGrant(); ok {
+			p.accepted = g
 			if p.floor.Now(p.clock) < g.Expires {
 				p.grant.Store(g)
 			}
