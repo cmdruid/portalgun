@@ -1110,6 +1110,15 @@ recovery yet; the TPM key has no password, so the key file together with
 access to the TPM device on the admin host can sign; over IPv6 "many
 addresses" are cheap, since a source is one /64.
 
+**Acceptance of phase A (2026-11-12).** The reviewed programs on the
+real machines, on the staging service, with the owner watching: the
+smoke script passed in full, and the owner's browser showed the test
+service's page at its public name, with the request as the service saw
+it and its WebSocket answering. One thing it taught on the way: a zone's
+own CAA record and a name's are easy to confuse when one is replaced and
+another removed; `check` said so plainly each time, and was right each
+time.
+
 Not tested, because they follow from the text or need code that does not
 exist yet: a blue clock set back; a restore that undoes a removal; reports
 forged by red. Each is now a required case of the automated test (§13).
