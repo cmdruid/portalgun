@@ -214,6 +214,10 @@ func (r *Red) PortalKey() signed.PublicKey {
 
 // Send sends a control message to blue. Red may send a statement, a grant or
 // a displaced message; anything else is refused with ErrMessage and is not sent.
+// A send not done by ctx's deadline returns an error wrapping
+// context.DeadlineExceeded, whether or not ctx has yet noticed its deadline
+// passing; if part of the message was written, the tunnel is closed and the
+// error also wraps ErrClosed.
 func (r *Red) Send(ctx context.Context, m Message) error {
 	return r.impl.send(ctx, m, redSends)
 }
@@ -232,7 +236,9 @@ func (r *Red) Receive(ctx context.Context) (Message, error) {
 // library's connections' do: a missed one is reported as a net.Error whose
 // Timeout and Temporary methods both return true, and the stream stays
 // usable. Flow control is per stream: a stream whose other end does not read
-// does not slow any other.
+// does not slow any other. An open not done by ctx's deadline returns an
+// error wrapping context.DeadlineExceeded, whether or not ctx has yet noticed
+// its deadline passing.
 func (r *Red) Open(ctx context.Context, browser netip.AddrPort) (net.Conn, error) {
 	return r.impl.open(ctx, browser)
 }
@@ -308,7 +314,8 @@ func (b *Blue) Statement() []byte {
 }
 
 // Send sends a control message to red. Blue may send a report; anything else
-// is refused with ErrMessage and is not sent.
+// is refused with ErrMessage and is not sent. Its deadline is reported as
+// Red.Send's is.
 func (b *Blue) Send(ctx context.Context, m Message) error {
 	return b.impl.send(ctx, m, blueSends)
 }

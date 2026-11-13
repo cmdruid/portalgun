@@ -421,7 +421,13 @@ func (c *core) send(ctx context.Context, m Message, allowed func(MessageType) bo
 	if n > 0 {
 		c.closeFor(ErrClosed)
 	}
+	ended := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 	if c.mux.IsClosed() {
+		if ended {
+			// The context ended the write part way, and that closed the
+			// tunnel: say both.
+			return fmt.Errorf("%w: %w", c.closedErr(), err)
+		}
 		return c.closedErr()
 	}
 	if cerr := ctx.Err(); cerr != nil {
@@ -430,15 +436,31 @@ func (c *core) send(ctx context.Context, m Message, allowed func(MessageType) bo
 	return err
 }
 
-// writeWithContext writes b to st, giving up when ctx ends.
+// writeWithContext writes b to st, giving up when ctx ends. A write cut off
+// because ctx ended returns ctx's error; one cut off by ctx's deadline
+// returns context.DeadlineExceeded even if ctx has not yet noticed that its
+// deadline passed: the stream's timer and the context's are two timers for
+// the same instant, and either may run first.
 func writeWithContext(ctx context.Context, st *yamux.Stream, b []byte) (int, error) {
-	if d, ok := ctx.Deadline(); ok {
+	d, hasDeadline := ctx.Deadline()
+	if hasDeadline {
 		_ = st.SetWriteDeadline(d)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = st.SetWriteDeadline(time.Unix(1, 0)) })
 	n, err := st.Write(b)
 	stop()
 	_ = st.SetWriteDeadline(time.Time{})
+	if err != nil && errors.Is(err, yamux.ErrTimeout) {
+		// Only ctx sets this stream's write deadline, so a timeout means
+		// ctx ended: cancelled (its AfterFunc ran, so Err is set) or past
+		// its deadline (Err may not be set yet).
+		if cerr := ctx.Err(); cerr != nil {
+			return n, cerr
+		}
+		if hasDeadline {
+			return n, context.DeadlineExceeded
+		}
+	}
 	return n, err
 }
 

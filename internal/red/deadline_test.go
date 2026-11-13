@@ -2,6 +2,7 @@ package red
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -191,6 +192,35 @@ func TestSendDeadline(t *testing.T) {
 		testutil.Eventually(t, within, "the sender woken, or the tunnel gone", func() bool {
 			return f.senderWoken(p.pub) || !f.r.Connected(p.pub)
 		})
+	}
+	testutil.Eventually(t, within, "the tunnel closed", func() bool { return !f.r.Connected(p.pub) })
+	f.waitLog("tunnel closed: the portal did not take an update in time")
+}
+
+// Proves SPEC §10: a portal that does not take an update in time has its
+// tunnel closed with one fixed log line, judged by what the tunnel's send
+// reports and not by whether red's own timer for the same moment has run yet.
+func TestSendLateByTheTunnelsWord(t *testing.T) {
+	f := newFixture(t, fixtureOpts{})
+	p := newPortal(t, "alpha")
+	f.load(f.goodStatement(1), f.grantFor(p, 1, "app."+zone))
+	f.serve()
+	f.dialPatient(p, f.addr, true)
+	s := f.r.impl
+	s.mu.Lock()
+	pt := s.portals[p.pub]
+	s.mu.Unlock()
+	// What the tunnel's send returns when the stream's deadline timer has
+	// fired part way through a message: the context has not yet run its own.
+	late := fmt.Errorf("%w: %w", tunnel.ErrClosed, context.DeadlineExceeded)
+	sent := s.sendBy(pt, func(ctx context.Context) error {
+		if ctx.Err() != nil {
+			t.Error("the context had already ended")
+		}
+		return late
+	})
+	if sent {
+		t.Fatal("a failed send counted as sent")
 	}
 	testutil.Eventually(t, within, "the tunnel closed", func() bool { return !f.r.Connected(p.pub) })
 	f.waitLog("tunnel closed: the portal did not take an update in time")

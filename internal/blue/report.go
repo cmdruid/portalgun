@@ -223,7 +223,9 @@ func (p *portal) sendReport(ctx context.Context, tb *tunnel.Blue, signer signed.
 	// connects again by its ordinary rule (reconnect).
 	sctx, cancel := context.WithTimeout(ctx, p.cfg.sendTimeout())
 	err = tb.Send(sctx, tunnel.Message{Type: tunnel.TypeReport, Envelope: env})
-	timedOut := errors.Is(sctx.Err(), context.DeadlineExceeded)
+	// Timed out by what Send reports, not by sctx afterwards: its timer for
+	// the deadline may not have run yet when the tunnel's has.
+	timedOut := errors.Is(err, context.DeadlineExceeded)
 	cancel()
 	if err != nil {
 		switch {

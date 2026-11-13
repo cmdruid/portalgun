@@ -285,7 +285,9 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	// connection, unread, for ever.
 	octx, ocancel := context.WithTimeout(ctx, s.cfg.OpenTimeout)
 	st, err := pt.tun.Open(octx, client)
-	late := errors.Is(octx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	// Late by what Open reports, not by octx afterwards: its timer for the
+	// deadline may not have run yet when the tunnel's has.
+	late := errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
 	ocancel()
 	if err != nil {
 		c.close()

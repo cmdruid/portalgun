@@ -229,15 +229,21 @@ func (s *state) sender(pt *portal, sent []byte) {
 // keeps its tunnel alive but takes nothing must not stall every later
 // update. The portal reconnects and is sent what is current then.
 func (s *state) send(pt *portal, m tunnel.Message) bool {
+	return s.sendBy(pt, func(ctx context.Context) error { return pt.tun.Send(ctx, m) })
+}
+
+// sendBy is send with the tunnel's Send given as send. Whether the send was
+// late is what the send reports, not what the context says afterwards: the
+// tunnel's timer for the deadline and the context's may run in either order.
+func (s *state) sendBy(pt *portal, send func(context.Context) error) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.SendTimeout)
-	err := pt.tun.Send(ctx, m)
-	late := errors.Is(ctx.Err(), context.DeadlineExceeded)
+	err := send(ctx)
 	cancel()
 	if err == nil {
 		return true
 	}
 	_ = pt.tun.Close()
-	if late {
+	if errors.Is(err, context.DeadlineExceeded) {
 		s.log.Info("tunnel closed: the portal did not take an update in time", "portal", pt.name)
 	}
 	return false
