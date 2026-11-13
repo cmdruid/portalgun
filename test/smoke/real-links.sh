@@ -259,5 +259,50 @@ case "$out" in *"may not manage links"*"exit=1"*) ok "the number under another n
 out=$(as "$OWNER" link new "$LINK_NAME")
 case "$out" in *"https://$LINK_NAME/.portalgun/link?t="*"exit=0"*) ok "the owner, restored, makes links again" ;; *) fail "the restored owner got: ${out//t=*/t=…}" ;; esac
 
+step "headless browsers over the internet"
+# The walk of test/browsers (go test -tags realbrowsers): in Chromium and in
+# Firefox, follow a link and press its button, reach portal-hello with a
+# session, and show that a page on the sibling name cannot use that session.
+# It needs Go on this machine, and the two names served by a portal-hello that
+# has /count, /attack and /own.
+GO=${GO:-go}
+if ! command -v "$GO" >/dev/null 2>&1; then
+	ok "browsers not run: no Go found (set GO in $ENV_FILE to the go program)"
+else
+	# The link name answers 401 without a session, so only the open name can be asked;
+	# both names are served by the one program installed at $HELLO.
+	[ "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "https://$SIBLING_NAME/count" 2>/dev/null)" = 200 ] ||
+		fail "https://$SIBLING_NAME/count is not answered 200: install the portal-hello of this build at $HELLO on the private machine and restart both services"
+	# A link has one use: each browser has one of its own, made by the owner.
+	make_link() {
+		local out
+		out=$(as "$OWNER" link new "$LINK_NAME")
+		link_url=$(printf '%s\n' "$out" | grep -m1 "^https://$LINK_NAME/.portalgun/link?t=" || true)
+		[ -n "$link_url" ] || fail "the owner got no link for a browser: ${out//t=*/t=…}"
+		link_ident=$(printf '%s\n' "$out" | sed -n 's/^link \([0-9a-f]\{32\}\), expires .*/\1/p')
+		[ -n "$link_ident" ] || fail "no identifier printed for a browser's link"
+	}
+	make_link
+	browser_url=$link_url
+	browser_id=$link_ident
+	make_link
+	browser_url_2=$link_url
+	browser_id_2=$link_ident
+	ok "the owner made two links for the browsers: $browser_id and $browser_id_2"
+	log=$(mktemp)
+	trap 'rm -f "$jar" "$log"; cleanup' EXIT
+	if (cd "$HERE/../.." && env REAL_LINK_URL="$browser_url" REAL_LINK_ID="$browser_id" \
+		REAL_LINK_URL_2="$browser_url_2" REAL_LINK_ID_2="$browser_id_2" \
+		REAL_LINK_NAME="$LINK_NAME" REAL_SIBLING_NAME="$SIBLING_NAME" \
+		REAL_CA_ROOT="$CA_ROOT" REAL_CONNECT_IP="$CONNECT_IP" \
+		"$GO" test -tags realbrowsers -count=1 -timeout 10m -v -run TestRealBrowsers ./test/browsers/ >"$log" 2>&1); then
+		grep -E '^\s*(---|ok|PASS)' "$log" || true
+		ok "in Chromium and Firefox: the link, the press and the session worked, and a page on $SIBLING_NAME could not use the session"
+	else
+		tail -n 60 "$log" >&2
+		fail "the browsers' walk failed; the output is above"
+	fi
+fi
+
 PASSED=yes
 echo "smoke: passed"
