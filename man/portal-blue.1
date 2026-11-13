@@ -222,6 +222,9 @@ A session can outlive its link's expiry.
 .TP
 .BI \-\-idle " duration"
 How long a session may go unused before it ends.
+A session is in use while a request of it is being answered, so an open
+WebSocket or an answer still streaming keeps it from going idle; the time
+runs from the moment nothing of the session is in flight.
 The default is 2h, or the session's lifetime if that is shorter.
 It cannot be longer than the session's lifetime.
 .TP
@@ -297,6 +300,10 @@ counts the use, starts a session and answers with a redirect to
 .BR / ,
 with the session cookie.
 The address the visitor lands on has no token in it.
+A press counts only if it comes at least one second after blue served the
+page; one that comes sooner is answered with the page again and changes
+nothing, so that a double\-click begun on another site cannot land on the
+button.
 If the browser already had a session on the name, the confirmation page says
 so, and the new session replaces the old one.
 A browser too old to send
@@ -380,6 +387,15 @@ to the visitor's address, which is red's word, and
 .B X\-Forwarded\-Proto
 to
 .BR https .
+.PP
+Blue makes a new connection to the service for each request, and sends
+.B Connection: close
+with it.
+The service must close the connection after its answer, as every common
+server does, and should read or discard each request's body.
+No two requests then share a connection, so no visitor can be sent
+another's answer, and bytes left over from one request are never taken for
+the next.
 .SS What blue answers in your service's place
 When blue answers a request that was meant for the service, the answer
 carries the header

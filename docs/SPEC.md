@@ -2372,7 +2372,12 @@ rules is below. Proposed, built and tested, then confirmed by the owner (2026-11
   session's activity.** A page that lives on one WebSocket is not cut off
   by the idle timeout while it is in use. When nothing of the session is
   in flight any more, the idle timeout runs from that moment. The
-  session's own lifetime still ends it, with whatever it has open.
+  session's own lifetime still ends it, with whatever it has open. Built
+  in the fifteen-second pass, which marks every session with something in
+  flight as active before it judges idleness. So with an idle timeout
+  shorter than that pass, a new request between two passes can be told
+  there is no session while the session's open WebSocket stays up; the
+  next pass makes it live again.
 - **Signing out does not clear the name's stored data in the browser.** A
   hostile service worker could keep the sign-out from arriving, and the
   service's own stored data would go too. For the threat model of phase
