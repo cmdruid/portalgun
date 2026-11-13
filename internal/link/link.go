@@ -106,6 +106,16 @@ func (id ID) Valid() bool {
 	return isLowerHex(string(id))
 }
 
+// The limits of SPEC §6, "Making a link".
+const (
+	MaxTTL      = 7 * 24 * time.Hour
+	MaxUses     = 10
+	MaxSession  = 7 * 24 * time.Hour
+	MaxPayload  = 1024 // bytes
+	MaxLinks    = 256  // live links of one name
+	MaxSessions = 1024 // live sessions of one name
+)
+
 // Options are what the maker of a link chose.
 type Options struct {
 	TTL     time.Duration // how long the link can be confirmed
@@ -119,6 +129,19 @@ type Options struct {
 func DefaultOptions() Options {
 	return Options{TTL: DefaultTTL, Uses: DefaultUses, Session: DefaultSession, Idle: DefaultIdle}
 }
+
+// Filled returns o with a default in place of each of TTL, Uses, Session
+// and Idle that is zero. Idle's default is DefaultIdle, or the session's
+// lifetime if that is shorter, so that a short session given without an
+// idle timeout is valid.
+func (o Options) Filled() Options { panic("link: not built") }
+
+// Validate checks o against SPEC §6: TTL more than 0 and at most MaxTTL;
+// Uses from 1 to MaxUses; Session more than 0 and at most MaxSession; Idle
+// more than 0 and at most Session; each a whole number of seconds; Payload
+// at most MaxPayload bytes, every byte printable ASCII (0x20 to 0x7E),
+// neither beginning nor ending with a space. Anything else is ErrOptions.
+func (o Options) Validate() error { panic("link: not built") }
 
 // Link is one link, as blue keeps it. It does not hold the token.
 type Link struct {
@@ -187,6 +210,10 @@ var (
 	ErrOptions = errors.New("link: options not allowed")
 	// ErrRandom: the source of random bytes failed.
 	ErrRandom = errors.New("link: no random bytes")
+	// ErrLinksFull: the name has MaxLinks live links.
+	ErrLinksFull = errors.New("link: the name has as many links as it may")
+	// ErrSessionsFull: the name has MaxSessions live sessions.
+	ErrSessionsFull = errors.New("link: the name has as many sessions as it may")
 	// ErrState: saved state could not be read back.
 	ErrState = errors.New("link: saved state not valid")
 )
@@ -224,10 +251,9 @@ func (s *Store) Clone() *Store {
 }
 
 // NewLink makes a link for name with options o at time now, and returns
-// its token, which is not kept. Options are checked: TTL, Session and Idle
-// more than 0, Uses at least 1, else ErrOptions. (Their upper limits and
-// the payload's rule come with the step that adds the options to the
-// command.)
+// its token, which is not kept. The options must pass Validate
+// (ErrOptions). A name that has MaxLinks links live at now gets no more
+// (ErrLinksFull): nothing is ended to make room.
 func (s *Store) NewLink(name names.Name, o Options, now time.Time, rand io.Reader) (Token, Link, error) {
 	if o.TTL <= 0 || o.Session <= 0 || o.Idle <= 0 || o.Uses < 1 {
 		return Token{}, Link{}, ErrOptions
@@ -277,6 +303,9 @@ func (s *Store) Check(name names.Name, t Token, now time.Time) (Link, Unusable) 
 // makes a new session, always a new one. It returns the session and its
 // cookie's value (SecretLen characters), which is not kept. The session
 // expires at now plus the link's Session, whatever the link's own expiry.
+// A name that has MaxSessions sessions live at now gets no more
+// (ErrSessionsFull, with Usable): no use is counted and nothing is ended
+// to make room.
 func (s *Store) Confirm(name names.Name, t Token, now time.Time, rand io.Reader) (Session, string, Unusable, error) {
 	l, u := s.Check(name, t, now)
 	if u != Usable {
@@ -352,6 +381,41 @@ func (s *Store) Counts(name names.Name, now time.Time) (links, sessions int) {
 	}
 	return links, sessions
 }
+
+// Listing is the live links and sessions of one name, each in ascending
+// order of ID. A session whose link is no longer live is still listed,
+// with that link's ID.
+type Listing struct {
+	Links    []Link
+	Sessions []Session
+}
+
+// List returns the links and sessions of name that are live at now.
+func (s *Store) List(name names.Name, now time.Time) Listing { panic("link: not built") }
+
+// Revoke ends the link of name with this ID, live or not, and every
+// session made by it, live or not, and returns the IDs of the sessions it
+// ended. found is false, and nothing changes, if name has neither a link
+// nor a session of that link ID. A link or session of another name is
+// never touched (SPEC §6).
+func (s *Store) Revoke(name names.Name, id ID) (ended []ID, found bool) {
+	panic("link: not built")
+}
+
+// RevokeAll ends every link and session of name and returns the IDs of the
+// sessions it ended. It is also what a change to the name's entry in the
+// grant does (SPEC §6: "ended by a change").
+func (s *Store) RevokeAll(name names.Name) (ended []ID) { panic("link: not built") }
+
+// End ends one session (signing out, or a new confirmation replacing it).
+// It reports whether the session existed.
+func (s *Store) End(id ID) bool { panic("link: not built") }
+
+// Prune removes every link that is spent or expired at now, and every
+// session that is not live at now, and returns the IDs of the sessions it
+// removed, so that blue can close what they had open. A session outlives
+// the removal of its link.
+func (s *Store) Prune(now time.Time) (ended []ID) { panic("link: not built") }
 
 // Encode returns the store in its one saved form: JSON with a version,
 // links and sessions in ascending order of ID, times in seconds since
