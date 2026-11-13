@@ -131,6 +131,11 @@ func checkTimes(serial, signedAt, expires int64) error {
 	return nil
 }
 
+// ValidAccount checks an account as a grant's entry and a report's request
+// hold it: a name matching ^[a-z_][a-z0-9_-]{0,31}$ and a number that is
+// neither 0 nor 65534. It returns nil or a wrapped ErrInvalid.
+func ValidAccount(a Account) error { return validAccount(a) }
+
 func validAccount(a Account) error {
 	if !accountPattern.MatchString(a.Name) {
 		return invalid(ruleAccountName)
