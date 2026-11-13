@@ -131,7 +131,7 @@ func TestParseRequest(t *testing.T) {
 		{`{"request":"names","x":1}`, false},
 		// Proves SPEC §10: a repeated field is refused.
 		{`{"request":"names","request":"names"}`, false},
-		// Proves SPEC §10 (Proposed, §9): no request but names and link-new exists yet.
+		// Proves SPEC §10 (Proposed, §9): no request but names and the link requests exist.
 		{`{"request":"map"}`, false},
 		// Proves SPEC §10: an empty request is refused.
 		{``, false},

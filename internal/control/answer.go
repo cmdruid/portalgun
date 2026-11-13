@@ -224,6 +224,13 @@ const (
 	// ReasonNotSaved: what was asked could not be saved, and so did not
 	// happen.
 	ReasonNotSaved = "could not be saved"
+	// ReasonOptionsNotAllowed: the link's options are beyond the product's
+	// limits, or beyond what the caller may ask.
+	ReasonOptionsNotAllowed = "options not allowed"
+	// ReasonTooManyLinks: the name has its most links or sessions.
+	ReasonTooManyLinks = "too many links"
+	// ReasonNoSuchLink: the name has no link of that identifier.
+	ReasonNoSuchLink = "no such link"
 )
 
 // Refusal is the answer to a request that is refused.
@@ -234,10 +241,139 @@ type Refusal struct {
 func validReason(s string) bool {
 	switch s {
 	case ReasonNotUnderstood, ReasonTooLarge, ReasonNotAdmitted, ReasonNoAnswer,
-		ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved:
+		ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved,
+		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink:
 		return true
 	}
 	return false
+}
+
+func hexID(s string) bool { return link.ID(s).Valid() }
+
+// The most a link-list answer holds (SPEC §6: a name has at most 256 live
+// links and 1024 live sessions), and the most uses a link has.
+const (
+	MaxListLinks    = 256
+	MaxListSessions = 1024
+	maxUsesLeft     = 10
+)
+
+// LinkInfo is one link in a link-list answer. It has no payload: 256 of
+// them would not fit an answer. Times are seconds since 1970.
+type LinkInfo struct {
+	ID       string `json:"id"`
+	Made     int64  `json:"made"`
+	Expires  int64  `json:"expires"`
+	UsesLeft int    `json:"uses_left"`
+	// Session and Idle are the lifetime and idle timeout, in seconds, of
+	// the sessions the link makes.
+	Session int64 `json:"session"`
+	Idle    int64 `json:"idle"`
+}
+
+// SessionInfo is one session in a link-list answer; Link is the
+// identifier of the link that made it.
+type SessionInfo struct {
+	ID      string `json:"id"`
+	Link    string `json:"link"`
+	Made    int64  `json:"made"`
+	Expires int64  `json:"expires"`
+	Last    int64  `json:"last"`
+}
+
+// LinkList is the answer to the link-list request.
+type LinkList struct {
+	// Links and Sessions are never nil in a valid answer; written as []
+	// when empty.
+	Links    []LinkInfo    `json:"links"`
+	Sessions []SessionInfo `json:"sessions"`
+}
+
+// Validate checks l: both arrays are present, each strictly ascending by
+// id (so no id twice), at most 256 links and 1024 sessions, every
+// identifier 32 lower-case hexadecimal digits, times at least 1, uses_left
+// from 1 to 10, and session and idle at least 1.
+func (l *LinkList) Validate() error {
+	if l == nil || l.Links == nil || l.Sessions == nil ||
+		len(l.Links) > MaxListLinks || len(l.Sessions) > MaxListSessions {
+		return ErrAnswer
+	}
+	for i, e := range l.Links {
+		if !hexID(e.ID) || (i > 0 && e.ID <= l.Links[i-1].ID) ||
+			e.Made < 1 || e.Expires < 1 || e.UsesLeft < 1 || e.UsesLeft > maxUsesLeft ||
+			e.Session < 1 || e.Idle < 1 {
+			return ErrAnswer
+		}
+	}
+	for i, e := range l.Sessions {
+		if !hexID(e.ID) || !hexID(e.Link) || (i > 0 && e.ID <= l.Sessions[i-1].ID) ||
+			e.Made < 1 || e.Expires < 1 || e.Last < 1 {
+			return ErrAnswer
+		}
+	}
+	return nil
+}
+
+// Marshal validates l and returns it in its one spelling.
+func (l *LinkList) Marshal() ([]byte, error) {
+	if err := l.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(l)
+}
+
+// ParseLinkList reads a link-list answer, accepting it only if it is at
+// most MaxAnswer bytes, valid, and byte for byte what Marshal writes.
+func ParseLinkList(b []byte) (*LinkList, error) {
+	l := new(LinkList)
+	if err := parseStrict(b, l); err != nil {
+		return nil, err
+	}
+	again, err := l.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return l, nil
+}
+
+// LinkRevoked is the answer to link-revoke and link-revoke-all.
+type LinkRevoked struct {
+	// Revoked is always true: a refusal is a different answer.
+	Revoked bool `json:"revoked"`
+	// Sessions is how many sessions ended, 0 to 1024.
+	Sessions int `json:"sessions"`
+	// Saved says whether the service could save the change.
+	Saved bool `json:"saved"`
+}
+
+// Validate checks r: revoked is true and sessions is from 0 to 1024.
+func (r *LinkRevoked) Validate() error {
+	if r == nil || !r.Revoked || r.Sessions < 0 || r.Sessions > MaxListSessions {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates r and returns it in its one spelling.
+func (r *LinkRevoked) Marshal() ([]byte, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(r)
+}
+
+// ParseLinkRevoked reads a revocation answer, as ParseLinkList reads a
+// list.
+func ParseLinkRevoked(b []byte) (*LinkRevoked, error) {
+	r := new(LinkRevoked)
+	if err := parseStrict(b, r); err != nil {
+		return nil, err
+	}
+	again, err := r.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return r, nil
 }
 
 // Marshal returns r in its one spelling.

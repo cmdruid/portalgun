@@ -521,7 +521,7 @@ func cmdLinkNew(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	ctx, cancel := context.WithTimeout(ctx, namesTimeout)
 	defer cancel()
-	out, err := control.Call(ctx, *socket, control.LinkNewRequest(n))
+	out, err := control.Call(ctx, *socket, control.LinkNewRequest(n, 86400, 1, 43200, 7200, ""))
 	if err != nil {
 		if errors.Is(err, control.ErrNoService) {
 			return fail(stderr, "the service is not running, or its control socket cannot be reached")

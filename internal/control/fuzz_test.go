@@ -16,11 +16,19 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"n` + `\` + `u0061mes"}`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(""))
+	f.Add([]byte(newHead + newTail))
 	f.Add([]byte(`{"request":"link-new","name":"wiki.example.test"}`))
-	f.Add([]byte(`{"name":"wiki.example.test","request":"link-new"}`))
-	f.Add([]byte(`{"request":"link-new","name":"Wiki.example.test"}`))
-	f.Add([]byte(`{"request":"link-new","name":"a","name":"wiki.example.test"}`))
-	f.Add([]byte(`{"request":"link-new","name":"wiki.example.test","uid":0}`))
+	f.Add([]byte(`{"name":"wiki.example.test","request":"link-new",` + newTail))
+	f.Add([]byte(`{"request":"link-new","name":"Wiki.example.test",` + newTail))
+	f.Add([]byte(newHead + `"ttl":0,"uses":1,"session":43200,"idle":7200,"payload":"hello"}`))
+	f.Add([]byte(newHead + `"ttl":01,"uses":1,"session":43200,"idle":7200,"payload":"hello"}`))
+	f.Add([]byte(newHead + `"ttl":1,"uses":1,"session":43200,"idle":7200,"payload":"\u0068"}`))
+	f.Add([]byte(newHead + `"ttl":1,"uses":1,"session":43200,"idle":7200,"payload":"a\"b\\c<>&"}`))
+	f.Add([]byte(`{"request":"link-list","name":"wiki.example.test"}`))
+	f.Add([]byte(`{"request":"link-revoke","name":"wiki.example.test","id":"` + sampleID + `"}`))
+	f.Add([]byte(`{"request":"link-revoke","name":"wiki.example.test","id":"` + sampleID + `0"}`))
+	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test"}`))
+	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test","name":"a"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := ParseRequest(b)
 		if bytes.Equal(b, []byte(`{"request":"names"}`)) {
@@ -32,13 +40,29 @@ func FuzzParseRequest(f *testing.F) {
 		if err != nil {
 			return
 		}
-		// Whatever is accepted is a link-new request for a valid name,
-		// and is byte for byte what LinkNewRequest writes for it.
-		if r.Kind != RequestLinkNew {
+		// Whatever is accepted is a request for a valid name, and is byte
+		// for byte what its constructor writes.
+		n, perr := names.Parse(r.Name.String())
+		if perr != nil || n != r.Name {
+			t.Fatalf("accepted %q with a name that is not valid", b)
+		}
+		var again []byte
+		switch r.Kind {
+		case RequestLinkNew:
+			again = LinkNewRequest(r.Name, r.TTL, r.Uses, r.Session, r.Idle, r.Payload)
+			if len(b) > MaxRequest || len(r.Payload) > MaxPayload || !printable(r.Payload) {
+				t.Fatalf("accepted %q with a payload out of bounds", b)
+			}
+		case RequestLinkList:
+			again = LinkListRequest(r.Name)
+		case RequestLinkRevoke:
+			again = LinkRevokeRequest(r.Name, r.ID)
+		case RequestLinkRevokeAll:
+			again = LinkRevokeAllRequest(r.Name)
+		default:
 			t.Fatalf("accepted %q as %v", b, r.Kind)
 		}
-		n, perr := names.Parse(r.Name.String())
-		if perr != nil || n != r.Name || !bytes.Equal(LinkNewRequest(r.Name), b) {
+		if !bytes.Equal(again, b) {
 			t.Fatalf("accepted %q, which is not the one spelling", b)
 		}
 	})
@@ -87,6 +111,47 @@ func FuzzParseLinkMade(f *testing.F) {
 		const prefix = "https://" + sampleName + "/.portalgun/link?t="
 		if len(m.Link) != len(prefix)+43 || m.Link[:len(prefix)] != prefix {
 			t.Fatalf("accepted a link of another form")
+		}
+	})
+}
+
+// Proves SPEC §10 and AGENTS.md rule 2: a link-list answer, whatever its
+// bytes, never makes the parser panic; one accepted is byte for byte what
+// Marshal writes.
+func FuzzParseLinkList(f *testing.F) {
+	b, _ := sampleLinkList().Marshal()
+	f.Add(b)
+	f.Add([]byte(`{"links":[],"sessions":[]}`))
+	f.Add([]byte(`{"links":null,"sessions":[]}`))
+	f.Add([]byte(`{"refused":"no answer"}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		l, err := ParseLinkList(b)
+		if err != nil {
+			return
+		}
+		again, err := l.Marshal()
+		if err != nil || !bytes.Equal(again, b) {
+			t.Fatal("accepted an answer Marshal would not write")
+		}
+	})
+}
+
+// Proves SPEC §10 and AGENTS.md rule 2: a revocation answer, whatever its
+// bytes, never makes the parser panic; one accepted is byte for byte what
+// Marshal writes.
+func FuzzParseLinkRevoked(f *testing.F) {
+	f.Add([]byte(`{"revoked":true,"sessions":3,"saved":true}`))
+	f.Add([]byte(`{"revoked":true,"sessions":0,"saved":false}`))
+	f.Add([]byte(`{"revoked":false,"sessions":0,"saved":false}`))
+	f.Add([]byte(`{"refused":"no such link"}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r, err := ParseLinkRevoked(b)
+		if err != nil {
+			return
+		}
+		again, err := r.Marshal()
+		if err != nil || !bytes.Equal(again, b) {
+			t.Fatal("accepted an answer Marshal would not write")
 		}
 	})
 }

@@ -30,66 +30,6 @@ func sampleLinkMade(t testing.TB) *LinkMade {
 	return &LinkMade{ID: sampleID, Link: LinkFor(mustName(t, sampleName), sampleToken), Expires: 1_800_000_000}
 }
 
-func TestParseLinkNewRequest(t *testing.T) {
-	if len(sampleToken) != 43 {
-		t.Fatal("sample token is not 43 characters")
-	}
-	// Proves SPEC §10: the link-new request is written in its one spelling.
-	if got := string(LinkNewRequest(mustName(t, sampleName))); got != `{"request":"link-new","name":"wiki.example.test"}` {
-		t.Fatalf("LinkNewRequest wrote %s", got)
-	}
-	for _, tc := range []struct {
-		in string
-		ok bool
-	}{
-		// Proves SPEC §10: the link-new request in its one spelling is accepted.
-		{`{"request":"link-new","name":"wiki.example.test"}`, true},
-		// Proves SPEC §10: the fields in another order are refused.
-		{`{"name":"wiki.example.test","request":"link-new"}`, false},
-		// Proves SPEC §10: a space is refused.
-		{`{"request":"link-new", "name":"wiki.example.test"}`, false},
-		// Proves SPEC §10: a trailing line feed is refused.
-		{"{\"request\":\"link-new\",\"name\":\"wiki.example.test\"}\n", false},
-		// Proves SPEC §10: a name in capitals, another spelling of the same name, is refused.
-		{`{"request":"link-new","name":"Wiki.example.test"}`, false},
-		// Proves SPEC §10: an escaped spelling of the name is refused.
-		{`{"request":"link-new","name":"wiki.example.tes` + `\` + `u0074"}`, false},
-		// Proves SPEC §10: a name that is not a valid name is refused.
-		{`{"request":"link-new","name":"wiki example.test"}`, false},
-		// Proves SPEC §10: a name with a trailing dot is refused.
-		{`{"request":"link-new","name":"wiki.example.test."}`, false},
-		// Proves SPEC §10: an empty name is refused.
-		{`{"request":"link-new","name":""}`, false},
-		// Proves SPEC §10: a link-new request without a name is refused.
-		{`{"request":"link-new"}`, false},
-		// Proves SPEC §10: a repeated field is refused.
-		{`{"request":"link-new","name":"other.example.test","name":"wiki.example.test"}`, false},
-		// Proves SPEC §10: an extra field, such as options not yet offered, is refused.
-		{`{"request":"link-new","name":"wiki.example.test","ttl":1}`, false},
-		// Proves SPEC §6: nothing about identity is taken from the message.
-		{`{"request":"link-new","name":"wiki.example.test","uid":0}`, false},
-		// Proves SPEC §10: the names request carries no name.
-		{`{"request":"names","name":"wiki.example.test"}`, false},
-		// Proves SPEC §10: a name of the wrong JSON type is refused.
-		{`{"request":"link-new","name":7}`, false},
-		// Proves SPEC §10: a link-new request over 4 KiB is refused.
-		{`{"request":"link-new","name":"wiki.example.test"}` + strings.Repeat(" ", MaxRequest), false},
-	} {
-		r, err := ParseRequest([]byte(tc.in))
-		if (err == nil) != tc.ok {
-			t.Errorf("%q: err %v; want ok=%v", tc.in, err, tc.ok)
-			continue
-		}
-		if tc.ok && (r.Kind != RequestLinkNew || r.Name.String() != sampleName) {
-			t.Errorf("%q: parsed as %v %q", tc.in, r.Kind, r.Name)
-		}
-	}
-	// Proves SPEC §10: the names request still carries no name.
-	if r, err := ParseRequest(NamesRequest()); err != nil || r.Kind != RequestNames || !r.Name.IsZero() {
-		t.Fatalf("names request: %+v, %v", r, err)
-	}
-}
-
 func TestLinkMadeSpelling(t *testing.T) {
 	name := mustName(t, sampleName)
 	b, err := sampleLinkMade(t).Marshal()
@@ -186,7 +126,7 @@ func TestCallerReplaced(t *testing.T) {
 			return b
 		},
 	})
-	out := call(t, s.Path(), LinkNewRequest(mustName(t, sampleName)))
+	out := call(t, s.Path(), LinkNewRequest(mustName(t, sampleName), 86400, 1, 43200, 7200, ""))
 	if _, err := ParseLinkMade(out, mustName(t, sampleName)); err != nil {
 		t.Fatal(err)
 	}
