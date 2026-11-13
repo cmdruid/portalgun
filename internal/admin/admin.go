@@ -56,7 +56,7 @@ const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--res
   red init <red> <ssh-destination> --zone <zone> --by-hand | --prepared <tunnel key>
   red show <red> | red list | red rm <red>
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
-  name add <name> --blue <blue> --mode open --port <port> [--account <account>:<number>]
+  name add <name> --blue <blue> --mode open|link --port <port> [--account <account>:<number>]
   name verify <name> | name rm <name> | name list
   push [<red>] | push --reset-clock | push --take-over [<red>]
   status [<red>]

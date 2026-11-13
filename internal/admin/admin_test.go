@@ -548,14 +548,15 @@ func TestRefusalsDoNotRepeatArguments(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: usage errors exit 2 with a fixed text, and link names and a bare account name are not yet available.
+// Proves SPEC §9: usage errors exit 2 with a fixed text; SPEC §6: an account is always given with its number.
 func TestUsage(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
 	f.addBlue("b1")
 	for _, args := range [][]string{
 		{}, {"frobnicate"}, {"name", "add"}, {"red"},
-		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "link", "--port", "80"},
+		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "login", "--port", "80"},
+		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "link", "--port", "80", "--account", "svc"},
 		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "open", "--port", "80", "--account", "svc"},
 		{"push", "--reset-clock", "r1"},
 		{"red", "init", "r2", testDest, "--prepared", "k"},
@@ -641,6 +642,49 @@ func TestNameAddAndLists(t *testing.T) {
 	}
 	// Flags may follow the positional arguments.
 	f.must(0, "name", "add", "two.example.test", "--blue", "b1", "--port", "81", "--mode", "open")
+}
+
+// Proves SPEC §6: `name add --mode link` records a link name with its account, and the grant carries the mode, the account by name and number, and generation 1.
+func TestNameAddLink(t *testing.T) {
+	f := newFixture(t)
+	f.initRed(nil)
+	invite, err := pairing.ParseInvite(f.must(0, "red", "show", "r1").out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminKey, err := signed.ParsePublicKey(signed.ECDSAP256, invite.AdminKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.addBlue("b1")
+	r := f.must(0, "name", "add", "app.example.test", "--blue", "b1", "--mode", "link", "--port", "8080", "--account", "svc:1001")
+	if !strings.Contains(r.out, "the account svc makes") || strings.Contains(r.out, "whole internet") {
+		t.Fatalf("%q", r.out)
+	}
+	if l := f.must(0, "name", "list").out; !strings.Contains(l, "app.example.test\tb1\tlink\t8080\tsvc:1001\tpending") {
+		t.Fatalf("%q", l)
+	}
+	f.res.publish("app.example.test")
+	f.must(0, "name", "verify", "app.example.test")
+	p := f.red.open(adminKey)
+	if len(p.Grants) != 1 || len(p.Grants[0].Grant.Entries) != 1 {
+		t.Fatalf("grants: %+v", p.Grants)
+	}
+	e := p.Grants[0].Grant.Entries[0]
+	if e.Mode != grant.ModeLink || e.Generation != 1 || e.Account == nil || e.Account.Name != "svc" || e.Account.UID != 1001 {
+		t.Fatalf("entry: %+v", e)
+	}
+	// A link name may have no account: then only root makes its links.
+	r = f.must(0, "name", "add", "two.example.test", "--blue", "b1", "--mode", "link", "--port", "8081")
+	if !strings.Contains(r.out, "only root makes") {
+		t.Fatalf("%q", r.out)
+	}
+	// Root, nobody and their numbers are refused as a name's account.
+	for _, a := range []string{"root:0", "root:1001", "svc:0", "nobody:65534", "svc:65534"} {
+		if r := f.run("name", "add", "x.example.test", "--blue", "b1", "--mode", "link", "--port", "80", "--account", a); r.code == 0 {
+			t.Errorf("account %s accepted", a)
+		}
+	}
 }
 
 // Proves SPEC §9: with several red portals, push sends each and reports each separately.

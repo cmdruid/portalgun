@@ -299,10 +299,12 @@ func parseNameAdd(rest []string) parsed {
 	if !ok || len(pos) != 1 || *blue == "" || *port == "" {
 		return usageErr("")
 	}
+	var m grant.Mode
 	switch *mode {
 	case "open":
+		m = grant.ModeOpen
 	case "link":
-		return usageErr("link names come in a later version; only --mode open is available")
+		m = grant.ModeLink
 	default:
 		return usageErr("")
 	}
@@ -314,7 +316,7 @@ func parseNameAdd(rest []string) parsed {
 	if *account != "" {
 		an, num, found := strings.Cut(*account, ":")
 		if !found {
-			return usageErr("an account needs both its name and its number for now: <account>:<number>")
+			return usageErr("an account is given with its number, which `id` shows on the private machine: <account>:<number>")
 		}
 		uid, err := strconv.ParseUint(num, 10, 32)
 		if err != nil {
@@ -324,7 +326,7 @@ func parseNameAdd(rest []string) parsed {
 	}
 	name, blueName := pos[0], *blue
 	return parsed{act: func(r *runner) int {
-		if err := r.reg.AddName(name, blueName, grant.ModeOpen, p, acct, r.now()); err != nil {
+		if err := r.reg.AddName(name, blueName, m, p, acct, r.now()); err != nil {
 			return r.regErr(err)
 		}
 		n, err := r.reg.GetName(name)
@@ -344,7 +346,14 @@ func parseNameAdd(rest []string) parsed {
 		r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
 		r.say("%s", caaLine(n.Name, b.Pair))
 		r.say("The name is pending until `portalgun name verify` finds them.")
-		r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
+		switch {
+		case n.Mode == grant.ModeOpen:
+			r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
+		case n.Account != nil:
+			r.say("A link name: once it is active, nobody reaches the service without a link, which the account %s makes on the private machine (`portal-blue link new`).", n.Account.Name)
+		default:
+			r.say("A link name with no account: once it is active, nobody reaches the service without a link, which only root makes on the private machine (`portal-blue link new`).")
+		}
 		return exitOK
 	}}
 }
