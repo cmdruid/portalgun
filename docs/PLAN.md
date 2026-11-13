@@ -312,23 +312,8 @@ plan's status table is brought up to date.
   What lets them be short is that phase A already defines every signed
   structure of §10: B and C add behaviour, and B the control socket's
   messages, but no change to a grant or a report.
-- **Phase B is planned in steps of its own before it starts**, as phase A
-  is here. In outline, thinnest whole first:
-  1. A spike: a way to press the confirmation page's button from the
-     browser gate. The spikes loaded addresses and let a script on the
-     page press it, which the real page will not have. Candidates are a
-     driver library for each browser; the choice is made by trying them.
-  2. The control socket, the caller's account, and `link new` for a name
-     whose account the admin set by hand; the exchange and a session, end
-     to end, for one link.
-  3. The rest of §6 on that base: what a service receives, the rule on
-     other pages' requests, limits, revocation, a name's links ended by a
-     change to its entry; the browser gate's sibling attacks.
-  4. Requests: `register`, the request in blue's report, `request list`,
-     `approve` and `dismiss`, the check of a port's owner.
-  5. Help text reviewed, and the manual pages written.
-  6. Reviews: code, and security from each attacker's position of the
-     review of 2026-11-12.
+- **Phase B is planned in steps of its own**, as phase A is in Part 2:
+  "Phase B, step by step", below.
 - **The first part of D runs alongside B and C**: `red init` and `red
   upgrade`, `certs`, `events` and the hold-back touch only the admin's
   commands and the public host's set-up. `reconcile`, `name move` and `name set` come last, because they must understand everything B and C
@@ -342,6 +327,74 @@ plan's status table is brought up to date.
 - **Publishing** can happen at the end of any phase from A on, with the
   README stating what works. Recommended: at the end of phase A, so that
   the history is public from the first working version.
+
+### Phase B, step by step
+
+Phase B is deliverable 3 of the specification (§15): magic links.
+
+**The check that proves it.** On loopback, `make check` passes, and its
+end-to-end test, driven by commands alone, shows a link's whole life: an
+account asks for a name, the admin approves it, the account makes a link,
+a visitor confirms it and reaches the service with blue's three headers,
+and the link's end closes what the visitor had open. `make browsers`
+shows the same exchange in headless Chromium and Firefox, pressing the
+confirmation page's real button, and shows a hijacked sibling name's
+attacks refused. In the test jail, under real accounts made for it, only
+a name's owner can make its links.
+
+**What phase A left narrow, and phase B widens.** `name add` takes
+`--mode link`. Blue serves static `link` names; wildcards stay phase C.
+The control socket admits more than blue's own account and carries the
+`link` and `register` requests. Blue's report fills its counts of links
+and its pending requests, which the formats of step 2 already carry: no
+signed structure changes, and red changes only if a review finds a
+reason.
+
+**No new dependency**, in the programs or the tests. Tokens, hashes,
+cookies and the socket use Go's standard library. The browser gate drives
+each browser by the remote protocol the browser itself ships, from a
+small client in `test/browsers` (step B1). A driver library was the other
+candidate: the maintained one for Go covers Chromium only, and brings a
+tree of modules for what is test code.
+
+Each step ends with its own check passing, and what it had to settle is
+written into the specification as **Proposed** and confirmed by the owner,
+as in phase A. A step that fails twice, or runs well past its expected
+size, stops and is re-planned with the owner.
+
+| # | Step | Its check |
+|---|---|---|
+| B1 | **Spikes**, outside the tree. (a) Press the confirmation page's button from a Go test in both browsers, by real input, on a page with no script. (b) Under the confinement of blue's unit, in the test jail: read a socket caller's account number from the kernel, its name from the machine's account file, and a listening port's owner | A written result for each, and the driver chosen. **Done** 2026-11-12 (SPEC §6, "Before phase B is built"). (a) Both browsers pressed the button by real input and the test read the page and the cookie after, with no library and no driver program: Chromium by its DevTools protocol over a pipe, Firefox by Marionette, the protocol its own driver speaks; about 200 lines of test code each. (b) All three read correctly |
+| B2 | **One link, end to end.** `name add --mode link` with an account. `internal/link`: a token, a link, a session, as rules with no network. The control socket admits its group and names the caller through one small function; `link new` with its defaults. Blue serves a static `link` name: the confirmation page, the confirmation, the cookie, the three headers to the service, the `401` in the service's place. State saved before the cookie is sent | End to end, by commands: a link made as the name's account, opened, confirmed, and used; no session, no service. Browser gate: the same in both browsers, pressing the button |
+| B3 | **A link's life.** Every option of `link new` with its limit; `link list`, `link revoke`; signing out; expiry and idleness on the test clock; uses counted one confirmation at a time; activity saved each minute; a restart; a full disk; the limits on links and sessions; who may call, and an account whose number no longer belongs to its name; a session's end closing its WebSocket and its streamed answer; a session on another name, two cookies, a second `t`; the report's counts; `names` | A table with a row for each rule and refusal of "Making a link" and "The exchange"; fuzz tests for a token in an address and for the socket's messages; end-to-end cases for revocation with a WebSocket open, and for many confirmations of a one-use link at once, of which one wins |
+| B4 | **Other pages, and what the service receives.** The rule on requests that other pages cause, as one pure function; blue's cookie removed before forwarding and refused from a service; `X-Portalgun-Answer` on the two answers, and removed from a service's; the framing header; the connection closed after an answer without a session | The rule's table, with `Origin: null` and an `Origin` carrying a port. Browser gate: a sibling name's `fetch`, POST, WebSocket, frame and form, and its own link confirmed in the visitor's browser, all refused; a link followed back works; a service worker that answers only GET changes nothing |
+| B5 | **The admin ends links.** Blue ends a name's links and sessions when a grant arrives without the name, or with another mode, account or generation; `portalgun link revoke --all`; a generation never used twice for a name | First the failing test: a name removed and added again between two pushes. A table of entry changes at blue. End to end: `link revoke --all` and a push close an open WebSocket and spend every link, and a new link works |
+| B6 | **Requests.** `portal-blue register` and `--cancel`; the port's owner read from the kernel through one small function; the limits and the seven-day lapse; the request in blue's report; `portalgun request list`, `approve`, `dismiss`; blue dropping a request once granted | End to end, by commands: a request filed, shown, approved, its records verified, the name served, a link made on it. Refused: a port the asker is not listening on, a fifth request, a name that exists, a request the newest report no longer holds; a request with escape codes is shown escaped and cannot be approved |
+| B7 | **Help text and manual pages.** Each command's help read against what it now does; `man/` with a page for each program; in `portal-blue`'s, the advice for sites (SPEC §5) and what a service may rely on (SPEC §6); the installers put the pages in place | The pages pass the manual formatter's own check with no warning; a test fails if a command a program accepts is missing from its page |
+| B8 | **The real machines.** The new build on the public host and in the test jail; the installer makes the callers' group. The smoke script for real machines makes an owner and a bystander account in the jail, runs a test service under the owner, and removes all three after | On staging: the owner makes a link and the bystander cannot, nor revoke one; root can; the bystander cannot register the owner's port; an account deleted and its number given to another is refused. Headless Chromium and Firefox follow a link over the internet and press the button; a page on a sibling name tries a WebSocket, a GET and a frame, and is refused |
+| B9 | **Reviews.** An independent code review, and three security reviews: from the web (a sibling page, a link's holder, a scanner that presses buttons); from the private machine (a bystander account, a name's own account, a service that misbehaves); from a hostile public host and a hostile portal whose text reaches the admin. Fixes, each from a failing test | Every finding verified, then closed or recorded; `make check`, `make check-slow`, `make smoke` and `make browsers` pass |
+| B10 | **Acceptance**, and the first consumer. With the owner watching: the smoke script of B8 on the reviewed build, and a link opened in the owner's browser. Then `sheepdogd` behind a `link` name on staging, as the owner decides | The owner's browser reaches the test service by a link, and loses it when the link is revoked |
+
+Order: B3 follows B2. B4 and B5 then run side by side, since one changes
+blue's request path and the other the registry and what blue does with a
+grant. B6 follows both. B7 can start once B6's commands are fixed.
+
+Needed from the owner in phase B:
+
+1. Before B2: a word on the points of SPEC §6, "Before phase B is built".
+   The first two shape B2: who the control socket admits, and whether an
+   account is always given with its number. The rest can be confirmed as
+   their steps end.
+2. Before B8: the two DNS records for a `link` name on the real zone, as
+   `name add` will print them, and the two for an `open` sibling name to
+   play the attacker. The test name of phase A serves as the sibling if
+   its records are still there.
+3. At B10, for `sheepdogd`: an account `sheepdog` in the test jail, in the
+   callers' group, with `sheepdogd` running under it and listening on
+   `127.0.0.1`; and what in `sheepdog` asks for links and reads the three
+   headers. That code is in the owner's repository, which this work does
+   not edit. `sheepdogd` must not be run under an account the service
+   manager makes for the moment: blue cannot name such an account.
 
 ### Progress and decisions
 
@@ -482,6 +535,21 @@ Phase A, step by step. Agents on one line run in parallel.
 | 10 | Verifies each finding before acting on it | Code review (Opus); three security reviews (Opus); rules without tests, listed (Haiku) |
 | 11 | With the owner | |
 
+Phase B, step by step.
+
+| Step | Main session | Sub-agents (model) |
+|---|---|---|
+| B1 | The question for each spike; the jail | The browser spike (Sonnet) |
+| B2 | Contracts for `internal/link` and the socket's messages; the pages' text; integration; the first end-to-end run | Case table for "Making a link" and "The exchange" (Haiku); then the socket's admission and the caller's account, with blue's exchange and session (Opus); `internal/link` against the table, and `name add --mode link` (Sonnet); the browser gate's two small drivers, from the spike (Sonnet) |
+| B3 | Verifies the table; reads the state and socket code | The rest of `internal/link` and the fuzz tests (Sonnet); blue's store, saving, limits and the closing of a session's connections (Opus); `link list` and `revoke`, the report's counts, end-to-end cases (Sonnet) |
+| B4 | The rule's table, row by row against SPEC §6 | The rule as a pure function against the table (Sonnet); its place in blue's request path, the cookie and header handling (Opus); the browser gate's sibling world and attacks (Sonnet) |
+| B5 | The registry's change; reads blue's handling of a grant | The registry's generations and `link revoke --all` (Sonnet); blue ending links on a changed entry (Opus) |
+| B6 | Command design; the request's path through the registry | `register` on blue, with the port's owner and the limits (Opus); `request list`, `approve`, `dismiss` and the display of a hostile request (Sonnet); end-to-end cases (Sonnet) |
+| B7 | Reads both sections that sites rely on | The pages and the help text (Sonnet); every command against its page, listed (Haiku) |
+| B8 | Everything on the real machines | The smoke script's new cases (Sonnet); triage of logs (Haiku) |
+| B9 | Verifies each finding before acting on it | Code review (Opus); three security reviews (Opus); rules without tests, listed (Haiku) |
+| B10 | With the owner | |
+
 ## Status
 
 | Step | State |
@@ -497,4 +565,14 @@ Phase A, step by step. Agents on one line run in parallel.
 | 8 Life over time | done 2026-11-12. The renewal spike; blue reconnecting, displacement told and counted, connections closed for names no longer served; red's full-house rules (decided by the owner during the step); certificates over time (renewal at half-life, three first attempts at once, delays started again, the two-day rule); end-to-end cases with the real programs for weeks of re-signing, a lapse and recovery, red going away and coming back, displacement, a removed name, and a forced renewal on a 45-second certificate. What the step had to settle is in SPEC §5, confirmed by the owner; red's rules for what it accepts (SPEC §10) were decided at its end. For the reviews of step 10: the points in SPEC §4, "Life over time" |
 | 9 Real machines | done 2026-11-12. Built: `red init` preparing a public host itself (with `--show`, and `--by-hand` for the printed instructions); the units and the firewall table; the TPM signer, tested against a software TPM, with `make test-tpm` for the real one; installers and units for `portal-blue` and for the admin host; a test service; the smoke script for real machines. Run on the real machines, on the staging service: the public host prepared and recorded, a portal paired on the confined machine, one static name served over the internet (SPEC §4, "The real machines"). The smoke script for real machines passes, and the TPM signer's test passed as root on the admin host's own TPM. Headless Chromium and Firefox both loaded the published name with the staging roots trusted. The owner opened the published name in a browser: the page showed the request as the service saw it, with the name as host and `https`, and its WebSocket answered. **Done 2026-11-12** |
 | 10 Reviews | done 2026-11-12. An independent code review and three security reviews, from a hostile public host, from the web and local users, and from stolen keys and recovery; a pass listing rules without a named test. Every finding was reproduced by a test that failed before its fix, and fixed or recorded (SPEC §4, "The reviews of phase A"). The owner decided the guard for a restored registry (built), blue's new limits, and what is left for later: IPv6 sources to the load spike, key rotation to phase D with `reconcile`, a password on the TPM key to the real installation. `make check`, `make check-slow`, `make smoke` and `make browsers` pass on the result, and the pair on the real machines runs it. What the fixes changed in the rules is in SPEC §10, confirmed by the owner |
-| 11 Acceptance on staging | done 2026-11-12. On the reviewed build, with the owner watching: the smoke script for real machines passed in full (the name served over the internet with the visitor's address and `https` beside it, a streamed answer, `status` and `check` clean, port 80 redirecting), and the owner's browser showed the page with its WebSocket answering. The zone holds the record that forbids all issuance and the name's own two records. **Phase A is complete.** The test name stays published on the staging certificate; the admin for it runs from the owner's account with no timers, so its grant lapses thirty days after the last push unless `portalgun push` is run |
+| 11 Acceptance on staging | done 2026-11-12. On the reviewed build, with the owner watching: the smoke script for real machines passed in full (the name served over the internet with the visitor's address and `https` beside it, a streamed answer, `status` and `check` clean, port 80 redirecting), and the owner's browser showed the page with its WebSocket answering. The zone holds the record that forbids all issuance and the name's own two records. **Phase A is complete.** The test name was taken down the same day at the owner's word; the public host and the jail's portal stay installed and connected with no names. The admin for them runs from the owner's account with no timers, so the grant lapses thirty days after the last push unless `portalgun push` is run |
+| B1 Spikes | done 2026-11-12. The browser gate can press the confirmation page's button in both browsers with no library; under its unit's confinement blue can read a caller's account and a port's owner. Results in SPEC §6, "Before phase B is built" |
+| B2 One link, end to end | not started. Waits for the owner's word on the plan and on the first two points of SPEC §6, "Before phase B is built" |
+| B3 A link's life | not started |
+| B4 Other pages, and what the service receives | not started |
+| B5 The admin ends links | not started |
+| B6 Requests | not started |
+| B7 Help text and manual pages | not started |
+| B8 The real machines | not started |
+| B9 Reviews | not started |
+| B10 Acceptance, and the first consumer | not started |

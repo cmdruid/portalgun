@@ -1880,6 +1880,106 @@ there is one, there is nothing for another page to borrow.
   another site submitted, one browser marks it as the site's own, and the
   rule above then lets it through with the session.
 
+### Before phase B is built
+
+Planning phase B (2026-11-12) found points where this section is silent,
+and one where decided text cannot be built as written. Each is
+**Proposed** until the owner confirms it, except the second, which touches
+decided text and is **Open**.
+
+**Tested (2026-11-12), in the test jail,** by a small program run under
+the confinement of blue's own unit. It read the true account number of
+each caller of a socket from the kernel, root's included; found that
+number's name in the machine's account file; and read from the kernel's
+table of sockets which account number listens on a port. One account it
+could not name: a service that the service manager runs under an account
+made for the moment (`DynamicUser`) has a number with no entry in the
+account file.
+
+**Tested (2026-11-12): pressing the button.** A page with one form, one
+button, no script and a content policy that runs none, served on
+loopback. Headless Chromium 151 and Firefox 159, each driven by the
+remote protocol it ships and by real input, pressed the button. In both
+the confirmation arrived as `same-origin` with `Origin: null`, marked as
+the visitor's own act (`Sec-Fetch-User: ?1`), and the browser then held
+the `__Host-` cookie and sent it. The spikes before this one pressed the
+button from a script on the page.
+
+1. **Proposed: who the control socket admits.** Root, blue's own account,
+   and the members of one group on the private machine,
+   `portal-blue-callers`, which the installer makes. The socket's own mode
+   keeps everyone else out, and whoever administers the machine decides
+   who is in the group. Each request is then judged by its own rule:
+   `names` and `register` for any caller admitted, the `link` commands for
+   the name's account. Not every local account, as the spike ran: `names`
+   shows every name and port, and from phase C `map` lets a caller publish
+   a port.
+2. **Open, with a recommendation: an account is always given with its
+   number.** "A name's account" lets the admin write `--account sheepdog`
+   and has blue bind the number when it first accepts the entry.
+   Recommended instead: the admin always gives both (`--account
+   sheepdog:997`, read with `id` on the private machine), or approves a
+   request, which carries both from the kernel. A grant that names an
+   account without its number leaves the number to be chosen on the
+   private machine after the admin has signed: whichever account holds
+   that name at that moment, with nothing in the admin's record of which
+   it approved. The entry of §10 already requires the number.
+3. **Proposed: accounts blue cannot name.** A caller whose number has no
+   entry in the machine's account file (an account served from a
+   directory, or one the service manager makes for the moment) may ask for
+   `names` and nothing else. When a name's granted account fails the check
+   of "A name's account" (its number is gone, or now carries another
+   name), blue refuses the caller as it refuses any other account, writes
+   that to its log, and raises its alarm once for that name until a new
+   grant arrives. The alarm's count is what its report carries.
+4. **Proposed: a generation number is never used twice for a name.** The
+   registry remembers the highest generation it ever signed for each name,
+   after the name's removal too, and a `link` name added again starts one
+   above it. Without this, a name removed and added again between two
+   pushes, or while red holds a push back, arrives at blue unchanged and
+   its old links live on: "a name that returns starts with no links" holds
+   only if blue saw the name gone. Found by reading the registry, which
+   today starts every `link` name at 1; the step that builds this starts
+   with the failing test.
+5. **Proposed: what blue keeps.** A token and a session cookie's value are
+   each 32 random bytes written as 43 characters. Blue keeps the SHA-256
+   hash of those characters and never the characters. Identifiers are
+   written as 32 lower-case hexadecimal digits, as a request's already is.
+   Links and sessions outlive a restart of blue; the connections they held
+   do not.
+6. **Proposed: expiry reads the later of blue's clock and its time floor**
+   (§4), so that a clock set back gives no link or session more life.
+7. **Proposed: blue's own answers on a `link` name.** Every one carries
+   `Cache-Control: no-store`. Its pages (the confirmation, the page for an
+   unusable link, the page after signing out, and the pages of the `401`
+   and the `403`) also carry `Referrer-Policy: no-referrer` and a content
+   policy that loads nothing, runs nothing and allows no framing. To a
+   service's answers blue adds one header line of its own,
+   `Content-Security-Policy: frame-ancestors 'self'`, beside whatever the
+   service sent: a browser applies every policy it is given, so the line
+   can only narrow. `X-Portalgun-Answer` marks an answer given in the
+   service's place, and those are the two in the table of "The exchange".
+   An address under `/.portalgun/` is never the service's, so nothing
+   there carries it, a refusal included; "every answer blue gives by
+   itself, with its header" in §13 means those two.
+8. **Proposed: at a limit.** `link new` for a name with 256 live links is
+   refused and says so. A confirmation on a name with 1024 live sessions
+   is answered with a page saying to try later (`503`), and the link's use
+   is not counted. Nothing is ended to make room. Links that are spent or
+   expired, and sessions that have ended, do not count and are removed. A
+   `register` over either of its limits is refused and says which.
+9. **Proposed: when blue cannot save its state.** Nothing that must be
+   saved first happens: no link is made, no use is counted and so no
+   session begins, no request is recorded. Ending is different: a
+   revocation, a sign-out, or the end of a name's links by a grant takes
+   effect at once in memory even when it cannot be saved. The caller is
+   told it was not saved and blue raises its alarm, because after a
+   restart what was ended would be back.
+10. **Proposed: `register`.** `--mode` must be given, `open` or `link`, as
+    for `name add`. The asker passes the check of the port when at least
+    one socket listens on that port for connections to `127.0.0.1`, and
+    every socket listening on that port, on any address, is the asker's.
+
 ## 7. What each machine holds
 
 | | Admin host | Red portal | Blue portal |
