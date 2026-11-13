@@ -19,6 +19,19 @@ const (
 	alarmClockBehind  = "clock-behind"
 	alarmCertificate  = "certificate"
 	alarmDisplaced    = "displaced"
+	// alarmLinks is raised when the links file could not be read at start,
+	// a change to the links could not be saved, or a name's account no
+	// longer holds its number (SPEC §6, "Before phase B is built", items 3
+	// and 9).
+	alarmLinks = "links"
+)
+
+// The details of the links alarm, the word after its kind. linksAccount is
+// followed by the name.
+const (
+	linksUnread  = "unread"  // the links file could not be read at start; blue started with none
+	linksUnsaved = "unsaved" // a change to the links could not be saved
+	linksAccount = "account" // a name's account no longer holds its number
 )
 
 // The words that follow a kind on an alarm's line, where one applies. A
@@ -40,6 +53,9 @@ const (
 	// program; every other kind has room for one. A crowd of names in
 	// trouble cannot push out an alarm of another kind.
 	certificateRoom = 4
+	// linksRoom is how many links alarms may wait: one for each of its
+	// details.
+	linksRoom = 3
 	// overdueAfter is how old, in seconds of blue's time, the grant last
 	// accepted (or with none ever, the state) may be before the alarm is
 	// raised.
@@ -125,10 +141,12 @@ func certificateTrouble(notAfter int64, failures int, now int64) bool {
 	return notAfter > 0 && notAfter-now < certificateLeft
 }
 
-// alarmEntry is an alarmState with the word that goes on its line.
+// alarmEntry is an alarmState with the word that goes on its line, and its
+// kind where that is not its key.
 type alarmEntry struct {
 	state alarmState
 	word  string
+	kind  string
 }
 
 // alarmCondition looks at a condition of kind: present or not at at, the
@@ -155,29 +173,85 @@ func (p *portal) alarmCondition(kind, word string, present bool, at time.Duratio
 
 // alarmEvent records a cause of kind that happened now.
 func (p *portal) alarmEvent(kind, word string) {
+	p.alarmEventAs(kind, kind, word)
+}
+
+// alarmEventAs records a cause of kind that happened now, judged under key:
+// each key has its own rate, so that one detail of a kind (links) cannot
+// hold back another.
+func (p *portal) alarmEventAs(key, kind, word string) {
 	p.amu.Lock()
-	e := p.alarmStates[kind]
+	e := p.alarmStates[key]
 	s, raise := e.state.event(p.clock.Elapsed())
-	p.alarmStates[kind] = alarmEntry{state: s, word: word}
+	p.alarmStates[key] = alarmEntry{state: s, word: word, kind: kind}
 	p.amu.Unlock()
 	if raise {
 		p.raise(kind, word)
 	}
 }
 
-// alarmPoke raises a pending event of kind whose gap has passed.
-func (p *portal) alarmPoke(kind string) {
+// alarmPoke raises a pending event under key whose gap has passed.
+func (p *portal) alarmPoke(key string) {
 	p.amu.Lock()
-	e, ok := p.alarmStates[kind]
+	e, ok := p.alarmStates[key]
 	if !ok {
 		p.amu.Unlock()
 		return
 	}
 	s, raise := e.state.poke(p.clock.Elapsed())
-	p.alarmStates[kind] = alarmEntry{state: s, word: e.word}
+	e.state = s
+	p.alarmStates[key] = e
 	p.amu.Unlock()
+	kind := e.kind
+	if kind == "" {
+		kind = key
+	}
 	if raise {
 		p.raise(kind, e.word)
+	}
+}
+
+// alarmPokeLinks pokes every key of the links kind.
+func (p *portal) alarmPokeLinks() {
+	var keys []string
+	p.amu.Lock()
+	for key, e := range p.alarmStates {
+		if e.kind == alarmLinks {
+			keys = append(keys, key)
+		}
+	}
+	p.amu.Unlock()
+	for _, k := range keys {
+		p.alarmPoke(k)
+	}
+}
+
+// alarmLinks raises the links alarm with detail (linksUnread, linksUnsaved,
+// linksAccount), and for linksAccount the name. Each detail, and for
+// linksAccount each name, has its own rate.
+func (p *portal) alarmLinks(detail string, name string) {
+	word := detail
+	if name != "" {
+		word += " " + name
+	}
+	p.alarmEventAs(alarmLinks+" "+word, alarmLinks, word)
+}
+
+// alarmAccountMoved raises the links alarm for name, whose account no longer
+// holds its number, once until a new grant is accepted (SPEC §6, "Before
+// phase B is built", item 3): a caller asking again and again raises it
+// once.
+func (p *portal) alarmAccountMoved(name string) {
+	n, err := names.Parse(name)
+	if err != nil {
+		return
+	}
+	p.amu.Lock()
+	first := !p.accountAlarmed[n]
+	p.accountAlarmed[n] = true
+	p.amu.Unlock()
+	if first {
+		p.alarmLinks(linksAccount, n.String())
 	}
 }
 
@@ -254,8 +328,11 @@ func newAlarmQueue() *alarmQueue {
 // push adds line, of kind, if its kind has room, and reports whether it did.
 func (q *alarmQueue) push(kind, line string) bool {
 	room := 1
-	if kind == alarmCertificate {
+	switch kind {
+	case alarmCertificate:
 		room = certificateRoom
+	case alarmLinks:
+		room = linksRoom
 	}
 	q.mu.Lock()
 	if q.waiting[kind] >= room {
@@ -373,6 +450,7 @@ func (p *portal) checkAlarms() {
 
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)
+	p.alarmPokeLinks()
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.

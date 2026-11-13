@@ -99,6 +99,12 @@ type Config struct {
 	// written and logged at most once in each such interval, and when Run
 	// ends. Zero means five seconds.
 	RefusalWriteEvery time.Duration
+	// LinksEvery is how often blue removes the links and sessions that are
+	// no longer live, closes the connections of the sessions that ended so,
+	// and saves the links if they changed, a session's last activity
+	// included (SPEC §6: saved at least once a minute). They are saved once
+	// more when Run ends. Zero means 15 seconds.
+	LinksEvery time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
 	// the value given; a negative value is treated as zero.
@@ -389,8 +395,12 @@ func New(cfg Config) (*Blue, error) {
 // signed more than eight days ago by blue's time (or, having never accepted
 // one, the state was created that long ago); when it refuses a grant or a statement; when its
 // wall clock is behind the time floor; and when a served name's certificate
-// has less than two days left or three attempts in a row have failed. Each
-// kind (for certificates, each name) is raised when its cause appears and
+// has less than two days left or three attempts in a row have failed. The
+// links kind is raised when the links file could not be read at start
+// ("links unread"), a change to the links could not be saved ("links
+// unsaved"), or a name's account no longer holds its number ("links account
+// <name>", once for the name until a new grant is accepted). Each kind (for
+// certificates each name, for links each detail) is raised when its cause appears and
 // every 24 hours while it lasts, never twice within an hour; the conditions
 // that depend on time passing are looked at every AlarmEvery. Each raising
 // is a log entry, one call of Alarm, one more on the count of alarms in the
@@ -412,10 +422,21 @@ func New(cfg Config) (*Blue, error) {
 // there is answered by blue. Every other request needs a live session of
 // the name: it is forwarded with X-Portalgun-Link, X-Portalgun-Payload and
 // X-Portalgun-Session set by blue, and without one blue answers 401 with
-// X-Portalgun-Answer: session-required and closes the connection. Links and
-// sessions are kept in the state directory, by the hash of their secrets
-// alone, and every change is saved before it takes effect. NewLink makes
-// links.
+// X-Portalgun-Answer: session-required and closes the connection. POST
+// /.portalgun/logout ends the request's session and expires its cookie. A
+// confirmation in a browser that has a session of the name replaces it.
+// Links and sessions are kept in the state directory, by the hash of their
+// secrets alone. A link made or a use counted is saved before it takes
+// effect; one that cannot be saved does not happen (a confirmation is then
+// answered 503, as it is when the name has its 1024 live sessions or there
+// are no random bytes). An ending (a revocation, a sign-out, a session
+// replaced, expiry or idleness) takes effect at once, saved or not; one not
+// saved raises the alarm. Whenever a session ends, every browser connection
+// that carried a request of it is closed at once, WebSockets and streamed
+// answers included. Every LinksEvery blue removes what is no longer live and
+// saves the links if they changed, sessions' last activity included.
+// NewLink, Links, RevokeLink and RevokeLinks are the control socket's link
+// requests.
 //
 // Certificates. For each name it serves, blue obtains a certificate from the
 // Authority, with the given profile, answering the TLS-ALPN challenge through

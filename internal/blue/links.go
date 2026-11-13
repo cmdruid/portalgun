@@ -2,6 +2,8 @@ package blue
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"io"
 	"io/fs"
@@ -28,21 +30,27 @@ const (
 	maxAccountFile  = 1 << 20
 )
 
-// The errors of NewLink. Their texts are fixed and hold nothing a caller
-// sent.
+// The errors of NewLink, Links, RevokeLink and RevokeLinks. Their texts are
+// fixed and hold nothing a caller sent.
 var (
-	// ErrLinkNotAllowed: the caller may not make links for that name, for
-	// a reason it is not entitled to know.
-	ErrLinkNotAllowed = errors.New("blue: this account may not make links for that name")
+	// ErrLinkNotAllowed: the caller may not manage the links of that name,
+	// for a reason it is not entitled to know.
+	ErrLinkNotAllowed = errors.New("blue: this account may not manage links for that name")
 	// ErrNotLinkName: the name is not a link name of the grant in force.
 	// Given only to root and blue's own account.
 	ErrNotLinkName = errors.New("blue: not a link name in force")
 	// ErrLinkNotSaved: the link could not be saved, and so was not made.
 	ErrLinkNotSaved = errors.New("blue: the link could not be saved")
+	// ErrLinkOptions: the link's options are beyond what SPEC §6 allows.
+	ErrLinkOptions = errors.New("blue: the link's options are not allowed")
+	// ErrLinksFull: the name has as many live links as it may.
+	ErrLinksFull = errors.New("blue: the name has as many links as it may")
+	// ErrNoSuchLink: the name has no link of that identifier. Given only to
+	// a caller who may manage the name's links.
+	ErrNoSuchLink = errors.New("blue: the name has no link of that identifier")
 )
 
-// errNotSaved is a change to the links that could not be written, and so
-// did not happen.
+// errNotSaved is a change to the links that could not be written.
 var errNotSaved = errors.New("blue: the links could not be saved")
 
 // LinkMade is a link just made. URL holds the token, which blue does not
@@ -56,40 +64,72 @@ type LinkMade struct {
 	Expires time.Time
 }
 
-// NewLink makes a link with the defaults of SPEC §6 for name, at the
-// request of the account numbered caller, as the kernel reported it. Who
-// may is the rule of mayMakeLink: root, blue's own account, and the name's
-// account while its number still belongs to its name in the account file.
-// Root and blue's own account learn that a name is not a link name in
-// force (ErrNotLinkName); every other refusal is ErrLinkNotAllowed,
-// whatever its reason. The link is saved before it is returned; if it
-// cannot be, it was not made (ErrLinkNotSaved).
-func (b *Blue) NewLink(caller uint32, name names.Name) (LinkMade, error) {
-	return b.impl.newLink(caller, name)
+// Revoked is what a revocation ended.
+type Revoked struct {
+	// Sessions is how many sessions ended.
+	Sessions int
+	// Saved says whether the change was saved. A revocation is in force at
+	// once either way (SPEC §6, "Before phase B is built", item 9); one that
+	// was not saved would be undone by a restart, and blue raises its alarm.
+	Saved bool
 }
 
-// linkVerdict is the answer of mayMakeLink.
+// NewLink makes a link for name with the options o, as the account
+// numbered caller (as the kernel reported it) gave them; the store judges
+// them (ErrLinkOptions), and a name with its most live links gets no more
+// (ErrLinksFull). Who may is the rule of mayManageLinks, the same for every
+// link request: root, blue's own account, and the name's account while its
+// number still belongs to its name in the account file. Root and blue's own
+// account learn that a name is not a link name in force (ErrNotLinkName);
+// every other refusal is ErrLinkNotAllowed, whatever its reason. The link is
+// saved before it is returned; if it cannot be, it was not made
+// (ErrLinkNotSaved).
+func (b *Blue) NewLink(caller uint32, name names.Name, o link.Options) (LinkMade, error) {
+	return b.impl.newLink(caller, name, o)
+}
+
+// Links returns the live links and sessions of name, to a caller who may
+// manage them (NewLink's rule).
+func (b *Blue) Links(caller uint32, name names.Name) (link.Listing, error) {
+	return b.impl.listLinks(caller, name)
+}
+
+// RevokeLink ends the link of name with identifier id and every session it
+// made, and closes their connections at once. A caller who may manage the
+// name's links (NewLink's rule) is told when the name has no such link
+// (ErrNoSuchLink); any other caller is told only that it may not, whether
+// the link exists, belongs to another name, or does not exist.
+func (b *Blue) RevokeLink(caller uint32, name names.Name, id link.ID) (Revoked, error) {
+	return b.impl.revokeLink(caller, name, id)
+}
+
+// RevokeLinks ends every link and session of name, as RevokeLink ends one.
+func (b *Blue) RevokeLinks(caller uint32, name names.Name) (Revoked, error) {
+	return b.impl.revokeLinks(caller, name)
+}
+
+// linkVerdict is the answer of mayManageLinks.
 type linkVerdict int
 
 const (
-	// linkAllowed: the caller may make a link for the name.
+	// linkAllowed: the caller may manage the name's links.
 	linkAllowed linkVerdict = iota
-	// linkNotLinkName: root or blue's own account asked for a name that is
-	// not a link name in force.
+	// linkNotLinkName: root or blue's own account asked about a name that
+	// is not a link name in force.
 	linkNotLinkName
 	// linkNotAllowed: anyone else may not, whatever the reason.
 	linkNotAllowed
 	// linkAccountMoved: the caller has the number the grant gives the
 	// name's account, but the account file does not give that number to
-	// that name alone. Refused as linkNotAllowed, and logged.
+	// that name alone. Refused as linkNotAllowed, logged and alarmed.
 	linkAccountMoved
 )
 
-// mayMakeLink is the rule of who may make a link for n (SPEC §6, "A name's
-// account"): g is the grant last accepted and now blue's time, in seconds;
-// caller is the account number the kernel reported and self blue's own;
-// accounts returns the machine's account file, and is called only when the
-// rule needs it.
+// mayManageLinks is the one rule of who may make, list and revoke the links
+// of n (SPEC §6, "A name's account"): g is the grant last accepted and now
+// blue's time, in seconds; caller is the account number the kernel reported
+// and self blue's own; accounts returns the machine's account file, and is
+// called only when the rule needs it.
 //
 // The name must be a static link entry of a grant in force. Then root and
 // blue's own account may; and the name's account may, if the entry has
@@ -98,7 +138,7 @@ const (
 // account are told when the name is not a link name in force; anyone else
 // gets one answer for every refusal (SPEC §6: "an account asking about a
 // name it does not own is told only that it may not").
-func mayMakeLink(g *grant.Grant, now int64, n names.Name, caller, self uint32, accounts func() []byte) (linkVerdict, *grant.Entry) {
+func mayManageLinks(g *grant.Grant, now int64, n names.Name, caller, self uint32, accounts func() []byte) (linkVerdict, *grant.Entry) {
 	privileged := caller == 0 || caller == self
 	var e *grant.Entry
 	if g != nil && now < g.Expires {
@@ -223,9 +263,9 @@ func (p *portal) random() io.Reader {
 }
 
 // loadLinks reads the links file at start. A missing file is an empty
-// store. A file that cannot be read or does not decode is logged, and blue
-// starts with no links; the file is left as it is until the first change
-// that is saved replaces it.
+// store. A file that cannot be read or does not decode is logged, the alarm
+// is raised, and blue starts with no links; the file is left as it is until
+// the first change that is saved replaces it.
 func (p *portal) loadLinks() *link.Store {
 	b, err := p.cfg.State.Read(linksFile, link.MaxState)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -233,19 +273,26 @@ func (p *portal) loadLinks() *link.Store {
 	}
 	if err != nil {
 		p.log.Warn("the links file cannot be read; starting with no links")
+		p.alarmLinks(linksUnread, "")
 		return link.NewStore()
 	}
 	s, err := link.Decode(b)
 	if err != nil {
 		p.log.Warn("the links file is not valid; starting with no links")
+		p.alarmLinks(linksUnread, "")
 		return link.NewStore()
 	}
 	return s
 }
 
-// change applies f to a copy of the store and saves the copy; only if it
-// was saved is it put in force (link.Store's rule: a change that could not
-// be saved never happened). The caller holds lmu.
+// encodedHash is the hash of a store's saved form, by which blue knows
+// whether what it holds differs from what it last saved.
+func encodedHash(b []byte) [sha256.Size]byte { return sha256.Sum256(b) }
+
+// change is a making change (a link made, a use counted): f is applied to a
+// copy of the store, the copy is saved, and only if it was saved is it put
+// in force (link.Store's rule: such a change that could not be saved never
+// happened). The caller holds lmu.
 func (p *portal) change(f func(next *link.Store) error) error {
 	next := p.links.Clone()
 	if err := f(next); err != nil {
@@ -259,42 +306,109 @@ func (p *portal) change(f func(next *link.Store) error) error {
 		return errNotSaved
 	}
 	p.links = next
+	p.linksSaved = encodedHash(data)
 	return nil
 }
 
-func (p *portal) newLink(caller uint32, name names.Name) (LinkMade, error) {
-	now := p.timeNow()
-	moved := func(e *grant.Entry) {
-		// The alarm for this is a later step; for now the log says it.
-		p.log.Warn("link refused: the name's account does not hold its number in the account file",
-			"name", e.Name, "account", e.Account.Name, "uid", e.Account.UID)
+// saveLinksLocked writes the store in force, if it differs from what was
+// last saved. The caller holds lmu.
+func (p *portal) saveLinksLocked() error {
+	data, err := p.links.Encode()
+	if err != nil {
+		return errNotSaved
 	}
-	v, e := mayMakeLink(p.grant.Load(), now.Unix(), name, caller, p.selfUID(), p.accountFile)
+	h := encodedHash(data)
+	if h == p.linksSaved {
+		return nil
+	}
+	if err := p.write(linksFile, data); err != nil {
+		return errNotSaved
+	}
+	p.linksSaved = h
+	return nil
+}
+
+// endLinks is an ending change (a revocation, a sign-out): f ends what it
+// ends in the store in force, and says which sessions it ended and whether
+// it changed anything; the store is then saved. Unlike a making change, an
+// ending is in force at once whether or not it could be saved (SPEC §6,
+// "Before phase B is built", item 9): blue logs and raises its alarm when it
+// could not, since a restart would bring back what was ended. Then, with
+// lmu let go, every connection that carried a request of an ended session
+// is closed at once, but spare (which may be nil): the one carrying the
+// request that asked for the change.
+func (p *portal) endLinks(f func(s *link.Store) ([]link.ID, bool), spare *tls.Conn) (ended []link.ID, found, saved bool) {
+	p.lmu.Lock()
+	ended, found = f(p.links)
+	saved = true
+	if found {
+		saved = p.saveLinksLocked() == nil
+	}
+	p.lmu.Unlock()
+	if len(ended) > 0 {
+		p.closeSessions(ended, spare)
+	}
+	if found {
+		p.nudgeReport()
+	}
+	if !saved {
+		p.log.Warn("links change not saved; it is in force until blue restarts")
+		p.alarmLinks(linksUnsaved, "")
+	}
+	return ended, found, saved
+}
+
+// mayManage applies mayManageLinks at blue's time now and turns its verdict
+// into the request's error. A name's account whose number has moved is
+// logged, and alarmed once for the name until a new grant is accepted.
+func (p *portal) mayManage(caller uint32, name names.Name, now time.Time) error {
+	v, e := mayManageLinks(p.grant.Load(), now.Unix(), name, caller, p.selfUID(), p.accountFile)
 	switch v {
 	case linkNotLinkName:
-		return LinkMade{}, ErrNotLinkName
+		return ErrNotLinkName
 	case linkNotAllowed:
-		return LinkMade{}, ErrLinkNotAllowed
+		return ErrLinkNotAllowed
 	case linkAccountMoved:
-		moved(e)
-		return LinkMade{}, ErrLinkNotAllowed
+		p.log.Warn("link refused: the name's account does not hold its number in the account file",
+			"name", e.Name, "account", e.Account.Name, "uid", e.Account.UID)
+		p.alarmAccountMoved(e.Name)
+		return ErrLinkNotAllowed
+	}
+	return nil
+}
+
+func (p *portal) newLink(caller uint32, name names.Name, o link.Options) (LinkMade, error) {
+	now := p.timeNow()
+	if err := p.mayManage(caller, name, now); err != nil {
+		return LinkMade{}, err
 	}
 	var tok link.Token
 	var l link.Link
 	p.lmu.Lock()
 	err := p.change(func(next *link.Store) error {
 		var err error
-		tok, l, err = next.NewLink(name, link.DefaultOptions(), now, p.random())
+		tok, l, err = next.NewLink(name, o, now, p.random())
 		return err
 	})
 	p.lmu.Unlock()
 	if err != nil {
-		reason := "could not be saved"
-		if errors.Is(err, link.ErrRandom) {
-			reason = "no random bytes"
+		var reason string
+		var out error
+		switch {
+		case errors.Is(err, link.ErrOptions):
+			reason, out = "options not allowed", ErrLinkOptions
+		case errors.Is(err, link.ErrLinksFull):
+			reason, out = "too many links", ErrLinksFull
+		case errors.Is(err, link.ErrRandom):
+			reason, out = "no random bytes", ErrLinkNotSaved
+		default:
+			reason, out = "could not be saved", ErrLinkNotSaved
 		}
 		p.log.Warn("link not made", "name", name.String(), "reason", reason)
-		return LinkMade{}, ErrLinkNotSaved
+		if errors.Is(err, errNotSaved) {
+			p.alarmLinks(linksUnsaved, "")
+		}
+		return LinkMade{}, out
 	}
 	p.log.Info("link made", "name", name.String(), "link", string(l.ID))
 	p.nudgeReport()
@@ -305,6 +419,40 @@ func (p *portal) newLink(caller uint32, name names.Name) (LinkMade, error) {
 	}, nil
 }
 
+func (p *portal) listLinks(caller uint32, name names.Name) (link.Listing, error) {
+	now := p.timeNow()
+	if err := p.mayManage(caller, name, now); err != nil {
+		return link.Listing{}, err
+	}
+	p.lmu.Lock()
+	defer p.lmu.Unlock()
+	return p.links.List(name, now), nil
+}
+
+func (p *portal) revokeLink(caller uint32, name names.Name, id link.ID) (Revoked, error) {
+	if err := p.mayManage(caller, name, p.timeNow()); err != nil {
+		return Revoked{}, err
+	}
+	if !id.Valid() {
+		return Revoked{}, ErrNoSuchLink
+	}
+	ended, found, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) { return s.Revoke(name, id) }, nil)
+	if !found {
+		return Revoked{}, ErrNoSuchLink
+	}
+	p.log.Info("link revoked", "name", name.String(), "link", string(id), "sessions", len(ended), "saved", saved)
+	return Revoked{Sessions: len(ended), Saved: saved}, nil
+}
+
+func (p *portal) revokeLinks(caller uint32, name names.Name) (Revoked, error) {
+	if err := p.mayManage(caller, name, p.timeNow()); err != nil {
+		return Revoked{}, err
+	}
+	ended, _, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) { return s.RevokeAll(name), true }, nil)
+	p.log.Info("links revoked", "name", name.String(), "sessions", len(ended), "saved", saved)
+	return Revoked{Sessions: len(ended), Saved: saved}, nil
+}
+
 // checkLink reports whether tok is a usable link of name at now. It changes
 // nothing.
 func (p *portal) checkLink(name names.Name, tok link.Token, now time.Time) (link.Link, link.Unusable) {
@@ -313,43 +461,62 @@ func (p *portal) checkLink(name names.Name, tok link.Token, now time.Time) (link
 	return p.links.Check(name, tok, now)
 }
 
+// confirmed is what a confirmation made: the new session and its cookie's
+// value, and the identifier of the session it replaced, if any.
+type confirmed struct {
+	sess     link.Session
+	cookie   string
+	replaced link.ID
+}
+
 // confirmLink counts one use of tok and makes a session, saved before it
 // is returned: one confirmation at a time, as lmu is held from the copy to
-// the swap. An unusable link changes nothing; a change that could not be
-// saved did not happen (errNotSaved, or link.ErrRandom).
-func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time) (link.Session, string, link.Unusable, error) {
+// the swap. If old is the value of the one session cookie the request
+// carried (hasOld) and that session is live, it is ended in the same saved
+// change. An unusable link changes nothing; a change that could not be made
+// or saved did not happen (errNotSaved, link.ErrRandom,
+// link.ErrSessionsFull).
+func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old string, hasOld bool) (confirmed, link.Unusable, error) {
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
 	// A token that cannot be used costs no copy of the store.
 	if _, u := p.links.Check(name, tok, now); u != link.Usable {
-		return link.Session{}, "", u, nil
+		return confirmed{}, u, nil
 	}
-	var sess link.Session
-	var cookie string
+	var was link.Session
+	replacing := false
+	if hasOld {
+		was, replacing = p.links.Lookup(name, old, now)
+	}
+	var c confirmed
 	u := link.Usable
 	err := p.change(func(next *link.Store) error {
 		var err error
-		sess, cookie, u, err = next.Confirm(name, tok, now, p.random())
+		// The new session first: nothing is ended to make room for it.
+		c.sess, c.cookie, u, err = next.Confirm(name, tok, now, p.random())
 		if err == nil && u != link.Usable {
 			err = errNotUsable
+		}
+		if err == nil && replacing {
+			next.End(was.ID)
+			c.replaced = was.ID
 		}
 		return err
 	})
 	if errors.Is(err, errNotUsable) {
-		return link.Session{}, "", u, nil
+		return confirmed{}, u, nil
 	}
 	if err != nil {
-		return link.Session{}, "", link.Usable, err
+		return confirmed{}, link.Usable, err
 	}
-	return sess, cookie, link.Usable, nil
+	return c, link.Usable, nil
 }
 
 // errNotUsable ends a change whose link turned out not usable.
 var errNotUsable = errors.New("blue: link not usable")
 
 // session returns the live session of name whose cookie has value, and
-// records its use, in memory only (saving the activity each minute is a
-// later step).
+// records its use in memory; the periodic pass saves it (linksLoop).
 func (p *portal) session(name names.Name, value string, now time.Time) (link.Session, bool) {
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
@@ -361,10 +528,38 @@ func (p *portal) session(name names.Name, value string, now time.Time) (link.Ses
 	return s, true
 }
 
-// The most links and sessions a report may carry for a name (SPEC §10).
-// The limits of SPEC §6 that keep a name within them are a later step;
-// until then a count beyond them is reported as the limit, so that the
-// report stays valid.
+// sessionLive reports whether name has a live session whose cookie has
+// value. It changes nothing.
+func (p *portal) sessionLive(name names.Name, value string, now time.Time) bool {
+	p.lmu.Lock()
+	defer p.lmu.Unlock()
+	_, ok := p.links.Lookup(name, value, now)
+	return ok
+}
+
+// endSession ends the live session of name whose cookie has value, if there
+// is one (signing out), and closes its connections but spare. It reports
+// whether a session was ended.
+func (p *portal) endSession(name names.Name, value string, now time.Time, spare *tls.Conn) bool {
+	var id link.ID
+	_, found, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) {
+		sess, ok := s.Lookup(name, value, now)
+		if !ok {
+			return nil, false
+		}
+		s.End(sess.ID)
+		id = sess.ID
+		return []link.ID{sess.ID}, true
+	}, spare)
+	if found {
+		p.log.Info("session ended", "name", name.String(), "session", string(id), "reason", "signed out", "saved", saved)
+	}
+	return found
+}
+
+// The most links and sessions a report may carry for a name (SPEC §10),
+// which the limits of SPEC §6 keep a name within; a count beyond them is
+// reported as the limit all the same, so that the report stays valid.
 const (
 	maxReportedLinks    = 256
 	maxReportedSessions = 1024

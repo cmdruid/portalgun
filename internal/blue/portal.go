@@ -93,6 +93,10 @@ type portal struct {
 	// conns is the current tunnel's registry of browser connections, or
 	// nil while there is no tunnel. Guarded by mu.
 	conns *browserConns
+	// regs holds every registry whose tunnel has not finished ending: the
+	// current one, and an earlier one until the last of its connections is
+	// closed. Closing a session's connections looks in each. Guarded by mu.
+	regs map[*browserConns]struct{}
 	// waited, if set by a test, is told each wait before a reconnection.
 	waited func(time.Duration)
 	// registering, if set by a test, is called by each browser connection's
@@ -117,15 +121,25 @@ type portal struct {
 	amu         sync.Mutex
 	alarmStates map[string]alarmEntry
 
-	// lmu guards links, every link and session of the portal. It comes
-	// last in the order judge, wmu, mu, lmu: while it is held none of the
-	// others is taken (blue's time is read before it is), and it is never
-	// held across a request to a service or a write to a browser. The one
-	// thing done under it besides the store's own work is the write of the
-	// links file, so that one change is saved at a time and in force only
-	// once saved (change).
+	// lmu guards links, every link and session of the portal, and
+	// linksSaved. It comes last in the order judge, wmu, mu, lmu: while it
+	// is held none of the others is taken (blue's time is read before it
+	// is), nor a registry's lock (browserConns.mu, which is taken before mu,
+	// since a registry reads blue's time under it), and it is never held
+	// across a request to a service, a write to a browser or the closing of
+	// a connection. The one thing done under it besides the store's own work
+	// is the write of the links file, so that one change is saved at a time
+	// and a making change is in force only once saved (change).
 	lmu   sync.Mutex
 	links *link.Store
+	// linksSaved is the hash of the links as last saved (or read at start),
+	// so that a save that would write the same is not made.
+	linksSaved [32]byte
+
+	// accountAlarmed holds the names whose account's number has moved and
+	// for which the alarm was raised since the last grant accepted (SPEC §6,
+	// "Before phase B is built", item 3). Guarded by amu.
+	accountAlarmed map[names.Name]bool
 }
 
 func newPortal(cfg Config) (*portal, error) {
@@ -167,11 +181,13 @@ func newPortal(cfg Config) (*portal, error) {
 	p := &portal{
 		cfg: cfg, keys: keys, pub: pub, log: lg, clock: c, newCerts: newMagic,
 		mem: mem, floor: grant.FloorFrom(mem.Floor, c),
-		reportNudge: make(chan struct{}, 1),
-		checkNudge:  make(chan struct{}, 1),
-		servedNudge: make(chan struct{}, 1),
-		alarms:      newAlarmQueue(),
-		alarmStates: make(map[string]alarmEntry),
+		reportNudge:    make(chan struct{}, 1),
+		checkNudge:     make(chan struct{}, 1),
+		servedNudge:    make(chan struct{}, 1),
+		alarms:         newAlarmQueue(),
+		alarmStates:    make(map[string]alarmEntry),
+		accountAlarmed: make(map[names.Name]bool),
+		regs:           make(map[*browserConns]struct{}),
 	}
 	p.write = cfg.State.Write
 	p.refusedOnDisk = mem.Refused
@@ -188,6 +204,9 @@ func newPortal(cfg Config) (*portal, error) {
 	}
 	p.loadStored()
 	p.links = p.loadLinks()
+	if data, err := p.links.Encode(); err == nil {
+		p.linksSaved = encodedHash(data)
+	}
 	p.checkClock()
 	return p, nil
 }
@@ -245,14 +264,17 @@ func (p *portal) run(ctx context.Context) error {
 	wg.Go(func() { p.reportLoop(actx, tunnels) })
 	wg.Go(func() { p.servedLoop(actx) })
 	wg.Go(func() { p.persistLoop(actx) })
+	wg.Go(func() { p.linksLoop(actx) })
 
 	p.reconnect(ctx, certs, tunnels)
 
 	stop()
 	wg.Wait()
-	// The time floor as measured, and the refusals not yet written, reach
-	// the disk once more as Run ends.
+	// The time floor as measured, the refusals not yet written, and the
+	// links with their sessions' last activity reach the disk once more as
+	// Run ends.
 	p.finalWrite()
+	p.finalLinks()
 	// Last, the certificate source, when nothing is left to ask it.
 	p.mu.Lock()
 	p.certs = nil
@@ -292,10 +314,15 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	reg := newBrowserConns()
 	p.mu.Lock()
 	p.conns = reg
+	p.regs[reg] = struct{}{}
 	p.mu.Unlock()
+	// Runs after everything below has ended, the tunnel's connections with
+	// it: until then a session ended elsewhere still closes what it has
+	// open here (closeSessions).
 	defer func() {
 		p.mu.Lock()
 		p.conns = nil
+		delete(p.regs, reg)
 		p.mu.Unlock()
 	}()
 
@@ -436,6 +463,11 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 		// The grant in force again: there is nothing to do.
 		return true
 	}
+	// A new grant: a name's account whose number has moved is alarmed again
+	// if it still has.
+	p.amu.Lock()
+	clear(p.accountAlarmed)
+	p.amu.Unlock()
 	p.sweepConns()
 	p.nudgeServed()
 	for i := range g.Entries {

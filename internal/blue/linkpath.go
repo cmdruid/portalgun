@@ -28,15 +28,26 @@ const (
 // a token are 45 bytes.
 const maxConfirmBody = 64
 
+// logoutPath is where a visitor signs out (SPEC §6, "The exchange").
+const logoutPath = link.Prefix + "logout"
+
+// expiredCookie is the Set-Cookie line that removes the session cookie from
+// a browser.
+const expiredCookie = link.CookieName + "=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+
 // The rules of blue's own answers on a link name, as the fixed words its
 // log names them by.
 const (
-	ruleLinkPage      = "link page"
-	ruleLinkUnusable  = "link not usable"
-	ruleLinkConfirmed = "link confirmed"
-	ruleLinkMethod    = "method not allowed for a link"
-	ruleOwnPath       = "path is blue's own"
-	ruleNoSession     = "session required"
+	ruleLinkPage        = "link page"
+	ruleLinkUnusable    = "link not usable"
+	ruleLinkLater       = "link usable but not now"
+	ruleLinkConfirmed   = "link confirmed"
+	ruleLinkMethod      = "method not allowed for a link"
+	ruleLogout          = "signed out"
+	ruleLogoutMethod    = "method not allowed for signing out"
+	ruleOwnPath         = "path is blue's own"
+	ruleNoSession       = "session required"
+	ruleTooManySessions = "too many sessions on one connection"
 )
 
 // The content policy of blue's own pages: nothing loaded, nothing run, no
@@ -55,6 +66,17 @@ const (
 	// pageNoSession is the 401's page. It says nothing about the service.
 	pageNoSession = pageHead + `A link is needed` + pageBody +
 		`<h1>A link is needed</h1><p>This page opens only by a link. Ask whoever runs it for one.</p>` + pageEnd
+	// pageTryLater answers a confirmation of a usable link that cannot be
+	// counted just now (SPEC §6, "Before phase B is built", items 8 and 9).
+	pageTryLater = pageHead + `Try again later` + pageBody +
+		`<h1>Try again later</h1><p>This link is good, but it cannot be used just now. Try again in a few minutes.</p>` + pageEnd
+	// pageSignedOut answers signing out.
+	pageSignedOut = pageHead + `Signed out` + pageBody +
+		`<h1>Signed out</h1><p>This browser no longer has access. A new link is needed to come back.</p>` + pageEnd
+
+	// sentenceReplaces is said on the confirmation page to a browser that
+	// already has a session of the name.
+	sentenceReplaces = `<p>This browser already has access by another link. Continuing replaces it.</p>`
 
 	bodyNotFound  = "not found\n"
 	bodyConfirmed = "signed in; continue to /\n"
@@ -63,11 +85,16 @@ const (
 // confirmationPage is the page a usable link shows: one form with one
 // button, no script, no style, nothing loaded. name is the handshake's
 // validated name and token one that TokenFromQuery accepted and Check found
-// usable; both are escaped anyway.
-func confirmationPage(name names.Name, token link.Token) string {
+// usable; both are escaped anyway. replaces says that the browser already
+// has a live session of the name, which continuing replaces.
+func confirmationPage(name names.Name, token link.Token, replaces bool) string {
 	n := html.EscapeString(name.String())
+	more := ""
+	if replaces {
+		more = sentenceReplaces
+	}
 	return pageHead + `Continue to ` + n + pageBody +
-		`<h1>` + n + `</h1><p>This link lets this browser into ` + n + `.</p>` +
+		`<h1>` + n + `</h1><p>This link lets this browser into ` + n + `.</p>` + more +
 		`<form method="post" action="` + link.Path + `"><input type="hidden" name="t" value="` +
 		html.EscapeString(token.Reveal()) + `"><button type="submit">Continue</button></form>` + pageEnd
 }
@@ -118,18 +145,32 @@ func isOwnPath(p string) bool {
 // this function and before the forward, respectively.
 func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Name) (link.Session, bool) {
 	if isOwnPath(r.URL.Path) {
-		if r.URL.Path == link.Path {
+		switch r.URL.Path {
+		case link.Path:
 			h.exchange(w, r, name)
-			return link.Session{}, false
+		case logoutPath:
+			h.logout(w, r, name)
+		default:
+			h.fwd.logAnswer(name, http.StatusNotFound, ruleOwnPath)
+			ownText(w, http.StatusNotFound, bodyNotFound)
 		}
-		h.fwd.logAnswer(name, http.StatusNotFound, ruleOwnPath)
-		ownText(w, http.StatusNotFound, bodyNotFound)
 		return link.Session{}, false
 	}
 	now := h.p.timeNow()
 	if value, ok := link.SessionCookie(r.Header["Cookie"]); ok {
 		if s, ok := h.p.session(name, value, now); ok {
-			return s, true
+			switch h.carries(r, name, s.ID) {
+			case seenTooMany:
+				// The connection is closed; there is nobody to answer.
+				return link.Session{}, false
+			case seenRecorded:
+				// Recorded first, then looked at again: a session ended
+				// between the two is either seen ended here, or finds this
+				// connection recorded when its connections are closed.
+				if h.p.sessionLive(name, value, now) {
+					return s, true
+				}
+			}
 		}
 	}
 	h.fwd.logAnswer(name, http.StatusUnauthorized, ruleNoSession)
@@ -154,12 +195,15 @@ func (h *handler) exchange(w http.ResponseWriter, r *http.Request, name names.Na
 			return
 		}
 		// Opening a link uses nothing and changes nothing.
-		if _, u := h.p.checkLink(name, tok, h.p.timeNow()); u != link.Usable {
+		now := h.p.timeNow()
+		if _, u := h.p.checkLink(name, tok, now); u != link.Usable {
 			h.unusable(w, name, u)
 			return
 		}
+		value, ok := link.SessionCookie(r.Header["Cookie"])
+		replaces := ok && h.p.sessionLive(name, value, now)
 		h.fwd.logAnswer(name, http.StatusOK, ruleLinkPage)
-		ownPage(w, http.StatusOK, confirmationPage(name, tok))
+		ownPage(w, http.StatusOK, confirmationPage(name, tok, replaces))
 	case http.MethodPost:
 		h.confirm(w, r, name)
 	default:
@@ -184,23 +228,41 @@ func (h *handler) confirm(w http.ResponseWriter, r *http.Request, name names.Nam
 		return
 	}
 	now := h.p.timeNow()
-	sess, cookie, u, err := h.p.confirmLink(name, tok, now)
+	old, hasOld := link.SessionCookie(r.Header["Cookie"])
+	made, u, err := h.p.confirmLink(name, tok, now, old, hasOld)
 	if err != nil {
-		reason := "could not be saved"
-		if errors.Is(err, link.ErrRandom) {
+		// The link is good, but its use was not counted and no session
+		// exists: the visitor is told to try later, and the log says why.
+		var reason string
+		switch {
+		case errors.Is(err, link.ErrRandom):
 			reason = "no random bytes"
+		case errors.Is(err, link.ErrSessionsFull):
+			reason = "too many sessions"
+		default:
+			reason = "could not be saved"
 		}
-		// The use was not counted and no session exists: the visitor gets
-		// the page for a link that cannot be used, and the log the truth.
 		h.fwd.log.Warn("link not confirmed", "name", name.String(), "reason", reason)
-		h.unusable(w, name, link.Usable)
+		if errors.Is(err, errNotSaved) {
+			h.p.alarmLinks(linksUnsaved, "")
+		}
+		h.fwd.logAnswer(name, http.StatusServiceUnavailable, ruleLinkLater)
+		ownPage(w, http.StatusServiceUnavailable, pageTryLater)
 		return
 	}
 	if u != link.Usable {
 		h.unusable(w, name, u)
 		return
 	}
+	sess, cookie := made.sess, made.cookie
 	h.fwd.log.Info("session made", "name", name.String(), "link", string(sess.Link), "session", string(sess.ID))
+	if made.replaced != "" {
+		h.fwd.log.Info("session ended", "name", name.String(), "session", string(made.replaced), "reason", "replaced")
+		// The connection carrying this confirmation now belongs to the new
+		// session, and is spared.
+		spare, _ := connFrom(r.Context())
+		h.p.closeSessions([]link.ID{made.replaced}, spare)
+	}
 	// The report's counts of links and sessions changed.
 	h.p.nudgeReport()
 	h.fwd.logAnswer(name, http.StatusSeeOther, ruleLinkConfirmed)
@@ -234,14 +296,49 @@ func (h *handler) readConfirmBody(w http.ResponseWriter, r *http.Request) ([]byt
 }
 
 // unusable answers a link that cannot be used: one page for every reason,
-// and the reason in the log alone (SPEC §6). u is Usable when the link was
-// usable but its use could not be saved.
+// and the reason in the log alone (SPEC §6).
 func (h *handler) unusable(w http.ResponseWriter, name names.Name, u link.Unusable) {
-	reason := u.String()
-	if u == link.Usable {
-		reason = "not saved"
-	}
 	h.fwd.log.Info("request answered by blue", "name", name.String(), "status", http.StatusForbidden,
-		"rule", ruleLinkUnusable, "reason", reason)
+		"rule", ruleLinkUnusable, "reason", u.String())
 	ownPage(w, http.StatusForbidden, pageUnusable)
+}
+
+// logout is /.portalgun/logout (SPEC §6, "The exchange"). A POST ends the
+// request's session, if it has a live one, and closes the session's other
+// connections at once; the one carrying the request is closed after the
+// answer. The cookie is expired whether there was a session or not. The
+// body is ignored and not read. Any other method is answered 405.
+func (h *handler) logout(w http.ResponseWriter, r *http.Request, name names.Name) {
+	if r.Method != http.MethodPost {
+		h.fwd.logAnswer(name, http.StatusMethodNotAllowed, ruleLogoutMethod)
+		w.Header().Set("Allow", http.MethodPost)
+		ownText(w, http.StatusMethodNotAllowed, bodyNotAllowed)
+		return
+	}
+	if value, ok := link.SessionCookie(r.Header["Cookie"]); ok {
+		spare, _ := connFrom(r.Context())
+		h.p.endSession(name, value, h.p.timeNow(), spare)
+	}
+	h.fwd.logAnswer(name, http.StatusOK, ruleLogout)
+	w.Header().Set("Set-Cookie", expiredCookie)
+	// Over HTTP/1.1 the server closes the connection after this answer;
+	// over HTTP/2 it sends GOAWAY and ends it once its streams are done.
+	w.Header().Set("Connection", "close")
+	ownPage(w, http.StatusOK, pageSignedOut)
+}
+
+// carries records on the request's connection that it carried a request of
+// session id. A connection that has carried too many sessions is closed at
+// once, and logged.
+func (h *handler) carries(r *http.Request, name names.Name, id link.ID) seenResult {
+	c, ok := connFrom(r.Context())
+	if !ok || h.conns == nil {
+		return seenGone
+	}
+	res := h.conns.see(c, id)
+	if res == seenTooMany {
+		closeNow(c)
+		h.fwd.log.Warn("connection closed", "name", name.String(), "rule", ruleTooManySessions)
+	}
+	return res
 }

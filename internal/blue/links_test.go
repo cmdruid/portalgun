@@ -66,7 +66,7 @@ func TestAccountHolds(t *testing.T) {
 	}
 }
 
-func TestMayMakeLink(t *testing.T) {
+func TestMayManageLinks(t *testing.T) {
 	const self = 900
 	now := time.Now().Unix()
 	owned := static("wiki.example.test", grant.ModeLink, 8081)
@@ -120,7 +120,7 @@ func TestMayMakeLink(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			read := 0
 			accounts := func() []byte { read++; return []byte(c.passwd) }
-			got, _ := mayMakeLink(c.g, now, mustName(t, c.n), c.caller, self, accounts)
+			got, _ := mayManageLinks(c.g, now, mustName(t, c.n), c.caller, self, accounts)
 			if got != c.want {
 				t.Fatalf("verdict %v; want %v", got, c.want)
 			}

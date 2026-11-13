@@ -29,6 +29,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/control"
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/notify"
 	"github.com/cmdruid/portalgun/internal/pairing"
@@ -420,7 +421,7 @@ func controlHandler(b *blue.Blue) control.Handler {
 // linkNewAnswer makes a link and answers with it, or with the refusal that
 // blue's error maps to.
 func linkNewAnswer(b *blue.Blue, c control.Caller, r control.Request) []byte {
-	m, err := b.NewLink(c.UID, r.Name)
+	m, err := b.NewLink(c.UID, r.Name, link.DefaultOptions())
 	switch {
 	case errors.Is(err, blue.ErrLinkNotAllowed):
 		return refusal(control.ReasonNotAllowed)

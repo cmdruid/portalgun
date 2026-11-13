@@ -109,7 +109,7 @@ func startLinks(t *testing.T, more func(*fixtureOpts)) *linkWorld {
 // newLink makes a link as blue's own account and returns it and its token.
 func (w *linkWorld) newLink(t *testing.T) (LinkMade, string) {
 	t.Helper()
-	m, err := w.blue.NewLink(selfUID, mustName(t, linkHost))
+	m, err := w.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,10 +175,18 @@ var hex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
 const (
 	wantUnusable  = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>This link cannot be used</title></head><body><h1>This link cannot be used</h1><p>It may have expired or been used already. Ask whoever sent it for a new one.</p></body></html>`
 	wantNoSession = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>A link is needed</title></head><body><h1>A link is needed</h1><p>This page opens only by a link. Ask whoever runs it for one.</p></body></html>`
+	wantTryLater  = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Try again later</title></head><body><h1>Try again later</h1><p>This link is good, but it cannot be used just now. Try again in a few minutes.</p></body></html>`
+	wantSignedOut = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed out</title></head><body><h1>Signed out</h1><p>This browser no longer has access. A new link is needed to come back.</p></body></html>`
 )
 
 func wantConfirmation(token string) string {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to app.example.test</title></head><body><h1>app.example.test</h1><p>This link lets this browser into app.example.test.</p><form method="post" action="/.portalgun/link"><input type="hidden" name="t" value="` + token + `"><button type="submit">Continue</button></form></body></html>`
+}
+
+// wantReplacing is the confirmation page for a browser that already has a
+// session of the name.
+func wantReplacing(token string) string {
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to app.example.test</title></head><body><h1>app.example.test</h1><p>This link lets this browser into app.example.test.</p><p>This browser already has access by another link. Continuing replaces it.</p><form method="post" action="/.portalgun/link"><input type="hidden" name="t" value="` + token + `"><button type="submit">Continue</button></form></body></html>`
 }
 
 // Proves SPEC §6: a link's whole exchange on a link name, over both
@@ -358,7 +366,7 @@ func TestLinkOwnPaths(t *testing.T) {
 		// Proves SPEC §6: /.portalgun/ itself is blue's.
 		{"prefix", "GET", base + "/.portalgun/", "", 404},
 		// Proves SPEC §6: the path is judged decoded: an escaped dot is still blue's.
-		{"escaped", "GET", base + "/%2Eportalgun/logout", "", 404},
+		{"escaped", "GET", base + "/%2Eportalgun/other", "", 404},
 		// Proves SPEC §6: a path under /.portalgun/link is not the link.
 		{"below link", "GET", base + "/.portalgun/link/x?t=" + token, "", 404},
 		// Proves SPEC §6: a method other than GET, HEAD and POST on the link is answered 405.
@@ -611,13 +619,13 @@ func TestNewLinkWho(t *testing.T) {
 		// Proves SPEC §6: an owner asking about an unknown name is told only that it may not.
 		{ownerUID, mustName(t, "nope.example.test"), ErrLinkNotAllowed},
 	} {
-		if _, err := w.blue.NewLink(c.caller, c.n); !errors.Is(err, c.want) {
+		if _, err := w.blue.NewLink(c.caller, c.n, link.DefaultOptions()); !errors.Is(err, c.want) {
 			t.Errorf("caller %d, %s: %v; want %v", c.caller, c.n, err, c.want)
 		}
 	}
 	moved := "root:x:0:0::/:/bin/sh\nnewcomer:x:1001:1001::/:/bin/sh\n"
 	w.accounts.Store(&moved)
-	if _, err := w.blue.NewLink(ownerUID, app); !errors.Is(err, ErrLinkNotAllowed) {
+	if _, err := w.blue.NewLink(ownerUID, app, link.DefaultOptions()); !errors.Is(err, ErrLinkNotAllowed) {
 		t.Fatalf("owner's number given to another: %v", err)
 	}
 	if !logged(w.log, "link refused", "name="+linkHost, "account=svc", "uid=1001") {
@@ -627,7 +635,7 @@ func TestNewLinkWho(t *testing.T) {
 
 // Proves SPEC §6 (Proposed, "when blue cannot save its state"): a link that
 // cannot be saved is not made, and a confirmation that cannot be saved
-// counts no use and makes no session.
+// counts no use, makes no session, and is told to try later (503).
 func TestLinkNotSaved(t *testing.T) {
 	var failing atomic.Bool
 	w := startLinks(t, func(o *fixtureOpts) {
@@ -642,7 +650,7 @@ func TestLinkNotSaved(t *testing.T) {
 	})
 	app := mustName(t, linkHost)
 	failing.Store(true)
-	if _, err := w.blue.NewLink(selfUID, app); !errors.Is(err, ErrLinkNotSaved) {
+	if _, err := w.blue.NewLink(selfUID, app, link.DefaultOptions()); !errors.Is(err, ErrLinkNotSaved) {
 		t.Fatalf("NewLink with a failing write: %v", err)
 	}
 	failing.Store(false)
@@ -650,9 +658,10 @@ func TestLinkNotSaved(t *testing.T) {
 	c := w.browser(linkHost, false)
 	failing.Store(true)
 	resp, body := send(t, c, "POST", "https://"+linkHost+link.Path, "t="+token, nil)
-	if resp.StatusCode != http.StatusForbidden || body != wantUnusable || len(resp.Cookies()) != 0 {
+	if resp.StatusCode != http.StatusServiceUnavailable || body != wantTryLater || len(resp.Cookies()) != 0 {
 		t.Fatalf("confirm with a failing write: %d", resp.StatusCode)
 	}
+	wantOwn(t, resp.Header, true)
 	if !logged(w.log, "link not confirmed", "reason=could not be saved") {
 		t.Fatal("the true reason is not logged")
 	}
@@ -677,7 +686,7 @@ func TestLinkNoRandom(t *testing.T) {
 		prev := o.config
 		o.config = func(c *Config) { prev(c); c.Rand = failingReader{} }
 	})
-	if _, err := w.blue.NewLink(selfUID, mustName(t, linkHost)); !errors.Is(err, ErrLinkNotSaved) {
+	if _, err := w.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions()); !errors.Is(err, ErrLinkNotSaved) {
 		t.Fatalf("NewLink without random bytes: %v", err)
 	}
 	if !logged(w.log, "link not made", "reason=no random bytes") {
@@ -739,7 +748,7 @@ func TestLinksSurviveRestart(t *testing.T) {
 	f := s.start(c, cfg)
 	f.sendGrant(e)
 	f.waitServing(linkHost)
-	made, err := f.blue.NewLink(selfUID, mustName(t, linkHost))
+	made, err := f.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -786,7 +795,7 @@ func TestLinksFileNotValid(t *testing.T) {
 	}
 	f.sendGrant(static(linkHost, grant.ModeLink, 8080))
 	f.waitServing(linkHost)
-	if _, err := f.blue.NewLink(selfUID, mustName(t, linkHost)); err != nil {
+	if _, err := f.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions()); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(s.dir.Path(), linksFile))

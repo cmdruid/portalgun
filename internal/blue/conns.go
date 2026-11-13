@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
@@ -43,7 +45,29 @@ type connRecord struct {
 	name     names.Name
 	served   servedAs
 	hijacked bool
+	// sessions are the sessions of which the connection has carried a
+	// request, at most maxConnSessions (SPEC §6: ending a session closes
+	// the connections that were using it).
+	sessions []link.ID
 }
+
+// maxConnSessions is the most sessions one connection may carry requests
+// of. A browser sends one session's cookie; a connection that carries more
+// than a few is closed rather than remembered without limit.
+const maxConnSessions = 8
+
+// seenResult is what the registry made of a session seen on a connection.
+type seenResult int
+
+const (
+	// seenRecorded: the session is recorded on the connection.
+	seenRecorded seenResult = iota
+	// seenTooMany: the connection has carried as many sessions as it may;
+	// it is forgotten, and the caller closes it.
+	seenTooMany
+	// seenGone: the connection is not in the registry: it is being closed.
+	seenGone
+)
 
 // browserConns is the registry of one tunnel's open browser connections,
 // by the name of their handshake, so that those of a name no longer served
@@ -57,6 +81,11 @@ type connRecord struct {
 // connection registered before the sweep takes mu is looked at by it, and
 // one registered after reads the new grant: none is recorded under a grant
 // that a sweep has already passed.
+//
+// The registry also records the sessions each connection has carried a
+// request of (see), so that the connections of an ended session can be
+// closed (closeSessions). Its mu is taken before the portal's mu (blue's
+// time is read under it) and so before lmu, and never while lmu is held.
 type browserConns struct {
 	mu    sync.Mutex
 	conns map[*tls.Conn]connRecord
@@ -128,6 +157,74 @@ func (b *browserConns) sweep(inForce func() *grant.Grant, log *slog.Logger) int 
 		log.Info("connection closed: its name is no longer served", "name", gonenames[i].String())
 	}
 	return len(gone)
+}
+
+// see records that c carried a request of session id.
+func (b *browserConns) see(c *tls.Conn, id link.ID) seenResult {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r, ok := b.conns[c]
+	if !ok {
+		return seenGone
+	}
+	if slices.Contains(r.sessions, id) {
+		return seenRecorded
+	}
+	if len(r.sessions) >= maxConnSessions {
+		delete(b.conns, c)
+		return seenTooMany
+	}
+	r.sessions = append(r.sessions, id)
+	b.conns[c] = r
+	return seenRecorded
+}
+
+// closeSessions closes at once, and forgets, every connection that carried
+// a request of a session in ended, but spare, which may be nil; from spare
+// those sessions are forgotten. It returns how many it closed.
+func (b *browserConns) closeSessions(ended map[link.ID]bool, spare *tls.Conn, log *slog.Logger) int {
+	var gone []*tls.Conn
+	var gonenames []names.Name
+	b.mu.Lock()
+	for c, r := range b.conns {
+		hit := slices.ContainsFunc(r.sessions, func(id link.ID) bool { return ended[id] })
+		if !hit {
+			continue
+		}
+		if c == spare {
+			r.sessions = slices.DeleteFunc(r.sessions, func(id link.ID) bool { return ended[id] })
+			b.conns[c] = r
+			continue
+		}
+		gone = append(gone, c)
+		gonenames = append(gonenames, r.name)
+		delete(b.conns, c)
+	}
+	b.mu.Unlock()
+	for i, c := range gone {
+		closeNow(c)
+		log.Info("connection closed: its session ended", "name", gonenames[i].String())
+	}
+	return len(gone)
+}
+
+// closeSessions closes at once every browser connection, on the current
+// tunnel or on one still ending, that carried a request of a session in
+// ended, but spare (nil for none). The caller holds no lock.
+func (p *portal) closeSessions(ended []link.ID, spare *tls.Conn) {
+	set := make(map[link.ID]bool, len(ended))
+	for _, id := range ended {
+		set[id] = true
+	}
+	p.mu.Lock()
+	regs := make([]*browserConns, 0, len(p.regs))
+	for r := range p.regs {
+		regs = append(regs, r)
+	}
+	p.mu.Unlock()
+	for _, r := range regs {
+		r.closeSessions(set, spare, p.log)
+	}
 }
 
 // size is how many connections are recorded.

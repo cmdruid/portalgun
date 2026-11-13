@@ -5,14 +5,99 @@ import (
 	"time"
 )
 
-// The defaults of Config.FloorEvery and Config.RefusalWriteEvery.
+// The defaults of Config.FloorEvery, Config.RefusalWriteEvery and
+// Config.LinksEvery.
 const (
 	defaultFloorEvery        = time.Minute
 	defaultRefusalWriteEvery = 5 * time.Second
+	defaultLinksEvery        = 15 * time.Second
 )
+
+// linksFailLogEvery is the least time between two log lines for a periodic
+// save of the links that keeps failing.
+const linksFailLogEvery = 5 * time.Minute
 
 func (c Config) floorEvery() time.Duration {
 	return orDefault(c.FloorEvery, defaultFloorEvery)
+}
+
+func (c Config) linksEvery() time.Duration {
+	return orDefault(c.LinksEvery, defaultLinksEvery)
+}
+
+// linksLoop is the periodic pass over the links, for the whole of Run, every
+// LinksEvery until ctx ends (linksPass).
+func (p *portal) linksLoop(ctx context.Context) {
+	t := time.NewTicker(p.cfg.linksEvery())
+	defer t.Stop()
+	var failing linksSaveFailures
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		failing.note(p, p.linksPass())
+	}
+}
+
+// linksPass removes the links and sessions that are no longer live at blue's
+// time (link.Store.Prune), closes at once every connection that carried a
+// request of a session it ended (expired or idle), and saves the store if it
+// differs from what was last saved: a prune, or a session's activity
+// (SPEC §6: last activity is saved at least once a minute). It returns the
+// save's error.
+func (p *portal) linksPass() error {
+	now := p.timeNow()
+	p.lmu.Lock()
+	ended := p.links.Prune(now)
+	err := p.saveLinksLocked()
+	p.lmu.Unlock()
+	for _, id := range ended {
+		p.log.Info("session ended", "session", string(id), "reason", "expired or idle")
+	}
+	if len(ended) > 0 {
+		p.closeSessions(ended, nil)
+	}
+	return err
+}
+
+// linksSaveFailures keeps the periodic pass from logging a save that keeps
+// failing on every pass: it is logged once, and then again only after a save
+// has succeeded or linksFailLogEvery has passed (measured time). Each
+// failure raises the alarm, whose own rule keeps it from being raised more
+// than once an hour.
+type linksSaveFailures struct {
+	failing bool
+	logged  time.Duration
+}
+
+func (f *linksSaveFailures) note(p *portal, err error) {
+	if err == nil {
+		if f.failing {
+			p.log.Info("links saved again")
+		}
+		f.failing = false
+		return
+	}
+	now := p.clock.Elapsed()
+	if !f.failing || now-f.logged >= linksFailLogEvery {
+		p.log.Warn("links not saved", "reason", "could not be saved")
+		f.logged = now
+	}
+	f.failing = true
+	p.alarmLinks(linksUnsaved, "")
+}
+
+// finalLinks saves the links as Run ends, if they differ from what was last
+// saved.
+func (p *portal) finalLinks() {
+	p.lmu.Lock()
+	err := p.saveLinksLocked()
+	p.lmu.Unlock()
+	if err != nil {
+		p.log.Warn("links not saved", "reason", "could not be saved")
+	}
 }
 
 func (c Config) refusalWriteEvery() time.Duration {
