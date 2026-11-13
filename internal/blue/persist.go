@@ -50,12 +50,35 @@ func (p *portal) linksLoop(ctx context.Context) {
 // (SPEC §6: last activity is saved at least once a minute). It returns the
 // save's error. It holds judge, so that the grant last accepted does not
 // change under it.
+//
+// Before it judges, it sets the last activity of every session with a
+// request in flight to now (the owner's decision of 2026-11-12: an open
+// WebSocket or an answer still in flight is the session's activity), so a
+// session in use is never pruned as idle, while its own lifetime still ends
+// it. The sessions are read under fmu, which is let go before lmu is taken
+// (fmu is never taken while lmu is held). The touch and the judgement are
+// in one hold of lmu at the same now, so no pass can find idle a session
+// that had something in flight when it began; a forward records its end as
+// activity before it is forgotten (holdForward), so one that returns
+// meanwhile is either still read here or already recorded.
+//
+// Between passes (every LinksEvery, fifteen seconds by default) nothing
+// moves an in-flight session's activity. With an idle timeout shorter than
+// that interval (it may be as short as a second) such a session can look
+// idle to a new request between two passes, which is then refused as
+// having no session, while what it has in flight stays open; the next pass
+// makes it live again. It is never ended for idleness while something of it
+// is in flight, since only this pass ends a session for idleness.
 func (p *portal) linksPass() error {
 	p.judge.Lock()
 	defer p.judge.Unlock()
 	keep := linkEntries(p.accepted)
 	now := p.timeNow()
+	busy := p.sessionsInFlight()
 	p.lmu.Lock()
+	for _, id := range busy {
+		p.links.Touch(id, now)
+	}
 	ended := p.links.Prune(now)
 	other, gone := p.links.EndOthers(keep)
 	p.forgetPagesLocked()

@@ -19,6 +19,16 @@ type forwardHold struct {
 // holdForward records that a request of session id is being forwarded,
 // with cancel ending it, and returns the function that forgets it, which
 // the handler calls when the forward has returned. Taken under fmu alone.
+//
+// The moment a forward returns is the session's activity (the owner's
+// decision of 2026-11-12: an open WebSocket or an answer in flight is not
+// idle), so that once nothing of the session is in flight its idle timeout
+// runs from then, not from when the request arrived. The forget function
+// records it, with blue's time under lmu, before it forgets the forward
+// under fmu: the periodic pass (linksPass) then either still finds the
+// forward in flight or finds the activity recorded, and never judges the
+// session idle in between. A session already ended is not brought back
+// (link.Store.Touch finds none).
 func (p *portal) holdForward(id link.ID, cancel context.CancelCauseFunc) func() {
 	h := &forwardHold{cancel: cancel}
 	p.fmu.Lock()
@@ -30,6 +40,10 @@ func (p *portal) holdForward(id link.ID, cancel context.CancelCauseFunc) func() 
 	m[h] = struct{}{}
 	p.fmu.Unlock()
 	return func() {
+		now := p.timeNow()
+		p.lmu.Lock()
+		p.links.Touch(id, now)
+		p.lmu.Unlock()
 		p.fmu.Lock()
 		if m := p.forwards[id]; m != nil {
 			delete(m, h)
@@ -39,6 +53,20 @@ func (p *portal) holdForward(id link.ID, cancel context.CancelCauseFunc) func() 
 		}
 		p.fmu.Unlock()
 	}
+}
+
+// sessionsInFlight returns the sessions that have a forwarded request in
+// flight: an open WebSocket, a streamed answer, a request the service has
+// not yet answered. Taken under fmu alone, which is let go before it
+// returns.
+func (p *portal) sessionsInFlight() []link.ID {
+	p.fmu.Lock()
+	defer p.fmu.Unlock()
+	ids := make([]link.ID, 0, len(p.forwards))
+	for id := range p.forwards {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // cancelForwards cancels every forwarded request in flight of a session in

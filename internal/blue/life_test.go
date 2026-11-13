@@ -875,42 +875,232 @@ func TestReplacedSessionClosesConnections(t *testing.T) {
 }
 
 // Proves SPEC §6: a session that ends by idleness, or by its lifetime, has
-// its connections closed by the periodic pass, its WebSocket and its
-// streamed answer included.
+// its connections closed by the periodic pass. A session with nothing in
+// flight ends at its idle timeout, and the connection that carried its
+// request is closed; a session at its lifetime's end has its WebSocket and
+// its streamed answer closed, however recently used (an open WebSocket or an
+// answer in flight keeps a session from idleness, never past its lifetime).
 func TestExpiryClosesConnections(t *testing.T) {
-	for _, c := range []struct {
-		what string
-		run  func(t *testing.T, w *lifeWorld, cookie string)
-	}{
-		// Proves SPEC §6: an idle session's connections are closed.
-		{"idle", func(t *testing.T, w *lifeWorld, cookie string) {
-			w.clock.Advance(link.DefaultIdle)
-		}},
-		// Proves SPEC §6: a session at the end of its lifetime has its connections closed, however recently used.
-		{"expired", func(t *testing.T, w *lifeWorld, cookie string) {
-			w.clock.Advance(time.Hour)
-			if s := w.statusWith(t, linkHost, "/", cookie); s != http.StatusOK {
-				t.Fatalf("an hour in: %d", s)
-			}
-			w.clock.Advance(time.Hour)
-		}},
-	} {
-		t.Run(c.what, func(t *testing.T) {
-			w := startLife(t, nil)
-			o := link.DefaultOptions()
-			o.Session, o.Idle = 2*time.Hour, 2*time.Hour
-			if c.what == "idle" {
-				o.Session = 12 * time.Hour
-			}
-			_, token := w.makeLink(t, linkHost, o)
-			cookie := w.confirm(t, linkHost, token)
-			op := w.open(t, linkHost, cookie)
-			c.run(t, w, cookie)
-			op.closed(t, w)
-			if !logged(w.log, "session ended", "reason=expired or idle") {
-				t.Fatal("the session's end is not logged")
-			}
+	// Proves SPEC §6: a session with nothing in flight ends at its idle timeout, and the connection that carried its request is closed.
+	t.Run("idle", func(t *testing.T) {
+		w := startLife(t, nil)
+		o := link.DefaultOptions()
+		o.Session, o.Idle = 12*time.Hour, 2*time.Hour
+		_, token := w.makeLink(t, linkHost, o)
+		cookie := w.confirm(t, linkHost, token)
+		rc := w.rawTo(t, linkHost)
+		rc.write(request("GET", linkHost, "/", "", cookie))
+		if resp, _ := rc.response("GET"); resp.StatusCode != http.StatusOK {
+			t.Fatalf("with the session: %d", resp.StatusCode)
+		}
+		w.clock.Advance(link.DefaultIdle)
+		rc.closed()
+		testutil.Eventually(t, within, "the session's end logged", func() bool {
+			return logged(w.log, "session ended", "reason=expired or idle")
 		})
+	})
+	// Proves SPEC §6: a session at the end of its lifetime has its connections closed, its WebSocket and its streamed answer included, however recently used.
+	t.Run("expired", func(t *testing.T) {
+		w := startLife(t, nil)
+		o := link.DefaultOptions()
+		o.Session, o.Idle = 2*time.Hour, 2*time.Hour
+		_, token := w.makeLink(t, linkHost, o)
+		cookie := w.confirm(t, linkHost, token)
+		op := w.open(t, linkHost, cookie)
+		w.clock.Advance(time.Hour)
+		if s := w.statusWith(t, linkHost, "/", cookie); s != http.StatusOK {
+			t.Fatalf("an hour in: %d", s)
+		}
+		w.clock.Advance(time.Hour)
+		op.closed(t, w)
+		if !logged(w.log, "session ended", "reason=expired or idle") {
+			t.Fatal("the session's end is not logged")
+		}
+	})
+}
+
+// inFlightWorld is a lifeWorld whose periodic pass runs only when the test
+// runs it (pass), with one session of linkHost by the default options.
+func inFlightWorld(t *testing.T) (*lifeWorld, string) {
+	t.Helper()
+	w := startLife(t, also(func(c *Config) { c.LinksEvery = time.Hour }))
+	_, token := w.makeLink(t, linkHost, link.DefaultOptions())
+	return w, w.confirm(t, linkHost, token)
+}
+
+// pass runs the periodic pass over the links once, as its ticker would.
+func (w *lifeWorld) pass(t *testing.T) {
+	t.Helper()
+	if err := w.blue.impl.linksPass(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// liveSession returns the one session of host that blue lists as live at
+// its time, if there is exactly one.
+func (w *lifeWorld) liveSession(t *testing.T, host string) (link.Session, bool) {
+	t.Helper()
+	l, err := w.blue.Links(selfUID, mustName(t, host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Sessions) != 1 {
+		return link.Session{}, false
+	}
+	return l.Sessions[0], true
+}
+
+// nothingInFlight waits until blue holds no forwarded request of session id
+// in flight: what it forwarded has returned.
+func (w *lifeWorld) nothingInFlight(t *testing.T, id link.ID) {
+	t.Helper()
+	p := w.blue.impl
+	testutil.Eventually(t, within, "the session's forwards returned", func() bool {
+		p.fmu.Lock()
+		defer p.fmu.Unlock()
+		return len(p.forwards[id]) == 0
+	})
+}
+
+// dripping is a streamed answer of the dripService in flight on its own
+// HTTP/1.1 connection: its first chunk has arrived.
+type dripping struct {
+	d    *drip
+	body io.Reader
+}
+
+// openDrip starts GET /drip/<key> on host with the session cookie and reads
+// its first chunk.
+func (w *lifeWorld) openDrip(t *testing.T, host, key, cookie string) *dripping {
+	t.Helper()
+	d := w.drip.key(key)
+	rc := w.rawTo(t, host)
+	rc.write(request("GET", host, "/drip/"+key, "", cookie))
+	resp, err := http.ReadResponse(rc.br, &http.Request{Method: "GET"})
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("the streamed answer did not begin: %v", err)
+	}
+	waitOn(t, d.held, "the service holds the request")
+	s := &dripping{d: d, body: resp.Body}
+	s.reads(t, "first")
+	return s
+}
+
+// reads fails the test unless the stream's next bytes are want.
+func (s *dripping) reads(t *testing.T, want string) {
+	t.Helper()
+	b := make([]byte, len(want))
+	if _, err := io.ReadFull(s.body, b); err != nil || string(b) != want {
+		t.Fatalf("the stream: %q %v; want %q", b, err, want)
+	}
+}
+
+// flows fails the test unless the stream still carries what the service
+// sends.
+func (s *dripping) flows(t *testing.T) {
+	t.Helper()
+	s.d.poke <- struct{}{}
+	s.reads(t, "more")
+}
+
+// Proves SPEC §6: an open WebSocket counts as its session's activity (the
+// owner's decision of 2026-11-12): with blue's clock past the idle timeout,
+// the pass keeps the session, its last activity is the pass's time, the
+// WebSocket stays open, and the session still serves a new request.
+func TestOpenWebSocketIsActivity(t *testing.T) {
+	w, cookie := inFlightWorld(t)
+	ws := w.openWSWith(t, linkHost, cookie)
+	w.clock.Advance(link.DefaultIdle + time.Minute)
+	w.pass(t)
+	s, ok := w.liveSession(t, linkHost)
+	if !ok {
+		t.Fatal("the session with a WebSocket open was ended as idle")
+	}
+	if now := w.blue.impl.timeNow(); !s.Last.Equal(now) {
+		t.Fatalf("last activity %v; want the pass's time %v", s.Last, now)
+	}
+	wsEchoes(t, ws)
+	if st := w.statusWith(t, linkHost, "/", cookie); st != http.StatusOK {
+		t.Fatalf("a new request of the session: %d", st)
+	}
+}
+
+// Proves SPEC §6: a streamed answer in flight counts as its session's
+// activity: with blue's clock past the idle timeout, the pass keeps the
+// session and the stream still flows.
+func TestStreamInFlightIsActivity(t *testing.T) {
+	w, cookie := inFlightWorld(t)
+	st := w.openDrip(t, linkHost, "a", cookie)
+	w.clock.Advance(link.DefaultIdle + time.Minute)
+	w.pass(t)
+	if _, ok := w.liveSession(t, linkHost); !ok {
+		t.Fatal("the session with a streamed answer in flight was ended as idle")
+	}
+	st.flows(t)
+	if s := w.statusWith(t, linkHost, "/", cookie); s != http.StatusOK {
+		t.Fatalf("a new request of the session: %d", s)
+	}
+}
+
+// Proves SPEC §6: when nothing of a session is in flight any more, its idle
+// timeout runs from the moment the last of it ended, not from when its
+// request arrived: a WebSocket opened, held for 90 minutes and closed leaves
+// the session live 90 minutes later (three hours after the WebSocket was
+// opened, past the two-hour idle timeout), and ended once the idle timeout
+// has passed since the close, by the pass.
+func TestIdleRunsFromTheEndOfWhatWasInFlight(t *testing.T) {
+	w, cookie := inFlightWorld(t)
+	ws := w.openWSWith(t, linkHost, cookie)
+	s, ok := w.liveSession(t, linkHost)
+	if !ok {
+		t.Fatal("no session")
+	}
+	w.clock.Advance(90 * time.Minute)
+	ws.Close()
+	w.nothingInFlight(t, s.ID)
+	w.clock.Advance(90 * time.Minute)
+	w.pass(t)
+	if _, ok := w.liveSession(t, linkHost); !ok {
+		t.Fatal("the session was ended as idle within the idle timeout of its WebSocket's close")
+	}
+	w.clock.Advance(link.DefaultIdle - 90*time.Minute + time.Minute)
+	w.pass(t)
+	if _, ok := w.liveSession(t, linkHost); ok {
+		t.Fatal("the session lives past the idle timeout with nothing in flight")
+	}
+	if !logged(w.log, "session ended", "session="+string(s.ID), "reason=expired or idle") {
+		t.Fatal("the session's end is not logged")
+	}
+	if st := w.statusWith(t, linkHost, "/", cookie); st != http.StatusUnauthorized {
+		t.Fatalf("the idle session: %d", st)
+	}
+}
+
+// Proves SPEC §6: a session's own lifetime still ends it while it has a
+// WebSocket open and a streamed answer in flight: the pass keeps it past its
+// idle timeout, and at its lifetime's end ends it and closes both.
+func TestLifetimeEndsASessionInUse(t *testing.T) {
+	w := startLife(t, also(func(c *Config) { c.LinksEvery = time.Hour }))
+	o := link.DefaultOptions()
+	o.Session, o.Idle = 3*time.Hour, time.Hour
+	_, token := w.makeLink(t, linkHost, o)
+	cookie := w.confirm(t, linkHost, token)
+	op := w.open(t, linkHost, cookie)
+	for range 5 {
+		w.clock.Advance(35 * time.Minute)
+		w.pass(t)
+		if _, ok := w.liveSession(t, linkHost); !ok {
+			t.Fatal("the session in use was ended before its lifetime's end")
+		}
+	}
+	w.clock.Advance(5 * time.Minute)
+	w.pass(t)
+	if _, ok := w.liveSession(t, linkHost); ok {
+		t.Fatal("the session lives past its lifetime")
+	}
+	op.closed(t, w)
+	if st := w.statusWith(t, linkHost, "/", cookie); st != http.StatusUnauthorized {
+		t.Fatalf("the expired session: %d", st)
 	}
 }
 
