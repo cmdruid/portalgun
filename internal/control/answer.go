@@ -231,6 +231,22 @@ const (
 	ReasonTooManyLinks = "too many links"
 	// ReasonNoSuchLink: the name has no link of that identifier.
 	ReasonNoSuchLink = "no such link"
+	// ReasonPortNotYours: the caller is not the one account listening on
+	// the port, alone, for connections to 127.0.0.1.
+	ReasonPortNotYours = "port not yours"
+	// ReasonPortNotAllowed: the port is a privileged one.
+	ReasonPortNotAllowed = "port not allowed"
+	// ReasonNameNotAllowed: the name is not valid for this portal, is
+	// reserved, or is already served.
+	ReasonNameNotAllowed = "name not allowed"
+	// ReasonNameAskedFor: the name already has a pending request.
+	ReasonNameAskedFor = "name already asked for"
+	// ReasonTooManyRequests: the caller, or the portal, has as many pending
+	// requests as it may.
+	ReasonTooManyRequests = "too many requests"
+	// ReasonNoSuchRequest: the caller has no pending request for that
+	// name. Said alike whether there is none or it is another account's.
+	ReasonNoSuchRequest = "no such request"
 )
 
 // Refusal is the answer to a request that is refused.
@@ -242,7 +258,9 @@ func validReason(s string) bool {
 	switch s {
 	case ReasonNotUnderstood, ReasonTooLarge, ReasonNotAdmitted, ReasonNoAnswer,
 		ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved,
-		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink:
+		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink,
+		ReasonPortNotYours, ReasonPortNotAllowed, ReasonNameNotAllowed,
+		ReasonNameAskedFor, ReasonTooManyRequests, ReasonNoSuchRequest:
 		return true
 	}
 	return false
@@ -374,6 +392,78 @@ func ParseLinkRevoked(b []byte) (*LinkRevoked, error) {
 		return nil, ErrAnswer
 	}
 	return r, nil
+}
+
+// Registered is the answer to the register request: the request's
+// identifier.
+type Registered struct {
+	Registered string `json:"registered"`
+}
+
+// Validate checks r: the identifier is 32 lower-case hexadecimal digits.
+func (r *Registered) Validate() error {
+	if r == nil || !hexID(r.Registered) {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates r and returns it in its one spelling.
+func (r *Registered) Marshal() ([]byte, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(r)
+}
+
+// ParseRegistered reads a register answer, accepting it only if it is at
+// most MaxAnswer bytes, valid, and byte for byte what Marshal writes.
+func ParseRegistered(b []byte) (*Registered, error) {
+	r := new(Registered)
+	if err := parseStrict(b, r); err != nil {
+		return nil, err
+	}
+	again, err := r.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return r, nil
+}
+
+// Cancelled is the answer to the register-cancel request.
+type Cancelled struct {
+	// Cancelled is always true: a refusal is a different answer.
+	Cancelled bool `json:"cancelled"`
+}
+
+// Validate checks c: cancelled is true.
+func (c *Cancelled) Validate() error {
+	if c == nil || !c.Cancelled {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates c and returns it in its one spelling.
+func (c *Cancelled) Marshal() ([]byte, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(c)
+}
+
+// ParseCancelled reads a register-cancel answer, as ParseRegistered reads
+// a register answer.
+func ParseCancelled(b []byte) (*Cancelled, error) {
+	c := new(Cancelled)
+	if err := parseStrict(b, c); err != nil {
+		return nil, err
+	}
+	again, err := c.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return c, nil
 }
 
 // Marshal returns r in its one spelling.

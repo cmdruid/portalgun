@@ -29,6 +29,13 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"link-revoke","name":"wiki.example.test","id":"` + sampleID + `0"}`))
 	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test"}`))
 	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test","name":"a"}`))
+	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"link"}`))
+	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":65536,"mode":"open"}`))
+	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"static"}`))
+	f.Add([]byte(`{"request":"register","name":"wiki.example.test","mode":"link","port":8080}`))
+	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"link","uid":0}`))
+	f.Add([]byte(`{"request":"register-cancel","name":"wiki.example.test"}`))
+	f.Add([]byte(`{"request":"register-cancel","name":"wiki.example.test","port":1}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := ParseRequest(b)
 		if bytes.Equal(b, []byte(`{"request":"names"}`)) {
@@ -59,6 +66,13 @@ func FuzzParseRequest(f *testing.F) {
 			again = LinkRevokeRequest(r.Name, r.ID)
 		case RequestLinkRevokeAll:
 			again = LinkRevokeAllRequest(r.Name)
+		case RequestRegister:
+			if r.Port < 1 || r.Port > 65535 || (r.Mode != ModeOpen && r.Mode != ModeLink) {
+				t.Fatalf("accepted %q with a port or mode out of bounds", b)
+			}
+			again = RegisterRequest(r.Name, r.Port, r.Mode)
+		case RequestRegisterCancel:
+			again = RegisterCancelRequest(r.Name)
 		default:
 			t.Fatalf("accepted %q as %v", b, r.Kind)
 		}

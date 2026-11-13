@@ -2,9 +2,11 @@
 // socket"): a Unix socket on which a caller sends one request and receives
 // one answer. It knows nothing about blue: the service gives it a handler.
 //
-// Five requests exist: names; link-new, which asks for a magic link for
-// one name with the link's options; and link-list, link-revoke and
-// link-revoke-all (SPEC §6, "Making a link"). The socket admits root, the
+// Seven requests exist: names; link-new, which asks for a magic link for
+// one name with the link's options; link-list, link-revoke and
+// link-revoke-all (SPEC §6, "Making a link"); and register and
+// register-cancel, which ask for a name for a service the caller runs and
+// withdraw that request (SPEC §6, "A name's account"). The socket admits root, the
 // service's own account and the members of the service's own group (SPEC §6,
 // "Before phase B is built", item 1): its file's mode is the gate. Each
 // caller's account number is read from the kernel and handed to the
@@ -53,6 +55,10 @@ const (
 	// RequestLinkRevokeAll asks to end every link of a name and their
 	// sessions.
 	RequestLinkRevokeAll
+	// RequestRegister asks for a name for a service on a port, in a mode.
+	RequestRegister
+	// RequestRegisterCancel withdraws a request for a name.
+	RequestRegisterCancel
 )
 
 // The request words.
@@ -62,6 +68,15 @@ const (
 	linkListKind      = "link-list"
 	linkRevokeKind    = "link-revoke"
 	linkRevokeAllKind = "link-revoke-all"
+	registerKind      = "register"
+	registerCancel    = "register-cancel"
+)
+
+// The modes a register request may carry (SPEC §6, "Before phase B is
+// built", item 10: one must be given).
+const (
+	ModeOpen = "open"
+	ModeLink = "link"
 )
 
 // NamesRequest returns the names request as a caller sends it.
@@ -89,6 +104,13 @@ type revokeRequest struct {
 	ID      string `json:"id"`
 }
 
+type registerRequest struct {
+	Request string `json:"request"`
+	Name    string `json:"name"`
+	Port    int64  `json:"port"`
+	Mode    string `json:"mode"`
+}
+
 // union holds whatever a caller sent, leniently; the bytes are accepted
 // only if the one spelling of what it holds is the bytes themselves.
 type union struct {
@@ -100,6 +122,8 @@ type union struct {
 	Idle    int64  `json:"idle"`
 	Payload string `json:"payload"`
 	ID      string `json:"id"`
+	Port    int64  `json:"port"`
+	Mode    string `json:"mode"`
 }
 
 // marshalRequest writes v with HTML escaping off, so that only '"' and '\'
@@ -146,6 +170,20 @@ func LinkRevokeAllRequest(n names.Name) []byte {
 	return marshalRequest(nameRequest{Request: linkRevokeAllKind, Name: n.String()})
 }
 
+// RegisterRequest returns the register request for n as a caller sends
+// it: {"request":"register","name":"<n>","port":P,"mode":"<mode>"}. The
+// service, not this package, judges the port beyond 1 to 65535. A value
+// that ParseRequest would refuse is written as given and is refused by the
+// service.
+func RegisterRequest(n names.Name, port int, mode string) []byte {
+	return marshalRequest(registerRequest{Request: registerKind, Name: n.String(), Port: int64(port), Mode: mode})
+}
+
+// RegisterCancelRequest returns the register-cancel request for n.
+func RegisterCancelRequest(n names.Name) []byte {
+	return marshalRequest(nameRequest{Request: registerCancel, Name: n.String()})
+}
+
 // Request is a request that has been accepted.
 type Request struct {
 	Kind RequestKind
@@ -159,6 +197,12 @@ type Request struct {
 	Payload string
 	// ID is a link-revoke request's link identifier; empty for the others.
 	ID string
+	// Port is a register request's port, from 1 to 65535; zero for the
+	// others.
+	Port int
+	// Mode is a register request's mode, ModeOpen or ModeLink; empty for
+	// the others.
+	Mode string
 }
 
 // ErrRequest is returned by ParseRequest for anything that is not a
@@ -181,7 +225,9 @@ func printable(s string) bool {
 // the other requests writes, where the name is valid and spelled as
 // names.Parse gives it back, the link-new numbers are whole numbers from 1
 // to 2147483647 and its payload is at most 1024 bytes of printable ASCII,
-// and a link-revoke identifier is 32 lower-case hexadecimal digits. No
+// a link-revoke identifier is 32 lower-case hexadecimal digits, and a
+// register request's port is a whole number from 1 to 65535 and its mode
+// open or link. No
 // space, no other order, no repeated or extra field, no escape the encoder
 // would not write, nothing after. It is a pure function.
 func ParseRequest(b []byte) (Request, error) {
@@ -225,6 +271,15 @@ func ParseRequest(b []byte) (Request, error) {
 	case linkRevokeAllKind:
 		r.Kind = RequestLinkRevokeAll
 		want = LinkRevokeAllRequest(n)
+	case registerKind:
+		if u.Port < 1 || u.Port > 65535 || (u.Mode != ModeOpen && u.Mode != ModeLink) {
+			return Request{}, ErrRequest
+		}
+		r.Kind, r.Port, r.Mode = RequestRegister, int(u.Port), u.Mode
+		want = RegisterRequest(n, int(u.Port), u.Mode)
+	case registerCancel:
+		r.Kind = RequestRegisterCancel
+		want = RegisterCancelRequest(n)
 	default:
 		return Request{}, ErrRequest
 	}
