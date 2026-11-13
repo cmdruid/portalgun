@@ -89,8 +89,8 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	if cur := p.inForce(); next == held && cur != nil && cur.Serial == g.Serial {
 		return cur, false
 	}
-	// A name whose link entry differs from the grant last accepted loses its
-	// links and sessions (SPEC §6, "a change to the name ends its links").
+	// Every link and session not made under its name's link entry in the
+	// new grant ends (SPEC §6, "a change to the name ends its links").
 	// The order matters (SPEC §6, "Before phase B is built", item 9): the
 	// endings are saved first, under lmu alone, which comes after judge and
 	// is let go before remember takes wmu and mu; only then is the grant
@@ -100,7 +100,7 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	// grant and the links stay. If they were saved and the grant then cannot
 	// be recorded, the links stay ended under the old grant: that fails
 	// closed. No link is made meanwhile, since newLink takes judge.
-	ended, err := p.endChangedLinks(p.accepted, g)
+	ended, err := p.endChangedLinks(g)
 	if err != nil {
 		p.log.Warn("grant not accepted: the links it ends could not be saved")
 		p.alarmLinks(linksUnsaved, "")

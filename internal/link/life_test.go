@@ -122,7 +122,7 @@ func fill(t *testing.T, s *Store, name names.Name, n int, o Options, now time.Ti
 	t.Helper()
 	var toks []Token
 	for i := 0; i < n; i++ {
-		tok, _, err := s.NewLink(name, o, now, r)
+		tok, _, err := s.NewLink(name, testEntry, o, now, r)
 		if err != nil {
 			t.Fatalf("link %d: %v", i, err)
 		}
@@ -137,12 +137,12 @@ func TestNewLinkRefusesInvalid(t *testing.T) {
 	s := NewStore()
 	o := DefaultOptions()
 	o.Payload = " leading"
-	if _, _, err := s.NewLink(a, o, t0, newRand()); !errors.Is(err, ErrOptions) {
+	if _, _, err := s.NewLink(a, testEntry, o, t0, newRand()); !errors.Is(err, ErrOptions) {
 		t.Errorf("err = %v", err)
 	}
 	o = DefaultOptions()
 	o.TTL = MaxTTL + time.Second
-	if _, _, err := s.NewLink(a, o, t0, newRand()); !errors.Is(err, ErrOptions) {
+	if _, _, err := s.NewLink(a, testEntry, o, t0, newRand()); !errors.Is(err, ErrOptions) {
 		t.Errorf("err = %v", err)
 	}
 	if n, _ := s.Counts(a, t0); n != 0 {
@@ -159,27 +159,27 @@ func TestNewLinkFull(t *testing.T) {
 	r := newRand()
 	toks := fill(t, s, a, MaxLinks, o, t0, r)
 	before := encodeOf(t, s)
-	if _, _, err := s.NewLink(a, o, t0, r); !errors.Is(err, ErrLinksFull) {
+	if _, _, err := s.NewLink(a, testEntry, o, t0, r); !errors.Is(err, ErrLinksFull) {
 		t.Fatalf("257th: err = %v, want ErrLinksFull", err)
 	}
 	if encodeOf(t, s) != before {
 		t.Error("a refused link changed the store")
 	}
-	if _, _, err := s.NewLink(b, o, t0, r); err != nil {
+	if _, _, err := s.NewLink(b, testEntry, o, t0, r); err != nil {
 		t.Errorf("other name: %v", err)
 	}
 	// A spent link frees a place.
 	if _, _, u, err := s.Confirm(a, toks[0], t0, r); u != Usable || err != nil {
 		t.Fatal(u, err)
 	}
-	if _, _, err := s.NewLink(a, o, t0, r); err != nil {
+	if _, _, err := s.NewLink(a, testEntry, o, t0, r); err != nil {
 		t.Errorf("after one was spent: %v", err)
 	}
-	if _, _, err := s.NewLink(a, o, t0, r); !errors.Is(err, ErrLinksFull) {
+	if _, _, err := s.NewLink(a, testEntry, o, t0, r); !errors.Is(err, ErrLinksFull) {
 		t.Errorf("full again: err = %v", err)
 	}
 	// Expired links free every place.
-	if _, _, err := s.NewLink(a, o, t0.Add(DefaultTTL), r); err != nil {
+	if _, _, err := s.NewLink(a, testEntry, o, t0.Add(DefaultTTL), r); err != nil {
 		t.Errorf("after expiry: %v", err)
 	}
 }
@@ -194,7 +194,7 @@ func TestConfirmFull(t *testing.T) {
 	r := newRand()
 	var first Session
 	for i := 0; i < MaxSessions; i += MaxUses {
-		tok, _, err := s.NewLink(a, o, t0, r)
+		tok, _, err := s.NewLink(a, testEntry, o, t0, r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,8 +211,8 @@ func TestConfirmFull(t *testing.T) {
 	if _, n := s.Counts(a, t0); n != MaxSessions {
 		t.Fatalf("sessions = %d", n)
 	}
-	tok, _, _ := s.NewLink(a, o, t0, r)
-	tokB, _, _ := s.NewLink(b, o, t0, r)
+	tok, _, _ := s.NewLink(a, testEntry, o, t0, r)
+	tokB, _, _ := s.NewLink(b, testEntry, o, t0, r)
 	before := encodeOf(t, s)
 	if _, c, u, err := s.Confirm(a, tok, t0, r); !errors.Is(err, ErrSessionsFull) || u != Usable || c != "" {
 		t.Fatalf("1025th: %v %v", u, err)
@@ -277,14 +277,14 @@ func TestList(t *testing.T) {
 	var toks []Token
 	var ids []ID
 	for i := 0; i < 5; i++ {
-		tok, l, _ := s.NewLink(a, o, t0, r)
+		tok, l, _ := s.NewLink(a, testEntry, o, t0, r)
 		toks, ids = append(toks, tok), append(ids, l.ID)
 	}
-	tokB, lb, _ := s.NewLink(b, o, t0, r)
+	tokB, lb, _ := s.NewLink(b, testEntry, o, t0, r)
 	oShort := o
 	oShort.TTL = time.Minute
-	shortTok, short, _ := s.NewLink(a, oShort, t0, r)
-	spentTok, spent, _ := s.NewLink(a, DefaultOptions(), t0, r)
+	shortTok, short, _ := s.NewLink(a, testEntry, oShort, t0, r)
+	spentTok, spent, _ := s.NewLink(a, testEntry, DefaultOptions(), t0, r)
 	var sids []ID
 	for _, tk := range append(slices.Clone(toks), spentTok, shortTok) {
 		sess, _, _, _ := s.Confirm(a, tk, t0, r)
@@ -347,9 +347,9 @@ func TestRevoke(t *testing.T) {
 	r := newRand()
 	s := NewStore()
 	o := Options{TTL: time.Hour, Uses: 3, Session: time.Hour, Idle: 10 * time.Minute, Payload: "p"}
-	tok, l, _ := s.NewLink(a, o, t0, r)
-	tok2, _, _ := s.NewLink(a, o, t0, r)
-	tokB, lb, _ := s.NewLink(b, o, t0, r)
+	tok, l, _ := s.NewLink(a, testEntry, o, t0, r)
+	tok2, _, _ := s.NewLink(a, testEntry, o, t0, r)
+	tokB, lb, _ := s.NewLink(b, testEntry, o, t0, r)
 	var want []ID
 	var cookies []string
 	for i := 0; i < 2; i++ {
@@ -461,13 +461,13 @@ func TestRevokeAll(t *testing.T) {
 	var toks []Token
 	var cookies []string
 	for i := 0; i < 3; i++ {
-		tok, _, _ := s.NewLink(a, o, t0, r)
+		tok, _, _ := s.NewLink(a, testEntry, o, t0, r)
 		toks = append(toks, tok)
 		sess, c, _, _ := s.Confirm(a, tok, t0, r)
 		want, cookies = append(want, sess.ID), append(cookies, c)
 	}
-	s.NewLink(a, o, t0, r)
-	tokB, lb, _ := s.NewLink(b, o, t0, r)
+	s.NewLink(a, testEntry, o, t0, r)
+	tokB, lb, _ := s.NewLink(b, testEntry, o, t0, r)
 	sb, cb, _, _ := s.Confirm(b, tokB, t0, r)
 	slices.Sort(want)
 	got := s.RevokeAll(a)
@@ -539,21 +539,21 @@ func TestPrune(t *testing.T) {
 	// Expired and spent; its session is still live.
 	keepOpts := long
 	keepOpts.TTL, keepOpts.Idle = time.Hour, 5*time.Hour
-	keepTok, keepLink, _ := s.NewLink(a, keepOpts, t0, r)
+	keepTok, keepLink, _ := s.NewLink(a, testEntry, keepOpts, t0, r)
 	keep, keepCookie, _, _ := s.Confirm(a, keepTok, t0, r)
 	// Spent, not expired; its session has gone idle.
-	idleTok, idleLink, _ := s.NewLink(a, long, t0, r)
+	idleTok, idleLink, _ := s.NewLink(a, testEntry, long, t0, r)
 	idle, _, _, _ := s.Confirm(a, idleTok, t0, r)
 	// Expired and unused.
 	expOpts := long
 	expOpts.TTL = time.Hour
-	_, expLink, _ := s.NewLink(a, expOpts, t0, r)
+	_, expLink, _ := s.NewLink(a, testEntry, expOpts, t0, r)
 	// Live, unused.
-	_, liveLink, _ := s.NewLink(a, long, t0, r)
+	_, liveLink, _ := s.NewLink(a, testEntry, long, t0, r)
 	// Live with a use left; its session has expired.
 	briefOpts := long
 	briefOpts.Uses, briefOpts.Session, briefOpts.Idle = 2, time.Hour, time.Hour
-	briefTok, briefLink, _ := s.NewLink(a, briefOpts, t0, r)
+	briefTok, briefLink, _ := s.NewLink(a, testEntry, briefOpts, t0, r)
 	brief, _, _, _ := s.Confirm(a, briefTok, t0, r)
 
 	ended := s.Prune(now)

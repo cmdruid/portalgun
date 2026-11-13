@@ -43,20 +43,30 @@ func (p *portal) linksLoop(ctx context.Context) {
 }
 
 // linksPass removes the links and sessions that are no longer live at blue's
-// time (link.Store.Prune), closes at once every connection that carried a
-// request of a session it ended (expired or idle), and saves the store if it
+// time (link.Store.Prune), and those not made under their name's entry in
+// the grant last accepted (linkEntries), closes at once every connection
+// that carried a request of a session it ended, and saves the store if it
 // differs from what was last saved: a prune, or a session's activity
 // (SPEC §6: last activity is saved at least once a minute). It returns the
-// save's error.
+// save's error. It holds judge, so that the grant last accepted does not
+// change under it.
 func (p *portal) linksPass() error {
+	p.judge.Lock()
+	defer p.judge.Unlock()
+	keep := linkEntries(p.accepted)
 	now := p.timeNow()
 	p.lmu.Lock()
 	ended := p.links.Prune(now)
+	other, gone := p.links.EndOthers(keep)
 	err := p.saveLinksLocked()
 	p.lmu.Unlock()
 	for _, id := range ended {
 		p.log.Info("session ended", "session", string(id), "reason", "expired or idle")
 	}
+	for _, n := range gone {
+		p.log.Info("links ended: the name's entry changed", "name", n.String())
+	}
+	ended = append(ended, other...)
 	if len(ended) > 0 {
 		p.closeSessions(ended, nil)
 	}

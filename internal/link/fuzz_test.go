@@ -67,6 +67,10 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte(`null`))
 	f.Add([]byte(strings.Replace(good, `"uses_left":1`, `"uses_left":11`, 1)))
 	f.Add([]byte(strings.Replace(good, `"payload":""`, `"payload":"a\u0001"`, 1)))
+	f.Add([]byte(strings.Replace(good, `"generation":1`, `"generation":0`, 1)))
+	f.Add([]byte(strings.ReplaceAll(good, `"entry":{"generation":1,"account":"svc","uid":1001},`, "")))
+	f.Add([]byte(strings.Replace(good, `"account":"svc","uid":1001`, `"account":"","uid":0`, 1)))
+	f.Add([]byte(strings.Replace(good, `"account":"svc"`, `"account":"9svc"`, 1)))
 	f.Add([]byte(``))
 	f.Add(bytes.Repeat([]byte("{"), 100))
 	f.Fuzz(func(t *testing.T, b []byte) {

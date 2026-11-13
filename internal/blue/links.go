@@ -386,24 +386,24 @@ func (p *portal) endLinks(f func(s *link.Store) ([]link.ID, bool), spare *tls.Co
 }
 
 // mayManage applies mayManageLinks to the grant last accepted at blue's time
-// now and turns its verdict into the request's error. A name's account
-// whose number has moved is logged, and alarmed once for the name until a
-// new grant is accepted. The caller holds judge, under which the grant last
-// accepted changes.
-func (p *portal) mayManage(caller uint32, name names.Name, now time.Time, making bool) error {
+// now and turns its verdict into the request's error; allowed, it returns
+// the name's entry. A name's account whose number has moved is logged, and
+// alarmed once for the name until a new grant is accepted. The caller holds
+// judge, under which the grant last accepted changes.
+func (p *portal) mayManage(caller uint32, name names.Name, now time.Time, making bool) (*grant.Entry, error) {
 	v, e := mayManageLinks(p.accepted, now.Unix(), name, caller, p.selfUID(), p.accountFile, making)
 	switch v {
 	case linkNotLinkName:
-		return ErrNotLinkName
+		return nil, ErrNotLinkName
 	case linkNotAllowed:
-		return ErrLinkNotAllowed
+		return nil, ErrLinkNotAllowed
 	case linkAccountMoved:
 		p.log.Warn("link refused: the name's account does not hold its number in the account file",
 			"name", e.Name, "account", e.Account.Name, "uid", e.Account.UID)
 		p.alarmAccountMoved(e.Name)
-		return ErrLinkNotAllowed
+		return nil, ErrLinkNotAllowed
 	}
-	return nil
+	return e, nil
 }
 
 func (p *portal) newLink(caller uint32, name names.Name, o link.Options) (LinkMade, error) {
@@ -413,15 +413,16 @@ func (p *portal) newLink(caller uint32, name names.Name, o link.Options) (LinkMa
 	p.judge.Lock()
 	defer p.judge.Unlock()
 	now := p.timeNow()
-	if err := p.mayManage(caller, name, now, true); err != nil {
+	e, err := p.mayManage(caller, name, now, true)
+	if err != nil {
 		return LinkMade{}, err
 	}
 	var tok link.Token
 	var l link.Link
 	p.lmu.Lock()
-	err := p.change(func(next *link.Store) error {
+	err = p.change(func(next *link.Store) error {
 		var err error
-		tok, l, err = next.NewLink(name, o, now, p.random())
+		tok, l, err = next.NewLink(name, entryOf(e), o, now, p.random())
 		return err
 	})
 	p.lmu.Unlock()
@@ -457,7 +458,7 @@ func (p *portal) listLinks(caller uint32, name names.Name) (link.Listing, error)
 	p.judge.Lock()
 	defer p.judge.Unlock()
 	now := p.timeNow()
-	if err := p.mayManage(caller, name, now, false); err != nil {
+	if _, err := p.mayManage(caller, name, now, false); err != nil {
 		return link.Listing{}, err
 	}
 	p.lmu.Lock()
@@ -468,7 +469,7 @@ func (p *portal) listLinks(caller uint32, name names.Name) (link.Listing, error)
 func (p *portal) revokeLink(caller uint32, name names.Name, id link.ID) (Revoked, error) {
 	p.judge.Lock()
 	defer p.judge.Unlock()
-	if err := p.mayManage(caller, name, p.timeNow(), false); err != nil {
+	if _, err := p.mayManage(caller, name, p.timeNow(), false); err != nil {
 		return Revoked{}, err
 	}
 	if !id.Valid() {
@@ -485,7 +486,7 @@ func (p *portal) revokeLink(caller uint32, name names.Name, id link.ID) (Revoked
 func (p *portal) revokeLinks(caller uint32, name names.Name) (Revoked, error) {
 	p.judge.Lock()
 	defer p.judge.Unlock()
-	if err := p.mayManage(caller, name, p.timeNow(), false); err != nil {
+	if _, err := p.mayManage(caller, name, p.timeNow(), false); err != nil {
 		return Revoked{}, err
 	}
 	ended, _, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) { return s.RevokeAll(name), true }, nil)
@@ -503,52 +504,48 @@ func linkEntryOf(g *grant.Grant, n names.Name) *grant.Entry {
 	return e
 }
 
-// sameLinkEntry reports whether a and b are both link entries with the
-// same account (both absent, or the same name and number) and the same
-// generation. Nothing else in an entry, its port among them, matters.
-func sameLinkEntry(a, b *grant.Entry) bool {
-	if a == nil || b == nil || a.Generation != b.Generation {
-		return false
+// entryOf is the link.Entry of a link entry of a grant: its generation and
+// its account, or none.
+func entryOf(e *grant.Entry) link.Entry {
+	x := link.Entry{Generation: e.Generation}
+	if e.Account != nil {
+		x.Account, x.UID = e.Account.Name, e.Account.UID
 	}
-	if a.Account == nil || b.Account == nil {
-		return a.Account == nil && b.Account == nil
-	}
-	return *a.Account == *b.Account
+	return x
 }
 
-// linkNamesEnded is the rule of SPEC §6, "a change to the name ends its
-// links": of held, the names that have links or sessions, it returns, in
-// held's order, those whose links a change from the grant old to the grant
-// next ends. A name ends if next does not hold it as a static link entry, if
-// old did not, or if its account or its generation differs between them.
-// Nothing is compared by time, and a grant's serial number and dates do not
-// count. linkNamesEnded(g, g, held) is the names of held that g does not
-// serve as link names.
-func linkNamesEnded(old, next *grant.Grant, held []names.Name) []names.Name {
-	var out []names.Name
-	for _, n := range held {
-		if !sameLinkEntry(linkEntryOf(old, n), linkEntryOf(next, n)) {
-			out = append(out, n)
+// linkEntries is the rule of SPEC §6, "a change to the name ends its
+// links", as a table: each name g serves as a static link entry
+// (linkEntryOf), with the entry its links must have been made under to
+// live. A link or session of a name not in it, or made under another entry
+// (another generation, another account or none), is ended. Nothing in it
+// depends on time: a grant that has expired gives the same table, and its
+// serial number, its dates and an entry's port do not count. A nil grant
+// gives an empty table.
+func linkEntries(g *grant.Grant) map[names.Name]link.Entry {
+	out := map[names.Name]link.Entry{}
+	for _, n := range servedNames(g) {
+		if e := linkEntryOf(g, n); e != nil {
+			out[n] = entryOf(e)
 		}
 	}
 	return out
 }
 
-// endChangedLinks ends, in one saved change, every link and session of each
-// name whose links a change from old to next ends (linkNamesEnded), and
-// returns the sessions it ended. If the change cannot be saved nothing is
-// ended, and the error is errNotSaved. The caller holds judge; lmu is taken
-// and let go here.
-func (p *portal) endChangedLinks(old, next *grant.Grant) ([]link.ID, error) {
+// endChangedLinks ends, in one saved change, every link and session that
+// the grant next does not keep (linkEntries), and returns the sessions it
+// ended. If the change cannot be saved nothing is ended, and the error is
+// errNotSaved. The caller holds judge; lmu is taken and let go here.
+func (p *portal) endChangedLinks(next *grant.Grant) ([]link.ID, error) {
+	keep := linkEntries(next)
 	var ended []link.ID
+	var gone []names.Name
 	var err error
 	p.lmu.Lock()
-	gone := linkNamesEnded(old, next, p.links.Names())
-	if len(gone) > 0 {
+	// A copy first, so that a grant that ends nothing costs no write.
+	if _, g := p.links.Clone().EndOthers(keep); len(g) > 0 {
 		err = p.change(func(s *link.Store) error {
-			for _, n := range gone {
-				ended = append(ended, s.RevokeAll(n)...)
-			}
+			ended, gone = s.EndOthers(keep)
 			return nil
 		})
 	}
@@ -573,32 +570,47 @@ func (p *portal) closeEnded(ended []link.ID) {
 	p.nudgeReport()
 }
 
-// endUnservedLinks is the same rule at start: every link and session of a
-// name that the grant last accepted (the stored one) does not serve as a
-// static link entry is ended, so that a links file and a grant that do not
-// belong together give nothing. It is an ending like a revocation: in
-// force whether or not it is saved, and alarmed if it is not.
+// endUnservedLinks is the same rule at start: every link and session that
+// the grant last accepted (the stored one) does not keep (linkEntries) is
+// ended, so that a links file and a grant that do not belong together give
+// nothing: a file older or newer than the grant, or from before links
+// recorded their entry. It is an ending like a revocation: in force whether
+// or not it is saved, and alarmed if it is not.
 func (p *portal) endUnservedLinks() {
 	var gone []names.Name
 	_, _, saved := p.endLinks(func(s *link.Store) ([]link.ID, bool) {
-		gone = linkNamesEnded(p.accepted, p.accepted, s.Names())
 		var ended []link.ID
-		for _, n := range gone {
-			ended = append(ended, s.RevokeAll(n)...)
-		}
+		ended, gone = s.EndOthers(linkEntries(p.accepted))
 		return ended, len(gone) > 0
 	}, nil)
 	for _, n := range gone {
-		p.log.Info("links ended: the name is not a link name of the stored grant", "name", n.String(), "saved", saved)
+		p.log.Info("links ended: the name is not a link name of the stored grant, or its entry differs", "name", n.String(), "saved", saved)
 	}
 }
 
-// checkLink reports whether tok is a usable link of name at now. It changes
-// nothing.
+// entryInForce is the entry under which name's links live at this moment:
+// that of the grant in force, if it serves name as a static link entry.
+// Blue's time is read here, so the caller holds no lock after mu.
+func (p *portal) entryInForce(name names.Name) (link.Entry, bool) {
+	e := linkEntryOf(p.inForce(), name)
+	if e == nil {
+		return link.Entry{}, false
+	}
+	return entryOf(e), true
+}
+
+// checkLink reports whether tok is a usable link of name at now, made under
+// the name's entry in force (link.OtherEntry if it was not: a store not yet
+// swept of it gives nothing). It changes nothing.
 func (p *portal) checkLink(name names.Name, tok link.Token, now time.Time) (link.Link, link.Unusable) {
+	cur, ok := p.entryInForce(name)
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
-	return p.links.Check(name, tok, now)
+	l, u := p.links.Check(name, tok, now)
+	if u == link.Usable && (!ok || l.Entry != cur) {
+		return link.Link{}, link.OtherEntry
+	}
+	return l, u
 }
 
 // confirmed is what a confirmation made: the new session and its cookie's
@@ -617,11 +629,18 @@ type confirmed struct {
 // or saved did not happen (errNotSaved, link.ErrRandom,
 // link.ErrSessionsFull).
 func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old string, hasOld bool) (confirmed, link.Unusable, error) {
+	cur, ok := p.entryInForce(name)
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
-	// A token that cannot be used costs no copy of the store.
-	if _, u := p.links.Check(name, tok, now); u != link.Usable {
+	// A token that cannot be used costs no copy of the store. A link made
+	// under another entry than the one in force is not usable, and the
+	// session it would make would carry that entry.
+	l, u := p.links.Check(name, tok, now)
+	if u != link.Usable {
 		return confirmed{}, u, nil
+	}
+	if !ok || l.Entry != cur {
+		return confirmed{}, link.OtherEntry, nil
 	}
 	var was link.Session
 	replacing := false
@@ -629,7 +648,6 @@ func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old
 		was, replacing = p.links.Lookup(name, old, now)
 	}
 	var c confirmed
-	u := link.Usable
 	err := p.change(func(next *link.Store) error {
 		var err error
 		// The new session first: nothing is ended to make room for it.
@@ -655,13 +673,15 @@ func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old
 // errNotUsable ends a change whose link turned out not usable.
 var errNotUsable = errors.New("blue: link not usable")
 
-// session returns the live session of name whose cookie has value, and
-// records its use in memory; the periodic pass saves it (linksLoop).
+// session returns the live session of name whose cookie has value, made
+// under the name's entry in force, and records its use in memory; the
+// periodic pass saves it (linksLoop).
 func (p *portal) session(name names.Name, value string, now time.Time) (link.Session, bool) {
+	cur, live := p.entryInForce(name)
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
 	s, ok := p.links.Lookup(name, value, now)
-	if !ok {
+	if !ok || !live || s.Entry != cur {
 		return link.Session{}, false
 	}
 	p.links.Touch(s.ID, now)
@@ -669,12 +689,13 @@ func (p *portal) session(name names.Name, value string, now time.Time) (link.Ses
 }
 
 // sessionLive reports whether name has a live session whose cookie has
-// value. It changes nothing.
+// value, made under the name's entry in force. It changes nothing.
 func (p *portal) sessionLive(name names.Name, value string, now time.Time) bool {
+	cur, live := p.entryInForce(name)
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
-	_, ok := p.links.Lookup(name, value, now)
-	return ok
+	s, ok := p.links.Lookup(name, value, now)
+	return ok && live && s.Entry == cur
 }
 
 // endSession ends the live session of name whose cookie has value, if there

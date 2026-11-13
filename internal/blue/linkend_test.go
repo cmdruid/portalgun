@@ -2,6 +2,7 @@ package blue
 
 import (
 	"crypto/rand"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -330,7 +331,7 @@ func TestStartEndsLinksTheGrantDoesNotServe(t *testing.T) {
 	rnd := rand.Reader
 	strayLink, strayTok := "", link.Token{}
 	for _, n := range []string{"stray.example.test", openHost} {
-		tok, l, err := store.NewLink(mustName(t, n), link.DefaultOptions(), now, rnd)
+		tok, l, err := store.NewLink(mustName(t, n), link.Entry{Generation: 1}, link.DefaultOptions(), now, rnd)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -369,9 +370,11 @@ func TestStartEndsLinksTheGrantDoesNotServe(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: the rule of which names' links a change ends, by itself:
-// nothing by time, only the link entry's presence, account and generation.
-func TestLinkNamesEnded(t *testing.T) {
+// Proves SPEC §6: the rule of which links a grant keeps, by itself: the
+// table of each name it serves as a static link entry with its generation
+// and account; nothing by time. Two grants end a name's links exactly when
+// their tables differ for it.
+func TestLinkEntries(t *testing.T) {
 	a, b := mustName(t, "a.example.test"), mustName(t, "b.example.test")
 	mk := func(edit func(*grant.Entry)) *grant.Grant {
 		ea := static("a.example.test", grant.ModeLink, 8080)
@@ -383,6 +386,9 @@ func TestLinkNamesEnded(t *testing.T) {
 		return &grant.Grant{Serial: 1, Signed: 1, Expires: 2, Entries: []grant.Entry{ea, eb}}
 	}
 	base := mk(nil)
+	if got, want := linkEntries(base), map[names.Name]link.Entry{a: {Generation: 1, Account: "svc", UID: 1001}, b: {Generation: 1}}; !maps.Equal(got, want) {
+		t.Fatalf("the table %v; want %v", got, want)
+	}
 	for _, c := range []struct {
 		name string
 		old  *grant.Grant
@@ -399,17 +405,25 @@ func TestLinkNamesEnded(t *testing.T) {
 		{"generation", base, mk(func(e *grant.Entry) { e.Generation = 2 }), []names.Name{a}},
 		// Proves SPEC §6: an account's number changed ends the name.
 		{"uid", base, mk(func(e *grant.Entry) { e.Account.UID = 7 }), []names.Name{a}},
+		// Proves SPEC §6: an account's name changed ends the name.
+		{"account name", base, mk(func(e *grant.Entry) { e.Account.Name = "newcomer" }), []names.Name{a}},
 		// Proves SPEC §6: an account removed ends the name.
 		{"no account", base, mk(func(e *grant.Entry) { e.Account = nil }), []names.Name{a}},
 		// Proves SPEC §6: a fixed entry is not a static link entry, and ends the name.
 		{"fixed", base, mk(func(e *grant.Entry) { e.Kind = grant.KindFixed }), []names.Name{a}},
-		// Proves SPEC §6: a name the old grant did not hold as a link name ends.
-		{"was open", mk(func(e *grant.Entry) { e.Mode, e.Generation = grant.ModeOpen, 0 }), base, []names.Name{a}},
-		// Proves SPEC §6: with no grant before, or none after, every name ends.
-		{"no old", nil, base, []names.Name{a, b}},
+		// Proves SPEC §6: a name that becomes open ends.
+		{"now open", base, mk(func(e *grant.Entry) { e.Mode, e.Generation, e.Account = grant.ModeOpen, 0, nil }), []names.Name{a}},
+		// Proves SPEC §6: with no grant after, every name ends.
 		{"no next", base, nil, []names.Name{a, b}},
 	} {
-		if got := linkNamesEnded(c.old, c.next, []names.Name{a, b}); !slices.Equal(got, c.want) {
+		// A store of links made under old's entries, judged by next's.
+		s := link.NewStore()
+		for n, e := range linkEntries(c.old) {
+			if _, _, err := s.NewLink(n, e, link.DefaultOptions(), time.Unix(1, 0), rand.Reader); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, got := s.EndOthers(linkEntries(c.next)); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

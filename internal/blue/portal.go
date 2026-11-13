@@ -72,8 +72,10 @@ type portal struct {
 	judge sync.Mutex
 	// accepted is the grant last accepted, whether or not it is in force by
 	// time; after a restart, the stored one whatever its expiry (loadStored).
-	// A new grant's link entries are compared with it (endChangedLinks). Set
-	// by newPortal, and then only under judge.
+	// Its link entries are those the links and sessions must have been made
+	// under to live (linkEntries): checked at start, by the periodic pass
+	// and, for a new grant, against the new one. Set by newPortal, and then
+	// only under judge.
 	accepted *grant.Grant
 
 	mu    sync.Mutex

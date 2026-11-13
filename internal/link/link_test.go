@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	mrand "math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -31,11 +32,14 @@ func newRand() io.Reader { return mrand.NewChaCha8([32]byte{1}) }
 
 func secret(c byte) string { return strings.Repeat(string(c), SecretLen) }
 
+// testEntry is the entry the tests' links are made under.
+var testEntry = Entry{Generation: 1, Account: "svc", UID: 1001}
+
 func newStoreWith(t testing.TB, name names.Name, o Options) (*Store, Token, Link, io.Reader) {
 	t.Helper()
 	r := newRand()
 	s := NewStore()
-	tok, l, err := s.NewLink(name, o, t0, r)
+	tok, l, err := s.NewLink(name, testEntry, o, t0, r)
 	if err != nil {
 		t.Fatalf("NewLink: %v", err)
 	}
@@ -203,16 +207,17 @@ func TestTokenHash(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: a link takes its fields from the options and the time.
+// Proves SPEC §6: a link takes its fields from the options, the entry it
+// is made under, and the time.
 func TestNewLink(t *testing.T) {
 	name := mustName(t, "a.example.test")
 	o := Options{TTL: time.Hour, Uses: 3, Session: 2 * time.Hour, Idle: 3 * time.Minute, Payload: "who=sheep"}
 	s := NewStore()
-	tok, l, err := s.NewLink(name, o, t0, newRand())
+	tok, l, err := s.NewLink(name, testEntry, o, t0, newRand())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Link{ID: l.ID, Name: name, Payload: "who=sheep", Made: t0, Expires: t0.Add(time.Hour),
+	want := Link{ID: l.ID, Name: name, Entry: testEntry, Payload: "who=sheep", Made: t0, Expires: t0.Add(time.Hour),
 		UsesLeft: 3, Session: 2 * time.Hour, Idle: 3 * time.Minute}
 	if l != want || !l.ID.Valid() {
 		t.Errorf("link = %+v", l)
@@ -226,7 +231,7 @@ func TestNewLink(t *testing.T) {
 	}
 	// A failing source makes no link.
 	s2 := NewStore()
-	if _, _, err := s2.NewLink(name, o, t0, iotest.ErrReader(io.EOF)); !errors.Is(err, ErrRandom) {
+	if _, _, err := s2.NewLink(name, testEntry, o, t0, iotest.ErrReader(io.EOF)); !errors.Is(err, ErrRandom) {
 		t.Errorf("err = %v", err)
 	}
 	if n, _ := s2.Counts(name, t0); n != 0 {
@@ -235,11 +240,11 @@ func TestNewLink(t *testing.T) {
 	// A source that repeats itself cannot make two links.
 	rep := bytes.NewReader(bytes.Repeat([]byte{7}, 96))
 	s3 := NewStore()
-	if _, _, err := s3.NewLink(name, o, t0, rep); err != nil {
+	if _, _, err := s3.NewLink(name, testEntry, o, t0, rep); err != nil {
 		t.Fatal(err)
 	}
 	rep = bytes.NewReader(bytes.Repeat([]byte{7}, 96))
-	if _, _, err := s3.NewLink(name, o, t0, rep); !errors.Is(err, ErrRandom) {
+	if _, _, err := s3.NewLink(name, testEntry, o, t0, rep); !errors.Is(err, ErrRandom) {
 		t.Errorf("repeat: err = %v, want ErrRandom", err)
 	}
 }
@@ -266,7 +271,7 @@ func TestNewLinkOptions(t *testing.T) {
 		o := DefaultOptions()
 		c.mod(&o)
 		s := NewStore()
-		_, _, err := s.NewLink(name, o, t0, newRand())
+		_, _, err := s.NewLink(name, testEntry, o, t0, newRand())
 		if c.ok && err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -546,12 +551,12 @@ func TestCounts(t *testing.T) {
 	r := newRand()
 	s := NewStore()
 	o := Options{TTL: time.Hour, Uses: 3, Session: time.Hour, Idle: 10 * time.Minute}
-	tok1, _, _ := s.NewLink(a, o, t0, r)
+	tok1, _, _ := s.NewLink(a, testEntry, o, t0, r)
 	o2 := o
 	o2.TTL = time.Minute
-	_, _, _ = s.NewLink(a, o2, t0, r)
-	_, _, _ = s.NewLink(b, o, t0, r)
-	spent, _, _ := s.NewLink(a, DefaultOptions(), t0, r)
+	_, _, _ = s.NewLink(a, testEntry, o2, t0, r)
+	_, _, _ = s.NewLink(b, testEntry, o, t0, r)
+	spent, _, _ := s.NewLink(a, testEntry, DefaultOptions(), t0, r)
 	if _, _, u, _ := s.Confirm(a, spent, t0, r); u != Usable {
 		t.Fatal(u)
 	}
@@ -624,8 +629,8 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	r := newRand()
 	s := NewStore()
 	o := Options{TTL: time.Hour, Uses: 2, Session: time.Hour, Idle: 10 * time.Minute, Payload: "hello \"q\" \\ {}"}
-	tokA, _, _ := s.NewLink(a, o, t0, r)
-	tokB, _, _ := s.NewLink(b, DefaultOptions(), t0, r)
+	tokA, _, _ := s.NewLink(a, testEntry, o, t0, r)
+	tokB, _, _ := s.NewLink(b, testEntry, DefaultOptions(), t0, r)
 	sess, cookie, _, _ := s.Confirm(a, tokA, t0, r)
 	s.Touch(sess.ID, t0.Add(time.Minute))
 	enc, err := s.Encode()
@@ -679,7 +684,7 @@ func TestEncodeOrder(t *testing.T) {
 	s := NewStore()
 	var ids []string
 	for i := 0; i < 20; i++ {
-		_, l, err := s.NewLink(a, DefaultOptions(), t0, r)
+		_, l, err := s.NewLink(a, testEntry, DefaultOptions(), t0, r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -709,7 +714,7 @@ func goodState(t testing.TB) (string, string) {
 	s := NewStore()
 	o := DefaultOptions()
 	o.Uses = 2
-	tok, _, _ := s.NewLink(a, o, t0, r)
+	tok, _, _ := s.NewLink(a, testEntry, o, t0, r)
 	_, _, _, _ = s.Confirm(a, tok, t0, r)
 	return encodeOf(t, s), tok.Reveal()
 }
@@ -722,12 +727,13 @@ func TestDecodeRefuses(t *testing.T) {
 	hashA := strings.Repeat("a", 64)
 	hashB := strings.Repeat("b", 64)
 	id1, id2 := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	const entry = `"entry":{"generation":1,"account":"svc","uid":1001}`
 	link := func(id, hash, name string, uses, sess, idle int64) string {
-		return fmt.Sprintf(`{"id":%q,"hash":%q,"name":%q,"payload":"","made":1,"expires":2,"uses_left":%d,"session_ns":%d,"idle_ns":%d}`,
+		return fmt.Sprintf(`{"id":%q,"hash":%q,"name":%q,`+entry+`,"payload":"","made":1,"expires":2,"uses_left":%d,"session_ns":%d,"idle_ns":%d}`,
 			id, hash, name, uses, sess, idle)
 	}
 	session := func(id, link, hash, name string, idle int64) string {
-		return fmt.Sprintf(`{"id":%q,"link":%q,"hash":%q,"name":%q,"payload":"","made":1,"expires":2,"last":1,"idle_ns":%d}`,
+		return fmt.Sprintf(`{"id":%q,"link":%q,"hash":%q,"name":%q,`+entry+`,"payload":"","made":1,"expires":2,"last":1,"idle_ns":%d}`,
 			id, link, hash, name, idle)
 	}
 	doc := func(links, sessions string) string {
@@ -781,6 +787,19 @@ func TestDecodeRefuses(t *testing.T) {
 		{"link payload leading space", doc(strings.Replace(okLink, `"payload":""`, `"payload":" a"`, 1), "")},
 		{"link payload too long", doc(strings.Replace(okLink, `"payload":""`, `"payload":"`+strings.Repeat("a", MaxPayload+1)+`"`, 1), "")},
 		{"session payload with DEL", doc("", strings.Replace(session(id2, id1, hashB, "a.example.test", 5), `"payload":""`, `"payload":"a\u007f"`, 1))},
+		// Proves SPEC §6: a link saved without the entry it was made under (a file from before links recorded it) is refused.
+		{"link without entry", doc(strings.Replace(okLink, entry+",", "", 1), "")},
+		// Proves SPEC §6: a session saved without its entry is refused.
+		{"session without entry", doc("", strings.Replace(session(id2, id1, hashB, "a.example.test", 5), entry+",", "", 1))},
+		// Proves SPEC §6: a null entry is refused.
+		{"null entry", doc(strings.Replace(okLink, entry, `"entry":null`, 1), "")},
+		// Proves SPEC §6: an entry of generation 0, which no link entry has, is refused.
+		{"generation 0", doc(strings.Replace(okLink, `"generation":1`, `"generation":0`, 1), "")},
+		// Proves SPEC §6: an entry with a number and no account name is refused.
+		{"number without account", doc(strings.Replace(okLink, `"account":"svc"`, `"account":""`, 1), "")},
+		// Proves SPEC §6: an account name outside the grant's pattern is refused.
+		{"bad account name", doc(strings.Replace(okLink, `"account":"svc"`, `"account":"Svc"`, 1), "")},
+		{"unknown entry field", doc(strings.Replace(okLink, `"uid":1001`, `"uid":1001,"x":1`, 1), "")},
 		// Proves SPEC §6: an unknown version is refused.
 		{"version 0", `{"version":0,"links":[],"sessions":[]}`},
 		{"version 2", `{"version":2,"links":[],"sessions":[]}`},
@@ -821,7 +840,7 @@ func TestClone(t *testing.T) {
 	before := encodeOf(t, s)
 	for name, f := range map[string]func(c *Store){
 		"new link": func(c *Store) {
-			if _, _, err := c.NewLink(a, DefaultOptions(), t0, r); err != nil {
+			if _, _, err := c.NewLink(a, testEntry, DefaultOptions(), t0, r); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -858,5 +877,102 @@ func TestStringsHoldNoSecret(t *testing.T) {
 		if strings.Contains(out, tok.Reveal()) || strings.Contains(out, cookie) {
 			t.Errorf("%T prints a secret", v)
 		}
+	}
+}
+
+// Proves SPEC §6: a link is made only under an entry a link name could
+// have, and its sessions carry its entry.
+func TestLinkEntry(t *testing.T) {
+	a := mustName(t, "a.example.test")
+	for _, e := range []Entry{
+		{},
+		{Generation: 0, Account: "svc", UID: 1001},
+		{Generation: 1, Account: "", UID: 1001},
+		{Generation: 1, Account: "Svc", UID: 1001},
+		{Generation: 1, Account: "-svc", UID: 1001},
+		{Generation: 1, Account: strings.Repeat("a", 33), UID: 1001},
+	} {
+		if _, _, err := NewStore().NewLink(a, e, DefaultOptions(), t0, newRand()); !errors.Is(err, ErrOptions) {
+			t.Errorf("%+v: %v", e, err)
+		}
+	}
+	for _, e := range []Entry{testEntry, {Generation: 7}, {Generation: 1, Account: "_a-9", UID: 0}} {
+		s := NewStore()
+		o := DefaultOptions()
+		o.Uses = 2
+		tok, l, err := s.NewLink(a, e, o, t0, newRand())
+		if err != nil || l.Entry != e {
+			t.Fatalf("%+v: %v %+v", e, err, l.Entry)
+		}
+		sess, _, _, err := s.Confirm(a, tok, t0, newRand())
+		if err != nil || sess.Entry != e {
+			t.Fatalf("%+v: the session's entry %+v", e, sess.Entry)
+		}
+		d, err := Decode([]byte(encodeOf(t, s)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, u := d.Check(a, tok, t0); u != Usable || l.Entry != e {
+			t.Fatalf("%+v: saved and read again: %v %+v", e, u, l.Entry)
+		}
+	}
+}
+
+// Proves SPEC §6 ("a change to the name ends its links"): EndOthers ends
+// every link and session whose name is not in the table of current
+// entries, or whose entry differs from the table's in generation, account
+// name or number, keeps those whose entry is the table's, and names the
+// names it ended something of.
+func TestEndOthers(t *testing.T) {
+	a, b := mustName(t, "a.example.test"), mustName(t, "b.example.test")
+	e := testEntry
+	for _, c := range []struct {
+		name    string
+		current map[names.Name]Entry
+		ends    bool
+	}{
+		// Proves SPEC §6: the same entry keeps a name's links.
+		{"same entry", map[names.Name]Entry{a: e, b: e}, false},
+		// Proves SPEC §6: a raised generation ends them.
+		{"generation", map[names.Name]Entry{a: {Generation: 2, Account: "svc", UID: 1001}}, true},
+		// Proves SPEC §6: a lower generation ends them too.
+		{"generation lower", map[names.Name]Entry{a: {Generation: 0, Account: "svc", UID: 1001}}, true},
+		// Proves SPEC §6: another account name ends them.
+		{"account name", map[names.Name]Entry{a: {Generation: 1, Account: "other", UID: 1001}}, true},
+		// Proves SPEC §6: another account number ends them.
+		{"account number", map[names.Name]Entry{a: {Generation: 1, Account: "svc", UID: 1002}}, true},
+		// Proves SPEC §6: an account removed ends them.
+		{"account removed", map[names.Name]Entry{a: {Generation: 1}}, true},
+		// Proves SPEC §6: a name not in the table loses its links.
+		{"name gone", map[names.Name]Entry{b: e}, true},
+		// Proves SPEC §6: no table at all ends everything.
+		{"no table", nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := NewStore()
+			r := newRand()
+			o := DefaultOptions()
+			o.Uses = 2
+			tok, _, _ := s.NewLink(a, e, o, t0, r)
+			sess, cookie, _, _ := s.Confirm(a, tok, t0, r)
+			// b's link, under b's entry, is kept whenever b is in the table
+			// with it, and the test's tables never hold b with another.
+			btok, _, _ := s.NewLink(b, e, DefaultOptions(), t0, r)
+			ended, gone := s.EndOthers(c.current)
+			found := slices.Contains(gone, a)
+			_, lu := s.Check(a, tok, t0)
+			_, live := s.Lookup(a, cookie, t0)
+			if c.ends {
+				if !found || lu != Unknown || live || len(ended) != 1 || ended[0] != sess.ID {
+					t.Fatalf("not ended: found %v link %v session %v ended %v", found, lu, live, ended)
+				}
+			} else if found || lu != Usable || !live || len(ended) != 0 {
+				t.Fatalf("ended: found %v link %v session %v ended %v", found, lu, live, ended)
+			}
+			_, bu := s.Check(b, btok, t0)
+			if _, inTable := c.current[b]; inTable != (bu == Usable) {
+				t.Fatalf("b's link: %v", bu)
+			}
+		})
 	}
 }

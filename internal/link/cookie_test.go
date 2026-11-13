@@ -209,15 +209,15 @@ func TestNames(t *testing.T) {
 	}
 	r := newRand()
 	o := Options{TTL: time.Hour, Uses: 1, Session: 2 * time.Hour, Idle: time.Hour}
-	tc, _, _ := s.NewLink(c, o, t0, r)
-	s.NewLink(a, o, t0, r)
-	s.NewLink(a, o, t0, r)
+	tc, _, _ := s.NewLink(c, testEntry, o, t0, r)
+	s.NewLink(a, testEntry, o, t0, r)
+	s.NewLink(a, testEntry, o, t0, r)
 	if _, _, _, err := s.Confirm(c, tc, t0, r); err != nil {
 		t.Fatal(err)
 	}
 	// c's link is spent and pruned; its session lives on.
 	s.Prune(t0.Add(time.Minute))
-	tb, _, _ := s.NewLink(b, o, t0.Add(time.Minute), r)
+	tb, _, _ := s.NewLink(b, testEntry, o, t0.Add(time.Minute), r)
 	_ = tb
 	want := []names.Name{a, b, c}
 	if got := s.Names(); !slices.Equal(got, want) {

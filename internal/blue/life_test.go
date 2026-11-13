@@ -646,7 +646,7 @@ func TestConfirmTryLater(t *testing.T) {
 	p.lmu.Lock()
 	full := link.Options{TTL: link.DefaultTTL, Uses: link.MaxUses, Session: link.DefaultSession, Idle: link.DefaultIdle}
 	for n := 0; n < link.MaxSessions; {
-		tok, _, err := p.links.NewLink(app, full, now, rand.Reader)
+		tok, _, err := p.links.NewLink(app, link.Entry{Generation: 1, Account: "svc", UID: ownerUID}, full, now, rand.Reader)
 		if err != nil {
 			p.lmu.Unlock()
 			t.Fatal(err)
