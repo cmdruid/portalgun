@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/registry"
 	"github.com/cmdruid/portalgun/internal/signed"
 )
@@ -64,15 +65,25 @@ func TestJudgeRequest(t *testing.T) {
 		{"nobody number", with(func(q *grant.Request) { q.Account.UID = 65534 }), false, acctReason},
 		{"root account", with(func(q *grant.Request) { q.Account.Name = "root" }), false, acctReason},
 		{"nobody account", with(func(q *grant.Request) { q.Account.Name = "nobody" }), false, acctReason},
+		// Proves SPEC §6: a request made a second less than seven days ago has not lapsed.
+		{"not lapsed", with(func(q *grant.Request) { q.Made = judgeNow - 7*86400 + 1 }), false, ""},
+		// Proves SPEC §6: a request made seven days ago has lapsed.
+		{"lapsed", with(func(q *grant.Request) { q.Made = judgeNow - 7*86400 }), false, "the request has lapsed"},
+		// Proves SPEC §6: a lapsed request is said to have lapsed before any other reason.
+		{"lapsed and exists", with(func(q *grant.Request) { q.Made = judgeNow - 30*86400 }), true, "the request has lapsed"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			if got := judgeRequest(row.q, testZone, row.exists); got != row.reason {
+			if got := judgeRequest(row.q, requestFacts{Zone: testZone, Exists: row.exists, Now: judgeNow}); got != row.reason {
 				t.Fatalf("got %q, want %q", got, row.reason)
 			}
 		})
 	}
 }
+
+// judgeNow is the admin's clock in the judgement's table: a little after the
+// requests of req were made.
+const judgeNow = int64(1_800_000_000)
 
 const acctReason = "a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534"
 
@@ -386,5 +397,189 @@ func TestRequestUsage(t *testing.T) {
 	}
 	if r := w.run("request", "list", "nosuch"); r.code != 1 {
 		t.Errorf("list nosuch: %d", r.code)
+	}
+}
+
+const (
+	wantNotReadNow = "portalgun: refused: the public host could not be read back just now; a request is approved only from a report read at that moment\n"
+	wantNotNewest  = "portalgun: refused: the portal's report read just now is not its newest; a request is approved only from its newest report\n"
+	wantReportOld  = "portalgun: refused: the portal's report is more than an hour old\n"
+	wantLapsed     = "portalgun: refused: the request has lapsed; the account must ask again\n"
+)
+
+// refusedUnchanged runs `request approve` and wants exit 1, nothing on
+// standard output, exactly want on standard error and no name added.
+func (w *world) refusedUnchanged(want string, blue, id string) {
+	w.t.Helper()
+	before := w.must(0, "name", "list").out
+	r := w.run("request", "approve", blue, id)
+	if r.code != 1 || r.out != "" || r.err != want {
+		w.t.Fatalf("approve: exit %d, %q, %q; want %q", r.code, r.out, r.err, want)
+	}
+	if after := w.must(0, "name", "list").out; after != before {
+		w.t.Fatalf("names changed:\n%s\nto\n%s", before, after)
+	}
+}
+
+// Proves SPEC §6: request approve refuses, and changes nothing, when the public host cannot be read back at that moment, however old the stored report, rather than approve from the report it holds.
+func TestRequestApproveHostUnreadable(t *testing.T) {
+	w, _ := requestWorld(t)
+	w.must(0, "request", "list")
+	w.clk.Advance(40 * day)
+	w.statusErr = errors.New("unreachable")
+	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
+	w.statusErr, w.raw = nil, []byte("garbage")
+	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
+	// Proves SPEC §6: a portal red has no report for, or one whose relayed report does not verify, approves nothing either.
+	w.raw = nil
+	w.entries["b1"].report = nil
+	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
+	w.entries["b1"].report = tamper(t, w.seal(w.report(w.keys["b1"], nil), w.keys["b1"].signer))
+	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
+}
+
+// Proves SPEC §6: when the public host relays the portal's report from before the account withdrew its request, request approve refuses and changes nothing: forty days on the report is too old, and as soon as the admin has seen the newer report the old one is not the newest.
+func TestRequestApproveWithdrawnReport(t *testing.T) {
+	// The reviewer's case: the admin never saw the withdrawal.
+	w, _ := requestWorld(t)
+	old := w.entries["b1"].report
+	w.must(0, "request", "list")
+	w.clk.Advance(time.Hour)
+	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{} })
+	w.entries["b1"].report = old
+	w.clk.Advance(40 * day)
+	w.refusedUnchanged(wantReportOld, "b1", reqID(2))
+
+	// The admin saw the withdrawal; red then relays the report from before it.
+	w, _ = requestWorld(t)
+	old = w.entries["b1"].report
+	w.must(0, "request", "list")
+	w.clk.Advance(time.Minute)
+	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{} })
+	w.must(0, "request", "list")
+	w.entries["b1"].report = old
+	w.refusedUnchanged(wantNotNewest, "b1", reqID(2))
+	// Proves SPEC §6: a relayed report dated ahead of the admin's clock is not the newest either.
+	w.refresh("b1", nil)
+	w.entries["b1"].report = w.seal(w.report(w.keys["b1"], func(rp *grant.Report) {
+		rp.Time = w.nowUnix() + 3600
+		rp.Requests = []grant.Request{req(2, "link1.example.test", grant.ModeLink, 8081, "web", 1002)}
+	}), w.keys["b1"].signer)
+	w.refusedUnchanged(wantNotNewest, "b1", reqID(2))
+}
+
+// Proves SPEC §6: request approve acts on a report no more than an hour behind the admin's clock: fifty-nine minutes approves, sixty-one does not.
+func TestRequestApproveReportAge(t *testing.T) {
+	for _, row := range []struct {
+		age  time.Duration
+		want string
+	}{
+		{59 * time.Minute, ""},
+		{61 * time.Minute, wantReportOld},
+	} {
+		t.Run(row.age.String(), func(t *testing.T) {
+			w, _ := requestWorld(t)
+			w.must(0, "request", "list")
+			w.clk.Advance(row.age)
+			if row.want != "" {
+				w.refusedUnchanged(row.want, "b1", reqID(1))
+				return
+			}
+			if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.Contains(r.out, "Add these two records:") {
+				t.Fatalf("%q", r.out)
+			}
+		})
+	}
+}
+
+// Proves SPEC §6: a request lapses seven days after it was made: request approve takes one made six days and twenty-three hours ago, and refuses one made seven days ago, which request list marks as lapsed.
+func TestRequestApproveLapse(t *testing.T) {
+	for _, row := range []struct {
+		age  time.Duration
+		want string
+	}{
+		{6*day + 23*time.Hour, ""},
+		{7 * day, wantLapsed},
+	} {
+		t.Run(row.age.String(), func(t *testing.T) {
+			w := newWorld(t)
+			q := req(1, "open1.example.test", grant.ModeOpen, 8080, "svc", 1001)
+			q.Made = w.nowUnix() - int64(row.age/time.Second)
+			w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{q} })
+			l := w.must(0, "request", "list").out
+			if lapsed := strings.HasSuffix(l, "\tnot valid: the request has lapsed\n"); lapsed != (row.want != "") {
+				t.Fatalf("list: %q", l)
+			}
+			if row.want != "" {
+				w.refusedUnchanged(row.want, "b1", reqID(1))
+				return
+			}
+			if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.Contains(r.out, "Add these two records:") {
+				t.Fatalf("%q", r.out)
+			}
+		})
+	}
+}
+
+// Proves SPEC §6: request dismiss works from the stored report when the public host cannot be read back, and says so on standard error with exit 1, as request list does.
+func TestRequestDismissHostUnreadable(t *testing.T) {
+	w, _ := requestWorld(t)
+	w.must(0, "request", "list")
+	w.statusErr = errors.New("unreachable")
+	r := w.run("request", "dismiss", "b1", reqID(1))
+	if r.code != 1 || r.out != "request "+reqID(1)+" dismissed\n" || r.err != "red r1: could not be read back\n" {
+		t.Fatalf("%d %q %q", r.code, r.out, r.err)
+	}
+	w.statusErr = nil
+	if l := w.must(0, "request", "list").out; strings.Contains(l, reqID(1)) {
+		t.Fatalf("still shown: %q", l)
+	}
+}
+
+func TestApproveRefusal(t *testing.T) {
+	const now = int64(1_800_000_000)
+	rep := &grant.Report{Time: now - 60}
+	entry := &push.PortalStatus{Report: []byte(`{}`)}
+	fresh := portalRead{entry: entry, relayCurrent: true, report: rep}
+	with := func(f func(p *portalRead)) portalRead {
+		p := fresh
+		f(&p)
+		return p
+	}
+	notRead := strings.TrimPrefix(strings.TrimSuffix(wantNotReadNow, "\n"), "portalgun: ")
+	notNewest := strings.TrimPrefix(strings.TrimSuffix(wantNotNewest, "\n"), "portalgun: ")
+	old := strings.TrimPrefix(strings.TrimSuffix(wantReportOld, "\n"), "portalgun: ")
+	for _, row := range []struct {
+		name  string
+		state readState
+		p     portalRead
+		want  string
+	}{
+		// Proves SPEC §6: a report relayed and kept just now, a minute old, may be approved from.
+		{"fresh", readOK, fresh, ""},
+		// Proves SPEC §6: a report exactly an hour old may still be approved from.
+		{"an hour", readOK, with(func(p *portalRead) { p.report = &grant.Report{Time: now - 3600} }), ""},
+		// Proves SPEC §6: a public host that could not be read back approves nothing.
+		{"failed", readFailed, fresh, notRead},
+		// Proves SPEC §6: a public host that gave no usable status approves nothing.
+		{"unusable", readUnusable, fresh, notRead},
+		// Proves SPEC §6: a portal red has no entry for approves nothing.
+		{"no entry", readOK, with(func(p *portalRead) { p.entry = nil }), notRead},
+		// Proves SPEC §6: a portal whose entry relays no report approves nothing.
+		{"no relayed report", readOK, with(func(p *portalRead) { p.entry = &push.PortalStatus{} }), notRead},
+		// Proves SPEC §6: a relayed report that does not verify approves nothing.
+		{"bad", readOK, with(func(p *portalRead) { p.relayBad, p.relayCurrent = true, false }), notRead},
+		// Proves SPEC §6: a relayed report older than one already seen is not the newest.
+		{"older", readOK, with(func(p *portalRead) { p.relayOld, p.relayCurrent = true, false }), notNewest},
+		// Proves SPEC §6: a relayed report dated ahead is not the newest.
+		{"ahead", readOK, with(func(p *portalRead) { p.relayAhead, p.relayCurrent = true, false }), notNewest},
+		// Proves SPEC §6: a relayed report that is not the one kept is not the newest.
+		{"not kept", readOK, with(func(p *portalRead) { p.relayCurrent = false }), notNewest},
+		// Proves SPEC §6: a report more than an hour behind the admin's clock is too old.
+		{"old", readOK, with(func(p *portalRead) { p.report = &grant.Report{Time: now - 3601} }), old},
+	} {
+		if got := approveRefusal(row.state, row.p, now); got != row.want {
+			t.Errorf("%s: got %q, want %q", row.name, got, row.want)
+		}
 	}
 }

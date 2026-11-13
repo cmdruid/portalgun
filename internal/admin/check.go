@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,6 +24,9 @@ type portalRead struct {
 	// relayAhead: what red relayed is the portal's report but is dated
 	// more than reportMaxAhead ahead of the admin's clock; it was not kept.
 	relayAhead bool
+	// relayCurrent: what red relayed in this reading is the portal's report,
+	// was accepted, and is the newest kept: the one in report.
+	relayCurrent bool
 	// report is the newest stored report that opens under the registry's
 	// key for the portal, nil if there is none.
 	report *grant.Report
@@ -98,7 +102,9 @@ func (r *runner) readBack(red registry.Red) (redRead, error) {
 					pr.relayBad = true
 				case err != nil:
 					return rr, err
-				case !kept:
+				case kept:
+					pr.relayCurrent = true
+				default:
 					old, ok, err := r.reg.ReportAt(b.Name, now)
 					if err != nil {
 						return rr, err
@@ -106,6 +112,8 @@ func (r *runner) readBack(red registry.Red) (redRead, error) {
 					if ok && old.Time > rep.Time {
 						pr.relayOld = true
 					}
+					// The same report relayed again is still the newest.
+					pr.relayCurrent = ok && bytes.Equal(old.Envelope, envelope)
 				}
 			}
 		}
