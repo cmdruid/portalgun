@@ -400,28 +400,72 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 }
 
 // controlHandler answers the control socket's requests: names from the
-// portal's overview, for any caller the socket admits; link-new by blue's
-// rule of who may make links, with the caller the kernel named.
+// portal's overview, for any caller the socket admits; link-new, link-list,
+// link-revoke and link-revoke-all by blue's one rule of who may manage a
+// name's links, with the caller the kernel named.
 func controlHandler(b *blue.Blue) control.Handler {
 	return func(c control.Caller, r control.Request) []byte {
 		switch r.Kind {
 		case control.RequestNames:
-			out, err := namesAnswer(b.Overview()).Marshal()
-			if err != nil {
-				return nil
-			}
-			return out
+			return answer(namesAnswer(b.Overview()).Marshal())
 		case control.RequestLinkNew:
 			return linkNewAnswer(b, c, r)
+		case control.RequestLinkList:
+			l, err := b.Links(c.UID, r.Name)
+			if err != nil {
+				return refusalFor(err)
+			}
+			return answer(linkListAnswer(l).Marshal())
+		case control.RequestLinkRevoke:
+			v, err := b.RevokeLink(c.UID, r.Name, link.ID(r.ID))
+			if err != nil {
+				return refusalFor(err)
+			}
+			return answer((&control.LinkRevoked{Revoked: true, Sessions: v.Sessions, Saved: v.Saved}).Marshal())
+		case control.RequestLinkRevokeAll:
+			v, err := b.RevokeLinks(c.UID, r.Name)
+			if err != nil {
+				return refusalFor(err)
+			}
+			return answer((&control.LinkRevoked{Revoked: true, Sessions: v.Sessions, Saved: v.Saved}).Marshal())
 		}
 		return nil
+	}
+}
+
+// answer is an answer's bytes, or none if it could not be written.
+func answer(b []byte, err error) []byte {
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// linkOptions are a link-new request's options as blue takes them: whole
+// seconds, and the payload.
+func linkOptions(r control.Request) link.Options {
+	return link.Options{
+		TTL:     time.Duration(r.TTL) * time.Second,
+		Uses:    int(r.Uses),
+		Session: time.Duration(r.Session) * time.Second,
+		Idle:    time.Duration(r.Idle) * time.Second,
+		Payload: r.Payload,
 	}
 }
 
 // linkNewAnswer makes a link and answers with it, or with the refusal that
 // blue's error maps to.
 func linkNewAnswer(b *blue.Blue, c control.Caller, r control.Request) []byte {
-	m, err := b.NewLink(c.UID, r.Name, link.DefaultOptions())
+	m, err := b.NewLink(c.UID, r.Name, linkOptions(r))
+	if err != nil {
+		return refusalFor(err)
+	}
+	return answer((&control.LinkMade{ID: m.ID, Link: m.URL, Expires: m.Expires.Unix()}).Marshal())
+}
+
+// refusalFor is the refusal that an error of blue's link requests maps
+// to; an error it does not know gets no answer.
+func refusalFor(err error) []byte {
 	switch {
 	case errors.Is(err, blue.ErrLinkNotAllowed):
 		return refusal(control.ReasonNotAllowed)
@@ -429,12 +473,30 @@ func linkNewAnswer(b *blue.Blue, c control.Caller, r control.Request) []byte {
 		return refusal(control.ReasonNotLinkName)
 	case errors.Is(err, blue.ErrLinkNotSaved):
 		return refusal(control.ReasonNotSaved)
-	case err != nil:
-		return nil
+	case errors.Is(err, blue.ErrLinkOptions):
+		return refusal(control.ReasonOptionsNotAllowed)
+	case errors.Is(err, blue.ErrLinksFull):
+		return refusal(control.ReasonTooManyLinks)
+	case errors.Is(err, blue.ErrNoSuchLink):
+		return refusal(control.ReasonNoSuchLink)
 	}
-	out, err := (&control.LinkMade{ID: m.ID, Link: m.URL, Expires: m.Expires.Unix()}).Marshal()
-	if err != nil {
-		return nil
+	return nil
+}
+
+// linkListAnswer is the link-list answer for l: times in seconds since
+// 1970, lifetimes in seconds, and both arrays present even when empty.
+func linkListAnswer(l link.Listing) *control.LinkList {
+	out := &control.LinkList{Links: []control.LinkInfo{}, Sessions: []control.SessionInfo{}}
+	for _, k := range l.Links {
+		out.Links = append(out.Links, control.LinkInfo{
+			ID: string(k.ID), Made: k.Made.Unix(), Expires: k.Expires.Unix(), UsesLeft: k.UsesLeft,
+			Session: int64(k.Session / time.Second), Idle: int64(k.Idle / time.Second),
+		})
+	}
+	for _, s := range l.Sessions {
+		out.Sessions = append(out.Sessions, control.SessionInfo{
+			ID: string(s.ID), Link: string(s.Link), Made: s.Made.Unix(), Expires: s.Expires.Unix(), Last: s.Last.Unix(),
+		})
 	}
 	return out
 }
