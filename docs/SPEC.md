@@ -2187,6 +2187,55 @@ tested; each waits for the owner's word.
   refuses a request from its own account. **Open:** whether that is
   enough, or the pairing string should carry the account's name.
 
+### Asking for a name, on the private machine
+
+Step B6 of the plan (2026-11-12), blue's half. Points 3, 8, 9 and 10 of
+"Before phase B is built" are built as written. Where the text was silent
+the build did the following. Proposed, built and tested; each waits for
+the owner's word.
+
+- **Who may ask.** Any caller the socket admits whose number has exactly
+  one entry in the account file, under a name that appears there once.
+  Root, `nobody`, blue's own account and a caller the file does not name
+  are all told the one thing, that this account may not ask.
+- **Which names.** One label directly under the zone of the portal's own
+  tunnel, not a reserved label, not a name or wildcard label that the
+  grant blue last accepted already holds, and not a name with a request
+  pending, whoever made it: one request for a name at a time.
+- **Which ports.** 1024 to 65535. Blue reads the kernel's tables of TCP
+  sockets when the request is made. If it cannot read them, or any row of
+  them, it refuses every request and says so in its log: a row it skipped
+  could be another account's listener. A socket counts as taking
+  connections to `127.0.0.1` if it listens on `127.0.0.1`, on `0.0.0.0`,
+  or on `::`, which takes them too unless set otherwise, and blue cannot
+  tell.
+- **Withdrawing.** An account withdraws its own request; root and blue's
+  own account may withdraw any. A bystander who tries is told only that
+  it has no pending request for that name.
+- **Kept and saved.** Requests are in a file of their own in blue's state
+  directory, saved before the asker is answered: a request or a
+  withdrawal that could not be saved did not happen. A lapse, or a request
+  dropped because its name was granted, takes effect even when it cannot
+  be saved, and the save is tried again.
+- **Lapsing and arriving.** A request lapses seven days to the second
+  after it was made, found by the pass that runs every fifteen seconds.
+  When a grant is accepted, blue drops the request for every name the
+  grant holds, whichever account the entry names. Each change sends a
+  report at once.
+- **A new kind of alarm, `requests unread`:** the requests file could not
+  be read when blue started, and blue started with none.
+- **The control socket's requests** are `register` with the name, the
+  port and the mode, and `register-cancel` with the name. Words of
+  refusal: "port not yours", "port not allowed", "name not allowed",
+  "name already asked for", "too many requests", "no such request".
+- **`portal-blue register <name> --port <port> --mode <open|link>`**
+  prints `requested <name>: <id>` and, on standard error, that the admin
+  must approve it and that it lapses in seven days.
+  **`portal-blue register --cancel <name>`** prints `request for <name>
+  withdrawn`. When the port is not the asker's, the command says in full
+  what the rule is: only the account whose service listens on that port,
+  alone, can ask for a name for it.
+
 ## 7. What each machine holds
 
 | | Admin host | Red portal | Blue portal |
