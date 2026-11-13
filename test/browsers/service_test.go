@@ -19,7 +19,14 @@ type service struct {
 	small   []seen // /small requests
 	forged  []string
 	probed  bool
+	press   pressRecord
 	results chan []byte
+}
+
+// pressRecord is what the service saw of the form page and what follows it.
+type pressRecord struct {
+	Posts   []map[string]string // headers of each POST, by name
+	Landing []string            // the Cookie header of each request for the landing page
 }
 
 // seen is what the service saw of one request.
@@ -34,7 +41,7 @@ func newService() *service { return &service{results: make(chan []byte, 4)} }
 func (s *service) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.small, s.forged, s.probed = nil, nil, false
+	s.small, s.forged, s.probed, s.press = nil, nil, false, pressRecord{}
 	for len(s.results) > 0 {
 		<-s.results
 	}
@@ -131,6 +138,34 @@ func (s *service) handler() http.Handler {
 		rw.Header().Set("Cache-Control", "no-store")
 		io.WriteString(rw, "probed")
 	})
+	mux.HandleFunc("/press", func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Cache-Control", "no-store")
+		rw.Header().Set("Referrer-Policy", "no-referrer")
+		rw.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+		if r.Method == http.MethodPost {
+			got := map[string]string{}
+			for _, h := range []string{"Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-User", "Cookie"} {
+				got[h] = r.Header.Get(h)
+			}
+			s.mu.Lock()
+			s.press.Posts = append(s.press.Posts, got)
+			s.mu.Unlock()
+			rw.Header().Set("Set-Cookie", "__Host-gate.pressed=1; Path=/; Secure; HttpOnly; SameSite=Lax")
+			http.Redirect(rw, r, "/pressed", http.StatusSeeOther)
+			return
+		}
+		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(rw, `<!doctype html><meta charset="utf-8"><title>press</title>`+
+			`<form method="post" action="/press"><input type="hidden" name="t" value="abc"><button type="submit">Continue</button></form>`)
+	})
+	mux.HandleFunc("/pressed", func(rw http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.press.Landing = append(s.press.Landing, r.Header.Get("Cookie"))
+		s.mu.Unlock()
+		rw.Header().Set("Cache-Control", "no-store")
+		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(rw, `<!doctype html><meta charset="utf-8"><title>pressed</title><p>landed-ok</p>`)
+	})
 	mux.HandleFunc("/result", func(rw http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		select {
@@ -140,6 +175,13 @@ func (s *service) handler() http.Handler {
 		rw.WriteHeader(http.StatusNoContent)
 	})
 	return mux
+}
+
+// pressed is a copy of what the service saw of the form page.
+func (s *service) pressed() pressRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return pressRecord{Posts: append([]map[string]string(nil), s.press.Posts...), Landing: append([]string(nil), s.press.Landing...)}
 }
 
 // observed is what the service saw, as JSON for the failure report.
