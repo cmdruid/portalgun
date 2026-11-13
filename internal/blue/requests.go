@@ -293,10 +293,42 @@ func (p *portal) requestsPass() {
 	}
 }
 
-// dropGranted removes the requests for every name g serves, whoever's
-// account its entry names: they have arrived. The caller holds judge.
+// heldNames lists every name g holds, of any kind, as requestable refuses
+// them: the name of each static and fixed entry, each random name, and the
+// wildcard's label as a name directly under the zone.
+func heldNames(g *grant.Grant) []names.Name {
+	if g == nil {
+		return nil
+	}
+	var out []names.Name
+	add := func(s string) {
+		// A valid grant's names are valid; Parse again rather than trust it.
+		if n, err := names.Parse(s); err == nil {
+			out = append(out, n)
+		}
+	}
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		switch e.Kind {
+		case grant.KindStatic, grant.KindFixed:
+			add(e.Name)
+		case grant.KindRandom:
+			for _, r := range e.Names {
+				add(r)
+			}
+		}
+	}
+	if z := g.Zone(); g.Wildcard != "" && !z.IsZero() {
+		add(g.Wildcard + "." + z.String())
+	}
+	return out
+}
+
+// dropGranted removes the requests for every name g holds (heldNames),
+// whoever's account its entry names: they have arrived, or can no longer
+// be asked for. The caller holds judge.
 func (p *portal) dropGranted(g *grant.Grant) {
-	held := servedNames(g)
+	held := heldNames(g)
 	for _, q := range p.endRequests(func(s *pending.Store) []grant.Request { return s.Drop(held) }) {
 		p.log.Info("request dropped: the grant holds the name", "request", q.ID, "name", q.Name)
 	}

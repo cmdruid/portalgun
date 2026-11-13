@@ -641,6 +641,54 @@ func TestRequestLapses(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6 ("Asking for a name, on the private machine": a request
+// lapses seven days after it was made, by blue's time) and "Before phase B
+// is built", item 6: with the wall clock set back below blue's time floor
+// the request gains no life; it lapses seven days after it was made, by
+// the floor.
+func TestRequestLapseWithClockSetBack(t *testing.T) {
+	w := startRequests(t, nil)
+	w.listen(8080, ownerUID)
+	if _, err := w.blue.Register(ownerUID, mustName(t, "a.example.test"), 8080, grant.ModeLink); err != nil {
+		t.Fatal(err)
+	}
+	made := w.pending()[0].Made
+	w.clock.SetWall(time.Unix(made, 0).Add(-30 * 24 * time.Hour))
+	if now := w.blue.impl.timeNow().Unix(); now < made {
+		t.Fatalf("blue's time %d went back below the request's %d", now, made)
+	}
+	w.clock.Advance(7*24*time.Hour - time.Second)
+	w.blue.impl.requestsPass()
+	if len(w.pending()) != 1 {
+		t.Fatal("the request lapsed before seven days")
+	}
+	w.clock.Advance(time.Second)
+	testutil.Eventually(t, within, "the request to lapse though the clock was set back", func() bool { return len(w.pending()) == 0 })
+}
+
+// Proves SPEC §6 ("Asking for a name, on the private machine": when a
+// grant is accepted, blue drops the request for every name the grant
+// holds), as `requestable` refuses them: a pending request for the label
+// that a grant then takes as its wildcard is dropped, though blue serves
+// no name of that spelling.
+func TestGrantDropsRequestForWildcardLabel(t *testing.T) {
+	w := startRequests(t, nil)
+	w.listen(8080, ownerUID)
+	for _, n := range []string{"w.example.test", "keep.example.test"} {
+		if _, err := w.blue.Register(ownerUID, mustName(t, n), 8080, grant.ModeLink); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.sendAccepted(t, []grant.Entry{static(linkHost, grant.ModeLink, 8080), fixedEntry("f.w.example.test", 8080)},
+		func(g *grant.Grant) { g.Wildcard = "w" })
+	if l := w.pending(); len(l) != 1 || l[0].Name != "keep.example.test" {
+		t.Fatalf("after the grant: %v", l)
+	}
+	if _, err := w.blue.Register(ownerUID, mustName(t, "w.example.test"), 8080, grant.ModeLink); err != ErrRequestName {
+		t.Fatalf("the wildcard label asked for again: %v", err)
+	}
+}
+
 // Proves SPEC §6: the asker can withdraw its request; a bystander cannot,
 // and is told there is no such request; root can withdraw anyone's, and
 // blue's own account too. The report follows.
