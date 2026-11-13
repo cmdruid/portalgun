@@ -284,26 +284,37 @@ A request that
 .B name add
 would refuse is followed by
 .B not valid:
-and the reason, or
-.B the name exists
-if it does.
+and the reason: the name exists or is held back, the request has lapsed
+(it was made seven days ago or more), or its identifier was used before for
+another request.
 Anything it has to say about a red or a report goes to standard error.
 If red cannot be reached it lists from the newest report it holds, says so
 and exits with status 1.
 .TP
 .B request approve \fIblue id
-Does exactly what
+Approves a request exactly as
+.B request list
+showed it.
+It first prints one line with what it approves, the name, the port, the
+mode, the account and its number, and then does what
 .B name add
-does with the request's values, the account included, and prints what it
-prints.
-It refuses a portal that is not registered, a portal with no valid report, a
-request the portal's newest report does not hold, a name that already
-exists, and a request that is not valid.
+does with those values and prints what it prints.
+It goes on only from the portal's newest report, read from red at that
+moment and no more than an hour old.
+It refuses a portal that is not registered, a red that cannot be read back
+just then, a report that is not the portal's newest or is more than an hour
+old, a request the report does not hold, a request that
+.B request list
+has not shown, one whose identifier was used before for another request,
+one that has lapsed, and one that is not valid.
 A request's identifier is 32 lower-case hexadecimal digits.
 .TP
 .B request dismiss \fIblue id
 Hides a request that the newest report holds.
-It can still be approved by its identifier.
+A request that was listed before it was dismissed can still be approved by
+its identifier.
+If red cannot be read back it works from the newest report it holds, says so
+and exits with status 1.
 .SS Watching
 .TP
 .B status [\fIred\fB]
