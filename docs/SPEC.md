@@ -1784,7 +1784,7 @@ rely on.
   change blue makes to an `open` name's traffic. The underscore matters:
   many services read `X-Portalgun_Payload` and `X-Portalgun-Payload` as
   the same header (**Tested**, §4).
-- **The session cookie is removed** before the request is forwarded
+- **The session cookie is removed** before the request is forwarded.
   Every other cookie passes as it came.
 - **Ending a session ends its connections.** When a session
   ends, by logout, expiry, idleness or revocation, blue closes the
@@ -2031,10 +2031,11 @@ each waits for the owner's word.
 - **A links file that cannot be read when blue starts** is logged, and
   blue starts with no links: none can be gained that way. Blue raises its
   alarm for it ("A link's life", below).
-- **Still to come in this phase,** and so true of no build until then:
-  the rule on requests that other pages cause, without which another site
-  can make a visitor's browser confirm a link; the removal of blue's
-  cookie before forwarding; the framing header.
+- **Not in that step's build,** and added by step B4 ("Other pages, and a
+  changed entry", below): the rule on requests that other pages cause,
+  without which another site could make a visitor's browser confirm a
+  link; the removal of blue's cookie before forwarding; the framing
+  header.
 
 ### A link's life
 
@@ -2107,6 +2108,84 @@ word.
   registry's file format goes to version 3 for the memory of each name's
   highest generation, and an older file is brought forward when first
   opened: a build from before then refuses that file.
+
+### Other pages, and a changed entry
+
+Steps B4 and B5 of the plan (2026-11-12). The rule on requests that other
+pages cause is built as "What protects a link and its session" states it,
+and tested in both browsers against a hijacked sibling name: its `fetch`,
+its form post, its WebSocket, its frame, its own link posted for the
+visitor and its attempt to sign the visitor out were all refused; a link
+followed from the sibling, the name's own page and a service worker that
+answers only GET kept working. Where the text was silent the build did
+the following. Proposed, built and tested; each waits for the owner's
+word.
+
+**Tested (2026-11-12), what the browsers sent,** Chromium 151 and Firefox
+159. A sibling's `fetch`, form and frame arrive marked `same-site`. On
+its WebSocket Chromium sends no `Sec-Fetch-Site` at all and Firefox sends
+`same-site`; both send the sibling's `Origin`. A link followed from the
+sibling arrives as `same-site`, `navigate`, `document`. With the name's
+service worker forwarding that click, Chromium sends `navigate` with
+destination `empty`, and Firefox marks the forwarded request
+`same-origin` in both site and mode.
+
+- **A refused request** is answered `403` with a page that says "Refused.
+  This request came from another site, and this page does not take
+  those." Its connection stays open, unlike the `401`'s.
+- **Removing blue's cookie.** A cookie line that holds blue's cookie is
+  written again from its other cookies, in order; a line without it
+  passes byte for byte.
+- **A service's `Set-Cookie`** is removed when its name begins
+  `__host-portalgun.` in any letter case, and also when it has no name and
+  its value begins so, which some browsers would read as that cookie.
+- **A service's `X-Portalgun-Answer`** is removed in any letter case. The
+  spelling with an underscore passes: no script asking for the header
+  would be given it.
+- **The framing line** is added to a WebSocket's answer too.
+- **Which grant a new one is compared with:** the one blue last accepted,
+  whether or not it has since expired, and after a restart the stored
+  one. A name that was not a `link` name there has its links ended when a
+  new grant arrives, so a name that returns starts with none.
+- **When blue starts,** it ends the links of every name that is not a
+  `link` name of the stored grant, and all of them if it has no stored
+  grant: a links file and a grant that do not belong together give
+  nobody a session.
+- **Making a link waits while a grant is being judged,** so that no link
+  can be made under the old entry in the moment the new one takes force.
+
+### The admin's side of requests
+
+Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and
+tested; each waits for the owner's word.
+
+- **`portalgun request list [<red>]`** takes each portal's newest report
+  as `status` does, and prints a line for each pending request that was
+  not dismissed, the fields separated by tabs: the portal, the request's
+  identifier, the name, the port, the mode, the account as
+  `<name>:<number>`, and `made <time>`. A request that `name add` would
+  refuse is followed by `not valid:` and the reason, in the registry's own
+  fixed words, or `the name exists`. If the public host cannot be reached
+  it lists from the newest report it holds, says so on standard error and
+  exits 1.
+- **Fields from a report in that list** are cleaned as all text from
+  outside is (printable ASCII, cut to 200 characters) but stand without
+  the word `reported` and its brackets, which would break the columns:
+  every column of the list is a report's.
+- **`request approve <blue> <id>`** runs the very code of `name add` with
+  the request's values and prints what it prints. It refuses a portal
+  that is not registered, a portal with no valid report, a request the
+  newest report does not hold, and a request that is not valid, each in
+  fixed words. The recorded action says which request was approved.
+- **`request dismiss <blue> <id>`** hides a request the newest report
+  holds. A dismissed request can still be approved by its identifier.
+  Dismissals are kept in the registry (its file format goes to version
+  4) and go when the portal is removed.
+- **Blue's own account as a name's account.** "A name's account" has the
+  admin refuse it, but the admin does not know which account a portal
+  runs under, so `name add` and `request approve` cannot. Blue itself
+  refuses a request from its own account. **Open:** whether that is
+  enough, or the pairing string should carry the account's name.
 
 ## 7. What each machine holds
 
