@@ -2385,6 +2385,45 @@ rules is below. Proposed, built and tested, then confirmed by the owner (2026-11
 - **Members of the group that may open the control socket are trusted
   not to squat on requests,** as stated above.
 
+### Links on the real machines
+
+**Tested (2026-11-13), step B8 of the plan,** on the public host and the
+test jail, on the certificate authority's staging service, with the build
+the reviews left. The script `test/smoke/real-links.sh` made three real
+accounts in the jail, an owner, a bystander and an outsider, and a test
+service under the owner.
+
+- *Who reaches the socket.* The outsider, in no group of blue's, could not
+  connect. The bystander, a member, was answered.
+- *Asking for a name.* The bystander's request for a name on the owner's
+  port was refused, by the connection blue made to that port under its
+  unit's confinement. An account the service manager makes for the moment
+  was refused. The owner's request reached the admin through the real
+  public host with the account's name and number from the kernel, was
+  listed, approved, and its records verified; blue then served the name
+  and dropped the request.
+- *Who makes links.* The owner made one; the bystander could neither make,
+  list nor revoke; root could list.
+- *The exchange, over the internet.* Opening the link twice used nothing.
+  A confirmation without a browser's marks was refused. The browser's own
+  gave the cookie; the service received the link's identifier and
+  payload, no forged header, and not blue's cookie.
+- *Ending.* The owner's revocation ended the session and the link.
+  `portalgun link revoke --all` on the admin host ended the name's links
+  in the jail.
+- *An account's number given to another.* The owner's account was removed
+  and its number given to an account of another name, which was refused;
+  blue raised its alarm, and the admin's `check` showed the count risen.
+  The owner, made again, made links again.
+- *In Chromium and Firefox,* with the staging roots trusted: each followed
+  a link, pressed the button after reading the page, and landed with a
+  session; a page on the sibling name then tried a WebSocket, a GET and a
+  frame against the link name, and none reached the service, whose count
+  of requests did not move; the name's own page kept working.
+
+The public host ran the build of phase A: red's code did not change in
+phase B.
+
 ## 7. What each machine holds
 
 | | Admin host | Red portal | Blue portal |

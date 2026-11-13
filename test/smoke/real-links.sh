@@ -91,7 +91,7 @@ wait_for() {
 	until "$@"; do
 		i=$((i + 1))
 		[ "$i" -lt "$limit" ] || fail "$what: not within $limit tries"
-		sleep 1
+		sleep "${PAUSE:-1}"
 	done
 }
 
@@ -149,7 +149,7 @@ systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p
 
 	step "the request reaches the admin"
 	found() { line=$(portalgun request list 2>/dev/null | grep -F "	$LINK_NAME	" || true); [ -n "$line" ]; }
-	wait_for 60 "the request in request list" found
+	PAUSE=6 wait_for 20 "the request in request list" found
 	echo "$line"
 	case "$line" in *"$OWNER:$owner_uid"*) ;; *) fail "the request does not carry $OWNER:$owner_uid" ;; esac
 	case "$line" in *"not valid"*) fail "the admin finds the request not valid" ;; esac
@@ -181,7 +181,7 @@ case "$hdr" in *[Xx]-[Pp]ortalgun-[Aa]nswer:\ session-required*) ok "no session:
 
 step "blue dropped the request once the name was granted"
 gone() { ! portalgun request list 2>/dev/null | grep -qF "	$LINK_NAME	"; }
-wait_for 60 "the request gone from request list" gone
+PAUSE=6 wait_for 20 "the request gone from request list" gone
 ok "the request is gone from blue's report"
 
 step "only the owner makes links"
@@ -211,6 +211,8 @@ token=${link##*t=}
 code=$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X POST --data "t=$token" "https://$LINK_NAME/.portalgun/link")
 [ "$code" = 403 ] || fail "a confirmation with no browser's marks answered $code, not 403"
 ok "a confirmation that is not a browser's own is refused"
+# Blue counts a confirmation only a second after it served the link's page.
+sleep 2
 code=$("${CURL[@]}" -o /dev/null -w '%{http_code}' -c "$jar" -X POST --data "t=$token" \
 	-H 'Sec-Fetch-Site: same-origin' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document' -H 'Origin: null' \
 	"https://$LINK_NAME/.portalgun/link")
