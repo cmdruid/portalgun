@@ -93,6 +93,58 @@ func validAccount(a grant.Account) bool {
 	return true
 }
 
+// checkNameValues applies the rules of a name's own values, which need no
+// zone: the name is valid and canonical, the mode open or link, the port 1 to
+// 65535, the account (if any) as SPEC §6 says.
+func checkNameValues(name string, mode grant.Mode, port int, account *grant.Account) (names.Name, error) {
+	n, err := names.Parse(name)
+	if err != nil {
+		return names.Name{}, invalid("a name must be valid and in canonical form")
+	}
+	if mode != grant.ModeOpen && mode != grant.ModeLink {
+		return names.Name{}, invalid("a name's mode is open or link")
+	}
+	if port < 1 || port > 65535 {
+		return names.Name{}, invalid("a port is 1 to 65535")
+	}
+	if account != nil && !validAccount(*account) {
+		return names.Name{}, invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
+	}
+	return n, nil
+}
+
+// checkNameZone applies the rules of where a name stands: exactly one label
+// directly under the zone, and not a reserved one.
+func checkNameZone(n, zone names.Name) error {
+	labels, ok := n.Below(zone)
+	if !ok || len(labels) != 1 {
+		return invalid("a name is exactly one label directly under its red portal's zone")
+	}
+	if names.Reserved(labels[0]) {
+		return invalid("a reserved label cannot be a name")
+	}
+	return nil
+}
+
+// CheckName applies, without touching any file, every rule AddName applies to
+// a name's own values and place: the name valid, in canonical form and
+// exactly one label under zone (a red portal's zone) and not reserved; the
+// mode open or link; the port 1 to 65535; the account, if any, as SPEC §6
+// says. It returns nil or ErrInvalid wrapped with a fixed text that names the
+// rule broken, never any part of the input. It does not know whether the name
+// is registered or held back.
+func CheckName(name, zone string, mode grant.Mode, port int, account *grant.Account) error {
+	n, err := checkNameValues(name, mode, port, account)
+	if err != nil {
+		return err
+	}
+	z, err := names.Parse(zone)
+	if err != nil {
+		return invalid("a zone must be a valid name")
+	}
+	return checkNameZone(n, z)
+}
+
 // AddName registers a static name for blue portal blue, as pending, at time
 // at. A link name starts one above the highest generation the registry ever
 // gave that name (1 for a name never seen), an open name at 0. account may be
@@ -112,18 +164,9 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 	if err := checkTime(at); err != nil {
 		return err
 	}
-	n, err := names.Parse(name)
+	n, err := checkNameValues(name, mode, port, account)
 	if err != nil {
-		return invalid("a name must be valid and in canonical form")
-	}
-	if mode != grant.ModeOpen && mode != grant.ModeLink {
-		return invalid("a name's mode is open or link")
-	}
-	if port < 1 || port > 65535 {
-		return invalid("a port is 1 to 65535")
-	}
-	if account != nil && !validAccount(*account) {
-		return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
+		return err
 	}
 	return r.do(true, func(t *tx) error {
 		b, err := t.blue(blue)
@@ -138,12 +181,8 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 		if err != nil {
 			return ErrStorage
 		}
-		labels, ok := n.Below(zone)
-		if !ok || len(labels) != 1 {
-			return invalid("a name is exactly one label directly under its red portal's zone")
-		}
-		if names.Reserved(labels[0]) {
-			return invalid("a reserved label cannot be a name")
+		if err := checkNameZone(n, zone); err != nil {
+			return err
 		}
 		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
 			if err != nil {

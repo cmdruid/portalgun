@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1 or 2 is upgraded to
-// version 3 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1, 2 or 3 is upgraded to
+// version 4 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -227,6 +227,9 @@ func initSchema(t *tx) error {
 		if _, err := t.exec(migrateV2toV3); err != nil {
 			return err
 		}
+		if _, err := t.exec(migrateV3toV4); err != nil {
+			return err
+		}
 		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
 	}
 	v, ok, err := t.meta("schema_version")
@@ -241,9 +244,20 @@ func initSchema(t *tx) error {
 		if _, err := t.exec(migrateV2toV3); err != nil {
 			return err
 		}
+		if _, err := t.exec(migrateV3toV4); err != nil {
+			return err
+		}
 		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
 	case "2":
 		if _, err := t.exec(migrateV2toV3); err != nil {
+			return err
+		}
+		if _, err := t.exec(migrateV3toV4); err != nil {
+			return err
+		}
+		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
+	case "3":
+		if _, err := t.exec(migrateV3toV4); err != nil {
 			return err
 		}
 		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
@@ -304,6 +318,18 @@ CREATE TABLE name_generation (
   highest INTEGER NOT NULL
 ) WITHOUT ROWID;
 INSERT INTO name_generation(name, highest) SELECT name, generation FROM name WHERE generation > 0;
+`
+
+// migrateV3toV4 takes a version-3 file to version 4: the registry remembers
+// which requests of a blue portal's account the admin dismissed, by portal and
+// identifier.
+const migrateV3toV4 = `
+CREATE TABLE dismissed_request (
+  blue TEXT NOT NULL REFERENCES blue(name),
+  id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (blue, id)
+) WITHOUT ROWID;
 `
 
 // Close closes the file.
