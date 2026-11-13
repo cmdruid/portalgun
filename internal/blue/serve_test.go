@@ -135,7 +135,7 @@ func TestHandshakeGate(t *testing.T) {
 		static("secret.example.test", grant.ModeLink, port),
 		fixedEntry("grafana.hive.example.test", port),
 	)
-	f.waitServing("app.example.test")
+	f.waitServing("app.example.test", "secret.example.test")
 	cases := []struct {
 		name, sni string
 		ok        bool
@@ -144,8 +144,8 @@ func TestHandshakeGate(t *testing.T) {
 		{"granted", "app.example.test", true},
 		// Proves SPEC §5: a name that has not been provisioned is closed during the handshake.
 		{"ungranted", "nope.example.test", false},
-		// Proves SPEC §5: a static name whose mode is link is not served in this step.
-		{"link", "secret.example.test", false},
+		// Proves SPEC §6: a static name whose mode is link completes TLS, on its own certificate.
+		{"link", "secret.example.test", true},
 		// Proves SPEC §5: a fixed name is not served in this step.
 		{"fixed", "grafana.hive.example.test", false},
 		// Proves SPEC §5: a server name holding a space is refused at the handshake.

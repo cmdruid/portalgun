@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
@@ -96,7 +98,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	defer h.p.admit.leave()
 
-	name, port, ok := h.p.route(r)
+	name, e, ok := h.p.route(r)
 	if !ok {
 		h.fwd.refuse(w, r, name, http.StatusMisdirectedRequest, bodyMisdirected, ruleMisdirected)
 		return
@@ -110,7 +112,17 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		h.fwd.refuse(w, r, name, code, bodyBadRequest, ruleUpgrade)
 		return
 	}
-	h.fwd.serve(w, r, target{port: port, name: name, websocket: up == upgradeWebSocket})
+	t := target{port: e.Port, name: name, websocket: up == upgradeWebSocket}
+	// A link name's own paths and its sessions (SPEC §6). An open name's
+	// traffic is untouched: there /.portalgun/ is a path like any other.
+	if e.Mode == grant.ModeLink {
+		s, ok := h.linkName(w, r, name)
+		if !ok {
+			return
+		}
+		t.session = &s
+	}
+	h.fwd.serve(w, r, t)
 	// A connection given up to a WebSocket has been closed by the proxy
 	// once serve returns; the registry forgets it.
 	if c, ok := connFrom(r.Context()); ok && h.conns != nil {
@@ -145,24 +157,24 @@ func (h *handler) closeAndWait() {
 // route is the request rule (SPEC §5): the request's host (names.FromHost)
 // must equal its connection's handshake name (names.FromHandshake), and the
 // grant in force at this moment must still serve that name. It returns the
-// handshake's name whenever it passed the name rules, and the entry's port.
-func (p *portal) route(r *http.Request) (names.Name, int, bool) {
+// handshake's name whenever it passed the name rules, and the entry.
+func (p *portal) route(r *http.Request) (names.Name, *grant.Entry, bool) {
 	if r.TLS == nil {
-		return names.Name{}, 0, false
+		return names.Name{}, nil, false
 	}
 	hs, err := names.FromHandshake(r.TLS.ServerName)
 	if err != nil {
-		return names.Name{}, 0, false
+		return names.Name{}, nil, false
 	}
 	host, err := names.FromHost(r.Host)
 	if err != nil || host != hs {
-		return hs, 0, false
+		return hs, nil, false
 	}
 	e, ok := lookupServed(p.inForce(), hs)
 	if !ok {
-		return hs, 0, false
+		return hs, nil, false
 	}
-	return hs, e.Port, true
+	return hs, e, true
 }
 
 func fixed(w http.ResponseWriter, code int, body string) {
@@ -280,6 +292,9 @@ type target struct {
 	port      int
 	name      names.Name
 	websocket bool
+	// session is the live session a request on a link name came with, or
+	// nil on an open name.
+	session *link.Session
 }
 
 // exchange is one forwarded request, carried in its context from serve to
@@ -377,6 +392,14 @@ func rewrite(pr *httputil.ProxyRequest) {
 		pr.Out.Header.Set("X-Forwarded-For", v)
 	}
 	pr.Out.Header.Set("X-Forwarded-Proto", "https")
+	// On a link name, the three headers of SPEC §6, set by blue alone after
+	// every x-portalgun- header the client sent was removed above. The
+	// payload's header is always sent, empty if there is none.
+	if ex := exchangeFrom(pr.In.Context()); ex != nil && ex.session != nil {
+		pr.Out.Header.Set(headerLink, string(ex.session.Link))
+		pr.Out.Header.Set(headerPayload, ex.session.Payload)
+		pr.Out.Header.Set(headerSession, string(ex.session.ID))
+	}
 }
 
 // modifyResponse sees a service's answer before anything of it is written.

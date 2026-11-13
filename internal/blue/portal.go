@@ -16,6 +16,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/tunnel"
@@ -115,6 +116,16 @@ type portal struct {
 	// kind of alarm. It is never held while anything else is taken.
 	amu         sync.Mutex
 	alarmStates map[string]alarmEntry
+
+	// lmu guards links, every link and session of the portal. It comes
+	// last in the order judge, wmu, mu, lmu: while it is held none of the
+	// others is taken (blue's time is read before it is), and it is never
+	// held across a request to a service or a write to a browser. The one
+	// thing done under it besides the store's own work is the write of the
+	// links file, so that one change is saved at a time and in force only
+	// once saved (change).
+	lmu   sync.Mutex
+	links *link.Store
 }
 
 func newPortal(cfg Config) (*portal, error) {
@@ -176,6 +187,7 @@ func newPortal(cfg Config) (*portal, error) {
 		p.mem = next
 	}
 	p.loadStored()
+	p.links = p.loadLinks()
 	p.checkClock()
 	return p, nil
 }

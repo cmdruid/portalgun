@@ -33,6 +33,7 @@ type reportInput struct {
 	// file, each nil if there is none.
 	grant, statement *grant.Held
 	certs            []grant.Certificate // one for each name served, in any order
+	links            []grant.LinkCount   // one for each link name served, in any order
 }
 
 // makeReport is the rule of what a report holds (SPEC §4, "blue signs its
@@ -47,8 +48,8 @@ func makeReport(in reportInput) *grant.Report {
 		Time:         in.now,
 		StateCreated: in.mem.StateCreated,
 		Certificates: []grant.Certificate{},
-		Links:        []grant.LinkCount{}, // link names arrive in phase B
-		Requests:     []grant.Request{},   // requests arrive in phase B
+		Links:        []grant.LinkCount{},
+		Requests:     []grant.Request{}, // requests arrive in a later step of phase B
 		Counts: grant.Counts{
 			GrantsRefused: in.mem.Refused,
 			Displacements: in.mem.Displacements,
@@ -70,6 +71,9 @@ func makeReport(in reportInput) *grant.Report {
 	r.Certificates = append(r.Certificates, in.certs...)
 	slices.SortFunc(r.Certificates, func(a, b grant.Certificate) int { return strings.Compare(a.Name, b.Name) })
 	r.Certificates = slices.CompactFunc(r.Certificates, func(a, b grant.Certificate) bool { return a.Name == b.Name })
+	r.Links = append(r.Links, in.links...)
+	slices.SortFunc(r.Links, func(a, b grant.LinkCount) int { return strings.Compare(a.Name, b.Name) })
+	r.Links = slices.CompactFunc(r.Links, func(a, b grant.LinkCount) bool { return a.Name == b.Name })
 	return r
 }
 
@@ -112,7 +116,11 @@ func (p *portal) currentReport() *grant.Report {
 		}
 		cs = append(cs, c)
 	}
-	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs})
+	// The counts of links and sessions, by blue's time with the wall
+	// clock's precision, as the store judges them; lmu is taken after mu
+	// was let go.
+	links := p.linkCounts(g, p.timeNow())
+	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links})
 }
 
 // maxReportedFailures is the most failures a report may carry.

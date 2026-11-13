@@ -116,9 +116,11 @@ func reason(err error) string {
 }
 
 // servedInThisStep reports whether blue serves an entry in this step: static
-// entries whose mode is open. Every other entry is treated as absent.
+// entries whose mode is open or link. A link name gets its certificate as
+// an open one does; what differs is its request path (handler.linkName).
+// Every other entry is treated as absent.
 func servedInThisStep(e *grant.Entry) bool {
-	return e != nil && e.Kind == grant.KindStatic && e.Mode == grant.ModeOpen
+	return e != nil && e.Kind == grant.KindStatic && (e.Mode == grant.ModeOpen || e.Mode == grant.ModeLink)
 }
 
 // lookupServed returns the entry of g that serves n, if blue serves it.

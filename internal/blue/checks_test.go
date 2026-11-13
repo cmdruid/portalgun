@@ -159,8 +159,8 @@ func TestGate(t *testing.T) {
 		{"capitals", "APP.Example.TEST", true},
 		// Proves SPEC §5: a name that has not been provisioned is refused.
 		{"ungranted", "other.example.test", false},
-		// Proves SPEC §5: a static entry whose mode is link is not served in this step.
-		{"link", "secret.example.test", false},
+		// Proves SPEC §6: a static entry whose mode is link passes the handshake, as an open one does.
+		{"link", "secret.example.test", true},
 		// Proves SPEC §5: a fixed entry is not served in this step.
 		{"fixed", "grafana.hive.example.test", false},
 		// Proves SPEC §5: a random name is not served in this step.
@@ -188,7 +188,11 @@ func TestGate(t *testing.T) {
 			if ok != c.ok {
 				t.Fatalf("gate(%q) = %v; want %v", c.sni, ok, c.ok)
 			}
-			if ok && (n.String() != "app.example.test" || e.Port != 8080) {
+			want, port := "app.example.test", 8080
+			if c.name == "link" {
+				want, port = "secret.example.test", 8081
+			}
+			if ok && (n.String() != want || e.Port != port) {
 				t.Fatalf("gate gave %q port %d", n, e.Port)
 			}
 		})

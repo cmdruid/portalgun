@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"time"
@@ -73,6 +74,17 @@ type Config struct {
 	// ReportSoon is how soon after a change blue reports it, and the least
 	// time between two reports. Zero means ten seconds.
 	ReportSoon time.Duration
+	// AccountFile returns the machine's account file, in the form of
+	// /etc/passwd, which says whether a number still belongs to a name's
+	// account (SPEC §6). Nil means /etc/passwd itself, read with a limit of
+	// 1 MiB.
+	AccountFile func() ([]byte, error)
+	// UID returns blue's own account number, which may make links for
+	// every link name. Nil means the process's effective account.
+	UID func() uint32
+	// Rand is the source of random bytes for links, sessions and their
+	// identifiers. Nil means crypto/rand.Reader.
+	Rand io.Reader
 	// AlarmEvery is how often blue looks at the alarm's conditions that
 	// depend on time passing. Zero means one minute.
 	AlarmEvery time.Duration
@@ -389,8 +401,21 @@ func New(cfg Config) (*Blue, error) {
 // requests alike, until a later grant is accepted.
 //
 // What is served. In this step blue serves the static entries of its grant
-// whose mode is open. Any other entry is not served, as if it were absent,
-// and blue says so in its log.
+// whose mode is open or link. Any other entry is not served, as if it were
+// absent, and blue says so in its log.
+//
+// Link names (SPEC §6). On a static link name every path under
+// /.portalgun/ is blue's own and never reaches the service: GET or HEAD of
+// /.portalgun/link?t=<token> shows a confirmation page for a usable link,
+// and changes nothing; a POST of its form counts one use, saves it, makes a
+// session and answers 303 to / with the session cookie; anything else
+// there is answered by blue. Every other request needs a live session of
+// the name: it is forwarded with X-Portalgun-Link, X-Portalgun-Payload and
+// X-Portalgun-Session set by blue, and without one blue answers 401 with
+// X-Portalgun-Answer: session-required and closes the connection. Links and
+// sessions are kept in the state directory, by the hash of their secrets
+// alone, and every change is saved before it takes effect. NewLink makes
+// links.
 //
 // Certificates. For each name it serves, blue obtains a certificate from the
 // Authority, with the given profile, answering the TLS-ALPN challenge through
