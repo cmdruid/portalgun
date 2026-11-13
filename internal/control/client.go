@@ -43,18 +43,23 @@ func Call(ctx context.Context, path string, request []byte) ([]byte, error) {
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	if _, err := c.Write(request); err != nil {
-		return nil, ErrCall
-	}
-	if err := c.CloseWrite(); err != nil {
-		return nil, ErrCall
+	// A service may answer and close before it reads the request, as it
+	// does when it refuses a caller at once: the request then cannot be
+	// written, or the connection is reset once the answer is read. What
+	// was answered is returned all the same, for the caller to parse.
+	_, werr := c.Write(request)
+	if werr == nil {
+		werr = c.CloseWrite()
 	}
 	out, err := io.ReadAll(io.LimitReader(c, MaxAnswer+1))
-	if err != nil {
-		return nil, ErrCall
-	}
 	if len(out) > MaxAnswer {
 		return nil, ErrAnswer
+	}
+	if (err != nil || werr != nil) && len(out) == 0 {
+		return nil, ErrCall
+	}
+	if err != nil && ctx.Err() != nil {
+		return nil, ErrCall
 	}
 	return out, nil
 }

@@ -214,6 +214,9 @@ const (
 	ReasonTooLarge      = "request too large"
 	ReasonNotAdmitted   = "caller not admitted"
 	ReasonNoAnswer      = "no answer"
+	// ReasonTooManyConns: the caller's account already has as many
+	// callers served at once as it may.
+	ReasonTooManyConns = "too many connections"
 	// ReasonNotAllowed: the caller may not do this, for a reason it is not
 	// entitled to know (SPEC §6: an account asking about a name it does
 	// not own is told only that it may not).
@@ -257,7 +260,7 @@ type Refusal struct {
 func validReason(s string) bool {
 	switch s {
 	case ReasonNotUnderstood, ReasonTooLarge, ReasonNotAdmitted, ReasonNoAnswer,
-		ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved,
+		ReasonTooManyConns, ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved,
 		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink,
 		ReasonPortNotYours, ReasonPortNotAllowed, ReasonNameNotAllowed,
 		ReasonNameAskedFor, ReasonTooManyRequests, ReasonNoSuchRequest:

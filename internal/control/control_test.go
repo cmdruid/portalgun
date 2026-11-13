@@ -292,14 +292,17 @@ func TestSlowCallerDropped(t *testing.T) {
 // Proves SPEC §10: at most sixteen callers are served at once; the
 // seventeenth is closed at once, and a place freed is served again.
 func TestSeventeenthClosed(t *testing.T) {
-	s := listen(t, Config{ReadTimeout: time.Minute})
+	// Sixteen accounts, one caller each: one account alone holds at most
+	// two places (TestEightAccountsFillSixteen).
+	p := newPlayers(t, 4242)
+	s := listen(t, Config{Caller: p.caller, ReadTimeout: time.Minute})
 	var held []*net.UnixConn
-	for range DefaultMaxConns {
-		held = append(held, dialRaw(t, s.Path()))
+	for i := range DefaultMaxConns {
+		held = append(held, p.mustDial(t, s.Path(), 3000+i))
 	}
 	// Callers are accepted in the order they connected, so by the time the
 	// seventeenth is accepted the sixteen hold every place.
-	c := dialRaw(t, s.Path())
+	c := p.mustDial(t, s.Path(), 3100)
 	if b := readAllWithin(t, c); len(b) != 0 {
 		t.Fatalf("seventeenth caller got %d bytes", len(b))
 	}

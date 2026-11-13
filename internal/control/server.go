@@ -20,6 +20,10 @@ const (
 	DefaultReadTimeout  = 5 * time.Second
 	DefaultWriteTimeout = 5 * time.Second
 	DefaultMaxConns     = 16
+	// DefaultMaxConnsPerAccount is how many callers of one account are
+	// served at once (review of phase B): sixteen places then take eight
+	// accounts to fill.
+	DefaultMaxConnsPerAccount = 2
 )
 
 // The errors of Listen. None holds the socket's path.
@@ -72,6 +76,11 @@ type Config struct {
 	// MaxConns is how many callers are served at once; DefaultMaxConns if
 	// 0. A caller beyond them is closed at once.
 	MaxConns int
+	// MaxConnsPerAccount is how many callers of one account number are
+	// served at once; DefaultMaxConnsPerAccount if 0. Root and the
+	// service's own account are counted like any other. A caller beyond
+	// them is told ReasonTooManyConns at once and closed.
+	MaxConnsPerAccount int
 	// Log receives the server's own account of what it did. Nil discards
 	// it. It never holds what a caller sent.
 	Log *slog.Logger
@@ -90,6 +99,8 @@ type Server struct {
 	mu     sync.Mutex
 	closed bool
 	conns  map[*net.UnixConn]struct{}
+	// perUID counts the callers served for each account number.
+	perUID map[uint32]int
 	// done is closed by Close, to end a wait between two accepts.
 	done chan struct{}
 }
@@ -105,8 +116,12 @@ type Server struct {
 // Unix socket needs write permission on the file, and the file, made by
 // the service, has the service's group, so the file's mode is the gate.
 // Each caller's account number is then read from the kernel (SO_PEERCRED,
-// or cfg.Caller) and handed to the handler; a caller whose account cannot
-// be read is refused (ReasonNotAdmitted).
+// or cfg.Caller) when it is accepted, before anything is read from it, and
+// handed to the handler. A caller whose account cannot be read is refused
+// at once (ReasonNotAdmitted), and so is a caller whose account already
+// has cfg.MaxConnsPerAccount callers served (ReasonTooManyConns); neither
+// holds a place. At most cfg.MaxConns are served in all; a caller beyond
+// them is closed at once with no answer.
 //
 // If cfg.Path already holds a socket on which nothing answers, left by an
 // earlier run, it is removed. A socket that answers, or that this process
@@ -125,6 +140,9 @@ func Listen(cfg Config) (*Server, error) {
 	}
 	if cfg.MaxConns <= 0 {
 		cfg.MaxConns = DefaultMaxConns
+	}
+	if cfg.MaxConnsPerAccount <= 0 {
+		cfg.MaxConnsPerAccount = DefaultMaxConnsPerAccount
 	}
 	if cfg.Caller == nil {
 		cfg.Caller = PeerCaller
@@ -187,13 +205,14 @@ func Listen(cfg Config) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:   cfg,
-		ln:    ln,
-		info:  info,
-		log:   lg,
-		slots: make(chan struct{}, cfg.MaxConns),
-		conns: make(map[*net.UnixConn]struct{}),
-		done:  make(chan struct{}),
+		cfg:    cfg,
+		ln:     ln,
+		info:   info,
+		log:    lg,
+		slots:  make(chan struct{}, cfg.MaxConns),
+		conns:  make(map[*net.UnixConn]struct{}),
+		perUID: make(map[uint32]int),
+		done:   make(chan struct{}),
 	}
 	s.cfg.Path = path
 	s.wg.Add(1)
@@ -271,50 +290,96 @@ func (s *Server) accept() {
 			continue
 		}
 		backoff = 0
-		select {
-		case s.slots <- struct{}{}:
-		default:
-			// Every slot is taken: this caller is closed at once.
-			_ = c.Close()
+		// The kernel's account of the caller is fixed when it connects; it
+		// is read before anything is read from the connection, and nothing
+		// in the request can change it. A caller whose account cannot be
+		// read, or whose account has its most callers served, is told at
+		// once and holds no place.
+		caller, admitted := s.cfg.Caller(c)
+		if !admitted {
+			s.refuseNow(c, ReasonNotAdmitted)
 			continue
 		}
-		if !s.track(c) {
+		switch s.take(c, caller.UID) {
+		case placeClosed:
 			_ = c.Close()
-			<-s.slots
 			return
+		case placeAccountFull:
+			s.refuseNow(c, ReasonTooManyConns)
+			continue
+		case placeFull:
+			// Every place is taken: this caller is closed at once.
+			_ = c.Close()
+			continue
 		}
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			defer func() { <-s.slots }()
-			defer s.untrack(c)
-			s.serve(c)
+			defer s.release(c, caller.UID)
+			s.serve(c, caller)
 		}()
 	}
 }
 
-func (s *Server) track(c *net.UnixConn) bool {
+// The outcomes of take.
+const (
+	placeTaken = iota
+	placeClosed
+	placeAccountFull
+	placeFull
+)
+
+// take gives c a place, counted for the account uid: none if the server is
+// closed, if uid has MaxConnsPerAccount places, or if all MaxConns are
+// taken.
+func (s *Server) take(c *net.UnixConn, uid uint32) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return false
+		return placeClosed
 	}
+	if s.perUID[uid] >= s.cfg.MaxConnsPerAccount {
+		return placeAccountFull
+	}
+	select {
+	case s.slots <- struct{}{}:
+	default:
+		return placeFull
+	}
+	s.perUID[uid]++
 	s.conns[c] = struct{}{}
-	return true
+	return placeTaken
 }
 
-func (s *Server) untrack(c *net.UnixConn) {
+// release gives back the place that take gave c, and closes c.
+func (s *Server) release(c *net.UnixConn, uid uint32) {
 	s.mu.Lock()
 	delete(s.conns, c)
+	if s.perUID[uid]--; s.perUID[uid] <= 0 {
+		delete(s.perUID, uid)
+	}
+	<-s.slots
 	s.mu.Unlock()
 	_ = c.Close()
 }
 
-// serve reads one request, sends one answer, and closes the connection.
-func (s *Server) serve(c *net.UnixConn) {
-	// The kernel's account of the caller is fixed when it connects; it is
-	// read first, and nothing in the request can change it.
-	caller, admitted := s.cfg.Caller(c)
+// refuseWait bounds the write of an answer that refuses a caller at once,
+// in the loop that accepts: a refusal of a few dozen bytes on a connection
+// just made fits in the socket's buffer, so it does not wait in practice.
+const refuseWait = 100 * time.Millisecond
+
+// refuseNow answers c with the refusal reason without reading from it, and
+// closes it.
+func (s *Server) refuseNow(c *net.UnixConn, reason string) {
+	if err := c.SetWriteDeadline(time.Now().Add(refuseWait)); err == nil {
+		_, _ = c.Write(refusalBytes(reason))
+	}
+	_ = c.Close()
+}
+
+// serve reads one request of caller, sends one answer, and closes the
+// connection.
+func (s *Server) serve(c *net.UnixConn, caller Caller) {
 	if err := c.SetReadDeadline(time.Now().Add(s.cfg.ReadTimeout)); err != nil {
 		return
 	}
@@ -322,12 +387,6 @@ func (s *Server) serve(c *net.UnixConn) {
 	if err != nil {
 		// Not finished in time, or the connection failed: dropped without
 		// an answer.
-		return
-	}
-	if !admitted {
-		// Refused once the request is read, so that the caller, which
-		// sends its whole request before it reads, is told.
-		s.answer(c, refusalBytes(ReasonNotAdmitted))
 		return
 	}
 	if len(req) > MaxRequest {
