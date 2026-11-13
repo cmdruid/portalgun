@@ -81,32 +81,6 @@ func run(m *testing.M) int {
 	return code
 }
 
-// syncBuffer is a buffer two goroutines may use.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
-
-// tail is the last n bytes of s.
-func tail(s string, n int) string {
-	if len(s) > n {
-		return "..." + s[len(s)-n:]
-	}
-	return s
-}
-
 // receiver is the push's far end without SSH: each push runs portal-red's
 // own `receive` command on a pipe. The command is `push` and what the push
 // replaces, joined by one space as SSH joins the words of a remote command.
@@ -211,6 +185,26 @@ const realConfirm time.Duration = 0
 // ConfirmAfter (quickConfirm, or realConfirm for blue's default).
 func startWorld(t *testing.T, confirmAfter time.Duration) *world {
 	t.Helper()
+	return startWorldWith(t, confirmAfter, worldOptions{})
+}
+
+// worldOptions changes what the names lead to. The zero value is the gate's
+// own world: every name leads to the test service, which answers /ping.
+type worldOptions struct {
+	// ports maps a name to the port of the service it leads to, instead of
+	// the test service's.
+	ports map[string]string
+	// ready is the path of an open name that is answered 200 once the name
+	// is served, in place of /ping.
+	ready string
+}
+
+// startWorldWith is startWorld with the names' services chosen.
+func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *world {
+	t.Helper()
+	if o.ready == "" {
+		o.ready = "/ping"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
@@ -327,7 +321,11 @@ func startWorld(t *testing.T, confirmAfter time.Duration) *world {
 	}()
 
 	addName := func(name string, args ...string) {
-		out := must(0, append([]string{"name", "add", name, "--blue", "private", "--port", port}, args...)...)
+		to := port
+		if p, ok := o.ports[name]; ok {
+			to = p
+		}
+		out := must(0, append([]string{"name", "add", name, "--blue", "private", "--port", to}, args...)...)
 		var caaValue string
 		prefix := name + ". CAA 0 issue "
 		for _, line := range strings.Split(out, "\n") {
@@ -386,8 +384,8 @@ func startWorld(t *testing.T, confirmAfter time.Duration) *world {
 			return resp.StatusCode == status
 		})
 	}
-	served(gateName, "/ping", 200)
-	served(siblingName, "/ping", 200)
+	served(gateName, o.ready, 200)
+	served(siblingName, o.ready, 200)
 	// A link name answers 401 to a request without a session; the service
 	// hears nothing of it.
 	served(linkGateName, "/", 401)

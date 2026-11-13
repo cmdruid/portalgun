@@ -1,4 +1,4 @@
-//go:build browsers
+//go:build browsers || realbrowsers
 
 package browsers
 
@@ -123,11 +123,11 @@ type chromiumDriver struct {
 	session string
 }
 
-// startChromium starts Chromium as chromiumCmd does, with its remote
-// protocol on file descriptors 3 and 4.
-func startChromium(t *testing.T, bin, proxyPort string) driven {
+// startChromiumTrusting starts Chromium as chromiumCmdTrusting does, with
+// its remote protocol on file descriptors 3 and 4.
+func startChromiumTrusting(t *testing.T, bin, proxyPort string, rootPEM []byte) driven {
 	t.Helper()
-	cmd := chromiumCmd(t, bin, "about:blank", proxyPort)
+	cmd := chromiumCmdTrusting(t, bin, "about:blank", proxyPort, rootPEM)
 	cmd.Args = append(cmd.Args, "--remote-debugging-pipe")
 	toBrowser, w, err := os.Pipe()
 	if err != nil {
@@ -368,11 +368,11 @@ type firefoxDriver struct {
 	id   int
 }
 
-// startFirefox starts Firefox as firefoxCmd does, with Marionette on a port
-// the browser chooses and writes into its profile.
-func startFirefox(t *testing.T, bin, proxyPort string) driven {
+// startFirefoxTrusting starts Firefox as firefoxCmdTrusting does, with
+// Marionette on a port the browser chooses and writes into its profile.
+func startFirefoxTrusting(t *testing.T, bin, proxyPort string, rootPEM []byte) driven {
 	t.Helper()
-	cmd := firefoxCmd(t, bin, "about:blank", proxyPort)
+	cmd := firefoxCmdTrusting(t, bin, "about:blank", proxyPort, rootPEM)
 	profile := ""
 	for i, a := range cmd.Args {
 		if a == "--profile" && i+1 < len(cmd.Args) {
@@ -380,13 +380,15 @@ func startFirefox(t *testing.T, bin, proxyPort string) driven {
 		}
 	}
 	if profile == "" {
-		t.Fatal("firefoxCmd names no profile")
+		t.Fatal("firefoxCmdTrusting names no profile")
 	}
 	f, err := os.OpenFile(filepath.Join(profile, "user.js"), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.WriteString(`user_pref("marionette.enabled", true);` + "\n" + `user_pref("marionette.port", 0);` + "\n")
+	_, err = f.WriteString(`user_pref("marionette.enabled", true);` + "\n" + `user_pref("marionette.port", 0);` + "\n" +
+		// A page of JSON is shown as text, so that a test reads it from the page's source.
+		`user_pref("devtools.jsonview.enabled", false);` + "\n")
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
