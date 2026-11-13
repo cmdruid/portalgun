@@ -1,0 +1,664 @@
+.TH PORTAL-BLUE 1 "2026-11-12" "portalgun" "User Commands"
+.nh
+.SH NAME
+portal\-blue \- the private machine's portal for portalgun
+.SH SYNOPSIS
+.nf
+.B portal\-blue init \fIinvite\fB \-\-agree\-tos [\-\-state \fIdir\fB]
+.B "           [\-\-authority \fIurl\fB | \-\-staging]"
+.B "           [\-\-authority\-roots \fIfile\fB] [\-\-caa\-identity \fIname\fB]"
+.B portal\-blue run [\-\-state \fIdir\fB] [\-\-socket \fIpath\fB]
+.B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
+.B portal\-blue names [\-\-socket \fIpath\fB]
+.B portal\-blue link new \fIname\fB [\-\-ttl 24h] [\-\-uses 1] [\-\-session 12h] [\-\-idle 2h]
+.B "           [\-\-payload \fItext\fB] [\-\-socket \fIpath\fB]"
+.B portal\-blue link list \fIname\fB [\-\-socket \fIpath\fB]
+.B portal\-blue link revoke \fIname id\fB [\-\-socket \fIpath\fB]
+.B portal\-blue link revoke \fIname\fB \-\-all [\-\-socket \fIpath\fB]
+.B portal\-blue register \fIname\fB \-\-port \fIport\fB \-\-mode open|link [\-\-socket \fIpath\fB]
+.B portal\-blue register \-\-cancel \fIname\fB [\-\-socket \fIpath\fB]
+.fi
+.SH DESCRIPTION
+.B portal\-blue
+is the portal that runs on a private machine.
+The service
+.RB ( "portal\-blue run" )
+dials the public host (red) over TLS on port 443 and keeps one tunnel open.
+It listens on no network port.
+For each name the admin has granted to this machine it ends TLS, keeps the
+name's certificate, applies the name's access mode and forwards the request,
+by plain HTTP, to a port on 127.0.0.1.
+The service sees the public host name in
+.BR Host .
+.PP
+The service runs under an account of its own, so that other users of the
+machine cannot alter it or read its keys.
+Everything it knows about what it may serve comes from a grant signed on the
+admin host.
+Red cannot alter a grant.
+.PP
+Every other command talks to the running service over its control socket,
+and each is judged by who runs it.
+The kernel tells the service who is calling; the caller cannot say.
+The socket admits root, the service's own account and the members of the
+group
+.BR portal\-blue .
+Within that,
+.B names
+and
+.B register
+work for any caller admitted, and the
+.B link
+commands work for the account that owns the name, and for root and the
+service's own account.
+.PP
+Nothing the commands print repeats an argument, a file or what the
+certificate authority said.
+Every error is one fixed line starting
+.BR portal\-blue: .
+.SH OPTIONS
+.TP
+.BI \-\-socket " path"
+The control socket of the running service.
+The default is
+.IR /run/portal\-blue/control.sock .
+It is accepted by every command except
+.BR init .
+.SH COMMANDS
+.TP
+.B init \fIinvite\fB \-\-agree\-tos
+Makes the portal's keys and a certificate account, and prints the pairing
+string on standard output.
+Take the string to the admin host and give it to
+.BR "portalgun blue add" .
+The invite is the line that
+.B "portalgun red show"
+prints.
+.B \-\-agree\-tos
+says that you accept the certificate authority's terms; without it the
+command refuses.
+Run it as the account the service runs as.
+Run again on a state directory that already has keys, it prints the same
+string and changes nothing; given a different invite it refuses.
+.B \-\-state
+names the state directory (default
+.IR /var/lib/portal\-blue ).
+.B \-\-authority
+gives the certificate authority's directory address; the default is the
+production service, and
+.B \-\-staging
+chooses the staging service instead.
+The two cannot be combined.
+.B \-\-authority\-roots
+names a PEM file of certificates to trust for the authority, and
+.B \-\-caa\-identity
+gives the name the authority uses for itself in CAA records, for an
+authority whose directory does not give one.
+.TP
+.B run
+The service.
+It needs the state directory that
+.B init
+made.
+It starts only if the control socket's directory cannot be written by other
+accounts and no other service answers on the socket.
+.B \-\-dial
+replaces the tunnel's address, which is otherwise
+.B tunnel.\fIzone\fB:443
+from the invite.
+.B \-\-alarm
+names a program that is run when something needs attention, such as a grant
+that is old or refused, a certificate that cannot be renewed, or links that
+could not be saved.
+It must be an absolute path to an executable file that only root or the
+service's account can change.
+The service stops cleanly on SIGINT and SIGTERM.
+.TP
+.B names
+Prints the tunnel's state, the grant in force with its serial number and
+times, and a table of the names this machine holds: name, mode, port, whether
+it is served, and its certificate.
+It prints
+.B no names
+when there are none.
+.TP
+.B link new \fIname
+Makes a link for a
+.B link
+name and prints it, alone, on standard output.
+It prints the link's identifier and expiry on standard error, as
+.BR "link \fIid\fB, expires \fItime" ,
+so that a program can read the link and a person can read both.
+The options are described under FOR SERVICES BEHIND A LINK NAME.
+.TP
+.B link list \fIname
+Prints one line for each link of the name and then one for each of its
+sessions, the fields separated by tabs.
+A link's line reads
+.BR "link \fIid\fB expires \fItime\fB uses\-left \fIn\fB session \fIduration\fB idle \fIduration" .
+A session's reads
+.BR "session \fIid\fB link \fIlink\-id\fB made \fItime\fB expires \fItime\fB last \fItime" .
+Payloads are left out.
+A session whose link is spent is still listed, under that link's identifier.
+.TP
+.B link revoke \fIname id
+Ends one link and its sessions at once, and prints
+.BR "revoked; \fIn\fB sessions ended" .
+The identifier is 32 lower-case hexadecimal digits.
+It also works with the identifier of a spent link, to end its sessions.
+.TP
+.B link revoke \fIname\fB \-\-all
+Ends every link and every session of the name.
+.PP
+If a revocation is in force but could not be saved, the command says so on
+standard error and exits with status 1, because a restart of the service
+would bring the link back.
+An account that asks about a name it does not own is told only that it may
+not.
+Root and the service's own account are told when the name is not a
+.B link
+name in force.
+.TP
+.B register
+Asks the admin for a name.
+It is described under ASKING FOR A NAME.
+.SH FOR SERVICES BEHIND A LINK NAME
+This section is for whoever builds or runs a service on a name whose access
+mode is
+.BR link .
+You do not need to write a sign-in.
+Portal\-blue signs the visitor in, and tells your service which link they
+came by.
+You may rely on what this section says.
+.SS What a link is
+A link is a web address that lets whoever holds it into one name, for a
+while.
+It is a bearer credential: it identifies whoever holds the address, not a
+person.
+A service that needs to know who someone is needs a sign\-in of its own, and
+should not be on a
+.B link
+name.
+A link suits dashboards and read\-mostly pages.
+It is the wrong control for anything that grants a shell or administrative
+power.
+Do not put such a service behind a link.
+.SS How the service's account makes links
+The admin gives each
+.B link
+name an account: the user account on this machine that owns the service.
+Only that account, root and the service's own account can make, list and
+revoke links for the name.
+Run these commands as the account:
+.PP
+.nf
+.B portal\-blue link new app.example.test
+.B portal\-blue link list app.example.test
+.B portal\-blue link revoke app.example.test \fIid\fB
+.B portal\-blue link revoke app.example.test \-\-all
+.fi
+.PP
+A program can do the same through the control socket.
+.PP
+.B link new
+takes these options:
+.TP
+.BI \-\-ttl " duration"
+How long the link can be used to start a session.
+The default is 24h; the most is 7d.
+.TP
+.BI \-\-uses " count"
+How many sessions the link can start.
+The default is 1; the most is 10.
+With one use, the link is in effect tied to the first browser that confirms
+it.
+.TP
+.BI \-\-session " duration"
+How long a session lasts.
+The default is 12h; the most is 7d.
+A session can outlive its link's expiry.
+.TP
+.BI \-\-idle " duration"
+How long a session may go unused before it ends.
+The default is 2h, or the session's lifetime if that is shorter.
+It cannot be longer than the session's lifetime.
+.TP
+.BI \-\-payload " text"
+Up to 1024 bytes of printable ASCII that does not begin or end with a space.
+The default is none.
+.PP
+A duration is a whole number and one unit: s, m, h or d, as in
+.BR 90m ,
+.B 24h
+or
+.BR 7d .
+A name has at most 256 live links and 1024 live sessions.
+Past the first,
+.B link new
+is refused and says so; past the second, a visitor who confirms a link is
+told to try later, and the link's use is not counted.
+Nothing is ended to make room, but links that are spent or expired and
+sessions that are over do not count.
+.PP
+The payload is yours.
+Whoever makes the link chooses it, blue stores it and hands it back to the
+service on every request of the link's sessions, and blue never interprets
+it.
+Put there whatever tells your service who the visitor is or what they may
+do, and read it with your own software.
+It is not in the link, so the visitor never sees it and cannot change it.
+.PP
+A link's identifier and a session's identifier are each 128 random bits,
+written as 32 lower\-case hexadecimal digits, never used twice and unrelated
+to the link's token and the cookie.
+You may keep state under them without fear that a later link inherits it.
+.SS What blue does
+A link is
+.B https://\fIname\fB/.portalgun/link?t=\fItoken
+where the token is 43 characters.
+Blue keeps only a hash of the token, so reading blue's state does not give
+a link.
+Blue accepts a link only on the name it was made for, and only while that
+name is a
+.B link
+name in its grant.
+.PP
+Opening the link (a GET) shows a confirmation page: a plain form with one
+button.
+Opening it uses nothing and changes nothing, so a program that only loads
+the page cannot spend a single\-use link.
+Pressing the button (a
+.B POST
+to
+.BR /.portalgun/link )
+counts the use, starts a session and answers with a redirect to
+.BR / ,
+with the session cookie.
+The address the visitor lands on has no token in it.
+If the browser already had a session on the name, the confirmation page says
+so, and the new session replaces the old one.
+A browser too old to send
+.B Sec\-Fetch\-Site
+cannot use a link.
+A link that cannot be used (unknown, expired, spent, revoked, or made for
+another name) always gets the same 403 page, which does not say which.
+.PP
+The session cookie is named
+.BR __Host\-portalgun.session .
+It is host\-only (no
+.BR Domain ),
+.BR Secure ,
+.B HttpOnly
+and
+.BR "SameSite=Lax" ,
+and lasts for the session's lifetime.
+It is blue's alone.
+Blue takes it out of the request before forwarding, so
+.B the service never sees it
+and cannot read or set it.
+Every other cookie passes as it came.
+A session belongs to the name its link was made for.
+It is bound to the browser by the cookie alone, not to an address.
+.PP
+To sign out, a page offers an ordinary form that sends
+.B POST /.portalgun/logout
+(any other method gets 405).
+Blue ends the session, expires the cookie and answers with a page that says
+so, whether or not there was a session.
+.PP
+Everything under
+.B /.portalgun/
+on a
+.B link
+name belongs to blue and never reaches the service, including a path that
+would be under it once tidied, such as
+.BR /a/../.portalgun/x .
+.B /.portalgun/link
+answers GET, HEAD and POST and any other method with 405.
+Every other path there answers 404.
+.SS The headers your service receives
+Only a request with a live session reaches the service, and only if it
+passes the rule below.
+Blue adds three request headers.
+Blue sets them, and nobody else can:
+.TP
+.B X\-Portalgun\-Link
+The identifier of the link the session came from, never the token.
+All sessions of a link with several uses carry the same one.
+.TP
+.B X\-Portalgun\-Payload
+The payload given when the link was made, byte for byte.
+Blue always sends this header on a
+.B link
+name, empty if the link had no payload, so that it never depends on the
+client whether you find one.
+.TP
+.B X\-Portalgun\-Session
+An identifier of this browser's session.
+It is not the cookie and cannot be turned into it, so you may log it and keep
+a visitor's state under it for as long as the session lasts.
+.PP
+Before anything else, blue removes from every request any header whose name
+begins
+.BR x\-portalgun\- ,
+once the name is put in lower case and each underscore is read as a hyphen.
+So
+.B X\-Portalgun_Payload
+is removed too, and a client can never send one of these.
+Blue does this on every name, whatever its access mode, because services may
+share a port.
+On every name it also removes
+.BR Forwarded ,
+.B X\-Real\-IP
+and every
+.B X\-Forwarded\-
+header, and sets
+.B X\-Forwarded\-For
+to the visitor's address, which is red's word, and
+.B X\-Forwarded\-Proto
+to
+.BR https .
+.SS What blue answers in your service's place
+When blue answers a request that was meant for the service, the answer
+carries the header
+.BR X\-Portalgun\-Answer ,
+so that a script can tell blue's answer from your service's own.
+.TP
+.B X\-Portalgun\-Answer: session\-required
+Status 401.
+There is no session, or it has ended.
+To a page load the answer is a short page saying a link is needed; there is
+no redirect.
+Blue closes the connection after it.
+.TP
+.B X\-Portalgun\-Answer: refused
+Status 403.
+The request came from another page and the rule below refused it.
+The connection stays open.
+.PP
+Blue's own pages under
+.B /.portalgun/
+do not carry the header.
+.SS Requests from other pages
+A browser sends the session cookie with requests that a page on any sibling
+name in the same zone makes.
+On a
+.B link
+name blue therefore refuses, with the 403 above:
+.IP \(bu 3
+a request the browser marks as coming from another origin
+.RB ( Sec\-Fetch\-Site
+present and neither
+.B same\-origin
+nor
+.BR none ),
+unless it is a navigation by GET
+.RB ( Sec\-Fetch\-Mode: navigate
+with
+.B Sec\-Fetch\-Dest
+.B document
+or
+.BR empty ),
+which is how a link in a mail or on another page is followed;
+.IP \(bu 3
+any upgrade whose
+.B Origin
+is not the name itself;
+.IP \(bu 3
+a request that is not GET, HEAD or OPTIONS, whose
+.B Origin
+is missing or is not the name itself.
+This covers
+.B /.portalgun/
+too.
+.PP
+.B Origin
+is compared byte for byte with
+.B https://
+and the name, and
+.B null
+never matches.
+A refused request never reaches the service.
+What still works: the name's own pages and their WebSockets, a direct visit,
+and a link followed from another site.
+A page elsewhere cannot call a
+.B link
+name's API at all.
+A service that is meant to be called that way belongs on an
+.B open
+name, with its own credentials.
+.SS What blue removes from your answers, and adds
+Blue removes from the service's answers on a
+.B link
+name any
+.B Set\-Cookie
+whose name, trimmed and without regard to case, begins
+.BR __host\-portalgun. ,
+and any
+.B X\-Portalgun\-Answer
+header.
+It adds one header line,
+.BR "Content\-Security\-Policy: frame\-ancestors 'self'" ,
+beside whatever the service sent, so that only the name's own pages may
+frame it.
+The line can only narrow what you sent.
+.SS When a session ends
+Ending a session closes its connections, including WebSockets and answers
+still streaming.
+A session ends by sign\-out, expiry, idleness or revocation.
+Revocation and sign\-out take effect at once.
+Expiry and idleness are found by a pass every fifteen seconds, so a session
+that has run out may keep a connection open that long; a request made in
+that time is still refused.
+.PP
+All of a name's links and sessions end when the admin runs
+.BR "portalgun link revoke \-\-all" ,
+when a grant arrives in which the name is gone or its mode, its account or
+its generation number differs from before, and when blue loses its state.
+A name that returns starts with no links.
+.SS What a service must not take from this
+.IP \(bu 3
+A link identifies whoever holds the address, not a person.
+A service that needs to know who someone is needs a sign\-in of its own.
+.IP \(bu 3
+The headers prove nothing about callers on the same machine.
+Anyone who can connect to the service's loopback port can send whatever
+.B X\-Portalgun\-Link
+they like, with no session.
+Blue's header removal works only on what comes through blue.
+.IP \(bu 3
+A GET may have been caused by another site.
+A link followed from anywhere arrives with the session.
+Change nothing in answer to a GET.
+.IP \(bu 3
+If the site uses a service worker, the worker must answer GET requests only,
+and let every other request go to the network untouched.
+A worker that re\-sends a form post that another site submitted can make one
+browser mark it as the site's own, and blue lets it through with the
+session.
+.PP
+What a link itself does not protect against: a mail scanner or an agent's
+browser that runs the page and presses its button uses the link and then
+holds its session; and a link's address stays in the browser's history, which
+for a link with several uses stays good until the uses are spent or it
+expires.
+.SH FOR SITES BEHIND AN OPEN NAME
+This section is for whoever builds a site on a name whose access mode is
+.BR open .
+Blue passes its requests and answers as they are, with these exceptions: it
+removes the request headers that claim to be its own (see above), and it
+sets the
+.B X\-Forwarded\-
+headers.
+Anyone may reach the site, and every request reaches it from the loopback
+address.
+A service that gives local callers extra trust, such as an admin page or no
+password from localhost, gives it to the whole internet.
+.PP
+All the names of one zone are one site to a browser, as far as cookies go.
+A page on one name can set a cookie for the whole zone, and the browser sends
+a name's cookies with requests that a page on any sibling makes.
+Tests found that a page on a hijacked sibling acted as the signed\-in
+visitor of an ordinary site with a cookie login, read data prepared for them,
+framed the site and planted a session cookie that the site then used.
+So, for a site on an open name:
+.IP 1. 4
+Do not build a sign\-in.
+Make the name a
+.B link
+name.
+Blue signs the visitor in and tells the service which link they came by.
+A site that keeps nothing secret in a cookie loses nothing to a planted or a
+stolen one.
+.IP 2. 4
+Change nothing in answer to a GET.
+.IP 3. 4
+For calls from programs or from other sites, take a token in
+.BR Authorization ,
+not a cookie.
+Blue passes
+.B Authorization
+unchanged.
+.IP 4. 4
+A site that must keep a secret in a cookie anyway does four things.
+It names the cookie
+.BR __Host\-\fIsomething\fB ,
+which a browser lets only the name itself set, and reads it by that exact
+name.
+It refuses state\-changing requests that come from another origin, and
+WebSockets whose
+.B Origin
+is not its own; Go's standard library does the first with
+.BR http.CrossOriginProtection .
+It sends
+.BR "Cross\-Origin\-Resource\-Policy: same\-origin" ,
+so that other pages cannot load its data as a script.
+And it sends
+.BR "Content\-Security\-Policy: frame\-ancestors 'self'" .
+With the first two alone, a sibling's page still read the visitor's data
+through a script tag and showed the site in a frame; with all four, every
+attack that was tried failed.
+.PP
+What is not protected:
+.IP \(bu 3
+An open site with a cookie login of its own that does not follow the fourth
+point is open to a hijacked sibling in the ways above.
+Every organisation that runs several sites under one domain is in the same
+position.
+.IP \(bu 3
+A hijacked sibling can sign visitors out of the other names, by filling the
+browser's cookie store or, in one browser, by one answer with
+.BR Clear\-Site\-Data .
+It cannot sign anyone in.
+.IP \(bu 3
+Password managers and passkeys may treat the whole registered domain as one.
+Register passkeys for your own name only.
+.IP \(bu 3
+A site that must not trust the others at all needs a registered domain of its
+own.
+.SH ASKING FOR A NAME
+An account on this machine can ask the admin for a name for a service it
+runs:
+.PP
+.nf
+.B portal\-blue register app.example.test \-\-port 8080 \-\-mode link
+.B portal\-blue register \-\-cancel app.example.test
+.fi
+.PP
+.B \-\-port
+and
+.B \-\-mode
+must both be given to ask.
+The mode is
+.B open
+or
+.BR link .
+With
+.B \-\-cancel
+neither is given.
+.PP
+Who may ask: any account that the control socket admits, except root, the
+.B nobody
+account and the service's own account, and one that does not have exactly
+one entry in the machine's account file.
+Blue records who asked, by name and by number, from the kernel.
+.PP
+The port rule: blue refuses the request unless the asking account is the one
+listening on the port.
+At least one socket must listen on the port for connections to 127.0.0.1
+(an address of 127.0.0.1, 0.0.0.0 or ::), and every socket that listens on the
+port, on any address, must belong to the asking account.
+So an account can ask only for a service it is running, and cannot have a
+name pointed at another account's service.
+The port must be from 1024 to 65535.
+.PP
+The name must be one label directly under this portal's zone, and not
+reserved, not the label of the portal's wildcard and not a name the portal
+already holds.
+.PP
+Limits: one pending request for a name, at most four pending requests for an
+account and sixteen in all.
+A request over a limit is refused and says which.
+A request lapses on blue after seven days unless it is approved or withdrawn
+first.
+.PP
+On success the command prints
+.BR "requested \fIname\fB: \fIidentifier" ,
+and on standard error says that the admin must approve the request before the
+name is served.
+Nothing is served until then.
+Blue sends the request to the admin host at once in its signed report.
+.PP
+.B register \-\-cancel
+withdraws the request, and prints
+.BR "request for \fIname\fB withdrawn" .
+An account can withdraw only its own requests; root and the service's own
+account can withdraw anyone's.
+An account with no request for the name is told so.
+.PP
+After that, on the admin host,
+.B "portalgun request list"
+shows the request and
+.B "portalgun request approve"
+does what
+.B "portalgun name add"
+would do with its values, the account included.
+When the grant that holds the name with that account arrives, blue serves
+the name and drops the request.
+The account then owns the name, and for a
+.B link
+name it can make links with
+.BR "link new" .
+A request the admin does not want is left alone or dismissed, and lapses.
+.SH FILES
+.TP
+.I /var/lib/portal\-blue
+The state directory: the keys, the certificates, the grant in force, the
+links and sessions, and the pending requests.
+It belongs to the service's account alone, mode 0700.
+Links are kept as hashes, so reading it does not give a link.
+.TP
+.I /run/portal\-blue/control.sock
+The control socket.
+.TP
+.I /usr/local/bin/portal\-blue
+Where
+.B install\-blue.sh
+puts the program.
+.TP
+.I /etc/systemd/system/portal\-blue.service
+The service's unit.
+.SH EXIT STATUS
+.TP
+.B 0
+Done.
+.TP
+.B 1
+The command was refused or failed; one line on standard error says why.
+.TP
+.B 2
+The command line is not understood, and the usage text is printed, or a
+value is not accepted.
+.SH SEE ALSO
+.BR portalgun (1),
+.BR portal\-red (8)

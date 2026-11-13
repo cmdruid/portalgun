@@ -1,0 +1,110 @@
+.TH PORTAL-RED 8 "2026-11-12" "portalgun" "System Administration"
+.nh
+.SH NAME
+portal\-red \- the public host of portalgun
+.SH SYNOPSIS
+.nf
+.B portal\-red init \-\-zone \fIzone\fB \-\-admin\-key \fIkey\fB [\-\-state \fIdir\fB]
+.B "           [\-\-new\-key]"
+.B portal\-red run [\-\-state \fIdir\fB] [\-\-spool \fIdir\fB] [\-\-listen \fIaddr\fB]
+.B "           [\-\-listen\-http \fIaddr\fB]"
+.B portal\-red receive [\-\-spool \fIdir\fB]
+.fi
+.SH DESCRIPTION
+.B portal\-red
+is the public host of portalgun, the program called red.
+It runs as a service on the one machine that has a public address.
+Each private machine runs a portal (portal\-blue) that dials red and keeps
+one tunnel open.
+When a browser connects, red reads the server name in the TLS handshake and
+pipes the still encrypted bytes to the portal that holds that name.
+A name that no portal holds is dropped.
+Red never ends TLS for a name and never holds a name's certificate.
+.PP
+Red decides nothing.
+Everything it knows arrives by push: the admin host signs the grants and
+the tunnel statement and sends them to red, and red hands each grant down to
+its portal.
+Red cannot alter a grant, and a portal checks the signature itself.
+Red also relays each portal's signed report back to the admin host, which
+reads it with
+.BR "portalgun status" .
+The operator runs no command on red in daily use.
+.PP
+The service runs under an account of its own, never as root.
+Its unit lets it bind privileged ports, such as 80 and 443.
+.SH COMMANDS
+.TP
+.B init
+Prepares red's state directory.
+It makes the tunnel key and records the zone and the admin host's public
+key, then prints the tunnel key's public half on standard output.
+It refuses a state directory that was set up with another zone or another
+admin key.
+With
+.B \-\-new\-key
+it replaces the tunnel key of a state directory that already has one.
+Normally
+.B portalgun red init
+runs this command on the public host, and the operator does not.
+.TP
+.B run
+The service.
+It listens on the address of
+.B \-\-listen
+for the tunnel and for browsers (default
+.BR :443 ),
+and on the address of
+.B \-\-listen\-http
+(default
+.BR :80 )
+for a redirect from plain HTTP to HTTPS, which an empty value turns off.
+It watches the spool directory for pushed files.
+It stops cleanly on SIGINT and SIGTERM.
+.TP
+.B receive
+The command that the locked account on the public host is limited to.
+It reads the command that SSH recorded in
+.BR SSH_ORIGINAL_COMMAND ,
+which is either
+.B status
+or
+.B push
+followed by one word saying what the push replaces.
+For a push it reads the file from standard input, puts it in the spool
+directory, waits for the service's answer and writes the answer to standard
+output.
+Any other command is refused with one fixed line and nothing is run.
+.SH FILES
+.TP
+.I /var/lib/portal\-red
+Red's state: the tunnel key and what red has accepted.
+The default of
+.BR \-\-state .
+.TP
+.I /var/spool/portal\-red
+Where
+.B receive
+leaves pushed files for the service.
+The default of
+.BR \-\-spool .
+.SH EXIT STATUS
+.TP
+.B 0
+Done.
+For
+.BR receive ,
+an answer was written.
+.TP
+.B 1
+The command failed.
+Each failure prints one fixed line starting
+.BR portal\-red: ,
+and the line never repeats an argument or the input.
+.TP
+.B 2
+The command line is not understood.
+The usage text is printed.
+.SH SEE ALSO
+.BR portalgun (1),
+.BR portal\-blue (1)

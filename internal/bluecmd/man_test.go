@@ -1,0 +1,130 @@
+package bluecmd
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var (
+	manFontEscape = regexp.MustCompile(`\\f[BIRPX0-9]`)
+	manSpaces     = regexp.MustCompile(`\s+`)
+	manOption     = regexp.MustCompile(`--[a-z][a-z-]*`)
+)
+
+// manText reads a manual page and returns its text with the formatting
+// marks of the man macros taken out, so that a command, an option or a name
+// can be looked for as it is typed.
+func manText(t *testing.T, file string) string {
+	t.Helper()
+	b, err := os.ReadFile("../../man/" + file)
+	if err != nil {
+		t.Fatalf("the manual page %s cannot be read: %v", file, err)
+	}
+	s := strings.ReplaceAll(string(b), `\-`, "-")
+	s = manFontEscape.ReplaceAllString(s, "")
+	return manSpaces.ReplaceAllString(s, " ")
+}
+
+// usageCommands returns the command word sequences of the usage text: the
+// words that stand before the first argument, option or bracket of each
+// line.
+func usageCommands(usage, program string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(usage), "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "usage:"))
+		line = strings.TrimPrefix(line, program+" ")
+		var words []string
+		for _, w := range strings.Fields(line) {
+			if strings.ContainsAny(w, "<[-|") {
+				break
+			}
+			words = append(words, w)
+		}
+		if len(words) > 0 {
+			out = append(out, strings.Join(words, " "))
+		}
+	}
+	return out
+}
+
+// Proves SPEC §5 and §9: the manual page of portal-blue holds every command
+// word sequence and every option of the program's usage text, so that the
+// page cannot fall behind the program.
+func TestManPageHoldsTheUsage(t *testing.T) {
+	page := manText(t, "portal-blue.1")
+	commands := usageCommands(usageLine, "portal-blue")
+	if len(commands) < 8 {
+		t.Fatalf("read only %d commands from the usage text: %q", len(commands), commands)
+	}
+	for _, c := range commands {
+		if !strings.Contains(page, c) {
+			t.Errorf("the page does not hold the command %q", c)
+		}
+	}
+	options := manOption.FindAllString(usageLine, -1)
+	if len(options) < 10 {
+		t.Fatalf("read only %d options from the usage text", len(options))
+	}
+	for _, o := range options {
+		if !strings.Contains(page, o) {
+			t.Errorf("the page does not hold the option %q", o)
+		}
+	}
+}
+
+// Proves SPEC §5 and §6: the page of portal-blue gives a service the exact
+// names it relies on: the three request headers, the header that marks
+// blue's own answer with both its values, the session cookie, the two
+// paths, and each option of `link new`.
+func TestManPageHoldsWhatAServiceRelaysOn(t *testing.T) {
+	page := manText(t, "portal-blue.1")
+	for _, want := range []string{
+		"X-Portalgun-Link",
+		"X-Portalgun-Payload",
+		"X-Portalgun-Session",
+		"X-Portalgun-Answer",
+		"session-required",
+		"refused",
+		"__Host-portalgun.session",
+		"/.portalgun/link",
+		"/.portalgun/logout",
+		"--ttl", "--uses", "--session", "--idle", "--payload",
+		"FOR SERVICES BEHIND A LINK NAME",
+		"FOR SITES BEHIND AN OPEN NAME",
+		"ASKING FOR A NAME",
+		"frame-ancestors 'self'",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+}
+
+// Proves SPEC §5: a manual page is plain ASCII with no line longer than 100
+// characters, so that it reads the same everywhere.
+func TestManPagesArePlain(t *testing.T) {
+	files, err := filepath.Glob("../../man/*.[0-9]")
+	if err != nil || len(files) != 3 {
+		t.Fatalf("want the three manual pages, found %d (%v)", len(files), err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if len(line) > 100 {
+				t.Errorf("%s line %d is %d characters long", f, i+1, len(line))
+			}
+			for j := 0; j < len(line); j++ {
+				if line[j] >= 0x80 {
+					t.Errorf("%s line %d holds a byte that is not ASCII", f, i+1)
+					break
+				}
+			}
+		}
+	}
+}

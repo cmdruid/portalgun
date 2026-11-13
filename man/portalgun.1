@@ -1,0 +1,370 @@
+.TH PORTALGUN 1 "2026-11-12" "portalgun" "User Commands"
+.nh
+.SH NAME
+portalgun \- the admin program of portalgun
+.SH SYNOPSIS
+.nf
+.B portalgun [\-\-dir \fIdirectory\fB] [\-\-ssh \fIprogram\fB] [\-\-resolver \fIhttps\-URL\fB]
+.B "           [\-\-resolver\-roots \fIPEM\-file\fB] [\-\-signer file|tpm]"
+.B "           [\-\-tpm \fIdevice\fB] \fIcommand\fB"
+.fi
+.PP
+The commands are:
+.PP
+.nf
+.B red init \fIred login\fB \-\-zone \fIzone\fB [\-\-push\-host \fIhost\fB] [\-\-binary \fIpath\fB]
+.B "         [\-\-ssh\-config \fIfile\fB] [\-\-wait \fIduration\fB] [\-\-show]"
+.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-by\-hand
+.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-prepared \fItunnel\-key\fB
+.B red show \fIred\fB
+.B red list
+.B red rm \fIred\fB
+.B blue add \fIblue\fB \-\-red \fIred\fB \-\-pair \fIstring\fB
+.B blue rm \fIblue\fB
+.B blue list
+.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link \-\-port \fIport\fB
+.B "         [\-\-account \fIaccount\fB:\fInumber\fB]"
+.B name verify \fIname\fB
+.B name rm \fIname\fB
+.B name list
+.B link revoke \-\-all \fIname\fB
+.B push [\fIred\fB]
+.B push \-\-reset\-clock
+.B push \-\-take\-over [\fIred\fB]
+.B request list [\fIred\fB]
+.B request approve \fIblue id\fB
+.B request dismiss \fIblue id\fB
+.B status [\fIred\fB]
+.B check [\-\-notify \fIprogram\fB]
+.fi
+.SH DESCRIPTION
+.B portalgun
+is the admin program of portalgun, which publishes services on private
+machines at public names.
+It runs on the admin host, as root, usually through
+.BR sudo .
+It is the only place where anything is decided: which public hosts (red) and
+private machines (blue) exist, which names each blue holds, the access mode
+of each name, and the account that owns it.
+It signs what it decides and pushes it to red over SSH.
+It listens on nothing.
+Red and blue cannot alter or invent what it signs.
+.PP
+Its state, the registry and the keys, lives in one directory.
+A run takes a lock on that directory, so two runs never overlap.
+Commands that change the registry sign and push before they return.
+If red cannot be reached or refuses the file, the change is kept, the
+command says it is pending and exits with status 3, and
+.B portalgun push
+sends it later.
+.PP
+Everything that came from another machine, such as a report or a request,
+is printed cut and cleaned, and an error line never repeats what the
+operator typed.
+.SH OPTIONS
+These come before the command.
+.TP
+.BI \-\-dir " directory"
+The admin directory.
+The default is
+.IR /var/lib/portalgun .
+.TP
+.BI \-\-ssh " program"
+The program run for SSH sessions with a public host.
+The default is
+.BR ssh .
+.TP
+.BI \-\-resolver " https\-URL"
+The public DNS resolver, asked over HTTPS, for the lookups of
+.B name verify
+and
+.BR check .
+The default is
+.IR https://dns.quad9.net/dns\-query .
+.TP
+.BI \-\-resolver\-roots " PEM\-file"
+Certificates to trust for the resolver, in place of the system's.
+.TP
+.BI \-\-signer " file" | tpm
+The kind of key that signs grants, chosen when the registry first signs.
+Afterwards the registry's kind is used, and a different one is refused.
+.TP
+.BI \-\-tpm " device"
+The TPM's device, or a software TPM's socket.
+The default is
+.IR /dev/tpmrm0 .
+.SH COMMANDS
+.SS Public hosts
+.TP
+.B red init \fIred login\fB \-\-zone \fIzone\fB [options]
+Prepares a public host over the operator's own login to it, and records it.
+It checks that the zone is signed and records its name servers and DS
+records, copies
+.B portal\-red
+to the host, installs it with its own account, the locked account that
+receives pushes and a firewall, records the host's SSH key, prints the
+zone's two DNS records (the address of
+.BR tunnel.\fIzone\fB ,
+and a CAA record that forbids all issuance), and waits until they answer.
+The login is the one given to
+.BR ssh ;
+.B \-\-push\-host
+names the host to push to when it differs from the login's host.
+.B \-\-binary
+names the
+.B portal\-red
+to copy; the default is the one beside
+.BR portalgun .
+.B \-\-ssh\-config
+names an SSH configuration file.
+.B \-\-wait
+is how long to wait for the records (default 10m).
+With
+.B \-\-show
+it prints what it would run on the host, touches nothing, and needs neither
+the admin directory nor the host.
+.TP
+.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-by\-hand
+Records nothing.
+It prints the
+.B portal\-red init
+command to run on a host prepared by hand, with the admin's public key in
+it.
+.TP
+.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-prepared \fItunnel\-key
+Records the host prepared by hand, with the tunnel key that
+.B portal\-red init
+printed, and pushes.
+It refuses a zone that is not signed.
+.B \-\-by\-hand
+and
+.B \-\-prepared
+cannot be combined with each other or with the options of the first form.
+.TP
+.B red show \fIred
+Prints the invite for a blue to start from: one line of text, which
+.B portal\-blue init
+takes.
+.TP
+.B red list
+Prints one line for each red, the fields separated by tabs: its name, zone,
+destination,
+.B current
+or
+.BR pending ,
+and the outcome and time of its last push.
+.TP
+.B red rm \fIred
+Removes a red.
+It refuses while blues are still recorded under it.
+.SS Private machines
+.TP
+.B blue add \fIblue\fB \-\-red \fIred\fB \-\-pair \fIstring
+Adds a private machine's portal under a red, from the pairing string that
+.B "portal\-blue init"
+printed, and pushes.
+It refuses a pairing string in a format it does not read, one with a bad
+field, and a name that already exists.
+.TP
+.B blue rm \fIblue
+Removes the portal and its names.
+For each active name it prints the CAA record to remove from DNS, says a new
+backup of the admin directory is due, and pushes.
+.TP
+.B blue list
+Prints one line for each blue, the fields separated by tabs: its name, red,
+portal key, certificate authority and account address.
+.SS Names
+.TP
+.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link \-\-port \fIport\fB
+.B "         [\-\-account \fIaccount\fB:\fInumber\fB]"
+Grants a static name to a blue.
+It records the name as pending and prints the two DNS records to add: the
+same address records as
+.BR tunnel.\fIzone\fB ,
+and a CAA record that lets only that blue's certificate account obtain a
+certificate.
+The name is in no grant until
+.B name verify
+finds the records right.
+The mode is
+.B open
+(anyone reaches the service; it must guard itself) or
+.B link
+(only a browser with a session from a magic link).
+For an
+.B open
+name it warns that a service that trusts local callers is exposed to the
+whole internet.
+For a
+.B link
+name it says who makes links: the account if one is given, otherwise only
+root.
+.B \-\-account
+names the account on the private machine that owns the service, always with
+its number, which
+.B id
+shows there, as in
+.BR sheepdog:997 .
+It refuses root, the
+.B nobody
+account, a name that already exists, a name held back, and any value that
+breaks a rule of names; the refusal says which rule and never repeats the
+input.
+A name is one label directly under the red's zone.
+.TP
+.B name verify \fIname
+Looks up a pending name's records through the resolver and activates it if
+they are exactly right: at least one address record, equal to the tunnel's,
+and exactly one CAA record, the one that was printed.
+Then it pushes.
+If they are not right it prints which check failed, leaves the name pending
+and exits with status 1.
+A resolver asked before the records existed may go on saying that the name
+does not exist for as long as the zone allows, which can be an hour.
+.TP
+.B name rm \fIname
+Removes a name.
+For an active name it prints the CAA record to remove from DNS and pushes.
+.TP
+.B name list
+Prints one line for each name, the fields separated by tabs: the name, its
+blue, mode, port, account as
+.IR account : number
+or
+.BR \- ,
+and state.
+.SS Links
+.TP
+.B link revoke \-\-all \fIname
+Ends every link and every session of a
+.B link
+name, by raising the name's generation number and pushing at once.
+They end when the portal receives the grant.
+A single link is ended on the private machine, by
+.BR "portal\-blue link revoke" .
+It refuses an
+.B open
+name.
+.SS Pushing
+.TP
+.B push [\fIred\fB]
+Signs and sends the grants and tunnel statement to one red, or to each.
+It reports each red's verdict: accepted, with any portal that red left out
+and why, or pending with the cause.
+.TP
+.B push \-\-reset\-clock
+For when the clock ran ahead.
+It shows the newest signing time on record and the clock's time, and goes on
+only when the word
+.B reset
+is typed on standard input.
+Then it sets the signing time and serial number to the clock's time and
+pushes.
+.TP
+.B push \-\-take\-over [\fIred\fB]
+Pushes so that the public host holds what the registry says, whatever it
+holds now.
+It says what that means and goes on only when the words
+.B take over
+are typed on standard input.
+Otherwise it signs and sends nothing and exits with status 1.
+.SS Requests
+.TP
+.B request list [\fIred\fB]
+Reads back each portal's newest report and prints one line for each pending
+request for a name that has not been dismissed.
+The fields are separated by tabs: the portal, the request's identifier, the
+name, the port, the mode, the account as
+.IR account : number
+and
+.B made
+followed by the time.
+A request that
+.B name add
+would refuse is followed by
+.B not valid:
+and the reason, or
+.B the name exists
+if it does.
+Anything it has to say about a red or a report goes to standard error.
+If red cannot be reached it lists from the newest report it holds, says so
+and exits with status 1.
+.TP
+.B request approve \fIblue id
+Does exactly what
+.B name add
+does with the request's values, the account included, and prints what it
+prints.
+It refuses a portal that is not registered, a portal with no valid report, a
+request the portal's newest report does not hold, a name that already
+exists, and a request that is not valid.
+A request's identifier is 32 lower-case hexadecimal digits.
+.TP
+.B request dismiss \fIblue id
+Hides a request that the newest report holds.
+It can still be approved by its identifier.
+.SS Watching
+.TP
+.B status [\fIred\fB]
+Reads back from red what each portal last reported and prints it: whether
+red says the portal is connected and when it last was, the newest report's
+times, which grant and tunnel statement the portal holds and whether the
+registry issued them, the counts of refusals, displacements and alarms, and
+each certificate's expiry.
+Red's own words are marked as red's word.
+It exits with status 1 if a red cannot be read back.
+.TP
+.B check [\-\-notify \fIprogram\fB]
+Prints one line for each thing that needs attention, or
+.B nothing needs attention
+and exits with status 0.
+It looks at pushes that are pending or refused, grants past half their life,
+reports that are missing, old or not the portal's, portals that have been
+disconnected for more than three days, certificates near their end, and the
+DNS records of the zone and of each active name.
+It gives its lines to the
+.B \-\-notify
+program on standard input, and exits with status 1 when it has any.
+The program must be an absolute path to an executable file owned by root or
+the account that runs it and writable by nobody else; it is run with no
+arguments and an empty environment, and is stopped after 30 seconds.
+If it cannot be used, nothing is checked and the status is 2.
+.SH FILES
+.TP
+.I /var/lib/portalgun
+The admin directory: the registry, the keys, the known hosts of the public
+hosts, and the lock.
+It is private to root, and the program refuses it if others can read it.
+Back it up; the registry is the source of truth.
+.TP
+.I /usr/local/sbin/portalgun
+Where
+.B install\-admin.sh
+puts the program.
+.TP
+.I /usr/local/sbin/portalgun\-notify
+The notify program of the installed timers.
+.SH EXIT STATUS
+.TP
+.B 0
+Done.
+.TP
+.B 1
+Refused or failed.
+Each such line starts
+.BR portalgun: .
+.TP
+.B 2
+The command line is not understood, and the usage text is printed, or a
+value is not accepted, or the notify program of
+.B check
+cannot be used.
+.TP
+.B 3
+The change was made and kept, but the push did not go through.
+.B portalgun push
+sends it later.
+.SH SEE ALSO
+.BR portal\-blue (1),
+.BR portal\-red (8)
