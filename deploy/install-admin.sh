@@ -7,9 +7,12 @@ set -eu
 
 BIN=/usr/local/sbin/portalgun
 NOTIFY=/usr/local/sbin/portalgun-notify
+MANDIR=/usr/local/share/man/man1
+MAN=$MANDIR/portalgun.1
 DIR=/var/lib/portalgun
 UNITS="portalgun-push.service portalgun-push.timer portalgun-check.service portalgun-check.timer"
 HERE=$(cd "$(dirname "$0")" && pwd)
+PAGE=$HERE/../man/portalgun.1
 
 die() { echo "install-admin: $1" >&2; exit 1; }
 
@@ -20,9 +23,9 @@ if [ "${1:-}" = "--remove" ]; then
 	[ $# -eq 1 ] || die "usage: install-admin.sh --remove"
 	systemctl disable --now portalgun-push.timer portalgun-check.timer >/dev/null 2>&1 || true
 	for u in $UNITS; do rm -f "/etc/systemd/system/$u"; done
-	rm -f "$BIN"
+	rm -f "$BIN" "$MAN"
 	systemctl daemon-reload
-	echo "removed the binary and the four units."
+	echo "removed the binary, the manual page and the four units."
 	echo "left in place: $DIR (the registry and keys) and $NOTIFY (yours, if you changed it)."
 	exit 0
 fi
@@ -38,6 +41,14 @@ install -o root -g root -m 0755 "$1" "$BIN"
 echo "installed $BIN"
 if command -v sha256sum >/dev/null 2>&1; then
 	echo "sha256 $(sha256sum "$BIN" | cut -d ' ' -f 1)"
+fi
+
+if [ -f "$PAGE" ]; then
+	install -d -o root -g root -m 0755 "$MANDIR"
+	install -o root -g root -m 0644 "$PAGE" "$MAN"
+	echo "installed $MAN"
+else
+	echo "install-admin: the manual page man/portalgun.1 is not beside this repository's deploy directory; not installed, going on" >&2
 fi
 
 install -d -o root -g root -m 0700 "$DIR"

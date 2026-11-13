@@ -8,8 +8,11 @@ set -eu
 ACCOUNT=portal-blue
 BIN=/usr/local/bin/portal-blue
 UNIT=/etc/systemd/system/portal-blue.service
+MANDIR=/usr/local/share/man/man1
+MAN=$MANDIR/portal-blue.1
 STATE=/var/lib/portal-blue
 HERE=$(cd "$(dirname "$0")" && pwd)
+PAGE=$HERE/../man/portal-blue.1
 
 die() { echo "install-blue: $1" >&2; exit 1; }
 
@@ -25,14 +28,14 @@ if [ "${1:-}" = "--remove" ]; then
 		die "usage: install-blue.sh --remove [--purge]"
 	fi
 	systemctl disable --now portal-blue.service >/dev/null 2>&1 || true
-	rm -f "$UNIT" "$BIN"
+	rm -f "$UNIT" "$BIN" "$MAN"
 	systemctl daemon-reload
 	if [ "$purge" = yes ]; then
 		rm -rf "$STATE"
 		if id "$ACCOUNT" >/dev/null 2>&1; then userdel "$ACCOUNT" || true; fi
-		echo "removed the service, the binary, the account and $STATE"
+		echo "removed the service, the binary, the manual page, the account and $STATE"
 	else
-		echo "removed the service and the binary."
+		echo "removed the service, the binary and the manual page."
 		echo "left in place: $STATE and the account $ACCOUNT. The keys live in $STATE;"
 		echo "to remove them too, run: install-blue.sh --remove --purge"
 	fi
@@ -53,6 +56,14 @@ install -o root -g root -m 0755 "$1" "$BIN"
 echo "installed $BIN"
 if command -v sha256sum >/dev/null 2>&1; then
 	echo "sha256 $(sha256sum "$BIN" | cut -d ' ' -f 1)"
+fi
+
+if [ -f "$PAGE" ]; then
+	install -d -o root -g root -m 0755 "$MANDIR"
+	install -o root -g root -m 0644 "$PAGE" "$MAN"
+	echo "installed $MAN"
+else
+	echo "install-blue: the manual page man/portal-blue.1 is not beside this repository's deploy directory; not installed, going on" >&2
 fi
 
 install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$STATE"
