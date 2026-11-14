@@ -28,7 +28,16 @@ func (g *Grant) validate() error {
 		return err
 	}
 	var wzone names.Name
+	if g.Wildcard == "" && g.WildcardAccount != nil {
+		return invalid(ruleWildcardAcctNone)
+	}
 	if g.Wildcard != "" {
+		if g.WildcardAccount == nil {
+			return invalid(ruleWildcardNoAcct)
+		}
+		if err := validAccount(*g.WildcardAccount); err != nil {
+			return err
+		}
 		if !names.ValidLabel(g.Wildcard) {
 			return invalid(ruleWildcard)
 		}
@@ -45,6 +54,7 @@ func (g *Grant) validate() error {
 		return invalid(ruleEntriesNil)
 	}
 	seen := make(map[string]bool)
+	leads := make(map[int]bool)
 	sawRandom := false
 	prev := ""
 	for i := range g.Entries {
@@ -61,6 +71,7 @@ func (g *Grant) validate() error {
 				return invalid(ruleOrder)
 			}
 			prev = e.Name
+			leads[e.Port] = true
 			if seen[e.Name] {
 				return invalid(ruleNamesDup)
 			}
@@ -70,7 +81,7 @@ func (g *Grant) validate() error {
 				return invalid(ruleRandomTwo)
 			}
 			sawRandom = true
-			if err := validRandom(e, g.Wildcard, wzone, seen); err != nil {
+			if err := validRandom(e, g.Wildcard, wzone, seen, leads); err != nil {
 				return err
 			}
 		default:
@@ -116,6 +127,9 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	if (e.Mode == ModeLink) != (e.Generation >= 1) {
 		return invalid(ruleGeneration)
 	}
+	if e.Account != nil && e.Kind == KindFixed {
+		return invalid(ruleFixedAccount)
+	}
 	if e.Account != nil {
 		if err := validAccount(*e.Account); err != nil {
 			return err
@@ -127,7 +141,7 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	return nil
 }
 
-func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bool) error {
+func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bool, leads map[int]bool) error {
 	if wildcard == "" {
 		return invalid(ruleRandomNoWild)
 	}
@@ -137,6 +151,9 @@ func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bo
 	if len(e.Names) == 0 {
 		return invalid(ruleRandomEmpty)
 	}
+	if len(e.Names) > MaxRandomNames {
+		return invalid(ruleRandomMany)
+	}
 	for i, s := range e.Names {
 		n, err := names.Parse(s)
 		if err != nil {
@@ -144,6 +161,8 @@ func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bo
 		}
 		if l, ok := n.Below(wzone); !ok || len(l) != 1 {
 			return invalid(ruleRandomName)
+		} else if !names.IsRandomLabel(l[0], names.RandomNameLen) {
+			return invalid(ruleRandomLabel)
 		}
 		if i > 0 && s <= e.Names[i-1] {
 			return invalid(ruleRandomSorted)
@@ -155,8 +174,16 @@ func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bo
 	for _, s := range e.Names {
 		seen[s] = true
 	}
-	if e.FirstPort < 1 || e.FirstPort > 65535 || e.LastPort < 1 || e.LastPort > 65535 || e.FirstPort > e.LastPort {
+	if e.FirstPort < MinBlockPort || e.FirstPort > MaxBlockPort || e.LastPort < MinBlockPort || e.LastPort > MaxBlockPort || e.FirstPort > e.LastPort {
 		return invalid(ruleRandomPorts)
+	}
+	if e.LastPort-e.FirstPort+1 > MaxPortBlock {
+		return invalid(ruleRandomBlock)
+	}
+	for p := range leads {
+		if p >= e.FirstPort && p <= e.LastPort {
+			return invalid(ruleRandomLeads)
+		}
 	}
 	return nil
 }

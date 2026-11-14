@@ -78,6 +78,17 @@ const (
 	KindRandom EntryKind = "random"
 )
 
+// Limits of a wildcard's random names (SPEC §8).
+const (
+	// MaxRandomNames is the most random names a wildcard may have.
+	MaxRandomNames = 256
+	// MinBlockPort and MaxBlockPort bound a port block.
+	MinBlockPort = 1024
+	MaxBlockPort = 65535
+	// MaxPortBlock is the most ports a block may hold.
+	MaxPortBlock = 1024
+)
+
 // Account is a local account on the private machine: its name and its number.
 type Account struct {
 	Name string `json:"name"`
@@ -115,6 +126,9 @@ type Grant struct {
 	// Wildcard is the label of the portal's wildcard, "*.<label>.<zone>", or
 	// empty if it has none.
 	Wildcard string `json:"wildcard,omitempty"`
+	// WildcardAccount is the wildcard's one account, by name and number: it
+	// owns every name under the wildcard. Present if and only if Wildcard is.
+	WildcardAccount *Account `json:"wildcard_account,omitempty"`
 	// Entries is never nil in a valid Grant; a portal with no names has an
 	// empty list, written as [].
 	Entries []Entry `json:"entries"`
@@ -131,7 +145,9 @@ type Grant struct {
 //   - Tunnel is a name whose first label is "tunnel" and which has at least
 //     one more label. The rest of it is the zone.
 //   - Serial and Signed are at least 1, and Expires is after Signed.
-//   - Wildcard, if set, is one label, is not reserved (names.Reserved).
+//   - Wildcard, if set, is one label, is not reserved (names.Reserved), and
+//     comes with a WildcardAccount, valid as an entry's Account is. Without
+//     a Wildcard there is no WildcardAccount.
 //   - Entries is not nil. Static and fixed entries come first, in ascending
 //     order of Name; at most one random entry comes last.
 //   - A static entry's Name is exactly one label under the zone; that label
@@ -140,12 +156,17 @@ type Grant struct {
 //     "<wildcard>.<zone>".
 //   - A static or fixed entry has Mode open or link; Port from 1 to 65535;
 //     Generation at least 1 if Mode is link and 0 otherwise; and an Account,
-//     if present, whose Name matches ^[a-z_][a-z0-9_-]{0,31}$ and whose UID
+//     if present (and never present on a fixed entry, which belongs to the
+//     wildcard's account), whose Name matches ^[a-z_][a-z0-9_-]{0,31}$ and whose UID
 //     is neither 0 nor 65534. Its Names, FirstPort and LastPort are empty.
 //   - The random entry needs a Wildcard. Its Names is not empty, each is
-//     exactly one label under "<wildcard>.<zone>", and they are in strictly
-//     ascending order. FirstPort and LastPort are from 1 to 65535 and
-//     FirstPort is not above LastPort. Every other field of it is empty.
+//     exactly one label under "<wildcard>.<zone>" whose own label is
+//     names.RandomNameLen characters of lower-case letters and the digits 2
+//     to 7, they are at most MaxRandomNames, and they are in strictly
+//     ascending order. FirstPort and LastPort are from 1024 to 65535,
+//     FirstPort is not above LastPort, and the block holds at most
+//     MaxPortBlock ports, none of which a static or fixed entry leads to.
+//     Every other field of it is empty.
 //   - No name appears twice in the grant, in any entry.
 //   - An entry of any other Kind is invalid.
 func (g *Grant) Validate() error {
@@ -188,4 +209,20 @@ func ParseGrant(payload []byte) (*Grant, error) {
 func Hash(payload []byte) string {
 	sum := sha256.Sum256(payload)
 	return signed.EncodeText(sum[:])
+}
+
+// Owner returns the account that owns the entry e of g: the entry's own for
+// a static name, if it has one, and the wildcard's for a fixed or random
+// entry. It returns nil if the entry has no owner. The result points into g.
+func (g *Grant) Owner(e *Entry) *Account {
+	if g == nil || e == nil {
+		return nil
+	}
+	switch e.Kind {
+	case KindStatic:
+		return e.Account
+	case KindFixed, KindRandom:
+		return g.WildcardAccount
+	}
+	return nil
 }

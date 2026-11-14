@@ -23,6 +23,44 @@ type Report struct {
 	Links        []LinkCount   `json:"links"`    // never nil; one for each link name, ascending by Name
 	Requests     []Request     `json:"requests"` // never nil; ascending by ID
 	Counts       Counts        `json:"counts"`
+
+	// Served lists each name blue serves from the grant in force, with where
+	// it leads and whose it is; never nil; ascending by Name.
+	Served []Served `json:"served"`
+	// Mapped lists each random name that is mapped; never nil; ascending by
+	// Name.
+	Mapped []Mapped `json:"mapped"`
+}
+
+// MaxServed is the most entries a report's Served may hold.
+const MaxServed = 2048
+
+// MaxMapped is the most entries a report's Mapped may hold.
+const MaxMapped = MaxRandomNames
+
+// DestPort is the destination kind of a service on 127.0.0.1 at a port. A
+// later kind (a Unix socket, with a path) adds a field to Destination, not to
+// Served.
+const DestPort = "port"
+
+// Destination is where a name leads: a kind and its value.
+type Destination struct {
+	Kind string `json:"kind"`           // only DestPort is valid for now
+	Port int    `json:"port,omitempty"` // for DestPort: from 1 to 65535
+}
+
+// Served is a name blue serves, where it leads and who owns the service.
+type Served struct {
+	Name  string      `json:"name"`
+	To    Destination `json:"to"`
+	Owner *uint32     `json:"owner,omitempty"` // the owner's number; absent if the entry has no account
+}
+
+// Mapped is a random name mapped to a port, with the account that mapped it.
+type Mapped struct {
+	Name  string  `json:"name"`
+	Port  int     `json:"port"`
+	Owner Account `json:"owner"`
 }
 
 // Held identifies a grant or statement a portal holds.
@@ -93,6 +131,13 @@ type Counts struct {
 //     lower-case hex digits; Name a valid name; Port from 1024 to 65535; Mode
 //     open or link; Account as in a grant; Made at least 1; and no more than
 //     four with the same Account.UID.
+//   - Served not nil, at most MaxServed, in ascending order of Name with no
+//     Name twice; each Name a valid name; To.Kind is "port" (any other kind
+//     is refused) and To.Port from 1 to 65535; Owner, if present, neither 0
+//     nor 65534.
+//   - Mapped not nil, at most MaxMapped, in ascending order of Name with no
+//     Name twice; each Name a valid name; Port from 1024 to 65535; Owner as
+//     an Account in a grant.
 func (r *Report) Validate() error {
 	if r == nil {
 		return invalid(ruleNil)
@@ -137,7 +182,13 @@ func (r *Report) Validate() error {
 	if err := r.validateLinks(); err != nil {
 		return err
 	}
-	return r.validateRequests()
+	if err := r.validateRequests(); err != nil {
+		return err
+	}
+	if err := r.validateServed(); err != nil {
+		return err
+	}
+	return r.validateMapped()
 }
 
 // Marshal validates r and returns its payload in the one accepted spelling.

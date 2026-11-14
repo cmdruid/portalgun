@@ -30,7 +30,12 @@ func allRules() []string {
 		ruleRequestsMany, ruleRequestID, ruleRequestDup, ruleRequestOrder,
 		ruleRequestName, ruleRequestPort, ruleRequestMode, ruleRequestMade,
 		ruleRequestUID, ruleTunnelStmt, rulePortalKeyDup, ruleStmtKey, ruleNameHeld,
-		ruleOtherPush,
+		ruleOtherPush, ruleWildcardNoAcct, ruleWildcardAcctNone, ruleFixedAccount,
+		ruleRandomMany, ruleRandomLabel, ruleRandomBlock, ruleRandomLeads,
+		ruleServedNil, ruleServedMany, ruleServedName, ruleServedDup,
+		ruleServedOrder, ruleDestKind, ruleDestPort, ruleOwnerUID, ruleMappedNil,
+		ruleMappedMany, ruleMappedName, ruleMappedDup, ruleMappedOrder,
+		ruleMappedPort,
 	}
 }
 
@@ -105,25 +110,32 @@ func newKeyText(t testing.TB) string {
 	return newEd25519(t).Public().String()
 }
 
+// Two random labels: sixteen characters of a to z and 2 to 7.
+const (
+	rname1 = "aaaaaaaaaaaaaaa2"
+	rname2 = "bbbbbbbbbbbbbbb3"
+)
+
 func validGrant(t testing.TB) *Grant {
 	t.Helper()
 	return &Grant{
-		Format:       1,
-		OldestFormat: 1,
-		Portal:       "alpha",
-		PortalKey:    newKeyText(t),
-		Tunnel:       "tunnel.example.test",
-		Serial:       7,
-		Signed:       1000,
-		Expires:      2000,
-		Wildcard:     "w",
+		Format:          1,
+		OldestFormat:    1,
+		Portal:          "alpha",
+		PortalKey:       newKeyText(t),
+		Tunnel:          "tunnel.example.test",
+		Serial:          7,
+		Signed:          1000,
+		Expires:         2000,
+		Wildcard:        "w",
+		WildcardAccount: &Account{Name: "carol", UID: 1002},
 		Entries: []Entry{
-			{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080, Generation: 1,
+			{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080, Generation: 1},
+			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000,
 				Account: &Account{Name: "alice", UID: 1000}},
-			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
 			{Kind: KindFixed, Name: "b.w.example.test", Mode: ModeOpen, Port: 8081},
 			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001, Generation: 4},
-			{Kind: KindRandom, Names: []string{"r1.w.example.test", "r2.w.example.test"}, FirstPort: 20000, LastPort: 20010},
+			{Kind: KindRandom, Names: []string{rname1 + ".w.example.test", rname2 + ".w.example.test"}, FirstPort: 20000, LastPort: 20010},
 		},
 	}
 }
@@ -168,6 +180,15 @@ func validReport(t testing.TB) *Report {
 			{ID: hexID(3), Name: "z.example.test", Port: 2002, Mode: ModeOpen, Account: Account{Name: "bob", UID: 1001}, Made: 1300},
 		},
 		Counts: Counts{GrantsRefused: 1, Displacements: 2, Alarms: 3},
+		Served: []Served{
+			{Name: "a.w.example.test", To: Destination{Kind: DestPort, Port: 8080}, Owner: uidp(1002)},
+			{Name: "app.example.test", To: Destination{Kind: DestPort, Port: 3000}, Owner: uidp(1000)},
+			{Name: "web.example.test", To: Destination{Kind: DestPort, Port: 3001}},
+		},
+		Mapped: []Mapped{
+			{Name: rname1 + ".w.example.test", Port: 20000, Owner: Account{Name: "carol", UID: 1002}},
+			{Name: rname2 + ".w.example.test", Port: 20001, Owner: Account{Name: "carol", UID: 1002}},
+		},
 	}
 }
 
@@ -254,3 +275,5 @@ func equalBytes(t *testing.T, a, b []byte) {
 		t.Fatalf("bytes differ:\n%s\n%s", a, b)
 	}
 }
+
+func uidp(n uint32) *uint32 { return &n }

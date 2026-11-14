@@ -12,7 +12,7 @@ func TestLookup(t *testing.T) {
 		Entries: []Entry{
 			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
 			{Kind: KindFixed, Name: "grafana.hive.example.test", Mode: ModeOpen, Port: 3001},
-			{Kind: KindRandom, Names: []string{"amber-otter-k7m2.hive.example.test"}, FirstPort: 20000, LastPort: 20010},
+			{Kind: KindRandom, Names: []string{"amberotterk7m2xyz.hive.example.test"}, FirstPort: 20000, LastPort: 20010},
 		},
 	}
 	rows := []struct {
@@ -25,7 +25,7 @@ func TestLookup(t *testing.T) {
 		// Proves SPEC §5: a fixed name under the wildcard is served by its entry.
 		{"grafana.hive.example.test", KindFixed, true},
 		// Proves SPEC §5: a random name in the list is served.
-		{"amber-otter-k7m2.hive.example.test", KindRandom, true},
+		{"amberotterk7m2xyz.hive.example.test", KindRandom, true},
 		// Proves SPEC §5: a name under the wildcard that was not provisioned is refused.
 		{"other.hive.example.test", "", false},
 		// Proves SPEC §5: a deeper name is not served.

@@ -108,3 +108,64 @@ func (r *Report) validateRequests() error {
 	}
 	return nil
 }
+
+func (r *Report) validateServed() error {
+	if r.Served == nil {
+		return invalid(ruleServedNil)
+	}
+	if len(r.Served) > MaxServed {
+		return invalid(ruleServedMany)
+	}
+	for i, v := range r.Served {
+		if _, err := names.Parse(v.Name); err != nil {
+			return invalid(ruleServedName)
+		}
+		if i > 0 {
+			if v.Name == r.Served[i-1].Name {
+				return invalid(ruleServedDup)
+			}
+			if v.Name < r.Served[i-1].Name {
+				return invalid(ruleServedOrder)
+			}
+		}
+		if v.To.Kind != DestPort {
+			return invalid(ruleDestKind)
+		}
+		if v.To.Port < 1 || v.To.Port > 65535 {
+			return invalid(ruleDestPort)
+		}
+		if v.Owner != nil && (*v.Owner == 0 || *v.Owner == 65534) {
+			return invalid(ruleOwnerUID)
+		}
+	}
+	return nil
+}
+
+func (r *Report) validateMapped() error {
+	if r.Mapped == nil {
+		return invalid(ruleMappedNil)
+	}
+	if len(r.Mapped) > MaxMapped {
+		return invalid(ruleMappedMany)
+	}
+	for i, m := range r.Mapped {
+		if _, err := names.Parse(m.Name); err != nil {
+			return invalid(ruleMappedName)
+		}
+		if i > 0 {
+			if m.Name == r.Mapped[i-1].Name {
+				return invalid(ruleMappedDup)
+			}
+			if m.Name < r.Mapped[i-1].Name {
+				return invalid(ruleMappedOrder)
+			}
+		}
+		if m.Port < MinBlockPort || m.Port > MaxBlockPort {
+			return invalid(ruleMappedPort)
+		}
+		if err := validAccount(m.Owner); err != nil {
+			return err
+		}
+	}
+	return nil
+}

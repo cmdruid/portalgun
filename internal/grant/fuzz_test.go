@@ -26,9 +26,24 @@ func FuzzParseGrant(f *testing.F) {
 	}
 	seedFuzz(f, valid, "tunnel")
 	empty := validGrant(f)
-	empty.Wildcard, empty.Entries = "", []Entry{}
+	empty.Wildcard, empty.WildcardAccount, empty.Entries = "", nil, []Entry{}
 	if p, err := empty.Marshal(); err == nil {
 		f.Add(p)
+	}
+	// A wildcard without its account, a fixed entry with one, an old-form
+	// random name and a block past the limit: each is refused, none may
+	// break the round trip.
+	for _, mutate := range []func(g *Grant){
+		func(g *Grant) { g.WildcardAccount = nil },
+		func(g *Grant) { g.Entries[0].Account = &Account{Name: "alice", UID: 1000} },
+		func(g *Grant) { g.Entries[4].Names[0] = "amber-otter-k7m2.w.example.test" },
+		func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 1023, 2048 },
+		func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 20000, 21023 },
+		func(g *Grant) { g.Entries[4].Names = manyRandom(256) },
+	} {
+		g := validGrant(f)
+		mutate(g)
+		f.Add(canonical(g))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g, err := ParseGrant(data)
@@ -72,6 +87,19 @@ func FuzzParseReport(f *testing.F) {
 		f.Fatal(err)
 	}
 	seedFuzz(f, valid, "grant")
+	for _, mutate := range []func(r *Report){
+		func(r *Report) { r.Served, r.Mapped = []Served{}, []Mapped{} },
+		func(r *Report) { r.Served, r.Mapped = nil, nil },
+		func(r *Report) { r.Served[0].To.Kind = "socket" },
+		func(r *Report) { r.Served[0].Owner = uidp(0) },
+		func(r *Report) { r.Mapped[0].Port = 1023 },
+		func(r *Report) { r.Served = servedN(MaxServed) },
+		func(r *Report) { r.Mapped = mappedN(MaxMapped) },
+	} {
+		r := validReport(f)
+		mutate(r)
+		f.Add(canonical(r))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := ParseReport(data)
 		if err != nil {
