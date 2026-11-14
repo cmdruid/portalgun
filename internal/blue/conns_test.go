@@ -285,7 +285,7 @@ func startSweepRace(t *testing.T) (f *fixture, port int, reached, release chan s
 // run: the certificate source is told the names to keep only after it.
 func (f *fixture) sweptFor(name string) {
 	f.t.Helper()
-	n := mustName(f.t, name)
+	n := nameSub(f.t, name)
 	testutil.Eventually(f.t, within, "the sweep for the new grant done", func() bool {
 		f.fake.mu.Lock()
 		defer f.fake.mu.Unlock()

@@ -263,13 +263,14 @@ func (p *portal) alarmAccountMoved(name string) {
 	}
 }
 
-// alarmCertificates looks at the certificate alarm of every name: those in
-// troubled have its cause, every other name it has seen before does not,
-// as judged at at.
-func (p *portal) alarmCertificates(troubled []names.Name, at time.Duration) {
+// alarmCertificates looks at the certificate alarm of every certificate:
+// those in troubled (each as certSubject.String gives it: a name, or
+// "*.<label>.<zone>") have its cause, every other it has seen before does
+// not, as judged at at.
+func (p *portal) alarmCertificates(troubled []string, at time.Duration) {
 	in := make(map[string]bool, len(troubled))
 	for _, n := range troubled {
-		in[n.String()] = true
+		in[n] = true
 	}
 	var gone []string
 	p.amu.Lock()
@@ -283,7 +284,7 @@ func (p *portal) alarmCertificates(troubled []names.Name, at time.Duration) {
 	}
 	p.amu.Unlock()
 	for _, n := range troubled {
-		p.alarmCondition(alarmCertificate, n.String(), true, at)
+		p.alarmCondition(alarmCertificate, n, true, at)
 	}
 	for _, w := range gone {
 		p.alarmCondition(alarmCertificate, w, false, at)
@@ -465,14 +466,14 @@ func (p *portal) checkAlarms() {
 		// Not running: nothing is known of certificates.
 		return
 	}
-	var troubled []names.Name
-	for _, n := range servedNames(g) {
+	var troubled []string
+	for _, n := range servedSubjects(g) {
 		var notAfter int64
 		if t, ok := certs.expiry(n); ok {
 			notAfter = t.Unix()
 		}
 		if certificateTrouble(notAfter, certs.attempts(n).failures, now) {
-			troubled = append(troubled, n)
+			troubled = append(troubled, n.String())
 		}
 	}
 	p.alarmCertificates(troubled, r.Elapsed)

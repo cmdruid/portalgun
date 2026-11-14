@@ -477,19 +477,20 @@ func TestUnservedNameSilent(t *testing.T) {
 	svc := okService(t)
 	f := startFixture(t, fixtureOpts{})
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), fixedEntry("grafana.hive.example.test", port))
+	f.sendGrant(static("app.example.test", grant.ModeOpen, port),
+		grant.Entry{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: port, Generation: 1})
 	f.waitServing("app.example.test")
 	for _, c := range []struct {
 		name  string
 		sni   string
 		proto []string
 	}{
-		// Proves SPEC §11: a name in the grant that this step does not serve gets nothing.
-		{"not served", "grafana.hive.example.test", []string{"h2", "http/1.1"}},
+		// Proves SPEC §11: a name in the grant that this step does not serve (a fixed name of mode link) gets nothing.
+		{"not served", "wiki.hive.example.test", []string{"h2", "http/1.1"}},
 		// Proves SPEC §11: a name absent from the grant gets nothing.
 		{"absent", "nope.example.test", []string{"h2", "http/1.1"}},
 		// Proves SPEC §11: a challenge hello for a name not served gets nothing.
-		{"challenge", "grafana.hive.example.test", []string{acmeTLS1}},
+		{"challenge", "wiki.hive.example.test", []string{acmeTLS1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			hello := captureHello(t, &tls.Config{ServerName: c.sni, NextProtos: c.proto, MinVersion: tls.VersionTLS12})

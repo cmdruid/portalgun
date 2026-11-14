@@ -51,6 +51,19 @@ func mustName(t testing.TB, s string) names.Name {
 	return n
 }
 
+// nameSub is the subject of the static name s's own certificate.
+func nameSub(t testing.TB, s string) certSubject {
+	t.Helper()
+	return nameSubject(mustName(t, s))
+}
+
+// wildSub is the subject of the wildcard certificate under base,
+// "*.<base>".
+func wildSub(t testing.TB, base string) certSubject {
+	t.Helper()
+	return wildcardSubject(mustName(t, base))
+}
+
 func newState(t testing.TB) *state.Dir {
 	t.Helper()
 	d, err := state.Open(filepath.Join(t.TempDir(), "state"))
@@ -315,18 +328,18 @@ type fakeCerts struct {
 	changed func()
 
 	mu    sync.Mutex
-	certs map[names.Name]*tls.Certificate
-	kept  map[names.Name]bool
-	tried map[names.Name]certAttempts
+	certs map[certSubject]*tls.Certificate
+	kept  map[certSubject]bool
+	tried map[certSubject]certAttempts
 	// issued counts the certificates issued; ups the calls of tunnelUp.
 	issued int
 	ups    int
 }
 
 // attempt records one attempt for n; the caller holds f.mu.
-func (f *fakeCerts) attempt(n names.Name, ok bool) {
+func (f *fakeCerts) attempt(n certSubject, ok bool) {
 	if f.tried == nil {
-		f.tried = map[names.Name]certAttempts{}
+		f.tried = map[certSubject]certAttempts{}
 	}
 	a := f.tried[n]
 	if f.now != nil {
@@ -341,7 +354,7 @@ func (f *fakeCerts) attempt(n names.Name, ok bool) {
 	f.tried[n] = a
 }
 
-func (f *fakeCerts) attempts(n names.Name) certAttempts {
+func (f *fakeCerts) attempts(n certSubject) certAttempts {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.tried[n]
@@ -359,7 +372,7 @@ func (f *fakeCerts) failAgain() {
 	}
 }
 
-func (f *fakeCerts) certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.Certificate, error) {
+func (f *fakeCerts) certificate(hello *tls.ClientHelloInfo, _ names.Name, n certSubject) (*tls.Certificate, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if isChallengeHello(hello) {
@@ -375,10 +388,10 @@ func (f *fakeCerts) certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.
 	return c, nil
 }
 
-func (f *fakeCerts) set(want []names.Name) {
+func (f *fakeCerts) set(want []certSubject) {
 	f.mu.Lock()
-	next := map[names.Name]*tls.Certificate{}
-	kept := map[names.Name]bool{}
+	next := map[certSubject]*tls.Certificate{}
+	kept := map[certSubject]bool{}
 	changed := false
 	for _, n := range want {
 		kept[n] = true
@@ -398,7 +411,7 @@ func (f *fakeCerts) set(want []names.Name) {
 		if life == 0 {
 			life = 30 * 24 * time.Hour
 		}
-		c, err := f.ca.issueFor(n.String(), f.key, life)
+		c, err := f.ca.issueFor(n.identifier(), f.key, life)
 		if err != nil {
 			continue
 		}
@@ -413,14 +426,14 @@ func (f *fakeCerts) set(want []names.Name) {
 	}
 }
 
-func (f *fakeCerts) has(n names.Name) bool {
+func (f *fakeCerts) has(n certSubject) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_, ok := f.certs[n]
 	return ok
 }
 
-func (f *fakeCerts) expiry(n names.Name) (time.Time, bool) {
+func (f *fakeCerts) expiry(n certSubject) (time.Time, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.certs[n]
@@ -791,6 +804,10 @@ func (f *fixture) reports() []*grant.Report {
 	f.rmu.Unlock()
 	var out []*grant.Report
 	for _, m := range msgs {
+		if m.Type == tunnel.TypeChallenge || m.Type == tunnel.TypeChallengeWithdraw {
+			// A wildcard's challenge (challengeMessages).
+			continue
+		}
 		if m.Type != tunnel.TypeReport {
 			f.t.Fatalf("blue sent a %q message after its hello", m.Type)
 		}

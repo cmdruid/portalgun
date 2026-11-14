@@ -55,6 +55,12 @@ type portal struct {
 	ran atomic.Bool
 	// up is true while the tunnel is set up.
 	up atomic.Bool
+	// tun is the tunnel now set up, or nil: the one a wildcard's challenge
+	// is sent on (challengeSolver).
+	tun atomic.Pointer[tunnel.Blue]
+	// challenges holds the challenge values sent to red and not yet
+	// confirmed.
+	challenges challengeWaits
 
 	// grant is the grant last accepted, or nil. It is in force only while
 	// blue's time is before its expiry (inForce). It is set only under mu,
@@ -295,7 +301,7 @@ func (p *portal) run(ctx context.Context) error {
 	// A grant in force from the state directory (loadStored) is served as
 	// soon as a tunnel is up: its certificates are kept across restarts.
 	if g := p.inForce(); g != nil {
-		certs.set(servedNames(g))
+		certs.set(servedSubjects(g))
 	}
 
 	actx, stop := context.WithCancel(ctx)
@@ -343,6 +349,8 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	defer tb.Close()
 	p.up.Store(true)
 	defer p.up.Store(false)
+	p.tun.Store(tb)
+	defer p.tun.CompareAndSwap(tb, nil)
 	p.log.Info("tunnel up")
 	certs.tunnelUp()
 	// The reporting goroutine reports on this tunnel at once. It takes each
@@ -481,6 +489,10 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 			// against the key red proved then; one that fails is refused
 			// and counted, and the tunnel and the statement held stay.
 			_ = p.verifyStatement(m.Envelope, tb.RedKey())
+		case tunnel.TypeChallengeServed:
+			// Red's word that its responder answers with a value: the wait
+			// for it, if blue has one, ends. The value is not logged.
+			p.challenges.served(m.Value)
 		case tunnel.TypeDisplaced:
 			// Believed only as far as this: the tunnel ends, and the next
 			// attempt waits the longest delay (reconnect).
@@ -524,7 +536,7 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 		p.log.Info("entry not served in this step", "kind", string(e.Kind), "mode", string(e.Mode), "name", e.Name)
 	}
 	if certs != nil {
-		certs.set(servedNames(g))
+		certs.set(servedSubjects(g))
 	}
 	return true
 }
@@ -535,11 +547,11 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 // that passes gets the name's certificate, offering HTTP/2 and HTTP/1.1, or,
 // if it is the authority's, the challenge certificate.
 func (p *portal) configForClient(hello *tls.ClientHelloInfo, certs certSource) (*tls.Config, error) {
-	n, _, ok := gate(hello.ServerName, p.inForce())
+	n, _, s, ok := gate(hello.ServerName, p.inForce())
 	if !ok {
 		return nil, errRefused
 	}
-	get := func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return certs.certificate(h, n) }
+	get := func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return certs.certificate(h, n, s) }
 	if isChallengeHello(hello) {
 		return &tls.Config{
 			MinVersion:     tls.VersionTLS12,
@@ -561,9 +573,14 @@ func (p *portal) serving() []names.Name {
 	if certs == nil {
 		return nil
 	}
+	g := p.inForce()
 	var out []names.Name
-	for _, n := range servedNames(p.inForce()) {
-		if certs.has(n) {
+	for _, n := range servedNames(g) {
+		e, ok := lookupServed(g, n)
+		if !ok {
+			continue
+		}
+		if s, ok := subjectOf(g, e); ok && certs.has(s) {
 			out = append(out, n)
 		}
 	}

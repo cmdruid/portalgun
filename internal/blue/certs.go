@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/mholt/acmez/v3"
 	"github.com/mholt/acmez/v3/acme"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -26,20 +28,21 @@ import (
 // through portal.newCerts.
 type certSource interface {
 	// certificate answers a hello that has passed the gate, for the checked
-	// name n: the challenge certificate if the hello is the authority's
-	// (it offers acme-tls/1 alone), and otherwise n's certificate.
-	certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.Certificate, error)
-	// set makes want the names to keep certificates for: it starts obtaining
-	// or loading those it does not keep yet, and stops keeping the others.
-	set(want []names.Name)
-	// has reports whether a certificate for n is in hand and not expired.
-	has(n names.Name) bool
-	// expiry returns when the latest certificate in hand for n that is
+	// name n, which the certificate of s serves: the challenge certificate
+	// if the hello is the authority's (it offers acme-tls/1 alone) and s is
+	// n's own, and otherwise the certificate of s.
+	certificate(hello *tls.ClientHelloInfo, n names.Name, s certSubject) (*tls.Certificate, error)
+	// set makes want the certificates to keep: it starts obtaining or
+	// loading those it does not keep yet, and stops keeping the others.
+	set(want []certSubject)
+	// has reports whether a certificate for s is in hand and not expired.
+	has(s certSubject) bool
+	// expiry returns when the latest certificate in hand for s that is
 	// valid now expires, or false if there is none.
-	expiry(n names.Name) (time.Time, bool)
+	expiry(s certSubject) (time.Time, bool)
 	// attempts returns what the source knows of its attempts to obtain or
-	// renew n's certificate in this run.
-	attempts(n names.Name) certAttempts
+	// renew the certificate of s in this run.
+	attempts(s certSubject) certAttempts
 	// tunnelUp is called each time a tunnel has come up. The source lives
 	// for the whole of Run, across tunnels; the authority's challenge can
 	// only reach blue while a tunnel is up.
@@ -53,7 +56,7 @@ type certSource interface {
 }
 
 // certAttempts is what a certificate source knows of its attempts for one
-// name. A source calls portal.certChanged whenever it changes.
+// certificate. A source calls portal.certChanged whenever it changes.
 type certAttempts struct {
 	// last is blue's time when an attempt last began; zero if none has in
 	// this run.
@@ -128,16 +131,21 @@ const certStorageDir = "certificates"
 var (
 	errNoCertificate = errors.New("blue: no certificate in hand for this name")
 	errNotChallenge  = errors.New("blue: no challenge for this name")
+	errNoConfig      = errors.New("blue: no configuration renews a certificate with these names")
 )
 
 // magic is the certmagic certificate source. Everything in it is its own:
-// its cache, config, issuer and storage, none of certmagic's package-level
-// defaults.
+// its cache, configs, issuers and storage, none of certmagic's package-level
+// defaults. One cache, one storage, one certificate key and one account
+// serve two configurations: cfg, whose issuer's only challenge is TLS-ALPN,
+// for a name's own certificate, and dnsCfg, whose issuer's only challenge
+// is DNS, solved through the tunnel (challengeSolver), for the wildcard's.
 type magic struct {
-	cache *certmagic.Cache
-	cfg   *certmagic.Config
-	log   *slog.Logger
-	now   func() time.Time
+	cache  *certmagic.Cache
+	cfg    *certmagic.Config
+	dnsCfg *certmagic.Config
+	log    *slog.Logger
+	now    func() time.Time
 
 	// ctx ends when the source stops; wg counts the goroutines it starts
 	// besides the jobs (cacheRenewed).
@@ -154,7 +162,7 @@ type magic struct {
 	// certmagic's events; changed is told of each change. amu guards tried
 	// and is never held while calling certmagic.
 	amu     sync.Mutex
-	tried   map[names.Name]certAttempts
+	tried   map[certSubject]certAttempts
 	changed func()
 
 	// held is the loopback port certmagic is told the challenge is served
@@ -192,7 +200,7 @@ func newMagic(p *portal) (certSource, error) {
 		log:     p.log,
 		now:     p.timeNow,
 		held:    held,
-		tried:   make(map[names.Name]certAttempts),
+		tried:   make(map[certSubject]certAttempts),
 		changed: p.certChanged,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
@@ -201,19 +209,30 @@ func newMagic(p *portal) (certSource, error) {
 	m.jobs.work = m.manage
 
 	zl := zapLogger(p.log)
-	var cfg *certmagic.Config
 	// The cache's maintenance looks for certificates to renew every
 	// checkEvery (SPEC §5: hourly) and renews each by the rules of
 	// certNeedsRenewal: when the authority's renewal information says, or
 	// when renewWhenLeft of its life is left, or in the library's own
-	// emergency windows. It reckons all of this by the machine's clock.
+	// emergency windows. It reckons all of this by the machine's clock. It
+	// renews each certificate with the configuration configForCert chooses.
 	m.cache = certmagic.NewCache(certmagic.CacheOptions{
-		GetConfigForCert:   func(certmagic.Certificate) (*certmagic.Config, error) { return cfg, nil },
+		GetConfigForCert:   m.configForCert,
 		RenewCheckInterval: times.checkEvery,
 		Logger:             zl,
 	})
-	cfg = certmagic.New(m.cache, certmagic.Config{
-		Storage:            &certmagic.FileStorage{Path: sd.Path()},
+	storage := &certmagic.FileStorage{Path: sd.Path()}
+	m.cfg = m.newConfig(p, storage, times, zl, nil)
+	m.dnsCfg = m.newConfig(p, storage, times, zl, challengeSolver{p: p})
+	return m, nil
+}
+
+// newConfig makes one of the source's configurations on its cache and
+// storage, with an issuer for the portal's account. With solver nil the
+// issuer's only challenge is TLS-ALPN; otherwise it is DNS, solved by
+// solver.
+func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes, zl *zap.Logger, solver acmez.Solver) *certmagic.Config {
+	cfg := certmagic.New(m.cache, certmagic.Config{
+		Storage:            storage,
 		KeySource:          keySource{key: p.keys.cert},
 		Logger:             zl,
 		OCSP:               certmagic.OCSPConfig{DisableStapling: true},
@@ -246,7 +265,7 @@ func newMagic(p *portal) (certSource, error) {
 		DisableHTTPChallenge:      true,
 		DisableDistributedSolvers: true,
 		ListenHost:                "127.0.0.1",
-		AltTLSALPNPort:            held.port,
+		AltTLSALPNPort:            m.held.port,
 		Logger:                    zl,
 	})
 	// As for the config: NewACMEIssuer copies zero fields from DefaultACME.
@@ -257,24 +276,60 @@ func newMagic(p *portal) (certSource, error) {
 		// The account Setup opened: certmagic looks it up by its key and
 		// never makes one of its own (ACMEIssuer.GetAccount). A portal set
 		// up by Init alone, without an account key, still lets certmagic
-		// make its account on first use.
+		// make its account on first use; the two issuers share one storage,
+		// whose lock on the account's registration makes it once.
 		iss.AccountKeyPEM = string(p.keys.accountPEM)
 	}
+	// A DNS solver of the issuer's own makes DNS its only challenge
+	// (certmagic's newACMEClient); without one, TLS-ALPN is. A nil solver
+	// is set explicitly: NewACMEIssuer copies DefaultACME's.
 	iss.DNS01Solver = nil
+	if solver != nil {
+		iss.DNS01Solver = solver
+	}
+	iss.DisableTLSALPNChallenge = solver != nil
 	iss.NewAccountFunc = nil
-	iss.DisableTLSALPNChallenge = false
 	iss.NotBefore, iss.NotAfter = 0, 0
 	cfg.Issuers = []certmagic.Issuer{iss}
-	m.cfg = cfg
-	return m, nil
+	return cfg
 }
 
-func (m *magic) certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.Certificate, error) {
-	// certmagic looks challenges and certificates up by the hello's server
-	// name; give it the checked name instead of what the client sent.
-	h := *hello
-	h.ServerName = n.String()
+// configForCert is the cache's GetConfigForCert: the configuration that
+// renews a certificate in the cache, chosen by the certificate's names
+// (certRoute). One with no names, or with both kinds, has none, and the
+// library leaves it alone.
+func (m *magic) configForCert(c certmagic.Certificate) (*certmagic.Config, error) {
+	wild, ok := certRoute(c.Names)
+	switch {
+	case !ok:
+		return nil, errNoConfig
+	case wild:
+		return m.dnsCfg, nil
+	}
+	return m.cfg, nil
+}
+
+// configFor is the configuration that obtains and renews the certificate of
+// s.
+func (m *magic) configFor(s certSubject) *certmagic.Config {
+	if s.wildcard {
+		return m.dnsCfg
+	}
+	return m.cfg
+}
+
+func (m *magic) certificate(hello *tls.ClientHelloInfo, n names.Name, s certSubject) (*tls.Certificate, error) {
 	if isChallengeHello(hello) {
+		// The authority validates a name's own certificate by TLS-ALPN, and
+		// a wildcard's by DNS only: a name under a wildcard has no
+		// challenge to answer.
+		if s.wildcard || s.name != n {
+			return nil, errNotChallenge
+		}
+		// certmagic looks challenges up by the hello's server name; give it
+		// the checked name instead of what the client sent.
+		h := *hello
+		h.ServerName = n.String()
 		c, err := m.cfg.GetCertificate(&h)
 		if err != nil || c == nil {
 			return nil, errNotChallenge
@@ -283,26 +338,32 @@ func (m *magic) certificate(hello *tls.ClientHelloInfo, n names.Name) (*tls.Cert
 	}
 	// The certificate is blue's choice, not the library's: while a renewal
 	// is being taken up the cache holds the old certificate and the new.
-	c, ok := m.served(n)
+	c, ok := m.served(s)
 	if !ok {
 		return nil, errNoCertificate
 	}
 	return c, nil
 }
 
-// served returns the certificate blue serves for n: of those in the cache
-// for it, the one valid now, by blue's time, that expires last.
-func (m *magic) served(n names.Name) (*tls.Certificate, bool) {
-	cs := m.cache.AllMatchingCertificates(n.String())
-	leaves := make([]*x509.Certificate, len(cs))
-	for i := range cs {
-		leaves[i] = cs[i].Leaf
+// served returns the certificate blue serves for s: of those in the cache
+// that name exactly s's identifier, the one valid now, by blue's time, that
+// expires last.
+func (m *magic) served(s certSubject) (*tls.Certificate, bool) {
+	id := s.identifier()
+	var leaves []*x509.Certificate
+	var certs []tls.Certificate
+	for _, c := range m.cache.AllMatchingCertificates(id) {
+		if !slices.Contains(c.Names, id) {
+			continue
+		}
+		leaves = append(leaves, c.Leaf)
+		certs = append(certs, c.Certificate)
 	}
 	i := latestValid(leaves, m.now())
 	if i < 0 {
 		return nil, false
 	}
-	c := cs[i].Certificate
+	c := certs[i]
 	return &c, true
 }
 
@@ -323,12 +384,12 @@ func latestValid(leaves []*x509.Certificate, now time.Time) int {
 	return best
 }
 
-func (m *magic) has(n names.Name) bool {
+func (m *magic) has(n certSubject) bool {
 	_, ok := m.served(n)
 	return ok
 }
 
-func (m *magic) expiry(n names.Name) (time.Time, bool) {
+func (m *magic) expiry(n certSubject) (time.Time, bool) {
 	c, ok := m.served(n)
 	if !ok {
 		return time.Time{}, false
@@ -339,7 +400,7 @@ func (m *magic) expiry(n names.Name) (time.Time, bool) {
 // look is what the restart rules need of n (certJobs.look): whether a valid
 // certificate is in hand and how long, by blue's time, it has left, and
 // whether the last attempt failed.
-func (m *magic) look(n names.Name) (valid bool, left time.Duration, failing bool) {
+func (m *magic) look(n certSubject) (valid bool, left time.Duration, failing bool) {
 	failing = m.attempts(n).failures > 0
 	if c, ok := m.served(n); ok {
 		return true, c.Leaf.NotAfter.Sub(m.now()), failing
@@ -347,9 +408,10 @@ func (m *magic) look(n names.Name) (valid bool, left time.Duration, failing bool
 	return false, 0, failing
 }
 
-// certmagic's events that say an attempt for a name began, succeeded or
-// failed. Each carries the name as "identifier"; the renewal events are the
-// same three, with "renewal" set.
+// certmagic's events that say an attempt for a certificate began, succeeded
+// or failed. Each carries the certificate's subject as "identifier": a name,
+// or "*.<label>.<zone>" for a wildcard; the renewal events are the same
+// three, with "renewal" set.
 const (
 	eventObtaining = "cert_obtaining"
 	eventObtained  = "cert_obtained"
@@ -369,15 +431,15 @@ func attemptEvent(event string) bool {
 // ctx is the context of the call that made the attempt: one of blue's jobs
 // (jobOf), or the library's maintenance. An event of a job blue has
 // cancelled is not counted: a restart is not a failure, and the attempt it
-// cut short fails only because it was cut short. Nor is an event for a name
-// no longer kept.
+// cut short fails only because it was cut short. Nor is an event for a
+// certificate no longer kept.
 func (m *magic) onEvent(ctx context.Context, event string, data map[string]any) error {
 	if !attemptEvent(event) || ctx.Err() != nil {
 		return nil
 	}
 	id, _ := data["identifier"].(string)
-	n, err := names.Parse(id)
-	if err != nil || !m.jobs.kept(n) {
+	n, ok := subjectFromIdentifier(id)
+	if !ok || !m.jobs.kept(n) {
 		return nil
 	}
 	if event != eventObtaining {
@@ -413,7 +475,7 @@ func (m *magic) onEvent(ctx context.Context, event string, data map[string]any) 
 	return nil
 }
 
-func (m *magic) attempts(n names.Name) certAttempts {
+func (m *magic) attempts(n certSubject) certAttempts {
 	m.amu.Lock()
 	defer m.amu.Unlock()
 	return m.tried[n]
@@ -424,14 +486,14 @@ func (m *magic) attempts(n names.Name) certAttempts {
 // its expiry. The library's maintenance, once its renewal call returns,
 // replaces the old certificate with the new one in the cache too; served
 // chooses the new one in the meantime.
-func (m *magic) cacheRenewed(n names.Name) {
+func (m *magic) cacheRenewed(n certSubject) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ctx.Err() != nil {
 		return
 	}
 	m.wg.Go(func() {
-		if _, err := m.cfg.CacheManagedCertificate(m.ctx, n.String()); err != nil {
+		if _, err := m.configFor(n).CacheManagedCertificate(m.ctx, n.identifier()); err != nil {
 			if m.ctx.Err() == nil {
 				m.log.Warn("certificate renewed but not loaded", "name", n.String())
 			}
@@ -445,7 +507,7 @@ func (m *magic) cacheRenewed(n names.Name) {
 // set makes want the names kept. A new name waits its turn (certJobs); one
 // kept that is failing with no valid certificate starts its attempts again,
 // since a new grant has arrived (restartOnChange).
-func (m *magic) set(want []names.Name) {
+func (m *magic) set(want []certSubject) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ctx.Err() != nil {
@@ -456,7 +518,7 @@ func (m *magic) set(want []names.Name) {
 		delete(m.tried, n)
 		m.amu.Unlock()
 		// Stop the cache's maintenance from renewing it.
-		m.cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: n.String()}})
+		m.cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: n.identifier()}})
 		m.log.Info("certificate no longer kept", "name", n.String())
 	}
 	m.jobs.restartChanged("new grant")
@@ -467,16 +529,17 @@ func (m *magic) set(want []names.Name) {
 // non-interactive calls, which never read standard input, and retries with
 // certmagic's own delays until ctx ends. Once the certificate is cached, the
 // cache's maintenance renews it.
-func (m *magic) manage(ctx context.Context, n names.Name) {
-	name := n.String()
-	cert, err := m.cfg.CacheManagedCertificate(ctx, name)
+func (m *magic) manage(ctx context.Context, n certSubject) {
+	name := n.identifier()
+	cfg := m.configFor(n)
+	cert, err := cfg.CacheManagedCertificate(ctx, name)
 	if err == nil {
-		if !cert.NeedsRenewal(m.cfg) {
+		if !cert.NeedsRenewal(cfg) {
 			m.log.Info("certificate loaded", "name", name)
 			m.changed()
 			return
 		}
-		if err := m.cfg.RenewCertAsync(ctx, name, false); err != nil {
+		if err := cfg.RenewCertAsync(ctx, name, false); err != nil {
 			if ctx.Err() == nil {
 				m.log.Warn("certificate not renewed", "name", name)
 			}
@@ -487,7 +550,7 @@ func (m *magic) manage(ctx context.Context, n names.Name) {
 		}
 		m.cache.Remove([]string{cert.Hash()})
 	} else {
-		if err := m.cfg.ObtainCertAsync(ctx, name); err != nil {
+		if err := cfg.ObtainCertAsync(ctx, name); err != nil {
 			if ctx.Err() == nil {
 				// The error holds what the authority said; it is not logged.
 				m.log.Warn("certificate not obtained", "name", name)
@@ -498,7 +561,7 @@ func (m *magic) manage(ctx context.Context, n names.Name) {
 			return
 		}
 	}
-	if _, err := m.cfg.CacheManagedCertificate(ctx, name); err != nil {
+	if _, err := cfg.CacheManagedCertificate(ctx, name); err != nil {
 		m.log.Warn("certificate obtained but not loaded", "name", name)
 		return
 	}

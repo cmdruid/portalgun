@@ -149,6 +149,11 @@ type Config struct {
 	// CertUrgentEvery is how often the renewal of a certificate with less
 	// than two days left, still failing, is restarted. Zero means four hours.
 	CertUrgentEvery time.Duration
+	// ChallengeWait is how long blue waits, once it has sent a wildcard's
+	// challenge value up the tunnel, for red to confirm it is served; then
+	// the attempt fails. Measured on Clock's steady time. Zero means ten
+	// seconds.
+	ChallengeWait time.Duration
 
 	// The data path's limits (SPEC §11). Zero means the value in the table
 	// of §11; a negative value is treated as zero.

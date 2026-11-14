@@ -116,11 +116,22 @@ func reason(err error) string {
 }
 
 // servedInThisStep reports whether blue serves an entry in this step: static
-// entries whose mode is open or link. A link name gets its certificate as
-// an open one does; what differs is its request path (handler.linkName).
-// Every other entry is treated as absent.
+// entries whose mode is open or link, and fixed names under the wildcard
+// whose mode is open. A link name gets its certificate as an open one does;
+// what differs is its request path (handler.linkName). A fixed name is
+// served with the wildcard's certificate (subjectOf). Every other entry
+// (a fixed name of mode link, the random names) is treated as absent.
 func servedInThisStep(e *grant.Entry) bool {
-	return e != nil && e.Kind == grant.KindStatic && (e.Mode == grant.ModeOpen || e.Mode == grant.ModeLink)
+	if e == nil {
+		return false
+	}
+	switch e.Kind {
+	case grant.KindStatic:
+		return e.Mode == grant.ModeOpen || e.Mode == grant.ModeLink
+	case grant.KindFixed:
+		return e.Mode == grant.ModeOpen
+	}
+	return false
 }
 
 // lookupServed returns the entry of g that serves n, if blue serves it.
@@ -133,17 +144,23 @@ func lookupServed(g *grant.Grant, n names.Name) (*grant.Entry, bool) {
 }
 
 // gate is the check at the handshake: the server name, exactly as the client
-// sent it, must be a valid name (names.FromHandshake) that g serves.
-func gate(serverName string, g *grant.Grant) (names.Name, *grant.Entry, bool) {
+// sent it, must be a valid name (names.FromHandshake) that g serves, with a
+// certificate blue keeps for g (subjectOf). It returns the name, its entry
+// and the subject of the certificate that serves it.
+func gate(serverName string, g *grant.Grant) (names.Name, *grant.Entry, certSubject, bool) {
 	n, err := names.FromHandshake(serverName)
 	if err != nil {
-		return names.Name{}, nil, false
+		return names.Name{}, nil, certSubject{}, false
 	}
 	e, ok := lookupServed(g, n)
 	if !ok {
-		return names.Name{}, nil, false
+		return names.Name{}, nil, certSubject{}, false
 	}
-	return n, e, true
+	s, ok := subjectOf(g, e)
+	if !ok {
+		return names.Name{}, nil, certSubject{}, false
+	}
+	return n, e, s, true
 }
 
 // servedNames lists the names g serves in this step.

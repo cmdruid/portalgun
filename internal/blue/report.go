@@ -32,7 +32,7 @@ type reportInput struct {
 	// grant is the grant in force and statement the statement held on
 	// file, each nil if there is none.
 	grant, statement *grant.Held
-	certs            []grant.Certificate // one for each name served, in any order
+	certs            []grant.Certificate // one for each certificate kept, in any order
 	links            []grant.LinkCount   // one for each link name served, in any order
 	requests         []grant.Request     // the pending requests, in any order
 }
@@ -70,8 +70,22 @@ func makeReport(in reportInput) *grant.Report {
 		r.LastRefusal = &c
 	}
 	r.Certificates = append(r.Certificates, in.certs...)
-	slices.SortFunc(r.Certificates, func(a, b grant.Certificate) int { return strings.Compare(a.Name, b.Name) })
-	r.Certificates = slices.CompactFunc(r.Certificates, func(a, b grant.Certificate) bool { return a.Name == b.Name })
+	// By name, and a name's own certificate before the wildcard under it.
+	slices.SortFunc(r.Certificates, func(a, b grant.Certificate) int {
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		switch {
+		case a.Wildcard == b.Wildcard:
+			return 0
+		case b.Wildcard:
+			return -1
+		}
+		return 1
+	})
+	r.Certificates = slices.CompactFunc(r.Certificates, func(a, b grant.Certificate) bool {
+		return a.Name == b.Name && a.Wildcard == b.Wildcard
+	})
 	r.Links = append(r.Links, in.links...)
 	slices.SortFunc(r.Links, func(a, b grant.LinkCount) int { return strings.Compare(a.Name, b.Name) })
 	r.Links = slices.CompactFunc(r.Links, func(a, b grant.LinkCount) bool { return a.Name == b.Name })
@@ -104,8 +118,10 @@ func (p *portal) currentReport() *grant.Report {
 		sh = &grant.Held{Serial: mem.Statement.Serial, Hash: mem.Statement.Hash}
 	}
 	var cs []grant.Certificate
-	for _, n := range servedNames(g) {
-		c := grant.Certificate{Name: n.String()}
+	for _, n := range servedSubjects(g) {
+		// A wildcard's certificate is reported under "<label>.<zone>",
+		// marked as the wildcard's.
+		c := grant.Certificate{Name: n.name.String(), Wildcard: n.wildcard}
 		if certs != nil {
 			if t, ok := certs.expiry(n); ok {
 				c.NotAfter = t.Unix()

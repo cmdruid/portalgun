@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
@@ -35,11 +34,11 @@ func TestCertTimes(t *testing.T) {
 	}
 }
 
-func nameList(t *testing.T, ss ...string) []names.Name {
+func nameList(t *testing.T, ss ...string) []certSubject {
 	t.Helper()
-	out := make([]names.Name, len(ss))
+	out := make([]certSubject, len(ss))
 	for i, s := range ss {
-		out[i] = mustName(t, s)
+		out[i] = nameSub(t, s)
 	}
 	return out
 }
@@ -178,7 +177,7 @@ type fakeWork struct {
 	maxOpen int
 }
 
-func (w *fakeWork) work(ctx context.Context, n names.Name) {
+func (w *fakeWork) work(ctx context.Context, n certSubject) {
 	w.mu.Lock()
 	w.ctxs[n.String()] = append(w.ctxs[n.String()], ctx)
 	w.open[ctx] = true
@@ -306,7 +305,7 @@ func (r *magicRig) hold(name string, life time.Duration) {
 func (r *magicRig) job(name string) (id uint64, waiting bool) {
 	r.m.jobs.mu.Lock()
 	defer r.m.jobs.mu.Unlock()
-	j, ok := r.m.jobs.jobs[mustName(r.t, name)]
+	j, ok := r.m.jobs.jobs[nameSub(r.t, name)]
 	if !ok {
 		r.t.Fatalf("%s not kept", name)
 	}
@@ -396,7 +395,7 @@ func TestCertRestarts(t *testing.T) {
 	}
 	// The cancelled job's attempt, cut short, is not a failure.
 	r.fail(first, a)
-	if got := r.m.attempts(mustName(t, a)); got.failures != 1 || got.lastError != certErrUnreachable {
+	if got := r.m.attempts(nameSub(t, a)); got.failures != 1 || got.lastError != certErrUnreachable {
 		t.Fatalf("after a restart a's attempts are %+v; want one failure", got)
 	}
 	rep := r.p.currentReport()
@@ -424,11 +423,11 @@ func TestCertRestarts(t *testing.T) {
 	}
 	// The restarted job's first failure counts; a success resets the count.
 	r.fail(r.w.last(t, a), a)
-	if got := r.m.attempts(mustName(t, a)).failures; got != 2 {
+	if got := r.m.attempts(nameSub(t, a)).failures; got != 2 {
 		t.Fatalf("failures %d; want 2", got)
 	}
 	r.obtain(r.w.last(t, a), a)
-	if got := r.m.attempts(mustName(t, a)); got.failures != 0 || got.lastError != "" {
+	if got := r.m.attempts(nameSub(t, a)); got.failures != 0 || got.lastError != "" {
 		t.Fatalf("after a success a's attempts are %+v", got)
 	}
 	if n := r.log.count("certificate attempts started again"); n != 2 {

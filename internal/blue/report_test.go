@@ -124,7 +124,7 @@ func TestReportFollowsChanges(t *testing.T) {
 		t.Fatal("the report's grant hash is not the one blue remembers")
 	}
 	c := r.Certificates[0]
-	exp, _ := f.fake.expiry(mustName(t, "app.example.test"))
+	exp, _ := f.fake.expiry(nameSub(t, "app.example.test"))
 	if c.Name != "app.example.test" || c.NotAfter != exp.Unix() || c.Failures != 0 || c.LastError != "" || c.LastAttempt != f.blue.impl.blueNow() {
 		t.Fatalf("certificate %+v; want expiry %d", c, exp.Unix())
 	}

@@ -4,11 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/cmdruid/portalgun/internal/names"
 )
 
 // The settings of SPEC §5, "renewal and retry, as the library allows".
@@ -41,6 +38,9 @@ type certTimes struct {
 	// urgentEvery is how often, measured, the job of a name whose
 	// certificate has less than urgentLeft is restarted while it fails.
 	urgentEvery time.Duration
+	// challengeWait is how long, measured, blue waits for red to confirm a
+	// wildcard's challenge value.
+	challengeWait time.Duration
 }
 
 func (c Config) certTimes() certTimes {
@@ -54,6 +54,7 @@ func (c Config) certTimes() certTimes {
 		atOnce:        orDefault(c.CertsAtOnce, defaultCertsAtOnce),
 		restartEvery:  orDefault(c.CertRestartEvery, defaultCertRestartEvery),
 		urgentEvery:   orDefault(c.CertUrgentEvery, defaultCertUrgentEvery),
+		challengeWait: orDefault(c.ChallengeWait, defaultChallengeWait),
 	}
 }
 
@@ -81,13 +82,13 @@ type certView struct {
 // mayStart is the rule of "a few at a time" (SPEC §5): of the names waiting
 // their turn, those that may start now, in ascending order, when holding
 // names are in their first attempt and at most atOnce may be.
-func mayStart(waiting []names.Name, holding, atOnce int) []names.Name {
+func mayStart(waiting []certSubject, holding, atOnce int) []certSubject {
 	free := atOnce - holding
 	if free <= 0 || len(waiting) == 0 {
 		return nil
 	}
 	w := slices.Clone(waiting)
-	slices.SortFunc(w, func(a, b names.Name) int { return strings.Compare(a.String(), b.String()) })
+	slices.SortFunc(w, compareSubjects)
 	return w[:min(free, len(w))]
 }
 
@@ -111,7 +112,7 @@ func restartUrgent(v certView, now, every time.Duration) bool {
 // jobRef is carried in the context of each job certJobs starts, so that the
 // library's events, which carry that context, tell which job they belong to.
 type jobRef struct {
-	name names.Name
+	name certSubject
 	id   uint64
 }
 
@@ -158,8 +159,8 @@ type certJobs struct {
 	// look tells what the restart rules need of a name: whether a valid
 	// certificate is in hand and how long it has left, and whether its
 	// attempts are failing. It is never called with mu held.
-	look func(names.Name) (valid bool, left time.Duration, failing bool)
-	work func(ctx context.Context, n names.Name)
+	look func(certSubject) (valid bool, left time.Duration, failing bool)
+	work func(ctx context.Context, n certSubject)
 	log  *slog.Logger
 
 	ctx    context.Context
@@ -167,33 +168,33 @@ type certJobs struct {
 	wg     sync.WaitGroup
 
 	mu     sync.Mutex
-	jobs   map[names.Name]*nameJob
+	jobs   map[certSubject]*nameJob
 	nextID uint64
 }
 
 func newCertJobs(times certTimes, elapsed func() time.Duration, log *slog.Logger) *certJobs {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &certJobs{times: times, elapsed: elapsed, log: log, ctx: ctx, cancel: cancel, jobs: make(map[names.Name]*nameJob)}
+	return &certJobs{times: times, elapsed: elapsed, log: log, ctx: ctx, cancel: cancel, jobs: make(map[certSubject]*nameJob)}
 }
 
 // set makes want the names kept: a new one waits its turn; one no longer
 // wanted is forgotten, its job cancelled if it has one. It returns the names
 // forgotten. It starts nothing: the caller decides the restarts a new grant
 // brings (restartChanged) and then the names that start, all in one order.
-func (s *certJobs) set(want []names.Name) []names.Name {
+func (s *certJobs) set(want []certSubject) []certSubject {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil {
 		return nil
 	}
-	keep := make(map[names.Name]bool, len(want))
+	keep := make(map[certSubject]bool, len(want))
 	for _, n := range want {
 		keep[n] = true
 		if _, ok := s.jobs[n]; !ok {
 			s.jobs[n] = &nameJob{waiting: true}
 		}
 	}
-	var gone []names.Name
+	var gone []certSubject
 	for n, j := range s.jobs {
 		if keep[n] {
 			continue
@@ -215,7 +216,7 @@ func (s *certJobs) admit() {
 }
 
 // kept reports whether n is one of the names kept.
-func (s *certJobs) kept(n names.Name) bool {
+func (s *certJobs) kept(n certSubject) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.jobs[n]
@@ -228,7 +229,7 @@ func (s *certJobs) admitLocked() {
 		return
 	}
 	holding := 0
-	var waiting []names.Name
+	var waiting []certSubject
 	for n, j := range s.jobs {
 		if j.holds {
 			holding++
@@ -243,7 +244,7 @@ func (s *certJobs) admitLocked() {
 }
 
 // startLocked starts a job for n. The caller holds mu.
-func (s *certJobs) startLocked(n names.Name, j *nameJob) {
+func (s *certJobs) startLocked(n certSubject, j *nameJob) {
 	s.nextID++
 	id := s.nextID
 	ctx, cancel := context.WithCancel(context.WithValue(s.ctx, jobKey{}, jobRef{name: n, id: id}))
@@ -256,7 +257,7 @@ func (s *certJobs) startLocked(n names.Name, j *nameJob) {
 }
 
 // ended is told that job id of n has returned.
-func (s *certJobs) ended(n names.Name, id uint64) {
+func (s *certJobs) ended(n certSubject, id uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, ok := s.jobs[n]
@@ -286,9 +287,9 @@ func (s *certJobs) attemptEnded(ctx context.Context) {
 }
 
 // views returns what the restart rules know of every name kept.
-func (s *certJobs) views() map[names.Name]certView {
+func (s *certJobs) views() map[certSubject]certView {
 	s.mu.Lock()
-	out := make(map[names.Name]certView, len(s.jobs))
+	out := make(map[certSubject]certView, len(s.jobs))
 	for n, j := range s.jobs {
 		out[n] = certView{
 			waiting: j.waiting, restarted: j.restarted, lastRestart: j.lastRestart,
@@ -347,7 +348,7 @@ func (s *certJobs) restartUrgent() {
 // for a new one, if mark (called with mu held, on n's state as it is then)
 // agrees; mark records the restart. Nothing of the attempts is changed: a
 // restart is not a failure.
-func (s *certJobs) restart(n names.Name, reason string, mark func(*nameJob) bool) {
+func (s *certJobs) restart(n certSubject, reason string, mark func(*nameJob) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil {

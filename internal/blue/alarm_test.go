@@ -312,7 +312,7 @@ func TestAlarmCertificateFailing(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink), fake: func(fc *fakeCerts) { fc.failing = true }})
 	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
-	testutil.Eventually(t, within, "one failure", func() bool { return f.fake.attempts(mustName(t, "app.example.test")).failures == 1 })
+	testutil.Eventually(t, within, "one failure", func() bool { return f.fake.attempts(nameSub(t, "app.example.test")).failures == 1 })
 	f.fake.failAgain()
 	f.blue.impl.checkAlarms()
 	if raised(f.log, alarmCertificate, "app.example.test") != 0 {

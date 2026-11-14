@@ -116,7 +116,7 @@ func TestRenewalReplacesCertificate(t *testing.T) {
 	})
 
 	m := currentMagic(t, f)
-	n := mustName(t, name)
+	n := nameSub(t, name)
 	testutil.Eventually(t, time.Minute, "a renewed certificate in hand", func() bool {
 		exp, ok := m.expiry(n)
 		return ok && exp.After(first.NotAfter)

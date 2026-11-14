@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
@@ -63,7 +62,7 @@ func TestTLSVersionFloor(t *testing.T) {
 // Proves SPEC §5 "Certificates": a certificate is asked for when a name is granted, before any visitor, and never because a visitor arrived.
 func TestCertificateAskedAtTheGrantNotTheVisitor(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
-	granted := mustName(t, "app.example.test")
+	granted := nameSub(t, "app.example.test")
 	svc := okService(t)
 	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
 	// Asked for at the grant: no visitor has come yet.
@@ -77,10 +76,10 @@ func TestCertificateAskedAtTheGrantNotTheVisitor(t *testing.T) {
 	}
 	f.waitServing("app.example.test")
 
-	snapshot := func() (map[names.Name]bool, map[names.Name]certAttempts, int) {
+	snapshot := func() (map[certSubject]bool, map[certSubject]certAttempts, int) {
 		f.fake.mu.Lock()
 		defer f.fake.mu.Unlock()
-		kept, tried := map[names.Name]bool{}, map[names.Name]certAttempts{}
+		kept, tried := map[certSubject]bool{}, map[certSubject]certAttempts{}
 		for k, v := range f.fake.kept {
 			kept[k] = v
 		}

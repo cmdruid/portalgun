@@ -143,6 +143,7 @@ func TestGate(t *testing.T) {
 		static("app.example.test", grant.ModeOpen, 8080),
 		static("secret.example.test", grant.ModeLink, 8081),
 		fixedEntry("grafana.hive.example.test", 3000),
+		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3001, Generation: 1},
 		{Kind: grant.KindRandom, Names: []string{"amber-otter-k7m2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
 	}, nil)
 	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
@@ -153,6 +154,16 @@ func TestGate(t *testing.T) {
 		name, sni string
 		ok        bool
 	}{
+		// Proves SPEC §5: a fixed name under the wildcard, of mode open, passes the handshake, with the wildcard's certificate.
+		{"fixed", "grafana.hive.example.test", true},
+		// Proves SPEC §5: a fixed name of mode link is not served in this step.
+		{"fixed link", "wiki.hive.example.test", false},
+		// Proves SPEC §5: a name under the wildcard that is neither fixed nor random is not provisioned.
+		{"unprovisioned under wildcard", "other.hive.example.test", false},
+		// Proves SPEC §5: a name deeper than one label under the wildcard is not served.
+		{"deeper", "x.grafana.hive.example.test", false},
+		// Proves SPEC §5: the wildcard's own label is not a name served.
+		{"bare label", "hive.example.test", false},
 		// Proves SPEC §5: a static open name of the grant passes the handshake.
 		{"static open", "app.example.test", true},
 		// Proves SPEC §5: names are compared after lowering ASCII letters.
@@ -161,8 +172,6 @@ func TestGate(t *testing.T) {
 		{"ungranted", "other.example.test", false},
 		// Proves SPEC §6: a static entry whose mode is link passes the handshake, as an open one does.
 		{"link", "secret.example.test", true},
-		// Proves SPEC §5: a fixed entry is not served in this step.
-		{"fixed", "grafana.hive.example.test", false},
 		// Proves SPEC §5: a random name is not served in this step.
 		{"random", "amber-otter-k7m2.hive.example.test", false},
 		// Proves SPEC §5: a server name with a line break is refused before it is used.
@@ -184,21 +193,24 @@ func TestGate(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			n, e, ok := gate(c.sni, g)
+			n, e, s, ok := gate(c.sni, g)
 			if ok != c.ok {
 				t.Fatalf("gate(%q) = %v; want %v", c.sni, ok, c.ok)
 			}
-			want, port := "app.example.test", 8080
-			if c.name == "link" {
-				want, port = "secret.example.test", 8081
+			want, port, sub := "app.example.test", 8080, nameSub(t, "app.example.test")
+			switch c.name {
+			case "link":
+				want, port, sub = "secret.example.test", 8081, nameSub(t, "secret.example.test")
+			case "fixed":
+				want, port, sub = "grafana.hive.example.test", 3000, wildSub(t, "hive.example.test")
 			}
-			if ok && (n.String() != want || e.Port != port) {
-				t.Fatalf("gate gave %q port %d", n, e.Port)
+			if ok && (n.String() != want || e.Port != port || s != sub) {
+				t.Fatalf("gate gave %q port %d certificate %s", n, e.Port, s)
 			}
 		})
 	}
 	// Proves SPEC §5: with no grant in force, nothing is served.
-	if _, _, ok := gate("app.example.test", nil); ok {
+	if _, _, _, ok := gate("app.example.test", nil); ok {
 		t.Fatal("served with no grant")
 	}
 }
