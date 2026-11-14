@@ -78,10 +78,21 @@ There is no default, and the unspecified address is refused: a local
 resolver may hold port 53 elsewhere on the machine.
 Without it red answers no DNS, and a grant with a wildcard is logged once as
 one whose wildcards cannot get certificates.
-The responder answers each source (an IPv4 address, or an IPv6 /64) at most
-20 times a second, and beyond that gives a truncated answer over UDP and
-closes a TCP connection; it holds at most 64 TCP connections, 4 from one
-source, each for at most 5 seconds or 8 questions.
+The responder answers each source at most 20 times a second over UDP, and
+20 times a second over TCP, counted apart, so that questions forged in a
+source's name over UDP never spend its TCP answers.
+Over UDP a source is an IPv4 address or an IPv6 /64; over TCP an IPv4
+address or an IPv6 /48.
+Each count holds at most 4096 sources; a source new to the UDP count while
+it is full of sources heard within the last second waits out that second.
+All UDP sources together get at most 100 full answers at challenge names a
+second.
+Beyond any of these a UDP question gets a truncated answer, which sends a
+real resolver to TCP, and is never left unanswered; over TCP the connection
+is closed.
+It holds at most 256 TCP connections, 4 from one source, each closed if its
+first question has not come whole within 1 second, and otherwise after
+5 seconds or 8 questions.
 It never answers a response, an update or a notify, refuses ANY and zone
 transfers, offers no recursion, ignores EDNS, and sends no answer longer than
 512 bytes; a refusal or a truncated answer is never longer than its question,
@@ -128,12 +139,21 @@ gives the address for
 The operator writes it on the host and restarts the service.
 Without the file red answers no DNS, and wildcards get no certificates.
 Port 53 must be open over UDP and TCP in the host's firewall.
-A host prepared before the responder existed lacks the unit and the firewall
-rules for it: its operator runs
+The firewall that
+.B portalgun red init
+installs keeps UDP to and from port 53 out of connection tracking and does
+not limit it; a rule set of the host's own that accepts packets by their
+connection state must accept untracked ones on UDP port 53, or accept the
+port by number.
+A host prepared before the responder existed, or before its UDP was left
+untracked, lacks the unit or the firewall rules for it: its operator runs
 .B portalgun red init
 again, because
 .B portalgun red upgrade
 refuses such a host.
+If the address cannot be bound when red starts (it is in use for a
+moment), red logs so once and tries again while it runs, and logs when the
+responder is open.
 .SH EXIT STATUS
 .TP
 .B 0

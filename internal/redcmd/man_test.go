@@ -96,6 +96,36 @@ func TestManPageResponderAlwaysAnswers(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8 ("The responder's limits"): the page of portal-red states
+// the responder's limits as they are: UDP and TCP counted apart, the IPv6
+// prefixes, the count of sources, the budget of full UDP answers, the
+// truncated answer never silence, 256 TCP connections, 4 from one source, a
+// second for the first question, 5 seconds or 8 questions; and the firewall
+// leaves UDP port 53 untracked and unlimited. It no longer states 64
+// connections.
+func TestManPageHoldsTheResponderLimits(t *testing.T) {
+	page := manText(t, "portal-red.8")
+	for _, want := range []string{
+		"at most 20 times a second over UDP, and 20 times a second over TCP, counted apart",
+		"Over UDP a source is an IPv4 address or an IPv6 /64; over TCP an IPv4 address or an IPv6 /48.",
+		"Each count holds at most 4096 sources",
+		"at most 100 full answers at challenge names a second",
+		"is never left unanswered",
+		"at most 256 TCP connections, 4 from one source",
+		"first question has not come whole within 1 second",
+		"5 seconds or 8 questions",
+		"out of connection tracking and does not limit it",
+		"tries again while it runs",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+	if strings.Contains(page, "64 TCP connections") {
+		t.Error("the page still states 64 TCP connections")
+	}
+}
+
 // Proves SPEC §8 ("Where the responder listens"): the page of portal-red
 // holds the file that the unit reads for the responder's address, the line
 // in it, port 53 and the refusal of `red upgrade` for a host prepared before
