@@ -56,8 +56,22 @@ func TestAnswer(t *testing.T) {
 		{"cname at challenge name", nameW, dns.TypeCNAME, dns.ClassINET, held, dns.RcodeSuccess, nil},
 		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer.
 		{"caa at challenge name", nameW, dns.TypeCAA, dns.ClassINET, held, dns.RcodeSuccess, nil},
-		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer.
-		{"any at challenge name", nameW, dns.TypeANY, dns.ClassINET, held, dns.RcodeSuccess, nil},
+		// Proves SPEC §8: a question for ANY is refused, even at a challenge name.
+		{"any at challenge name", nameW, dns.TypeANY, dns.ClassINET, held, dns.RcodeRefused, nil},
+		// Proves SPEC §8: a question for a zone transfer is refused, even at a challenge name.
+		{"axfr at challenge name", nameW, dns.TypeAXFR, dns.ClassINET, held, dns.RcodeRefused, nil},
+		// Proves SPEC §8: a question for a zone transfer is refused, even at a challenge name.
+		{"ixfr at challenge name", nameW, dns.TypeIXFR, dns.ClassINET, held, dns.RcodeRefused, nil},
+		// Proves SPEC §8: a question for a meta type is refused, even at a challenge name.
+		{"maila at challenge name", nameW, dns.TypeMAILA, dns.ClassINET, held, dns.RcodeRefused, nil},
+		// Proves SPEC §8: a question for a meta type is refused, even at a challenge name.
+		{"tsig at challenge name", nameW, dns.TypeTSIG, dns.ClassINET, held, dns.RcodeRefused, nil},
+		// Proves SPEC §8: a question for a meta type is refused, even at a challenge name.
+		{"opt at challenge name", nameW, dns.TypeOPT, dns.ClassINET, held, dns.RcodeRefused, nil},
+		// Proves SPEC §8: a type above the meta range is an ordinary kind of record: an empty answer.
+		{"type 256 at challenge name", nameW, 256, dns.ClassINET, held, dns.RcodeSuccess, nil},
+		// Proves SPEC §8: a type below the meta range is an ordinary kind of record: an empty answer.
+		{"type 127 at challenge name", nameW, 127, dns.ClassINET, held, dns.RcodeSuccess, nil},
 		// Proves SPEC §8: every name below a challenge name is refused.
 		{"txt below", "a." + nameW, dns.TypeTXT, dns.ClassINET, held, dns.RcodeRefused, nil},
 		// Proves SPEC §8: every name below a challenge name is refused.

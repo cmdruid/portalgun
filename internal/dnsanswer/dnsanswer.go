@@ -32,13 +32,14 @@ type Held map[string][]string
 //     a lifetime of TTL, for each value held for it, or none if none is held,
 //     with the code NOERROR.
 //   - Any other type at a challenge name gets no records and NOERROR.
-//   - Every other name, every name below a challenge name, and every class
-//     but IN is REFUSED, with no records.
+//   - Every other name, every name below a challenge name, every class but
+//     IN, and every type that is not a kind of record (Meta: ANY, the zone
+//     transfers AXFR and IXFR, and the rest) is REFUSED, with no records.
 //
 // Names are compared without regard to letter case; the records carry q's own
 // spelling of the name.
 func Answer(q dns.Question, held Held) (rcode int, answer []dns.RR) {
-	if q.Qclass != dns.ClassINET {
+	if q.Qclass != dns.ClassINET || Meta(q.Qtype) {
 		return dns.RcodeRefused, nil
 	}
 	name := fqdn(q.Name)
@@ -63,6 +64,15 @@ func Answer(q dns.Question, held Held) (rcode int, answer []dns.RR) {
 		})
 	}
 	return dns.RcodeSuccess, answer
+}
+
+// Meta reports whether a question's type asks for something other than one
+// kind of record, and is refused wherever it is asked: OPT (41), and every
+// type from 128 to 255, the range RFC 6895 keeps for questions and meta
+// types, which holds TKEY, TSIG, the zone transfers IXFR and AXFR, MAILB,
+// MAILA and ANY.
+func Meta(qtype uint16) bool {
+	return qtype == dns.TypeOPT || (qtype >= 128 && qtype <= 255)
 }
 
 // Name returns the challenge name for a wildcard's label in a zone, fully
