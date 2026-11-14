@@ -2778,6 +2778,74 @@ message.*
   sockets, where the kernel answers it at no cost, and with a spike on
   asking the kernel about one connection directly.
 
+*Proposed: what building steps C3 to C5 settled (2026-11-14),* where the
+points above are silent.
+
+- **The pass over owners.** Every fifteen seconds blue reads the kernel's
+  tables of sockets once and checks every port that a name with an owner
+  leads to, sixteen at a time, the whole pass within five seconds. A name
+  whose port another account now holds stops being served, its
+  connections are closed, and a mapping to it is dropped. A port whose
+  check does not finish in the pass, or a table that cannot be read,
+  changes nothing in that pass and raises the alarm `owner unknown`: a
+  bystander who can slow the check must not be able to end a name by it.
+  A name ended this way raises `owner taken <name>`.
+- **Nothing with an owner is served before it is judged.** When blue
+  starts, and when a grant brings a name with an owner, the check runs
+  first. A mapping restored from blue's state whose port another account
+  holds is never served.
+- **The tables are read as a stream,** keeping only the rows a check
+  needs, up to 256 MiB. A table larger than that is one that cannot be
+  read. The bound stands well above what an account can make the kernel
+  hold in sockets it has left behind.
+- **Mappings are kept in a file of blue's state** beside the links,
+  written before `map` answers. One that cannot be written refuses the
+  `map`; one that cannot be read at start serves no random name and
+  raises `mappings unread`.
+- **`register` under a wildcard.** The wildcard's account, and no other,
+  may ask for one label directly under the wildcard's label, not reserved
+  and not held. Every other rule of `register` is unchanged.
+- **A wildcard's probe.** `name verify` asks for
+  `probe.<label>.<zone>`, a name that is never provisioned, so that a
+  wildcard address record cannot stand in for the delegation.
+- **Where the responder listens.** `portal-red run --listen-dns
+  <address>:53`, with no default: without it red opens no DNS listener
+  and says once that wildcards cannot get certificates. On the public
+  host the unit reads the address from `/etc/portal-red/dns.conf`. The
+  host's firewall admits port 53 at fifty new questions a second.
+- **The responder's own records.** At a challenge name, a question for
+  the name servers or the start of authority gets the delegation's own
+  record, so that a validator that checks the delegation is satisfied;
+  such an answer is never longer than its question by more than the one
+  record. A refusal is never longer than its question.
+- **`red upgrade` refuses a host whose units or firewall rules are not
+  those this version needs.** A host prepared before the responder
+  existed is prepared again with `red init`.
+
+*The review of `map` from the private machine (2026-11-14).* An
+independent reader with three accounts on the private machine, none of
+them the wildcard's, tried to end, take or blind another account's names.
+
+- *Found and fixed, each from a test that failed first.* A pass could be
+  stretched to minutes by ports that accept and never answer, so that a
+  taken port stayed served: the pass is now bounded as above. A flood of
+  sockets made the table larger than blue would read, which ended every
+  name: the table is now read as a stream. After a restart a restored
+  mapping was served for up to one pass before it was judged: the check
+  now runs first.
+- *Open, for the owner.* `register` and `map` require that every socket
+  listening on the port, on any address, is the asker's. Blue connects to
+  `127.0.0.1` only, so a listener on another address never receives a
+  name's traffic; but any account can bind one and so end another
+  account's mapping, or hold its request back. The proposal is to judge
+  only the socket that takes blue's connection.
+- *Recorded, not prevented.* The wildcard's account can run a service on
+  its own port that relays to another account's port on loopback, as any
+  account on the machine can connect to any loopback port. Portalgun does
+  not make a neighbour's service reachable that was not already
+  reachable to that account; what the account publishes under its names
+  is its own doing, and the admin sees the mapping.
+
 *What a door name is worth.* It keeps out whoever scans the internet or
 reads the logs of certificates, and nobody else. Someone on the network
 path reads it in each handshake; every resolver the client asks keeps
