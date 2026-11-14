@@ -421,9 +421,11 @@ delegation, and a second certificate account refused the wildcard.
 **What changes, and what does not.** Red gains a DNS responder and one
 tunnel message; blue gains the DNS challenge and serving under a
 wildcard; the admin gains the wildcard forms of `name add` and `name
-verify`. The grant and the report already carry wildcards, fixed names
-and random names, and `grant.Lookup` already matches them, so no signed
-structure changes. Red's code changes, so the public host is redeployed.
+verify`. The grant already carries wildcards, fixed names and random
+names, and `grant.Lookup` already matches them. The report gains what
+the admin must see: destinations and mappings (SPEC §8, "Standing
+rules"). Red's code changes, so the public host is redeployed. Every
+step follows what the audit of the unbuilt parts wrote into SPEC §8.
 
 **Dependencies.** None new: the DNS library is decided and pinned
 (miekg/dns, SPEC §15), and the certificate library already obtained a

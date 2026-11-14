@@ -2625,6 +2625,79 @@ the older text is to be brought into line.
 - **A door name's secret is its first label,** under an ordinary
   wildcard: `<random>.<label>.<zone>`. The wildcard's own label is public.
 
+**What an audit of the unbuilt parts found (2026-11-13).** An independent
+reader went through everything not yet built against the rules above and
+against what phase B's reviews found. Where the rules decide, the answer
+is written here and overrides the older text it names; the builders of
+phases C and K follow these.
+
+*Older text that the rules overrule.*
+
+- §5 and §9 say `map` and `unmap` work "for anyone the socket admits".
+  They are the port's owner's (rule 2).
+- An `open` random name must never be mapped onto the destination of a
+  protected name, nor a port block granted that holds one: that would
+  change who may pass (rule 1). Blue refuses the mapping and the admin
+  the block.
+- §5 has blue close names never provisioned under a wildcard "as red
+  does". Red holds the grant and sees the name, so red refuses them
+  itself, and deeper names too (rule 5).
+- A door name is not a secret in the sense of rule 6: red matches it, the
+  grant and the registry hold it, and red's log may show it. It is an
+  **unlisted name**. `portal-blue names` shows it only to its account and
+  to root.
+- The report (§10) gains each served name's destination and its owner's
+  number, the mappings with their owners, and how many keys are live for
+  each name (rule 4). This is a change to a signed structure, made before
+  the first release.
+
+*Silences that the rules answer.*
+
+- **The owner is checked at every connection to a destination, not only
+  when a name is attached** (rule 2): for a port, by finding blue's own
+  connection in the kernel's table as `register` does; for a socket, by
+  asking the kernel who is at the other end. A service that is down
+  cannot have its traffic taken by whoever binds its port. This brings
+  forward what §6 left as "later".
+- **Keys follow links in everything that keeps a revocation true:** a
+  generation for each protected entry, never used twice; each key records
+  the entry it was made under; a keys file whose keys lack the record is
+  refused whole; `portalgun key revoke --all <name>` beside the one for
+  links; `key new --payload-file`.
+- **A narrow route compares the path as text.** A path that is not
+  already in its plainest form (a `.` or `..` segment, `//`, an escaped
+  `/`, `.` or `%`, a backslash, an absolute form, `*`) is refused, and
+  what is forwarded is exactly what was compared. An upgrade is refused
+  on a key's request unless the route allows it.
+- **A key in an address must not travel on.** Blue removes `Referer` from
+  a key's request and adds `Referrer-Policy: no-referrer` to its answer.
+  The help text tells clients to keep the address out of their logs.
+- **A socket in the abstract namespace is refused:** it has no
+  permissions to check. So is one whose owner cannot be named (rule 7).
+- **A mapping records its owner by name and number** and is dropped when
+  either changes or when the block moves away from its port. The admin
+  refuses two entries with different accounts on one destination.
+- **Random names lead to ports in their block only,** not to sockets.
+- **The admin makes a door name's label itself:** it is never typed.
+- **Restoring (`reconcile`, §4) confirms every protected name, fixed
+  name and list of random names,** not only `link` names.
+- **A hostile public host can hold back a grant that ends keys,** for as
+  long as it can for links.
+- **`red upgrade` is run only against a host not suspected,** under the
+  login rules of `red init`. A new binary gives a compromised host
+  nothing, and the hash it prints proves nothing.
+
+*What a door name is worth.* It keeps out whoever scans the internet or
+reads the logs of certificates, and nobody else. Someone on the network
+path reads it in each handshake; every resolver the client asks keeps
+it. Red, the admin and the name's account know it. So the claim is
+narrower than "strangers' bytes never reach the private machine": they
+do not reach **this service**. The key is what stops everyone else.
+What keeps the public host from obtaining a wildcard's certificate
+itself, now that it answers the challenge, is one thing: the CAA record
+on the label naming the portal's account, which red cannot change, under
+a signed zone.
+
 The threat this design is built against is **takeover of administration**:
 an attacker gaining the power to create names, enrol portals or decide
 who owns a name. The second is **the public host reading or altering traffic**.
