@@ -4,7 +4,8 @@
 #   install-blue.sh --remove [--purge]
 # Safe to run again. It does not enable or start the service, but it
 # restarts a running one when the account's group list changed (the group
-# portal-blue-sock, for the directory of sockets). The directory of sockets,
+# portal-blue-sock, for the directory of sockets) or when the mount of that
+# directory was replaced. The directory of sockets,
 # /run/portal-blue-sockets, is a small tmpfs mount of its own, from a mount
 # unit this script writes.
 set -eu
@@ -93,7 +94,7 @@ install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$STATE"
 
 # The directory of sockets: a small tmpfs mount of its own, before the service unit that names it.
 . "$HERE/portal-blue-sockets-mount.sh"
-sockets_mount_make
+sockets_mount_make || die "the directory of sockets is not in order; stopped"
 
 install -o root -g root -m 0644 "$HERE/portal-blue.service" "$UNIT"
 if command -v systemd-analyze >/dev/null 2>&1; then
@@ -108,6 +109,16 @@ systemctl daemon-reload
 if [ "$regroup" = yes ] && systemctl is-active --quiet portal-blue.service; then
 	systemctl restart portal-blue.service
 	echo "restarted portal-blue: its account is now in the group $SOCKGROUP"
+	restarted=yes
+else
+	restarted=no
+fi
+if [ "$SOCKETS_MOUNT_REPLACED" = yes ]; then
+	if [ "$restarted" = no ] && systemctl is-active --quiet portal-blue.service; then
+		systemctl restart portal-blue.service
+		echo "restarted portal-blue: the mount of $SOCKDIR was replaced"
+	fi
+	echo "install-blue: the mount of $SOCKDIR was replaced and its sockets are gone: every service with a socket in that directory must be restarted to bind in the new mount" >&2
 fi
 
 cat <<NEXT
