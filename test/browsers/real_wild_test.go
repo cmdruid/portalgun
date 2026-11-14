@@ -54,7 +54,7 @@ func TestRealWildcardBrowsers(t *testing.T) {
 		return v
 	}
 	nameA, nameB := get("REAL_WILD_NAME_A"), get("REAL_WILD_NAME_B")
-	rootFile := get("REAL_CA_ROOT")
+	rootFile := realEnv(t, "REAL_CA_ROOT")
 	roots, err := os.ReadFile(rootFile)
 	if err != nil {
 		t.Fatalf("REAL_CA_ROOT: %v", err)
