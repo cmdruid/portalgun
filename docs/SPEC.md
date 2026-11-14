@@ -2887,6 +2887,27 @@ only for wildcards already in a grant.
   wildcard yet. *What it gains beside verification.* An asker can no
   longer tell which labels are wildcards by which questions are refused.
 
+*Proposed: whose a connection is, before it is accepted (2026-11-14).*
+Found on the real machines: `map` was refused about one time in five.
+
+- **Until a service accepts a connection, the kernel does not say whose
+  it is.** The socket at the other end of blue's connection shows no
+  owner (the number 0) while it waits to be accepted, and the service's
+  account only after. The text of phase B, and the code, took it to show
+  the owner at once, and so read a service that had not yet accepted as
+  root's, which is "another account's".
+- **No owner means not known yet, never another account.** Blue reads the
+  tables again after a pause of 50 ms, at most twenty times and within
+  the port's wait, with its connection held open. If no owner shows,
+  `register` and `map` are refused; in the pass the name is held, and a
+  mapping is not ended. Only a row of another account, not root, ends a
+  mapping or marks a name taken. Root is never an asker and never a
+  name's account, so a service of root's is refused or held for good.
+- **A port that does not accept is checked last in the next pass,** as a
+  slow one is, and cannot hold the others back.
+- Rows of connections already closed are not read: blue's connection is
+  open, so its other end is never one of them.
+
 *The review of `map` from the private machine (2026-11-14).* An
 independent reader with three accounts on the private machine, none of
 them the wildcard's, tried to end, take or blind another account's names.
