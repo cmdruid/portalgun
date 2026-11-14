@@ -162,6 +162,31 @@ func parseRedInit(rest []string) parsed {
 	}}
 }
 
+func parseRedUpgrade(rest []string) parsed {
+	fs := newFlagSet("red upgrade")
+	binary := fs.String("binary", "", "")
+	sshConfig := fs.String("ssh-config", "", "")
+	show := fs.Bool("show", false, "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 2 || *binary == "" && !*show {
+		return usageErr("")
+	}
+	a := redUpgradeArgs{name: pos[0], login: pos[1], binary: *binary, sshConfig: *sshConfig}
+	if *show {
+		return parsed{local: true, act: func(r *runner) int {
+			if !names.ValidLabel(a.name) {
+				return r.fail("refused: the red portal's name is not valid")
+			}
+			if !validLogin(a.login) {
+				return r.fail("refused: the login is not one this program gives to ssh (letters, digits and . _ - @ : only, not beginning with -)")
+			}
+			showUpgrade(r.env.Stdout)
+			return exitOK
+		}}
+	}
+	return parsed{act: func(r *runner) int { return r.redUpgrade(a) }}
+}
+
 func parseRedShow(rest []string) parsed {
 	return parseOne(rest, func(r *runner, arg string) int {
 		red, err := r.reg.GetRed(arg)

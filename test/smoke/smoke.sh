@@ -185,6 +185,18 @@ step "red init --prepared"
 portalgun red init red1 "$RED_SSH_DESTINATION" --zone "$ZONE" --prepared "$TUNNEL_KEY" >/dev/null
 ok "portalgun knows the tunnel key and pushed"
 
+# This red was prepared by hand, so red upgrade, which needs the host red
+# init prepared and the SSH key it recorded, refuses it before any session.
+step "red upgrade"
+out=$(portalgun red upgrade red1 "$RED_SSH_DESTINATION" --show)
+grep -qF 'portalgun red upgrade' <<<"$out"
+if portalgun red upgrade red1 "$RED_SSH_DESTINATION" --binary "$BIN/portal-red" 2>"$WORK/upgrade.err"; then
+	echo "smoke: red upgrade took a red prepared by hand" >&2
+	exit 1
+fi
+grep -qF 'was not prepared by `red init`' "$WORK/upgrade.err"
+ok "portalgun red upgrade shows what it runs, and refuses a red prepared by hand"
+
 step "red show"
 INVITE=$(portalgun red show red1)
 [ -n "$INVITE" ]

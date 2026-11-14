@@ -54,6 +54,7 @@ const lockFile = "lock"
 const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--resolver <https URL>] [--resolver-roots <PEM file>] [--signer file|tpm] [--tpm <device>] <command>
   red init <red> <login> --zone <zone> [--push-host <host>] [--binary <path>] [--ssh-config <file>] [--wait <duration>] [--show]
   red init <red> <ssh-destination> --zone <zone> --by-hand | --prepared <tunnel key>
+  red upgrade <red> <login> --binary <path> [--ssh-config <file>] [--show]
   red show <red> | red list | red rm <red>
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
   name add <name> --blue <blue> --mode open|link --port <port> [--account <account>:<number>]
@@ -328,6 +329,8 @@ func parseCommand(args []string) parsed {
 		switch sub {
 		case "red init":
 			return parseRedInit(rest)
+		case "red upgrade":
+			return parseRedUpgrade(rest)
 		case "red show":
 			return parseRedShow(rest)
 		case "red list":

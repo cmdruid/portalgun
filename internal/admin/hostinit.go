@@ -299,6 +299,9 @@ type hostSetup struct {
 	binary    []byte
 	sha256    string
 	wait      time.Duration
+	// pin is the options that hold the sessions to the host's recorded SSH
+	// key (pinOptions); none for red init, which records it.
+	pin []string
 }
 
 // checkInitArgs checks everything the operator typed, before anything
@@ -352,18 +355,36 @@ func checkInitArgs(a redInitArgs, withFiles bool) (hostSetup, string) {
 }
 
 // loginArgs is the whole argument list of one of the operator's sessions,
-// in order. A configuration file, if given, is for these sessions only.
-func loginArgs(config, login, command string) []string {
+// in order. A configuration file, if given, is for these sessions only; pin
+// is more options, which come before "--".
+func loginArgs(config string, pin []string, login, command string) []string {
 	args := []string{"-T"}
 	if config != "" {
 		args = append(args, "-F", config)
 	}
-	return append(args,
+	args = append(args,
 		"-o", "ForwardAgent=no",
 		"-o", "ForwardX11=no",
 		"-o", "ClearAllForwardings=yes",
-		"-o", "PermitLocalCommand=no",
-		"--", login, command)
+		"-o", "PermitLocalCommand=no")
+	args = append(args, pin...)
+	return append(args, "--", login, command)
+}
+
+// pinOptions holds a session to the host key recorded for host in the known
+// hosts file at path, whatever the login's host is called: a host that
+// shows another key is refused by ssh before anything runs, and ssh writes
+// nothing to the file. The options given on the command line come before
+// any configuration file's.
+func pinOptions(path, host string) []string {
+	return []string{
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + path,
+		"-o", "GlobalKnownHostsFile=/dev/null",
+		"-o", "HostKeyAlias=" + host,
+		"-o", "HostKeyAlgorithms=" + ssh.KeyAlgoED25519,
+		"-o", "UpdateHostKeys=no",
+	}
 }
 
 // session is what one of the operator's sessions came to.
@@ -407,7 +428,7 @@ func (r *runner) loginSession(s hostSetup, command string, stdin io.Reader, limi
 	if prog == "" {
 		prog = DefaultSSH
 	}
-	cmd := exec.CommandContext(ctx, prog, loginArgs(s.sshConfig, s.login, command)...)
+	cmd := exec.CommandContext(ctx, prog, loginArgs(s.sshConfig, s.pin, s.login, command)...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 	for _, k := range []string{"HOME", "SSH_AUTH_SOCK"} {
 		if v, ok := os.LookupEnv(k); ok {
