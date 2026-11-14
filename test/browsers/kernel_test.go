@@ -20,6 +20,16 @@ import (
 type kernel struct {
 	near  atomic.Int64
 	taken sync.Map // the near port of blue's open connections: the row of their other end
+	// listening is the ports the world's services listen on, by svc: the
+	// rows a mapping and the owners' pass read. Empty unless a world plays
+	// a wildcard.
+	listening sync.Map
+}
+
+// listen plays svc's service listening on port.
+func (k *kernel) listen(port int) {
+	k.listening.Store(port, blue.Socket{Addr: netip.MustParseAddr("127.0.0.1"), Port: port,
+		Remote: netip.IPv4Unspecified(), State: blue.TCPListen, UID: svcUID})
 }
 
 // dial plays the kernel taking blue's connection to 127.0.0.1:port.
@@ -36,6 +46,10 @@ func (k *kernel) dial(_ context.Context, port int) (net.Conn, error) {
 func (k *kernel) sockets() ([]blue.Socket, error) {
 	var out []blue.Socket
 	k.taken.Range(func(_, v any) bool {
+		out = append(out, v.(blue.Socket))
+		return true
+	})
+	k.listening.Range(func(_, v any) bool {
 		out = append(out, v.(blue.Socket))
 		return true
 	})

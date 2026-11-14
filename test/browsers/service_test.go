@@ -22,8 +22,9 @@ type service struct {
 	probed  bool
 	press   pressRecord
 	results chan []byte
-	links   []linkRequest // requests that reached the link name
-	probes  []linkRequest // requests to the probe paths of the open name
+	links   []linkRequest            // requests that reached the link name
+	probes  []linkRequest            // requests to the probe paths of the open name
+	byHost  map[string][]linkRequest // every request of a wildcard world, by the name it was made for
 }
 
 // linkRequest is one request the service received on the link name.
@@ -52,6 +53,7 @@ func (s *service) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.small, s.forged, s.probed, s.press, s.links, s.probes = nil, nil, false, pressRecord{}, nil, nil
+	s.byHost = nil
 	for len(s.results) > 0 {
 		<-s.results
 	}
@@ -76,21 +78,31 @@ var frames = websocket.Codec{
 }
 
 func (s *service) handler() http.Handler {
-	open, sibling := s.nameHandler(), s.siblingHandler()
+	open, sibling, link := s.nameHandler(), s.siblingHandler(), s.linkHandler()
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil {
-			host = r.Host
-		}
-		switch host {
+		switch hostOf(r) {
 		case siblingName:
 			sibling.ServeHTTP(rw, r)
-			return
 		case linkGateName:
+			link.ServeHTTP(rw, r)
 		default:
 			open.ServeHTTP(rw, r)
-			return
 		}
+	})
+}
+
+// hostOf is the name a request was made for, without a port.
+func hostOf(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		return r.Host
+	}
+	return host
+}
+
+// linkHandler serves a link name: it records what reaches it.
+func (s *service) linkHandler() http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.links = append(s.links, linkRequest{Path: r.URL.Path, Method: r.Method, Header: r.Header.Clone()})
 		s.mu.Unlock()

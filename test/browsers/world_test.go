@@ -134,6 +134,14 @@ func (r *records) NameServers(_ context.Context, z names.Name) ([]names.Name, er
 	return []names.Name{n}, err
 }
 
+// ChallengeNameServers answers the delegation lookup of a wildcard: the
+// challenge name under every label is delegated to the tunnel name.
+func (r *records) ChallengeNameServers(_ context.Context, base names.Name) ([]names.Name, error) {
+	_, zone, _ := strings.Cut(base.String(), ".")
+	n, err := names.Parse("tunnel." + zone)
+	return []names.Name{n}, err
+}
+
 func (r *records) DS(context.Context, names.Name) ([]string, error) {
 	return []string{"12345 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"}, nil
 }
@@ -169,6 +177,8 @@ type world struct {
 	// linkNew makes a link on linkGateName as its account, with
 	// `portal-blue link new`; it returns the link's address and identifier.
 	linkNew func(t *testing.T) (address, id string)
+	// wild is what a world with a wildcard serves under it; nil otherwise.
+	wild *wildNames
 }
 
 // quickConfirm is blue's ConfirmAfter in every world but the double-click
@@ -197,6 +207,11 @@ type worldOptions struct {
 	// ready is the path of an open name that is answered 200 once the name
 	// is served, in place of /ping.
 	ready string
+	// wildcard adds the wildcard *.apps.example.test, whose account is svc,
+	// with its fixed names and a random name mapped to its own service:
+	// instead of the link name and the sibling of the gate's own world, the
+	// names of wildNames.
+	wildcard bool
 }
 
 // startWorldWith is startWorld with the names' services chosen.
@@ -256,10 +271,28 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		return out
 	}
 
-	service := httptest.NewServer(w.svc.handler())
+	handler := w.svc.handler()
+	if o.wildcard {
+		handler = w.svc.wildHandler()
+	}
+	service := httptest.NewServer(handler)
 	t.Cleanup(service.Close)
 	port := strconv.Itoa(service.Listener.Addr().(*net.TCPAddr).Port)
 	listen := fmt.Sprintf("127.0.0.1:%d", tlsPort)
+	linkName := linkGateName
+	// red's DNS listener and the resolver's forwarding of the wildcard's
+	// challenge name to it, as the end-to-end tests do.
+	redArgs := []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""}
+	if o.wildcard {
+		linkName = wildLink
+		dnsPort, err := testutil.QuietPort()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dnsAddr := fmt.Sprintf("127.0.0.1:%d", dnsPort)
+		redArgs = append(redArgs, "--listen-dns", dnsAddr)
+		t.Cleanup(resolver.ForwardTXT("_acme-challenge."+wildBase, dnsAddr))
+	}
 
 	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
@@ -275,7 +308,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		redEnded <- redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""},
+		redEnded <- redcmd.Run(ctx, redArgs,
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &w.redLog)
 	}()
 	failed := func() {
@@ -343,17 +376,21 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		must(0, "name", "verify", name)
 	}
 	addName(gateName, "--mode", "open")
-	addName(linkGateName, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
-	addName(siblingName, "--mode", "open")
+	if o.wildcard {
+		w.wild = addWildcard(t, w, must, dns, k, port)
+	} else {
+		addName(linkGateName, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+		addName(siblingName, "--mode", "open")
+	}
 
-	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkGateName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
+	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
 	linkIdentifier := regexp.MustCompile(`link ([0-9a-f]{32}), expires `)
 	w.linkNew = func(t *testing.T) (string, string) {
 		t.Helper()
 		playing.Store(svcUID)
 		defer playing.Store(-1)
 		var lout, lerr bytes.Buffer
-		code := bluecmd.MainOptions(ctx, opts, []string{"link", "new", linkGateName, "--socket", socket},
+		code := bluecmd.MainOptions(ctx, opts, []string{"link", "new", linkName, "--socket", socket},
 			strings.NewReader(""), &lout, &lerr)
 		m, id := linkAddress.FindStringSubmatch(lout.String()), linkIdentifier.FindStringSubmatch(lerr.String())
 		if code != 0 || m == nil || id == nil {
@@ -388,6 +425,23 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		})
 	}
 	served(gateName, o.ready, 200)
+	if o.wildcard {
+		// The wildcard's account maps the random name to its service.
+		served(wildOpen, "/ping", 200)
+		playing.Store(svcUID)
+		var mout, merr bytes.Buffer
+		code := bluecmd.MainOptions(ctx, opts, []string{"map", w.wild.random, strconv.Itoa(w.wild.randomPort), "--socket", socket},
+			strings.NewReader(""), &mout, &merr)
+		playing.Store(-1)
+		if code != 0 {
+			t.Fatalf("portal-blue map: exit %d, stdout %q, stderr %q", code, mout.String(), merr.String())
+		}
+		for _, n := range []string{wildOpen, wildOpen2, w.wild.random} {
+			served(n, "/ping", 200)
+		}
+		served(wildLink, "/", 401)
+		return w
+	}
 	served(siblingName, o.ready, 200)
 	// A link name answers 401 to a request without a session; the service
 	// hears nothing of it.

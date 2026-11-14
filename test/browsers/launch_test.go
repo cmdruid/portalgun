@@ -244,13 +244,20 @@ func trustRoot(t *testing.T, dir string, rootPEM []byte) {
 }
 
 // chromiumCmdTrusting builds the command that starts Chromium at pageURL
-// through the proxy, trusting the roots in rootPEM.
+// through the proxy, trusting the roots in rootPEM. A proxyPort of the form
+// "direct:<port>" has no proxy: the browser resolves the test names to
+// loopback and connects to that port itself, as it connects on the internet,
+// so that it may reuse a connection for a second name.
 func chromiumCmdTrusting(t *testing.T, bin, pageURL, proxyPort string, rootPEM []byte) *exec.Cmd {
 	home := t.TempDir()
 	trustRoot(t, filepath.Join(home, ".pki", "nssdb"), rootPEM)
+	networkFlag := "--proxy-server=http://127.0.0.1:" + proxyPort
+	if port, ok := strings.CutPrefix(proxyPort, "direct:"); ok {
+		networkFlag = "--host-resolver-rules=MAP *.example.test 127.0.0.1:" + port
+	}
 	cmd := exec.Command(bin, "--headless", "--no-sandbox", "--disable-gpu",
 		"--user-data-dir="+filepath.Join(home, "profile"),
-		"--proxy-server=http://127.0.0.1:"+proxyPort,
+		networkFlag,
 		"--no-first-run", "--no-default-browser-check",
 		"--disable-background-networking", "--disable-component-update",
 		"--disable-sync", "--disable-breakpad", "--metrics-recording-only",
@@ -266,7 +273,7 @@ func firefoxCmdTrusting(t *testing.T, bin, pageURL, proxyPort string, rootPEM []
 	home := t.TempDir()
 	profile := filepath.Join(home, "profile")
 	trustRoot(t, profile, rootPEM)
-	prefs := []string{
+	network := []string{
 		`user_pref("network.proxy.type", 1);`,
 		`user_pref("network.proxy.http", "127.0.0.1");`,
 		`user_pref("network.proxy.http_port", ` + proxyPort + `);`,
@@ -274,6 +281,14 @@ func firefoxCmdTrusting(t *testing.T, bin, pageURL, proxyPort string, rootPEM []
 		`user_pref("network.proxy.ssl_port", ` + proxyPort + `);`,
 		`user_pref("network.proxy.no_proxies_on", "");`,
 		`user_pref("network.proxy.allow_hijacking_localhost", true);`,
+	}
+	if port, ok := strings.CutPrefix(proxyPort, "direct:"); ok {
+		network = []string{
+			`user_pref("network.proxy.type", 0);`,
+			`user_pref("network.dns.native-is-localhost", true);`, `user_pref("network.socket.forcePort", "443=` + port + `");`,
+		}
+	}
+	prefs := append(network,
 		`user_pref("browser.shell.checkDefaultBrowser", false);`,
 		`user_pref("browser.startup.homepage", "about:blank");`,
 		`user_pref("browser.startup.homepage_override.mstone", "ignore");`,
@@ -298,8 +313,7 @@ func firefoxCmdTrusting(t *testing.T, bin, pageURL, proxyPort string, rootPEM []
 		`user_pref("browser.search.update", false);`,
 		`user_pref("services.settings.server", "");`,
 		`user_pref("browser.region.update.enabled", false);`,
-		`user_pref("general.config.filename", "");`,
-	}
+		`user_pref("general.config.filename", "");`)
 	if err := os.WriteFile(filepath.Join(profile, "user.js"), []byte(strings.Join(prefs, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

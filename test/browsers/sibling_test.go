@@ -157,7 +157,31 @@ func TestBrowserSibling(t *testing.T) {
 	chromium, firefox := findChromium(t), findFirefox(t)
 	w := startWorld(t, quickConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName, linkGateName, siblingName)
+	siblingAttacks(t, siblingCase{w: w, p: p, link: linkGateName, open: gateName, attacker: siblingName}, chromium, firefox)
+}
+
+// siblingCase is a world and the three names the sibling attacks are made
+// among: the link name attacked, the open name probed for what an unrefused
+// request looks like, and the name whose page the attacker has taken over.
+type siblingCase struct {
+	w        *world
+	p        *proxy
+	link     string
+	open     string
+	attacker string
+	// port, if set, is what a browser is launched with in place of the
+	// proxy's port (see chromiumCmdTrusting).
+	port string
+}
+
+// siblingAttacks runs the attacks of a hijacked page on sc.attacker against a
+// visitor signed in to sc.link, in both browsers.
+func siblingAttacks(t *testing.T, sc siblingCase, chromium, firefox string) {
+	w, p := sc.w, sc.p
 	_, proxyPort, _ := net.SplitHostPort(p.ln.Addr().String())
+	if sc.port != "" {
+		proxyPort = sc.port
+	}
 	resultRe := regexp.MustCompile(`(?s)<pre id="out">DONE (.*?)</pre>`)
 
 	run := func(name, bin string, start func(*testing.T, string, string) driven) {
@@ -175,7 +199,7 @@ func TestBrowserSibling(t *testing.T) {
 				}
 			})
 			address, id := w.linkNew(t)
-			base := "https://" + linkGateName
+			base := "https://" + sc.link
 			b := start(t, bin, proxyPort)
 
 			open := func(b driven, u string) {
@@ -199,7 +223,7 @@ func TestBrowserSibling(t *testing.T) {
 				for i := 0; i+1 < len(more); i += 2 {
 					q.Set(more[i], more[i+1])
 				}
-				return "https://" + siblingName + "/attack/" + kind + "?" + q.Encode()
+				return "https://" + sc.attacker + "/attack/" + kind + "?" + q.Encode()
 			}
 			// result waits for what the page's script wrote, and decodes it.
 			result := func(b driven, what string) map[string]any {
@@ -304,7 +328,7 @@ func TestBrowserSibling(t *testing.T) {
 
 			// Proves SPEC §6: a sibling page's fetch with credentials, no-cors or cors, is refused by blue and reads nothing.
 			t.Run("fetch", func(t *testing.T) {
-				open(b, sibling("fetch", linkGateName, "/victim?case=1"))
+				open(b, sibling("fetch", sc.link, "/victim?case=1"))
 				r := result(b, "the fetch attack's result")
 				if m, _ := r["no-cors"].(map[string]any); m["error"] == nil && (m["type"] != "opaque" || m["status"] != 0.0 || m["body"] != 0.0) {
 					t.Errorf("no-cors fetch read something: %v", m)
@@ -318,7 +342,7 @@ func TestBrowserSibling(t *testing.T) {
 
 			// Proves SPEC §6: a sibling page's form-encoded POST with credentials is refused by blue.
 			t.Run("post", func(t *testing.T) {
-				open(b, sibling("post", linkGateName, "/victim?case=2"))
+				open(b, sibling("post", sc.link, "/victim?case=2"))
 				r := result(b, "the POST attack's result")
 				if m, _ := r["no-cors"].(map[string]any); m["error"] == nil && (m["type"] != "opaque" || m["status"] != 0.0 || m["body"] != 0.0) {
 					t.Errorf("no-cors POST read something: %v", m)
@@ -329,7 +353,7 @@ func TestBrowserSibling(t *testing.T) {
 
 			// Proves SPEC §6: a form a sibling page posts to a link name is refused, and the browser shows blue's Refused page.
 			t.Run("form", func(t *testing.T) {
-				open(b, sibling("form", linkGateName, "/victim?case=3"))
+				open(b, sibling("form", sc.link, "/victim?case=3"))
 				shows(b, "blue's Refused page", "<h1>Refused</h1>")
 				if u, _ := b.URL(); u != base+"/victim?case=3" {
 					t.Errorf("the browser is on %q", u)
@@ -339,7 +363,7 @@ func TestBrowserSibling(t *testing.T) {
 
 			// Proves SPEC §6: a sibling page's WebSocket to a link name is refused by its Origin, and the service sees no upgrade.
 			t.Run("websocket", func(t *testing.T) {
-				open(b, sibling("ws", linkGateName, "/ws"))
+				open(b, sibling("ws", sc.link, "/ws"))
 				r := result(b, "the WebSocket attack's result")
 				if r["opened"] != false || r["closed"] != true {
 					t.Errorf("the socket: %v, want never opened and closed", r)
@@ -350,7 +374,7 @@ func TestBrowserSibling(t *testing.T) {
 
 			// Proves SPEC §6: a sibling page's frame of a link name is refused, so the service's page is not shown in it.
 			t.Run("frame", func(t *testing.T) {
-				open(b, sibling("frame", linkGateName, "/"))
+				open(b, sibling("frame", sc.link, "/"))
 				r := result(b, "the frame attack's result")
 				if r["readable"] != false {
 					t.Errorf("the script could read the frame: %v", r)
@@ -363,7 +387,7 @@ func TestBrowserSibling(t *testing.T) {
 			t.Run("attacker's link", func(t *testing.T) {
 				address2, id2 := w.linkNew(t)
 				token := address2[strings.Index(address2, "t=")+2:]
-				open(b, sibling("form", linkGateName, "/.portalgun/link", "t", token))
+				open(b, sibling("form", sc.link, "/.portalgun/link", "t", token))
 				shows(b, "blue's Refused page", "<h1>Refused</h1>")
 				unchanged(t, "confirming the attacker's link")
 				stillSignedIn(t, "after the attacker's confirmation")
@@ -383,7 +407,7 @@ func TestBrowserSibling(t *testing.T) {
 
 			// Proves SPEC §6: signing out by a form a sibling page posts is refused, and the visitor's session still works.
 			t.Run("sign-out", func(t *testing.T) {
-				open(b, sibling("form", linkGateName, "/.portalgun/logout"))
+				open(b, sibling("form", sc.link, "/.portalgun/logout"))
 				shows(b, "blue's Refused page", "<h1>Refused</h1>")
 				unchanged(t, "signing out")
 				stillSignedIn(t, "after the sibling's sign-out")
@@ -392,7 +416,7 @@ func TestBrowserSibling(t *testing.T) {
 			// Proves SPEC §6: a plain link on a sibling page, followed, reaches the service with the visitor's session.
 			followed := func(t *testing.T, what string) {
 				t.Helper()
-				open(b, sibling("link", linkGateName, "/"))
+				open(b, sibling("link", sc.link, "/"))
 				result(b, "the link page")
 				if err := b.Press("#go"); err != nil {
 					t.Fatalf("%s: press: %v", what, err)
@@ -439,7 +463,7 @@ func TestBrowserSibling(t *testing.T) {
 					{"fetch", "/victim?case=1"}, {"post", "/victim?case=2"}, {"form", "/victim?case=3"},
 					{"ws", "/ws"}, {"frame", "/victim?case=5"}, {"form", "/.portalgun/logout"},
 				} {
-					open(b, sibling(c.kind, gateName, c.path))
+					open(b, sibling(c.kind, sc.open, c.path))
 					if c.kind == "form" {
 						shows(b, "the open name's answer", "probed")
 					} else {
@@ -459,7 +483,7 @@ func TestBrowserSibling(t *testing.T) {
 					t.Fatalf("the worker did not come to control the page: %v", r)
 				}
 				before = reached()
-				open(b, sibling("form", linkGateName, "/victim?case=9"))
+				open(b, sibling("form", sc.link, "/victim?case=9"))
 				shows(b, "blue's Refused page", "<h1>Refused</h1>")
 				unchanged(t, "form posted with a worker installed")
 				stillSignedIn(t, "with a worker installed")
