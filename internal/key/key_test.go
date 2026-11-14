@@ -95,6 +95,9 @@ func TestEntryValid(t *testing.T) {
 		{"dest other", Entry{1, "svc", 1, ModeKey, "tcp"}, false},
 		{"account bad", Entry{1, "9svc", 1, ModeKey, DestPort}, false},
 		{"no account with uid", Entry{1, "", 5, ModeKey, DestPort}, false},
+		{"uid 0", Entry{1, "svc", 0, ModeKey, DestPort}, false},
+		{"uid 65534", Entry{1, "svc", 65534, ModeKey, DestPort}, false},
+		{"uid 65533", Entry{1, "svc", 65533, ModeKey, DestPort}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.e.Valid() != c.ok {
@@ -370,6 +373,24 @@ func TestState(t *testing.T) {
 	k := enc[i : len(enc)-2]
 	if _, err := Decode([]byte(enc[:len(enc)-2] + "," + k + "]}")); !errors.Is(err, ErrState) {
 		t.Fatalf("duplicate key: %v", err)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase K"): a saved state holding a key made
+// under an account number the grant refuses (0 or 65534) is refused whole.
+func TestStateRefusesAccountNumber(t *testing.T) {
+	for _, uid := range []uint32{0, 65534} {
+		s := NewStore()
+		_, k, err := NewStore().New(nm, testEntry, 0, 0, "", t0, newRand())
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.Entry.UID = uid
+		sec, _ := newSecret(newRand())
+		s.keys[sec.Hash()] = k
+		if _, err := Decode(s.Encode()); !errors.Is(err, ErrState) {
+			t.Fatalf("uid %d: %v", uid, err)
+		}
 	}
 }
 

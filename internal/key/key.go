@@ -100,7 +100,8 @@ type Entry struct {
 
 // Valid reports whether e could be a key entry's: a generation of at least 1;
 // either no account (an empty name and number 0) or an account name of the
-// grant's pattern, ^[a-z_][a-z0-9_-]{0,31}$; a mode of ModeKey or ModeLinkKey;
+// grant's pattern, ^[a-z_][a-z0-9_-]{0,31}$, and a number other than 0 and
+// 65534; a mode of ModeKey or ModeLinkKey;
 // and a destination of DestPort or DestSocket.
 func (e Entry) Valid() bool {
 	if e.Generation < 1 {
@@ -115,7 +116,8 @@ func (e Entry) Valid() bool {
 	if e.Account == "" {
 		return e.UID == 0
 	}
-	return validAccountName(e.Account)
+	// The grant's account rule: neither root's number nor nobody's.
+	return e.UID != 0 && e.UID != 65534 && validAccountName(e.Account)
 }
 
 func validAccountName(s string) bool {
