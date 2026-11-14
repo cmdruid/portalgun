@@ -74,6 +74,28 @@ func TestManPageHoldsTheUsage(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8 ("The responder's answers"): the page of portal-red says
+// that the responder runs whenever red serves with an address, whether or not
+// a grant holds a wildcard, and answers the delegation of the challenge name
+// of every label under the zone, values only for a wildcard held; it no
+// longer says the responder runs only while a wildcard is held.
+func TestManPageResponderAlwaysAnswers(t *testing.T) {
+	page := manText(t, "portal-red.8")
+	for _, want := range []string{
+		"whether or not any grant holds a wildcard",
+		"_acme-challenge.label.zone for every label",
+		"so that the delegation can be verified before the wildcard is granted",
+		"TXT with the values held for a wildcard a connected portal's grant holds",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+	if strings.Contains(page, "only while some grant holds a wildcard") {
+		t.Error("the page still says the responder runs only while a wildcard is held")
+	}
+}
+
 // Proves SPEC §8 ("Where the responder listens"): the page of portal-red
 // holds the file that the unit reads for the responder's address, the line
 // in it, port 53 and the refusal of `red upgrade` for a host prepared before

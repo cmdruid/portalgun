@@ -63,15 +63,17 @@ With
 .BR \-\-listen\-dns ,
 one IP address and a port, such as
 .BR 203.0.113.7:53 ,
-it answers DNS over UDP and TCP on exactly that address, and only while
-some grant holds a wildcard: the challenge name
-.BI _acme\-challenge. label . zone
-of each wildcard, for its certificate, and nothing else.
-Each challenge name is answered as the apex of a zone of its own: TXT with
-the values held, NS with
+it answers DNS over UDP and TCP on exactly that address, while it runs,
+whether or not any grant holds a wildcard: the challenge name
+\fB_acme\-challenge.\fIlabel\fB.\fIzone\fR for every label
+one level under the zone, and nothing else, so that the delegation can be
+verified before the wildcard is granted.
+Each challenge name is answered as the apex of a zone of its own: NS with
 .BI tunnel. zone ,
-SOA with the zone's SOA, and any other question with an empty answer that
-carries the SOA.
+SOA with the zone's SOA, TXT with the values held for a wildcard a connected
+portal's grant holds (for any other label, an empty answer), and any other
+question with an empty answer that carries the SOA.
+Every other name is refused.
 There is no default, and the unspecified address is refused: a local
 resolver may hold port 53 elsewhere on the machine.
 Without it red answers no DNS, and a grant with a wildcard is logged once as
