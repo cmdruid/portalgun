@@ -306,9 +306,24 @@ func TestWildcardEndToEnd(t *testing.T) {
 	firstStatic, firstWild := expiries(w.blue.Overview(), static)
 	answeredBefore, confirmedBefore := w.red.DNSCounts().Answered, len(lg.records("challenge confirmed by red"))
 	renewStart := time.Now()
-	testutil.Eventually(t, 90*time.Second, "both certificates renewed", func() bool {
+	// The test authority (Pebble) reuses a name's valid authorization on
+	// about 1 order in 100 even when told never to (it takes the order
+	// when rand.Intn(100) > 0 is false), and a renewal that reuses one
+	// has no challenge. So a renewal is waited for that went by a
+	// challenge: a certificate renewed, red answering the authority again,
+	// and a second validation of each name in the authority's log. A
+	// renewal that reuses an authorization is followed by another within
+	// the 45-second lives.
+	testutil.Eventually(t, 90*time.Second, "both certificates renewed, each by its own challenge", func() bool {
 		s, wd := expiries(w.blue.Overview(), static)
-		return s > firstStatic && wd > firstWild
+		if s <= firstStatic || wd <= firstWild {
+			return false
+		}
+		if w.red.DNSCounts().Answered <= answeredBefore || len(lg.records("challenge confirmed by red")) <= confirmedBefore {
+			return false
+		}
+		accounts := validationAccounts(authority.Log()[logStart:], static, wildBase)
+		return len(accounts[static]) >= 2 && len(accounts[wildBase]) >= 2
 	})
 	t.Logf("both renewed %v after the first were in hand", time.Since(renewStart).Round(100*time.Millisecond))
 	after := w.red.DNSCounts()
