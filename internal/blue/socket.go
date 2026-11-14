@@ -176,11 +176,14 @@ func (p *portal) socketsLook(passwd []byte, passwdOK bool) {
 	p.sockDir.Store(&next)
 	p.judge.Lock()
 	said := p.sockSaid
-	tell := hasSocket(p.accepted) && (said == nil || *said != next)
+	g := p.accepted
+	tell := hasSocket(g) && (said == nil || *said != next)
 	if tell {
 		p.sockSaid = &next
 	}
 	p.judge.Unlock()
+	// What lies in the directory is looked at with it (sockStraysLook).
+	defer p.sockStraysLook(g, next.ok, next.gid)
 	if !tell {
 		return
 	}

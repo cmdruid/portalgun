@@ -214,6 +214,9 @@ type portal struct {
 	// sockSaid is what the log last said of the directory of sockets, or
 	// nil. Guarded by judge.
 	sockSaid *socketDir
+	// straysSaid is the trouble the log last said the directory of
+	// sockets holds (sockStraysLook), or nil. Guarded by judge.
+	straysSaid *sockLook
 
 	// kmu guards accessKeys, every key of the portal for programs (SPEC
 	// §6, "Proposed for phase K"), and keysSaved. It is a leaf: nothing

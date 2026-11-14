@@ -50,6 +50,21 @@ const (
 	alarmKernel = "kernel"
 )
 
+// alarmSockets is raised while the directory of sockets holds the file of
+// a granted socket name that is not its owner's (another account made it
+// first: the owner's service cannot bind), more than strayAllowance files
+// that are no granted name's socket, or more names than blue reads at one
+// look ("sockets strays"). Blue removes nothing. What to do: as root, list
+// the directory (ls -la /run/portal-blue-sockets) and remove what is not a
+// granted name's socket owned by that name's account. It clears at the
+// first look that finds none of this.
+const alarmSockets = "sockets"
+
+// The details of the sockets alarm, the word after its kind.
+const (
+	socketsStrays = "strays" // files in the directory of sockets that do not belong there
+)
+
 // The details of the kernel alarm, the word after its kind.
 const (
 	kernelSlow = "slow" // the kernel did not answer about a socket in time
