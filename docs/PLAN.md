@@ -522,6 +522,168 @@ Recorded on 2026-11-14 so that phase C can be accepted first.
 - Questions to red's port 53 from a machine that may send DNS out.
 - Firefox's retry after 421, which it has never been seen to need.
 
+### Phase K, step by step
+
+Phase K builds SPEC §6, "Protected names, keys and sockets", for the first
+consumer: a service that programs call at one path. Drafted on 2026-11-14
+and revised the same day after an independent review of the draft. The
+review found that the draft's rule for who may open a socket refused the
+set-up the draft itself expected; that the owner of a Unix socket can be
+judged on the accepting side, as a port's is, where the draft had settled
+for who called `listen`; that the one production certificate could not be
+had as planned, since a portal has one authority; that cutting an
+over-long body in mid-stream still hands the service a whole first piece;
+and that a name with both ways in would have passed blue's cookie to the
+service on a key's request. It ran the draft's spikes on the request
+path and the body itself, so those are answered and not steps.
+
+**The check that proves it.** On loopback, `make check` passes, and its
+end-to-end test, driven by commands alone, shows:
+
+- the admin adding a door name (a fixed name under the wildcard, its label
+  26 random characters) with `--mode key`, a socket and a route, and the
+  name's account making a key with `portal-blue key new`;
+- a client calling `https://<door>/<key>/<route>` reaching the test
+  service on a Unix socket, which sees the route's path without the key,
+  `X-Portalgun-Key` and `X-Portalgun-Payload`, and nothing of blue's
+  cookie;
+- each of these refused by blue with the service's count of requests
+  still 0: no key; a revoked key; an expired key; another name's key; the
+  key on another path, with another method, with a body over the largest
+  or of unknown length; a path not in plainest form (`/K%2Fx`, `/K/%78`,
+  the absolute form, an empty segment); an upgrade;
+- a name with both ways in serving a browser by link and a program by
+  key, the service never sent both sets of headers, blue's cookie never
+  passed on a key's request, and a `Set-Cookie` of blue's cookie from the
+  service removed;
+- a key refused at the edge, not only gone from `key list`, after: a
+  change of the name's ways in, a change of its destination's kind,
+  `portalgun key revoke --all`, and each of those across a restart of
+  blue;
+- with the name's account set to a number that is not the service's, the
+  same socket refused; with it set right, served.
+
+In the test jail, with real accounts: a socket that a third account can
+open is refused, and so is one whose connections another account accepts.
+On the real machines the same holds through red, and port 80 refuses the
+door name.
+
+**What the review settled, with what it ran** (kernel 7.2, Go 1.26; the
+private machine's 6.1 is step K1's).
+
+- *The request path.* `r.RequestURI` is the request-target as sent, over
+  HTTP/1 and HTTP/2: fifteen targets reached the handler unchanged. The
+  rule is a pure function over it: `/`, 43 characters of the base64url
+  alphabet, then the route's path byte for byte, then an optional query
+  that blue does not read. Absolute form, `*`, `#`, a backslash, a `%` in
+  the first segment are not a key. Lookup is by the SHA-256 of the 43
+  characters, within the name asked for.
+- *The body.* A reader that fails at the limit does not keep the service
+  from a complete first piece of a chunked body. So a key's request must
+  declare its body's length: over the largest is refused (413) and an
+  unknown length is refused (411), both before a byte is read.
+- *A socket's owner.* The kernel's socket table, asked through the same
+  netlink family blue already uses, shows for blue's own connection no
+  peer before the service accepts and, after, the accepting socket with
+  its owner's number. So the rule of a port stands for a socket: the
+  owner is the account whose process accepted (SPEC §8), and a service
+  started by systemd's socket activation is not refused for it.
+  `SO_PEERCRED` shows who called `listen`, before and after, and is not
+  the rule.
+- *Mounts.* A socket in a read-only mount can be connected to.
+
+**Signed structures and state that change.**
+
+| Where | Change | Limit | Fuzz |
+|---|---|---|---|
+| Grant entry (static, fixed) | `mode` is one of `open`, `link`, `key`, `link,key`; a `port` or a `socket` path, never both; `key_generation` when the mode holds `key`; `route` (one exact path, a sorted set of methods, the largest body) when it holds `key`; `key_max_ttl`; `door` (fixed names only); an account required unless `open` | the grant's; path 107 bytes, route path 256 | the grant's, extended |
+| Report | a destination of kind `socket` with its path; for each key name, its count of live keys | the report's; the most names a portal holds measured again | the report's, extended |
+| Control socket | `key new`, `key list`, `key revoke`, `key revoke --all` | 4096 bytes | the request's and the answer's, extended |
+| Registry, schema 7 | the new modes; destination kind `socket`; the route, `key_max_ttl`, `door`; a key generation remembered beside the link generation | none | migration test from 6, with a `link` name that has no account |
+| Blue's state, file `access-keys` | each key: hash, identifier, made, expires, payload, the entry it was made under | as `links` | its decoding |
+| Request-target of a key | the rule above | the header limit | `FuzzKeyTarget` |
+| Socket path and its files | the rule of K3d | 107 bytes; account files as now | its parsers |
+
+No new library: `golang.org/x/sys/unix` and `github.com/mdlayher/netlink`
+are already chosen.
+
+| # | Step | Its check |
+|---|---|---|
+| K0 | **The owner's decisions** (below); a numbered digest of every rule of phase K from SPEC §6 and §8, for briefs; the details written into the specification as Proposed, §5's "not in the first version" brought into line | The digest; the decisions recorded |
+| K1 | **Two spikes on the private machine's kernel**, not committed. S1: the socket table's answer for blue's own Unix connection before and after accept, with the listener made by one account and accepted by another, and under socket activation, asked without privileges for another account's socket. S2: under blue's unit as deployed, connect to a socket reached by the chosen means of access; `lstat` on each part of its path | One yes or no for each; a "no" changes the rule or the unit before K3 |
+| K2 | **Contracts**, by the main session: `Mode.HasLink` and `Mode.HasKey` and every place that compares a mode listed for its package (an inventory); the exported types of the grant, the report and the control messages; package `internal/key` and `internal/sockpath` as signatures; blue's key methods as an interface; `portal-hello --socket`, echoing the path and headers it got; a socket world in `test/e2e` | It builds; a table of cases for each pure rule, one row for each refusal |
+| K3a | `internal/grant`, `internal/request`: the modes, the entry's new fields, the report's | Table rows; one spelling only; fuzz |
+| K3b | `internal/key`: the key, its store (made, checked within a name, revoked, all revoked, ended by a changed entry, lapsed), the file's encoding, the request-target rule | Table rows; a key of one name refused at another; both fuzz tests |
+| K3c | `internal/control`: the key messages. `cmd/portal-hello`: `--socket` | Fuzz; the service answers on a socket |
+| K3d | `internal/sockpath`: the pure rule over what `lstat` and the account files say about a path: absolute, plain, no link on the way, each directory root's or the owner's and closed to others, the file a socket of the owner's with nothing for others, and its group's members no more than the owner and blue | Table rows, one for each refusal |
+| K4 | **The thin slice** in blue, one agent: a socket as a destination (the path rule at every connection, the dial, the owner asked of the kernel before a byte is sent); the `key` way (lookup, removal, route, method, declared length, headers); a key made over the control socket | End to end: a key reaches the service on a socket; the service's count stays 0 for each refusal; the wrong account's number refused; the service's echo shows no key in what it got; no key in blue's log |
+| K5 | **The rest of blue**, the same agent after K4: both ways in on one name (blue's cookie removed from a key's request, blue's headers on its own answers, the service's answers cleaned); `Referer` removed and `Referrer-Policy` set; the limit for each name, with every way out giving its place back; `access-keys` kept across a restart; keys ended by a changed entry and by the generation; the report's new fields; door names hidden in `portal-blue names` from other accounts | A row for each in the check above; 300 failed requests, then the limit's full number still admitted |
+| K6 | **The admin**, beside K5: schema 7; `name add --mode key --socket --route --door --key-max-ttl`; an `open` name refused on a protected name's socket; `key revoke --all`; `status` showing sockets and key counts; the authority for the consumer's certificate, as decided | By commands: each flag, each refusal, the grant pushed; the migration |
+| K7 | `internal/bluecmd`, beside K5: `key new`, `list`, `revoke`, `revoke --all` | The commands' tests against the interface |
+| K8 | `internal/red`, beside K5: port 80 refuses a name whose ways in hold `key` | The table, with a row for `key` and one for `link,key` |
+| K9 | **Integration**: the whole check by commands; the smoke script; the browser gate on a name with both ways in. Help text and manual pages beside it | The loopback half of the check; all gates once |
+| K10 | **An early reading from the private machine** of the socket rules and the key file, then the test jail with real accounts | Each finding a test that fails first |
+| K11 | **Real machines**: `real-keys.sh`; red upgraded; a stand-in service on a socket; a staging certificate | The script passes: a door name served by key; each refusal; port 80; another account's socket refused |
+| K12 | **Reviews**: the code; a client on the internet; an account on the private machine; a hostile public host; the rules without tests | Findings verified, then closed or recorded |
+| K13 | **Acceptance** with the owner, then the consumer's own set-up and its production certificate | The owner's program reaches the stand-in, then the consumer |
+
+**Order.** K0, K1, K2. Then K3a to K3d at once: four packages, none
+shared. K4 and K5 are one agent in `internal/blue`, one after the other:
+blue's request path is never divided. K6, K7 and K8 run beside K5. K10
+starts when K5's socket rules are in, not at K12.
+
+| Step | Main session | Sub-agents (model) |
+|---|---|---|
+| K0 | The decisions; the Proposed text | The digest (Haiku) |
+| K1 | Runs both on the private machine | The two programs (Opus, one agent) |
+| K2 | Every contract; `test/e2e` | The inventory of mode comparisons; the tables of cases from the digest (Haiku) |
+| K3 | Reads K3b and K3d | grant and request, key, control and hello, sockpath (Sonnet, four at once) |
+| K4 | Reads every line of the dial and the removal | blue (Opus) |
+| K5 to K8 | Integrates; reads K5 whole; the gates once | blue (Opus); admin and registry, bluecmd, red (Sonnet) |
+| K9 | The gates | The end-to-end and smoke cases, the pages (Sonnet, two) |
+| K10 | Runs the jail | The reading (Opus) |
+| K11 | Everything on the real machines | The script (Sonnet) |
+| K12 | Verifies each finding | Four readings (Opus); the rules without tests (Haiku); fixes by package (Opus for blue and red, Sonnet elsewhere) |
+
+An agent runs only the tests of the packages it changed. The main session
+runs `make check` once for each batch it integrates (after K3, after K5
+to K8, after K12) and `make check-slow` at the end of K5 and of K12.
+
+**The owner's decisions, before K1.**
+
+1. *Where the consumer's door stands.* A fixed name takes its wildcard's
+   account, a portal holds one wildcard, and a machine runs one portal
+   (all Decided). The one wildcard on the private machine is the test
+   account's. So either the test wildcard is removed and a new label is
+   added whose account is the consumer's, or the consumer runs as the
+   test account.
+2. *Which certificates become production ones.* A portal has one
+   authority, and a door name is covered by its wildcard's certificate.
+   "Its name, and no other" (Decided) then needs either an authority set
+   for the wildcard apart from the portal's other names, which is new
+   code in K6, or a portal that holds nothing else when it turns to
+   production.
+3. *How blue's account may open the socket.* Every account that uses the
+   control socket is in blue's group (Decided), so that group cannot be
+   the one that opens a service's socket. Proposed: the socket's group
+   may be any group whose members are no more than the name's account and
+   blue's; a path with an access list is refused.
+4. *The most names a portal holds* (found at the end of phase C): 40 with
+   the report's limit as it is, about 200 at 512 kB, about 600 at 1 MB.
+
+Proposed without asking, for the owner to confirm with the rest: a key
+generation apart from the link generation; the limit for each name
+applies to a key's requests, 250 at once, counted after the key is
+checked; a key's request declares its body's length; `key new` without
+`--ttl` takes the entry's longest life if there is one.
+
+**Not in phase K.** A route that is a prefix, several routes, an upgrade
+on a key; `register` for a key name or a socket (the admin adds the
+consumer's name); a socket for a random name; a limit for each name set
+by the admin; a limit on wrong keys (256 bits need none); the consumer's
+binding of its own token to a key, which is the consumer's to build;
+`name set`. What phase C deferred stays deferred.
+
 ### Progress and decisions
 
 - **Status** is a table at the end of this plan, one row for each step,
