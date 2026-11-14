@@ -5,3 +5,7 @@
 // their versions and checksums are fixed from the first commit. It is never
 // built. Remove an import here when real code starts to import the package.
 package pinned
+
+import (
+	_ "github.com/mdlayher/netlink"
+)

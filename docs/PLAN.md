@@ -142,6 +142,7 @@ real zone is signed.
 | Multiplexer | `github.com/libp2p/go-yamux/v5`. The tunnel writes its own keep-alive between the library's frames, so an upgrade must re-check that the library writes each frame in one write | 2025-07 |
 | The caller's account on blue's control socket | `golang.org/x/sys/unix`, from the Go team | |
 | Links, tokens, sessions | Go standard library: no new dependency | |
+| Asking the kernel whose a connection is | `github.com/mdlayher/netlink`, chosen by the owner on 2026-11-14 over writing the socket handling ourselves | v1.11.2 |
 
 The DNS library's author is moving development to a second version hosted
 elsewhere; the first version still gets releases. Worth a look again at

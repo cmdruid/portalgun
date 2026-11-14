@@ -2912,6 +2912,11 @@ Found on the real machines: `map` was refused about one time in five.
 replacing "How often a port's owner is checked, for now" and the pass
 over owners above, after the reviews of phase C.
 
+An independent reader went through this design before it was built and
+changed it: the sign of "not accepted yet" is the inode, not an owner of
+0; the wait backs off; the connection's opening has a limit of its own;
+and the set-ups it refuses are named.
+
 *What the review found.* An account with no rights at all could take a
 name's traffic whenever its service was down: it binds the port first
 when the service restarts, and receives the name's requests, after blue's
@@ -2930,15 +2935,38 @@ owner is checked at every connection", is built now and not in phase K.
   of sockets on the machine; a spike showed it on both kernels in use,
   without privileges, for sockets of other accounts. Blue no longer
   reads the tables of all sockets, for anything.
-- **The answer must be an established connection whose owner is the
-  destination's owner.** Then the request goes on, on that connection.
-  The kernel names no owner until the service accepts the connection
-  (above): blue asks again, a thousandth of a second apart, for at most
-  one second, and sends nothing meanwhile. Anything else refuses the
-  request with a fixed answer and closes the connection: another
-  account's socket; no owner after the second (a service that does not
-  accept, or root's); a socket that is not an established connection;
-  a question the kernel would not answer.
+- **The owner is the account whose process accepted blue's connection.**
+  The kernel's answer passes only if all of this holds: it is an
+  established connection; its addresses and ports are the ones asked for
+  (when no connection matches, the kernel answers with the listening
+  socket instead, which must not pass); it has been accepted, which the
+  kernel shows by giving it an inode; and its owner's number is the
+  destination's owner's. Then the request goes on, on that connection.
+  Who created the listening socket does not matter: on the kernel in use
+  a listener made by one account and accepted by another showed the
+  account that accepted.
+- **Until the service accepts, blue waits and sends nothing.** It asks
+  again after one thousandth of a second, doubling to a twentieth, for
+  at most one second by blue's clock, about twenty-five questions. The
+  connection itself is given two seconds to open.
+- **Anything else refuses the request,** with a fixed answer (502), and
+  closes the connection, at once: an accepted connection of another
+  account, root included; a connection the service has already closed;
+  a question the kernel did not answer, or an answer that is not the
+  kernel's, is cut short or does not parse. Not accepted within the
+  second refuses too.
+- **What is refused that some set-ups do.** A service that accepts as
+  root and only then gives up its privileges; a service behind a local
+  proxy that another account runs (a published container port among
+  them); a service that asks the kernel not to hand it a connection
+  until data arrives, since blue sends none before it knows. The account
+  to name for a destination is the one whose process accepts.
+- **A stream already open was checked when it opened,** and is closed
+  when a grant changes its name's account, as it is when the port or the
+  mode changes.
+- **While the account file cannot be read, mapped names are refused,**
+  and nothing is ended (rule 7); `owner unknown` is raised. The file is
+  read once before blue serves, and then every fifteen seconds.
 - **Nothing is ended or held by what the kernel shows.** A name whose
   port another account holds is refused connection by connection, and
   raises `owner taken <name>` when it is first seen; when its owner's
@@ -2955,7 +2983,10 @@ owner is checked at every connection", is built now and not in phase K.
 - **A name with no account is not checked,** as before: a plain `open`
   name of its own may have none (above).
 - **Blue's unit allows the kernel's question** (the netlink address
-  family), and needs no capability for it. If blue cannot ask, every
+  family), and needs no capability for it. The socket for it is handled
+  by an established library (`github.com/mdlayher/netlink`, chosen by
+  the owner); blue's own part is the one question and its answer, parsed
+  by a pure function with a fuzz test. If blue cannot ask, every
   request to a port with an owner is refused, and `owner unknown` is
   raised.
 - *What it does not stop.* An account that holds the port of a service
