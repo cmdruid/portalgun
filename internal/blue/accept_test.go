@@ -352,6 +352,9 @@ func TestTimeFromFloor(t *testing.T) {
 	if s := f.blue.Status(); s.Refused != 0 || s.Floor < start.Add(time.Hour).Unix() {
 		t.Fatalf("status %+v", s)
 	}
+	// The grant is visible in the status a step before the clock is checked
+	// (accept: remember, then checkClock), so the line is waited for.
+	testutil.Eventually(t, within, "the clock set back logged", func() bool { return f.log.count("clock is behind the time floor") > 0 })
 	if f.log.count("clock is behind the time floor") == 0 {
 		t.Fatal("a clock set back was not logged")
 	}
