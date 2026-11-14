@@ -278,6 +278,11 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	service := httptest.NewServer(handler)
 	t.Cleanup(service.Close)
 	port := strconv.Itoa(service.Listener.Addr().(*net.TCPAddr).Port)
+	// The link name has a listener of its own on the same service: the admin
+	// refuses a protected name on an open name's destination (SPEC §6).
+	linkService := httptest.NewServer(handler)
+	t.Cleanup(linkService.Close)
+	linkPort := strconv.Itoa(linkService.Listener.Addr().(*net.TCPAddr).Port)
 	listen := fmt.Sprintf("127.0.0.1:%d", tlsPort)
 	linkName := linkGateName
 	// red's DNS listener and the resolver's forwarding of the wildcard's
@@ -358,6 +363,9 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 
 	addName := func(name string, args ...string) {
 		to := port
+		if name == linkGateName {
+			to = linkPort
+		}
 		if p, ok := o.ports[name]; ok {
 			to = p
 		}

@@ -68,7 +68,10 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 		}
 	}
 	_, fixed := serve(gate)
-	_, port := serve(gate, fixed)
+	// The link name has a listener of its own: the admin refuses a protected
+	// name on an open name's destination (SPEC §6).
+	_, linkFixed := serve(gate)
+	_, port := serve(gate, fixed, linkFixed)
 	fixedPort := strconv.Itoa(fixed)
 
 	out := must(0, "name", "add", "*."+wildBase, "--blue", "private", "--account", "svc:"+strconv.Itoa(svcUID),
@@ -94,7 +97,7 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 	must(0, "name", "verify", "*."+wildBase)
 	must(0, "name", "add", wildOpen, "--mode", "open", "--port", fixedPort)
 	must(0, "name", "add", wildOpen2, "--mode", "open", "--port", fixedPort)
-	must(0, "name", "add", wildLink, "--mode", "link", "--port", fixedPort)
+	must(0, "name", "add", wildLink, "--mode", "link", "--port", strconv.Itoa(linkFixed))
 	return &wildNames{random: randoms[0], unmapped: randoms[1], randomPort: port}
 }
 
