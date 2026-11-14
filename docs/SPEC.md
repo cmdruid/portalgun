@@ -1,4 +1,4 @@
-# portalgun specification (draft 12)
+# portalgun specification (draft 13)
 
 Status: design draft. **Decided** marks what the owner has settled;
 **Proposed** is a recommendation not yet confirmed; **Open** is undecided;
@@ -27,7 +27,11 @@ links settled and what its reviews changed, confirmed by the owner (§6,
 from "Before phase B is built" on), and with it three changes to decided
 text: blue asks a service to close each connection after its answer
 (§11), `portal-blue register` must be told the mode, and the admin no
-longer refuses blue's own account as a name's account (§6).
+longer refuses blue's own account as a name's account (§6). Draft 13
+adds what the owner decided for the first consumer (§6, "Protected
+names, keys and sockets"): a second way in for programs, a key; a Unix
+socket as a destination; a door name; and one production certificate
+ahead of the review of the whole.
 
 ## 1. Goals
 
@@ -2437,6 +2441,110 @@ that browser from its documentation. It sent `Sec-Fetch-Site:
 same-origin` on the page's own requests, as the rule needs. A sibling
 name's attacks have still been tried only in Chromium and Firefox.
 
+### Protected names, keys and sockets
+
+**Decided by the owner (2026-11-13),** in outline, after looking at the
+first consumer: a service that programs call at one path, with bearer
+tokens of its own, and no pages. A link does not fit it: its callers
+cannot press a button or keep a cookie. The details below are
+**Proposed** until they are built and confirmed, as phase B's were.
+
+**Two kinds of name.** A name is `open`, and blue checks nothing, or it
+is **protected**, and nothing reaches the service without a credential
+that blue checks. `link` and `key` are two **ways in** to a protected
+name; `login` (§14) will be a third.
+
+| Way in | For | The credential |
+|---|---|---|
+| `link` | a person's browser | a link, then a session cookie (this section, above) |
+| `key` | a program | a key in the path of every request |
+| `login` (later) | a named person | an identity provider's sign-in |
+
+- **The admin declares a name's ways in,** in its entry in the grant:
+  `--mode open`, `--mode link`, `--mode key`, or `--mode link,key`. One is
+  the rule; both is a deliberate choice. An account on the private machine
+  cannot add one.
+- **One name, one destination:** a port on `127.0.0.1` or a Unix socket,
+  never both.
+- **A change to a name's ways in or its destination's kind is a change to
+  its entry,** and ends its links and its keys.
+- **`open` is the dangerous one.** Blue checks nothing there; the service's
+  own sign-in faces everyone.
+
+**A key.** The machine counterpart of a link, on the same footing: made,
+listed and revoked by the name's account over the control socket
+(`portal-blue key new|list|revoke`); 32 random bytes written as 43
+characters, shown once, kept by blue only as a hash; a payload; ended by
+the admin's generation and by a change to the entry.
+
+- **Where it travels:** the first segment of the path,
+  `https://<name>/<key>/…`. A client that can send one fixed header, which
+  already carries the service's own token, has nowhere else to put it.
+  Blue compares that segment as text, by its hash, removes it, and
+  forwards the rest. Blue never logs a path, and red cannot see one.
+- **What the service receives:** `X-Portalgun-Key` with the key's
+  identifier and `X-Portalgun-Payload`, set by blue alone. Every other
+  header passes as it came, `Authorization` among them: blue neither
+  reads nor holds the service's own credentials.
+- **No session, no cookie, no pages.** A request without a live key gets
+  one fixed refusal, whatever was wrong, and the service is not
+  contacted. The rule on requests that other pages cause is not needed: a
+  browser never adds a path's secret by itself.
+- **A narrow route,** set by the admin with the name: the one path a key
+  may reach, the methods allowed, and the largest body. Nothing else is
+  forwarded.
+- **A name with both ways in:** a request whose first segment is a live
+  key is a program's and is handled as above; every other request falls
+  under the rules for links. The service is told which way each request
+  came, by `X-Portalgun-Key` or by `X-Portalgun-Link` and
+  `X-Portalgun-Session`, never both.
+- **A limit for each name** on requests in flight, beside the portal's
+  own.
+
+**Binding the service's own token to the way in.** A service with tokens
+of its own records, for each token, the key's identifier it may arrive
+under, and refuses it under any other. A stolen token is then of no use
+without that key, and a stolen key of no use without a token. This is the
+service's to build; blue's header is what makes it possible.
+
+**A Unix socket as a destination,** for every kind of name (this replaces
+"deliberately later" in §15). Any account on the private machine can
+connect to a port on `127.0.0.1` and so pass by blue altogether, sending
+whatever headers it likes (§5, "local users"). A socket that only blue's
+account and the service's can open closes that. The admin names the
+socket's path in the entry; blue refuses a path it does not own the
+right to open, and checks from the kernel that the socket's owner is the
+name's account, as it checks a port's.
+
+**A door name.** Red can refuse only what it can see, and it sees a
+name, not a path. So the one filter that keeps a stranger's bytes from
+the private machine altogether is a name they cannot guess: a fixed name
+under a wildcard (§5) whose label the admin makes random. The wildcard's
+certificate keeps it out of the public logs of certificates, which a
+name with its own certificate is always in. It is not a credential: the
+name travels in the clear in each handshake and in DNS. It hides the
+door; the key is the lock.
+
+**The first consumer, as it will stand.**
+
+| Layer | Checked by | Stops |
+|---|---|---|
+| a door name under a wildcard | red | strangers, before anything reaches the private machine |
+| a key in the path, on a narrow route | blue | whoever learned the name |
+| the service's own token, bound to that key | the service | whoever learned the key |
+
+The public host holds none of the three secrets and can read none of the
+traffic. What it can still do is in §8. The client's own stored
+configuration holds both the key and the token: the service's policy is
+what stands behind that.
+
+**Decided (2026-11-13): one production certificate ahead of the review of
+the whole.** §15 keeps every production certificate until phase E's
+review. The first consumer's client trusts no staging certificate, so
+its name, and no other, gets a production certificate once keys, sockets
+and the door name are built and have had their own code and security
+reviews.
+
 ## 7. What each machine holds
 
 | | Admin host | Red portal | Blue portal |
@@ -3502,8 +3610,9 @@ in `portal-blue`.
    production certificate after the review.
 7. `login` mode.
 
-Deliberately later than the first version: Unix-socket upstreams, for
-services that must be protected from local users.
+Unix-socket upstreams, for services that must be protected from local
+users, were deliberately later than the first version; the owner brought
+them forward on 2026-11-13 (§6, "Protected names, keys and sockets").
 
 **Decided.** The zone is a real domain that the owner has provided. The
 earlier spikes used shared address-based names, which share certificate
