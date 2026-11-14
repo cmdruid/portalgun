@@ -55,7 +55,7 @@ func TestJudgeRequest(t *testing.T) {
 		{"reserved", with(func(q *grant.Request) { q.Name = "tunnel.example.test" }), false,
 			"a reserved label cannot be a name"},
 		// Proves SPEC §6: a mode other than open or link is not valid.
-		{"mode", with(func(q *grant.Request) { q.Mode = "x" }), false, "a name's mode is open or link"},
+		{"mode", with(func(q *grant.Request) { q.Mode = "x" }), false, "a name's mode is open, link, key or link,key"},
 		// Proves SPEC §6: a port outside 1 to 65535 is not valid.
 		{"port", with(func(q *grant.Request) { q.Port = 70000 }), false, "a port is 1 to 65535"},
 		// Proves SPEC §6: a name that exists, pending or active, is not valid.

@@ -391,10 +391,10 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 	}
 	r.say("%s", approvingLine(q))
 	if f.Under != nil {
-		return r.addFixed(q.Name, q.Mode, q.Port, " by approval of request "+q.ID)
+		return r.addFixed(q.Name, registry.NameOptions{Mode: q.Mode, Port: q.Port}, " by approval of request "+q.ID)
 	}
 	acct := q.Account
-	return r.addName(q.Name, blue, q.Mode, q.Port, &acct, " by approval of request "+q.ID)
+	return r.addName(q.Name, blue, registry.NameOptions{Mode: q.Mode, Port: q.Port, Account: &acct}, " by approval of request "+q.ID)
 }
 
 // cmdRequestDismiss stops a request being shown. Dismissing twice is not an

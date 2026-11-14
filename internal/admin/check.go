@@ -282,8 +282,18 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	// shown cleans them again, so nothing from the report is printed raw.
 	for _, v := range rep.Served {
 		line := fmt.Sprintf("portal %s: serves %s: %s %d", name, shown(v.Name), shown(v.To.Kind), v.To.Port)
+		if v.To.Kind == grant.DestSocket {
+			line = fmt.Sprintf("portal %s: serves %s: socket %s", name, shown(v.Name), shown(v.To.Socket))
+		}
 		if v.Owner != nil {
 			line += fmt.Sprintf(", owner %d", *v.Owner)
+		}
+		r.say("%s", line)
+	}
+	for _, c := range rep.Links {
+		line := fmt.Sprintf("portal %s: %s: links %d, sessions %d", name, shown(c.Name), c.Links, c.Sessions)
+		if n, err := r.reg.GetName(c.Name); c.Keys > 0 || err == nil && n.Mode.HasKey() {
+			line += fmt.Sprintf(", keys %d", c.Keys)
 		}
 		r.say("%s", line)
 	}

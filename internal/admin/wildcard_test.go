@@ -315,8 +315,8 @@ func TestWildcardGrantAndActivation(t *testing.T) {
 	f.must(0, "name", "add", "api.apps.example.test", "--mode", "open", "--port", "8081")
 	l := f.must(0, "name", "list").out
 	for _, want := range []string{
-		"www.apps.example.test\tb1\tlink\t8080\tsvc:1001\tpending\n",
-		"api.apps.example.test\tb1\topen\t8081\tsvc:1001\tpending\n",
+		"www.apps.example.test\tb1\tlink\tport 8080\tsvc:1001\tpending\n",
+		"api.apps.example.test\tb1\topen\tport 8081\tsvc:1001\tpending\n",
 	} {
 		if !strings.Contains(l, want) {
 			t.Fatalf("%q", l)
@@ -491,7 +491,7 @@ func TestRequestUnderWildcard(t *testing.T) {
 		!strings.Contains(r.out, "red r1: accepted") {
 		t.Fatalf("%q", r.out)
 	}
-	if l := w.must(0, "name", "list").out; !strings.Contains(l, "x.apps.example.test\tb1\topen\t8090\tsvc:1001\tactive\n") {
+	if l := w.must(0, "name", "list").out; !strings.Contains(l, "x.apps.example.test\tb1\topen\tport 8090\tsvc:1001\tactive\n") {
 		t.Fatalf("%q", l)
 	}
 	r = w.must(0, "request", "approve", "b1", reqID(2))

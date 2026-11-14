@@ -185,6 +185,19 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		}
 		blues = append(blues, b)
 	}
+	// A name that is not open and has no account of its own may not be in
+	// a grant (K-14): a registry migrated from an older schema may hold one.
+	for _, b := range allBlues {
+		held, err := r.reg.ListNames(b.Name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		for _, n := range held {
+			if n.Kind == registry.KindStatic && n.Mode.Protected() && n.Account == nil {
+				return r.fail("name " + n.Name + ": " + strings.TrimPrefix(msgNoAccountSign, "refused: "))
+			}
+		}
+	}
 	if err := r.waitPastNewest(); err != nil {
 		return r.regErr(err)
 	}
@@ -348,7 +361,11 @@ func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string, 
 			if n.Kind == registry.KindFixed {
 				kind = grant.KindFixed
 			}
-			e := grant.Entry{Kind: kind, Name: n.Name, Mode: n.Mode, Port: n.Port, Generation: n.Generation}
+			e := grant.Entry{Kind: kind, Name: n.Name, Mode: n.Mode, Port: n.Port, Socket: n.Socket,
+				Generation: n.Generation, KeyGeneration: n.KeyGeneration, KeyMaxTTL: n.KeyMaxTTL, Door: n.Door}
+			if n.Route != nil {
+				e.Route = &grant.Route{Path: n.Route.Path, Methods: slices.Clone(n.Route.Methods), MaxBody: n.Route.MaxBody}
+			}
 			if n.Account != nil && n.Kind == registry.KindStatic {
 				a := *n.Account
 				e.Account = &a

@@ -626,7 +626,7 @@ func TestNameAddAndLists(t *testing.T) {
 	if string(f.red.pushedBytes()) != string(before) {
 		t.Fatal("name add pushed")
 	}
-	if l := f.must(0, "name", "list").out; !strings.Contains(l, "app.example.test\tb1\topen\t8080\t-\tpending") {
+	if l := f.must(0, "name", "list").out; !strings.Contains(l, "app.example.test\tb1\topen\tport 8080\t-\tpending") {
 		t.Fatalf("%q", l)
 	}
 	if l := f.must(0, "blue", "list").out; !strings.HasPrefix(l, "b1\tr1\t") || !strings.Contains(l, testAuthority) {
@@ -662,7 +662,7 @@ func TestNameAddLink(t *testing.T) {
 	if !strings.Contains(r.out, "the account svc makes") || strings.Contains(r.out, "whole internet") {
 		t.Fatalf("%q", r.out)
 	}
-	if l := f.must(0, "name", "list").out; !strings.Contains(l, "app.example.test\tb1\tlink\t8080\tsvc:1001\tpending") {
+	if l := f.must(0, "name", "list").out; !strings.Contains(l, "app.example.test\tb1\tlink\tport 8080\tsvc:1001\tpending") {
 		t.Fatalf("%q", l)
 	}
 	f.res.publish("app.example.test")
@@ -676,10 +676,10 @@ func TestNameAddLink(t *testing.T) {
 	if e.Mode != grant.ModeLink || e.Generation != uint64(added) || e.Generation < 1_000_000_000 || e.Account == nil || e.Account.Name != "svc" || e.Account.UID != 1001 {
 		t.Fatalf("entry: %+v", e)
 	}
-	// A link name may have no account: then only root makes its links.
-	r = f.must(0, "name", "add", "two.example.test", "--blue", "b1", "--mode", "link", "--port", "8081")
-	if !strings.Contains(r.out, "only root makes") {
-		t.Fatalf("%q", r.out)
+	// Proves SPEC §6 ("Proposed for phase K") K-14: a name that is not open must have an account.
+	r = f.run("name", "add", "two.example.test", "--blue", "b1", "--mode", "link", "--port", "8081")
+	if r.code != exitFail || !strings.Contains(r.err, "a name that is not open must have an account") {
+		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// Root, nobody and their numbers are refused as a name's account.
 	for _, a := range []string{"root:0", "root:1001", "svc:0", "nobody:65534", "svc:65534"} {

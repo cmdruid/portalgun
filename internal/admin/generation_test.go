@@ -120,7 +120,7 @@ func TestLinkRevokeAll(t *testing.T) {
 	})
 }
 
-// Proves SPEC §6: an open name has no links to end, and a name that does not exist is refused, each with a fixed text and status 1.
+// Proves SPEC §6: this name has no links to end, and a name that does not exist is refused, each with a fixed text and status 1.
 func TestLinkRevokeRefusals(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -128,7 +128,7 @@ func TestLinkRevokeRefusals(t *testing.T) {
 	f.activeName("o.example.test", "b1")
 	before := f.red.pushedBytes()
 	r := f.run("link", "revoke", "--all", "o.example.test")
-	if r.code != exitFail || r.err != "portalgun: refused: an open name has no links to end\n" || r.out != "" {
+	if r.code != exitFail || r.err != "portalgun: refused: this name has no links to end\n" || r.out != "" {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	r = f.run("link", "revoke", "--all", "nosuch.example.test")

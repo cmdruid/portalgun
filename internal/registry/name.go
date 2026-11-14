@@ -224,7 +224,7 @@ func CheckOptions(kind Kind, o NameOptions) error {
 	if !o.Mode.Known() {
 		return invalid("a name's mode is open, link, key or link,key")
 	}
-	if (o.Port != 0) == (o.Socket != "") {
+	if o.Port != 0 && o.Socket != "" {
 		return invalid("a name leads to exactly one of a port and a socket")
 	}
 	if o.Socket == "" && (o.Port < 1 || o.Port > 65535) {

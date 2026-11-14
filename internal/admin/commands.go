@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
@@ -333,11 +334,17 @@ func parseNameAdd(rest []string) parsed {
 	blue := fs.String("blue", "", "")
 	mode := fs.String("mode", "", "")
 	port := fs.String("port", "", "")
+	socket := fs.String("socket", "", "")
 	account := fs.String("account", "", "")
 	random := fs.String("random", "", "")
 	ports := fs.String("ports", "", "")
+	route := fs.String("route", "", "")
+	methods := fs.String("methods", "", "")
+	maxBody := fs.String("max-body", "", "")
+	keyTTL := fs.String("key-max-ttl", "", "")
+	door := fs.Bool("door", false, "")
 	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) != 1 {
+	if !ok || len(pos) != btoi(!*door) {
 		return usageErr("")
 	}
 	var acct *grant.Account
@@ -352,58 +359,136 @@ func parseNameAdd(rest []string) parsed {
 		}
 		acct = &grant.Account{Name: an, UID: uint32(uid)}
 	}
-	name, blueName := pos[0], *blue
+	name, blueName := "", *blue
+	if !*door {
+		name = pos[0]
+	}
+	keyFlags := *route != "" || *methods != "" || *maxBody != "" || *keyTTL != ""
 	if strings.HasPrefix(name, "*.") {
+		if *socket != "" || keyFlags {
+			return usageErr("a wildcard takes no --mode, no --port and no --socket")
+		}
 		return parseWildcardAdd(name, blueName, acct, *mode, *port, *random, *ports)
 	}
 	if *random != "" || *ports != "" {
 		return usageErr("--random and --ports are for a wildcard")
 	}
-	if *port == "" {
-		return usageErr("")
+	if *door && (blueName == "" || acct != nil) {
+		return usageErr("a door is made with --blue and no name and no --account")
 	}
-	var m grant.Mode
+	if (*port == "") == (*socket == "") {
+		return usageErr("a name leads to exactly one of --port and --socket")
+	}
+	o := registry.NameOptions{Socket: *socket, Account: acct, Door: *door}
 	switch *mode {
 	case "open":
-		m = grant.ModeOpen
+		o.Mode = grant.ModeOpen
 	case "link":
-		m = grant.ModeLink
+		o.Mode = grant.ModeLink
+	case "key":
+		o.Mode = grant.ModeKey
+	case "link,key":
+		o.Mode = grant.ModeLinkKey
 	default:
-		return usageErr("")
+		return usageErr("--mode is open, link, key or link,key")
 	}
-	p, err := strconv.Atoi(*port)
-	if err != nil {
-		return usageErr("the port must be a number")
+	if *port != "" {
+		p, err := strconv.Atoi(*port)
+		if err != nil {
+			return usageErr("the port must be a number")
+		}
+		o.Port = p
 	}
-	return parsed{act: func(r *runner) int { return r.nameAdd(name, blueName, m, p, acct) }}
+	if keyFlags && !o.Mode.HasKey() {
+		return usageErr("--route, --methods, --max-body and --key-max-ttl go with a mode that has key")
+	}
+	if o.Mode.HasKey() {
+		if *route == "" || *methods == "" {
+			return usageErr("a mode that has key needs --route <path> and --methods <list>")
+		}
+		rt := grant.Route{Path: *route, Methods: strings.Split(*methods, ","), MaxBody: defaultMaxBody}
+		if *maxBody != "" {
+			n, err := strconv.ParseInt(*maxBody, 10, 64)
+			if err != nil {
+				return usageErr("--max-body is a number of bytes")
+			}
+			rt.MaxBody = n
+		}
+		o.Route = &rt
+		if *keyTTL != "" {
+			secs, err := parseLife(*keyTTL)
+			if err != nil {
+				return usageErr("--key-max-ttl is a duration such as 90m or 12h, or whole days such as 90d")
+			}
+			o.KeyMaxTTL = secs
+		}
+	}
+	if *door {
+		return parsed{act: func(r *runner) int { return r.addDoor(blueName, o) }}
+	}
+	return parsed{act: func(r *runner) int { return r.nameAdd(name, blueName, o) }}
+}
+
+// defaultMaxBody is the largest body a route allows when --max-body is not
+// given: one MiB.
+const defaultMaxBody = 1 << 20
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// parseLife reads a key's longest life: a Go duration of whole seconds (90m,
+// 12h), or whole days (90d). It is positive and not more than grant.MaxKeyTTL
+// seconds. It returns the seconds.
+func parseLife(s string) (int64, error) {
+	var d time.Duration
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.ParseInt(days, 10, 64)
+		if err != nil || n < 1 || n > grant.MaxKeyTTL/86400 {
+			return 0, errors.New("bad")
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		var err error
+		if d, err = time.ParseDuration(s); err != nil {
+			return 0, err
+		}
+	}
+	if d < time.Second || d%time.Second != 0 || int64(d/time.Second) > grant.MaxKeyTTL {
+		return 0, errors.New("bad")
+	}
+	return int64(d / time.Second), nil
 }
 
 // nameAdd is `name add` for a name that is not a wildcard. A name that stands
 // under a registered wildcard is a fixed name: the wildcard decides its
 // portal and its account, so none is given. Any other name is a static name
 // and needs its portal.
-func (r *runner) nameAdd(name, blueName string, m grant.Mode, p int, acct *grant.Account) int {
+func (r *runner) nameAdd(name, blueName string, o registry.NameOptions) int {
 	_, err := r.reg.WildcardFor(name)
 	switch {
 	case err == nil:
-		if blueName != "" || acct != nil {
+		if blueName != "" || o.Account != nil {
 			return r.fail(msgFixedGiven)
 		}
-		return r.addFixed(name, m, p, "")
+		return r.addFixed(name, o, "")
 	case !errors.Is(err, registry.ErrNotFound):
 		return r.regErr(err)
 	case blueName == "":
 		return r.fail(msgNoBlue)
 	}
-	return r.addName(name, blueName, m, p, acct, "")
+	return r.addName(name, blueName, o, "")
 }
 
 // addName is what `name add` does with its values, and what `request approve`
 // does with a request's: it registers the name as pending, records the action
 // (with via, if not empty, after it) and prints the DNS records and the
 // warning or the link-name line.
-func (r *runner) addName(name, blueName string, m grant.Mode, p int, acct *grant.Account, via string) int {
-	if err := r.reg.AddName(name, blueName, m, p, acct, r.now()); err != nil {
+func (r *runner) addName(name, blueName string, o registry.NameOptions, via string) int {
+	if err := r.reg.AddNameWith(name, blueName, o, r.now()); err != nil {
 		return r.regErr(err)
 	}
 	n, err := r.reg.GetName(name)
@@ -605,15 +690,28 @@ func parseLinkRevoke(rest []string) parsed {
 	return parsed{act: func(r *runner) int { return cmdLinkRevokeAll(r, name) }}
 }
 
-// cmdLinkRevokeAll ends every link and session of a link name by raising its
-// generation (SPEC §6 "Making a link"), then pushes as `name rm` does.
+// parseKeyRevoke reads `key revoke --all <name>`.
+func parseKeyRevoke(rest []string) parsed {
+	fs := newFlagSet("key revoke")
+	all := fs.Bool("all", false, "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || !*all || len(pos) != 1 {
+		return usageErr("")
+	}
+	name := pos[0]
+	return parsed{act: func(r *runner) int { return cmdKeyRevokeAll(r, name) }}
+}
+
+// cmdLinkRevokeAll ends every link and session of a name whose mode has link
+// by raising its link generation (SPEC §6 "Making a link"), then pushes as
+// `name rm` does. Its keys are not touched.
 func cmdLinkRevokeAll(r *runner, arg string) int {
 	n, err := r.reg.GetName(arg)
 	if err != nil {
 		return r.regErr(err)
 	}
-	if n.Mode != grant.ModeLink {
-		return r.fail("refused: an open name has no links to end")
+	if !n.Mode.HasLink() {
+		return r.fail("refused: this name has no links to end")
 	}
 	b, err := r.reg.GetBlue(n.Blue)
 	if err != nil {
@@ -624,6 +722,29 @@ func cmdLinkRevokeAll(r *runner, arg string) int {
 	}
 	r.logAction("link revoke --all " + n.Name)
 	r.say("every link and session of %s ends when the portal receives the grant", n.Name)
+	return r.signAndPush(b.Red)
+}
+
+// cmdKeyRevokeAll ends every key of a name whose mode has key by raising its
+// key generation (K-22), then pushes as `link revoke --all` does. Its links
+// are not touched.
+func cmdKeyRevokeAll(r *runner, arg string) int {
+	n, err := r.reg.GetName(arg)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if !n.Mode.HasKey() {
+		return r.fail("refused: this name has no keys to end")
+	}
+	b, err := r.reg.GetBlue(n.Blue)
+	if err != nil {
+		return r.regErr(err)
+	}
+	if _, err := r.reg.RaiseKeyGeneration(n.Name, r.now()); err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("key revoke --all " + n.Name)
+	r.say("every key of %s ends when the portal receives the grant", n.Name)
 	return r.signAndPush(b.Red)
 }
 

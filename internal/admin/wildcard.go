@@ -24,6 +24,8 @@ const (
 	msgNoWildAccount   = "refused: a wildcard needs an account: --account <account>:<number>"
 	msgWildcardOther   = "refused: this wildcard is another portal's or has another account"
 	msgNoRandomName    = "a random name could not be made"
+	msgDoorNoWildcard  = "refused: a door is a name under the portal's wildcard, and this portal has none"
+	msgNoAccountSign   = "refused: this name is not open and has no account, so no grant is signed: remove it with `portalgun name rm` and add it again with --account <account>:<number>"
 )
 
 // parseWildcardAdd reads `name add '*.<label>.<zone>'`: it takes --blue and
@@ -173,8 +175,8 @@ func wildcardRecords(n registry.Name, b registry.Blue) []string {
 // what `request approve` does with a request's, for a name under a wildcard:
 // the wildcard decides the portal and the account. The name is active at once
 // if its wildcard is, and pending with it if not.
-func (r *runner) addFixed(name string, m grant.Mode, p int, via string) int {
-	if err := r.reg.AddFixed(name, m, p, r.now()); err != nil {
+func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
+	if err := r.reg.AddFixedWith(name, o, r.now()); err != nil {
 		return r.regErr(err)
 	}
 	n, err := r.reg.GetName(name)
@@ -190,6 +192,10 @@ func (r *runner) addFixed(name string, m grant.Mode, p int, via string) int {
 		return r.regErr(err)
 	}
 	r.logAction("name add " + n.Name + " blue " + b.Name + via)
+	if n.Door {
+		// On a line of its own, to copy.
+		r.say("%s", n.Name)
+	}
 	if n.State == registry.StateActive {
 		r.say("The name is active at once: its wildcard %s is active, and a name under it needs no DNS records.", w.Name)
 	} else {
@@ -202,10 +208,64 @@ func (r *runner) addFixed(name string, m grant.Mode, p int, via string) int {
 	return exitOK
 }
 
+// addDoor is `name add --door --blue <portal> ...`: the admin makes the
+// label itself, names.DoorNameLen random characters, and registers a fixed
+// name under the portal's wildcard, marked as a door (K-54, K-55). The full
+// name is printed on a line of its own.
+func (r *runner) addDoor(blueName string, o registry.NameOptions) int {
+	w, err := r.reg.GetWildcard(blueName)
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		return r.fail(msgDoorNoWildcard)
+	case err != nil:
+		return r.regErr(err)
+	}
+	src := r.env.Rand
+	if src == nil {
+		src = rand.Reader
+	}
+	rest := strings.TrimPrefix(w.Name, "*.")
+	name := ""
+	for tries := 0; tries < 8 && name == ""; tries++ {
+		l, err := names.RandomLabel(src, names.DoorNameLen)
+		if err != nil {
+			return r.fail(msgNoRandomName)
+		}
+		if _, err := r.reg.GetName(l + "." + rest); errors.Is(err, registry.ErrNotFound) {
+			name = l + "." + rest
+		} else if err != nil {
+			return r.regErr(err)
+		}
+	}
+	if name == "" {
+		return r.fail(msgNoRandomName)
+	}
+	o.Door = true
+	return r.addFixed(name, o, "")
+}
+
 // modeNote says what the mode of a name means for the service behind it;
 // owner is the account that owns the name, if any.
 func (r *runner) modeNote(n registry.Name, owner *grant.Account) {
+	who := "root"
+	if owner != nil {
+		who = "the account " + owner.Name
+	}
+	if n.Door {
+		r.say("A door name is unlisted, not secret: anyone who learns it can reach what it leads to, subject to its mode.")
+	}
 	switch {
+	case n.Mode.HasKey():
+		route := ""
+		if n.Route != nil {
+			route = n.Route.Path
+		}
+		if n.Mode.HasLink() {
+			r.say("A link and key name: once it is active, nobody reaches the service without a link or a key. %s makes a link with `portal-blue link new` and a key with `portal-blue key new %s` on the private machine.", who, n.Name)
+		} else {
+			r.say("A key name: once it is active, a program reaches the service only with a key. %s makes one with `portal-blue key new %s` on the private machine.", who, n.Name)
+		}
+		r.say("The client's address is https://%s/<key>%s. Keep that address out of logs.", n.Name, route)
 	case n.Mode == grant.ModeOpen:
 		r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
 	case owner != nil:
@@ -301,20 +361,26 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 // A fixed or random name shows its wildcard's account, which owns it.
 func listLine(n, wild registry.Name) string {
 	mode, port, owner := string(n.Mode), "-", n.Account
+	dest := func(n registry.Name) string {
+		if n.Dest.Kind == registry.DestSocket {
+			return "socket " + n.Socket
+		}
+		return "port " + strconv.Itoa(n.Port)
+	}
 	block := "-"
 	if wild.BlockFirst > 0 {
 		block = strconv.Itoa(wild.BlockFirst) + "-" + strconv.Itoa(wild.BlockLast)
 	}
 	switch n.Kind {
 	case registry.KindStatic:
-		port = strconv.Itoa(n.Port)
+		port = dest(n)
 	case registry.KindWildcard:
 		mode, port = "-", block
 		if n.BlockFirst > 0 {
 			port = strconv.Itoa(n.BlockFirst) + "-" + strconv.Itoa(n.BlockLast)
 		}
 	case registry.KindFixed:
-		port, owner = strconv.Itoa(n.Port), wild.Account
+		port, owner = dest(n), wild.Account
 	case registry.KindRandom:
 		port, owner = block, wild.Account
 	}
@@ -322,5 +388,12 @@ func listLine(n, wild registry.Name) string {
 	if owner != nil {
 		acct = owner.Name + ":" + strconv.FormatUint(uint64(owner.UID), 10)
 	}
-	return strings.Join([]string{n.Name, n.Blue, mode, port, acct, string(n.State)}, "\t")
+	if n.Kind == registry.KindStatic && n.Mode.Protected() && n.Account == nil {
+		acct = "- (needs an account: remove and add again with --account)"
+	}
+	fields := []string{n.Name, n.Blue, mode, port, acct, string(n.State)}
+	if n.Door {
+		fields = append(fields, "door")
+	}
+	return strings.Join(fields, "\t")
 }

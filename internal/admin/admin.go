@@ -57,11 +57,13 @@ const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--res
   red upgrade <red> <login> --binary <path> [--ssh-config <file>] [--show]
   red show <red> | red list | red rm <red>
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
-  name add <name> --blue <blue> --mode open|link --port <port> [--account <account>:<number>]
+  name add <name> --blue <blue> --mode open|link|key|link,key --port <port>|--socket <name> [--account <account>:<number>] [<key options>]
   name add '*.<label>.<zone>' --blue <blue> --account <account>:<number> [--random <n> --ports <low>-<high>]
-  name add <name>.<label>.<zone> --mode open|link --port <port>
+  name add <name>.<label>.<zone> --mode open|link|key|link,key --port <port>|--socket <name> [<key options>]
+  name add --door --blue <blue> --mode open|link|key|link,key --port <port>|--socket <name> [<key options>]
+    <key options> (a mode that has key): --route <path> --methods <GET,POST,...> [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]
   name verify <name> | name rm <name> | name list
-  link revoke --all <name>
+  link revoke --all <name> | key revoke --all <name>
   push [<red>] | push --reset-clock | push --take-over [<red>]
   request list [<red>] | request approve <blue> <id> | request dismiss <blue> <id>
   status [<red>]
@@ -334,6 +336,11 @@ func parseCommand(args []string) parsed {
 			return usageErr("")
 		}
 		return parseLinkRevoke(rest[1:])
+	case "key":
+		if len(rest) == 0 || rest[0] != "revoke" {
+			return usageErr("")
+		}
+		return parseKeyRevoke(rest[1:])
 	case "request":
 		return parseRequest(rest)
 	case "red", "blue", "name":
