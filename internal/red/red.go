@@ -97,8 +97,27 @@ type Config struct {
 	// for its wildcards' challenge names, over UDP and TCP. Empty means no
 	// listener. The listener is open only while Serve runs and some grant in
 	// force holds a wildcard. A port of 0 is one the system picks; Red's
-	// DNSAddr says which.
+	// DNSAddr says which. Without an address, a file whose grants hold a
+	// wildcard is logged once as one whose wildcards cannot get
+	// certificates.
 	DNSAddr string
+	// The DNS listener's limits (SPEC §8, "The responder's limits"). Each is
+	// the default when zero; none may be negative. A source is one IPv4
+	// address or one IPv6 /64.
+	//
+	// DNSRate is how many questions a second one source has answered,
+	// default 20, counted in a table of at most DNSRateSources sources,
+	// default 4096, whose least recently heard is forgotten for a new one.
+	// Over the rate a UDP question gets a truncated answer with no records,
+	// and a TCP connection is closed.
+	DNSRate, DNSRateSources int
+	// DNSMaxTCP and DNSMaxTCPPerSource are how many TCP connections the
+	// listener holds at once, in all and from one source: default 64 and 4.
+	// A connection beyond either is closed with nothing sent. Each is closed
+	// after DNSTCPLife by the clock, default 5 s, or DNSTCPQuestions
+	// questions, default 8, whichever comes first.
+	DNSMaxTCP, DNSMaxTCPPerSource, DNSTCPQuestions int
+	DNSTCPLife                                     time.Duration
 	// OnNote, if not nil, is called after the notes of a portal in the file
 	// changed: its tunnel came up or ended, or a report was kept. It is
 	// called with no lock held, from the goroutine that saw the change, and
@@ -205,10 +224,10 @@ func (r *Red) DNSAddr() string {
 	return r.impl.dnsAddr()
 }
 
-// DNSCounts returns how many DNS questions red has answered and refused.
+// DNSCounts returns how many DNS questions red has answered, refused and
+// dropped, and how many it turned away for its limits, by reason, since it
+// was made. These counts are the only account of single questions: none is
+// logged.
 func (r *Red) DNSCounts() DNSCounts {
-	return DNSCounts{
-		Answered: r.impl.dnsCounts.answered.Load(),
-		Refused:  r.impl.dnsCounts.refused.Load(),
-	}
+	return r.impl.dnsCounts.load()
 }

@@ -3,6 +3,7 @@ package red
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,12 +26,15 @@ type wildcardFixture struct {
 	clock *testutil.Clock
 }
 
-func newWildcardFixture(t *testing.T) *wildcardFixture {
+func newWildcardFixture(t *testing.T, more ...func(*Config)) *wildcardFixture {
 	t.Helper()
 	clk := testutil.NewClock(time.Unix(1_800_000_000, 0))
 	f := newFixture(t, fixtureOpts{config: func(c *Config) {
 		c.DNSAddr = "127.0.0.1:0"
 		c.Clock = clk
+		for _, m := range more {
+			m(c)
+		}
 	}})
 	return &wildcardFixture{fixture: f, clock: clk}
 }
@@ -289,7 +293,7 @@ func TestDNSListensOnlyWhileAWildcardIsHeld(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: with no address in the configuration red opens no DNS listener, whatever its grants hold.
+// Proves SPEC §8: with no address in the configuration red opens no DNS listener, whatever its grants hold, and says once that its wildcards cannot get certificates.
 func TestNoDNSAddressNoListener(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	holder := newPortal(t, "holder")
@@ -297,5 +301,21 @@ func TestNoDNSAddressNoListener(t *testing.T) {
 	f.serve()
 	if f.r.DNSAddr() != "" {
 		t.Fatal("a listener without an address")
+	}
+	f.load(f.goodStatement(2), f.grantFor(holder, 2, "b.w."+zone))
+	const line = "no DNS address given, so wildcards cannot get certificates"
+	if n := strings.Count(f.log.String(), line); n != 1 {
+		t.Fatalf("the line is logged %d times:\n%s", n, f.log.String())
+	}
+}
+
+// Proves SPEC §8: with no address and no wildcard, red says nothing of DNS.
+func TestNoDNSAddressNoWildcardSilent(t *testing.T) {
+	f := newFixture(t, fixtureOpts{})
+	plain := newPortal(t, "plain")
+	f.load(f.goodStatement(1), f.grantFor(plain, 1, "static."+zone))
+	f.serve()
+	if strings.Contains(f.log.String(), "DNS") {
+		t.Fatalf("logged:\n%s", f.log.String())
 	}
 }

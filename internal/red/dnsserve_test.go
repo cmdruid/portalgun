@@ -1,0 +1,701 @@
+package red
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+
+	"github.com/cmdruid/portalgun/internal/dnsanswer"
+	"github.com/cmdruid/portalgun/internal/testutil"
+	"github.com/cmdruid/portalgun/internal/tunnel"
+)
+
+// rawQuestion is a question for name and qtype with this id, changed by
+// each of more, packed.
+func rawQuestion(t testing.TB, id uint16, name string, qtype uint16, more ...func(*dns.Msg)) []byte {
+	t.Helper()
+	m := new(dns.Msg)
+	m.SetQuestion(name, qtype)
+	m.Id = id
+	for _, f := range more {
+		f(m)
+	}
+	b, err := m.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// headerAndFirst is the length of q's header and first question alone: the
+// whole of an answer with no records to q.
+func headerAndFirst(t testing.TB, q []byte) int {
+	t.Helper()
+	m := new(dns.Msg)
+	if err := m.Unpack(q); err != nil {
+		t.Fatal(err)
+	}
+	n := 12
+	if len(m.Question) > 0 {
+		n += len(dns.Fqdn(m.Question[0].Name)) + 1 + 4
+		if m.Question[0].Name == "." {
+			n--
+		}
+	}
+	return n
+}
+
+// udpFrom is a UDP socket bound to src on loopback, talking to addr.
+func udpFrom(t testing.TB, src, addr string) *net.UDPConn {
+	t.Helper()
+	c, err := net.DialUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort(src+":0")), net.UDPAddrFromAddrPort(netip.MustParseAddrPort(addr)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// readUDP reads one datagram, waiting at most within.
+func readUDP(t testing.TB, c *net.UDPConn) []byte {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(within))
+	buf := make([]byte, 65536)
+	n, err := c.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf[:n]
+}
+
+// tcpFrom is a TCP connection from src on loopback to addr.
+func tcpFrom(t testing.TB, src, addr string) net.Conn {
+	t.Helper()
+	d := net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.MustParseAddrPort(src + ":0")), Timeout: within}
+	c, err := d.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func writeTCP(t testing.TB, c net.Conn, msg []byte) {
+	t.Helper()
+	out := binary.BigEndian.AppendUint16(nil, uint16(len(msg)))
+	if _, err := c.Write(append(out, msg...)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readTCP reads one framed message, or returns nil if the connection ends
+// first with nothing more sent.
+func readTCP(t testing.TB, c net.Conn) []byte {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(within))
+	var n [2]byte
+	if _, err := io.ReadFull(c, n[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || isReset(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	b := make([]byte, binary.BigEndian.Uint16(n[:]))
+	if _, err := io.ReadFull(c, b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func isReset(err error) bool { return strings.Contains(err.Error(), "connection reset") }
+
+// closedQuietly reports whether c is closed by red with nothing sent.
+func closedQuietly(t testing.TB, c net.Conn) bool {
+	t.Helper()
+	return readTCP(t, c) == nil
+}
+
+// heldWith loads a wildcard and has its portal give red n values; it returns
+// the listener's address.
+func (f *wildcardFixture) heldWith(t *testing.T, n int) string {
+	t.Helper()
+	_, _, hb := f.holder(t)
+	for i := 1; i <= n; i++ {
+		hb.send(t, tunnel.TypeChallenge, challengeValue(i))
+		hb.nextOf(t, tunnel.TypeChallengeServed)
+	}
+	return f.r.DNSAddr()
+}
+
+// listener returns red's DNS listener.
+func (f *wildcardFixture) listener() *dnsListener {
+	f.r.impl.dnsMu.Lock()
+	defer f.r.impl.dnsMu.Unlock()
+	return f.r.impl.dns
+}
+
+// The rows of TestDNSAnswers: what each kind of question gets.
+type dnsRow struct {
+	what  string
+	q     func(t testing.TB, id uint16) []byte
+	drop  bool
+	rcode int
+	aa    bool
+	ans   int // records in the answer section
+	// length is the answer's exact length; 0 means headerAndFirst(q).
+	length int
+}
+
+func dnsRows() []dnsRow {
+	mixed := "_ACME-Challenge.W." + strings.ToUpper(zone) + "."
+	q := func(name string, qtype uint16, more ...func(*dns.Msg)) func(testing.TB, uint16) []byte {
+		return func(t testing.TB, id uint16) []byte { return rawQuestion(t, id, name, qtype, more...) }
+	}
+	txtLen := func(name string, n int) int { return 12 + len(name) + 1 + 4 + n*(2+10+1+43) }
+	noRD := func(m *dns.Msg) { m.RecursionDesired = false }
+	edns := func(m *dns.Msg) { m.SetEdns0(4096, true) }
+	cls := func(c uint16) func(*dns.Msg) { return func(m *dns.Msg) { m.Question[0].Qclass = c } }
+	op := func(o int) func(*dns.Msg) { return func(m *dns.Msg) { m.Opcode = o } }
+	return []dnsRow{
+		// Proves SPEC §8: a TXT question at a challenge name gets every value held, with the question's own spelling of the name, authoritatively, with no recursion offered.
+		{"txt, mixed case", q(mixed, dns.TypeTXT), false, dns.RcodeSuccess, true, 4, txtLen(mixed, 4)},
+		// Proves SPEC §8: the RD bit of a question changes nothing but itself in the answer.
+		{"txt, no RD", q(wildcardChallengeName, dns.TypeTXT, noRD), false, dns.RcodeSuccess, true, 4, txtLen(wildcardChallengeName, 4)},
+		// Proves SPEC §8: EDNS in a question is ignored: the answer carries no OPT record and stays within 512 bytes, whatever size the question advertises.
+		{"txt, EDNS 4096", q(wildcardChallengeName, dns.TypeTXT, edns), false, dns.RcodeSuccess, true, 4, txtLen(wildcardChallengeName, 4)},
+		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer, no longer than the question.
+		{"a at the challenge name", q(wildcardChallengeName, dns.TypeA), false, dns.RcodeSuccess, true, 0, 0},
+		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer, and EDNS in it is ignored.
+		{"aaaa at the challenge name, EDNS", q(mixed, dns.TypeAAAA, edns), false, dns.RcodeSuccess, true, 0, 0},
+		// Proves SPEC §8: every other name is refused, with no records, no longer than the question.
+		{"another name", q("www."+zone+".", dns.TypeA), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a name below a challenge name is refused.
+		{"below the challenge name", q("x."+wildcardChallengeName, dns.TypeTXT), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a refusal of a question with EDNS carries no OPT record and is shorter than the question.
+		{"another name, EDNS", q("www."+zone+".", dns.TypeTXT, edns), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: the root is refused.
+		{"the root", q(".", dns.TypeNS), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a question of a class other than IN is refused.
+		{"class CHAOS", q(wildcardChallengeName, dns.TypeTXT, cls(dns.ClassCHAOS)), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a question for ANY is refused, even at a challenge name.
+		{"any", q(wildcardChallengeName, dns.TypeANY), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a question for a zone transfer is refused, even at a challenge name.
+		{"axfr", q(wildcardChallengeName, dns.TypeAXFR), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a question for a zone transfer is refused, even at a challenge name.
+		{"ixfr", q(wildcardChallengeName, dns.TypeIXFR), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a message of two questions is refused, answering the first alone.
+		{"two questions", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) {
+			m.Question = append(m.Question, dns.Question{Name: wildcardChallengeName, Qtype: dns.TypeA, Qclass: dns.ClassINET})
+		}), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a message with no question is refused.
+		{"no question", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) { m.Question = nil }), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a query with a record in its answer section is refused.
+		{"records in the answer section", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) {
+			m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: wildcardChallengeName, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(192, 0, 2, 1)}}
+		}), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: an inverse query is refused.
+		{"opcode iquery", q(wildcardChallengeName, dns.TypeTXT, op(dns.OpcodeIQuery)), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a status query is refused.
+		{"opcode status", q(wildcardChallengeName, dns.TypeTXT, op(dns.OpcodeStatus)), false, dns.RcodeRefused, false, 0, 0},
+		// Proves SPEC §8: a response is dropped with no reply.
+		{"a response", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) { m.Response = true }), true, 0, false, 0, 0},
+		// Proves SPEC §8: an update is dropped with no reply.
+		{"an update", q(wildcardChallengeName, dns.TypeSOA, op(dns.OpcodeUpdate)), true, 0, false, 0, 0},
+		// Proves SPEC §8: a notify is dropped with no reply.
+		{"a notify", q(wildcardChallengeName, dns.TypeSOA, op(dns.OpcodeNotify)), true, 0, false, 0, 0},
+		// Proves SPEC §8: a message shorter than a header is dropped with no reply.
+		{"eleven bytes", func(testing.TB, uint16) []byte { return make([]byte, 11) }, true, 0, false, 0, 0},
+		// Proves SPEC §8: a message the library cannot read is dropped with no reply.
+		{"a header that promises a question", func(_ testing.TB, id uint16) []byte {
+			return []byte{byte(id >> 8), byte(id), 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'x'}
+		}, true, 0, false, 0, 0},
+		// Proves SPEC §8: a message longer than 512 bytes is dropped with no reply.
+		{"513 bytes", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) {
+			o := &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT, Class: 512}}
+			o.Option = []dns.EDNS0{&dns.EDNS0_PADDING{Padding: make([]byte, 513-12-len(wildcardChallengeName)-1-4-11-4)}}
+			m.Extra = []dns.RR{o}
+		}), true, 0, false, 0, 0},
+	}
+}
+
+// checkAnswer checks an answer b to the question raw against the row.
+func checkAnswer(t testing.TB, network string, row dnsRow, raw, b []byte) {
+	t.Helper()
+	if len(b) > maxDNSMessage {
+		t.Errorf("%s %s: %d bytes", network, row.what, len(b))
+	}
+	want := row.length
+	if want == 0 {
+		want = headerAndFirst(t, raw)
+		if len(b) > len(raw) {
+			t.Errorf("%s %s: an answer with no records of %d bytes to a question of %d", network, row.what, len(b), len(raw))
+		}
+	}
+	if len(b) != want {
+		t.Errorf("%s %s: %d bytes, want %d", network, row.what, len(b), want)
+	}
+	q, a := new(dns.Msg), new(dns.Msg)
+	if err := q.Unpack(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Unpack(b); err != nil {
+		t.Fatalf("%s %s: the answer does not parse: %v", network, row.what, err)
+	}
+	rd := q.RecursionDesired && q.Opcode == dns.OpcodeQuery
+	switch {
+	case a.Id != q.Id || !a.Response || a.Opcode != q.Opcode:
+		t.Errorf("%s %s: header %v", network, row.what, a.MsgHdr)
+	case a.Rcode != row.rcode:
+		t.Errorf("%s %s: code %s, want %s", network, row.what, dns.RcodeToString[a.Rcode], dns.RcodeToString[row.rcode])
+	case a.Authoritative != row.aa || a.Truncated || a.RecursionAvailable || a.RecursionDesired != rd || a.Zero || a.AuthenticatedData:
+		t.Errorf("%s %s: flags %v", network, row.what, a.MsgHdr)
+	case len(a.Answer) != row.ans || len(a.Ns) != 0 || len(a.Extra) != 0:
+		t.Errorf("%s %s: %d answers, %d authority, %d additional", network, row.what, len(a.Answer), len(a.Ns), len(a.Extra))
+	}
+	for _, rr := range a.Answer {
+		if rr.Header().Name != q.Question[0].Name {
+			t.Errorf("%s %s: the name %q is not the question's spelling", network, row.what, rr.Header().Name)
+		}
+	}
+}
+
+// Proves SPEC §8: over UDP and TCP, each kind of question gets exactly its answer, and a response, an update, a notify and a message that cannot be read get nothing.
+func TestDNSAnswers(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 4)
+	l := f.listener()
+	probe := func(t testing.TB, id uint16) []byte { return rawQuestion(t, id, wildcardChallengeName, dns.TypeA) }
+	for i, row := range dnsRows() {
+		t.Run(row.what, func(t *testing.T) {
+			// Each row begins a new second on red's clock, so that the rate
+			// stays out of the way.
+			f.clock.Advance(time.Second)
+			id := uint16(1000 + i)
+			raw := row.q(t, id)
+			// UDP: a dropped message is followed by a probe, and the next
+			// datagram must answer the probe.
+			u := udpFrom(t, "127.0.0.1", addr)
+			if _, err := u.Write(raw); err != nil {
+				t.Fatal(err)
+			}
+			if row.drop {
+				if _, err := u.Write(probe(t, id+1)); err != nil {
+					t.Fatal(err)
+				}
+				var a dns.Msg
+				if err := a.Unpack(readUDP(t, u)); err != nil || a.Id != id+1 {
+					t.Fatalf("udp: the first datagram back is not the probe's answer: %v", a.MsgHdr)
+				}
+			} else {
+				checkAnswer(t, "udp", row, raw, readUDP(t, u))
+			}
+			// TCP: a dropped message closes the connection with nothing sent.
+			c := tcpFrom(t, "127.0.0.1", addr)
+			writeTCP(t, c, raw)
+			b := readTCP(t, c)
+			switch {
+			case row.drop && b != nil:
+				t.Fatalf("tcp: answered %d bytes", len(b))
+			case !row.drop && b == nil:
+				t.Fatal("tcp: closed with no answer")
+			case !row.drop:
+				checkAnswer(t, "tcp", row, raw, b)
+			}
+			// The next row's connection must find room.
+			_ = c.Close()
+			testutil.Eventually(t, within, "the connection let go", func() bool { n, _ := l.gate.counts(); return n == 0 })
+		})
+	}
+}
+
+// Proves SPEC §8: a question over its source's rate over UDP gets a truncated answer with no records, no longer than the question, and the same over TCP closes the connection.
+func TestDNSRateOverSocket(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	u := udpFrom(t, "127.0.0.1", addr)
+	ask := func(id uint16, opts ...func(*dns.Msg)) (*dns.Msg, int, int) {
+		raw := rawQuestion(t, id, wildcardChallengeName, dns.TypeTXT, opts...)
+		if _, err := u.Write(raw); err != nil {
+			t.Fatal(err)
+		}
+		b := readUDP(t, u)
+		a := new(dns.Msg)
+		if err := a.Unpack(b); err != nil || a.Id != id {
+			t.Fatalf("answer %d: %v", id, err)
+		}
+		return a, len(b), len(raw)
+	}
+	for i := range 20 {
+		if a, _, _ := ask(uint16(i)); a.Truncated || len(a.Answer) != 1 {
+			t.Fatalf("question %d: %v", i+1, a)
+		}
+	}
+	// Proves SPEC §8: the twenty-first question in a second from one source is truncated.
+	for _, edns := range []bool{false, true} {
+		var opts []func(*dns.Msg)
+		if edns {
+			opts = append(opts, func(m *dns.Msg) { m.SetEdns0(4096, false) })
+		}
+		a, n, qn := ask(21, opts...)
+		if !a.Truncated || a.Rcode != dns.RcodeSuccess || len(a.Answer)+len(a.Ns)+len(a.Extra) != 0 || a.RecursionAvailable || a.Authoritative {
+			t.Fatalf("over the rate: %v", a)
+		}
+		if n > qn {
+			t.Fatalf("over the rate: %d bytes to a question of %d", n, qn)
+		}
+	}
+	// Proves SPEC §8: over TCP, a question over the rate closes the connection with nothing sent.
+	c := tcpFrom(t, "127.0.0.1", addr)
+	writeTCP(t, c, rawQuestion(t, 30, wildcardChallengeName, dns.TypeTXT))
+	if !closedQuietly(t, c) {
+		t.Fatal("tcp: answered over the rate")
+	}
+	// Proves SPEC §8: the next second, the source is served again.
+	f.clock.Advance(time.Second)
+	if a, _, _ := ask(40); a.Truncated || len(a.Answer) != 1 {
+		t.Fatalf("the next second: %v", a)
+	}
+	c = tcpFrom(t, "127.0.0.1", addr)
+	writeTCP(t, c, rawQuestion(t, 41, wildcardChallengeName, dns.TypeTXT))
+	if b := readTCP(t, c); b == nil {
+		t.Fatal("tcp: not served the next second")
+	}
+	got := f.r.DNSCounts()
+	if got.Truncated != 2 || got.TCPOverRate != 1 || got.Answered != 22 {
+		t.Fatalf("counts %+v", got)
+	}
+}
+
+// Proves SPEC §8: a flood of 5000 forged sources through the socket leaves the table of sources at its bound of 4096, and a real source keeps its share.
+func TestDNSRateFloodOverSocket(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	real := udpFrom(t, "127.0.0.1", addr)
+	raw := rawQuestion(t, 7, wildcardChallengeName, dns.TypeTXT)
+	served := 0
+	for i := range 5000 {
+		src := fmt.Sprintf("127.1.%d.%d", i/250, 1+i%250)
+		c, err := net.DialUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort(src+":0")), net.UDPAddrFromAddrPort(netip.MustParseAddrPort(addr)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Write(raw)
+		_ = c.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (i+1)%50 == 0 {
+			// The socket's buffer is not unbounded: wait for red to catch up.
+			sent := uint64(i + 1 + served)
+			testutil.Eventually(t, within, "the forged questions so far counted", func() bool {
+				return f.r.DNSCounts().Answered == sent
+			})
+		}
+		if i%250 == 0 {
+			if _, err := real.Write(raw); err != nil {
+				t.Fatal(err)
+			}
+			var a dns.Msg
+			if err := a.Unpack(readUDP(t, real)); err != nil || a.Truncated || len(a.Answer) != 1 {
+				t.Fatalf("the real source refused after %d forged: %v", i, a.MsgHdr)
+			}
+			served++
+		}
+	}
+	testutil.Eventually(t, within, "every forged question counted", func() bool {
+		return f.r.DNSCounts().Answered == uint64(5000+served)
+	})
+	if n := f.r.impl.dnsRate.len(); n != 4096 {
+		t.Fatalf("the table holds %d sources", n)
+	}
+	if served != 20 {
+		t.Fatalf("served %d", served)
+	}
+}
+
+// Proves SPEC §8: the rate is counted for each source, twenty a second, an IPv6 source by its /64, by the clock red is given.
+func TestDNSRateTable(t *testing.T) {
+	src := func(s string) netip.Prefix {
+		p, ok := sourceOf(netip.MustParseAddr(s))
+		if !ok {
+			t.Fatal(s)
+		}
+		return p
+	}
+	tb := newRateTable(defaultDNSRate, defaultDNSRateSources)
+	a, b := src("192.0.2.1"), src("192.0.2.2")
+	v6a, v6b := src("2001:db8::1"), src("2001:db8::ffff:1")
+	for i := range 20 {
+		if !tb.allow(a, 0) {
+			t.Fatalf("question %d refused", i+1)
+		}
+		// Two addresses of one /64, ten questions each.
+		v6 := v6a
+		if i%2 == 1 {
+			v6 = v6b
+		}
+		if !tb.allow(v6, 0) {
+			t.Fatalf("v6 question %d refused", i+1)
+		}
+	}
+	for _, c := range []struct {
+		src  netip.Prefix
+		at   time.Duration
+		want bool
+	}{
+		// Proves SPEC §8: the twenty-first question in a second is over the rate.
+		{a, 999 * time.Millisecond, false},
+		// Proves SPEC §8: another source has its own count.
+		{b, 999 * time.Millisecond, true},
+		// Proves SPEC §11: an IPv6 source is its /64: two addresses in one /64 share twenty.
+		{v6b, 500 * time.Millisecond, false},
+		// Proves SPEC §8: the next second the source is served again.
+		{a, time.Second, true},
+		// Proves SPEC §11: an IPv6 /64 is served again the next second.
+		{v6a, time.Second, true},
+	} {
+		if got := tb.allow(c.src, c.at); got != c.want {
+			t.Errorf("%v at %v: %v, want %v", c.src, c.at, got, c.want)
+		}
+	}
+}
+
+// Proves SPEC §8: a flood of 5000 forged sources neither grows the table past 4096 nor takes away a real source's twenty, and the oldest source is the one forgotten.
+func TestDNSRateTableFlood(t *testing.T) {
+	tb := newRateTable(defaultDNSRate, defaultDNSRateSources)
+	real := netip.MustParsePrefix("198.51.100.7/32")
+	served := 0
+	for i := range 5000 {
+		forged := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 32)
+		tb.allow(forged, 0)
+		if i%250 == 0 && tb.allow(real, 0) {
+			served++
+		}
+		if tb.len() > defaultDNSRateSources {
+			t.Fatalf("the table holds %d", tb.len())
+		}
+	}
+	if served != 20 || tb.len() != defaultDNSRateSources {
+		t.Fatalf("served %d, table %d", served, tb.len())
+	}
+	// The real source was heard last but one of all: it is held, and its
+	// count with it.
+	if tb.allow(real, 0) {
+		t.Fatal("the real source's count was lost")
+	}
+	// The first forged source is long forgotten: it starts afresh.
+	first := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, 0, 0}), 32)
+	for range 20 {
+		if !tb.allow(first, 0) {
+			t.Fatal("a forgotten source kept its count")
+		}
+	}
+}
+
+// Proves SPEC §8: the listener holds at most 64 TCP connections at once; the 65th is closed with nothing sent.
+func TestDNSTCPTotal(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	for i := range 64 {
+		tcpFrom(t, fmt.Sprintf("127.2.0.%d", 1+i/4), addr)
+	}
+	l := f.listener()
+	testutil.Eventually(t, within, "64 connections held", func() bool { n, _ := l.gate.counts(); return n == 64 })
+	c := tcpFrom(t, "127.2.1.1", addr)
+	if !closedQuietly(t, c) {
+		t.Fatal("the 65th was answered")
+	}
+	if got := f.r.DNSCounts(); got.TCPFull != 1 || got.TCPSourceFull != 0 {
+		t.Fatalf("counts %+v", got)
+	}
+}
+
+// Proves SPEC §8: one source holds at most four TCP connections; the fifth is closed with nothing sent, and another source is still served.
+func TestDNSTCPPerSource(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	for range 4 {
+		tcpFrom(t, "127.3.0.1", addr)
+	}
+	l := f.listener()
+	testutil.Eventually(t, within, "four connections held", func() bool { n, _ := l.gate.counts(); return n == 4 })
+	if !closedQuietly(t, tcpFrom(t, "127.3.0.1", addr)) {
+		t.Fatal("the fifth was not closed")
+	}
+	other := tcpFrom(t, "127.3.0.2", addr)
+	writeTCP(t, other, rawQuestion(t, 1, wildcardChallengeName, dns.TypeTXT))
+	if readTCP(t, other) == nil {
+		t.Fatal("another source was not served")
+	}
+	if got := f.r.DNSCounts(); got.TCPSourceFull != 1 || got.TCPFull != 0 {
+		t.Fatalf("counts %+v", got)
+	}
+}
+
+// Proves SPEC §8: a TCP connection is closed after eight questions; the ninth gets nothing.
+func TestDNSTCPQuestions(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	c := tcpFrom(t, "127.0.0.1", addr)
+	for i := range 8 {
+		writeTCP(t, c, rawQuestion(t, uint16(i), wildcardChallengeName, dns.TypeTXT))
+		if readTCP(t, c) == nil {
+			t.Fatalf("question %d not answered", i+1)
+		}
+	}
+	writeTCP(t, c, rawQuestion(t, 9, wildcardChallengeName, dns.TypeTXT))
+	if !closedQuietly(t, c) {
+		t.Fatal("the ninth question was answered")
+	}
+}
+
+// Proves SPEC §8: a TCP connection is closed five seconds after it was accepted, by red's clock, whether it waits for a question or not.
+func TestDNSTCPLife(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	l := f.listener()
+	busy := tcpFrom(t, "127.0.0.1", addr)
+	idle := tcpFrom(t, "127.0.0.2", addr)
+	testutil.Eventually(t, within, "two connections held", func() bool { n, _ := l.gate.counts(); return n == 2 })
+	f.clock.Advance(5*time.Second - time.Millisecond)
+	writeTCP(t, busy, rawQuestion(t, 1, wildcardChallengeName, dns.TypeTXT))
+	if readTCP(t, busy) == nil {
+		t.Fatal("closed before five seconds")
+	}
+	f.clock.Advance(time.Millisecond)
+	if !closedQuietly(t, idle) {
+		t.Fatal("an idle connection outlived five seconds")
+	}
+	if !closedQuietly(t, busy) {
+		t.Fatal("a connection outlived five seconds")
+	}
+	testutil.Eventually(t, within, "no connection held", func() bool { n, s := l.gate.counts(); return n == 0 && s == 0 })
+}
+
+// Proves SPEC §8: refused, dropped and over-limit questions are counted by reason, and none is logged: the log holds nothing of a question, its name or its address.
+func TestDNSCountsNotLogged(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	logBefore := f.log.String()
+	before := f.r.DNSCounts()
+	byWhat := map[string]func(DNSCounts) uint64{
+		"txt, mixed case":                   func(c DNSCounts) uint64 { return c.Answered },
+		"a at the challenge name":           func(c DNSCounts) uint64 { return c.Answered },
+		"another name":                      func(c DNSCounts) uint64 { return c.RefusedName },
+		"below the challenge name":          func(c DNSCounts) uint64 { return c.RefusedName },
+		"class CHAOS":                       func(c DNSCounts) uint64 { return c.RefusedClass },
+		"any":                               func(c DNSCounts) uint64 { return c.RefusedType },
+		"axfr":                              func(c DNSCounts) uint64 { return c.RefusedType },
+		"two questions":                     func(c DNSCounts) uint64 { return c.RefusedForm },
+		"opcode status":                     func(c DNSCounts) uint64 { return c.RefusedForm },
+		"a response":                        func(c DNSCounts) uint64 { return c.DroppedResponse },
+		"an update":                         func(c DNSCounts) uint64 { return c.DroppedUpdate },
+		"a notify":                          func(c DNSCounts) uint64 { return c.DroppedUpdate },
+		"eleven bytes":                      func(c DNSCounts) uint64 { return c.DroppedMalformed },
+		"a header that promises a question": func(c DNSCounts) uint64 { return c.DroppedMalformed },
+		"513 bytes":                         func(c DNSCounts) uint64 { return c.DroppedMalformed },
+	}
+	u := udpFrom(t, "127.0.0.1", addr)
+	for i, row := range dnsRows() {
+		count := byWhat[row.what]
+		if count == nil {
+			continue
+		}
+		f.clock.Advance(time.Second)
+		was := count(f.r.DNSCounts())
+		if _, err := u.Write(row.q(t, uint16(i))); err != nil {
+			t.Fatal(err)
+		}
+		testutil.Eventually(t, within, row.what+" counted", func() bool { return count(f.r.DNSCounts()) == was+1 })
+	}
+	after := f.r.DNSCounts()
+	if after.Refused-before.Refused != 7 || after.Dropped-before.Dropped != 6 {
+		t.Fatalf("sums: from %+v to %+v", before, after)
+	}
+	if got := f.log.String(); got != logBefore {
+		t.Fatalf("the log grew:\n%s", strings.TrimPrefix(got, logBefore))
+	}
+}
+
+// Proves SPEC §8: with nothing configured the responder's limits are twenty answers a second for each source, counted for at most 4096 sources, 64 TCP connections and four from one source, each closed after five seconds or eight questions; no limit may be negative.
+func TestDNSLimitsOf(t *testing.T) {
+	lim, err := dnsLimitsOf(Config{})
+	want := dnsLimits{rate: 20, rateSources: 4096, maxTCP: 64, maxTCPPerSource: 4, tcpQs: 8, tcpLife: 5 * time.Second}
+	if err != nil || lim != want {
+		t.Fatalf("defaults %+v %v, want %+v", lim, err, want)
+	}
+	if maxDNSMessage != 512 {
+		t.Fatal("the bound on an answer is not 512 bytes")
+	}
+	for _, cfg := range []Config{{DNSRate: -1}, {DNSRateSources: -1}, {DNSMaxTCP: -1}, {DNSMaxTCPPerSource: -1}, {DNSTCPQuestions: -1}, {DNSTCPLife: -time.Second}} {
+		if _, err := dnsLimitsOf(cfg); err == nil {
+			t.Errorf("%+v accepted", cfg)
+		}
+	}
+}
+
+// fuzzResponder is a responder holding four values for the wildcard "w",
+// whose sources have one answer a second each, so that a second message
+// meets the rate.
+func fuzzResponder() *dnsResponder {
+	held := dnsanswer.Held{wildcardChallengeName: {challengeValue(1), challengeValue(2), challengeValue(3), challengeValue(4)}}
+	return &dnsResponder{
+		held:   func() dnsanswer.Held { return held },
+		rate:   newRateTable(1, 16),
+		clock:  testutil.NewClock(time.Unix(1_800_000_000, 0)),
+		counts: &dnsCounts{},
+	}
+}
+
+// Proves SPEC §8: whatever bytes reach the responder, it never panics, never answers a response, never answers with more than 512 bytes, never answers with no records in more bytes than the question, never offers recursion or EDNS, and counts every message once.
+func FuzzDNSResponder(f *testing.F) {
+	for _, row := range dnsRows() {
+		f.Add(row.q(f, 1))
+	}
+	f.Add([]byte{})
+	f.Add(make([]byte, 12))
+	f.Add([]byte{0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 0x00, 0, 16, 0, 1})
+	f.Fuzz(func(t *testing.T, pkt []byte) {
+		r := fuzzResponder()
+		src := netip.MustParsePrefix("192.0.2.1/32")
+		for i, tcp := range []bool{false, false, true} {
+			reply, closeConn := r.answer(src, pkt, tcp)
+			if got := r.counts.load(); got.Answered+got.Refused+got.Dropped+got.Truncated+got.TCPOverRate != uint64(i+1) {
+				t.Fatalf("counts %+v after %d messages", got, i+1)
+			}
+			if reply == nil {
+				if !closeConn {
+					t.Fatal("no reply, and the connection kept")
+				}
+				continue
+			}
+			if len(pkt) >= 3 && pkt[2]&0x80 != 0 {
+				t.Fatal("a response was answered")
+			}
+			if len(reply) > maxDNSMessage {
+				t.Fatalf("%d bytes", len(reply))
+			}
+			a := new(dns.Msg)
+			if err := a.Unpack(reply); err != nil {
+				t.Fatalf("the answer does not parse: %v", err)
+			}
+			if !a.Response || a.RecursionAvailable || len(a.Extra) != 0 || len(a.Ns) != 0 {
+				t.Fatalf("answer %v", a.MsgHdr)
+			}
+			if len(a.Answer) == 0 && len(reply) > len(pkt) {
+				t.Fatalf("an answer with no records of %d bytes to a message of %d", len(reply), len(pkt))
+			}
+			if len(a.Answer) != 0 && (a.Rcode != dns.RcodeSuccess || len(a.Question) != 1 || !strings.EqualFold(a.Question[0].Name, wildcardChallengeName)) {
+				t.Fatalf("records in answer to %v", a.Question)
+			}
+		}
+	})
+}

@@ -50,6 +50,13 @@ type state struct {
 	dnsMu     sync.Mutex
 	dns       *dnsListener
 	dnsCounts dnsCounts
+	// noDNSLogged says the file was logged as one whose wildcards cannot get
+	// certificates, for want of an address; guarded by dnsMu.
+	noDNSLogged bool
+	// dnsLim and dnsRate are the DNS listener's limits and its count of each
+	// source's questions, which outlives the listener.
+	dnsLim  dnsLimits
+	dnsRate *rateTable
 }
 
 // file is a pushed file in force.
@@ -106,6 +113,10 @@ func newState(cfg Config) (*state, error) {
 	if err != nil {
 		return nil, err
 	}
+	dnsLim, err := dnsLimitsOf(cfg)
+	if err != nil {
+		return nil, err
+	}
 	id, err := tunnel.NewIdentity(cfg.Key)
 	if err != nil {
 		return nil, errors.New("red: config's key is not an Ed25519 private key")
@@ -119,6 +130,7 @@ func newState(cfg Config) (*state, error) {
 	}
 	return &state{
 		cfg: cfg, log: log, id: id, lim: newLimiter(lim),
+		dnsLim: dnsLim, dnsRate: newRateTable(dnsLim.rate, dnsLim.rateSources),
 		portals: make(map[signed.PublicKey]*portal),
 		notes:   make(map[signed.PublicKey]*note),
 	}, nil

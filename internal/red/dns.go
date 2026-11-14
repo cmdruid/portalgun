@@ -1,14 +1,9 @@
 package red
 
 import (
-	"net"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/miekg/dns"
 
 	"github.com/cmdruid/portalgun/internal/dnsanswer"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -30,134 +25,6 @@ const (
 type heldValue struct {
 	value string
 	at    time.Duration
-}
-
-// DNSCounts is how many questions red's DNS listener has answered and
-// refused since red was made.
-type DNSCounts struct {
-	// Answered counts the questions given a code of NOERROR, with or without
-	// a value.
-	Answered uint64
-	// Refused counts every other question.
-	Refused uint64
-}
-
-// dnsCounts holds the counts of the listener.
-type dnsCounts struct {
-	answered, refused atomic.Uint64
-}
-
-// dnsListener is the DNS listener while it runs: one UDP socket and one TCP
-// listener on one address. Its construction is newDNSListener alone, so that
-// the limits of a later step are added in one place.
-type dnsListener struct {
-	addr     string
-	udp, tcp *dns.Server
-}
-
-// newDNSListener binds addr for UDP and TCP and starts serving h on both. If
-// addr's port is 0, the system picks one that is free for both.
-func newDNSListener(addr string, h dns.Handler) (*dnsListener, error) {
-	var (
-		pc  net.PacketConn
-		ln  net.Listener
-		err error
-	)
-	for range 20 {
-		pc, err = net.ListenPacket("udp", addr)
-		if err != nil {
-			return nil, err
-		}
-		ln, err = net.Listen("tcp", pc.LocalAddr().String())
-		if err == nil {
-			break
-		}
-		_ = pc.Close()
-		if _, port, _ := net.SplitHostPort(addr); port != "0" {
-			return nil, err
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	var up sync.WaitGroup
-	up.Add(2)
-	l := &dnsListener{addr: pc.LocalAddr().String()}
-	l.udp = &dns.Server{PacketConn: pc, Handler: h, NotifyStartedFunc: up.Done}
-	l.tcp = &dns.Server{Listener: ln, Handler: h, NotifyStartedFunc: up.Done}
-	go func() { _ = l.udp.ActivateAndServe() }()
-	go func() { _ = l.tcp.ActivateAndServe() }()
-	up.Wait()
-	return l, nil
-}
-
-func (l *dnsListener) stop() {
-	_ = l.udp.Shutdown()
-	_ = l.tcp.Shutdown()
-}
-
-// syncDNS opens the DNS listener if red is serving and some grant in force
-// holds a wildcard, and closes it when neither is so. Without an address in
-// the configuration nothing is opened.
-func (s *state) syncDNS() {
-	if s.cfg.DNSAddr == "" {
-		return
-	}
-	s.dnsMu.Lock()
-	defer s.dnsMu.Unlock()
-	s.mu.Lock()
-	want := s.serving > 0 && s.file != nil && s.file.anyWildcard()
-	s.mu.Unlock()
-	switch {
-	case want && s.dns == nil:
-		l, err := newDNSListener(s.cfg.DNSAddr, dns.HandlerFunc(s.answerDNS))
-		if err != nil {
-			s.log.Error("the DNS listener could not be opened")
-			return
-		}
-		s.dns = l
-		s.log.Info("DNS listener open")
-	case !want && s.dns != nil:
-		s.dns.stop()
-		s.dns = nil
-		s.log.Info("DNS listener closed")
-	}
-}
-
-// dnsAddr is DNSAddr.
-func (s *state) dnsAddr() string {
-	s.dnsMu.Lock()
-	defer s.dnsMu.Unlock()
-	if s.dns == nil {
-		return ""
-	}
-	return s.dns.addr
-}
-
-// answerDNS answers one DNS message by the rule of package dnsanswer. Red
-// does recursion for nobody: a message that is not one plain question is
-// refused.
-func (s *state) answerDNS(w dns.ResponseWriter, r *dns.Msg) {
-	if r.Response {
-		return // never answer an answer
-	}
-	m := new(dns.Msg)
-	m.SetReply(r)
-	m.RecursionAvailable = false
-	rcode := dns.RcodeRefused
-	if r.Opcode == dns.OpcodeQuery && len(r.Question) == 1 {
-		var rrs []dns.RR
-		rcode, rrs = dnsanswer.Answer(r.Question[0], s.heldChallenges())
-		m.Answer = rrs
-		m.Authoritative = rcode == dns.RcodeSuccess
-	}
-	m.Rcode = rcode
-	if rcode == dns.RcodeSuccess {
-		s.dnsCounts.answered.Add(1)
-	} else {
-		s.dnsCounts.refused.Add(1)
-	}
-	_ = w.WriteMsg(m)
 }
 
 // heldChallenges returns, for every wildcard in the file in force, its
