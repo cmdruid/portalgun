@@ -247,13 +247,23 @@ func trustRoot(t *testing.T, dir string, rootPEM []byte) {
 // through the proxy, trusting the roots in rootPEM. A proxyPort of the form
 // "direct:<port>" has no proxy: the browser resolves the test names to
 // loopback and connects to that port itself, as it connects on the internet,
-// so that it may reuse a connection for a second name.
+// so that it may reuse a connection for a second name. "direct:<port>@<hosts>"
+// names the hosts (comma-separated, Chromium's patterns) to resolve to it, in
+// place of *.example.test; Firefox sends every name to the port.
 func chromiumCmdTrusting(t *testing.T, bin, pageURL, proxyPort string, rootPEM []byte) *exec.Cmd {
 	home := t.TempDir()
 	trustRoot(t, filepath.Join(home, ".pki", "nssdb"), rootPEM)
 	networkFlag := "--proxy-server=http://127.0.0.1:" + proxyPort
-	if port, ok := strings.CutPrefix(proxyPort, "direct:"); ok {
-		networkFlag = "--host-resolver-rules=MAP *.example.test 127.0.0.1:" + port
+	if spec, ok := strings.CutPrefix(proxyPort, "direct:"); ok {
+		port, hosts, _ := strings.Cut(spec, "@")
+		if hosts == "" {
+			hosts = "*.example.test"
+		}
+		var rules []string
+		for _, h := range strings.Split(hosts, ",") {
+			rules = append(rules, "MAP "+h+" 127.0.0.1:"+port)
+		}
+		networkFlag = "--host-resolver-rules=" + strings.Join(rules, ", ")
 	}
 	cmd := exec.Command(bin, "--headless", "--no-sandbox", "--disable-gpu",
 		"--user-data-dir="+filepath.Join(home, "profile"),
@@ -282,7 +292,8 @@ func firefoxCmdTrusting(t *testing.T, bin, pageURL, proxyPort string, rootPEM []
 		`user_pref("network.proxy.no_proxies_on", "");`,
 		`user_pref("network.proxy.allow_hijacking_localhost", true);`,
 	}
-	if port, ok := strings.CutPrefix(proxyPort, "direct:"); ok {
+	if spec, ok := strings.CutPrefix(proxyPort, "direct:"); ok {
+		port, _, _ := strings.Cut(spec, "@")
 		network = []string{
 			`user_pref("network.proxy.type", 0);`,
 			`user_pref("network.dns.native-is-localhost", true);`, `user_pref("network.socket.forcePort", "443=` + port + `");`,

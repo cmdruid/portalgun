@@ -1,4 +1,4 @@
-//go:build browsers
+//go:build browsers || realbrowsers
 
 package browsers
 
@@ -18,18 +18,37 @@ import (
 type front struct {
 	ln     net.Listener
 	target string
+	suffix string // only server names with this suffix are piped on
 
-	mu    sync.Mutex
-	conns map[string]int // by the server name of the handshake
+	mu     sync.Mutex
+	conns  map[string]int // by the server name of the handshake
+	nextID int
+	trace  []frontEvent
+}
+
+// frontEvent is one TLS application-data record seen passing: when, on which
+// connection (numbered in the order of arrival) and for which server name,
+// and whether the browser sent it. Records are read by their headers only.
+type frontEvent struct {
+	at         time.Time
+	conn       int
+	name       string
+	fromClient bool
 }
 
 func startFront(t *testing.T, target string) *front {
+	t.Helper()
+	return startFrontFor(t, target, ".example.test")
+}
+
+// startFrontFor is startFront for the server names that end in suffix.
+func startFrontFor(t *testing.T, target, suffix string) *front {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &front{ln: ln, target: target, conns: map[string]int{}}
+	f := &front{ln: ln, target: target, suffix: suffix, conns: map[string]int{}}
 	var open sync.WaitGroup
 	var live sync.Map
 	go func() {
@@ -64,6 +83,14 @@ func (f *front) reset() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.conns = map[string]int{}
+	f.trace = nil
+}
+
+// events is a copy of the application-data records seen since the last reset.
+func (f *front) events() []frontEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]frontEvent(nil), f.trace...)
 }
 
 // report is the connections made, by server name.
@@ -89,11 +116,13 @@ func (f *front) handle(down net.Conn) {
 	}
 	// A browser's own traffic to its makers' servers goes nowhere.
 	name := serverNameOf(rec)
-	if !strings.HasSuffix(name, ".example.test") {
+	if !strings.HasSuffix(name, f.suffix) {
 		return
 	}
 	f.mu.Lock()
 	f.conns[name]++
+	f.nextID++
+	id := f.nextID
 	f.mu.Unlock()
 	up, err := net.DialTimeout("tcp", f.target, 5*time.Second)
 	if err != nil {
@@ -104,17 +133,55 @@ func (f *front) handle(down net.Conn) {
 		return
 	}
 	done := make(chan struct{}, 2)
-	pipe := func(dst, src net.Conn) {
-		io.Copy(dst, src)
+	pipe := func(dst, src net.Conn, fromClient bool) {
+		f.copyTapped(dst, src, id, name, fromClient)
 		if c, ok := dst.(*net.TCPConn); ok {
 			c.CloseWrite()
 		}
 		done <- struct{}{}
 	}
-	go pipe(up, down)
-	go pipe(down, up)
+	go pipe(up, down, true)
+	go pipe(down, up, false)
 	<-done
 	<-done
+}
+
+// copyTapped copies src to dst, noting the time of each application-data
+// record by its header, which is in the clear. The stream starts at a record
+// boundary.
+func (f *front) copyTapped(dst, src net.Conn, id int, name string, fromClient bool) {
+	var hdr [5]byte
+	have, skip := 0, 0
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+			for _, b := range buf[:n] {
+				if skip > 0 {
+					skip--
+					continue
+				}
+				hdr[have] = b
+				have++
+				if have < len(hdr) {
+					continue
+				}
+				have = 0
+				skip = int(hdr[3])<<8 | int(hdr[4])
+				if hdr[0] == 23 {
+					f.mu.Lock()
+					f.trace = append(f.trace, frontEvent{time.Now(), id, name, fromClient})
+					f.mu.Unlock()
+				}
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 // serverNameOf is the server name in the body of a ClientHello's record, or
