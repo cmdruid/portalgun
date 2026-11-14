@@ -2579,6 +2579,12 @@ private machine's kernel where it concerns the kernel.
 - **An account is required unless the mode is `open`** (§8). The admin
   refuses to sign a grant whose registry holds a protected name without
   one, and says which.
+- **An open name never shares a destination with a protected name,** and
+  two names of different accounts never share one (§8): the admin refuses
+  the second. What §8 rules for a random name holds for every name: an
+  open name on a protected name's port or socket would let everyone past
+  its links and keys. A service that is to have an open name and a
+  protected one listens twice.
 - **A change of an entry's mode or of its destination's kind ends its
   links and its keys.** A change of a port, a socket's name or a route
   does not.

@@ -147,6 +147,11 @@ func TestLinkEndToEnd(t *testing.T) {
 	service := httptest.NewServer(svc)
 	t.Cleanup(service.Close)
 	port := strconv.Itoa(service.Listener.Addr().(*net.TCPAddr).Port)
+	// The open name has a listener of its own on the same service: the admin
+	// refuses an open name on a protected name's destination (SPEC §6).
+	openService := httptest.NewServer(svc)
+	t.Cleanup(openService.Close)
+	openPort := strconv.Itoa(openService.Listener.Addr().(*net.TCPAddr).Port)
 	listen := "127.0.0.1:" + strconv.Itoa(tlsPort)
 
 	// The public host and the pairing, as an operator runs them.
@@ -192,7 +197,7 @@ func TestLinkEndToEnd(t *testing.T) {
 
 	// The link name, owned by svc, and an open name on the same portal and
 	// service; each is verified, which pushes it.
-	addName := func(name string, args ...string) {
+	addName := func(name, port string, args ...string) {
 		t.Helper()
 		out := must(0, append([]string{"name", "add", name, "--blue", "private", "--port", port}, args...)...)
 		prefix := name + ". CAA 0 issue "
@@ -208,8 +213,8 @@ func TestLinkEndToEnd(t *testing.T) {
 		dns.publish(name, value)
 		must(0, "name", "verify", name)
 	}
-	addName(linkName, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
-	addName(linkOpenName, "--mode", "open")
+	addName(linkName, port, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+	addName(linkOpenName, openPort, "--mode", "open")
 
 	w := &world{t: t}
 	browser := w.browser()
