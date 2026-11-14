@@ -29,6 +29,10 @@ func (c Config) ownersEvery() time.Duration {
 	return orDefault(c.OwnersEvery, defaultLinksEvery)
 }
 
+func (c Config) ownersDeadline() time.Duration {
+	return orDefault(c.OwnersDeadline, defaultOwnersDeadline)
+}
+
 // ownersLoop is the check of every served name's owner, for the whole of
 // Run, every OwnersEvery until ctx ends (ownersPass: SPEC §8, "How often a
 // port's owner is checked, for now": in the pass that runs every fifteen

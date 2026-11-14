@@ -113,6 +113,13 @@ type Config struct {
 	// another account took is not served until its owner is back. Zero
 	// means 15 seconds, the links' pass's own default.
 	OwnersEvery time.Duration
+	// OwnersDeadline is how long one such pass may take, whatever the
+	// names: its connections are opened side by side within the first half
+	// of it, and the tables read within the rest. A port whose check did not
+	// finish in it is held for that pass, as an owner not known, and not
+	// ended. Measured on the machine's steady clock, as PortWait is. Zero
+	// means five seconds.
+	OwnersDeadline time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
 	// the value given; a negative value is treated as zero.

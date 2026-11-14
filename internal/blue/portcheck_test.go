@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -449,5 +450,183 @@ func TestRegisterLeavesJudgeFree(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("the request: %v", err)
+	}
+}
+
+// relabelled plays the kernel's real tables with their owners renamed: a
+// row of this test's account is the owner's (ownerUID), and while steal is
+// set a row on a port in stolen is another account's (otherUID).
+type relabelled struct {
+	steal  atomic.Bool
+	stolen sync.Map // port -> true
+}
+
+func (r *relabelled) sockets() ([]Socket, error) {
+	socks, err := readSocketTables()
+	if err != nil {
+		return nil, err
+	}
+	me := uint32(os.Getuid())
+	for i := range socks {
+		if socks[i].UID != me {
+			continue
+		}
+		socks[i].UID = ownerUID
+		if _, ok := r.stolen.Load(socks[i].Port); ok && r.steal.Load() {
+			socks[i].UID = otherUID
+		}
+	}
+	return socks, nil
+}
+
+// startRelabelled is a mapWorld on the kernel of this machine: real
+// connections, and the real tables relabelled by r.
+func startRelabelled(t *testing.T, r *relabelled, more func(*Config)) *mapWorld {
+	t.Helper()
+	return startMaps(t, func(o *fixtureOpts) {
+		base := o.config
+		o.config = func(c *Config) {
+			base(c)
+			c.DialPort = nil
+			c.Sockets = r.sockets
+			if more != nil {
+				more(c)
+			}
+		}
+	})
+}
+
+// stuckListener listens on 127.0.0.1:port with a queue of connections
+// waiting to be accepted of one, and never accepts: once one connection
+// waits, the kernel drops every later opening, which then takes as long as
+// its caller waits. It reports false if the port cannot be bound. The
+// socket is closed when the test ends.
+func stuckListener(t *testing.T, port int) bool {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Bind(fd, &unix.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		unix.Close(fd)
+		return false
+	}
+	if err := unix.Listen(fd, 0); err != nil {
+		unix.Close(fd)
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.Close(fd) })
+	return true
+}
+
+// randomLabels returns n distinct random names under the wildcard hive, in
+// ascending order, with first among them.
+func randomLabels(n int, first string) []string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+	out := []string{first}
+	for i := 0; len(out) < n; i++ {
+		out = append(out, "bbbbbbbbbbbbbb"+string(alphabet[i/32])+string(alphabet[i%32])+".hive.example.test")
+	}
+	slices.Sort(out)
+	return out
+}
+
+// stuckBlock finds a block of ports below those the system hands out whose
+// first port is free and whose next n can each be held by a stuckListener;
+// it serves the first (serveAll) and returns it.
+func stuckBlock(t *testing.T, n int) int {
+	t.Helper()
+	for b := 20000; b+n < 32000; b += n + 1 {
+		ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(b))
+		if err != nil {
+			continue
+		}
+		ok := true
+		for i := 1; i <= n && ok; i++ {
+			ok = stuckListener(t, b+i)
+		}
+		if !ok {
+			ln.Close()
+			continue
+		}
+		serveAll(t, ln)
+		return b
+	}
+	t.Fatal("no free block of ports")
+	return 0
+}
+
+// timedPass runs one owners' pass and returns how long it took, failing the
+// test if it does not end within the tests' wait.
+func timedPass(t *testing.T, p *portal, what string) time.Duration {
+	t.Helper()
+	done := make(chan time.Duration, 1)
+	start := time.Now()
+	go func() { p.ownersPass(); done <- time.Since(start) }()
+	var took time.Duration
+	testutil.Eventually(t, within, what+": the pass ended", func() bool {
+		select {
+		case took = <-done:
+			return true
+		default:
+			return false
+		}
+	})
+	return took
+}
+
+// Proves SPEC §8: the pass that checks every served name's owner is bounded in time whatever the names (review of phase C).
+//
+// Against the kernel of this machine: the wildcard's account maps 255 random
+// names to ports whose queue it keeps full, so that every connection to
+// them waits its whole time, and one more to a port it serves. A pass still
+// ends within its deadline, the fixed names and that port are judged in it,
+// and when that port passes to another account just after a pass, the next
+// pass ends its mapping.
+func TestOwnersPassBounded(t *testing.T) {
+	r := &relabelled{}
+	w := startRelabelled(t, r, nil)
+	p := w.blue.impl
+	const stuck = 255
+	base := stuckBlock(t, stuck)
+	rn := randomLabels(stuck+1, "aaaaaaaaaaaaaaaa.hive.example.test")
+	g := wildGrant(base, w.fixedPort)
+	g.Entries = append(g.Entries, grant.Entry{Kind: grant.KindRandom, Names: rn, FirstPort: base, LastPort: base + grant.MaxPortBlock - 1})
+	w.sendWild(g)
+	w.waitAccepted()
+	if err := w.blue.Map(ownerUID, mustName(t, rn[0]), base); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range rn[1:] {
+		if err := w.blue.Map(ownerUID, mustName(t, name), base+1+i); err != nil {
+			t.Fatalf("map %d: %v", base+1+i, err)
+		}
+	}
+	r.stolen.Store(base, true)
+	fastMapped := func() bool {
+		return slices.ContainsFunc(w.mapped(), func(m mapping) bool { return m.name == mustName(t, rn[0]) })
+	}
+	took := timedPass(t, p, "first")
+	t.Logf("a pass over %d stuck ports took %v", stuck, took)
+	if took > defaultOwnersDeadline+2*time.Second {
+		t.Errorf("the pass took %v, past its deadline of %v", took, defaultOwnersDeadline)
+	}
+	if !fastMapped() {
+		t.Fatal("the mapping of the port served ended")
+	}
+	for _, n := range []string{fixedOpen, fixedLink, rn[0]} {
+		if _, ok := p.currentView().lookup(mustName(t, n)); !ok {
+			t.Errorf("%s not served after the first pass", n)
+		}
+	}
+	// The port passes to another account just after the pass.
+	r.steal.Store(true)
+	took = timedPass(t, p, "second")
+	t.Logf("the next pass took %v", took)
+	if took > defaultOwnersDeadline+2*time.Second {
+		t.Errorf("the next pass took %v, past its deadline of %v", took, defaultOwnersDeadline)
+	}
+	if fastMapped() {
+		t.Fatal("the mapping of the port that passed to another account was not ended by the next pass")
 	}
 }

@@ -2,8 +2,10 @@ package blue
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -877,6 +879,68 @@ func TestOwnersPassAccountFileUnread(t *testing.T) {
 	p.ownersPass()
 	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
 		t.Fatalf("account file read again: %v, %v", w.mapped(), w.blue.Serving())
+	}
+}
+
+// Proves SPEC §8: a port whose check does not finish within the pass's deadline counts as an owner not known for that pass: its names are held, not ended, logged once as a count (review of phase C).
+func TestOwnersPassUnfinishedHeld(t *testing.T) {
+	var stuck atomic.Bool
+	var w *mapWorld
+	w = startMaps(t, func(o *fixtureOpts) {
+		base := o.config
+		o.config = func(c *Config) {
+			base(c)
+			c.PortWait = time.Hour
+			c.OwnersDeadline = 200 * time.Millisecond
+			c.DialPort = func(ctx context.Context, port int) (net.Conn, error) {
+				if stuck.Load() {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return w.dial(ctx, port)
+			}
+		}
+	})
+	p := w.blue.impl
+	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
+		t.Fatal(err)
+	}
+	const late = "owners' pass: checks not finished in time; their names are held for this pass"
+	stuck.Store(true)
+	p.ownersPass()
+	if len(w.mapped()) != 1 || !w.servingIs() {
+		t.Fatalf("checks unfinished: %v, %v", w.mapped(), w.blue.Serving())
+	}
+	if n := w.log.count(late); n != 1 {
+		t.Fatalf("logged %d times: %q", n, w.log.all())
+	}
+	stuck.Store(false)
+	p.ownersPass()
+	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
+		t.Fatalf("checks finished again: %v, %v", w.mapped(), w.blue.Serving())
+	}
+	if n := w.log.count(late); n != 1 {
+		t.Fatalf("logged %d times: %q", n, w.log.all())
+	}
+}
+
+func TestOwnersOrder(t *testing.T) {
+	a, b, c := ownedPort{port: 1, uid: 7}, ownedPort{port: 2, uid: 7}, ownedPort{port: 3, uid: 8}
+	for _, tc := range []struct {
+		what string
+		slow map[int]bool
+		want []ownedPort
+	}{
+		// Proves SPEC §8: with no port slow in the last pass, the pass checks the ports in the order given (review of phase C).
+		{"none slow", nil, []ownedPort{a, b, c}},
+		// Proves SPEC §8: a port slow in the last pass is checked after every other, which keep their order (review of phase C).
+		{"first slow", map[int]bool{1: true}, []ownedPort{b, c, a}},
+		// Proves SPEC §8: ports slow in the last pass keep their own order among themselves (review of phase C).
+		{"two slow", map[int]bool{1: true, 2: true}, []ownedPort{c, a, b}},
+	} {
+		if got := ownersOrder([]ownedPort{a, b, c}, tc.slow); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.what, got, tc.want)
+		}
 	}
 }
 

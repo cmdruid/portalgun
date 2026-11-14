@@ -201,6 +201,14 @@ type portal struct {
 	fmu      sync.Mutex
 	forwards map[link.ID]map[*forwardHold]struct{}
 
+	// omu is held for the whole of an owners' pass (ownersPass), so that one
+	// runs at a time, and guards slowPorts. It is taken before judge.
+	omu sync.Mutex
+	// slowPorts holds the ports whose opening was slow in the last pass
+	// (checkPorts): the next pass opens them after the others, so that they
+	// cannot keep a port that answers at once from being checked.
+	slowPorts map[int]bool
+
 	// accountAlarmed holds the names whose account's number has moved and
 	// for which the alarm was raised since the last grant accepted (SPEC §6,
 	// "Before phase B is built", item 3). Guarded by amu.

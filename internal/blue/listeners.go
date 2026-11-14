@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -258,39 +259,160 @@ const (
 	portReasonNotMine = "port not yours"
 )
 
+// portReasonUnfinished is the reason checkPorts gives a port whose check
+// did not finish before its contexts ended; a fixed word.
+const portReasonUnfinished = "the check did not finish in time"
+
 // portCheck judges whether asker is the one listening on port (portRule):
 // it connects to 127.0.0.1:port by dial within wait, reads the tables by
 // sockets up to portReadings times while the connection is open, and closes
 // the connection having sent nothing. It returns true, or false and the
 // reason. Nothing taking the connection in time, a reading that fails, or
-// the connection's other end never seen, refuse.
+// the connection's other end never seen, refuse. It is checkPorts for one
+// port.
 func portCheck(ctx context.Context, dial func(context.Context, int) (net.Conn, error),
 	sockets func() ([]Socket, error), wait time.Duration, port int, asker uint32) (bool, string) {
+	at := ownedPort{port: port, uid: asker}
+	res, _ := checkPorts(ctx, ctx, dial, sockets, wait, 1, []ownedPort{at})
+	return res[at] == "", res[at]
+}
+
+// portOpening is one port's connection in checkPorts: blue's own end of it, or
+// why there is none; slow says the opening waited its whole time or was cut
+// short.
+type portOpening struct {
+	c      net.Conn
+	near   netip.AddrPort
+	reason string
+	slow   bool
+}
+
+// openPort connects to port by dial within wait, under ctx. An opening that
+// fails while ctx is live is nothing taking the connection
+// (portReasonNoTaker); one that fails because ctx ended did not finish
+// (portReasonUnfinished), and neither is tried once ctx has ended.
+func openPort(ctx context.Context, dial func(context.Context, int) (net.Conn, error), wait time.Duration, port int) portOpening {
+	if ctx.Err() != nil {
+		return portOpening{reason: portReasonUnfinished}
+	}
 	dctx, cancel := context.WithTimeout(ctx, wait)
 	c, err := dial(dctx, port)
+	waited := dctx.Err() != nil
 	cancel()
 	if err != nil {
-		return false, portReasonNoTaker
+		if ctx.Err() != nil {
+			return portOpening{reason: portReasonUnfinished, slow: true}
+		}
+		return portOpening{reason: portReasonNoTaker, slow: waited}
 	}
-	defer c.Close()
 	ta, ok := c.LocalAddr().(*net.TCPAddr)
 	if !ok {
-		return false, portReasonNoTaker
+		c.Close()
+		return portOpening{reason: portReasonNoTaker}
 	}
-	near := ta.AddrPort()
+	return portOpening{c: c, near: ta.AddrPort()}
+}
+
+// checkPorts is portCheck for many ports and askers at once, as the pass of
+// the owners runs it (ownersPass): it opens a connection to each port once,
+// by workers side by side, each opening within wait and none begun or
+// waited for once dialCtx has ended; then, with every connection open, it
+// reads the tables once for all of them, and again (up to portReadings
+// readings in all) only for those whose connection's other end was not
+// seen; then it closes every connection, having sent nothing. Its answer
+// for each of ats is the reason portCheck would give, "" for yours; a port
+// whose check did not finish, its opening cut short by dialCtx or its
+// readings by readCtx, has portReasonUnfinished. It also returns the ports
+// whose opening was slow (portOpening.slow).
+func checkPorts(dialCtx, readCtx context.Context, dial func(context.Context, int) (net.Conn, error),
+	sockets func() ([]Socket, error), wait time.Duration, workers int, ats []ownedPort) (map[ownedPort]string, map[int]bool) {
+	index := map[int]int{}
+	var ports []int
+	for _, at := range ats {
+		if _, ok := index[at.port]; !ok {
+			index[at.port] = len(ports)
+			ports = append(ports, at.port)
+		}
+	}
+	open := make([]portOpening, len(ports))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range max(1, min(workers, len(ports))) {
+		wg.Go(func() {
+			for i := range jobs {
+				open[i] = openPort(dialCtx, dial, wait, ports[i])
+			}
+		})
+	}
+	for i := range ports {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	defer func() {
+		for _, o := range open {
+			if o.c != nil {
+				o.c.Close()
+			}
+		}
+	}()
+	slow := map[int]bool{}
+	for i, o := range open {
+		if o.slow {
+			slow[ports[i]] = true
+		}
+	}
+
+	res := make(map[ownedPort]string, len(ats))
+	var pending []ownedPort
+	seen := map[ownedPort]bool{}
+	for _, at := range ats {
+		if seen[at] {
+			continue
+		}
+		seen[at] = true
+		if o := open[index[at.port]]; o.c == nil {
+			res[at] = o.reason
+			continue
+		}
+		pending = append(pending, at)
+	}
 	for range portReadings {
+		if len(pending) == 0 || readCtx.Err() != nil {
+			break
+		}
 		socks, err := sockets()
 		if err != nil {
-			return false, portReasonUnread
+			why := portReasonUnread
+			if readCtx.Err() != nil {
+				why = portReasonUnfinished
+			}
+			for _, at := range pending {
+				res[at] = why
+			}
+			pending = nil
+			break
 		}
-		switch portRule(socks, port, near, asker) {
-		case portYours:
-			return true, ""
-		case portNotYours:
-			return false, portReasonNotMine
+		var still []ownedPort
+		for _, at := range pending {
+			switch portRule(socks, at.port, open[index[at.port]].near, at.uid) {
+			case portYours:
+				res[at] = ""
+			case portNotYours:
+				res[at] = portReasonNotMine
+			default:
+				still = append(still, at)
+			}
+		}
+		pending = still
+	}
+	for _, at := range pending {
+		res[at] = portReasonUnseen
+		if readCtx.Err() != nil {
+			res[at] = portReasonUnfinished
 		}
 	}
-	return false, portReasonUnseen
+	return res, slow
 }
 
 // dialLoopback connects to 127.0.0.1:port, as the forwarder does.
@@ -344,6 +466,13 @@ func readTable(path string) ([]byte, error) {
 // portYours is portCheck with the pieces of Config: Sockets, DialPort and
 // PortWait, or the kernel's tables, a real connection and two seconds.
 func (p *portal) portYours(port int, asker uint32) (bool, string) {
+	sockets, dial, wait := p.portPieces()
+	return portCheck(context.Background(), dial, sockets, wait, port, asker)
+}
+
+// portPieces are the pieces of Config the check of a port uses, with their
+// defaults.
+func (p *portal) portPieces() (func() ([]Socket, error), func(context.Context, int) (net.Conn, error), time.Duration) {
 	sockets, dial, wait := p.cfg.Sockets, p.cfg.DialPort, p.cfg.PortWait
 	if sockets == nil {
 		sockets = readSocketTables
@@ -354,5 +483,5 @@ func (p *portal) portYours(port int, asker uint32) (bool, string) {
 	if wait <= 0 {
 		wait = defaultPortWait
 	}
-	return portCheck(context.Background(), dial, sockets, wait, port, asker)
+	return sockets, dial, wait
 }

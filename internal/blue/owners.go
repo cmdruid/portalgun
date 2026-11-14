@@ -1,8 +1,10 @@
 package blue
 
 import (
+	"context"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
@@ -70,17 +72,49 @@ type ownedPort struct {
 	uid  uint32
 }
 
+// The pass of the owners (ownersPass): how many connections it opens at
+// once, and how long it may take by default.
+const (
+	ownersWorkers         = 16
+	defaultOwnersDeadline = 5 * time.Second
+)
+
+// ownersOrder is the order in which the pass checks the ports of ats: as
+// given (the grant's names first, then the mappings), but every port in
+// slow after every other, so that ports whose openings waited their whole
+// time in the last pass cannot keep the others from being checked. It is a
+// pure function.
+func ownersOrder(ats []ownedPort, slow map[int]bool) []ownedPort {
+	out := slices.Clone(ats)
+	slices.SortStableFunc(out, func(a, b ownedPort) int {
+		switch {
+		case !slow[a.port] && slow[b.port]:
+			return -1
+		case slow[a.port] && !slow[b.port]:
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
 // ownersPass is the check of every served name's owner that runs every
 // OwnersEvery (fifteen seconds by default; ownersLoop): each
 // static or fixed name of the grant in force whose entry has an owner
 // (grant.Grant.Owner), and each mapping, is checked by connecting to its
-// port as register does (portCheck), each port and owner once, with no lock
-// held. Then, under judge and mmu: a mapping whose owner has changed ends
-// and is saved (an ending that cannot be saved still ends, and raises the
-// alarm); a name whose port another account has taken is held, not served,
-// until a later pass finds its owner back, and raises the alarm once as it
-// is held. The connections of what is no longer served are closed.
+// port as register does, each port and owner once, with no lock held but
+// omu: the ports side by side and the tables read once for all of them
+// (checkPorts), the whole within OwnersDeadline. A port whose check did not
+// finish in it counts as an owner not known for this pass, and is logged
+// once, as a count. Then, under judge and mmu: a mapping whose owner has
+// changed ends and is saved (an ending that cannot be saved still ends,
+// and raises the alarm); a name whose port another account has taken is
+// held, not served, until a later pass finds its owner back, and raises
+// the alarm once as it is held. The connections of what is no longer
+// served are closed.
 func (p *portal) ownersPass() {
+	p.omu.Lock()
+	defer p.omu.Unlock()
 	g := p.inForce()
 	if g == nil {
 		return
@@ -121,17 +155,37 @@ func (p *portal) ownersPass() {
 	if x != nil && len(x.mapped) > 0 {
 		passwd = p.accountFile()
 	}
-	found := map[ownedPort]ownerState{}
+	ats := make([]ownedPort, 0, len(items))
+	for _, it := range items {
+		ats = append(ats, it.at)
+	}
+	sockets, dial, wait := p.portPieces()
+	deadline := p.cfg.ownersDeadline()
+	readCtx, cancelRead := context.WithTimeout(context.Background(), deadline)
+	dialCtx, cancelDial := context.WithTimeout(readCtx, deadline/2)
+	res, slow := checkPorts(dialCtx, readCtx, dial, sockets, wait, ownersWorkers, ownersOrder(ats, p.slowPorts))
+	cancelDial()
+	cancelRead()
+	p.slowPorts = slow
+	unfinished := 0
+	for _, why := range res {
+		if why == portReasonUnfinished {
+			unfinished++
+		}
+	}
+	if unfinished > 0 {
+		p.log.Warn("owners' pass: checks not finished in time; their names are held for this pass", "ports", unfinished, "checked", len(res))
+	}
+
 	held := map[names.Name]bool{}
 	taken := map[names.Name]bool{}
+	// late holds the names held because their check did not finish: they
+	// are logged as a count, above, not one by one.
+	late := map[names.Name]bool{}
 	var ends []mapping
 	unknown := false
 	for _, it := range items {
-		st, ok := found[it.at]
-		if !ok {
-			st = ownerStateOf(p.portYours(it.at.port, it.at.uid))
-			found[it.at] = st
-		}
+		st := ownerStateOf(res[it.at] == "", res[it.at])
 		accountHeld := true
 		if it.mapping != nil {
 			if passwd == nil {
@@ -150,6 +204,7 @@ func (p *portal) ownersPass() {
 		case hold:
 			held[it.name] = true
 			taken[it.name] = st == ownerOther
+			late[it.name] = res[it.at] == portReasonUnfinished
 			unknown = unknown || st == ownerUnknown
 		}
 	}
@@ -203,7 +258,7 @@ func (p *portal) ownersPass() {
 		if taken[n] {
 			p.log.Warn("name not served: another account takes connections on its port", "name", n.String())
 			p.alarmOwnerOf(ownerWordTaken, n.String())
-		} else {
+		} else if !late[n] {
 			p.log.Warn("name not served: the machine's sockets cannot be read to know who takes connections on its port", "name", n.String())
 		}
 	}
