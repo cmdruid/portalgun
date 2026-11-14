@@ -41,6 +41,18 @@ const (
 	// not be asked, or the account file read, to know ("owner unknown").
 	// Nothing is ended or held by it: each such connection is refused.
 	alarmOwner = "owner"
+	// alarmKernel is raised when a request to a socket was refused because
+	// the kernel did not answer blue's question about who accepted its
+	// connection within the connection's wait ("kernel slow"). Nothing is
+	// wrong with any owner. The kernel answers that question by walking
+	// every Unix socket on the machine: look for an account holding very
+	// many Unix sockets (`ss -x | wc -l` counts them, `ss -xp` says whose).
+	alarmKernel = "kernel"
+)
+
+// The details of the kernel alarm, the word after its kind.
+const (
+	kernelSlow = "slow" // the kernel did not answer about a socket in time
 )
 
 // The details of the links alarm, the word after its kind. linksAccount is
@@ -523,6 +535,7 @@ func (p *portal) checkAlarms() {
 	p.alarmPokeKind(alarmMappings)
 	p.alarmPokeKind(alarmOwner)
 	p.alarmPokeKind(alarmKeys)
+	p.alarmPokeKind(alarmKernel)
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.

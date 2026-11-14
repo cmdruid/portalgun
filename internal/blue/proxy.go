@@ -364,6 +364,32 @@ type forwarder struct {
 	// ownerRefused, if set, is told of each request refused by that
 	// judgement, after it is answered (portal.ownerRefused: the alarms).
 	ownerRefused func(name names.Name, reason string)
+	// slowLog keeps the refusals for a kernel too slow to answer about a
+	// socket to one log line every busyLogEvery.
+	slowLog logGate
+}
+
+// logGate lets a kind of log line through at most once every busyLogEvery,
+// and counts those held back since the last one through.
+type logGate struct {
+	mu       sync.Mutex
+	logged   time.Time
+	everLog  bool
+	unlogged uint64
+}
+
+// due reports whether a line is to be logged at now, by the caller's clock,
+// and if so how many were held back before it.
+func (g *logGate) due(now time.Time) (bool, uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.everLog && now.Sub(g.logged) < busyLogEvery {
+		g.unlogged++
+		return false, 0
+	}
+	n := g.unlogged
+	g.logged, g.everLog, g.unlogged = now, true, 0
+	return true, n
 }
 
 // target is where a request that passed the rules goes.
@@ -685,6 +711,20 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, new(*ownerRefusal)):
 		var ref *ownerRefusal
 		errors.As(err, &ref)
+		if ref.reason == ownedReasonKernelSlow {
+			// Every request to every socket meets a slow kernel at once:
+			// logged at most once every busyLogEvery, with the count of
+			// those not logged.
+			if due, unlogged := f.slowLog.due(f.now()); due {
+				f.log.Warn("request refused: the kernel did not say in time who accepted its connection", "name", ex.name.String(), "reason", ref.reason, "not_logged", unlogged)
+				f.logAnswer(ex.name, http.StatusBadGateway, ruleOwner)
+			}
+			fixed(w, http.StatusBadGateway, bodyBadGateway)
+			if f.ownerRefused != nil {
+				f.ownerRefused(ex.name, ref.reason)
+			}
+			return
+		}
 		f.log.Warn("request refused: its connection was not accepted by the name's account", "name", ex.name.String(), "reason", ref.reason)
 		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleOwner)
 		if f.ownerRefused != nil {

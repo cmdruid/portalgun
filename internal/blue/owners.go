@@ -47,19 +47,40 @@ func (p *portal) portYours(port int, asker uint32) (bool, string) {
 	return true, ""
 }
 
-// ownerRefused is what the forwarder does once it has refused a request
-// because its connection was not the owner's: another account's acceptance,
-// or a socket file of another account's, raises "owner taken <name>"; a
-// kernel that cannot be asked, a directory of sockets that did not pass and
-// a socket file that cannot be looked at raise "owner unknown", each at the
-// alarm's own rate; every other reason (a service that did not accept in
-// time, or closed its end, a socket file of the wrong mode) is only logged.
-func (p *portal) ownerRefused(n names.Name, reason string) {
+// refusalAlarm is the rule of which alarm a refusal of a request whose
+// connection was not the owner's raises, by its reason: another account's
+// acceptance, or a socket file of another account's, raises "owner taken
+// <name>" (byName); a kernel that cannot be asked, a directory of sockets
+// that did not pass and a socket file that cannot be looked at raise "owner
+// unknown"; a kernel too slow to answer about a socket raises "kernel
+// slow"; every other reason (a service that did not accept in time, or
+// closed its end, a socket file of the wrong mode) raises none (kind ""),
+// and is only logged. It is a pure function.
+func refusalAlarm(reason string) (kind, word string, byName bool) {
 	switch reason {
 	case ownedReasonNotYours, sockReasonNotYours:
-		p.alarmOwnerOf(ownerWordTaken, n.String())
+		return alarmOwner, ownerWordTaken, true
 	case ownedReasonUnasked, sockReasonDir, sockReasonUnread:
-		p.alarmOwnerOf(ownerWordUnknown, "")
+		return alarmOwner, ownerWordUnknown, false
+	case ownedReasonKernelSlow:
+		return alarmKernel, kernelSlow, false
+	}
+	return "", "", false
+}
+
+// ownerRefused is what the forwarder does once it has refused a request
+// because its connection was not the owner's: it raises the alarm of the
+// reason (refusalAlarm), each detail, and for "owner taken" each name, at
+// the alarm's own rate.
+func (p *portal) ownerRefused(n names.Name, reason string) {
+	kind, word, byName := refusalAlarm(reason)
+	switch {
+	case kind == alarmOwner && byName:
+		p.alarmOwnerOf(word, n.String())
+	case kind == alarmOwner:
+		p.alarmOwnerOf(word, "")
+	case kind != "":
+		p.alarmEventAs(kind+" "+word, kind, word)
 	}
 }
 

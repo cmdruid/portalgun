@@ -261,8 +261,13 @@ type Config struct {
 	// UnixPeerOf answers the kernel's question about the Unix socket whose
 	// inode is ino: its state, the inode of its peer and its owner's
 	// number. Nil means this machine's kernel, asked by netlink
-	// (NETLINK_SOCK_DIAG); an error refuses the connection.
-	UnixPeerOf func(ino uint32) (UnixSocket, error)
+	// (NETLINK_SOCK_DIAG); an error refuses the connection. limit is how
+	// long the question may take, by the machine's clock: what is left of
+	// the connection's wait for acceptance, and never less than a tenth of
+	// a second. A question not answered within it must return an error
+	// that wraps os.ErrDeadlineExceeded: the connection is refused with its
+	// own reason and raises "kernel slow" rather than "owner unknown".
+	UnixPeerOf func(ino uint32, limit time.Duration) (UnixSocket, error)
 
 	// ConfirmAfter is how long after blue last served a link's
 	// confirmation page a confirmation of it counts. One that comes sooner,

@@ -46,6 +46,13 @@ const (
 	// before it hands a connection over (TCP_DEFER_ACCEPT); blue sends
 	// none before it knows.
 	ownedReasonDeferred = "the service waits for data before it accepts"
+	// ownedReasonKernelSlow: the kernel did not answer blue's question about
+	// a Unix socket within what was left of the connection's wait. The
+	// kernel answers that question (unix_diag's exact lookup by inode) by
+	// walking every Unix socket on the machine, so an account that holds
+	// very many of them makes every question slow. Refused as any question
+	// that fails, but it raises "kernel slow", not "owner unknown".
+	ownedReasonKernelSlow = "the kernel was too slow to answer about the socket"
 )
 
 // peerVerdict is the rule for one answer of the kernel about the socket at
@@ -157,7 +164,7 @@ func (o ownedDialer) judge(ctx context.Context, c net.Conn, port int, owner uint
 	}
 	local := unmapAP(ta.AddrPort())
 	remote := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(port))
-	return waitAccepted(ctx, o.now, o.after, func() (peerAnswer, string) {
+	return waitAccepted(ctx, o.now, o.after, func(func() time.Duration) (peerAnswer, string) {
 		p, err := o.peerOf(local, remote)
 		switch {
 		case errors.Is(err, errPeerGone):
@@ -173,13 +180,17 @@ func (o ownedDialer) judge(ctx context.Context, c net.Conn, port int, owner uint
 // socket: it takes the verdict of ask, and while that is to wait, it pauses
 // (first peerPauseFirst, doubling to peerPauseMost) and asks again, at most
 // peerAskings times, and never past peerAcceptWait from its first question
-// by the clock now, nor once ctx has ended. It returns true on peerPass, and
-// otherwise false and the reason of the last verdict.
-func waitAccepted(ctx context.Context, now func() time.Time, after afterFunc, ask func() (peerAnswer, string)) (string, bool) {
+// by the clock now, nor once ctx has ended. ask is given left, what is left
+// of that second by the clock now (zero or less once it has passed), for a
+// question whose time is bounded by the whole wait rather than a limit of
+// its own (socketDialer.judge). It returns true on peerPass, and otherwise
+// false and the reason of the last verdict.
+func waitAccepted(ctx context.Context, now func() time.Time, after afterFunc, ask func(left func() time.Duration) (peerAnswer, string)) (string, bool) {
 	start := now()
+	left := func() time.Duration { return peerAcceptWait - now().Sub(start) }
 	pause := peerPauseFirst
 	for asked := 1; ; asked++ {
-		ans, why := ask()
+		ans, why := ask(left)
 		switch ans {
 		case peerPass:
 			return "", true

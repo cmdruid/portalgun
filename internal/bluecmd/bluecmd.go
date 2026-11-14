@@ -89,7 +89,7 @@ type Options struct {
 	// a Unix connection. Zero values mean the machine's.
 	SocketDir  string
 	GroupFile  func() ([]byte, error)
-	UnixPeerOf func(ino uint32) (blue.UnixSocket, error)
+	UnixPeerOf func(ino uint32, limit time.Duration) (blue.UnixSocket, error)
 	// DialPort connects to 127.0.0.1 on a port, to judge who accepts on it
 	// for register and map. Nil means a real TCP connection.
 	DialPort func(ctx context.Context, port int) (net.Conn, error)

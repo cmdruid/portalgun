@@ -87,7 +87,7 @@ func (s *testSockets) config(c *Config) {
 
 // dialer is the forwarder's socketDialer for the directory, with the real
 // lstat, connection and kernel, unless ask replaces the kernel.
-func (s *testSockets) dialer(ask func(uint32) (UnixSocket, error)) socketDialer {
+func (s *testSockets) dialer(ask func(uint32, time.Duration) (UnixSocket, error)) socketDialer {
 	if ask == nil {
 		ask = kernelUnixPeer(time.Now)
 	}
@@ -169,7 +169,7 @@ func TestSocketDirOf(t *testing.T) {
 // socket.
 func TestSocketDialerFile(t *testing.T) {
 	s := newTestSockets(t)
-	if _, err := kernelUnixPeer(time.Now)(1); errors.Is(err, errPeerAsk) {
+	if _, err := kernelUnixPeer(time.Now)(1, peerAskLimit); errors.Is(err, errPeerAsk) {
 		t.Skipf("the kernel cannot be asked here: %v", err)
 	}
 	ctx := context.Background()
@@ -267,7 +267,7 @@ func TestSocketDialerFile(t *testing.T) {
 // the accepted socket is the peer of another, refuses.
 func TestSocketDialerKernel(t *testing.T) {
 	s := newTestSockets(t)
-	if _, err := kernelUnixPeer(time.Now)(1); errors.Is(err, errPeerAsk) {
+	if _, err := kernelUnixPeer(time.Now)(1, peerAskLimit); errors.Is(err, errPeerAsk) {
 		t.Skipf("the kernel cannot be asked here: %v", err)
 	}
 	ctx := context.Background()
@@ -289,10 +289,10 @@ func TestSocketDialerKernel(t *testing.T) {
 
 	// The kernel played: the peer's owner, or its peer, changed.
 	real := kernelUnixPeer(time.Now)
-	played := func(edit func(*UnixSocket)) func(uint32) (UnixSocket, error) {
+	played := func(edit func(*UnixSocket)) func(uint32, time.Duration) (UnixSocket, error) {
 		var mine uint32
-		return func(ino uint32) (UnixSocket, error) {
-			u, err := real(ino)
+		return func(ino uint32, limit time.Duration) (UnixSocket, error) {
+			u, err := real(ino, limit)
 			if mine == 0 {
 				mine = ino
 				return u, err
@@ -326,7 +326,7 @@ func TestSocketDialerKernel(t *testing.T) {
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): [standing rule 8] a kernel that cannot be asked refuses.
 	got := acceptOne(ln)
-	c, why = s.dialer(func(uint32) (UnixSocket, error) { return UnixSocket{}, errPeerAsk }).open(ctx, "svc", s.me, true)
+	c, why = s.dialer(func(uint32, time.Duration) (UnixSocket, error) { return UnixSocket{}, errPeerAsk }).open(ctx, "svc", s.me, true)
 	if c != nil || why != ownedReasonUnasked {
 		t.Errorf("no kernel: %v, %q", c != nil, why)
 	}

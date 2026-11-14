@@ -39,7 +39,7 @@ type keyWorld struct {
 	sockSvc, portSvc *linkService
 	port             int
 	// unixPeer, if set, plays the kernel's answers about Unix sockets.
-	unixPeer atomic.Pointer[func(uint32) (UnixSocket, error)]
+	unixPeer atomic.Pointer[func(uint32, time.Duration) (UnixSocket, error)]
 	// morePorts are other ports whose services are svc's, set before blue
 	// is started.
 	morePorts []int
@@ -87,7 +87,7 @@ func startKeys(t *testing.T) *keyWorld {
 // same state) with the configuration w.config.
 func newKeyWorld(t *testing.T) *keyWorld {
 	t.Helper()
-	if _, err := kernelUnixPeer(time.Now)(1); errors.Is(err, errPeerAsk) {
+	if _, err := kernelUnixPeer(time.Now)(1, peerAskLimit); errors.Is(err, errPeerAsk) {
 		t.Skipf("the kernel cannot be asked here: %v", err)
 	}
 	w := &keyWorld{socks: newTestSockets(t), sockSvc: &linkService{}, portSvc: &linkService{}}
@@ -118,11 +118,11 @@ func (w *keyWorld) config(c *Config) {
 		}
 		return ownedPorts(owners)(local, remote)
 	}
-	c.UnixPeerOf = func(ino uint32) (UnixSocket, error) {
+	c.UnixPeerOf = func(ino uint32, limit time.Duration) (UnixSocket, error) {
 		if f := w.unixPeer.Load(); f != nil {
-			return (*f)(ino)
+			return (*f)(ino, limit)
 		}
-		return real(ino)
+		return real(ino, limit)
 	}
 }
 
@@ -413,8 +413,8 @@ func TestKeySocketOwner(t *testing.T) {
 	// The kernel says the peer is another account's.
 	real := kernelUnixPeer(time.Now)
 	var mine atomic.Uint32
-	played := func(ino uint32) (UnixSocket, error) {
-		u, err := real(ino)
+	played := func(ino uint32, limit time.Duration) (UnixSocket, error) {
+		u, err := real(ino, limit)
 		if mine.CompareAndSwap(0, ino) || ino == mine.Load() {
 			return u, err
 		}

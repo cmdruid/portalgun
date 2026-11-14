@@ -213,7 +213,7 @@ func TestUnixVerdicts(t *testing.T) {
 // cannot be asked at all.
 func askUnix(t *testing.T, ino uint32) (UnixSocket, error) {
 	t.Helper()
-	s, err := kernelUnixPeer(time.Now)(ino)
+	s, err := kernelUnixPeer(time.Now)(ino, peerAskLimit)
 	if errors.Is(err, errPeerAsk) {
 		t.Skipf("the kernel cannot be asked here: %v", err)
 	}

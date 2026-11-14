@@ -202,7 +202,7 @@ type socketDialer struct {
 	lstat       func(path string) (sockpath.Facts, error)
 	dial        func(ctx context.Context, path string) (net.Conn, error)
 	inode       func(c net.Conn) (uint32, bool)
-	unixPeerOf  func(ino uint32) (UnixSocket, error)
+	unixPeerOf  func(ino uint32, limit time.Duration) (UnixSocket, error)
 	now         func() time.Time
 	after       afterFunc
 	connectWait time.Duration
@@ -264,14 +264,23 @@ func (s socketDialer) open(ctx context.Context, name string, owner uint32, owned
 // unixPeerVerdict), with the wait of a port's connection (waitAccepted):
 // while blue's end has no accepted peer it asks again, sending nothing on c.
 // A question that fails refuses (ownedReasonGone when the kernel knows no
-// such socket, else ownedReasonUnasked).
+// such socket, ownedReasonKernelSlow when it did not answer in time, else
+// ownedReasonUnasked).
+//
+// Each question may take what is left of the whole wait (unixAskLimit), not
+// the port's peerAskLimit: the kernel answers it by walking every Unix
+// socket on the machine, which an account holding very many of them makes
+// slow, and a fixed tenth of a second would then refuse every connection to
+// every socket. The wait still bounds the whole: one connection takes at
+// most peerAcceptWait and one question's floor more, besides the kernel's
+// own time on a question it has begun (it is not interrupted).
 func (s socketDialer) judge(ctx context.Context, c net.Conn, owner uint32) (string, bool) {
 	mine, ok := s.inode(c)
 	if !ok || s.unixPeerOf == nil {
 		return ownedReasonUnasked, false
 	}
-	return waitAccepted(ctx, s.now, s.after, func() (peerAnswer, string) {
-		m, err := s.unixPeerOf(mine)
+	return waitAccepted(ctx, s.now, s.after, func(left func() time.Duration) (peerAnswer, string) {
+		m, err := s.unixPeerOf(mine, unixAskLimit(left()))
 		if err != nil {
 			return peerRefuse, questionFailed(err)
 		}
@@ -279,7 +288,7 @@ func (s socketDialer) judge(ctx context.Context, c net.Conn, owner uint32) (stri
 		if ans != peerPass {
 			return ans, why
 		}
-		p, err := s.unixPeerOf(m.Peer)
+		p, err := s.unixPeerOf(m.Peer, unixAskLimit(left()))
 		if err != nil {
 			return peerRefuse, questionFailed(err)
 		}
@@ -287,10 +296,25 @@ func (s socketDialer) judge(ctx context.Context, c net.Conn, owner uint32) (stri
 	})
 }
 
+// unixAskLimit is how long one question about a Unix socket may take, with
+// left of the connection's wait: all of it, and never less than
+// peerAskLimit, so that a question asked as the wait ends (the second of a
+// pair) still has the time a kernel ordinarily needs. It is a pure
+// function.
+func unixAskLimit(left time.Duration) time.Duration {
+	return max(left, peerAskLimit)
+}
+
 // questionFailed is the reason for a question to the kernel that failed.
+// A question that ran out of time (errPeerSlow, or any error that wraps
+// os.ErrDeadlineExceeded, as a seam of Config.UnixPeerOf may give) is told
+// apart from one that could not be asked. It is a pure function.
 func questionFailed(err error) string {
-	if errors.Is(err, errPeerGone) {
+	switch {
+	case errors.Is(err, errPeerGone):
 		return ownedReasonGone
+	case errors.Is(err, errPeerSlow), errors.Is(err, os.ErrDeadlineExceeded):
+		return ownedReasonKernelSlow
 	}
 	return ownedReasonUnasked
 }
@@ -302,7 +326,7 @@ func dialUnix(ctx context.Context, path string) (net.Conn, error) {
 }
 
 // unixPeerOf is Config.UnixPeerOf, or the kernel's own answer.
-func (p *portal) unixPeerOf() func(ino uint32) (UnixSocket, error) {
+func (p *portal) unixPeerOf() func(ino uint32, limit time.Duration) (UnixSocket, error) {
 	if p.cfg.UnixPeerOf != nil {
 		return p.cfg.UnixPeerOf
 	}

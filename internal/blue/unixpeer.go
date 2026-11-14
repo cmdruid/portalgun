@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net"
+	"os"
 	"time"
 
 	"github.com/mdlayher/netlink"
@@ -176,14 +177,24 @@ func unixPeerVerdict(p UnixSocket, asked, blue, owner uint32) (peerAnswer, strin
 	return peerPass, ""
 }
 
+// errPeerSlow: the kernel did not answer the question about a Unix socket
+// within its limit. It answers by walking every Unix socket on the machine
+// (unix_diag's exact lookup by inode, unix_lookup_by_ino, has no index), so
+// an account that holds about a million idle ones makes a question take
+// more than a tenth of a second. The walk is done as blue sends the
+// question and cannot be cut short; the limit is then found passed when
+// blue reads the answer.
+var errPeerSlow = errors.New("blue: the kernel did not answer about the socket in time")
+
 // kernelUnixPeer is Config.UnixPeerOf when none is given: it asks this
 // machine's kernel about the Unix socket of inode ino, on a netlink socket
-// of its own that it closes after the one question, within peerAskLimit by
-// now. The kernel's "no such socket" is errPeerGone; any other error of the
-// library is errPeerAsk; an answer of another kind or more than one
-// message, and one that does not parse, are errors.
-func kernelUnixPeer(now func() time.Time) func(ino uint32) (UnixSocket, error) {
-	return func(ino uint32) (UnixSocket, error) {
+// of its own that it closes after the one question, within limit by now.
+// The kernel's "no such socket" is errPeerGone; an answer not read within
+// limit is errPeerSlow; any other error of the library is errPeerAsk; an
+// answer of another kind or more than one message, and one that does not
+// parse, are errors.
+func kernelUnixPeer(now func() time.Time) func(ino uint32, limit time.Duration) (UnixSocket, error) {
+	return func(ino uint32, limit time.Duration) (UnixSocket, error) {
 		q, ok := unixQuestion(ino)
 		if !ok {
 			return UnixSocket{}, errPeerAsk
@@ -193,7 +204,7 @@ func kernelUnixPeer(now func() time.Time) func(ino uint32) (UnixSocket, error) {
 			return UnixSocket{}, errPeerAsk
 		}
 		defer c.Close()
-		if err := c.SetDeadline(now().Add(peerAskLimit)); err != nil {
+		if err := c.SetDeadline(now().Add(limit)); err != nil {
 			return UnixSocket{}, errPeerAsk
 		}
 		msgs, err := c.Execute(netlink.Message{
@@ -203,6 +214,8 @@ func kernelUnixPeer(now func() time.Time) func(ino uint32) (UnixSocket, error) {
 		switch {
 		case errors.Is(err, unix.ENOENT):
 			return UnixSocket{}, errPeerGone
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return UnixSocket{}, errPeerSlow
 		case err != nil:
 			return UnixSocket{}, errPeerAsk
 		}
