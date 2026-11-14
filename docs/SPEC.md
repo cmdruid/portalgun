@@ -2768,6 +2768,16 @@ message.*
   each closed after five seconds or eight questions; no answer longer
   than 512 bytes.
 
+- **How often a port's owner is checked, for now.** The audit asked for
+  the owner to be checked at every connection. For a port that means
+  reading the kernel's table of sockets on each request, which a busy
+  name cannot afford. In phase C blue checks a port's owner when a name
+  is attached to it and again in the pass that runs every fifteen
+  seconds, and stops serving a name whose port has passed to another
+  account. The check at every connection comes in phase K with Unix
+  sockets, where the kernel answers it at no cost, and with a spike on
+  asking the kernel about one connection directly.
+
 *What a door name is worth.* It keeps out whoever scans the internet or
 reads the logs of certificates, and nobody else. Someone on the network
 path reads it in each handshake; every resolver the client asks keeps
