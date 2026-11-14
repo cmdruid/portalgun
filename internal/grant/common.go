@@ -59,6 +59,7 @@ const (
 	ruleAccountName      = "account name does not match the pattern"
 	ruleAccountUID       = "account uid is 0 or 65534"
 	ruleStaticExtra      = "static or fixed entry carries random fields"
+	ruleTooManyNames     = "more than 40 static and fixed entries"
 	ruleNamesDup         = "a name appears twice in the grant"
 	ruleOrder            = "static and fixed entries are not in ascending order of name"
 	ruleRandomLast       = "random entry is not after the static and fixed entries"

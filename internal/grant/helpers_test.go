@@ -35,7 +35,7 @@ func allRules() []string {
 		ruleServedNil, ruleServedMany, ruleServedName, ruleServedDup,
 		ruleServedOrder, ruleDestKind, ruleDestPort, ruleOwnerUID, ruleMappedNil,
 		ruleMappedMany, ruleMappedName, ruleMappedDup, ruleMappedOrder,
-		ruleMappedPort,
+		ruleMappedPort, ruleTooManyNames,
 	}
 }
 

@@ -56,6 +56,7 @@ func (g *Grant) validate() error {
 	seen := make(map[string]bool)
 	leads := make(map[int]bool)
 	sawRandom := false
+	named := 0
 	prev := ""
 	for i := range g.Entries {
 		e := &g.Entries[i]
@@ -63,6 +64,10 @@ func (g *Grant) validate() error {
 		case KindStatic, KindFixed:
 			if sawRandom {
 				return invalid(ruleRandomLast)
+			}
+			named++
+			if named > MaxNames {
+				return invalid(ruleTooManyNames)
 			}
 			if err := validNamed(e, g.Wildcard, zone, wzone); err != nil {
 				return err

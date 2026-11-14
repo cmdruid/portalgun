@@ -394,11 +394,12 @@ func TestGrantSize(t *testing.T) {
 	for i := 0; i < 4000; i++ {
 		g.Entries = append(g.Entries, Entry{Kind: KindStatic, Name: fmt.Sprintf("s%05d.example.test", i), Mode: ModeOpen, Port: 80})
 	}
-	// Proves SPEC §10: Marshal refuses a payload over MaxGrant.
-	if _, err := g.Marshal(); !errors.Is(err, ErrSize) {
+	// Proves SPEC §8 ("The most names a portal holds"): Marshal refuses
+	// more than MaxNames names, so no valid grant reaches MaxGrant.
+	if _, err := g.Marshal(); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Marshal: %v", err)
 	}
-	g.Entries = g.Entries[:1000]
+	g.Entries = g.Entries[:MaxNames]
 	p, err := g.Marshal()
 	if err != nil {
 		t.Fatal(err)

@@ -6,11 +6,13 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
 	"github.com/cmdruid/portalgun/internal/tunnel"
@@ -169,12 +171,14 @@ func (f *fixture) senderWoken(key signed.PublicKey) bool {
 	return pt == nil || len(pt.wake) == 0
 }
 
-// bigHosts returns n names of the zone, enough to make a grant of a good
-// part of the tunnel's window.
+// bigHosts returns n names of the zone, each with a label of 63 bytes, for a
+// grant as large as a grant of n names may be: no more than grant.MaxNames, so
+// a test fills the tunnel's window with many updates.
 func bigHosts(n int, tag string) []string {
 	hosts := make([]string, n)
 	for i := range hosts {
-		hosts[i] = tag + strconv.Itoa(i) + "." + zone
+		label := tag + strconv.Itoa(i)
+		hosts[i] = label + strings.Repeat("x", 63-len(label)) + "." + zone
 	}
 	return hosts
 }
@@ -184,11 +188,11 @@ func TestSendDeadline(t *testing.T) {
 	f := newFixture(t, fixtureOpts{config: func(c *Config) { c.SendTimeout = 300 * time.Millisecond }})
 	p := newPortal(t, "alpha")
 	statement := f.goodStatement(1)
-	f.load(statement, f.grantFor(p, 1, bigHosts(2500, "a")...))
+	f.load(statement, f.grantFor(p, 1, bigHosts(grant.MaxNames, "a")...))
 	f.serve()
 	f.dialPatient(p, f.addr, false)
-	for i := 2; i < 8 && f.r.Connected(p.pub); i++ {
-		f.load(statement, f.grantFor(p, int64(i), bigHosts(2500, "s"+strconv.Itoa(i)+"-")...))
+	for i := 2; i < 2000 && f.r.Connected(p.pub); i++ {
+		f.load(statement, f.grantFor(p, int64(i), bigHosts(grant.MaxNames, "s"+strconv.Itoa(i)+"-")...))
 		testutil.Eventually(t, within, "the sender woken, or the tunnel gone", func() bool {
 			return f.senderWoken(p.pub) || !f.r.Connected(p.pub)
 		})

@@ -89,6 +89,15 @@ const (
 	MaxPortBlock = 1024
 )
 
+// MaxNames is the most static and fixed entries a grant may hold. The wildcard's
+// random names are not counted: they are bounded by MaxRandomNames. The cap
+// exists so that the report blue signs about such a grant always fits in
+// MaxReport: the largest valid report for a grant of MaxNames such entries
+// and 256 random names, every name as long as a name may be and every field
+// as large as it may be, is at most nine tenths of MaxReport. It is less than
+// MaxServed less MaxRandomNames, so that every name is served.
+const MaxNames = 40
+
 // Account is a local account on the private machine: its name and its number.
 type Account struct {
 	Name string `json:"name"`
@@ -167,6 +176,7 @@ type Grant struct {
 //     FirstPort is not above LastPort, and the block holds at most
 //     MaxPortBlock ports, none of which a static or fixed entry leads to.
 //     Every other field of it is empty.
+//   - No more than MaxNames static and fixed entries.
 //   - No name appears twice in the grant, in any entry.
 //   - An entry of any other Kind is invalid.
 func (g *Grant) Validate() error {
