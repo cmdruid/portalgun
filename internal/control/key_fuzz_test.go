@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Proves K-18, K-70 and AGENTS.md rule 2: a key-new answer, whatever its
+// Proves SPEC §6 ("Proposed for phase K"), digest rules K-18, K-70 and AGENTS.md rule 2: a key-new answer, whatever its
 // bytes, never makes the parser panic; one accepted is byte for byte what
 // Marshal writes and holds a key of 43 characters.
 func FuzzParseKeyMade(f *testing.F) {
@@ -25,7 +25,7 @@ func FuzzParseKeyMade(f *testing.F) {
 	})
 }
 
-// Proves K-20, K-70 and AGENTS.md rule 2: a key-list answer, whatever its
+// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20, K-70 and AGENTS.md rule 2: a key-list answer, whatever its
 // bytes, never makes the parser panic; one accepted is byte for byte what
 // Marshal writes.
 func FuzzParseKeyList(f *testing.F) {
@@ -46,7 +46,7 @@ func FuzzParseKeyList(f *testing.F) {
 	})
 }
 
-// Proves K-70 and AGENTS.md rule 2: a key revocation answer, whatever its
+// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70 and AGENTS.md rule 2: a key revocation answer, whatever its
 // bytes, never makes the parser panic; one accepted is byte for byte what
 // Marshal writes.
 func FuzzParseKeysRevoked(f *testing.F) {

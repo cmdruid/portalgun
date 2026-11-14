@@ -25,7 +25,7 @@ func sampleKeyList() *KeyList {
 func TestKeyRequests(t *testing.T) {
 	n := mustName(t, sampleName)
 	long := strings.Repeat("x", MaxPayload)
-	// Proves K-70: the four key requests are accepted in their one spelling.
+	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: the four key requests are accepted in their one spelling.
 	for _, tc := range []struct {
 		in   []byte
 		want Request
@@ -47,25 +47,25 @@ func TestKeyRequests(t *testing.T) {
 	}
 	head := `{"request":"key-new",` + keyName + `,`
 	for _, tc := range []struct{ name, in string }{
-		// Proves K-70: a name that is not valid is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: a name that is not valid is refused.
 		{"bad name", `{"request":"key-list","name":"Wiki.example.test"}`},
-		// Proves K-71: a negative ttl is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-71: a negative ttl is refused.
 		{"ttl negative", head + `"ttl":-1,"payload":""}`},
-		// Proves K-71: a ttl beyond ten years is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-71: a ttl beyond ten years is refused.
 		{"ttl large", head + `"ttl":315360001,"payload":""}`},
-		// Proves K-20: a payload over 1024 bytes is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a payload over 1024 bytes is refused.
 		{"payload long", string(KeyNewRequest(n, 0, long+"x"))},
-		// Proves K-20: a payload with a control character is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a payload with a control character is refused.
 		{"payload control", head + `"ttl":0,"payload":"a\u0001"}`},
-		// Proves K-20: a payload with a byte beyond ASCII is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a payload with a byte beyond ASCII is refused.
 		{"payload non-ascii", head + "\"ttl\":0,\"payload\":\"\xc3\xa9\"}"},
-		// Proves K-70: an identifier of the wrong form is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: an identifier of the wrong form is refused.
 		{"id upper", `{"request":"key-revoke",` + keyName + `,"id":"` + strings.ToUpper(sampleID) + `"}`},
 		{"id short", `{"request":"key-revoke",` + keyName + `,"id":"` + sampleID[:31] + `"}`},
-		// Proves K-70: an unknown field is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: an unknown field is refused.
 		{"unknown field", `{"request":"key-list",` + keyName + `,"x":1}`},
 		{"unknown field on new", head + `"ttl":0,"payload":"","uses":1}`},
-		// Proves K-70: a second spelling (space, other order, escape, repeat, missing field) is refused.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: a second spelling (space, other order, escape, repeat, missing field) is refused.
 		{"space", `{"request": "key-list",` + keyName + `}`},
 		{"order", `{` + keyName + `,"request":"key-list"}`},
 		{"escape", head + `"ttl":0,"payload":"` + `\` + `u0068"}`},
@@ -74,7 +74,7 @@ func TestKeyRequests(t *testing.T) {
 		{"missing ttl", head + `"payload":""}`},
 		{"leading zero", head + `"ttl":00,"payload":""}`},
 		{"trailing newline", `{"request":"key-list",` + keyName + "}\n"},
-		// Proves K-70: a key request does not carry what another kind carries.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: a key request does not carry what another kind carries.
 		{"list with id", `{"request":"key-list",` + keyName + `,"id":"` + sampleID + `"}`},
 	} {
 		if _, err := ParseRequest([]byte(tc.in)); err == nil {
@@ -85,7 +85,7 @@ func TestKeyRequests(t *testing.T) {
 	if _, err := ParseRequest(append(KeyListRequest(n), bytes.Repeat([]byte(" "), MaxRequest)...)); err == nil {
 		t.Error("accepted an oversize key request")
 	}
-	// Proves K-70: register stays open or link only.
+	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: register stays open or link only.
 	for _, m := range []string{ModeKey, ModeLinkKey} {
 		if _, err := ParseRequest(RegisterRequest(n, 8080, m)); err == nil {
 			t.Errorf("register accepted mode %q", m)
@@ -98,7 +98,7 @@ func TestKeyMadeSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Proves K-18: the key travels once, 43 base64url characters, in the key-new answer's one spelling.
+	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-18: the key travels once, 43 base64url characters, in the key-new answer's one spelling.
 	want := `{"id":"` + sampleID + `","key":"` + sampleKey + `","expires":1800000000}`
 	if string(b) != want {
 		t.Fatalf("answer %s", b)
@@ -113,16 +113,16 @@ func TestKeyMadeSpelling(t *testing.T) {
 		name string
 		edit func(*KeyMade)
 	}{
-		// Proves K-18: a key is exactly 43 characters.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-18: a key is exactly 43 characters.
 		{"key short", func(m *KeyMade) { m.Key = sampleKey[:42] }},
 		{"key long", func(m *KeyMade) { m.Key += "A" }},
-		// Proves K-18: a key is of the base64url alphabet.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-18: a key is of the base64url alphabet.
 		{"key alphabet", func(m *KeyMade) { m.Key = sampleKey[:42] + "+" }},
 		{"key padding", func(m *KeyMade) { m.Key = sampleKey[:42] + "=" }},
-		// Proves K-70: an identifier is 32 lower-case hexadecimal digits.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: an identifier is 32 lower-case hexadecimal digits.
 		{"id upper", func(m *KeyMade) { m.ID = strings.ToUpper(sampleID) }},
 		{"id short", func(m *KeyMade) { m.ID = sampleID[:31] }},
-		// Proves K-71: an expiry is not negative.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-71: an expiry is not negative.
 		{"expires", func(m *KeyMade) { m.Expires = -1 }},
 	} {
 		m := sampleKeyMade()
@@ -131,7 +131,7 @@ func TestKeyMadeSpelling(t *testing.T) {
 			t.Errorf("%s: Marshal accepted it", tc.name)
 		}
 	}
-	// Proves K-70: an answer in another spelling is refused.
+	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: an answer in another spelling is refused.
 	for _, in := range []string{" " + string(b), string(b) + "\n", `{"key":"` + sampleKey + `","id":"` + sampleID + `","expires":1}`,
 		strings.Replace(string(b), "}", `,"x":1}`, 1)} {
 		if _, err := ParseKeyMade([]byte(in)); err == nil {
@@ -153,7 +153,7 @@ func TestKeyListSpelling(t *testing.T) {
 	if _, err := ParseKeyList(b); err != nil {
 		t.Fatal(err)
 	}
-	// Proves K-20: an empty list is written as [] and accepted.
+	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: an empty list is written as [] and accepted.
 	empty, err := (&KeyList{Keys: []KeyInfo{}}).Marshal()
 	if err != nil || string(empty) != `{"keys":[]}` {
 		t.Fatalf("empty %s, %v", empty, err)
@@ -172,20 +172,20 @@ func TestKeyListSpelling(t *testing.T) {
 		name string
 		edit func(*KeyList)
 	}{
-		// Proves K-20: at most 64 keys.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: at most 64 keys.
 		{"65 keys", func(l *KeyList) { *l = *many(MaxListKeys + 1) }},
-		// Proves K-20: the list is never null.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: the list is never null.
 		{"null", func(l *KeyList) { l.Keys = nil }},
-		// Proves K-70: ascending by identifier, so no identifier twice.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: ascending by identifier, so no identifier twice.
 		{"order", func(l *KeyList) { l.Keys[0], l.Keys[1] = l.Keys[1], l.Keys[0] }},
 		{"duplicate", func(l *KeyList) { l.Keys[1].ID = l.Keys[0].ID }},
-		// Proves K-70: an identifier is 32 lower-case hexadecimal digits.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: an identifier is 32 lower-case hexadecimal digits.
 		{"id upper", func(l *KeyList) { l.Keys[0].ID = strings.ToUpper(l.Keys[0].ID) }},
 		{"id short", func(l *KeyList) { l.Keys[0].ID = l.Keys[0].ID[:31] }},
-		// Proves K-70: made is at least 1, expires not negative.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: made is at least 1, expires not negative.
 		{"made", func(l *KeyList) { l.Keys[0].Made = 0 }},
 		{"expires", func(l *KeyList) { l.Keys[0].Expires = -1 }},
-		// Proves K-20: a payload is at most 1024 bytes of printable ASCII.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a payload is at most 1024 bytes of printable ASCII.
 		{"payload long", func(l *KeyList) { l.Keys[0].Payload = strings.Repeat("x", MaxPayload+1) }},
 		{"payload control", func(l *KeyList) { l.Keys[0].Payload = "a\nb" }},
 	} {
@@ -195,7 +195,7 @@ func TestKeyListSpelling(t *testing.T) {
 			t.Errorf("%s: Marshal accepted it", tc.name)
 		}
 	}
-	// Proves K-70: an answer in another spelling is refused.
+	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: an answer in another spelling is refused.
 	if _, err := ParseKeyList(append([]byte(" "), b...)); err == nil {
 		t.Error("ParseKeyList accepted a leading space")
 	}
@@ -212,7 +212,7 @@ func TestKeysRevokedSpelling(t *testing.T) {
 	if _, err := ParseKeysRevoked(b); err != nil {
 		t.Fatal(err)
 	}
-	// Proves K-20: a count is from 0 to 64.
+	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a count is from 0 to 64.
 	for _, c := range []int{-1, MaxListKeys + 1} {
 		if _, err := (&KeysRevoked{Revoked: c}).Marshal(); err == nil {
 			t.Errorf("accepted count %d", c)
@@ -234,16 +234,16 @@ func TestListedNameModeAndSocket(t *testing.T) {
 		edit func(*Name)
 		ok   bool
 	}{
-		// Proves K-70: a listed name's mode is open, link, key or link,key.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: a listed name's mode is open, link, key or link,key.
 		{"key", func(e *Name) { e.Mode = ModeKey }, true},
 		{"link,key", func(e *Name) { e.Mode = ModeLinkKey }, true},
 		{"key,link", func(e *Name) { e.Mode = "key,link" }, false},
 		{"empty mode", func(e *Name) { e.Mode = "" }, false},
-		// Proves K-43: a name is on a port or on a socket, exactly one.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-43: a name is on a port or on a socket, exactly one.
 		{"socket", func(e *Name) { e.Port, e.Socket = 0, "door-1" }, true},
 		{"both", func(e *Name) { e.Socket = "door" }, false},
 		{"neither", func(e *Name) { e.Port = 0 }, false},
-		// Proves K-43: a socket is one label of lower-case letters, digits and hyphens, at most 63 bytes.
+		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-43: a socket is one label of lower-case letters, digits and hyphens, at most 63 bytes.
 		{"socket upper", func(e *Name) { e.Port, e.Socket = 0, "Door" }, false},
 		{"socket dot", func(e *Name) { e.Port, e.Socket = 0, "a.sock" }, false},
 		{"socket slash", func(e *Name) { e.Port, e.Socket = 0, "../x" }, false},

@@ -89,7 +89,7 @@ func TestEchoShowsEveryHeader(t *testing.T) {
 	}
 }
 
-// Proves K-29: /echo shows the path, the raw request-target and the raw
+// Proves SPEC §6 ("Proposed for phase K"), digest rules K-29: /echo shows the path, the raw request-target and the raw
 // query exactly as the service received them, so a trial can tell what blue
 // passed on.
 func TestEchoShowsPathTargetAndQuery(t *testing.T) {
