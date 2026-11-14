@@ -646,6 +646,9 @@ asking account.
 A socket listening on another address of the port is not judged: only the
 one that takes blue's own connection to 127.0.0.1 is.
 A port where nothing takes the connection within two seconds is refused.
+Until the service accepts the connection, the kernel does not say whose it
+is, so a service that does not accept it within about a second is refused
+too.
 So an account can ask only for a service it is running, and cannot have a
 name pointed at another account's service.
 The port must be from 1024 to 65535.
@@ -802,8 +805,9 @@ port that is the owner's.
 .TP
 .B owner unknown
 Blue could not tell who takes connections on a port, because the machine's
-sockets could not be read or the check did not finish in time, and it changed
-nothing in that pass.
+sockets could not be read, the check did not finish in time, or the service
+on the port did not accept blue's connection in time (or is root's), and it
+changed nothing in that pass.
 It looks again every fifteen seconds.
 If it lasts, look at the load on the machine and at what holds a port open
 without answering.
