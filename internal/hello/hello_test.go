@@ -89,6 +89,27 @@ func TestEchoShowsEveryHeader(t *testing.T) {
 	}
 }
 
+// Proves K-29: /echo shows the path, the raw request-target and the raw
+// query exactly as the service received them, so a trial can tell what blue
+// passed on.
+func TestEchoShowsPathTargetAndQuery(t *testing.T) {
+	req := httptest.NewRequest("GET", "/echo?a=1&b=%2Fx&a=2", nil)
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, req)
+	var got echoReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Path != "/echo" || got.Target != "/echo?a=1&b=%2Fx&a=2" || got.Query != "a=1&b=%2Fx&a=2" {
+		t.Errorf("got path %q target %q query %q", got.Path, got.Target, got.Query)
+	}
+	for _, want := range []string{`"path":"/echo"`, `"target":`, `"query":`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("body lacks %s", want)
+		}
+	}
+}
+
 // Proves SPEC §13 (testing): /ws sends back each message, in order, so a
 // trial can tell that a tunnel carries WebSockets both ways.
 func TestWebSocketEchoes(t *testing.T) {

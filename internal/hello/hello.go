@@ -14,10 +14,14 @@ package hello
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -161,6 +165,11 @@ type echoReply struct {
 	For     string              `json:"X-Forwarded-For"`
 	Proto   string              `json:"X-Forwarded-Proto"`
 	Headers map[string][]string `json:"headers"`
+	// Path is the request's decoded path, Target its raw request-target as
+	// the service received it, and Query its raw query, without the "?".
+	Path   string `json:"path"`
+	Target string `json:"target"`
+	Query  string `json:"query"`
 }
 
 // service is the state of one handler: what it has been asked for.
@@ -204,6 +213,42 @@ func jsonReply(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// ListenSocket listens on the Unix socket at path. A path that exists is
+// refused unless it is a socket on which nothing is listening: that stale
+// file is removed (and only a socket ever is). The new socket file is mode
+// 0660. The returned listener removes the file when it is closed.
+func ListenSocket(path string) (net.Listener, error) {
+	fi, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		if fi.Mode().Type() != os.ModeSocket {
+			return nil, errors.New("hello: the path exists and is not a socket")
+		}
+		c, derr := net.Dial("unix", path)
+		if derr == nil {
+			c.Close()
+			return nil, errors.New("hello: a service is listening on the socket")
+		}
+		if !errors.Is(derr, syscall.ECONNREFUSED) {
+			return nil, errors.New("hello: the socket could not be tested")
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, errors.New("hello: the stale socket could not be removed")
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, errors.New("hello: the path could not be examined")
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, errors.New("hello: cannot listen on the socket")
+	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		ln.Close()
+		return nil, errors.New("hello: cannot set the socket's mode")
+	}
+	return ln, nil
+}
+
 // Handler returns a new service. Each has its own counts.
 func Handler() http.Handler {
 	s := &service{counts: map[string]int{}}
@@ -216,6 +261,9 @@ func Handler() http.Handler {
 			For:     r.Header.Get("X-Forwarded-For"),
 			Proto:   r.Header.Get("X-Forwarded-Proto"),
 			Headers: r.Header,
+			Path:    r.URL.Path,
+			Target:  r.RequestURI,
+			Query:   r.URL.RawQuery,
 		})
 	})
 	mux.HandleFunc("/count", func(w http.ResponseWriter, r *http.Request) { jsonReply(w, s.snapshot()) })
