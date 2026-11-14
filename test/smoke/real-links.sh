@@ -127,8 +127,9 @@ systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p
 	case "$out" in *"exit=0"*) ok "a member of the group is answered" ;; *) fail "got: $out" ;; esac
 
 	step "the bystander cannot ask for a name on the owner's port"
-	out=$(as "$BYSTANDER" register "$LINK_NAME" --port "$LINK_PORT" --mode link)
-	case "$out" in *"only the account whose service is listening"*"exit=1"*) ok "refused: the port is not the bystander's" ;; *) fail "got: $out" ;; esac
+	# A name nobody holds, so that the port is what refuses it.
+	out=$(as "$BYSTANDER" register "pg-smoke-refused.$ZONE" --port "$LINK_PORT" --mode link)
+	case "$out" in *"only the account whose service takes connections on that port"*"exit=1"*) ok "refused: the port is not the bystander's" ;; *) fail "got: $out" ;; esac
 
 	step "a privileged port cannot be asked for"
 	out=$(as "$OWNER" register "$LINK_NAME" --port 1 --mode link)
