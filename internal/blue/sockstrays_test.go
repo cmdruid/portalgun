@@ -120,11 +120,11 @@ func TestStrayAlarm(t *testing.T) {
 func TestSockOwners(t *testing.T) {
 	a, b := grant.Account{Name: "a", UID: 1001}, grant.Account{Name: "b", UID: 1002}
 	g := &grant.Grant{Entries: []grant.Entry{
-		{Name: "p.example.test", Port: 80, Account: &a},
-		{Name: "s.example.test", Socket: "svc", Account: &a},
-		{Name: "t.example.test", Socket: "svc", Account: &b},
-		{Name: "u.example.test", Socket: "svc", Account: &a},
-		{Name: "v.example.test", Socket: "lone"},
+		{Name: "p.example.test", Kind: grant.KindStatic, Port: 80, Account: &a},
+		{Name: "s.example.test", Kind: grant.KindStatic, Socket: "svc", Account: &a},
+		{Name: "t.example.test", Kind: grant.KindStatic, Socket: "svc", Account: &b},
+		{Name: "u.example.test", Kind: grant.KindStatic, Socket: "svc", Account: &a},
+		{Name: "v.example.test", Kind: grant.KindStatic, Socket: "lone"},
 	}}
 	got := sockOwners(g)
 	if len(got) != 1 || len(got["svc"]) != 2 || got["svc"][0] != 1001 || got["svc"][1] != 1002 {
@@ -132,6 +132,30 @@ func TestSockOwners(t *testing.T) {
 	}
 	if len(sockOwners(nil)) != 0 {
 		t.Fatal("no grant has owners")
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase K"): [review: strays in the directory
+// of sockets] a fixed name's socket belongs to the wildcard's account, so
+// its owner's file is expected and another account's is misplaced.
+func TestSockOwnersFixed(t *testing.T) {
+	w := grant.Account{Name: "w", UID: 1001}
+	g := &grant.Grant{WildcardAccount: &w, Entries: []grant.Entry{
+		{Name: "door.example.test", Kind: grant.KindFixed, Socket: "door"},
+	}}
+	owners := sockOwners(g)["door"]
+	if len(owners) != 1 || owners[0] != 1001 {
+		t.Fatalf("owners of door: %v; want [1001]", owners)
+	}
+	const gid = 4000
+	sock := func(uid uint32) sockpath.Facts {
+		return sockpath.Facts{Type: sockpath.Socket, UID: uid, GID: gid, Perm: 0o660}
+	}
+	if got := sockClassOf(sock(1001), owners, gid); got != sockExpected {
+		t.Errorf("the owner's door.sock: %d; want expected", got)
+	}
+	if got := sockClassOf(sock(1002), owners, gid); got != sockMisplaced {
+		t.Errorf("another account's door.sock: %d; want misplaced", got)
 	}
 }
 

@@ -73,7 +73,7 @@ func sockFileName(file string) (string, bool) {
 }
 
 // sockOwners is, for each socket name of g's entries, the accounts that
-// own it (an entry with no account grants no one a socket). It is a pure
+// own it (Grant.Owner: a fixed name's is the wildcard's; an entry with no account grants no one a socket). It is a pure
 // function.
 func sockOwners(g *grant.Grant) map[string][]uint32 {
 	out := make(map[string][]uint32)
@@ -82,11 +82,12 @@ func sockOwners(g *grant.Grant) map[string][]uint32 {
 	}
 	for i := range g.Entries {
 		e := &g.Entries[i]
-		if e.Socket == "" || e.Account == nil {
+		acct := g.Owner(e)
+		if e.Socket == "" || acct == nil {
 			continue
 		}
-		if !slices.Contains(out[e.Socket], e.Account.UID) {
-			out[e.Socket] = append(out[e.Socket], e.Account.UID)
+		if !slices.Contains(out[e.Socket], acct.UID) {
+			out[e.Socket] = append(out[e.Socket], acct.UID)
 		}
 	}
 	return out
