@@ -25,6 +25,10 @@ The commands are:
 .B blue list
 .B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link \-\-port \fIport\fB
 .B "         [\-\-account \fIaccount\fB:\fInumber\fB]"
+.B name add \(aq*.\fIlabel\fB.\fIzone\fB\(aq \-\-blue \fIblue\fB
+.B "         \-\-account \fIaccount\fB:\fInumber\fB"
+.B "         [\-\-random \fIn\fB \-\-ports \fIlow\fB\-\fIhigh\fB]"
+.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link \-\-port \fIport\fB
 .B name verify \fIname\fB
 .B name rm \fIname\fB
 .B name list
@@ -268,6 +272,69 @@ breaks a rule of names; the refusal says which rule and never repeats the
 input.
 A name is one label directly under the red's zone.
 .TP
+.B name add \(aq*.\fIlabel\fB.\fIzone\fB\(aq \-\-blue \fIblue\fB
+.B "         \-\-account \fIaccount\fB:\fInumber\fB"
+.B "         [\-\-random \fIn\fB \-\-ports \fIlow\fB\-\fIhigh\fB]"
+Grants a blue a wildcard: every name one label under
+.IR label.zone ,
+served with one certificate.
+A blue has at most one wildcard.
+The label is one word directly under the red's zone, not reserved, and never
+the word of a static name, whichever came first.
+.B \-\-account
+is required: the one account on the private machine that owns every name
+under the wildcard, as for a name.
+The wildcard is recorded as pending, and three records are printed to add:
+the address records of the wildcard, equal to
+.BR tunnel.\fIzone\fB ;
+an NS record that delegates
+.B _acme\-challenge.\fIlabel\fB.\fIzone
+to
+.BR tunnel.\fIzone\fB ,
+which is how the certificate authority's challenge reaches the public host;
+and a CAA record at
+.IR label.zone
+that lets only that blue's certificate account obtain a certificate, and only
+by the DNS challenge.
+Nothing under the wildcard is in a grant until
+.B name verify
+finds the three records right.
+.B \-\-random
+makes
+.I n
+random names under the wildcard, at most 256 in all, each a label of
+sixteen letters and digits made from random bytes.
+They are always open, and the private machine maps each to a port of the one
+block given by
+.BR \-\-ports ,
+from 1024 to 65535 and at most 1024 ports.
+The block holds no port that another name of the blue leads to, and no later
+name of the blue may take a port inside it.
+Run again on a wildcard with
+.BR \-\-random ,
+the same
+.B \-\-blue
+and
+.BR \-\-account ,
+it adds names to the block it has (the block, if given again, must be the
+same) and prints the new names, one a line.
+.TP
+.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link \-\-port \fIport\fB
+Adds a fixed name under a wildcard that is registered.
+It takes neither
+.B \-\-blue
+nor
+.BR \-\-account :
+the wildcard decides both, and giving either is refused.
+The port is not inside the wildcard's block, and not the port of another
+name of the blue with another owner.
+A fixed name needs no DNS records: it is active when its wildcard is, and
+pending with it.
+The output says which.
+A
+.B link
+name has links as a static one does.
+.TP
 .B name verify \fIname
 Looks up a pending name's records through the resolver and activates it if
 they are exactly right: at least one address record, equal to the tunnel's,
@@ -277,10 +344,33 @@ If they are not right it prints which check failed, leaves the name pending
 and exits with status 1.
 A resolver asked before the records existed may go on saying that the name
 does not exist for as long as the zone allows, which can be an hour.
+For a wildcard, quoted as
+.BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
+it checks three things in this order: a probe name,
+.BR probe.\fIlabel\fB.\fIzone ,
+has the tunnel's address records; the name servers of
+.B _acme\-challenge.\fIlabel\fB.\fIzone
+are exactly
+.B tunnel.\fIzone
+and no other, found as a delegation of that name, which the wildcard's
+address record answering for it does not count as; and the CAA records at
+.I label.zone
+are exactly the one printed.
+When all pass, the wildcard and every name under it become active.
+A name under a wildcard is not verified on its own.
 .TP
 .B name rm \fIname
 Removes a name.
 For an active name it prints the CAA record to remove from DNS and pushes.
+A random name is removed in full, and a fixed name by its name; neither has a
+record of its own.
+Removing a wildcard, quoted as
+.BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
+removes it and everything under it, prints its three records to remove, and
+holds the label back as a static name is held back: it can be added again
+only to the blue that held it, until
+.B check
+and the certificates allow it.
 .TP
 .B name list
 Prints one line for each name, the fields separated by tabs: the name, its
@@ -289,6 +379,18 @@ blue, mode, port, account as
 or
 .BR \- ,
 and state.
+A wildcard has mode
+.BR \- ,
+shows its port block as
+.IR low \-\fIhigh
+or
+.B \-
+if it has none, and its account.
+A fixed name shows its own mode and port.
+A random name is
+.BR open ,
+and shows its wildcard's port block.
+A fixed or random name shows its wildcard's account, which owns it.
 .SS Links
 .TP
 .B link revoke \-\-all \fIname
@@ -350,6 +452,10 @@ and exits with status 1.
 Approves a request exactly as
 .B request list
 showed it.
+A request for a name under the blue's wildcard is approved only if the
+asking account is the wildcard's account; it then does what
+.B name add
+does for a fixed name, and the name is active at once if the wildcard is.
 It first prints one line with what it approves, the name, the port, the
 mode, the account and its number, and then does what
 .B name add
