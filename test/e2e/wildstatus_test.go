@@ -38,7 +38,11 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 		c.DialPort = k.dial
 		c.ConfirmAfter = quickConfirm
 		c.OwnersEvery = 200 * time.Millisecond
-		c.ReportSoon = 100 * time.Millisecond
+		// More than a second apart, as blue's reports always are (ten
+		// seconds, unless a test shortens it): a report's time is in whole
+		// seconds, and the admin keeps only a report later than the one it
+		// holds.
+		c.ReportSoon = 1100 * time.Millisecond
 	})
 	fixedPort := w.service.Listener.Addr().(*net.TCPAddr).Port
 	var rsvc *httptest.Server
