@@ -17,6 +17,8 @@ portal\-blue \- the private machine's portal for portalgun
 .B portal\-blue link revoke \fIname\fB \-\-all [\-\-socket \fIpath\fB]
 .B portal\-blue register \fIname\fB \-\-port \fIport\fB \-\-mode open|link [\-\-socket \fIpath\fB]
 .B portal\-blue register \-\-cancel \fIname\fB [\-\-socket \fIpath\fB]
+.B portal\-blue map \fIrandom\-name port\fB [\-\-socket \fIpath\fB]
+.B portal\-blue unmap \fIrandom\-name\fB [\-\-socket \fIpath\fB]
 .fi
 .SH DESCRIPTION
 .B portal\-blue
@@ -51,6 +53,10 @@ work for any caller admitted, and the
 .B link
 commands work for the account that owns the name, and for root and the
 service's own account.
+.B map
+works for the account of the portal's wildcard alone, and
+.B unmap
+for that account, root and the service's own account.
 .PP
 Nothing the commands print repeats an argument, a file or what the
 certificate authority said.
@@ -162,6 +168,12 @@ name in force.
 .B register
 Asks the admin for a name.
 It is described under ASKING FOR A NAME.
+.TP
+.B map \fIrandom\-name port
+Serves a random name of the portal's wildcard on a port, and
+.B unmap \fIrandom\-name
+stops serving it.
+They are described under RANDOM NAMES.
 .SH FOR SERVICES BEHIND A LINK NAME
 This section is for whoever builds or runs a service on a name whose access
 mode is
@@ -640,6 +652,11 @@ The port must be from 1024 to 65535.
 The name must be one label directly under this portal's zone, and not
 reserved, not the label of the portal's wildcard and not a name the portal
 already holds.
+The account of the portal's wildcard may also ask for a fixed name under it,
+one label directly under the wildcard's label, such as
+.BR new.apps.example.test ;
+no other account may.
+Once approved it is served at once, under the wildcard's certificate.
 .PP
 Limits: one pending request for a name, at most four pending requests for an
 account and sixteen in all.
@@ -675,11 +692,64 @@ The account then owns the name, and for a
 name it can make links with
 .BR "link new" .
 A request the admin does not want is left alone or dismissed, and lapses.
+.SH RANDOM NAMES
+A portal with a wildcard, such as
+.BR *.apps.example.test ,
+may be granted random names under it, each sixteen characters long, with a
+block of ports.
+The wildcard has one account, named by the admin, and every name under it is
+that account's.
+A random name is served only while it is mapped:
+.PP
+.nf
+.B portal\-blue map abcdefghijkmnpq2.apps.example.test 20001
+.B portal\-blue unmap abcdefghijkmnpq2.apps.example.test
+.fi
+.PP
+Only the wildcard's account can map, and only to a port in the block on
+which its own service takes connections, by the port rule of
+.BR register :
+blue connects to 127.0.0.1 on the port and sends nothing, and the socket
+that takes the connection, and every socket listening on the port, must be
+that account's.
+A port that another name of the portal leads to is refused.
+Several random names may be mapped to one port.
+A random name is always
+.BR open .
+The mapping takes effect at once, with no new certificate: the wildcard's
+covers it.
+On success
+.B map
+prints
+.B "mapped \fIname\fB to port \fIport"
+and, on standard error, the warning that a service that trusts local callers
+is now exposed to the whole internet.
+.PP
+.B unmap
+prints
+.BR "unmapped \fIname" ,
+and closes every connection on the name at once.
+The wildcard's account, root and the service's own account can unmap.
+Any other account is told only that it may not.
+.PP
+A mapping is saved before the command returns; one that cannot be saved is
+not made.
+It records its owner by name and number, and ends, with its connections
+closed, when a grant arrives without the random name, without the wildcard,
+with another account for it, or with a block that no longer holds the port;
+and when blue, which checks every fifteen seconds, finds that the account file
+no longer gives the number to that account, or that another account takes
+connections on the port.
+A port on which nothing listens for a while does not end it.
+The same check stops serving any other name with an owner whose port another
+account has taken, until the owner is back, and raises the alarm.
+.B names
+shows a mapped random name with its port, as served.
 .SH FILES
 .TP
 .I /var/lib/portal\-blue
 The state directory: the keys, the certificates, the grant in force, the
-links and sessions, and the pending requests.
+links and sessions, the pending requests and the mappings of random names.
 It belongs to the service's account alone, mode 0700.
 Links are kept as hashes, so reading it does not give a link.
 .TP

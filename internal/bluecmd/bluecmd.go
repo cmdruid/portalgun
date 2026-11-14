@@ -1,5 +1,5 @@
 // Package bluecmd is the portal-blue program (SPEC §9): `init`, `run`,
-// `names`, the `link` commands and `register`. It is a package so that tests can run the
+// `names`, the `link` commands, `register`, `map` and `unmap`. It is a package so that tests can run the
 // program in-process.
 //
 // Nothing it prints repeats an argument, a file's content or what the
@@ -49,7 +49,7 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]\n       portal-blue map <random-name> <port> [--socket <path>]\n       portal-blue unmap <random-name> [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -119,6 +119,10 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 		return usage(stderr)
 	case "register":
 		return cmdRegister(ctx, args[1:], stdout, stderr)
+	case "map":
+		return cmdMap(ctx, args[1:], stdout, stderr)
+	case "unmap":
+		return cmdUnmap(ctx, args[1:], stdout, stderr)
 	default:
 		return usage(stderr)
 	}
@@ -423,11 +427,17 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// ControlHandler is the handler `run` serves the control socket with, for
+// b: a portal run some other way (a test's) answers the program's commands
+// exactly as the service does.
+func ControlHandler(b *blue.Blue) control.Handler { return controlHandler(b) }
+
 // controlHandler answers the control socket's requests: names from the
 // portal's overview, for any caller the socket admits; link-new, link-list,
 // link-revoke and link-revoke-all by blue's one rule of who may manage a
 // name's links, with the caller the kernel named; register and
-// register-cancel by blue's rules of a request, with that caller too.
+// register-cancel by blue's rules of a request, and map and unmap by its
+// rules of a mapping, with that caller too.
 func controlHandler(b *blue.Blue) control.Handler {
 	return func(c control.Caller, r control.Request) []byte {
 		switch r.Kind {
@@ -457,6 +467,10 @@ func controlHandler(b *blue.Blue) control.Handler {
 			return registerAnswer(b, c, r)
 		case control.RequestRegisterCancel:
 			return cancelAnswer(b, c, r)
+		case control.RequestMap:
+			return mapAnswer(b, c, r)
+		case control.RequestUnmap:
+			return unmapAnswer(b, c, r)
 		}
 		return nil
 	}
