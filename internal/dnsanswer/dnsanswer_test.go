@@ -1,6 +1,7 @@
 package dnsanswer
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -150,7 +151,25 @@ func TestAnswer(t *testing.T) {
 		{"no final dot", "_acme-challenge.w.example.test", dns.TypeTXT, dns.ClassINET, held, dns.RcodeSuccess, []string{"one", "two"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := Answer(dns.Question{Name: tc.q, Qtype: tc.qtype, Qclass: tc.class}, tc.held, server)
+			q := dns.Question{Name: tc.q, Qtype: tc.qtype, Qclass: tc.class}
+			r := Answer(q, tc.held, server)
+			// Proves SPEC §8: whether a question is answered is decided by the question alone, before anything held is read: Asked says so exactly when Answer does not refuse, and the answer from the values of that one name is the same answer.
+			name, asked := Asked(q, server)
+			if asked != (r.Rcode == dns.RcodeSuccess) {
+				t.Fatalf("Asked %v, code %s", asked, dns.RcodeToString[r.Rcode])
+			}
+			var values []string
+			for n, vs := range tc.held {
+				if strings.EqualFold(dns.Fqdn(n), name) {
+					values = append(values, vs...)
+				}
+			}
+			if one := AnswerValues(q, values, server); one.Rcode != r.Rcode || fmt.Sprint(one.Answer) != fmt.Sprint(r.Answer) || fmt.Sprint(one.Authority) != fmt.Sprint(r.Authority) {
+				t.Fatalf("AnswerValues %v, Answer %v", one, r)
+			}
+			if !asked && len(AnswerValues(q, []string{"one"}, server).Answer) != 0 {
+				t.Fatal("AnswerValues answered a question Asked refuses")
+			}
 			if r.Rcode != tc.rcode {
 				t.Fatalf("code %s, want %s", dns.RcodeToString[r.Rcode], dns.RcodeToString[tc.rcode])
 			}

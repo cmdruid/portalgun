@@ -77,19 +77,43 @@ type Reply struct {
 // Names are compared without regard to letter case; every record's owner is
 // q's own spelling of the name.
 func Answer(q dns.Question, held Held, nameServer string) Reply {
-	refused := Reply{Rcode: dns.RcodeRefused}
-	if q.Qclass != dns.ClassINET || Meta(q.Qtype) {
-		return refused
-	}
-	name := fqdn(q.Name)
-	if !isChallengeName(name, fqdn(nameServer)) {
-		return refused
+	name, ok := Asked(q, nameServer)
+	if !ok {
+		return Reply{Rcode: dns.RcodeRefused}
 	}
 	var values []string
 	for challenge, vs := range held {
 		if fqdn(challenge) == name {
 			values = append(values, vs...)
 		}
+	}
+	return AnswerValues(q, values, nameServer)
+}
+
+// Asked returns the challenge name q asks about, fully qualified and in
+// lower case, and true, if Answer answers q rather than refusing it: q is in
+// class IN, of a type that is a kind of record, at a challenge name. It
+// returns false for every question Answer refuses. It reads nothing held, so
+// that a caller learns from the question alone whether what is held need be
+// read at all.
+func Asked(q dns.Question, nameServer string) (string, bool) {
+	if q.Qclass != dns.ClassINET || Meta(q.Qtype) {
+		return "", false
+	}
+	name := fqdn(q.Name)
+	if !isChallengeName(name, fqdn(nameServer)) {
+		return "", false
+	}
+	return name, true
+}
+
+// AnswerValues is Answer given only the values held for q's own challenge
+// name: AnswerValues(q, held[name], ns), with name the one Asked returns, is
+// Answer(q, held, ns). A question Asked refuses is refused here too, whatever
+// values are given.
+func AnswerValues(q dns.Question, values []string, nameServer string) Reply {
+	if _, ok := Asked(q, nameServer); !ok {
+		return Reply{Rcode: dns.RcodeRefused}
 	}
 	r := Reply{Rcode: dns.RcodeSuccess}
 	switch q.Qtype {
