@@ -2,11 +2,13 @@
 // socket"): a Unix socket on which a caller sends one request and receives
 // one answer. It knows nothing about blue: the service gives it a handler.
 //
-// Seven requests exist: names; link-new, which asks for a magic link for
+// Nine requests exist: names; link-new, which asks for a magic link for
 // one name with the link's options; link-list, link-revoke and
-// link-revoke-all (SPEC §6, "Making a link"); and register and
+// link-revoke-all (SPEC §6, "Making a link"); register and
 // register-cancel, which ask for a name for a service the caller runs and
-// withdraw that request (SPEC §6, "A name's account"). The socket admits root, the
+// withdraw that request (SPEC §6, "A name's account"); and map and unmap,
+// which serve a random name of the portal's wildcard on a port and stop
+// serving it (SPEC §5, §8 "Standing rules"). The socket admits root, the
 // service's own account and the members of the service's own group (SPEC §6,
 // "Before phase B is built", item 1): its file's mode is the gate. Each
 // caller's account number is read from the kernel and handed to the
@@ -59,6 +61,10 @@ const (
 	RequestRegister
 	// RequestRegisterCancel withdraws a request for a name.
 	RequestRegisterCancel
+	// RequestMap maps a random name to a port.
+	RequestMap
+	// RequestUnmap ends a random name's mapping.
+	RequestUnmap
 )
 
 // The request words.
@@ -70,6 +76,8 @@ const (
 	linkRevokeAllKind = "link-revoke-all"
 	registerKind      = "register"
 	registerCancel    = "register-cancel"
+	mapKind           = "map"
+	unmapKind         = "unmap"
 )
 
 // The modes a register request may carry (SPEC §6, "Before phase B is
@@ -109,6 +117,12 @@ type registerRequest struct {
 	Name    string `json:"name"`
 	Port    int64  `json:"port"`
 	Mode    string `json:"mode"`
+}
+
+type mapRequest struct {
+	Request string `json:"request"`
+	Name    string `json:"name"`
+	Port    int64  `json:"port"`
 }
 
 // union holds whatever a caller sent, leniently; the bytes are accepted
@@ -184,6 +198,19 @@ func RegisterCancelRequest(n names.Name) []byte {
 	return marshalRequest(nameRequest{Request: registerCancel, Name: n.String()})
 }
 
+// MapRequest returns the map request for the random name n as a caller
+// sends it: {"request":"map","name":"<n>","port":P}. The service, not this
+// package, judges the port beyond 1 to 65535. A value that ParseRequest
+// would refuse is written as given and is refused by the service.
+func MapRequest(n names.Name, port int) []byte {
+	return marshalRequest(mapRequest{Request: mapKind, Name: n.String(), Port: int64(port)})
+}
+
+// UnmapRequest returns the unmap request for the random name n.
+func UnmapRequest(n names.Name) []byte {
+	return marshalRequest(nameRequest{Request: unmapKind, Name: n.String()})
+}
+
 // Request is a request that has been accepted.
 type Request struct {
 	Kind RequestKind
@@ -197,8 +224,8 @@ type Request struct {
 	Payload string
 	// ID is a link-revoke request's link identifier; empty for the others.
 	ID string
-	// Port is a register request's port, from 1 to 65535; zero for the
-	// others.
+	// Port is a register or map request's port, from 1 to 65535; zero for
+	// the others.
 	Port int
 	// Mode is a register request's mode, ModeOpen or ModeLink; empty for
 	// the others.
@@ -225,9 +252,10 @@ func printable(s string) bool {
 // the other requests writes, where the name is valid and spelled as
 // names.Parse gives it back, the link-new numbers are whole numbers from 1
 // to 2147483647 and its payload is at most 1024 bytes of printable ASCII,
-// a link-revoke identifier is 32 lower-case hexadecimal digits, and a
+// a link-revoke identifier is 32 lower-case hexadecimal digits, a
 // register request's port is a whole number from 1 to 65535 and its mode
-// open or link. No
+// open or link, and a map request's port is a whole number from 1 to
+// 65535. No
 // space, no other order, no repeated or extra field, no escape the encoder
 // would not write, nothing after. It is a pure function.
 func ParseRequest(b []byte) (Request, error) {
@@ -280,6 +308,15 @@ func ParseRequest(b []byte) (Request, error) {
 	case registerCancel:
 		r.Kind = RequestRegisterCancel
 		want = RegisterCancelRequest(n)
+	case mapKind:
+		if u.Port < 1 || u.Port > 65535 {
+			return Request{}, ErrRequest
+		}
+		r.Kind, r.Port = RequestMap, int(u.Port)
+		want = MapRequest(n, int(u.Port))
+	case unmapKind:
+		r.Kind = RequestUnmap
+		want = UnmapRequest(n)
 	default:
 		return Request{}, ErrRequest
 	}

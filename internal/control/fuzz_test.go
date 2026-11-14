@@ -36,6 +36,12 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"link","uid":0}`))
 	f.Add([]byte(`{"request":"register-cancel","name":"wiki.example.test"}`))
 	f.Add([]byte(`{"request":"register-cancel","name":"wiki.example.test","port":1}`))
+	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":20001}`))
+	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":0}`))
+	f.Add([]byte(`{"request":"map","port":20001,"name":"abcdefghijkmnpq2.apps.example.test"}`))
+	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":20001,"mode":"open"}`))
+	f.Add([]byte(`{"request":"unmap","name":"abcdefghijkmnpq2.apps.example.test"}`))
+	f.Add([]byte(`{"request":"unmap","name":"abcdefghijkmnpq2.apps.example.test","port":20001}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := ParseRequest(b)
 		if bytes.Equal(b, []byte(`{"request":"names"}`)) {
@@ -73,6 +79,13 @@ func FuzzParseRequest(f *testing.F) {
 			again = RegisterRequest(r.Name, r.Port, r.Mode)
 		case RequestRegisterCancel:
 			again = RegisterCancelRequest(r.Name)
+		case RequestMap:
+			if r.Port < 1 || r.Port > 65535 || r.Mode != "" {
+				t.Fatalf("accepted %q with a port out of bounds", b)
+			}
+			again = MapRequest(r.Name, r.Port)
+		case RequestUnmap:
+			again = UnmapRequest(r.Name)
 		default:
 			t.Fatalf("accepted %q as %v", b, r.Kind)
 		}

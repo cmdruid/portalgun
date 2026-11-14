@@ -250,6 +250,14 @@ const (
 	// ReasonNoSuchRequest: the caller has no pending request for that
 	// name. Said alike whether there is none or it is another account's.
 	ReasonNoSuchRequest = "no such request"
+	// ReasonNotRandomName: the name is not a random name of the grant in
+	// force. Told only to the wildcard's account, root and the service's
+	// own account.
+	ReasonNotRandomName = "not a random name of this portal"
+	// ReasonPortOutsideBlock: the port is not in the random names' block.
+	ReasonPortOutsideBlock = "port outside the block"
+	// ReasonPortOtherName: another entry of the grant leads to the port.
+	ReasonPortOtherName = "port leads to another name"
 )
 
 // Refusal is the answer to a request that is refused.
@@ -263,7 +271,8 @@ func validReason(s string) bool {
 		ReasonTooManyConns, ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved,
 		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink,
 		ReasonPortNotYours, ReasonPortNotAllowed, ReasonNameNotAllowed,
-		ReasonNameAskedFor, ReasonTooManyRequests, ReasonNoSuchRequest:
+		ReasonNameAskedFor, ReasonTooManyRequests, ReasonNoSuchRequest,
+		ReasonNotRandomName, ReasonPortOutsideBlock, ReasonPortOtherName:
 		return true
 	}
 	return false
@@ -467,6 +476,77 @@ func ParseCancelled(b []byte) (*Cancelled, error) {
 		return nil, ErrAnswer
 	}
 	return c, nil
+}
+
+// Mapped is the answer to the map request.
+type Mapped struct {
+	// Mapped is always true: a refusal is a different answer.
+	Mapped bool `json:"mapped"`
+}
+
+// Validate checks m: mapped is true.
+func (m *Mapped) Validate() error {
+	if m == nil || !m.Mapped {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates m and returns it in its one spelling.
+func (m *Mapped) Marshal() ([]byte, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(m)
+}
+
+// ParseMapped reads a map answer, accepting it only if it is at most
+// MaxAnswer bytes, valid, and byte for byte what Marshal writes.
+func ParseMapped(b []byte) (*Mapped, error) {
+	m := new(Mapped)
+	if err := parseStrict(b, m); err != nil {
+		return nil, err
+	}
+	again, err := m.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return m, nil
+}
+
+// Unmapped is the answer to the unmap request.
+type Unmapped struct {
+	// Unmapped is always true: a refusal is a different answer.
+	Unmapped bool `json:"unmapped"`
+}
+
+// Validate checks u: unmapped is true.
+func (u *Unmapped) Validate() error {
+	if u == nil || !u.Unmapped {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates u and returns it in its one spelling.
+func (u *Unmapped) Marshal() ([]byte, error) {
+	if err := u.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(u)
+}
+
+// ParseUnmapped reads an unmap answer, as ParseMapped reads a map answer.
+func ParseUnmapped(b []byte) (*Unmapped, error) {
+	u := new(Unmapped)
+	if err := parseStrict(b, u); err != nil {
+		return nil, err
+	}
+	again, err := u.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return u, nil
 }
 
 // Marshal returns r in its one spelling.
