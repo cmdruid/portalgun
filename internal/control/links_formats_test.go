@@ -72,6 +72,10 @@ func TestLinkNewRequestSpelling(t *testing.T) {
 		{"payload 1025", newHead + strings.Replace(newTail, "hello", strings.Repeat("a", 1025), 1)},
 		// Proves SPEC §6: a payload with a control byte is refused.
 		{"payload control", newHead + strings.Replace(newTail, "hello", "a\x01b", 1)},
+		// Proves SPEC §6: a payload with a leading space is refused, as link refuses it.
+		{"payload leading space", newHead + strings.Replace(newTail, "hello", " hello", 1)},
+		// Proves SPEC §6: a payload with a trailing space is refused, as link refuses it.
+		{"payload trailing space", newHead + strings.Replace(newTail, "hello", "hello ", 1)},
 		// Proves SPEC §6: a payload with a control byte written as an escape is refused.
 		{"payload escaped control", newHead + strings.Replace(newTail, "hello", `a\`+`u0001b`, 1)},
 		// Proves SPEC §6: a payload with a byte beyond ASCII is refused.
@@ -107,6 +111,10 @@ func TestLinkNewPayloadFits(t *testing.T) {
 	n := mustName(t, sampleName)
 	for _, c := range []string{`"`, `\`, `<`, `>`, `&`, "~", " "} {
 		p := strings.Repeat(c, MaxPayload)
+		if c == " " {
+			// A payload neither begins nor ends with a space.
+			p = "a" + strings.Repeat(c, MaxPayload-2) + "a"
+		}
 		b := LinkNewRequest(n, MaxOption, MaxOption, MaxOption, MaxOption, p)
 		if len(b) > MaxRequest {
 			t.Errorf("payload of %q: request of %d bytes", c, len(b))
