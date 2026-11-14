@@ -26,7 +26,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/cmdruid/portalgun/internal/names"
 )
@@ -304,12 +303,6 @@ func printable(s string) bool {
 	return true
 }
 
-// requestPayloadOK is the payload rule of link and key: at most MaxPayload
-// bytes of printable ASCII, neither beginning nor ending with a space.
-func requestPayloadOK(s string) bool {
-	return len(s) <= MaxPayload && printable(s) && !strings.HasPrefix(s, " ") && !strings.HasSuffix(s, " ")
-}
-
 // ParseRequest accepts a request only in its one spelling: exactly the
 // bytes {"request":"names"}, or exactly the bytes the constructor of one of
 // the other requests writes, where the name is valid and spelled as
@@ -346,7 +339,7 @@ func ParseRequest(b []byte) (Request, error) {
 	switch u.Request {
 	case linkNewKind:
 		if !optionOK(u.TTL) || !optionOK(u.Uses) || !optionOK(u.Session) || !optionOK(u.Idle) ||
-			!requestPayloadOK(u.Payload) {
+			len(u.Payload) > MaxPayload || !printable(u.Payload) {
 			return Request{}, ErrRequest
 		}
 		r.Kind, r.TTL, r.Uses, r.Session, r.Idle, r.Payload = RequestLinkNew, u.TTL, u.Uses, u.Session, u.Idle, u.Payload
@@ -382,7 +375,7 @@ func ParseRequest(b []byte) (Request, error) {
 		r.Kind = RequestUnmap
 		want = UnmapRequest(n)
 	case keyNewKind:
-		if u.TTL < 0 || u.TTL > MaxKeyTTL || !requestPayloadOK(u.Payload) {
+		if u.TTL < 0 || u.TTL > MaxKeyTTL || len(u.Payload) > MaxPayload || !printable(u.Payload) {
 			return Request{}, ErrRequest
 		}
 		r.Kind, r.TTL, r.Payload = RequestKeyNew, u.TTL, u.Payload

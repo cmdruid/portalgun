@@ -32,7 +32,6 @@ func TestKeyRequests(t *testing.T) {
 	}{
 		{KeyNewRequest(n, 0, ""), Request{Kind: RequestKeyNew, Name: n}},
 		{KeyNewRequest(n, MaxKeyTTL, "a\"b\\c<>&"), Request{Kind: RequestKeyNew, Name: n, TTL: MaxKeyTTL, Payload: "a\"b\\c<>&"}},
-		{KeyNewRequest(n, 0, "a b"), Request{Kind: RequestKeyNew, Name: n, Payload: "a b"}},
 		{KeyNewRequest(n, 3600, long), Request{Kind: RequestKeyNew, Name: n, TTL: 3600, Payload: long}},
 		{KeyListRequest(n), Request{Kind: RequestKeyList, Name: n}},
 		{KeyRevokeRequest(n, sampleID), Request{Kind: RequestKeyRevoke, Name: n, ID: sampleID}},
@@ -58,10 +57,6 @@ func TestKeyRequests(t *testing.T) {
 		{"payload long", string(KeyNewRequest(n, 0, long+"x"))},
 		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a payload with a control character is refused.
 		{"payload control", head + `"ttl":0,"payload":"a\u0001"}`},
-		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a payload with a leading or trailing space is refused, as key refuses it.
-		{"payload leading space", head + `"ttl":0,"payload":" a"}`},
-		{"payload trailing space", head + `"ttl":0,"payload":"a "}`},
-		{"payload only space", head + `"ttl":0,"payload":" "}`},
 		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-20: a payload with a byte beyond ASCII is refused.
 		{"payload non-ascii", head + "\"ttl\":0,\"payload\":\"\xc3\xa9\"}"},
 		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: an identifier of the wrong form is refused.

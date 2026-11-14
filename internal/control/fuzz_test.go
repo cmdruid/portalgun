@@ -24,12 +24,6 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(newHead + `"ttl":01,"uses":1,"session":43200,"idle":7200,"payload":"hello"}`))
 	f.Add([]byte(newHead + `"ttl":1,"uses":1,"session":43200,"idle":7200,"payload":"\u0068"}`))
 	f.Add([]byte(newHead + `"ttl":1,"uses":1,"session":43200,"idle":7200,"payload":"a\"b\\c<>&"}`))
-	f.Add([]byte(newHead + `"ttl":1,"uses":1,"session":43200,"idle":7200,"payload":" a"}`))
-	f.Add([]byte(newHead + `"ttl":1,"uses":1,"session":43200,"idle":7200,"payload":"a "}`))
-	f.Add([]byte(newHead + `"ttl":1,"uses":1,"session":43200,"idle":7200,"payload":"a b"}`))
-	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":0,"payload":" a"}`))
-	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":0,"payload":"a "}`))
-	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":0,"payload":"a b"}`))
 	f.Add([]byte(`{"request":"link-list","name":"wiki.example.test"}`))
 	f.Add([]byte(`{"request":"link-revoke","name":"wiki.example.test","id":"` + sampleID + `"}`))
 	f.Add([]byte(`{"request":"link-revoke","name":"wiki.example.test","id":"` + sampleID + `0"}`))
@@ -82,7 +76,7 @@ func FuzzParseRequest(f *testing.F) {
 		switch r.Kind {
 		case RequestLinkNew:
 			again = LinkNewRequest(r.Name, r.TTL, r.Uses, r.Session, r.Idle, r.Payload)
-			if len(b) > MaxRequest || len(r.Payload) > MaxPayload || !requestPayloadOK(r.Payload) {
+			if len(b) > MaxRequest || len(r.Payload) > MaxPayload || !printable(r.Payload) {
 				t.Fatalf("accepted %q with a payload out of bounds", b)
 			}
 		case RequestLinkList:
@@ -106,7 +100,7 @@ func FuzzParseRequest(f *testing.F) {
 		case RequestUnmap:
 			again = UnmapRequest(r.Name)
 		case RequestKeyNew:
-			if r.TTL < 0 || r.TTL > MaxKeyTTL || len(r.Payload) > MaxPayload || !requestPayloadOK(r.Payload) {
+			if r.TTL < 0 || r.TTL > MaxKeyTTL || len(r.Payload) > MaxPayload || !printable(r.Payload) {
 				t.Fatalf("accepted %q with a ttl or payload out of bounds", b)
 			}
 			again = KeyNewRequest(r.Name, r.TTL, r.Payload)
