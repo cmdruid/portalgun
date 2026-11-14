@@ -139,7 +139,7 @@ func startQuietWorld(t *testing.T, static, label, fixed string, lg *blueLog, blu
 		withRedConfig(func(c *red.Config) { c.DNSAddr = dnsAddr }),
 		withBlueConfig(func(c *blue.Config) {
 			k := &svcKernel{}
-			c.Sockets, c.DialPort = k.sockets, k.dial
+			c.PeerOf, c.DialPort = k.peerOf, k.dial
 			c.Log = slog.New(lg)
 			blueCfg(c)
 		}))

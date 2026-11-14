@@ -241,7 +241,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		AccountFile: func() ([]byte, error) {
 			return []byte("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"), nil
 		},
-		Sockets:      k.sockets,
+		PeerOf:       k.peerOf,
 		DialPort:     k.dial,
 		ConfirmAfter: confirmAfter,
 	}

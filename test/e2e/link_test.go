@@ -130,7 +130,7 @@ func TestLinkEndToEnd(t *testing.T) {
 			return control.PeerCaller(c)
 		},
 		AccountFile:  func() ([]byte, error) { return []byte(*accounts.Load()), nil },
-		Sockets:      kernel.sockets,
+		PeerOf:       kernel.peerOf,
 		DialPort:     kernel.dial,
 		ConfirmAfter: quickConfirm,
 	}

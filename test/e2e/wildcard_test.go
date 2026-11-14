@@ -118,7 +118,7 @@ func startWildcardWorld(t *testing.T, static, label, fixed, forwardTo string, lg
 			// serves it: the kernel is played (svcKernel) unless blueCfg
 			// plays it otherwise.
 			k := &svcKernel{}
-			c.Sockets, c.DialPort = k.sockets, k.dial
+			c.PeerOf, c.DialPort = k.peerOf, k.dial
 			if blueCfg != nil {
 				blueCfg(c)
 			}

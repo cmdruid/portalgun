@@ -69,9 +69,6 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 	}
 	_, fixed := serve(gate)
 	_, port := serve(gate, fixed)
-	for _, p := range []int{fixed, port} {
-		k.listen(p)
-	}
 	fixedPort := strconv.Itoa(fixed)
 
 	out := must(0, "name", "add", "*."+wildBase, "--blue", "private", "--account", "svc:"+strconv.Itoa(svcUID),

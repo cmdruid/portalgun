@@ -48,15 +48,14 @@ type reqWorld struct {
 	socket  string
 	browser *http.Client
 	dns     *records
-	socks   atomic.Pointer[[]blue.Socket]
-	taken   sync.Map // blue's connections by its own port: the row of their other end
+	socks   atomic.Pointer[[]playedSocket]
+	taken   sync.Map // blue's played connections by its own port: the account that accepted them
 	near    atomic.Int64
-	// unaccepted is how many readings of the tables show the other end of
-	// each new connection of blue's with no owner, as the kernel writes it
-	// (0) while the connection waits in its listener's queue, before its
-	// listener's owner; 0 shows the owner at once.
+	// unaccepted is how many of the kernel's answers about each connection
+	// of blue's show it not accepted yet (no inode), as the kernel does
+	// while it waits in its listener's queue; 0 shows it accepted at once.
 	unaccepted atomic.Int64
-	readings   sync.Map // blue's connections by its own port: *atomic.Int64, the readings that have shown them
+	askings    sync.Map // blue's connections by its own port: *atomic.Int64, the questions asked about them
 	// admin runs an admin command and returns its exit status, standard
 	// output and standard error.
 	admin func(args ...string) (int, string, string)
@@ -79,7 +78,7 @@ func startReqWorld(t *testing.T) *reqWorld {
 		t.Fatal(err)
 	}
 	r := &reqWorld{t: t, socket: socket, dns: &records{}, svc: &recordingService{}}
-	r.socks.Store(&[]blue.Socket{})
+	r.socks.Store(&[]playedSocket{})
 	far := &receiver{spool: spool}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: r.dns, Transport: far}
 	r.admin = func(args ...string) (int, string, string) {
@@ -111,7 +110,7 @@ func startReqWorld(t *testing.T) *reqWorld {
 			return control.PeerCaller(c)
 		},
 		AccountFile:  func() ([]byte, error) { return []byte(accounts), nil },
-		Sockets:      r.sockets,
+		PeerOf:       r.peerOf,
 		DialPort:     r.dial,
 		ConfirmAfter: quickConfirm,
 	}
@@ -211,11 +210,19 @@ func (r *reqWorld) waitServed(name string) {
 }
 
 // listening plays the machine's listening sockets.
-func (r *reqWorld) listening(socks ...blue.Socket) { r.socks.Store(&socks) }
+func (r *reqWorld) listening(socks ...playedSocket) { r.socks.Store(&socks) }
 
-// listener is a row of a socket listening on a:port, owned by uid.
-func listener(a string, port int, uid uint32) blue.Socket {
-	return blue.Socket{Addr: netip.MustParseAddr(a), Port: port, Remote: netip.IPv4Unspecified(), State: blue.TCPListen, UID: uid}
+// playedSocket is a socket listening on Addr:Port that the test plays,
+// owned by UID.
+type playedSocket struct {
+	Addr netip.Addr
+	Port int
+	UID  uint32
+}
+
+// listener is a socket listening on a:port, owned by uid.
+func listener(a string, port int, uid uint32) playedSocket {
+	return playedSocket{Addr: netip.MustParseAddr(a), Port: port, UID: uid}
 }
 
 // playedConn is blue's end of a connection the test plays.
@@ -231,42 +238,51 @@ func (c *playedConn) Close() error {
 	return c.Conn.Close()
 }
 
-// dial plays the kernel taking blue's connection to 127.0.0.1:port: the
-// played listener on 127.0.0.1 or 0.0.0.0 takes it, and the tables then
-// hold its other end under that listener's owner.
-func (r *reqWorld) dial(_ context.Context, port int) (net.Conn, error) {
+// taker is the played listener that takes a connection to 127.0.0.1:port.
+func (r *reqWorld) taker(port int) (playedSocket, bool) {
 	for _, s := range *r.socks.Load() {
-		if s.State != blue.TCPListen || s.Port != port || (s.Addr.String() != "127.0.0.1" && s.Addr.String() != "0.0.0.0") {
-			continue
+		if s.Port == port && (s.Addr.String() == "127.0.0.1" || s.Addr.String() == "0.0.0.0") {
+			return s, true
 		}
-		near := int(40000 + r.near.Add(1)%20000)
-		r.taken.Store(near, blue.Socket{Addr: netip.MustParseAddr("127.0.0.1"), Port: port,
-			Remote: netip.MustParseAddr("127.0.0.1"), RemotePort: near, State: blue.TCPEstablished, UID: s.UID})
-		a, b := net.Pipe()
-		b.Close()
-		return &playedConn{Conn: a, local: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: near}, done: func() {
-			r.taken.Delete(near)
-			r.readings.Delete(near)
-		}}, nil
 	}
-	return nil, syscall.ECONNREFUSED
+	return playedSocket{}, false
 }
 
-// sockets plays the kernel's tables: the listeners and the other ends of
-// blue's open connections, each with no owner in its first r.unaccepted
-// readings.
-func (r *reqWorld) sockets() ([]blue.Socket, error) {
-	out := append([]blue.Socket{}, *r.socks.Load()...)
-	r.taken.Range(func(k, v any) bool {
-		s := v.(blue.Socket)
-		n, _ := r.readings.LoadOrStore(k, new(atomic.Int64))
-		if n.(*atomic.Int64).Add(1) <= r.unaccepted.Load() {
-			s.UID = 0
-		}
-		out = append(out, s)
-		return true
-	})
-	return out, nil
+// dial plays the kernel taking blue's connection to 127.0.0.1:port, for
+// the check of register and map: the played listener on 127.0.0.1 or
+// 0.0.0.0 takes it, and its owner accepts it.
+func (r *reqWorld) dial(_ context.Context, port int) (net.Conn, error) {
+	s, ok := r.taker(port)
+	if !ok {
+		return nil, syscall.ECONNREFUSED
+	}
+	near := int(40000 + r.near.Add(1)%20000)
+	r.taken.Store(near, s.UID)
+	a, b := net.Pipe()
+	b.Close()
+	return &playedConn{Conn: a, local: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: near}, done: func() {
+		r.taken.Delete(near)
+		r.askings.Delete(near)
+	}}, nil
+}
+
+// peerOf plays the kernel's answer about the other end of blue's
+// connection from local to remote: a played connection is accepted by its
+// listener's owner, a real one (a forwarded request) by the owner of the
+// listener played on its port, or svc's when none is played; each not yet
+// accepted in its first r.unaccepted answers.
+func (r *reqWorld) peerOf(local, remote netip.AddrPort) (blue.Peer, error) {
+	uid := uint32(svcUID)
+	if v, ok := r.taken.Load(int(local.Port())); ok {
+		uid = v.(uint32)
+	} else if s, ok := r.taker(int(remote.Port())); ok {
+		uid = s.UID
+	}
+	n, _ := r.askings.LoadOrStore(int(local.Port()), new(atomic.Int64))
+	if n.(*atomic.Int64).Add(1) <= r.unaccepted.Load() {
+		return blue.Peer{State: blue.TCPEstablished, Src: remote, Dst: local}, nil
+	}
+	return blue.Peer{State: blue.TCPEstablished, UID: uid, Inode: 1, Src: remote, Dst: local}, nil
 }
 
 // requestList returns the lines `portalgun request list` prints.

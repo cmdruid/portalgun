@@ -30,14 +30,13 @@ import (
 func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 	lg := &blueLog{}
 	k := &reqWorld{t: t}
-	k.socks.Store(&[]blue.Socket{})
+	k.socks.Store(&[]playedSocket{})
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
 		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
-		c.Sockets = k.sockets
+		c.PeerOf = k.peerOf
 		c.DialPort = k.dial
 		c.ConfirmAfter = quickConfirm
-		c.OwnersEvery = 200 * time.Millisecond
 		// More than a second apart, as blue's reports always are (ten
 		// seconds, unless a test shortens it): a report's time is in whole
 		// seconds, and the admin keeps only a report later than the one it
@@ -148,10 +147,10 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 	wantServes := "portal private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort) + ", owner " + strconv.Itoa(svcUID)
 	statusWait("status to show the fixed name served", func(o string) bool { return strings.Contains(o, wantServes) })
 
-	// From now on the kernel is played as a real one is seen to write a
-	// connection that waits to be accepted: its other end has no owner (0)
-	// in the first three readings of the tables, its service's after.
-	// Proves SPEC §6: a map succeeds though the service accepts blue's connection only after blue's first readings of the tables, and the owners' pass keeps the mapping.
+	// From now on the kernel is played as a real one answers about a
+	// connection that waits to be accepted: no inode in its first three
+	// answers, accepted by its service after.
+	// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a map succeeds though the service accepts blue's connection only after blue's first questions, and the mapping is kept.
 	k.unaccepted.Store(3)
 	blueRun("map", wnRandA, strconv.Itoa(port))
 	wantMaps := "portal private: maps " + wnRandA + ": port " + strconv.Itoa(port) + ", owner svc (" + strconv.Itoa(svcUID) + ")"

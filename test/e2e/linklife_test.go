@@ -86,7 +86,7 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 			return control.PeerCaller(c)
 		},
 		AccountFile:  func() ([]byte, error) { return []byte(accounts), nil },
-		Sockets:      kernel.sockets,
+		PeerOf:       kernel.peerOf,
 		DialPort:     kernel.dial,
 		ConfirmAfter: quickConfirm,
 	}

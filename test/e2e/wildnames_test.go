@@ -160,17 +160,14 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	// The machine's sockets and accounts, played: a connection blue makes to
 	// a port is taken by the played listener there.
 	k := &reqWorld{t: t}
-	k.socks.Store(&[]blue.Socket{})
+	k.socks.Store(&[]playedSocket{})
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n" +
 		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n"
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
 		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
-		c.Sockets = k.sockets
+		c.PeerOf = k.peerOf
 		c.DialPort = k.dial
 		c.ConfirmAfter = quickConfirm
-		// The owners' pass, often, so that the world it sees is the one
-		// played at each moment.
-		c.OwnersEvery = 200 * time.Millisecond
 	})
 	defer func() {
 		if t.Failed() {
