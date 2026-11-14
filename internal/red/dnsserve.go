@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,10 +23,14 @@ import (
 //     shorter than a header, longer than maxDNSMessage or not one the library
 //     reads, gets nothing at all.
 //   - Every other message gets one answer, at most maxDNSMessage bytes long
-//     over UDP and TCP; and an answer with no records (a refusal, an empty
-//     answer, a truncated one) is never longer than the question it answers,
-//     byte for byte. Only a TXT answer at a challenge name now held carries
-//     records, and only while its values are held.
+//     over UDP and TCP. A refusal, a truncated answer, and anything for a name
+//     that is not a challenge name now held, is never longer than the question
+//     it answers, byte for byte. An answer at a challenge name that carries no
+//     value (an NS or SOA answer, or an empty answer with the SOA in its
+//     authority section) is never longer than its question plus
+//     dnsanswer.ApexGain of the name server: 46 bytes and the length of
+//     tunnel.<zone>. A TXT answer with values is bounded by 512 bytes alone,
+//     and is given only while values are held.
 //   - Each source has DNSRate answers a second; beyond that, over UDP, a
 //     truncated answer with no records, and over TCP the connection closed.
 //   - Nothing of a message is logged: each is counted by what it got.
@@ -144,37 +149,55 @@ func readQuestion(pkt []byte) (*dns.Msg, dnsReason) {
 // EDNS is not spoken: an OPT record in the question is ignored, and no answer
 // carries one, so that a resolver takes red for a server without EDNS and
 // expects no more than 512 bytes over UDP.
-func replyTo(q *dns.Msg, held func() dnsanswer.Held) (*dns.Msg, dnsReason) {
+//
+// It returns, too, the most bytes the packed answer may hold: the question's
+// length for a refusal, that plus dnsanswer.ApexGain for an answer at a
+// challenge name with no value, and maxDNSMessage for one with values.
+func replyTo(q *dns.Msg, qlen int, held func() dnsanswer.Held, nameServer string) (*dns.Msg, dnsReason, int) {
 	m := new(dns.Msg)
 	m.SetReply(q)
 	m.RecursionAvailable = false
 	m.Rcode = dns.RcodeRefused
 	if q.Opcode != dns.OpcodeQuery || len(q.Question) != 1 || len(q.Answer) != 0 || len(q.Ns) != 0 {
-		return m, dnsRefusedForm
+		return m, dnsRefusedForm, qlen
 	}
 	qq := q.Question[0]
 	switch {
 	case qq.Qclass != dns.ClassINET:
-		return m, dnsRefusedClass
+		return m, dnsRefusedClass, qlen
 	case dnsanswer.Meta(qq.Qtype):
-		return m, dnsRefusedType
+		return m, dnsRefusedType, qlen
 	}
-	rcode, rrs := dnsanswer.Answer(qq, held())
-	if rcode != dns.RcodeSuccess {
-		return m, dnsRefusedName
+	r := dnsanswer.Answer(qq, held(), nameServer)
+	if r.Rcode != dns.RcodeSuccess {
+		return m, dnsRefusedName, qlen
 	}
-	m.Rcode = rcode
+	m.Rcode = r.Rcode
 	m.Authoritative = true
-	m.Answer = rrs
-	return m, dnsAnswered
+	m.Answer, m.Ns = r.Answer, r.Authority
+	limit := qlen + dnsanswer.ApexGain(nameServer)
+	if hasTXT(r.Answer) {
+		limit = maxDNSMessage
+	}
+	return m, dnsAnswered, limit
 }
 
-// packBounded packs m, the answer to a question qlen bytes long, within the
-// bounds above: at most maxDNSMessage bytes, and for an answer with no
-// records no longer than its question. An answer with records that is too
-// long is truncated (TC set) to fit. It returns nil if m cannot be packed
-// within them, and then nothing is sent.
-func packBounded(m *dns.Msg, qlen int) []byte {
+// hasTXT reports whether rrs holds a TXT record: a value.
+func hasTXT(rrs []dns.RR) bool {
+	for _, rr := range rrs {
+		if rr.Header().Rrtype == dns.TypeTXT {
+			return true
+		}
+	}
+	return false
+}
+
+// packBounded packs m within the bounds above: at most limit bytes, which
+// replyTo gives, and never more than maxDNSMessage. An answer with values
+// that is too long is truncated (TC set) to fit. It returns nil if m cannot be
+// packed within them, and then nothing is sent.
+func packBounded(m *dns.Msg, limit int) []byte {
+	limit = min(limit, maxDNSMessage)
 	m.Compress = true
 	b, err := m.Pack()
 	if err != nil {
@@ -182,11 +205,11 @@ func packBounded(m *dns.Msg, qlen int) []byte {
 	}
 	if len(b) > maxDNSMessage {
 		m.Truncate(maxDNSMessage)
-		if b, err = m.Pack(); err != nil || len(b) > maxDNSMessage {
+		if b, err = m.Pack(); err != nil {
 			return nil
 		}
 	}
-	if len(m.Answer) == 0 && len(b) > qlen {
+	if len(b) > limit {
 		return nil
 	}
 	return b
@@ -195,10 +218,13 @@ func packBounded(m *dns.Msg, qlen int) []byte {
 // dnsResponder decides what one message gets. It holds no socket, so that a
 // test hands it bytes as the network would.
 type dnsResponder struct {
-	held   func() dnsanswer.Held
-	rate   *rateTable
-	clock  clock.Clock
-	counts *dnsCounts
+	held func() dnsanswer.Held
+	// nameServer is "tunnel.<zone>.", in lower case: the name server of
+	// every challenge name.
+	nameServer string
+	rate       *rateTable
+	clock      clock.Clock
+	counts     *dnsCounts
 }
 
 // answer returns the bytes to send back for the message pkt from src, or nil
@@ -214,8 +240,9 @@ func (r *dnsResponder) answer(src netip.Prefix, pkt []byte, tcp bool) (reply []b
 		return nil, true
 	}
 	var m *dns.Msg
+	limit := len(pkt)
 	if r.rate.allow(src, r.clock.Elapsed()) {
-		m, why = replyTo(q, r.held)
+		m, why, limit = replyTo(q, len(pkt), r.held, r.nameServer)
 	} else {
 		if tcp {
 			r.counts.add(dnsTCPOverRate)
@@ -226,7 +253,7 @@ func (r *dnsResponder) answer(src netip.Prefix, pkt []byte, tcp bool) (reply []b
 		m.Truncated = true
 		why = dnsTruncated
 	}
-	b := packBounded(m, len(pkt))
+	b := packBounded(m, limit)
 	if b == nil {
 		r.counts.add(dnsDroppedMalformed)
 		return nil, true
@@ -473,7 +500,10 @@ func (s *state) syncDNS() {
 	}
 	switch {
 	case want && s.dns == nil:
-		resp := &dnsResponder{held: s.heldChallenges, rate: s.dnsRate, clock: s.cfg.Clock, counts: &s.dnsCounts}
+		resp := &dnsResponder{
+			held: s.heldChallenges, nameServer: dns.Fqdn(strings.ToLower(s.cfg.TunnelName.String())),
+			rate: s.dnsRate, clock: s.cfg.Clock, counts: &s.dnsCounts,
+		}
 		l, err := newDNSListener(s.cfg.DNSAddr, resp, s.dnsLim)
 		if err != nil {
 			s.log.Error("the DNS listener could not be opened")

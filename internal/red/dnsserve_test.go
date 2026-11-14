@@ -152,7 +152,27 @@ type dnsRow struct {
 	ans   int // records in the answer section
 	// length is the answer's exact length; 0 means headerAndFirst(q).
 	length int
+	auth   int    // records in the authority section: the SOA
+	kind   uint16 // the type of the answer section's records, if not TXT
 }
+
+// nsServer is the name server red gives for its zone's challenge names.
+const nsServer = "tunnel." + zone + "."
+
+// serverNameLen is how many bytes the name server's name takes in an answer
+// to a question for name: a label and a pointer when the question spells the
+// zone in lower case, the whole name otherwise.
+func serverNameLen(name string) int {
+	if strings.HasSuffix(name, "."+zone+".") {
+		return len("tunnel") + 1 + 2
+	}
+	return len(nsServer) + 1
+}
+
+// nsLen and soaLen are the packed length of the NS and SOA records at name.
+func nsLen(name string) int { return 2 + 10 + serverNameLen(name) }
+
+func soaLen(name string) int { return 2 + 10 + serverNameLen(name) + len("hostmaster") + 1 + 2 + 20 }
 
 func dnsRows() []dnsRow {
 	mixed := "_ACME-Challenge.W." + strings.ToUpper(zone) + "."
@@ -160,69 +180,78 @@ func dnsRows() []dnsRow {
 		return func(t testing.TB, id uint16) []byte { return rawQuestion(t, id, name, qtype, more...) }
 	}
 	txtLen := func(name string, n int) int { return 12 + len(name) + 1 + 4 + n*(2+10+1+43) }
+	qLen := func(name string) int { return 12 + len(name) + 1 + 4 }
 	noRD := func(m *dns.Msg) { m.RecursionDesired = false }
 	edns := func(m *dns.Msg) { m.SetEdns0(4096, true) }
 	cls := func(c uint16) func(*dns.Msg) { return func(m *dns.Msg) { m.Question[0].Qclass = c } }
 	op := func(o int) func(*dns.Msg) { return func(m *dns.Msg) { m.Opcode = o } }
 	return []dnsRow{
 		// Proves SPEC §8: a TXT question at a challenge name gets every value held, with the question's own spelling of the name, authoritatively, with no recursion offered.
-		{"txt, mixed case", q(mixed, dns.TypeTXT), false, dns.RcodeSuccess, true, 4, txtLen(mixed, 4)},
+		{"txt, mixed case", q(mixed, dns.TypeTXT), false, dns.RcodeSuccess, true, 4, txtLen(mixed, 4), 0, 0},
 		// Proves SPEC §8: the RD bit of a question changes nothing but itself in the answer.
-		{"txt, no RD", q(wildcardChallengeName, dns.TypeTXT, noRD), false, dns.RcodeSuccess, true, 4, txtLen(wildcardChallengeName, 4)},
+		{"txt, no RD", q(wildcardChallengeName, dns.TypeTXT, noRD), false, dns.RcodeSuccess, true, 4, txtLen(wildcardChallengeName, 4), 0, 0},
 		// Proves SPEC §8: EDNS in a question is ignored: the answer carries no OPT record and stays within 512 bytes, whatever size the question advertises.
-		{"txt, EDNS 4096", q(wildcardChallengeName, dns.TypeTXT, edns), false, dns.RcodeSuccess, true, 4, txtLen(wildcardChallengeName, 4)},
-		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer, no longer than the question.
-		{"a at the challenge name", q(wildcardChallengeName, dns.TypeA), false, dns.RcodeSuccess, true, 0, 0},
-		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer, and EDNS in it is ignored.
-		{"aaaa at the challenge name, EDNS", q(mixed, dns.TypeAAAA, edns), false, dns.RcodeSuccess, true, 0, 0},
+		{"txt, EDNS 4096", q(wildcardChallengeName, dns.TypeTXT, edns), false, dns.RcodeSuccess, true, 4, txtLen(wildcardChallengeName, 4), 0, 0},
+		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer with the zone's SOA in its authority section, no longer than the question and the SOA.
+		{"a at the challenge name", q(wildcardChallengeName, dns.TypeA), false, dns.RcodeSuccess, true, 0, qLen(wildcardChallengeName) + soaLen(wildcardChallengeName), 1, 0},
+		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer with the SOA, owned by the question's spelling, and EDNS in it is ignored.
+		{"aaaa at the challenge name, EDNS", q(mixed, dns.TypeAAAA, edns), false, dns.RcodeSuccess, true, 0, qLen(mixed) + soaLen(mixed), 1, 0},
+		// Proves SPEC §8: an NS question at a challenge name gets the one name server, tunnel.<zone>.
+		{"ns at the challenge name", q(wildcardChallengeName, dns.TypeNS), false, dns.RcodeSuccess, true, 1, qLen(wildcardChallengeName) + nsLen(wildcardChallengeName), 0, dns.TypeNS},
+		// Proves SPEC §8: an NS question at a challenge name in mixed case gets the name server under the question's spelling.
+		{"ns at the challenge name, mixed case", q(mixed, dns.TypeNS), false, dns.RcodeSuccess, true, 1, qLen(mixed) + nsLen(mixed), 0, dns.TypeNS},
+		// Proves SPEC §8: an SOA question at a challenge name gets the zone's SOA.
+		{"soa at the challenge name", q(wildcardChallengeName, dns.TypeSOA), false, dns.RcodeSuccess, true, 1, qLen(wildcardChallengeName) + soaLen(wildcardChallengeName), 0, dns.TypeSOA},
+		// Proves SPEC §8: an SOA question at a challenge name in mixed case gets the SOA under the question's spelling: the largest answer with no value.
+		{"soa at the challenge name, mixed case", q(mixed, dns.TypeSOA), false, dns.RcodeSuccess, true, 1, qLen(mixed) + soaLen(mixed), 0, dns.TypeSOA},
 		// Proves SPEC §8: every other name is refused, with no records, no longer than the question.
-		{"another name", q("www."+zone+".", dns.TypeA), false, dns.RcodeRefused, false, 0, 0},
+		{"another name", q("www."+zone+".", dns.TypeA), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a name below a challenge name is refused.
-		{"below the challenge name", q("x."+wildcardChallengeName, dns.TypeTXT), false, dns.RcodeRefused, false, 0, 0},
+		{"below the challenge name", q("x."+wildcardChallengeName, dns.TypeTXT), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a refusal of a question with EDNS carries no OPT record and is shorter than the question.
-		{"another name, EDNS", q("www."+zone+".", dns.TypeTXT, edns), false, dns.RcodeRefused, false, 0, 0},
+		{"another name, EDNS", q("www."+zone+".", dns.TypeTXT, edns), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: the root is refused.
-		{"the root", q(".", dns.TypeNS), false, dns.RcodeRefused, false, 0, 0},
+		{"the root", q(".", dns.TypeNS), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a question of a class other than IN is refused.
-		{"class CHAOS", q(wildcardChallengeName, dns.TypeTXT, cls(dns.ClassCHAOS)), false, dns.RcodeRefused, false, 0, 0},
+		{"class CHAOS", q(wildcardChallengeName, dns.TypeTXT, cls(dns.ClassCHAOS)), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a question for ANY is refused, even at a challenge name.
-		{"any", q(wildcardChallengeName, dns.TypeANY), false, dns.RcodeRefused, false, 0, 0},
+		{"any", q(wildcardChallengeName, dns.TypeANY), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a question for a zone transfer is refused, even at a challenge name.
-		{"axfr", q(wildcardChallengeName, dns.TypeAXFR), false, dns.RcodeRefused, false, 0, 0},
+		{"axfr", q(wildcardChallengeName, dns.TypeAXFR), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a question for a zone transfer is refused, even at a challenge name.
-		{"ixfr", q(wildcardChallengeName, dns.TypeIXFR), false, dns.RcodeRefused, false, 0, 0},
+		{"ixfr", q(wildcardChallengeName, dns.TypeIXFR), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a message of two questions is refused, answering the first alone.
 		{"two questions", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) {
 			m.Question = append(m.Question, dns.Question{Name: wildcardChallengeName, Qtype: dns.TypeA, Qclass: dns.ClassINET})
-		}), false, dns.RcodeRefused, false, 0, 0},
+		}), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a message with no question is refused.
-		{"no question", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) { m.Question = nil }), false, dns.RcodeRefused, false, 0, 0},
+		{"no question", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) { m.Question = nil }), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a query with a record in its answer section is refused.
 		{"records in the answer section", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) {
 			m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: wildcardChallengeName, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(192, 0, 2, 1)}}
-		}), false, dns.RcodeRefused, false, 0, 0},
+		}), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: an inverse query is refused.
-		{"opcode iquery", q(wildcardChallengeName, dns.TypeTXT, op(dns.OpcodeIQuery)), false, dns.RcodeRefused, false, 0, 0},
+		{"opcode iquery", q(wildcardChallengeName, dns.TypeTXT, op(dns.OpcodeIQuery)), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a status query is refused.
-		{"opcode status", q(wildcardChallengeName, dns.TypeTXT, op(dns.OpcodeStatus)), false, dns.RcodeRefused, false, 0, 0},
+		{"opcode status", q(wildcardChallengeName, dns.TypeTXT, op(dns.OpcodeStatus)), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a response is dropped with no reply.
-		{"a response", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) { m.Response = true }), true, 0, false, 0, 0},
+		{"a response", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) { m.Response = true }), true, 0, false, 0, 0, 0, 0},
 		// Proves SPEC §8: an update is dropped with no reply.
-		{"an update", q(wildcardChallengeName, dns.TypeSOA, op(dns.OpcodeUpdate)), true, 0, false, 0, 0},
+		{"an update", q(wildcardChallengeName, dns.TypeSOA, op(dns.OpcodeUpdate)), true, 0, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a notify is dropped with no reply.
-		{"a notify", q(wildcardChallengeName, dns.TypeSOA, op(dns.OpcodeNotify)), true, 0, false, 0, 0},
+		{"a notify", q(wildcardChallengeName, dns.TypeSOA, op(dns.OpcodeNotify)), true, 0, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a message shorter than a header is dropped with no reply.
-		{"eleven bytes", func(testing.TB, uint16) []byte { return make([]byte, 11) }, true, 0, false, 0, 0},
+		{"eleven bytes", func(testing.TB, uint16) []byte { return make([]byte, 11) }, true, 0, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a message the library cannot read is dropped with no reply.
 		{"a header that promises a question", func(_ testing.TB, id uint16) []byte {
 			return []byte{byte(id >> 8), byte(id), 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'x'}
-		}, true, 0, false, 0, 0},
+		}, true, 0, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a message longer than 512 bytes is dropped with no reply.
 		{"513 bytes", q(wildcardChallengeName, dns.TypeTXT, func(m *dns.Msg) {
 			o := &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT, Class: 512}}
 			o.Option = []dns.EDNS0{&dns.EDNS0_PADDING{Padding: make([]byte, 513-12-len(wildcardChallengeName)-1-4-11-4)}}
 			m.Extra = []dns.RR{o}
-		}), true, 0, false, 0, 0},
+		}), true, 0, false, 0, 0, 0, 0},
 	}
 }
 
@@ -235,8 +264,13 @@ func checkAnswer(t testing.TB, network string, row dnsRow, raw, b []byte) {
 	want := row.length
 	if want == 0 {
 		want = headerAndFirst(t, raw)
-		if len(b) > len(raw) {
-			t.Errorf("%s %s: an answer with no records of %d bytes to a question of %d", network, row.what, len(b), len(raw))
+	}
+	switch {
+	case row.rcode == dns.RcodeRefused && len(b) > len(raw):
+		t.Errorf("%s %s: a refusal of %d bytes to a question of %d", network, row.what, len(b), len(raw))
+	case row.rcode == dns.RcodeSuccess && row.kind != 0 || row.auth != 0:
+		if len(b) > len(raw)+dnsanswer.ApexGain(nsServer) {
+			t.Errorf("%s %s: %d bytes to a question of %d, over the bound", network, row.what, len(b), len(raw))
 		}
 	}
 	if len(b) != want {
@@ -257,12 +291,25 @@ func checkAnswer(t testing.TB, network string, row dnsRow, raw, b []byte) {
 		t.Errorf("%s %s: code %s, want %s", network, row.what, dns.RcodeToString[a.Rcode], dns.RcodeToString[row.rcode])
 	case a.Authoritative != row.aa || a.Truncated || a.RecursionAvailable || a.RecursionDesired != rd || a.Zero || a.AuthenticatedData:
 		t.Errorf("%s %s: flags %v", network, row.what, a.MsgHdr)
-	case len(a.Answer) != row.ans || len(a.Ns) != 0 || len(a.Extra) != 0:
+	case len(a.Answer) != row.ans || len(a.Ns) != row.auth || len(a.Extra) != 0:
 		t.Errorf("%s %s: %d answers, %d authority, %d additional", network, row.what, len(a.Answer), len(a.Ns), len(a.Extra))
 	}
-	for _, rr := range a.Answer {
+	for _, rr := range append(append([]dns.RR(nil), a.Answer...), a.Ns...) {
 		if rr.Header().Name != q.Question[0].Name {
 			t.Errorf("%s %s: the name %q is not the question's spelling", network, row.what, rr.Header().Name)
+		}
+	}
+	for _, rr := range a.Answer {
+		if row.kind != 0 && rr.Header().Rrtype != row.kind {
+			t.Errorf("%s %s: an answer of type %s", network, row.what, dns.TypeToString[rr.Header().Rrtype])
+		}
+		if ns, ok := rr.(*dns.NS); ok && ns.Ns != nsServer {
+			t.Errorf("%s %s: name server %q", network, row.what, ns.Ns)
+		}
+	}
+	for _, rr := range append(append([]dns.RR(nil), a.Answer...), a.Ns...) {
+		if soa, ok := rr.(*dns.SOA); ok && (soa.Ns != nsServer || soa.Mbox != "hostmaster."+nsServer || soa.Serial != 1 || soa.Minttl != 1) {
+			t.Errorf("%s %s: SOA %v", network, row.what, soa)
 		}
 	}
 }
@@ -313,6 +360,31 @@ func TestDNSAnswers(t *testing.T) {
 			_ = c.Close()
 			testutil.Eventually(t, within, "the connection let go", func() bool { n, _ := l.gate.counts(); return n == 0 })
 		})
+	}
+}
+
+// Proves SPEC §8: over UDP and TCP, a TXT question at a challenge name while no value is held gets an empty answer with the zone's SOA in its authority section, owned by the question's own spelling, no longer than the question and the SOA.
+func TestDNSTXTWithoutValues(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 0)
+	l := f.listener()
+	for i, name := range []string{wildcardChallengeName, "_ACME-Challenge.W." + strings.ToUpper(zone) + "."} {
+		row := dnsRow{what: "txt without values " + name, rcode: dns.RcodeSuccess, aa: true, length: 12 + len(name) + 1 + 4 + soaLen(name), auth: 1}
+		raw := rawQuestion(t, uint16(i), name, dns.TypeTXT)
+		u := udpFrom(t, "127.0.0.1", addr)
+		if _, err := u.Write(raw); err != nil {
+			t.Fatal(err)
+		}
+		checkAnswer(t, "udp", row, raw, readUDP(t, u))
+		c := tcpFrom(t, "127.0.0.1", addr)
+		writeTCP(t, c, raw)
+		b := readTCP(t, c)
+		if b == nil {
+			t.Fatal("tcp: closed with no answer")
+		}
+		checkAnswer(t, "tcp", row, raw, b)
+		_ = c.Close()
+		testutil.Eventually(t, within, "the connection let go", func() bool { n, _ := l.gate.counts(); return n == 0 })
 	}
 }
 
@@ -648,14 +720,15 @@ func TestDNSLimitsOf(t *testing.T) {
 func fuzzResponder() *dnsResponder {
 	held := dnsanswer.Held{wildcardChallengeName: {challengeValue(1), challengeValue(2), challengeValue(3), challengeValue(4)}}
 	return &dnsResponder{
-		held:   func() dnsanswer.Held { return held },
-		rate:   newRateTable(1, 16),
-		clock:  testutil.NewClock(time.Unix(1_800_000_000, 0)),
-		counts: &dnsCounts{},
+		held:       func() dnsanswer.Held { return held },
+		nameServer: nsServer,
+		rate:       newRateTable(1, 16),
+		clock:      testutil.NewClock(time.Unix(1_800_000_000, 0)),
+		counts:     &dnsCounts{},
 	}
 }
 
-// Proves SPEC §8: whatever bytes reach the responder, it never panics, never answers a response, never answers with more than 512 bytes, never answers with no records in more bytes than the question, never offers recursion or EDNS, and counts every message once.
+// Proves SPEC §8: whatever bytes reach the responder, it never panics, never answers a response, never answers with more than 512 bytes, never answers a refusal, a truncation or another name with records or in more bytes than the question, never answers at a challenge name without values in more bytes than the question and ApexGain, never offers recursion or EDNS, and counts every message once.
 func FuzzDNSResponder(f *testing.F) {
 	for _, row := range dnsRows() {
 		f.Add(row.q(f, 1))
@@ -687,14 +760,29 @@ func FuzzDNSResponder(f *testing.F) {
 			if err := a.Unpack(reply); err != nil {
 				t.Fatalf("the answer does not parse: %v", err)
 			}
-			if !a.Response || a.RecursionAvailable || len(a.Extra) != 0 || len(a.Ns) != 0 {
+			if !a.Response || a.RecursionAvailable || len(a.Extra) != 0 {
 				t.Fatalf("answer %v", a.MsgHdr)
 			}
-			if len(a.Answer) == 0 && len(reply) > len(pkt) {
-				t.Fatalf("an answer with no records of %d bytes to a message of %d", len(reply), len(pkt))
+			atApex := a.Rcode == dns.RcodeSuccess && !a.Truncated && len(a.Question) == 1 && strings.EqualFold(a.Question[0].Name, wildcardChallengeName)
+			// A refusal, a truncated answer and anything not at a challenge
+			// name: no records, never longer than the message.
+			if !atApex {
+				if len(a.Answer)+len(a.Ns) != 0 || len(reply) > len(pkt) {
+					t.Fatalf("%d bytes and records %v %v to a message of %d, not at a challenge name", len(reply), a.Answer, a.Ns, len(pkt))
+				}
+				continue
 			}
-			if len(a.Answer) != 0 && (a.Rcode != dns.RcodeSuccess || len(a.Question) != 1 || !strings.EqualFold(a.Question[0].Name, wildcardChallengeName)) {
-				t.Fatalf("records in answer to %v", a.Question)
+			// At a challenge name: no longer than the message and the SOA,
+			// unless it carries values.
+			values := false
+			for _, rr := range a.Answer {
+				values = values || rr.Header().Rrtype == dns.TypeTXT
+			}
+			if !values && len(reply) > len(pkt)+dnsanswer.ApexGain(nsServer) {
+				t.Fatalf("%d bytes to a message of %d at the challenge name", len(reply), len(pkt))
+			}
+			if len(a.Answer)+len(a.Ns) == 0 || (len(a.Ns) != 0 && (len(a.Ns) != 1 || len(a.Answer) != 0)) {
+				t.Fatalf("at the challenge name: answer %v authority %v", a.Answer, a.Ns)
 			}
 		}
 	})

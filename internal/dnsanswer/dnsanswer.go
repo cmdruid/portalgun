@@ -25,22 +25,52 @@ const TTL = 1
 // for it.
 type Held map[string][]string
 
-// Answer returns the response code and the answer records for q, given what
-// is held.
+// The SOA red gives at a challenge name, the apex of a zone of one name
+// delegated to it (SPEC §8, "The responder's answers"). Its serial is fixed
+// and needs no clock: the zone has no secondary servers to keep in step, and
+// nothing reads the serial to learn that a value changed, since every record
+// lives one second. The timers are those of the spike that a real authority
+// and public resolvers accepted, with a negative lifetime of one second.
+const (
+	SOASerial  = 1
+	SOARefresh = 3600
+	SOARetry   = 600
+	SOAExpire  = 86400
+	SOAMinTTL  = 1
+	// SOAMailbox is the first label of the SOA's mailbox, under the name
+	// server's name.
+	SOAMailbox = "hostmaster"
+)
+
+// Reply is the rule's answer to one question: its code and the records of
+// its answer and authority sections.
+type Reply struct {
+	Rcode     int
+	Answer    []dns.RR
+	Authority []dns.RR
+}
+
+// Answer returns the reply to q, given what is held, from the server whose
+// name is nameServer ("tunnel.<zone>.", fully qualified, in lower case), as
+// the authoritative server of the zone of one name each challenge name is.
 //
 //   - A TXT question in class IN at a challenge name gets one TXT record, with
-//     a lifetime of TTL, for each value held for it, or none if none is held,
-//     with the code NOERROR.
-//   - Any other type at a challenge name gets no records and NOERROR.
+//     a lifetime of TTL, for each value held for it, with the code NOERROR.
+//   - An NS question at a challenge name gets one NS record, nameServer; an
+//     SOA question gets the zone's SOA (SOARecord).
+//   - Any other type at a challenge name, and TXT while nothing is held for
+//     it, gets no answer and NOERROR, with the SOA in the authority section,
+//     so that a resolver may keep the empty answer for the SOA's minimum.
 //   - Every other name, every name below a challenge name, every class but
 //     IN, and every type that is not a kind of record (Meta: ANY, the zone
 //     transfers AXFR and IXFR, and the rest) is REFUSED, with no records.
 //
-// Names are compared without regard to letter case; the records carry q's own
-// spelling of the name.
-func Answer(q dns.Question, held Held) (rcode int, answer []dns.RR) {
+// Names are compared without regard to letter case; every record's owner is
+// q's own spelling of the name.
+func Answer(q dns.Question, held Held, nameServer string) Reply {
+	refused := Reply{Rcode: dns.RcodeRefused}
 	if q.Qclass != dns.ClassINET || Meta(q.Qtype) {
-		return dns.RcodeRefused, nil
+		return refused
 	}
 	name := fqdn(q.Name)
 	var values []string
@@ -52,18 +82,58 @@ func Answer(q dns.Question, held Held) (rcode int, answer []dns.RR) {
 		}
 	}
 	if !found {
-		return dns.RcodeRefused, nil
+		return refused
 	}
-	if q.Qtype != dns.TypeTXT {
-		return dns.RcodeSuccess, nil
+	r := Reply{Rcode: dns.RcodeSuccess}
+	switch q.Qtype {
+	case dns.TypeTXT:
+		for _, v := range values {
+			r.Answer = append(r.Answer, &dns.TXT{Hdr: header(q.Name, dns.TypeTXT), Txt: []string{v}})
+		}
+	case dns.TypeNS:
+		r.Answer = []dns.RR{&dns.NS{Hdr: header(q.Name, dns.TypeNS), Ns: nameServer}}
+	case dns.TypeSOA:
+		r.Answer = []dns.RR{SOARecord(q.Name, nameServer)}
 	}
-	for _, v := range values {
-		answer = append(answer, &dns.TXT{
-			Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: TTL},
-			Txt: []string{v},
-		})
+	if len(r.Answer) == 0 {
+		r.Authority = []dns.RR{SOARecord(q.Name, nameServer)}
 	}
-	return dns.RcodeSuccess, answer
+	return r
+}
+
+// SOARecord is the SOA of the zone whose apex is owner, served by
+// nameServer.
+func SOARecord(owner, nameServer string) *dns.SOA {
+	return &dns.SOA{
+		Hdr: header(owner, dns.TypeSOA), Ns: nameServer, Mbox: SOAMailbox + "." + nameServer,
+		Serial: SOASerial, Refresh: SOARefresh, Retry: SOARetry, Expire: SOAExpire, Minttl: SOAMinTTL,
+	}
+}
+
+func header(owner string, t uint16) dns.RR_Header {
+	return dns.RR_Header{Name: owner, Rrtype: t, Class: dns.ClassINET, Ttl: TTL}
+}
+
+// ApexGain is the most bytes an answer at a challenge name that carries no
+// value adds to its question, packed with name compression, for the name
+// server nameServer: the SOA in the authority section, the larger of the two
+// records such an answer may carry. Its owner is a pointer to the question's
+// name (2 bytes); type, class, lifetime and length 10; the name server's name
+// in full (its wire length), since a question that spells the zone in
+// another letter case gives it nothing to point to; the mailbox's own label
+// and a pointer to the name server's name (len(SOAMailbox)+1+2); and five
+// timers (20). An NS answer is the same less the mailbox and timers.
+func ApexGain(nameServer string) int {
+	return 2 + 10 + wireLen(nameServer) + len(SOAMailbox) + 1 + 2 + 20
+}
+
+// wireLen is the length of a fully qualified name on the wire.
+func wireLen(name string) int {
+	name = fqdn(name)
+	if name == "." {
+		return 1
+	}
+	return len(name) + 1
 }
 
 // Meta reports whether a question's type asks for something other than one
