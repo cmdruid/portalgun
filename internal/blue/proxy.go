@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 )
@@ -114,7 +113,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	up, code := requestShape(r.Method, r.ProtoMajor, r.ProtoMinor, r.Header)
-	if code != 0 && d.mode == grant.ModeLink {
+	if code != 0 && d.mode.HasLink() {
 		// Every answer blue gives by itself on a link name carries its own
 		// headers (SPEC §6, "Before phase B is built", item 7).
 		ownHeaders(w.Header())
@@ -129,7 +128,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	// The owner is the one the request was routed by (view.lookup): the
 	// dialer judges the connection by it, never by the grant read again.
-	t := target{port: d.port, name: name, websocket: up == upgradeWebSocket, owner: d.owner, owned: d.owned}
+	t := target{port: d.port, socket: d.socket, name: name, websocket: up == upgradeWebSocket, owner: d.owner, owned: d.owned}
 	// A link name's own paths and its sessions (SPEC §6). An open name's
 	// traffic is untouched: there /.portalgun/ is a path like any other.
 	// A connection given up to a WebSocket has been closed by the proxy
@@ -140,7 +139,27 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			h.conns.handlerDone(c)
 		}
 	}()
-	if d.mode == grant.ModeLink {
+	// A name that takes keys (SPEC §6, "Proposed for phase K"): a request
+	// whose request-target begins with a live key of the name is a
+	// program's, judged by the key rules alone. Any other is refused with
+	// the one fixed answer on a key name, and on a name with both ways in
+	// judged by the rules for links, below.
+	if d.mode.HasKey() {
+		kr, handled := h.keyed(w, r, name, d)
+		if handled {
+			if kr == nil {
+				return
+			}
+			t.key = kr
+			h.fwd.serve(w, r, t)
+			return
+		}
+		if !d.mode.HasLink() {
+			h.refuseKey(w, r, name, http.StatusNotFound, bodyNotFoundKey, ruleNoKey)
+			return
+		}
+	}
+	if d.mode.HasLink() {
 		fw, ok := h.linkName(w, r, name, up == upgradeWebSocket)
 		if !ok {
 			return
@@ -318,6 +337,9 @@ type forwarder struct {
 	// dialer opens each connection to a service, and judges one to a port
 	// with an owner before the transport has it (ownedDialer).
 	dialer ownedDialer
+	// sockets opens and judges each connection to a socket (socketDialer).
+	// Its zero value refuses every one.
+	sockets socketDialer
 	// ownerRefused, if set, is told of each request refused by that
 	// judgement, after it is answered (portal.ownerRefused: the alarms).
 	ownerRefused func(name names.Name, reason string)
@@ -325,7 +347,9 @@ type forwarder struct {
 
 // target is where a request that passed the rules goes.
 type target struct {
+	// port or socket: where the request goes, exactly one set.
 	port      int
+	socket    string
 	name      names.Name
 	websocket bool
 	// owner is the account whose service alone may accept the request's
@@ -335,6 +359,9 @@ type target struct {
 	// session is the live session a request on a link name came with, or
 	// nil on an open name.
 	session *link.Session
+	// key is the live key a program's request came with, and what of its
+	// request-target is forwarded, or nil.
+	key *keyRequest
 }
 
 // exchange is one forwarded request, carried in its context from serve to
@@ -387,12 +414,22 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 		// transport retries a request only on a reused connection, which
 		// there never is (TestForwarderKeepsNoConnection).
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			port, ok := portFrom(ctx)
-			if !ok {
-				return nil, errNoPort
+			var c net.Conn
+			var why string
+			if ex := exchangeFrom(ctx); ex != nil && ex.socket != "" {
+				// A socket's connection is judged as a port's is, by the
+				// file first (socketDialer.open).
+				c, why = f.sockets.open(ctx, ex.socket, ex.owner, ex.owned)
+				if why == sockReasonMissing {
+					why = ownedReasonNoTaker
+				}
+			} else {
+				port, ok := portFrom(ctx)
+				if !ok {
+					return nil, errNoPort
+				}
+				c, why = f.dialer.open(ctx, port, ex.owner, ex.owned)
 			}
-			ex := exchangeFrom(ctx)
-			c, why := f.dialer.open(ctx, port, ex.owner, ex.owned)
 			switch {
 			case c != nil:
 				return c, nil
@@ -439,6 +476,8 @@ func rewrite(pr *httputil.ProxyRequest) {
 		port = 0
 	}
 	pr.Out.URL.Scheme = "http"
+	// For a socket the port is 0: the URL's host names nothing that is
+	// dialled, and the Host forwarded is set below.
 	pr.Out.URL.Host = loopback(port)
 	// The proxy re-encodes a query it finds unparsable, which can drop
 	// parameters; blue reads no query, and passes it as it came.
@@ -458,6 +497,22 @@ func rewrite(pr *httputil.ProxyRequest) {
 		pr.Out.Header.Set("X-Forwarded-For", v)
 	}
 	pr.Out.Header.Set("X-Forwarded-Proto", "https")
+	// A program's request (SPEC §6, "Proposed for phase K"): the path sent
+	// is the route's, exactly as it was compared, and nothing taken from
+	// the request-target's decoded form; the raw query as it came; the key
+	// itself never. Opaque carries the path's bytes to the request line
+	// unescaped. Referer, which may hold the address and so the key, is
+	// removed; the key's identifier and payload are set by blue alone,
+	// after every x-portalgun- header the client sent was removed above.
+	if ex := exchangeFrom(pr.In.Context()); ex != nil && ex.key != nil {
+		pr.Out.URL.Path = ex.key.path
+		pr.Out.URL.RawPath = ""
+		pr.Out.URL.Opaque = ex.key.path
+		pr.Out.URL.RawQuery = ex.key.rawQuery
+		delete(pr.Out.Header, "Referer")
+		pr.Out.Header.Set(headerKey, ex.key.key.ID)
+		pr.Out.Header.Set(headerPayload, ex.key.key.Payload)
+	}
 	// On a link name, the three headers of SPEC §6, set by blue alone after
 	// every x-portalgun- header the client sent was removed above. The
 	// payload's header is always sent, empty if there is none.
@@ -489,6 +544,11 @@ func (f *forwarder) modifyResponse(res *http.Response) error {
 	// On a link name, a 101 included.
 	if ex.session != nil {
 		f.linkAnswer(res.Header, ex.name)
+	}
+	// A program's request: the client is asked not to send the address,
+	// which holds the key, on to anyone (SPEC §6, K-30).
+	if ex.key != nil {
+		res.Header.Set("Referrer-Policy", "no-referrer")
 	}
 	// An answer the service sent without a content type goes without one:
 	// a nil value keeps the server from guessing one from the body. (Date is
@@ -572,6 +632,9 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 		// and carries its headers (SPEC §6, "Before phase B is built", item
 		// 7). Nothing of the service's answer has been put in w's header.
 		ownHeaders(w.Header())
+	}
+	if ex.key != nil {
+		w.Header().Set("Referrer-Policy", "no-referrer")
 	}
 	switch {
 	case ex.meter != nil && ex.meter.broke():

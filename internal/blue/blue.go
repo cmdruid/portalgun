@@ -238,6 +238,26 @@ type Config struct {
 	// two seconds, the limit of a forwarded request's connection too.
 	PortWait time.Duration
 
+	// Sockets (SPEC §6, "Proposed for phase K"): a name's destination may be
+	// a Unix socket, <name>.sock in blue's directory of sockets. Before blue
+	// sends anything on a connection to one, it looks at the file and asks
+	// the kernel who accepted the connection.
+
+	// SocketDir is the directory of sockets. Empty means
+	// /run/portal-blue-sockets (sockpath.DefaultDir).
+	SocketDir string
+	// GroupFile returns the machine's group file, in the form of
+	// /etc/group, which must give the directory's group no member but blue's
+	// account. Nil means /etc/group itself, read with a limit of 1 MiB. It
+	// is read, with AccountFile, at start, when a grant brings a socket
+	// entry while the directory has not passed, and every AccountsEvery.
+	GroupFile func() ([]byte, error)
+	// UnixPeerOf answers the kernel's question about the Unix socket whose
+	// inode is ino: its state, the inode of its peer and its owner's
+	// number. Nil means this machine's kernel, asked by netlink
+	// (NETLINK_SOCK_DIAG); an error refuses the connection.
+	UnixPeerOf func(ino uint32) (UnixSocket, error)
+
 	// ConfirmAfter is how long after blue last served a link's
 	// confirmation page a confirmation of it counts. One that comes sooner,
 	// or for a link whose page blue has not served since it started, is
@@ -457,9 +477,31 @@ func New(cfg Config) (*Blue, error) {
 // expiry: from then blue serves none of its names, at the handshake and for
 // requests alike, until a later grant is accepted.
 //
-// What is served. In this step blue serves the static entries of its grant
-// whose mode is open or link. Any other entry is not served, as if it were
+// What is served. Blue serves the static and fixed entries of its grant, of
+// the four modes, whose destination is a port or a socket, and the random
+// names while they are mapped. Any other entry is not served, as if it were
 // absent, and blue says so in its log.
+//
+// Key names (SPEC §6, "Proposed for phase K"). On a name whose mode holds
+// key, a request whose request-target, as the client sent it, is "/", a live
+// key of the name, the route's path byte for byte and an optional query is
+// a program's: with one of the route's methods, no upgrade, and a declared
+// body length at most the route's largest (else 411 or 413, before the body
+// is read), it is forwarded with the route's path, the raw query,
+// X-Portalgun-Key and X-Portalgun-Payload, without Referer, and its answer
+// carries Referrer-Policy: no-referrer. Any other request on a key name gets
+// one fixed 404 and reaches no service; on a name with both ways in it is
+// judged as on a link name. NewKey, Keys, RevokeKey and RevokeKeys are the
+// control socket's key requests; in this version keys are kept in memory.
+//
+// Sockets. A destination that is a socket is <name>.sock in SocketDir. The
+// directory and the account files are judged at start, when a grant brings
+// a socket entry while they have not passed, and every AccountsEvery; while
+// they do not pass every request to a socket is refused with 502 and "owner
+// unknown" is raised. Each connection to a socket is made only once its file
+// is a socket of the name's account, in the directory's group, closed to
+// others, and is used only once the kernel shows it accepted by a process of
+// that account, as for a port.
 //
 // Link names (SPEC §6). On a static link name every path under
 // /.portalgun/ is blue's own and never reaches the service: GET or HEAD of

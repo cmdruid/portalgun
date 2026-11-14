@@ -157,35 +157,47 @@ func (o ownedDialer) judge(ctx context.Context, c net.Conn, port int, owner uint
 	}
 	local := unmapAP(ta.AddrPort())
 	remote := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(port))
-	start := o.now()
-	pause := peerPauseFirst
-	for asked := 1; ; asked++ {
+	return waitAccepted(ctx, o.now, o.after, func() (peerAnswer, string) {
 		p, err := o.peerOf(local, remote)
 		switch {
 		case errors.Is(err, errPeerGone):
-			return ownedReasonGone, false
+			return peerRefuse, ownedReasonGone
 		case err != nil:
-			return ownedReasonUnasked, false
+			return peerRefuse, ownedReasonUnasked
 		}
-		ans, why := peerVerdict(p, local, remote, owner)
+		return peerVerdict(p, local, remote, owner)
+	})
+}
+
+// waitAccepted is the wait of a connection with an owner, to a port or to a
+// socket: it takes the verdict of ask, and while that is to wait, it pauses
+// (first peerPauseFirst, doubling to peerPauseMost) and asks again, at most
+// peerAskings times, and never past peerAcceptWait from its first question
+// by the clock now, nor once ctx has ended. It returns true on peerPass, and
+// otherwise false and the reason of the last verdict.
+func waitAccepted(ctx context.Context, now func() time.Time, after afterFunc, ask func() (peerAnswer, string)) (string, bool) {
+	start := now()
+	pause := peerPauseFirst
+	for asked := 1; ; asked++ {
+		ans, why := ask()
 		switch ans {
 		case peerPass:
 			return "", true
 		case peerRefuse:
 			return why, false
 		}
-		if asked >= peerAskings || o.now().Sub(start)+pause > peerAcceptWait || !o.sleep(ctx, pause) {
+		if asked >= peerAskings || now().Sub(start)+pause > peerAcceptWait || !sleepBy(ctx, after, pause) {
 			return why, false
 		}
 		pause = min(2*pause, peerPauseMost)
 	}
 }
 
-// sleep waits d by the dialer's clock, and says false at once if ctx ends
-// first.
-func (o ownedDialer) sleep(ctx context.Context, d time.Duration) bool {
+// sleepBy waits d by the clock of after, and says false at once if ctx
+// ends first.
+func sleepBy(ctx context.Context, after afterFunc, d time.Duration) bool {
 	done := make(chan struct{})
-	stop := o.after(d, func() { close(done) })
+	stop := after(d, func() { close(done) })
 	select {
 	case <-done:
 		return true

@@ -125,7 +125,11 @@ func servedList(v view) []grant.Served {
 		if !ok {
 			continue
 		}
-		out = append(out, grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}, Owner: ownerOf(d)})
+		to := grant.Destination{Kind: grant.DestPort, Port: d.port}
+		if d.socket != "" {
+			to = grant.Destination{Kind: grant.DestSocket, Socket: d.socket}
+		}
+		out = append(out, grant.Served{Name: n.String(), To: to, Owner: ownerOf(d)})
 	}
 	return out
 }

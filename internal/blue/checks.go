@@ -116,9 +116,10 @@ func reason(err error) string {
 }
 
 // servedInThisStep reports whether blue serves an entry by the grant alone:
-// static entries, and fixed names under the wildcard, whose mode is open or
-// link. A link name gets its certificate as an open one does; what differs
-// is its request path (handler.linkName). A fixed name is served with the
+// static entries, and fixed names under the wildcard, of any of the four
+// modes, whose destination is a port or a socket. A protected name gets its
+// certificate as an open one does; what differs is its request path
+// (handler.linkName, handler.keyed). A fixed name is served with the
 // wildcard's certificate (subjectOf), and its account, for who may make its
 // links, is the wildcard's (grant.Grant.Owner). The random names are served
 // only while mapped (view.lookup), never by the grant alone.
@@ -128,7 +129,7 @@ func servedInThisStep(e *grant.Entry) bool {
 	}
 	switch e.Kind {
 	case grant.KindStatic, grant.KindFixed:
-		return e.Mode == grant.ModeOpen || e.Mode == grant.ModeLink
+		return e.Mode.Known()
 	}
 	return false
 }

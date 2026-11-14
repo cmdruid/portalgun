@@ -107,6 +107,11 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 		p.refuse(whatGrant, serial, errNotRecorded)
 		return nil, false
 	}
+	// Every key not made under its name's entry in the new grant ends too
+	// (SPEC §6, "Proposed for phase K"), before the grant is in force; kept
+	// in memory, the ending cannot fail. A grant then not recorded leaves
+	// them ended under the old grant, as for links: that fails closed.
+	p.endChangedKeys(g)
 	change := func(m *memory) { m.Grant, m.GrantSigned = next, g.Signed }
 	take := func() { p.grant.Store(g); p.accepted = g }
 	if err := p.remember(change, g.Signed, grantFile, envelope, take); err != nil {

@@ -48,15 +48,17 @@ func (p *portal) portYours(port int, asker uint32) (bool, string) {
 }
 
 // ownerRefused is what the forwarder does once it has refused a request
-// because its connection was not the owner's: another account's acceptance
-// raises "owner taken <name>" and a kernel that cannot be asked "owner
-// unknown", each at the alarm's own rate; every other reason (a service
-// that did not accept in time, or closed its end) is only logged.
+// because its connection was not the owner's: another account's acceptance,
+// or a socket file of another account's, raises "owner taken <name>"; a
+// kernel that cannot be asked, a directory of sockets that did not pass and
+// a socket file that cannot be looked at raise "owner unknown", each at the
+// alarm's own rate; every other reason (a service that did not accept in
+// time, or closed its end, a socket file of the wrong mode) is only logged.
 func (p *portal) ownerRefused(n names.Name, reason string) {
 	switch reason {
-	case ownedReasonNotYours:
+	case ownedReasonNotYours, sockReasonNotYours:
 		p.alarmOwnerOf(ownerWordTaken, n.String())
-	case ownedReasonUnasked:
+	case ownedReasonUnasked, sockReasonDir, sockReasonUnread:
 		p.alarmOwnerOf(ownerWordUnknown, "")
 	}
 }
@@ -138,6 +140,9 @@ func (p *portal) accountsLook() {
 		p.sweepConns()
 		p.nudgeReport()
 	}
+	// The directory of sockets is judged with the same reading of the
+	// account file, as often.
+	p.socketsLook(passwd, readable)
 }
 
 // ownerOf is the owner of a served name, for the report: the one its

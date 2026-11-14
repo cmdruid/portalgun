@@ -16,6 +16,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/key"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	pending "github.com/cmdruid/portalgun/internal/request"
@@ -205,6 +206,22 @@ type portal struct {
 	// for which the alarm was raised since the last grant accepted (SPEC §6,
 	// "Before phase B is built", item 3). Guarded by amu.
 	accountAlarmed map[names.Name]bool
+
+	// sockDir is what blue found of its directory of sockets at its last
+	// look (socketsLook), or nil before the first. Never changed once
+	// stored.
+	sockDir atomic.Pointer[socketDir]
+	// sockSaid is what the log last said of the directory of sockets, or
+	// nil. Guarded by judge.
+	sockSaid *socketDir
+
+	// kmu guards accessKeys, every key of the portal for programs (SPEC
+	// §6, "Proposed for phase K"), kept in memory in this step. It is a
+	// leaf: nothing else is taken while it is held (blue's time is read
+	// before it). A key is made under judge, so that none is made between
+	// a grant's endings of keys and its being put in force.
+	kmu        sync.Mutex
+	accessKeys *key.Store
 }
 
 func newPortal(cfg Config) (*portal, error) {
@@ -255,6 +272,7 @@ func newPortal(cfg Config) (*portal, error) {
 		regs:           make(map[*browserConns]struct{}),
 		forwards:       make(map[link.ID]map[*forwardHold]struct{}),
 		pages:          make(map[link.Hash]time.Time),
+		accessKeys:     key.NewStore(),
 	}
 	p.write = cfg.State.Write
 	p.refusedOnDisk = mem.Refused
@@ -411,6 +429,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	// Config.Clock, which only blue's rules about grants read.
 	fwd := newForwarder(p.log, lim, time.Now, machineAfter, p.peerOf())
 	fwd.ownerRefused = p.ownerRefused
+	fwd.sockets = p.socketDialer(time.Now, machineAfter)
 	h := &handler{p: p, fwd: fwd, conns: reg}
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{
@@ -549,6 +568,13 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	p.amu.Lock()
 	clear(p.accountAlarmed)
 	p.amu.Unlock()
+	// A grant that brings a socket entry while the directory of sockets has
+	// not passed (it may have been made since the last look) has it looked
+	// at now, rather than at the next look.
+	if d := p.sockDir.Load(); hasSocket(g) && (d == nil || !d.ok) {
+		passwd, ok := p.readAccounts()
+		p.socketsLook(passwd, ok)
+	}
 	p.sweepConns()
 	p.nudgeServed()
 	for i := range g.Entries {

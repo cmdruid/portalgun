@@ -144,10 +144,18 @@ const (
 // gets one answer for every refusal (SPEC §6: "an account asking about a
 // name it does not own is told only that it may not").
 func mayManageLinks(g *grant.Grant, now int64, n names.Name, caller, self uint32, accounts func() []byte, making bool) (linkVerdict, *grant.Entry) {
+	return mayManageWay(g, now, n, caller, self, accounts, making, grant.Mode.HasLink)
+}
+
+// mayManageWay is mayManageLinks for the names whose mode has the way in
+// way (grant.Mode.HasLink for links, grant.Mode.HasKey for keys): one rule of
+// who may make, list and revoke the credentials of a name, whichever they
+// are. It is a pure function.
+func mayManageWay(g *grant.Grant, now int64, n names.Name, caller, self uint32, accounts func() []byte, making bool, way func(grant.Mode) bool) (linkVerdict, *grant.Entry) {
 	privileged := caller == 0 || caller == self
 	var e *grant.Entry
 	if g != nil && (!making || now < g.Expires) {
-		if x, ok := lookupServed(g, n); ok && x.Mode == grant.ModeLink {
+		if x, ok := lookupServed(g, n); ok && way(x.Mode) {
 			e = x
 		}
 	}
@@ -536,7 +544,7 @@ func (p *portal) revokeLinks(caller uint32, name names.Name) (Revoked, error) {
 // serves, and nil otherwise; a nil grant has none.
 func linkEntryOf(g *grant.Grant, n names.Name) *grant.Entry {
 	e, ok := lookupServed(g, n)
-	if !ok || e.Mode != grant.ModeLink {
+	if !ok || !e.Mode.HasLink() {
 		return nil
 	}
 	return e
@@ -786,7 +794,7 @@ const (
 func (p *portal) linkCounts(g *grant.Grant, now time.Time) []grant.LinkCount {
 	var ns []names.Name
 	for _, n := range servedNames(g) {
-		if e, ok := lookupServed(g, n); ok && e.Mode == grant.ModeLink {
+		if e, ok := lookupServed(g, n); ok && e.Mode.HasLink() {
 			ns = append(ns, n)
 		}
 	}
