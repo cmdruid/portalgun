@@ -2678,8 +2678,9 @@ the code stands, and the text is this:
 - **Port 80 answers a name that takes keys with 403** and a fixed text.
 - **A name never holds more than 64 keys in blue's state,** lapsed ones
   included: making a key first removes the name's lapsed keys.
-- **A payload neither begins nor ends with a space,** at the control
-  socket as in the stores.
+- **A payload neither begins nor ends with a space:** the stores refuse
+  it, with the reason for options that are not allowed; the control
+  socket passes it to them.
 
 *A socket as a destination.*
 
