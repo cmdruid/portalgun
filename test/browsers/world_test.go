@@ -215,6 +215,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	// command runs, and the account file is the test's own.
 	var playing atomic.Int64
 	playing.Store(-1)
+	k := &kernel{}
 	opts := bluecmd.Options{
 		Caller: func(c *net.UnixConn) (control.Caller, bool) {
 			if v := playing.Load(); v >= 0 {
@@ -225,6 +226,8 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		AccountFile: func() ([]byte, error) {
 			return []byte("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"), nil
 		},
+		Sockets:      k.sockets,
+		DialPort:     k.dial,
 		ConfirmAfter: confirmAfter,
 	}
 
