@@ -231,7 +231,8 @@ type Config struct {
 
 	// Sockets returns every row of the machine's tables of TCP sockets.
 	// Nil means the kernel's tables, /proc/net/tcp and /proc/net/tcp6, each
-	// read with a limit of 16 MiB. An error refuses the request.
+	// read as a stream of at most 256 MiB, keeping only the rows a check
+	// asks about. An error refuses the request.
 	Sockets func() ([]Socket, error)
 	// DialPort connects to 127.0.0.1 on a port; the connection's
 	// LocalAddr must be a *net.TCPAddr. Nil means a real TCP connection.

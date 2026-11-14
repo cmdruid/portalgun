@@ -1,7 +1,9 @@
 package blue
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -163,6 +165,79 @@ func TestSocketTablesByteOrder(t *testing.T) {
 			return s.Addr == w.addr && s.Port == w.port && s.State == TCPListen && s.UID == uid && s.RemotePort == 0 && s.Remote.IsUnspecified()
 		}) {
 			t.Errorf("%v port %d (owner %d) not found among %d sockets", w.addr, w.port, uid, len(socks))
+		}
+	}
+}
+
+// floodedTable is a table of the kernel's form holding n rows of short
+// connections a bystander opened and closed between two of its own
+// addresses (in TIME_WAIT: no descriptor held), then rows, then more, each
+// row a line.
+func floodedTable(n int, rows ...string) []byte {
+	var b strings.Builder
+	b.WriteString(tcp4Header + "\n")
+	for i := range n {
+		fmt.Fprintf(&b, "%6d: 0200007F:%04X 0300007F:%04X 06 00000000:00000000 03:00001210 00000000  1003        0 0 3 0000000000000000                                      \n",
+			i, 20000+i%20000, 40000+i/20000)
+	}
+	for _, r := range rows {
+		b.WriteString(r + "\n")
+	}
+	return []byte(b.String())
+}
+
+// Proves SPEC §8 (standing rule 7, review of phase C): a table a bystander has filled with 140,000 short connections is still read, keeping only the rows the check asks about; a row that does not parse, anywhere in it, still fails the reading.
+func TestSocketTableFlooded(t *testing.T) {
+	dir := t.TempDir()
+	v4, v6 := filepath.Join(dir, "tcp"), filepath.Join(dir, "tcp6")
+	table := floodedTable(140000, tcp4Listen, tcp4Taken)
+	if err := os.WriteFile(v4, table, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	near := netip.MustParseAddrPort("127.0.0.1:59712")
+	q := &tableQuery{ports: map[int]bool{631: true}, near: map[netip.AddrPort]bool{near: true}}
+	start := time.Now()
+	socks, err := readTablesAt(context.Background(), v4, v6, q)
+	t.Logf("a table of %d bytes read in %v", len(table), time.Since(start))
+	if err != nil {
+		t.Fatalf("the flooded table: %v", err)
+	}
+	if len(socks) != 2 || portRule(socks, 631, near, 0) != portYours {
+		t.Fatalf("kept %d rows: %v", len(socks), socks)
+	}
+	bad := floodedTable(140000, tcp4Listen, tcp4Taken, "  99: not a row")
+	if err := os.WriteFile(v4, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if socks, err := readTablesAt(context.Background(), v4, v6, q); err != errSocketTable || socks != nil {
+		t.Fatalf("a row that does not parse: %v, %v", socks, err)
+	}
+}
+
+func TestScanSocketTableBounds(t *testing.T) {
+	table := floodedTable(10, tcp4Listen)
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	long := tcp4Listen + strings.Repeat(" 0", maxRowBytes)
+	for _, tc := range []struct {
+		what  string
+		ctx   context.Context
+		in    []byte
+		limit int64
+		ok    bool
+	}{
+		// Proves SPEC §8 (review of phase C): a table within the bound is read.
+		{"at the bound", context.Background(), table, int64(len(table)), true},
+		// Proves SPEC §8 (standing rule 7): a table past the bound is refused, not read in part.
+		{"past the bound", context.Background(), table, int64(len(table)) - 1, false},
+		// Proves SPEC §8 (standing rule 7): a row longer than maxRowBytes is refused.
+		{"row too long", context.Background(), []byte(tcp4Header + "\n" + long + "\n"), maxTableBytes, false},
+		// Proves SPEC §8 (standing rule 7): a reading whose context has ended is refused.
+		{"context ended", ended, floodedTable(2*rowsPerLook, tcp4Listen), maxTableBytes, false},
+	} {
+		socks, err := scanSocketTable(tc.ctx, bytes.NewReader(tc.in), false, tc.limit, nil)
+		if (err == nil) != tc.ok || (err != nil && (err != errSocketTable || socks != nil)) {
+			t.Errorf("%s: %d rows, %v", tc.what, len(socks), err)
 		}
 	}
 }

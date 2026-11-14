@@ -1,6 +1,8 @@
 package blue
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -9,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,10 +43,30 @@ const (
 
 // The kernel's tables of TCP sockets (SPEC §6, "Before phase B is built",
 // Tested: blue can read them under its unit's confinement).
+//
+// A table is read as a stream, a row at a time, and only the rows a check
+// asks about are kept (tableQuery), so its size costs time, not memory. It
+// is still bounded, at maxTableBytes, against a file that never ends. The
+// bound is one the kernel's own limits keep a real table under, so that a
+// bystander cannot reach it as it could the 16 MiB of before (a review of
+// phase C): a row is 150 bytes in the IPv4 table and 178 in the IPv6 one,
+// and the sockets an account can leave in a table without holding a
+// descriptor are those in TIME_WAIT (at most net.ipv4.tcp_max_tw_buckets,
+// 262,144 by default) and those orphaned (at most net.ipv4.tcp_max_orphans,
+// likewise), both for the whole machine: some 90 MiB at most in either
+// table. Reaching 256 MiB takes at least 1.2 million more sockets in one
+// table, each held open by a descriptor, which the account's
+// own limits bound and the admin sees; and a pass of the owners gives up a
+// reading that outlasts its deadline (checkPorts) whatever its size. A row
+// longer than maxRowBytes, ten times a real one, is refused.
 const (
 	tcp4Table     = "/proc/net/tcp"
 	tcp6Table     = "/proc/net/tcp6"
-	maxTableBytes = 16 << 20
+	maxTableBytes = 256 << 20
+	maxRowBytes   = 4096
+	// rowsPerLook is how many rows are read between two looks at whether
+	// the reading's context has ended.
+	rowsPerLook = 4096
 )
 
 // The check of the port (portCheck): how many times the tables are read
@@ -68,20 +91,35 @@ var errSocketTable = errors.New("blue: the machine's table of sockets cannot be 
 // the state as two hexadecimal digits, three more, and the owner's number
 // in decimal as the eighth. An address is the address in hexadecimal (8
 // digits for IPv4, 32 for IPv6, each group of 8 a 32-bit word in the
-// machine's own byte order), ":" and the port as 4 hexadecimal digits. It
-// is a pure function.
+// machine's own byte order), ":" and the port as 4 hexadecimal digits. A
+// line longer than maxRowBytes is refused. It is a pure function
+// (scanSocketTable over b, keeping every row).
 func parseSocketTable(b []byte, v6 bool) ([]Socket, error) {
-	lines := strings.Split(string(b), "\n")
-	if len(lines) == 0 {
+	return scanSocketTable(context.Background(), bytes.NewReader(b), v6, int64(len(b)), nil)
+}
+
+// scanSocketTable is parseSocketTable over a stream: it reads r a line at a
+// time, parses every row, and keeps those q keeps (all, if q is nil). It
+// refuses (errSocketTable) a table of more than limit bytes, any row that
+// does not parse, and a reading whose ctx ends before it is done; it holds
+// nothing of the table but the rows kept.
+func scanSocketTable(ctx context.Context, r io.Reader, v6 bool, limit int64, q *tableQuery) ([]Socket, error) {
+	lr := &io.LimitedReader{R: r, N: limit + 1}
+	sc := bufio.NewScanner(lr)
+	sc.Buffer(make([]byte, 0, 512), maxRowBytes)
+	if !sc.Scan() {
 		return nil, errSocketTable
 	}
-	head := strings.Fields(lines[0])
+	head := strings.Fields(sc.Text())
 	if len(head) == 0 || head[0] != "sl" {
 		return nil, errSocketTable
 	}
 	var out []Socket
-	for _, line := range lines[1:] {
-		f := strings.Fields(line)
+	for n := 1; sc.Scan(); n++ {
+		if n%rowsPerLook == 0 && ctx.Err() != nil {
+			return nil, errSocketTable
+		}
+		f := strings.Fields(sc.Text())
 		if len(f) == 0 {
 			continue
 		}
@@ -89,7 +127,12 @@ func parseSocketTable(b []byte, v6 bool) ([]Socket, error) {
 		if !ok {
 			return nil, errSocketTable
 		}
-		out = append(out, s)
+		if q.keep(s) {
+			out = append(out, s)
+		}
+	}
+	if sc.Err() != nil || lr.N <= 0 || ctx.Err() != nil {
+		return nil, errSocketTable
 	}
 	return out, nil
 }
@@ -273,8 +316,29 @@ const portReasonUnfinished = "the check did not finish in time"
 func portCheck(ctx context.Context, dial func(context.Context, int) (net.Conn, error),
 	sockets func() ([]Socket, error), wait time.Duration, port int, asker uint32) (bool, string) {
 	at := ownedPort{port: port, uid: asker}
-	res, _ := checkPorts(ctx, ctx, dial, sockets, wait, 1, []ownedPort{at})
+	res, _ := checkPorts(ctx, ctx, dial, filtered(sockets), wait, 1, []ownedPort{at})
 	return res[at] == "", res[at]
+}
+
+// tableReader reads the tables, keeping the rows a query keeps.
+type tableReader func(ctx context.Context, q *tableQuery) ([]Socket, error)
+
+// filtered is a tableReader of a reading that returns every row
+// (Config.Sockets): it keeps only the rows q keeps.
+func filtered(sockets func() ([]Socket, error)) tableReader {
+	return func(_ context.Context, q *tableQuery) ([]Socket, error) {
+		socks, err := sockets()
+		if err != nil {
+			return nil, err
+		}
+		return slices.DeleteFunc(socks, func(s Socket) bool { return !q.keep(s) }), nil
+	}
+}
+
+// kernelTables is the tableReader of the kernel's own tables, read as
+// streams (readTablesAt).
+func kernelTables(ctx context.Context, q *tableQuery) ([]Socket, error) {
+	return readTablesAt(ctx, tcp4Table, tcp6Table, q)
 }
 
 // portOpening is one port's connection in checkPorts: blue's own end of it, or
@@ -319,13 +383,15 @@ func openPort(ctx context.Context, dial func(context.Context, int) (net.Conn, er
 // waited for once dialCtx has ended; then, with every connection open, it
 // reads the tables once for all of them, and again (up to portReadings
 // readings in all) only for those whose connection's other end was not
-// seen; then it closes every connection, having sent nothing. Its answer
-// for each of ats is the reason portCheck would give, "" for yours; a port
-// whose check did not finish, its opening cut short by dialCtx or its
-// readings by readCtx, has portReasonUnfinished. It also returns the ports
-// whose opening was slow (portOpening.slow).
+// seen; then it closes every connection, having sent nothing. Each reading
+// keeps only the rows portRule looks at for the ports still to judge: the
+// listeners on them, and the rows whose remote end is one of blue's own
+// connections. Its answer for each of ats is the reason portCheck would
+// give, "" for yours; a port whose check did not finish, its opening cut
+// short by dialCtx or its readings by readCtx, has portReasonUnfinished. It
+// also returns the ports whose opening was slow (portOpening.slow).
 func checkPorts(dialCtx, readCtx context.Context, dial func(context.Context, int) (net.Conn, error),
-	sockets func() ([]Socket, error), wait time.Duration, workers int, ats []ownedPort) (map[ownedPort]string, map[int]bool) {
+	sockets tableReader, wait time.Duration, workers int, ats []ownedPort) (map[ownedPort]string, map[int]bool) {
 	index := map[int]int{}
 	var ports []int
 	for _, at := range ats {
@@ -381,7 +447,13 @@ func checkPorts(dialCtx, readCtx context.Context, dial func(context.Context, int
 		if len(pending) == 0 || readCtx.Err() != nil {
 			break
 		}
-		socks, err := sockets()
+		q := &tableQuery{ports: map[int]bool{}, near: map[netip.AddrPort]bool{}}
+		for _, at := range pending {
+			near := open[index[at.port]].near
+			q.ports[at.port] = true
+			q.near[netip.AddrPortFrom(near.Addr().Unmap(), near.Port())] = true
+		}
+		socks, err := sockets(readCtx, q)
 		if err != nil {
 			why := portReasonUnread
 			if readCtx.Err() != nil {
@@ -425,57 +497,73 @@ func dialLoopback(ctx context.Context, port int) (net.Conn, error) {
 // each table at most maxTableBytes. A machine without IPv6 has no table for
 // it, and so no IPv6 sockets.
 func readSocketTables() ([]Socket, error) {
-	v4, err := readTable(tcp4Table)
+	return readTablesAt(context.Background(), tcp4Table, tcp6Table, nil)
+}
+
+// tableQuery is what a reading of the tables keeps: the rows on ports, the
+// listening ones and those whose remote end is one of near.
+type tableQuery struct {
+	ports map[int]bool
+	near  map[netip.AddrPort]bool
+}
+
+// keep says whether q keeps s; a nil q keeps every row.
+func (q *tableQuery) keep(s Socket) bool {
+	if q == nil {
+		return true
+	}
+	if !q.ports[s.Port] {
+		return false
+	}
+	return s.State == TCPListen || q.near[netip.AddrPortFrom(s.Remote.Unmap(), uint16(s.RemotePort))]
+}
+
+// readTablesAt reads the tables at v4Path and v6Path (scanSocketTable),
+// each as a stream of at most maxTableBytes, keeping the rows q keeps. A
+// machine without IPv6 has no table for it, and so no IPv6 sockets.
+func readTablesAt(ctx context.Context, v4Path, v6Path string, q *tableQuery) ([]Socket, error) {
+	out, err := scanTableAt(ctx, v4Path, false, q)
 	if err != nil {
 		return nil, errSocketTable
 	}
-	out, err := parseSocketTable(v4, false)
-	if err != nil {
-		return nil, err
-	}
-	v6, err := readTable(tcp6Table)
+	more, err := scanTableAt(ctx, v6Path, true, q)
 	if errors.Is(err, fs.ErrNotExist) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, errSocketTable
 	}
-	more, err := parseSocketTable(v6, true)
-	if err != nil {
-		return nil, err
-	}
 	return append(out, more...), nil
 }
 
-func readTable(path string) ([]byte, error) {
+// scanTableAt opens the table at path, without following a link, and reads
+// it (scanSocketTable). A table that does not exist is fs.ErrNotExist.
+func scanTableAt(ctx context.Context, path string, v6 bool, q *tableQuery) ([]Socket, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxTableBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxTableBytes {
-		return nil, errSocketTable
-	}
-	return b, nil
+	return scanSocketTable(ctx, f, v6, maxTableBytes, q)
 }
 
 // portYours is portCheck with the pieces of Config: Sockets, DialPort and
 // PortWait, or the kernel's tables, a real connection and two seconds.
 func (p *portal) portYours(port int, asker uint32) (bool, string) {
 	sockets, dial, wait := p.portPieces()
-	return portCheck(context.Background(), dial, sockets, wait, port, asker)
+	at := ownedPort{port: port, uid: asker}
+	ctx := context.Background()
+	res, _ := checkPorts(ctx, ctx, dial, sockets, wait, 1, []ownedPort{at})
+	return res[at] == "", res[at]
 }
 
 // portPieces are the pieces of Config the check of a port uses, with their
-// defaults.
-func (p *portal) portPieces() (func() ([]Socket, error), func(context.Context, int) (net.Conn, error), time.Duration) {
-	sockets, dial, wait := p.cfg.Sockets, p.cfg.DialPort, p.cfg.PortWait
-	if sockets == nil {
-		sockets = readSocketTables
+// defaults: Config.Sockets, or the kernel's tables read as streams.
+func (p *portal) portPieces() (tableReader, func(context.Context, int) (net.Conn, error), time.Duration) {
+	dial, wait := p.cfg.DialPort, p.cfg.PortWait
+	sockets := tableReader(kernelTables)
+	if p.cfg.Sockets != nil {
+		sockets = filtered(p.cfg.Sockets)
 	}
 	if dial == nil {
 		dial = dialLoopback
