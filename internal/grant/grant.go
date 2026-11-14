@@ -62,7 +62,29 @@ type Mode string
 const (
 	ModeOpen Mode = "open"
 	ModeLink Mode = "link"
+	// ModeKey is a protected name that programs reach with a key in the
+	// path (SPEC §6, "Protected names, keys and sockets").
+	ModeKey Mode = "key"
+	// ModeLinkKey is a protected name with both ways in. It has this one
+	// spelling.
+	ModeLinkKey Mode = "link,key"
 )
+
+// Known reports whether m is one of the four modes.
+func (m Mode) Known() bool {
+	return m == ModeOpen || m == ModeLink || m == ModeKey || m == ModeLinkKey
+}
+
+// HasLink reports whether a link is a way in to a name of mode m. Code that
+// asks "is this a link name" asks this, never m == ModeLink.
+func (m Mode) HasLink() bool { return m == ModeLink || m == ModeLinkKey }
+
+// HasKey reports whether a key is a way in to a name of mode m.
+func (m Mode) HasKey() bool { return m == ModeKey || m == ModeLinkKey }
+
+// Protected reports whether nothing reaches a name of mode m without a
+// credential that blue checks: every known mode but open.
+func (m Mode) Protected() bool { return m.HasLink() || m.HasKey() }
 
 // EntryKind says what an entry of a grant is.
 type EntryKind string
