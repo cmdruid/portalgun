@@ -83,6 +83,13 @@ type Options struct {
 	// kernel says of the socket at its other end (blue's Config.PeerOf).
 	// Nil means the kernel.
 	PeerOf func(local, remote netip.AddrPort) (blue.Peer, error)
+	// SocketDir, GroupFile and UnixPeerOf are blue's Config fields of the
+	// same names, for a test that serves a socket destination: the
+	// directory of sockets, the group file, and the kernel's answer about
+	// a Unix connection. Zero values mean the machine's.
+	SocketDir  string
+	GroupFile  func() ([]byte, error)
+	UnixPeerOf func(ino uint32) (blue.UnixSocket, error)
 	// DialPort connects to 127.0.0.1 on a port, to judge who accepts on it
 	// for register and map. Nil means a real TCP connection.
 	DialPort func(ctx context.Context, port int) (net.Conn, error)
@@ -368,6 +375,9 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		Alarm:       alarm,
 		AccountFile: opts.AccountFile,
 		PeerOf:      opts.PeerOf,
+		SocketDir:   opts.SocketDir,
+		GroupFile:   opts.GroupFile,
+		UnixPeerOf:  opts.UnixPeerOf,
 		DialPort:    opts.DialPort,
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,
