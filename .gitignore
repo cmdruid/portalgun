@@ -10,3 +10,4 @@
 
 # Settings for the smoke script on real machines.
 /test/smoke/real.env
+/.tracker/
