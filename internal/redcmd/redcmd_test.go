@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 const zoneName = "example.test"
@@ -122,13 +124,14 @@ func TestRunDNSAddress(t *testing.T) {
 	if code != 1 || out != "" || errText != "portal-red: cannot listen on the address given for DNS\n" {
 		t.Fatalf("busy: %d %q %q", code, out, errText)
 	}
-	// A good address: the service runs, and stops cleanly.
-	free, err := net.ListenPacket("udp", "127.0.0.1:0")
+	// A good address: the service runs, and stops cleanly. The port lies
+	// below the range the kernel hands out by itself, so that no other test
+	// asking for any port takes it, over UDP or TCP, before run binds it.
+	port, err := testutil.QuietPort()
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := free.LocalAddr().String()
-	_ = free.Close()
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if code, _, errText := run(ctx, env(nil), "", "run", "--state", state, "--spool", spool,
