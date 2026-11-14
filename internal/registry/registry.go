@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1, 2, 3 or 4 is
-// upgraded to version 5 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1, 2, 3, 4 or 5 is
+// upgraded to version 6 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -228,7 +228,7 @@ func initSchema(t *tx) error {
 		return ErrSchema
 	}
 	switch v {
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		from, _ := strconv.Atoi(v)
 		return t.migrateFrom(from)
 	case strconv.Itoa(SchemaVersion):
@@ -237,9 +237,9 @@ func initSchema(t *tx) error {
 	return ErrSchema
 }
 
-// migrateFrom takes a file of version from, 1 to 4, to the current version.
+// migrateFrom takes a file of version from, 1 to 5, to the current version.
 func (t *tx) migrateFrom(from int) error {
-	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5}
+	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6}
 	for _, q := range steps[from-1:] {
 		if _, err := t.exec(q); err != nil {
 			return err
@@ -326,6 +326,19 @@ CREATE TABLE seen_request (
   at INTEGER NOT NULL,
   PRIMARY KEY (blue, id)
 ) WITHOUT ROWID;
+`
+
+// migrateV5toV6 takes a version-5 file to version 6: a name's destination is
+// a kind and a value (a port, for now, so that a Unix socket later needs no
+// new column), and a wildcard has a port block for its random names. Names
+// that exist are static names, each with the port it had.
+const migrateV5toV6 = `
+ALTER TABLE name ADD COLUMN dest_kind TEXT NOT NULL DEFAULT 'port';
+ALTER TABLE name ADD COLUMN dest_value TEXT NOT NULL DEFAULT '';
+UPDATE name SET dest_value = CAST(port AS TEXT);
+ALTER TABLE name DROP COLUMN port;
+ALTER TABLE name ADD COLUMN block_first INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE name ADD COLUMN block_last INTEGER NOT NULL DEFAULT 0;
 `
 
 // Close closes the file.

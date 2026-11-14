@@ -123,7 +123,7 @@ func TestMigrationFromVersion2KeepsGenerations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "5" {
+	if v := schemaVersionOf(t, d); v != "6" {
 		t.Fatalf("version %s", v)
 	}
 	if g := genOf(t, r, "a.example.test"); g != 3 {

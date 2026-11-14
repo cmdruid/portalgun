@@ -1,0 +1,429 @@
+package registry
+
+import (
+	"database/sql"
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
+)
+
+// WildcardLabel returns the label of a wildcard's name "*.<label>.<zone>": its
+// first label after the "*". It returns "" for a name that is not of that
+// form.
+func WildcardLabel(name string) string {
+	rest, ok := strings.CutPrefix(name, "*.")
+	if !ok {
+		return ""
+	}
+	l, _, _ := strings.Cut(rest, ".")
+	return l
+}
+
+// CheckBlock applies the rules of a port block that need nothing else (SPEC
+// §8): both ends from grant.MinBlockPort to grant.MaxBlockPort, the first not
+// above the last, at most grant.MaxPortBlock ports. It returns nil or
+// ErrInvalid wrapped with a fixed text that names the rule broken.
+func CheckBlock(first, last int) error {
+	switch {
+	case first < grant.MinBlockPort || last > grant.MaxBlockPort || last < grant.MinBlockPort || first > grant.MaxBlockPort:
+		return invalid("a port block is within 1024 to 65535")
+	case first > last:
+		return invalid("a port block's first port is not above its last")
+	case last-first+1 > grant.MaxPortBlock:
+		return invalid("a port block holds at most 1024 ports")
+	}
+	return nil
+}
+
+// CheckFixed applies the rules of a fixed name's own values, which need no
+// zone and no wildcard: the name valid and in canonical form, the mode open
+// or link, the port 1 to 65535.
+func CheckFixed(name string, mode grant.Mode, port int) error {
+	_, err := checkNameValues(name, mode, port, nil)
+	return err
+}
+
+// sameOwner reports whether a and b are the same owner: both none, or both
+// the same account by name and number.
+func sameOwner(a, b *grant.Account) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func (t *tx) setPendingOfBlue(blue string) error {
+	var red string
+	if err := t.row(`SELECT red FROM blue WHERE name = ?`, blue).Scan(&red); err != nil {
+		return err
+	}
+	return t.setPending(red)
+}
+
+// wildcardOf returns the wildcard of blue portal blue, and whether it has
+// one.
+func (t *tx) wildcardOf(blue string) (Name, bool, error) {
+	w, err := scanName(t.row(`SELECT `+nameCols+` FROM name WHERE blue = ? AND kind = ?`, blue, string(KindWildcard)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Name{}, false, nil
+	}
+	return w, err == nil, err
+}
+
+// freeOfWildcard refuses a static name that is the label of a wildcard, or of
+// a wildcard held back from blue portal b: a wildcard's label and a static
+// name can never be the same word.
+func (t *tx) freeOfWildcard(name string, b Blue) error {
+	w := "*." + name
+	if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, w); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return exists("this label is a wildcard's")
+	}
+	if held, err := t.heldBackFrom(w, b); err != nil || held {
+		if err != nil {
+			return err
+		}
+		return ErrHeldBack
+	}
+	return nil
+}
+
+// portOutsideBlock refuses a port inside the port block of the random names
+// of blue portal blue.
+func (t *tx) portOutsideBlock(blue string, port int) error {
+	ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind = ? AND block_first > 0 AND ? BETWEEN block_first AND block_last`,
+		blue, string(KindWildcard), port)
+	if err != nil {
+		return err
+	}
+	if ok {
+		return invalid("a port inside the port block of the portal's random names cannot be used")
+	}
+	return nil
+}
+
+// portOwnerFree refuses a port that another name of blue portal blue leads
+// to when that name has another owner than owner (SPEC §8, "Several names may
+// lead to one destination only when they have the same owner"). A fixed
+// name's owner is its wildcard's account. With onlyFixed only fixed names are
+// compared, as a static name has always been free to share a port.
+func (t *tx) portOwnerFree(blue string, port int, owner *grant.Account, onlyFixed bool) error {
+	w, has, err := t.wildcardOf(blue)
+	if err != nil || !has {
+		return err
+	}
+	return t.scanAll(`SELECT kind, account_name, account_uid FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?)`,
+		[]any{blue, string(DestPort), strconv.Itoa(port), string(KindStatic), string(KindFixed)}, func(rs *sql.Rows) error {
+			var kind string
+			var an sql.NullString
+			var au sql.NullInt64
+			if err := rs.Scan(&kind, &an, &au); err != nil {
+				return err
+			}
+			if onlyFixed && Kind(kind) != KindFixed {
+				return nil
+			}
+			var other *grant.Account
+			switch {
+			case Kind(kind) == KindFixed:
+				other = w.Account
+			case an.Valid:
+				other = &grant.Account{Name: an.String, UID: uint32(au.Int64)}
+			}
+			if !sameOwner(owner, other) {
+				return invalid("another name of this portal with another owner leads to this port")
+			}
+			return nil
+		})
+}
+
+// AddWildcard registers the wildcard name, "*.<label>.<zone>", for blue portal
+// blue, as pending at time at, with account as the one account that owns
+// every name under it. With random names (full names, each "<label of
+// names.RandomNameLen random characters>.<label>.<zone>") it adds them as
+// AddRandom does, with the port block first to last, in the same
+// transaction.
+//
+// Refused: ErrInvalid for a name that is not "*." then exactly one label
+// under the zone of the blue portal's red portal, a reserved label, an
+// account that breaks SPEC §6, or random names that break AddRandom's rules;
+// ErrNotFound if the blue portal is not registered; ErrExists if the wildcard
+// is registered, the portal has one, or the label is a name's; ErrHeldBack
+// if the wildcard, or the label as a static name, was held by another portal
+// and has not been released.
+func (r *Registry) AddWildcard(name, blue string, account grant.Account, random []string, first, last int, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	if !validAccount(account) {
+		return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
+	}
+	return r.do(true, func(t *tx) error {
+		b, err := t.blue(blue)
+		if err != nil {
+			return err
+		}
+		red, err := t.red(b.Red)
+		if err != nil {
+			return err
+		}
+		zone, err := names.Parse(red.Zone)
+		if err != nil {
+			return ErrStorage
+		}
+		rest, ok := strings.CutPrefix(name, "*.")
+		if !ok {
+			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+		}
+		n, err := names.Parse(rest)
+		if err != nil {
+			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+		}
+		labels, ok := n.Below(zone)
+		if !ok || len(labels) != 1 {
+			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+		}
+		if names.Reserved(labels[0]) {
+			return invalid("a reserved label cannot be a wildcard's")
+		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("this wildcard is registered")
+		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, rest); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("a static name has this label")
+		}
+		if _, has, err := t.wildcardOf(blue); err != nil || has {
+			if err != nil {
+				return err
+			}
+			return exists("a portal holds at most one wildcard")
+		}
+		for _, held := range []string{name, rest} {
+			if h, err := t.heldBackFrom(held, b); err != nil || h {
+				if err != nil {
+					return err
+				}
+				return ErrHeldBack
+			}
+		}
+		acct := account
+		if _, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,0)`,
+			name, blue, string(KindWildcard), string(grant.ModeOpen), string(DestNone), "",
+			acct.Name, int64(acct.UID), string(StatePending), 0, at); err != nil {
+			return err
+		}
+		if len(random) == 0 {
+			if first != 0 || last != 0 {
+				return invalid("a port block is given with random names")
+			}
+			return nil
+		}
+		w, err := t.name(name)
+		if err != nil {
+			return err
+		}
+		return t.addRandom(w, random, first, last, at)
+	})
+}
+
+// AddRandom adds random names to the wildcard of blue portal blue, in the
+// state of the wildcard (so they are active at once if it is). Each is a full
+// name, one label under the wildcard, made of names.RandomNameLen characters
+// of the random alphabet. The port block first to last, which CheckBlock
+// accepts, must be the one the wildcard has, or the wildcard has none yet; 0
+// and 0 stand for the block it has. The block holds no port that another
+// name of the portal leads to. A wildcard has at most grant.MaxRandomNames
+// random names.
+//
+// ErrInvalid for a broken rule; ErrNotFound if the blue portal is not
+// registered; ErrExists if a name is registered.
+func (r *Registry) AddRandom(blue string, random []string, first, last int, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	return r.do(true, func(t *tx) error {
+		if _, err := t.blue(blue); err != nil {
+			return err
+		}
+		w, has, err := t.wildcardOf(blue)
+		if err != nil {
+			return err
+		}
+		if !has {
+			return invalid("the portal has no wildcard")
+		}
+		return t.addRandom(w, random, first, last, at)
+	})
+}
+
+func (t *tx) addRandom(w Name, random []string, first, last int, at int64) error {
+	if len(random) == 0 {
+		return invalid("random names are asked for by number, at least one")
+	}
+	switch {
+	case first == 0 && last == 0:
+		if w.BlockFirst == 0 {
+			return invalid("a port block is needed for the first random names")
+		}
+		first, last = w.BlockFirst, w.BlockLast
+	default:
+		if err := CheckBlock(first, last); err != nil {
+			return err
+		}
+		if w.BlockFirst != 0 && (w.BlockFirst != first || w.BlockLast != last) {
+			return invalid("the wildcard's port block is another one")
+		}
+	}
+	var have int
+	if err := t.row(`SELECT count(*) FROM name WHERE blue = ? AND kind = ?`, w.Blue, string(KindRandom)).Scan(&have); err != nil {
+		return err
+	}
+	if have+len(random) > grant.MaxRandomNames {
+		return invalid("a wildcard has at most 256 random names")
+	}
+	if ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind IN (?, ?) AND dest_kind = ? AND CAST(dest_value AS INTEGER) BETWEEN ? AND ?`,
+		w.Blue, string(KindStatic), string(KindFixed), string(DestPort), first, last); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return invalid("a port block holds a port that another name of this portal leads to")
+	}
+	suffix := "." + strings.TrimPrefix(w.Name, "*.")
+	seen := map[string]bool{}
+	for _, full := range random {
+		label, ok := strings.CutSuffix(full, suffix)
+		if !ok || !names.IsRandomLabel(label, names.RandomNameLen) {
+			return invalid("a random name is one label of sixteen random characters under the wildcard")
+		}
+		if seen[full] {
+			return invalid("a random name is listed once")
+		}
+		seen[full] = true
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, full); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("this name is registered")
+		}
+	}
+	for _, full := range random {
+		if _, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,NULL,NULL,?,0,?,0,0)`,
+			full, w.Blue, string(KindRandom), string(grant.ModeOpen), string(DestNone), "", string(w.State), at); err != nil {
+			return err
+		}
+	}
+	if _, err := t.exec(`UPDATE name SET block_first = ?, block_last = ? WHERE name = ?`, first, last, w.Name); err != nil {
+		return err
+	}
+	if w.State == StateActive {
+		return t.setPendingOfBlue(w.Blue)
+	}
+	return nil
+}
+
+// AddFixed registers a fixed name, "<label>.<wildcard label>.<zone>", under the
+// registered wildcard it stands under, as pending at time at, or active if
+// the wildcard is. It belongs to the wildcard's portal and account. A link
+// name's generation is given as AddName gives it.
+//
+// Refused: ErrInvalid for a name that is not valid and canonical, a mode
+// other than open or link, a port outside 1 to 65535, a name that stands
+// under no registered wildcard, a port inside the wildcard's port block or
+// another name's with another owner; ErrExists if the name is registered.
+func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	if _, err := checkNameValues(name, mode, port, nil); err != nil {
+		return err
+	}
+	return r.do(true, func(t *tx) error {
+		x, rest, ok := strings.Cut(name, ".")
+		if !ok || x == "" {
+			return invalid("a fixed name must stand under a wildcard that is registered")
+		}
+		w, err := t.name("*." + rest)
+		if errors.Is(err, ErrNotFound) {
+			return invalid("a fixed name must stand under a wildcard that is registered")
+		}
+		if err != nil {
+			return err
+		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("this name is registered")
+		}
+		if err := t.portOutsideBlock(w.Blue, port); err != nil {
+			return err
+		}
+		if err := t.portOwnerFree(w.Blue, port, w.Account, false); err != nil {
+			return err
+		}
+		var gen uint64
+		if mode == grant.ModeLink {
+			if gen, err = t.newGeneration(name, 0, at); err != nil {
+				return err
+			}
+		}
+		if _, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,NULL,NULL,?,?,?,0,0)`,
+			name, w.Blue, string(KindFixed), string(mode), string(DestPort), strconv.Itoa(port),
+			string(w.State), gen, at); err != nil {
+			return err
+		}
+		if w.State == StateActive {
+			return t.setPendingOfBlue(w.Blue)
+		}
+		return nil
+	})
+}
+
+// WildcardFor returns the registered wildcard that name would stand under:
+// "*." and everything after name's first label. ErrNotFound if there is none.
+func (r *Registry) WildcardFor(name string) (Name, error) {
+	_, rest, ok := strings.Cut(name, ".")
+	if !ok {
+		return Name{}, ErrNotFound
+	}
+	w, err := r.GetName("*." + rest)
+	if err != nil {
+		return Name{}, err
+	}
+	if w.Kind != KindWildcard {
+		return Name{}, ErrNotFound
+	}
+	return w, nil
+}
+
+// GetWildcard returns the wildcard of blue portal blue, or ErrNotFound if it
+// has none or is not registered.
+func (r *Registry) GetWildcard(blue string) (Name, error) {
+	var out Name
+	err := r.do(false, func(t *tx) error {
+		if _, err := t.blue(blue); err != nil {
+			return err
+		}
+		w, has, err := t.wildcardOf(blue)
+		if err != nil {
+			return err
+		}
+		if !has {
+			return ErrNotFound
+		}
+		out = w
+		return nil
+	})
+	return out, err
+}

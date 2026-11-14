@@ -3,18 +3,49 @@ package registry
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/pairing"
 )
 
-// Kind says what a registered name is. Only static names exist so far; the
-// column is there so that wildcard, fixed and random kinds can be added.
+// Kind says what a registered name is.
 type Kind string
 
-// KindStatic is a name of its own: one label directly under the zone.
-const KindStatic Kind = "static"
+const (
+	// KindStatic is a name of its own: one label directly under the zone.
+	KindStatic Kind = "static"
+	// KindWildcard is a portal's one wildcard, "*.<label>.<zone>". It has
+	// an account, which owns everything under it, and the port block of
+	// its random names.
+	KindWildcard Kind = "wildcard"
+	// KindFixed is a name under a wildcard, with a port and a mode set by
+	// the admin. It is the wildcard's account's, and has none of its own.
+	KindFixed Kind = "fixed"
+	// KindRandom is one random name under a wildcard: always open, leading
+	// to whatever port of the wildcard's block the portal maps it to.
+	KindRandom Kind = "random"
+)
+
+// DestKind says what a name's destination is.
+type DestKind string
+
+const (
+	// DestPort is a port on the private machine's loopback address; the
+	// value is the port as decimal text.
+	DestPort DestKind = "port"
+	// DestNone is no destination fixed by the admin: a wildcard, and a
+	// random name, which the portal maps to a port of the block.
+	DestNone DestKind = "none"
+)
+
+// Dest is where a name leads: a kind and a value, so that a Unix socket
+// later needs no new column.
+type Dest struct {
+	Kind  DestKind
+	Value string
+}
 
 // State is where a name is in its life.
 type State string
@@ -36,9 +67,13 @@ type Name struct {
 	Kind Kind
 	// Mode is grant.ModeOpen or grant.ModeLink.
 	Mode grant.Mode
-	// Port is the service's port on the private machine, 1 to 65535.
+	// Dest is where it leads.
+	Dest Dest
+	// Port is the destination's port, 1 to 65535, if Dest is a port, else 0.
 	Port int
-	// Account is the owning account, or nil.
+	// Account is the owning account, or nil. A wildcard's is the account
+	// that owns every name under it; a fixed or random name has none of its
+	// own.
 	Account *grant.Account
 	State   State
 	// Generation is, for a link name, a number the registry never gave the
@@ -46,20 +81,30 @@ type Name struct {
 	Generation uint64
 	// Added is the time it was added, Unix seconds.
 	Added int64
+	// BlockFirst and BlockLast are, for a wildcard, the port block of its
+	// random names, both ends included; 0 and 0 while it has none.
+	BlockFirst, BlockLast int
 }
 
-const nameCols = `name, blue, kind, mode, port, account_name, account_uid, state, generation, added`
+const nameCols = `name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, block_first, block_last`
 
 func scanName(s scanner) (Name, error) {
 	var n Name
-	var kind, mode, st string
+	var kind, mode, st, dk, dv string
 	var an sql.NullString
 	var au sql.NullInt64
-	var port int
-	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &port, &an, &au, &st, &n.Generation, &n.Added); err != nil {
+	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &dk, &dv, &an, &au, &st, &n.Generation, &n.Added, &n.BlockFirst, &n.BlockLast); err != nil {
 		return Name{}, err
 	}
-	n.Kind, n.Mode, n.State, n.Port = Kind(kind), grant.Mode(mode), State(st), port
+	n.Kind, n.Mode, n.State = Kind(kind), grant.Mode(mode), State(st)
+	n.Dest = Dest{Kind: DestKind(dk), Value: dv}
+	if n.Dest.Kind == DestPort {
+		port, err := strconv.Atoi(dv)
+		if err != nil {
+			return Name{}, ErrStorage
+		}
+		n.Port = port
+	}
 	if an.Valid {
 		n.Account = &grant.Account{Name: an.String, UID: uint32(au.Int64)}
 	}
@@ -190,6 +235,15 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 			}
 			return exists("this name is registered")
 		}
+		if err := t.freeOfWildcard(name, b); err != nil {
+			return err
+		}
+		if err := t.portOutsideBlock(b.Name, port); err != nil {
+			return err
+		}
+		if err := t.portOwnerFree(b.Name, port, account, true); err != nil {
+			return err
+		}
 		if held, err := t.heldBackFrom(name, b); err != nil || held {
 			if err != nil {
 				return err
@@ -207,8 +261,8 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 		if account != nil {
 			an, au = account.Name, int64(account.UID)
 		}
-		_, err = t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			name, blue, string(KindStatic), string(mode), port, an, au, string(StatePending), gen, at)
+		_, err = t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,0)`,
+			name, blue, string(KindStatic), string(mode), string(DestPort), strconv.Itoa(port), an, au, string(StatePending), gen, at)
 		return err
 	})
 }
@@ -330,8 +384,9 @@ func (r *Registry) names(blue string, activeOnly bool) ([]Name, error) {
 
 // ActivateName makes a pending name active at time at: it opens a history row
 // for the blue portal's present pairing, ends any hold-back on the name, and
-// makes the red portal pending. ErrNotFound if there is no such name;
-// ErrInvalid if it is already active.
+// makes the red portal pending. Activating a wildcard activates every fixed
+// and random name under it; those cannot be activated on their own.
+// ErrNotFound if there is no such name; ErrInvalid if it is already active.
 func (r *Registry) ActivateName(name string, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -344,12 +399,22 @@ func (r *Registry) ActivateName(name string, at int64) error {
 		if n.State != StatePending {
 			return invalid("only a pending name can be activated")
 		}
+		if n.Kind == KindFixed || n.Kind == KindRandom {
+			return invalid("a name under a wildcard is active when its wildcard is")
+		}
 		b, err := t.blue(n.Blue)
 		if err != nil {
 			return err
 		}
 		if _, err := t.exec(`UPDATE name SET state = ? WHERE name = ?`, string(StateActive), name); err != nil {
 			return err
+		}
+		if n.Kind == KindWildcard {
+			// Everything under the wildcard is active with it.
+			if _, err := t.exec(`UPDATE name SET state = ? WHERE blue = ? AND kind IN (?, ?)`,
+				string(StateActive), n.Blue, string(KindFixed), string(KindRandom)); err != nil {
+				return err
+			}
 		}
 		if _, err := t.exec(`DELETE FROM held_back WHERE name = ?`, name); err != nil {
 			return err
@@ -363,8 +428,11 @@ func (r *Registry) ActivateName(name string, at int64) error {
 
 // RemoveName deletes a name at time at. If it was active, its history row is
 // closed at at, the name is held back (see AddName) and the red portal becomes
-// pending; a name that was only pending just goes. ErrNotFound if there is no
-// such name.
+// pending; a name that was only pending just goes. Removing a wildcard
+// removes every fixed and random name under it and holds the wildcard back as
+// a static name is held back; removing a fixed or a random name only removes
+// it, and makes the red portal pending if it was active. ErrNotFound if
+// there is no such name.
 func (r *Registry) RemoveName(name string, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -373,6 +441,34 @@ func (r *Registry) RemoveName(name string, at int64) error {
 		n, err := t.name(name)
 		if err != nil {
 			return err
+		}
+		switch n.Kind {
+		case KindWildcard:
+			if _, err := t.exec(`DELETE FROM name WHERE blue = ? AND kind IN (?, ?)`,
+				n.Blue, string(KindFixed), string(KindRandom)); err != nil {
+				return err
+			}
+		case KindFixed, KindRandom:
+			if _, err := t.exec(`DELETE FROM name WHERE name = ?`, name); err != nil {
+				return err
+			}
+			if n.Kind == KindRandom {
+				// A block is kept only while random names lead into it.
+				left, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind = ?`, n.Blue, string(KindRandom))
+				if err != nil {
+					return err
+				}
+				if !left {
+					if _, err := t.exec(`UPDATE name SET block_first = 0, block_last = 0 WHERE blue = ? AND kind = ?`,
+						n.Blue, string(KindWildcard)); err != nil {
+						return err
+					}
+				}
+			}
+			if n.State == StateActive {
+				return t.setPendingOfBlue(n.Blue)
+			}
+			return nil
 		}
 		if n.State == StateActive {
 			if err := t.closeHolding(name, at, true); err != nil {

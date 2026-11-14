@@ -165,7 +165,7 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 			return err
 		}
 		var active []string
-		err = t.scanAll(`SELECT name FROM name WHERE blue = ? AND state = ?`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
+		err = t.scanAll(`SELECT name FROM name WHERE blue = ? AND state = ? AND kind IN ('static', 'wildcard')`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
 			var n string
 			active = append(active, n)
 			return rs.Scan(&active[len(active)-1])
@@ -234,7 +234,7 @@ func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 			}
 		}
 		var active []string
-		err = t.scanAll(`SELECT name FROM name WHERE blue = ? AND state = ?`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
+		err = t.scanAll(`SELECT name FROM name WHERE blue = ? AND state = ? AND kind IN ('static', 'wildcard')`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
 			var n string
 			active = append(active, n)
 			return rs.Scan(&active[len(active)-1])
