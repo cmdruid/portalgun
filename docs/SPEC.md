@@ -2584,6 +2584,47 @@ use a state directory that others can read or write.)
 
 ## 8. Security model
 
+### Standing rules
+
+**Decided by the owner (2026-11-13).** These hold everywhere. Where older
+text in this specification says otherwise or is silent, these decide, and
+the older text is to be brought into line.
+
+1. **Nothing is served unless the admin granted it.** No account on a
+   private machine, and no public host, can make a name exist, change
+   where it leads, or change who may pass.
+2. **A destination has one owner, and only its owner can publish it.** A
+   destination is a port on `127.0.0.1` or a Unix socket. Its owner is the
+   account whose service takes connections there, which blue learns from
+   the kernel and never from the caller. Whatever attaches a name to a
+   destination (`register`, `map`, a link, a key) is refused to any other
+   account. Several names may lead to one destination only when they have
+   the same owner.
+3. **One name, one destination, and its ways in declared by the admin.**
+4. **The admin can see everything a portal does with what it was
+   granted:** which names it serves and from where, which are mapped, how
+   many links, keys and sessions are live, and what its accounts are
+   asking for. What a portal reports is signed, so the public host cannot
+   alter it.
+5. **Red refuses whatever it is able to see is not granted.** It sees a
+   name and an address, never a path or a header.
+6. **A secret is kept only as its hash, shown once, and never logged.**
+7. **When in doubt, refuse.** A check that cannot be made (a table that
+   cannot be read, an account that cannot be named, a state that cannot
+   be saved) refuses the request.
+
+**Decided (2026-11-13), for wildcards, by these rules.**
+
+- **`map` and `unmap` are the port's owner's.** Only the account whose
+  service takes connections on a port in the block can map a random name
+  to it, checked as `register` checks a port (§6). Root and blue's own
+  account may unmap anything.
+- **The admin sees mappings:** blue's report carries them.
+- **An account may ask (`register`) for a fixed name under its portal's
+  wildcard.** Once approved it is served at once, with no DNS work.
+- **A door name's secret is its first label,** under an ordinary
+  wildcard: `<random>.<label>.<zone>`. The wildcard's own label is public.
+
 The threat this design is built against is **takeover of administration**:
 an attacker gaining the power to create names, enrol portals or decide
 who owns a name. The second is **the public host reading or altering traffic**.
