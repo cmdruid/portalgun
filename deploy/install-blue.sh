@@ -2,7 +2,9 @@
 # Install portal-blue on a private machine. Run as root.
 #   install-blue.sh <path to portal-blue binary>
 #   install-blue.sh --remove [--purge]
-# Safe to run again. It does not enable or start the service.
+# Safe to run again. It does not enable or start the service, but it
+# restarts a running one when the account's group list changed (the group
+# portal-blue-sock, for the directory of sockets).
 set -eu
 
 ACCOUNT=portal-blue
@@ -11,6 +13,8 @@ UNIT=/etc/systemd/system/portal-blue.service
 MANDIR=/usr/local/share/man/man1
 MAN=$MANDIR/portal-blue.1
 STATE=/var/lib/portal-blue
+SOCKGROUP=portal-blue-sock
+SOCKCONF=/etc/tmpfiles.d/portal-blue-sockets.conf
 HERE=$(cd "$(dirname "$0")" && pwd)
 PAGE=$HERE/../man/portal-blue.1
 
@@ -37,6 +41,7 @@ if [ "${1:-}" = "--remove" ]; then
 	else
 		echo "removed the service, the binary and the manual page."
 		echo "left in place: $STATE and the account $ACCOUNT. The keys live in $STATE;"
+		echo "also left: the group $SOCKGROUP, $SOCKCONF and /run/portal-blue-sockets (remove them by hand if no service uses them)"
 		echo "to remove them too, run: install-blue.sh --remove --purge"
 	fi
 	exit 0
@@ -45,12 +50,24 @@ fi
 [ $# -eq 1 ] || die "usage: install-blue.sh <path to portal-blue binary>"
 [ -f "$1" ] || die "the binary named is not a file"
 [ -f "$HERE/portal-blue.service" ] || die "portal-blue.service is not next to this script"
+[ -f "$HERE/portal-blue-sockets.conf" ] || die "portal-blue-sockets.conf is not next to this script"
 
 if ! id "$ACCOUNT" >/dev/null 2>&1; then
 	nologin=/usr/sbin/nologin
 	[ -x "$nologin" ] || nologin=/bin/false
 	useradd --system --user-group --home-dir "$STATE" --no-create-home --shell "$nologin" "$ACCOUNT"
 fi
+
+# The group of the directory of sockets: no member but the account, and
+# nobody's primary group. Blue is restarted below if it has to learn it.
+regroup=no
+getent group "$SOCKGROUP" >/dev/null 2>&1 || groupadd --system "$SOCKGROUP"
+if ! id -nG "$ACCOUNT" | tr ' ' '\n' | grep -qx "$SOCKGROUP"; then
+	usermod -aG "$SOCKGROUP" "$ACCOUNT"
+	regroup=yes
+fi
+members=$(getent group "$SOCKGROUP" | cut -d: -f4)
+[ "$members" = "$ACCOUNT" ] || echo "install-blue: the group $SOCKGROUP has members '$members'; it must have no member but $ACCOUNT" >&2
 
 install -o root -g root -m 0755 "$1" "$BIN"
 echo "installed $BIN"
@@ -77,6 +94,16 @@ if command -v systemd-analyze >/dev/null 2>&1; then
 	fi
 fi
 systemctl daemon-reload
+
+install -d -o root -g root -m 0755 /etc/tmpfiles.d
+install -o root -g root -m 0644 "$HERE/portal-blue-sockets.conf" "$SOCKCONF"
+systemd-tmpfiles --create "$SOCKCONF"
+echo "installed $SOCKCONF; /run/portal-blue-sockets made"
+
+if [ "$regroup" = yes ] && systemctl is-active --quiet portal-blue.service; then
+	systemctl restart portal-blue.service
+	echo "restarted portal-blue: its account is now in the group $SOCKGROUP"
+fi
 
 cat <<NEXT
 

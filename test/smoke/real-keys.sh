@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# The smoke script for a key name on a Unix socket on real machines: a door
+# name under a wildcard, a service on a socket, a key made by the wildcard's
+# account, and what red and blue do with requests that carry it and requests
+# that do not. It checks on the real machines what test/e2e/key_test.go
+# (TestKeyEndToEnd) checks on loopback. See README.md and real.env.example.
+#
+#   test/smoke/real-keys.sh --prepare   on the private machine: the group of the
+#                                       directory of sockets, the account's
+#                                       membership and the tmpfiles line, if
+#                                       missing; the test service on a socket;
+#                                       on the admin: add the door and push
+#   test/smoke/real-keys.sh             make a key and use it, refuse what must
+#                                       be refused, end the key two ways
+#   test/smoke/real-keys.sh --remove    revoke the keys, remove the door, stop
+#                                       the test services, remove the socket
+#
+# The wildcard is the operator's (see real-wild.sh): it was added and verified
+# with `portalgun name add '*.LABEL.ZONE' ...` before this script runs, and its
+# account WILD_ACCOUNT exists on the private machine. The script never adds the
+# wildcard and never touches DNS. The door it adds is under the wildcard's
+# certificate, so it needs no record of its own. It reaches the private machine
+# over SSH as a login that may use sudo there. It never prints a key. Exit
+# status: 0 passed, 1 a step failed, 2 not set up.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ENV_FILE=${REAL_ENV:-$HERE/real.env}
+STEP=start
+PASSED=no
+BODY=$(mktemp)
+BIG=$(mktemp)
+KEY=
+KEYID=
+KEY2=
+KEY2ID=
+
+cleanup() {
+	local rc=$?
+	trap - EXIT
+	rm -f "$BODY" "$BIG"
+	if [ "$PASSED" = no ]; then
+		echo "smoke: FAILED at $STEP" >&2
+		[ "$rc" -eq 0 ] && rc=1
+	fi
+	exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+step() { STEP=$1; }
+ok() { echo "ok: $1"; }
+fail() { echo "FAIL: $STEP: $1" >&2; exit 1; }
+not_ready() {
+	PASSED=notready
+	echo "smoke: $1" >&2
+	exit 2
+}
+
+MODE=run
+case "${1:-}" in
+"") ;;
+--prepare) MODE=prepare ;;
+--remove) MODE=remove ;;
+*) PASSED=notready; echo "usage: real-keys.sh [--prepare | --remove]" >&2; exit 2 ;;
+esac
+[ $# -le 1 ] || { PASSED=notready; echo "usage: real-keys.sh [--prepare | --remove]" >&2; exit 2; }
+
+[ -f "$ENV_FILE" ] || not_ready "$ENV_FILE does not exist; copy real.env.example to real.env and fill it in"
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL WILD_ACCOUNT KEY_SOCKET KEY_ROUTE; do
+	[ -n "${!v:-}" ] || not_ready "$v is not set in $ENV_FILE"
+done
+CONNECT_IP=${CONNECT_IP:-}
+KEY_BYSTANDER=${KEY_BYSTANDER:-pg-bystander}
+[ -f "$CA_ROOT" ] || not_ready "CA_ROOT names no file: $CA_ROOT"
+read -r -a PG <<<"$PORTALGUN"
+command -v "${PG[0]}" >/dev/null 2>&1 || not_ready "PORTALGUN names no program: ${PG[0]}"
+command -v curl >/dev/null 2>&1 || not_ready "curl is not installed"
+case "$KEY_ROUTE" in /*) ;; *) not_ready "KEY_ROUTE must start with /" ;; esac
+[ "$KEY_BYSTANDER" != "$WILD_ACCOUNT" ] || not_ready "KEY_BYSTANDER must not be WILD_ACCOUNT"
+
+SUFFIX=".$WILD_LABEL.$ZONE"
+SOCKDIR=/run/portal-blue-sockets
+SOCKPATH=$SOCKDIR/$KEY_SOCKET.sock
+SOCKGROUP=portal-blue-sock
+UNIT=pg-key-hello
+OTHER_UNIT=pg-key-other
+BLUE=/usr/local/bin/portal-blue
+HELLO=/usr/local/bin/portal-hello
+CONF_SRC=$HERE/../../deploy/portal-blue-sockets.conf
+
+portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
+# jail COMMAND: run one shell command on the private machine, as root.
+jail() { ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(printf '%q' "$1")"; }
+# as ACCOUNT ARGS...: run portal-blue on the private machine as that account.
+# Prints standard output and standard error together, then "exit=N". Not for
+# `key new`: that one's standard output is the key.
+as() {
+	local who=$1
+	shift
+	jail "sudo -u $who $BLUE $* 2>&1; echo exit=\$?"
+}
+# door: the door's name, from name list: the line marked door, of this blue,
+# mode key, on this socket, under the wildcard. Prints nothing if there is none.
+door() {
+	portalgun name list | awk -F'\t' -v blue="$BLUE_NAME" -v sock="socket $KEY_SOCKET" -v suf="$SUFFIX" '
+		$7 == "door" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }'
+}
+# wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
+wait_for() {
+	local limit=$1 what=$2 i=0
+	shift 2
+	until "$@"; do
+		i=$((i + 1))
+		[ "$i" -lt "$limit" ] || fail "$what: not within $limit tries"
+		sleep "${PAUSE:-1}"
+	done
+}
+# start_unit UNIT ACCOUNT: the test service on the socket, as ACCOUNT, in a
+# transient unit; nothing if it runs.
+start_unit() {
+	jail "systemctl is-active --quiet $1.service || { systemctl reset-failed $1.service 2>/dev/null || true; systemd-run --quiet --unit $1 -p User=$2 -p Restart=always $HELLO --socket $SOCKPATH; }"
+}
+stop_unit() {
+	jail "systemctl stop $1.service 2>/dev/null || true; systemctl reset-failed $1.service 2>/dev/null || true"
+}
+# socket_is_there: the file exists, as a socket, on the private machine.
+socket_is_there() { jail "test -S $SOCKPATH" 2>/dev/null; }
+# echo_count: how many requests for /echo the service on the socket has had;
+# asked as root, which may open any socket.
+echo_count() {
+	local n
+	n=$(jail "curl --silent --max-time 10 --unix-socket $SOCKPATH http://localhost/count" | sed -n 's/.*"\/echo": *\([0-9][0-9]*\).*/\1/p')
+	echo "${n:-0}"
+}
+
+if [ "$MODE" = remove ]; then
+	step "revoke the keys and remove the door"
+	DOOR=$(door)
+	if [ -n "$DOOR" ]; then
+		out=$(as "$WILD_ACCOUNT" key revoke "$DOOR" --all || true)
+		case "$out" in *"revoked "*) echo "smoke: $out" | head -n 1 ;; *) echo "smoke: key revoke --all got: $out" >&2 ;; esac
+		portalgun name rm "$DOOR"
+	else
+		echo "smoke: no door for socket $KEY_SOCKET in name list" >&2
+	fi
+	step "stop the test services and remove the socket"
+	stop_unit "$UNIT"
+	stop_unit "$OTHER_UNIT"
+	jail "rm -f $SOCKPATH"
+	ok "keys revoked, door removed, test services stopped, $SOCKPATH removed; the group $SOCKGROUP, its membership, the tmpfiles line and $SOCKDIR stay (they are part of the installation), and so does $KEY_BYSTANDER"
+	PASSED=yes
+	exit 0
+fi
+
+step "the wildcard is recorded"
+portalgun name list | awk -F'\t' -v w="*$SUFFIX" '$1 == w { f = 1 } END { exit !f }' ||
+	not_ready "*$SUFFIX is not in name list; add and verify the wildcard first (see real-wild.sh)"
+
+if [ "$MODE" = prepare ]; then
+	step "the directory of sockets on the private machine"
+	[ -f "$CONF_SRC" ] || not_ready "$CONF_SRC is missing"
+	conf=$(base64 -w0 <"$CONF_SRC")
+	out=$(jail "set -e
+id portal-blue >/dev/null 2>&1 || { echo 'no account portal-blue here: install blue first' >&2; exit 1; }
+id $WILD_ACCOUNT >/dev/null 2>&1 || { echo 'no account $WILD_ACCOUNT here' >&2; exit 1; }
+getent group $SOCKGROUP >/dev/null 2>&1 || groupadd --system $SOCKGROUP
+changed=no
+if ! id -nG portal-blue | tr ' ' '\\n' | grep -qx $SOCKGROUP; then usermod -aG $SOCKGROUP portal-blue; changed=yes; fi
+echo $conf | base64 -d >/etc/tmpfiles.d/portal-blue-sockets.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/portal-blue-sockets.conf
+if [ \$changed = yes ] && systemctl is-active --quiet portal-blue.service; then systemctl restart portal-blue.service; echo restarted; fi
+echo members=\$(getent group $SOCKGROUP | cut -d: -f4)
+stat -c 'dir=%U:%G:%a' $SOCKDIR")
+	case "$out" in *"members=portal-blue"$'\n'*) ;; *) fail "the group $SOCKGROUP must have no member but portal-blue: $out" ;; esac
+	case "$out" in *"dir=portal-blue:$SOCKGROUP:3733"*) ;; *) fail "the directory of sockets is not portal-blue:$SOCKGROUP mode 3733: $out" ;; esac
+	case "$out" in *restarted*) ok "the account joined $SOCKGROUP; blue was restarted" ;; *) ok "$SOCKGROUP has portal-blue and no one else; $SOCKDIR is 3733" ;; esac
+
+	step "the test service on the socket"
+	jail "id $KEY_BYSTANDER >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin $KEY_BYSTANDER
+usermod -aG portal-blue $KEY_BYSTANDER
+rm -f $SOCKPATH"
+	start_unit "$UNIT" "$WILD_ACCOUNT"
+	wait_for 20 "the socket made" socket_is_there
+	out=$(jail "stat -c '%U:%G:%a' $SOCKPATH")
+	[ "$out" = "$WILD_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is $out, want $WILD_ACCOUNT:$SOCKGROUP:660"
+	ok "$SOCKPATH is $out; $KEY_BYSTANDER may reach blue's control socket"
+
+	step "the door"
+	DOOR=$(door)
+	if [ -n "$DOOR" ]; then
+		ok "$DOOR is already added"
+	else
+		# name add pushes by itself, and prints the door's name on a line of its own.
+		out=$(portalgun name add --door --blue "$BLUE_NAME" --mode key --socket "$KEY_SOCKET" \
+			--route "$KEY_ROUTE" --methods GET,POST --max-body 1024)
+		DOOR=$(door)
+		[ -n "$DOOR" ] || { printf '%s\n' "$out" >&2; fail "name add --door printed no door that name list shows"; }
+		ok "the door $DOOR added and pushed"
+	fi
+	served() { as "$WILD_ACCOUNT" names | grep -Eq "^$DOOR[[:space:]]+key[[:space:]]+socket $KEY_SOCKET[[:space:]]+yes"; }
+	wait_for 180 "the door shown as served by portal-blue names" served
+	PASSED=yes
+	ok "portal-blue names shows $DOOR served"
+	echo "smoke: prepared; now run real-keys.sh"
+	exit 0
+fi
+
+# ------------------------------------------------------------- the checks
+
+step "the door is added"
+DOOR=$(door)
+[ -n "$DOOR" ] || not_ready "no door on socket $KEY_SOCKET in name list; run real-keys.sh --prepare"
+URL=https://$DOOR
+CURL=(curl --silent --show-error --max-time 15 --http1.1 --cacert "$CA_ROOT")
+if [ -n "$CONNECT_IP" ]; then
+	CURL+=(--resolve "$DOOR:443:$CONNECT_IP" --resolve "$DOOR:80:$CONNECT_IP")
+fi
+# req METHOD ADDRESS [CURL ARGS...]: one request; HTTP_CODE is the status (000
+# if none came) and the body is in $BODY. The address, which holds the key,
+# goes to curl on its standard input and not on its command line.
+req() {
+	local method=$1 address=$2
+	shift 2
+	: >"$BODY"
+	HTTP_CODE=$(printf 'url = "%s"\n' "$address" |
+		"${CURL[@]}" -K - -X "$method" -o "$BODY" -w '%{http_code}' "$@" 2>/dev/null) || true
+	[ -n "$HTTP_CODE" ] || HTTP_CODE=000
+}
+# body_lacks TEXT: TEXT is not in the last body.
+body_lacks() { ! grep -qF -f <(printf '%s' "$1") "$BODY"; }
+# mkkey ACCOUNT: `key new` as ACCOUNT. Sets NEWKEY (empty if none came), NEWID
+# and NEWRC. Standard output and standard error are kept apart on the private
+# machine; nothing is printed here, and no file holds the key.
+mkkey() {
+	local res
+	res=$(jail "e=\$(mktemp); o=\$(sudo -u $1 $BLUE key new $DOOR --payload smoke 2>\$e); rc=\$?
+printf 'out=%s\\n' \"\$o\"; echo exit=\$rc; sed 's/^/err=/' \$e; rm -f \$e")
+	NEWKEY=$(printf '%s\n' "$res" | sed -n 's/^out=//p' | head -n 1)
+	NEWRC=$(printf '%s\n' "$res" | sed -n 's/^exit=//p' | head -n 1)
+	NEWID=$(printf '%s\n' "$res" | sed -n 's/^err=key \([0-9a-f]*\), expires .*/\1/p' | head -n 1)
+}
+# refused WHAT STATUS METHOD ADDRESS [CURL ARGS...]: the status is STATUS and
+# the service on the socket heard nothing.
+refused() {
+	local what=$1 want=$2 before after
+	shift 2
+	before=$(echo_count)
+	req "$@"
+	[ "$HTTP_CODE" = "$want" ] || fail "$what: status $HTTP_CODE, want $want"
+	after=$(echo_count)
+	[ "$after" = "$before" ] || fail "$what: the service on the socket heard it ($before then $after requests for /echo)"
+	ok "$what: $want, and the service heard nothing"
+}
+
+step "the door answers, and the socket is the owner's"
+fixed_up() { req GET "$URL/"; [ "$HTTP_CODE" = 404 ]; }
+wait_for 120 "the door answering 404 to a request with no key" fixed_up
+[ "$(jail "stat -c '%U:%G:%a' $SOCKPATH")" = "$WILD_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is not $WILD_ACCOUNT:$SOCKGROUP:660; run --prepare"
+ok "$DOOR answers 404 with no key; $SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660"
+
+step "a) key new, as the account"
+mkkey "$WILD_ACCOUNT"
+{ [ "$NEWRC" = 0 ] && printf '%s' "$NEWKEY" | grep -Eq '^[A-Za-z0-9_-]{43}$'; } || fail "key new gave no key of 43 characters (exit ${NEWRC:-?})"
+[ -n "$NEWID" ] || fail "key new printed no identifier on standard error"
+KEY=$NEWKEY
+KEYID=$NEWID
+ok "key new: the key is the one line on standard output; identifier $KEYID"
+
+step "b) a request with the key reaches the service"
+before=$(echo_count)
+req GET "$URL/$KEY$KEY_ROUTE?x=1"
+[ "$HTTP_CODE" = 200 ] || fail "status $HTTP_CODE, want 200"
+grep -qF "\"path\":\"$KEY_ROUTE\"" "$BODY" || fail "the echo's path is not $KEY_ROUTE"
+grep -qF '"query":"x=1"' "$BODY" || fail "the echo's query is not x=1"
+grep -qF "\"X-Portalgun-Key\":[\"$KEYID\"]" "$BODY" || fail "the service was not told the key's identifier in X-Portalgun-Key"
+grep -qF '"X-Portalgun-Payload":["smoke"]' "$BODY" || fail "the service was not told the payload in X-Portalgun-Payload"
+body_lacks "$KEY" || fail "the service's echo holds the key"
+[ "$(echo_count)" = $((before + 1)) ] || fail "the service did not count exactly one request"
+ok "200: path $KEY_ROUTE, query x=1, X-Portalgun-Key $KEYID, payload smoke, and no key in the echo"
+
+step "c) refusals"
+head -c 2000 /dev/zero | tr '\0' 'a' >"$BIG"
+wrong=$(printf 'A%.0s' $(seq 1 43))
+refused "no key" 404 GET "$URL$KEY_ROUTE"
+refused "a wrong key of the right length" 404 GET "$URL/$wrong$KEY_ROUTE"
+refused "the key with another path" 404 GET "$URL/$KEY${KEY_ROUTE}x"
+refused "DELETE" 404 DELETE "$URL/$KEY$KEY_ROUTE"
+refused "a body over 1024 bytes" 413 POST "$URL/$KEY$KEY_ROUTE" --data-binary "@$BIG"
+refused "a chunked body" 411 POST "$URL/$KEY$KEY_ROUTE" -H 'Transfer-Encoding: chunked' --data-binary 'x'
+
+step "d) another account"
+mkkey "$KEY_BYSTANDER"
+{ [ -z "$NEWKEY" ] && [ "$NEWRC" != 0 ]; } || fail "key new as $KEY_BYSTANDER gave a key or exit 0 (exit ${NEWRC:-?})"
+out=$(as "$KEY_BYSTANDER" names)
+case "$out" in *"exit=0"*) ;; *) fail "names as $KEY_BYSTANDER got: $out" ;; esac
+case "$out" in *"$DOOR"*) fail "names as $KEY_BYSTANDER shows the door" ;; esac
+out=$(as "$WILD_ACCOUNT" names)
+case "$out" in *"$DOOR"*) ;; *) fail "names as $WILD_ACCOUNT does not show the door" ;; esac
+ok "key new as $KEY_BYSTANDER: refused, no key; names shows the door to $WILD_ACCOUNT and not to $KEY_BYSTANDER"
+
+step "e) port 80"
+code=$(printf 'url = "http://%s/%s%s"\n' "$DOOR" "$KEY" "$KEY_ROUTE" |
+	"${CURL[@]}" -K - -D "$BODY" -o /dev/null -w '%{http_code}' 2>/dev/null) || true
+[ "${code:-000}" = 403 ] || fail "port 80: status ${code:-000}, want 403"
+! grep -qi '^location:' "$BODY" || fail "port 80: the answer has a Location header"
+ok "http://$DOOR/...: 403 and no Location; the key is not redirected"
+
+step "f) another account's socket is not served"
+req GET "$URL/$KEY$KEY_ROUTE"
+[ "$HTTP_CODE" = 200 ] || fail "before the swap: status $HTTP_CODE, want 200"
+stop_unit "$UNIT"
+jail "rm -f $SOCKPATH"
+start_unit "$OTHER_UNIT" "$KEY_BYSTANDER"
+wait_for 20 "the bystander's socket made" socket_is_there
+jail "chmod 0660 $SOCKPATH"
+req GET "$URL/$KEY$KEY_ROUTE"
+[ "$HTTP_CODE" = 502 ] || fail "status $HTTP_CODE with $KEY_BYSTANDER's socket in place, want 502"
+counted=$(jail "curl --silent --max-time 10 --unix-socket $SOCKPATH http://localhost/count")
+case "$counted" in "{"*) ;; *) fail "the bystander's service did not answer /count" ;; esac
+case "$counted" in *'"/echo"'*) fail "the bystander's service heard a request: $counted" ;; esac
+ok "502, and the bystander's service on the same path heard no request"
+stop_unit "$OTHER_UNIT"
+jail "rm -f $SOCKPATH"
+start_unit "$UNIT" "$WILD_ACCOUNT"
+wait_for 20 "the owner's socket made" socket_is_there
+works() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
+wait_for 60 "the key working again with the owner's service" works
+ok "the owner's service restored: the key answers 200 again"
+
+step "g) key revoke, and key revoke --all"
+out=$(as "$WILD_ACCOUNT" key revoke "$DOOR" "$KEYID")
+case "$out" in *"revoked 1 key"*"exit=0"*) ;; *) fail "key revoke got: $out" ;; esac
+req GET "$URL/$KEY$KEY_ROUTE"
+[ "$HTTP_CODE" = 404 ] || fail "the revoked key: status $HTTP_CODE, want 404"
+ok "key revoke by the owner: the key now gets 404"
+mkkey "$WILD_ACCOUNT"
+{ [ "$NEWRC" = 0 ] && [ -n "$NEWKEY" ]; } || fail "key new gave no key"
+KEY2=$NEWKEY
+KEY2ID=$NEWID
+req GET "$URL/$KEY2$KEY_ROUTE"
+[ "$HTTP_CODE" = 200 ] || fail "the second key: status $HTTP_CODE, want 200"
+portalgun key revoke --all "$DOOR"
+ended() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
+wait_for 120 "the second key ended by key revoke --all and a push" ended
+ok "portalgun key revoke --all: the second key ($KEY2ID) now gets 404"
+KEY=
+KEY2=
+
+PASSED=yes
+echo "smoke: passed"
