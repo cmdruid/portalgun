@@ -3037,6 +3037,25 @@ owner is checked at every connection", is built now and not in phase K.
   none of its traffic. The admin sees the alarm, not the account's
   number in the report.
 
+*The most names a portal holds.* **Decided by the owner (2026-11-14),**
+after the review of phase C found that a grant as large as a grant may be
+made a report five times larger than a report may be, so that blue sent
+none.
+
+- **A grant holds at most 40 static and fixed names.** Random names are
+  not counted: they keep their own limit of 256. A grant with more is not
+  valid, for the admin, red and blue alike; the admin refuses `name add`
+  and `request approve` for a portal that already holds 40, before
+  anything is saved or signed.
+- *Why 40.* The number is measured, by a test that builds the largest
+  report a valid grant allows: every name 253 bytes, every field at its
+  largest, 256 random names all mapped. The random names take 178 kB of a
+  report's 256 kB; each other name takes up to 1,178 bytes, since the
+  report gives it three times (served, links, certificate) with a last
+  error of 200 bytes. Forty leaves a tenth of the limit free. The limits
+  on a grant's and a report's size are unchanged.
+- The number is measured again when a phase adds to the report.
+
 *The review of `map` from the private machine (2026-11-14).* An
 independent reader with three accounts on the private machine, none of
 them the wildcard's, tried to end, take or blind another account's names.
