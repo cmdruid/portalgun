@@ -293,9 +293,34 @@ func fixed(w http.ResponseWriter, code int, body string) {
 // "-", "forwarded", "x-real-ip", and every name that begins "x-forwarded-" or
 // "x-portalgun-".
 func removedRequestHeader(name string) bool {
-	n := strings.ReplaceAll(strings.ToLower(name), "_", "-")
+	n := headerRuleName(name)
 	return n == "forwarded" || n == "x-real-ip" ||
 		strings.HasPrefix(n, "x-forwarded-") || strings.HasPrefix(n, "x-portalgun-")
+}
+
+// headerRuleName is a request header's name as the rules on removing
+// headers read it: in lower case, each "_" read as "-".
+func headerRuleName(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
+}
+
+// removedKeyRequestHeader is the rule for the request headers blue removes
+// from a key's request (SPEC §6, "Proposed for phase K": a narrow route
+// forwards nothing but its one path and the methods it allows): those of
+// removedRequestHeader, and those by which common frameworks take another
+// method or another path than the request's, read as removedRequestHeader
+// reads names. X-Forwarded-Method, -Uri, -Path and -Prefix are among the
+// "x-forwarded-" names already.
+func removedKeyRequestHeader(name string) bool {
+	if removedRequestHeader(name) {
+		return true
+	}
+	switch headerRuleName(name) {
+	case "x-http-method-override", "x-http-method", "x-method-override",
+		"x-original-url", "x-rewrite-url", "x-original-method":
+		return true
+	}
+	return false
 }
 
 // upgrade is what a request asks for by its Upgrade header.
@@ -574,8 +599,15 @@ func rewrite(pr *httputil.ProxyRequest) {
 	// HTTP/2 request carries beside its authority is discarded.
 	pr.Out.Host = pr.In.Host
 	delete(pr.Out.Header, "Host")
+	// A key's request loses as well the headers that would ask the service
+	// for another method or path than its route's; an open or a link name's
+	// request keeps them.
+	removed := removedRequestHeader
+	if ex := exchangeFrom(pr.In.Context()); ex != nil && ex.key != nil {
+		removed = removedKeyRequestHeader
+	}
 	for k := range pr.Out.Header {
-		if removedRequestHeader(k) {
+		if removed(k) {
 			delete(pr.Out.Header, k)
 		}
 	}

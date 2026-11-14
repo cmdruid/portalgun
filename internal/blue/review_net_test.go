@@ -161,19 +161,19 @@ func TestReviewNetLinkKeyAnswerFramable(t *testing.T) {
 	}
 }
 
-// TestReviewNetMethodOverride shows that the route's methods are not all a
-// request by key can ask of the service: the headers by which common
-// frameworks (Rails/Rack, Express method-override, Laravel/Symfony, ASP.NET)
-// take another method, and those by which some take another path
-// (X-Original-URL, X-Rewrite-URL), pass to the service untouched. A key whose
-// route is POST /v1/hook can so ask a service that honours them for DELETE,
-// or for another path. K-35: "A narrow route forwards nothing but its one
-// path, the methods it allows and its largest body"; K-36: "what is
+// The headers by which common frameworks (Rails/Rack, Express
+// method-override, Laravel/Symfony, ASP.NET) take another method, and those
+// by which some take another path (X-Original-URL, X-Rewrite-URL), would let
+// a key whose route is POST /v1/hook ask a service that honours them for
+// DELETE, or for another path. K-35: "A narrow route forwards nothing but
+// its one path, the methods it allows and its largest body"; K-36: "what is
 // forwarded is exactly what was compared".
-func TestReviewNetMethodOverride(t *testing.T) {
+//
+// Proves SPEC §6 ("Proposed for phase K"): a key's request reaches the service without the headers that ask for another method or another path.
+func TestKeyRequestLosesOverrideHeaders(t *testing.T) {
 	w := startKeys(t)
 	k := w.newKey(t, keySock, 0, "")
-	over := []string{"X-Http-Method-Override", "X-Http-Method", "X-Method-Override", "X-Original-Url", "X-Rewrite-Url"}
+	over := overrideHeaders
 	req, _ := http.NewRequest("POST", "https://"+keySock+"/"+k.Key+sockRoute, bytes.NewReader(nil))
 	for _, h := range over {
 		req.Header.Set(h, "DELETE")
