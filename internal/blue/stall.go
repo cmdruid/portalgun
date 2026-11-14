@@ -24,8 +24,9 @@ import (
 // down with it.
 //
 //   - MaxStreams (100) bounds the streams of one HTTP/2 connection, and
-//     MaxRequests (1000) the requests in flight in the whole portal, WebSocket
-//     connections included while they are open.
+//     MaxRequests (1000) the requests being forwarded in the whole portal,
+//     WebSocket connections included while they are open. An answer blue
+//     writes itself holds no place, and has ownStall in place of WriteStall.
 //   - WriteStall (30 s) ends a response that cannot make progress: each
 //     piece of it, at most writePiece bytes, must be taken by the browser's
 //     stream (HTTP/2) or connection (HTTP/1.1) within WriteStall of being
@@ -75,7 +76,20 @@ const (
 	// window for a stream.
 	h2StreamWindow = 256 << 10
 	h2ConnWindow   = 1 << 20
+	// ownStall is WriteStall for the answers blue writes itself, which hold
+	// no place in MaxRequests (handler.forward): a browser that does not
+	// take one of them, a few hundred bytes at most, has its stream reset
+	// (its connection closed) after ownStall, not after WriteStall, so that
+	// it cannot keep a goroutine of blue's for each of its streams for long.
+	// A WriteStall set lower still is kept (ownStallOf).
+	ownStall = 2 * time.Second
 )
+
+// ownStallOf is the stall limit of blue's own answers when WriteStall is
+// writeStall: ownStall, or writeStall if that is shorter.
+func ownStallOf(writeStall time.Duration) time.Duration {
+	return min(ownStall, writeStall)
+}
 
 // http2Config is the HTTP/2 configuration of the server for browsers.
 func http2Config(lim limits) *http.HTTP2Config {
@@ -145,9 +159,10 @@ func (w *stallWriter) timed(op func() error) error {
 	w.writes++
 	write := w.writes
 	w.writing = true
+	stall := w.stall
 	w.mu.Unlock()
 
-	stop := w.after(w.stall, func() { w.expire(write) })
+	stop := w.after(stall, func() { w.expire(write) })
 	err := op()
 	stop()
 
@@ -231,10 +246,21 @@ func (w *stallWriter) end() {
 	}
 }
 
+// setStall makes stall the limit of the writes from now on, and of what the
+// server writes after the handler (end): WriteStall while a service's answer
+// is forwarded, ownStall for blue's own (handler.forward).
+func (w *stallWriter) setStall(stall time.Duration) {
+	w.mu.Lock()
+	w.stall = stall
+	w.mu.Unlock()
+}
+
 func (w *stallWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// admission counts the requests in flight in a portal, across its names,
-// connections and tunnels, and keeps them to a limit (MaxRequests).
+// admission counts the requests being forwarded in a portal, across its
+// names, connections and tunnels, and keeps them to a limit (MaxRequests). A
+// request holds its place from the moment blue decides to contact the
+// service until the forwarding ends (handler.forward).
 type admission struct {
 	inflight atomic.Int64
 

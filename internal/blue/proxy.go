@@ -82,9 +82,10 @@ type handler struct {
 }
 
 func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
-	// Whatever is written for this request, blue's own answers included,
-	// must be taken by the browser within WriteStall (stallWriter).
-	sw := newStallWriter(rw, h.fwd.lim.writeStall, h.fwd.now, h.fwd.after)
+	// Whatever is written for this request must be taken by the browser
+	// within a stall limit (stallWriter): ownStall for blue's own answers,
+	// WriteStall while a service's answer is forwarded (forward).
+	sw := newStallWriter(rw, ownStallOf(h.fwd.lim.writeStall), h.fwd.now, h.fwd.after)
 	defer sw.end()
 	var w http.ResponseWriter = sw
 
@@ -98,15 +99,9 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	defer h.active.Done()
 
-	// At most MaxRequests in flight in the portal; a WebSocket counts until
-	// its handler returns, which is when it closes.
-	if !h.p.admit.enter(h.fwd.lim.maxRequests) {
-		h.p.admit.refused(h.fwd.log, h.fwd.now())
-		fixed(w, http.StatusServiceUnavailable, bodyClosing)
-		return
-	}
-	defer h.p.admit.leave()
-
+	// Nothing here holds a place in MaxRequests: only forwarding does
+	// (forward), so that a browser that does not take blue's own answers
+	// cannot hold the portal's places with them.
 	name, d, ok := h.p.route(r)
 	if !ok {
 		h.fwd.refuse(w, r, name, http.StatusMisdirectedRequest, bodyMisdirected, ruleMisdirected)
@@ -172,7 +167,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			// same: nothing a service says there may pass for blue's.
 			sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
 			defer h.fwd.removeBlues(w.Header(), name)
-			h.fwd.serve(w, r, t)
+			h.forward(sw, r, t)
 			return
 		}
 		if !d.mode.HasLink() {
@@ -195,7 +190,45 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
 		defer h.fwd.removeBlues(w.Header(), name)
 	}
-	h.fwd.serve(w, r, t)
+	h.forward(sw, r, t)
+}
+
+// forward forwards r to t, holding a place in the portal's MaxRequests
+// from the moment blue decides to contact the service until the forwarding
+// ends: a WebSocket's place is held until it closes, and every place is
+// given back however the request ends, a panic (http.ErrAbortHandler)
+// included. Over the limit, blue's fixed 503 is written, holding none. While
+// the service's answer is forwarded the stall limit is WriteStall; an answer
+// blue writes in the service's place (failed) gives the place back first and
+// is written under ownStall.
+func (h *handler) forward(sw *stallWriter, r *http.Request, t target) {
+	if !h.p.admit.enter(h.fwd.lim.maxRequests) {
+		h.p.admit.refused(h.fwd.log, h.fwd.now())
+		ownAnswerHeaders(sw.Header(), t)
+		fixed(sw, http.StatusServiceUnavailable, bodyClosing)
+		return
+	}
+	var once sync.Once
+	leave := func() { once.Do(h.p.admit.leave) }
+	defer leave()
+	sw.setStall(h.fwd.lim.writeStall)
+	h.fwd.serve(sw, r, t, func() {
+		leave()
+		sw.setStall(ownStallOf(h.fwd.lim.writeStall))
+	})
+}
+
+// ownAnswerHeaders are the header lines of an answer blue writes itself to
+// a request bound for t: on a link name its own headers (SPEC §6, "Before
+// phase B is built", item 7), and to a key's request the referrer policy
+// (SPEC §6, K-30).
+func ownAnswerHeaders(h http.Header, t target) {
+	if t.session != nil || t.linkName {
+		ownHeaders(h)
+	}
+	if t.key != nil {
+		h.Set("Referrer-Policy", "no-referrer")
+	}
 }
 
 // requestShape is the rule for what a request may ask of blue (SPEC §11):
@@ -422,6 +455,10 @@ type exchange struct {
 	meter *bodyMeter // nil without a body to meter
 	// answered is set once blue has made an answer of its own, and logged it.
 	answered bool
+	// own, if set, is called before blue writes an answer in the service's
+	// place (failed): it gives back the request's place in MaxRequests and
+	// puts the answer under ownStall (handler.forward).
+	own func()
 }
 
 type exchangeKey struct{}
@@ -687,15 +724,15 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 		fixed(w, http.StatusBadGateway, bodyBadGateway)
 		return
 	}
-	if ex.session != nil || ex.linkName {
-		// On a link name, an answer in the service's place is blue's own
-		// and carries its headers (SPEC §6, "Before phase B is built", item
-		// 7). Nothing of the service's answer has been put in w's header.
-		ownHeaders(w.Header())
+	// The forwarding is over: what is written now is blue's own, and holds
+	// no place in MaxRequests.
+	if ex.own != nil {
+		ex.own()
 	}
-	if ex.key != nil {
-		w.Header().Set("Referrer-Policy", "no-referrer")
-	}
+	// On a link name, an answer in the service's place is blue's own and
+	// carries its headers (SPEC §6, "Before phase B is built", item 7).
+	// Nothing of the service's answer has been put in w's header.
+	ownAnswerHeaders(w.Header(), ex.target)
 	switch {
 	case ex.meter != nil && ex.meter.broke():
 		ex.answered = true
@@ -772,9 +809,10 @@ func (f *forwarder) logAnswer(name names.Name, code int, rule string) {
 	f.log.Info("request answered by blue", "name", name.String(), "status", code, "rule", rule)
 }
 
-// serve forwards r. w is the request's stallWriter.
-func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target) {
-	ex := &exchange{target: t, w: w}
+// serve forwards r. w is the request's stallWriter; own, if not nil, is
+// called before an answer of blue's is written in the service's place.
+func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target, own func()) {
+	ex := &exchange{target: t, w: w, own: own}
 	out := r.WithContext(context.WithValue(r.Context(), exchangeKey{}, ex))
 	// After an upgrade there is no request body rule; an upgrade request's
 	// body is not metered, so that no read deadline of blue's is left on a

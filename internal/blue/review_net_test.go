@@ -56,40 +56,57 @@ func startKeysWith(t *testing.T, more func(*Config)) *keyWorld {
 	return w
 }
 
-// TestReviewNetKeylessHoldsPortalLimit shows that a client with NO key can
-// take every place of the portal's own limit (MaxRequests) and so shut out
-// every holder of a live key, cheaply: an HTTP/2 connection whose window is
-// zero, and requests on a key name that carry no key. Blue's fixed 404 is
-// written inside the handler, which then waits up to WriteStall (30 s) for
-// the stream to take 10 bytes, holding its place in the portal's limit
-// meanwhile. SPEC §6 (K-38) counts the per-name limit after the key "so that
+// getRaw is get with the request-target sent exactly as target, which Go's
+// client would otherwise escape ("{" as "%7B").
+func getRaw(t *testing.T, c *http.Client, host, target string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest("GET", "https://"+host+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.URL.Opaque = target
+	return do(t, c, req)
+}
+
+// waitHeads reads frames until the head of every stream in ids has come, in
+// any order.
+func (c *h2Conn) waitHeads(ids ...uint32) {
+	c.t.Helper()
+	want := map[uint32]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	for len(want) > 0 {
+		fr, err := c.fr.ReadFrame()
+		if err != nil {
+			c.t.Fatalf("%d heads still awaited: %v", len(want), err)
+		}
+		if hf, ok := fr.(*http2.HeadersFrame); ok {
+			_, _ = c.dec.DecodeFull(hf.HeaderBlockFragment())
+			delete(want, hf.StreamID)
+		}
+	}
+}
+
+// A client with no key could take every place of the portal's own limit
+// (MaxRequests) and so shut out every holder of a live key, cheaply: an
+// HTTP/2 connection whose window is zero, and requests on a key name that
+// carry no key, each answered with blue's fixed 404 whose body cannot be
+// sent. SPEC §6 (K-38) counts the per-name limit after the key "so that
 // requests without a key take none of them", and says the portal's own
-// limit stands above it; with the defaults, ten such connections of 100
-// streams, renewed every 30 s, hold all 1000 places. Here MaxRequests is 4.
-func TestReviewNetKeylessHoldsPortalLimit(t *testing.T) {
+// limit stands above it. Here MaxRequests is 4.
+//
+// Proves SPEC §6 ("Proposed for phase K"): a request holds a place in the portal's limit only while it is forwarded; blue's own answers to requests without a key, stalled, hold none, and a live key on its route is served.
+func TestKeylessAnswersHoldNoPortalPlace(t *testing.T) {
 	w := startKeysWith(t, func(c *Config) { c.MaxRequests = 4 })
 	k := w.newKey(t, keyPort, 0, "")
 	c := w.h2To(t, keyPort, zeroWindow)
 	for i := range 4 {
 		c.request(uint32(1+2*i), [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", keyPort}, {":path", "/v1/{x}"}}, nil)
 	}
-	// Each stream's head arrives, and its 10-byte body cannot.
-	for i := range 4 {
-		id := uint32(1 + 2*i)
-		for {
-			fr, err := c.fr.ReadFrame()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if hf, ok := fr.(*http2.HeadersFrame); ok {
-				_, _ = c.dec.DecodeFull(hf.HeaderBlockFragment())
-				if hf.StreamID == id {
-					break
-				}
-			}
-		}
-	}
-	resp, body := get(t, w.client(keyPort, true), "https://"+keyPort+"/"+k.Key+portRoute, nil)
+	// Each stream's head arrives, in any order, and its 10-byte body cannot.
+	c.waitHeads(1, 3, 5, 7)
+	resp, body := getRaw(t, w.client(keyPort, true), keyPort, "/"+k.Key+portRoute)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("a live key's request on its route while keyless requests stall: %d %q; want 200 (keyless requests must not hold the portal's places)", resp.StatusCode, body)
 	}
