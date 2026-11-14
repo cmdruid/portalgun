@@ -1,0 +1,301 @@
+package red
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+
+	"github.com/cmdruid/portalgun/internal/testutil"
+	"github.com/cmdruid/portalgun/internal/tunnel"
+)
+
+const wildcardChallengeName = "_acme-challenge.w." + zone + "."
+
+// challengeValue returns the i'th test value: 43 characters of the base64url
+// alphabet.
+func challengeValue(i int) string { return fmt.Sprintf("%043d", i) }
+
+// wildcardFixture is red with a DNS listener on a loopback port the system
+// picks, and a clock a test moves.
+type wildcardFixture struct {
+	*fixture
+	clock *testutil.Clock
+}
+
+func newWildcardFixture(t *testing.T) *wildcardFixture {
+	t.Helper()
+	clk := testutil.NewClock(time.Unix(1_800_000_000, 0))
+	f := newFixture(t, fixtureOpts{config: func(c *Config) {
+		c.DNSAddr = "127.0.0.1:0"
+		c.Clock = clk
+	}})
+	return &wildcardFixture{fixture: f, clock: clk}
+}
+
+// nextOf returns blue's next control message of type typ, skipping the
+// statements and grants red sends.
+func (b *blue) nextOf(t testing.TB, typ tunnel.MessageType) tunnel.Message {
+	t.Helper()
+	for {
+		m := b.next(t)
+		if m.Type == typ {
+			return m
+		}
+		if m.Type != tunnel.TypeGrant && m.Type != tunnel.TypeStatement {
+			t.Fatalf("unexpected control message %s", m.Type)
+		}
+	}
+}
+
+func (b *blue) send(t testing.TB, typ tunnel.MessageType, value string) {
+	t.Helper()
+	if err := b.b.Send(t.Context(), tunnel.Message{Type: typ, Value: value}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ask puts one question to red's DNS listener over network.
+func (f *wildcardFixture) ask(t testing.TB, network, name string, qtype uint16) *dns.Msg {
+	t.Helper()
+	addr := f.r.DNSAddr()
+	if addr == "" {
+		t.Fatal("red's DNS listener is not open")
+	}
+	q := new(dns.Msg)
+	q.SetQuestion(name, qtype)
+	in, _, err := (&dns.Client{Net: network, Timeout: within}).Exchange(q, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+// values returns the values red now answers a TXT question at the wildcard's
+// challenge name with, sorted.
+func (f *wildcardFixture) values(t testing.TB) []string {
+	t.Helper()
+	in := f.ask(t, "udp", wildcardChallengeName, dns.TypeTXT)
+	if in.Rcode != dns.RcodeSuccess {
+		t.Fatalf("code %s", dns.RcodeToString[in.Rcode])
+	}
+	var out []string
+	for _, rr := range in.Answer {
+		out = append(out, rr.(*dns.TXT).Txt...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// holder loads a grant with the wildcard "w" for a new portal and a grant
+// without one for another, serves, and connects the holder.
+func (f *wildcardFixture) holder(t *testing.T) (holder, plain *testPortal, hb *blue) {
+	t.Helper()
+	holder, plain = newPortal(t, "holder"), newPortal(t, "plain")
+	f.load(f.goodStatement(1), f.grantFor(holder, 1, "a.w."+zone), f.grantFor(plain, 1, "static."+zone))
+	f.serve()
+	return holder, plain, f.mustBlue(holder, nil)
+}
+
+// Proves SPEC §8: red takes a challenge value from the portal whose grant holds a wildcard, answers TXT questions at the wildcard's challenge name with it over UDP and over TCP, answers with nothing else, and tells the portal it is served; its counts move.
+func TestChallengeServed(t *testing.T) {
+	f := newWildcardFixture(t)
+	_, _, hb := f.holder(t)
+	if got := f.values(t); len(got) != 0 {
+		t.Fatalf("before any value: %q", got)
+	}
+	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+	if m := hb.nextOf(t, tunnel.TypeChallengeServed); m.Value != challengeValue(1) {
+		t.Fatalf("served %q", m.Value)
+	}
+	for _, network := range []string{"udp", "tcp"} {
+		in := f.ask(t, network, "_ACME-challenge.W."+zone+".", dns.TypeTXT)
+		if in.Rcode != dns.RcodeSuccess || len(in.Answer) != 1 || in.Answer[0].(*dns.TXT).Txt[0] != challengeValue(1) {
+			t.Fatalf("%s: %v", network, in)
+		}
+		if in.Answer[0].Header().Name != "_ACME-challenge.W."+zone+"." || in.Answer[0].Header().Ttl != 1 {
+			t.Fatalf("%s: header %v", network, in.Answer[0].Header())
+		}
+		if in.RecursionAvailable {
+			t.Fatalf("%s: recursion offered", network)
+		}
+	}
+	before := f.r.DNSCounts()
+	for _, network := range []string{"udp", "tcp"} {
+		for _, name := range []string{"w." + zone + ".", "a.w." + zone + ".", "x." + wildcardChallengeName, "_acme-challenge.other." + zone + "."} {
+			if in := f.ask(t, network, name, dns.TypeTXT); in.Rcode != dns.RcodeRefused || len(in.Answer) != 0 {
+				t.Fatalf("%s %s: %v", network, name, in)
+			}
+		}
+		if in := f.ask(t, network, wildcardChallengeName, dns.TypeA); in.Rcode != dns.RcodeSuccess || len(in.Answer) != 0 {
+			t.Fatalf("%s A: %v", network, in)
+		}
+	}
+	after := f.r.DNSCounts()
+	if after.Refused-before.Refused != 8 || after.Answered-before.Answered != 2 || before.Answered != 3 {
+		t.Fatalf("counts moved from %+v to %+v", before, after)
+	}
+}
+
+// Proves SPEC §8: a challenge from a portal whose grant holds no wildcard closes its tunnel, and nothing is served for it.
+func TestChallengeFromPortalWithoutWildcard(t *testing.T) {
+	f := newWildcardFixture(t)
+	holder, plain, _ := f.holder(t)
+	pb := f.mustBlue(plain, nil)
+	pb.send(t, tunnel.TypeChallenge, challengeValue(9))
+	testutil.Eventually(t, within, "the plain portal's tunnel closed", func() bool { return !f.r.Connected(plain.pub) })
+	if got := f.values(t); len(got) != 0 {
+		t.Fatalf("served %q", got)
+	}
+	if !f.r.Connected(holder.pub) {
+		t.Fatal("the holder lost its tunnel")
+	}
+}
+
+// Proves SPEC §8: a withdrawn value is no longer answered with, and one not held is ignored.
+func TestChallengeWithdrawn(t *testing.T) {
+	f := newWildcardFixture(t)
+	_, _, hb := f.holder(t)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+	hb.nextOf(t, tunnel.TypeChallengeServed)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(2))
+	hb.nextOf(t, tunnel.TypeChallengeServed)
+	hb.send(t, tunnel.TypeChallengeWithdraw, challengeValue(7))
+	hb.send(t, tunnel.TypeChallengeWithdraw, challengeValue(1))
+	testutil.Eventually(t, within, "value 1 withdrawn", func() bool {
+		return slices.Equal(f.values(t), []string{challengeValue(2)})
+	})
+}
+
+// Proves SPEC §8: red stops answering with a portal's values when its tunnel ends.
+func TestChallengeEndsWithTunnel(t *testing.T) {
+	f := newWildcardFixture(t)
+	holder, _, hb := f.holder(t)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+	hb.nextOf(t, tunnel.TypeChallengeServed)
+	hb.close()
+	testutil.Eventually(t, within, "tunnel ended", func() bool { return !f.r.Connected(holder.pub) })
+	if got := f.values(t); len(got) != 0 {
+		t.Fatalf("still served %q", got)
+	}
+	// A new tunnel from the same portal starts with nothing.
+	hb2 := f.mustBlue(holder, nil)
+	_ = hb2
+	if got := f.values(t); len(got) != 0 {
+		t.Fatalf("a new tunnel inherited %q", got)
+	}
+}
+
+// Proves SPEC §8: red stops answering with a portal's values when its grant no longer holds the wildcard, and does not answer with them if a later grant holds it again; with no wildcard in the file the listener is closed.
+func TestChallengeEndsWithWildcard(t *testing.T) {
+	f := newWildcardFixture(t)
+	holder, plain, hb := f.holder(t)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+	hb.nextOf(t, tunnel.TypeChallengeServed)
+	f.load(f.goodStatement(1), f.grantFor(holder, 2, "static2."+zone), f.grantFor(plain, 1, "static."+zone))
+	testutil.Eventually(t, within, "the listener closed", func() bool { return f.r.DNSAddr() == "" })
+	f.load(f.goodStatement(1), f.grantFor(holder, 3, "a.w."+zone), f.grantFor(plain, 1, "static."+zone))
+	testutil.Eventually(t, within, "the listener open", func() bool { return f.r.DNSAddr() != "" })
+	if !f.r.Connected(holder.pub) {
+		t.Fatal("the holder lost its tunnel")
+	}
+	if got := f.values(t); len(got) != 0 {
+		t.Fatalf("a value came back: %q", got)
+	}
+}
+
+// Proves SPEC §8: red keeps a value for ten minutes by the clock it is given, and no longer.
+func TestChallengeLife(t *testing.T) {
+	f := newWildcardFixture(t)
+	_, _, hb := f.holder(t)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+	hb.nextOf(t, tunnel.TypeChallengeServed)
+	f.clock.Advance(5 * time.Minute)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(2))
+	hb.nextOf(t, tunnel.TypeChallengeServed)
+	f.clock.Advance(10*time.Minute - 5*time.Minute - time.Second)
+	if got := f.values(t); !slices.Equal(got, []string{challengeValue(1), challengeValue(2)}) {
+		t.Fatalf("a second before ten minutes: %q", got)
+	}
+	f.clock.Advance(time.Second)
+	if got := f.values(t); !slices.Equal(got, []string{challengeValue(2)}) {
+		t.Fatalf("at ten minutes: %q", got)
+	}
+	f.clock.Advance(5 * time.Minute)
+	if got := f.values(t); len(got) != 0 {
+		t.Fatalf("at fifteen minutes: %q", got)
+	}
+}
+
+// Proves SPEC §8: red holds at most four values for a wildcard at once; a fifth is neither served nor confirmed, and costs the portal nothing else: its tunnel stays up. A value held is confirmed again when sent again.
+func TestChallengeFifthValueNotTaken(t *testing.T) {
+	f := newWildcardFixture(t)
+	holder, _, hb := f.holder(t)
+	for i := 1; i <= 4; i++ {
+		hb.send(t, tunnel.TypeChallenge, challengeValue(i))
+		if m := hb.nextOf(t, tunnel.TypeChallengeServed); m.Value != challengeValue(i) {
+			t.Fatalf("served %q", m.Value)
+		}
+	}
+	hb.send(t, tunnel.TypeChallenge, challengeValue(5))
+	// Messages arrive in order: the next served is for 1, so none came for 5.
+	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+	if m := hb.nextOf(t, tunnel.TypeChallengeServed); m.Value != challengeValue(1) {
+		t.Fatalf("served %q after the fifth", m.Value)
+	}
+	want := []string{challengeValue(1), challengeValue(2), challengeValue(3), challengeValue(4)}
+	if got := f.values(t); !slices.Equal(got, want) {
+		t.Fatalf("held %q", got)
+	}
+	if !f.r.Connected(holder.pub) {
+		t.Fatal("the tunnel closed")
+	}
+	// Withdrawing one makes room for the fifth.
+	hb.send(t, tunnel.TypeChallengeWithdraw, challengeValue(2))
+	hb.send(t, tunnel.TypeChallenge, challengeValue(5))
+	if m := hb.nextOf(t, tunnel.TypeChallengeServed); m.Value != challengeValue(5) {
+		t.Fatalf("served %q", m.Value)
+	}
+}
+
+// Proves SPEC §8: no value is held for, and nothing listens for, a red whose file holds no wildcard, or that is given no address, and the listener closes when Serve ends.
+func TestDNSListensOnlyWhileAWildcardIsHeld(t *testing.T) {
+	f := newWildcardFixture(t)
+	plain := newPortal(t, "plain")
+	f.load(f.goodStatement(1), f.grantFor(plain, 1, "static."+zone))
+	if f.r.DNSAddr() != "" {
+		t.Fatal("listening before Serve")
+	}
+	f.serve()
+	if f.r.DNSAddr() != "" {
+		t.Fatal("listening with no wildcard")
+	}
+	holder := newPortal(t, "holder")
+	f.load(f.goodStatement(1), f.grantFor(holder, 1, "a.w."+zone), f.grantFor(plain, 1, "static."+zone))
+	addr := f.r.DNSAddr()
+	if addr == "" {
+		t.Fatal("not listening with a wildcard")
+	}
+	f.stop()
+	if f.r.DNSAddr() != "" {
+		t.Fatal("still listening after Serve ended")
+	}
+	q := new(dns.Msg)
+	q.SetQuestion(wildcardChallengeName, dns.TypeTXT)
+	if _, _, err := (&dns.Client{Net: "tcp", Timeout: time.Second}).Exchange(q, addr); err == nil {
+		t.Fatal("the closed listener answered")
+	}
+}
+
+// Proves SPEC §8: with no address in the configuration red opens no DNS listener, whatever its grants hold.
+func TestNoDNSAddressNoListener(t *testing.T) {
+	f := newFixture(t, fixtureOpts{})
+	holder := newPortal(t, "holder")
+	f.load(f.goodStatement(1), f.grantFor(holder, 1, "a.w."+zone))
+	f.serve()
+	if f.r.DNSAddr() != "" {
+		t.Fatal("a listener without an address")
+	}
+}

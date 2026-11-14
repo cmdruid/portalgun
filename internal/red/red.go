@@ -93,6 +93,12 @@ type Config struct {
 	// Clock gives the time for the notes red keeps about each portal (when
 	// it was last connected). Nil is the system's.
 	Clock clock.Clock
+	// DNSAddr is the address, "host:port", on which red answers DNS questions
+	// for its wildcards' challenge names, over UDP and TCP. Empty means no
+	// listener. The listener is open only while Serve runs and some grant in
+	// force holds a wildcard. A port of 0 is one the system picks; Red's
+	// DNSAddr says which.
+	DNSAddr string
 	// OnNote, if not nil, is called after the notes of a portal in the file
 	// changed: its tunnel came up or ended, or a report was kept. It is
 	// called with no lock held, from the goroutine that saw the change, and
@@ -191,4 +197,18 @@ func (r *Red) Serve(ctx context.Context, ln net.Listener) error {
 // Connected reports whether the portal with this key has a tunnel up.
 func (r *Red) Connected(portal signed.PublicKey) bool {
 	return r.impl.connected(portal)
+}
+
+// DNSAddr returns the address red's DNS listener is bound to, or "" while it
+// is not open.
+func (r *Red) DNSAddr() string {
+	return r.impl.dnsAddr()
+}
+
+// DNSCounts returns how many DNS questions red has answered and refused.
+func (r *Red) DNSCounts() DNSCounts {
+	return DNSCounts{
+		Answered: r.impl.dnsCounts.answered.Load(),
+		Refused:  r.impl.dnsCounts.refused.Load(),
+	}
 }

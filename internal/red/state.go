@@ -43,6 +43,13 @@ type state struct {
 	file    *file                        // nil until the first Load
 	portals map[signed.PublicKey]*portal // the live tunnel of each portal
 	notes   map[signed.PublicKey]*note   // what red notes of each portal in the file
+	serving int                          // calls of Serve now running
+
+	// dnsMu guards dns, and is taken before mu. dns is the listener while it
+	// runs.
+	dnsMu     sync.Mutex
+	dns       *dnsListener
+	dnsCounts dnsCounts
 }
 
 // file is a pushed file in force.
@@ -179,7 +186,16 @@ func (s *state) install(p *grant.Pushed) {
 		victims []*browserConn
 	)
 	s.mu.Lock()
+	old := s.file
 	s.file = nf
+	for key, pt := range s.portals {
+		// A challenge value is kept only for the wildcard it was taken
+		// for: a portal whose grant no longer holds it, or holds another,
+		// loses what it had.
+		if pg := nf.grants[key]; pg == nil || pg.grant.Wildcard == "" || old.grantOf(key) == nil || old.grantOf(key).grant.Wildcard != pg.grant.Wildcard {
+			pt.values = nil
+		}
+	}
 	for key := range s.notes {
 		if nf.grants[key] == nil {
 			delete(s.notes, key) // a portal that leaves the file takes its notes with it
@@ -213,6 +229,7 @@ func (s *state) install(p *grant.Pushed) {
 	for _, pt := range kicks {
 		pt.kick()
 	}
+	s.syncDNS()
 	for _, rj := range p.Rejected {
 		s.log.Warn("grant left out of the pushed file", "index", rj.Index, "reason", grantReason(rj.Err))
 	}

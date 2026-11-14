@@ -40,6 +40,16 @@ func (s *state) serve(ctx context.Context, ln net.Listener) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	s.mu.Lock()
+	s.serving++
+	s.mu.Unlock()
+	s.syncDNS()
+	defer func() {
+		s.mu.Lock()
+		s.serving--
+		s.mu.Unlock()
+		s.syncDNS()
+	}()
 	srv := &server{s: s, ctx: ctx}
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()

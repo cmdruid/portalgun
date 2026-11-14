@@ -29,6 +29,7 @@ type portal struct {
 	conns   map[*browserConn]struct{}
 	byName  map[names.Name]int // open connections for each name
 	formats []int              // from the portal's hello
+	values  []heldValue        // the challenge values held for its wildcard
 }
 
 // add and remove keep the portal's connections. The caller holds state.mu.
@@ -264,6 +265,14 @@ func (s *state) receiver(pt *portal) {
 			s.mu.Lock()
 			pt.formats = formats
 			s.mu.Unlock()
+		case tunnel.TypeChallenge:
+			if s.challengeValue(pt, m.Value) {
+				s.log.Warn("tunnel closed: a challenge from a portal with no wildcard", "portal", pt.name)
+				_ = pt.tun.Close()
+				return
+			}
+		case tunnel.TypeChallengeWithdraw:
+			s.withdrawValue(pt, m.Value)
 		case tunnel.TypeReport:
 			if !reportFrom(m.Envelope, pt.key) {
 				s.log.Warn("report refused: it is not the portal's own", "portal", pt.name)
