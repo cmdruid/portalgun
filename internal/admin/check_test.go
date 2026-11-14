@@ -172,7 +172,7 @@ func (w *world) report(b *blueKey, mut func(r *grant.Report)) grant.Report {
 		Format: grant.Format, PortalKey: b.pub.String(), Time: w.nowUnix(), StateCreated: testStateCreated,
 		Grant: &g, Statement: &s,
 		Certificates: []grant.Certificate{},
-		Links:        []grant.LinkCount{}, Requests: []grant.Request{},
+		Links:        []grant.LinkCount{}, Requests: []grant.Request{}, Served: []grant.Served{}, Mapped: []grant.Mapped{},
 	}
 	if b.name == "b1" {
 		rep.Certificates = []grant.Certificate{{Name: "app.example.test", NotAfter: w.nowUnix() + 30*86400}}

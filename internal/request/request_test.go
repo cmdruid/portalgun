@@ -361,7 +361,7 @@ func TestEncodeDecode(t *testing.T) {
 // reportOf is a report that holds requests and is otherwise valid.
 func reportOf(t testing.TB, key string, qs []grant.Request) *grant.Report {
 	return &grant.Report{Format: grant.Format, PortalKey: key, Time: 1, StateCreated: 1,
-		Certificates: []grant.Certificate{}, Links: []grant.LinkCount{}, Requests: qs}
+		Certificates: []grant.Certificate{}, Links: []grant.LinkCount{}, Requests: qs, Served: []grant.Served{}, Mapped: []grant.Mapped{}}
 }
 
 func portalKey(t testing.TB) string {

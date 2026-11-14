@@ -208,6 +208,7 @@ func (f *fixture) grantSigned(p *testPortal, serial int64, signer signed.Signer,
 		if strings.HasSuffix(h, ".w."+zone) {
 			kind = grant.KindFixed
 			g.Wildcard = "w"
+			g.WildcardAccount = &grant.Account{Name: "wild", UID: 1100}
 		}
 		g.Entries = append(g.Entries, grant.Entry{Kind: kind, Name: h, Mode: grant.ModeOpen, Port: 8080})
 	}
