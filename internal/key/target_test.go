@@ -54,6 +54,8 @@ func targetRows() []struct {
 	}
 }
 
+// Proves SPEC §6 ("Proposed for phase K"): the request-target of a key is "/",
+// then 43 characters, then the path byte for byte, then an optional query.
 func TestTarget(t *testing.T) {
 	for _, c := range targetRows() {
 		t.Run(c.name, func(t *testing.T) {
