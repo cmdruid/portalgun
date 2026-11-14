@@ -175,6 +175,39 @@ func TestKeysFull(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6 ("Proposed for phase K"): a store never holds more than
+// MaxKeys keys of a name, expired ones included, so what is saved is always
+// read back whole.
+func TestKeysFullWithExpired(t *testing.T) {
+	s := NewStore()
+	r := newRand()
+	for i := 0; i < 10; i++ {
+		mustNew(t, s, nm, testEntry, 10*time.Second, 0, r)
+	}
+	later := t0.Add(time.Hour)
+	for i := 0; i < MaxKeys; i++ {
+		if _, _, err := s.New(nm, testEntry, time.Hour, 0, "", later, r); err != nil {
+			t.Fatalf("New %d: %v", i, err)
+		}
+	}
+	if n := s.Counts()[nm]; n > MaxKeys {
+		t.Fatalf("the store holds %d keys of the name", n)
+	}
+	if n := len(s.List(nm)); n > MaxKeys {
+		t.Fatalf("List returns %d keys", n)
+	}
+	d, err := Decode(s.Encode())
+	if err != nil {
+		t.Fatalf("Decode(Encode()): %v", err)
+	}
+	if n := d.Counts()[nm]; n > MaxKeys {
+		t.Fatalf("decoded %d keys", n)
+	}
+	if _, _, err := s.New(nm, testEntry, time.Hour, 0, "", later, r); !errors.Is(err, ErrKeysFull) {
+		t.Fatalf("one more: %v", err)
+	}
+}
+
 // Proves SPEC §6 ("Proposed for phase K"): a key is looked up by its hash
 // within the name asked for, under the current entry, until it expires.
 func TestCheck(t *testing.T) {

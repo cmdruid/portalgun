@@ -186,15 +186,22 @@ func (s *Store) Clone() *Store {
 // a whole number of seconds, an invalid entry or name, and a payload that is
 // not at most MaxPayload bytes of printable ASCII (0x20 to 0x7E) neither
 // beginning nor ending with a space, are all ErrOptions. A name that has
-// MaxKeys keys live at now gets no more (ErrKeysFull): nothing is ended to
-// make room.
+// MaxKeys keys live at now gets no more (ErrKeysFull): no live key is ended
+// to make room, but when the name holds MaxKeys keys, those that have expired
+// at now are removed first.
 func (s *Store) New(name string, e Entry, ttl, maxTTL time.Duration, payload string, now time.Time, rand io.Reader) (Secret, Key, error) {
 	if !validName(name) || !e.Valid() || !validPayload(payload) ||
 		ttl < 0 || maxTTL < 0 || ttl%time.Second != 0 || maxTTL%time.Second != 0 ||
 		(maxTTL > 0 && ttl > maxTTL) {
 		return Secret{}, Key{}, ErrOptions
 	}
-	if s.liveCount(name, now) >= MaxKeys {
+	if s.Counts()[name] >= MaxKeys {
+		// Keys that have expired are ended to make room, so that the
+		// store never holds more than MaxKeys of a name and what is saved
+		// is read back whole.
+		s.pruneName(name, now)
+	}
+	if s.Counts()[name] >= MaxKeys {
 		return Secret{}, Key{}, ErrKeysFull
 	}
 	if ttl == 0 {
@@ -233,8 +240,9 @@ func (s *Store) Check(name string, h Hash, current Entry, now time.Time) (Key, b
 	return k, true
 }
 
-// List returns the keys held for name, in ascending order of ID. Keys that
-// have expired stay listed until Prune removes them.
+// List returns the keys held for name, in ascending order of ID: at most
+// MaxKeys. Keys that have expired stay listed until Prune (or a New that
+// needs the room) removes them.
 func (s *Store) List(name string) []Key {
 	var out []Key
 	for _, k := range s.keys {
@@ -304,14 +312,13 @@ func (s *Store) Counts() map[string]int {
 	return out
 }
 
-func (s *Store) liveCount(name string, now time.Time) int {
-	n := 0
-	for _, k := range s.keys {
-		if k.Name == name && k.live(now) {
-			n++
+// pruneName removes the keys of name that have expired at now.
+func (s *Store) pruneName(name string, now time.Time) {
+	for h, k := range s.keys {
+		if k.Name == name && !k.live(now) {
+			delete(s.keys, h)
 		}
 	}
-	return n
 }
 
 func (s *Store) idUsed(id string) bool {
