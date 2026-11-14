@@ -94,6 +94,49 @@ func TestRunHTTPBindFailure(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8: the DNS address is one IP address and a port, never all
+// addresses or a name; an address that cannot be bound is found at start; each
+// refusal is one fixed line, exit status 1, before anything is bound.
+func TestRunDNSAddress(t *testing.T) {
+	admin := newAdmin(t)
+	state := filepath.Join(t.TempDir(), "state")
+	if code, _, errText := run(context.Background(), env(nil), "", "init", "--zone", zoneName, "--admin-key", admin.Public().String(), "--state", state); code != 0 {
+		t.Fatalf("init: %d %q", code, errText)
+	}
+	spool := filepath.Join(t.TempDir(), "spool")
+	const bad = "portal-red: the DNS address must be one IP address and a port, not all addresses\n"
+	for _, addr := range []string{":53", "0.0.0.0:53", "[::]:53", "localhost:53", "127.0.0.1", "127.0.0.1:0", "[fe80::1%lo]:53", "SECRET:53"} {
+		code, out, errText := run(context.Background(), env(nil), "", "run", "--state", state, "--spool", spool,
+			"--listen", "127.0.0.1:0", "--listen-http", "", "--listen-dns", addr)
+		if code != 1 || out != "" || errText != bad {
+			t.Errorf("%q: %d %q %q", addr, code, out, errText)
+		}
+	}
+	busy, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	code, out, errText := run(context.Background(), env(nil), "", "run", "--state", state, "--spool", spool,
+		"--listen", "127.0.0.1:0", "--listen-http", "", "--listen-dns", busy.LocalAddr().String())
+	if code != 1 || out != "" || errText != "portal-red: cannot listen on the address given for DNS\n" {
+		t.Fatalf("busy: %d %q %q", code, out, errText)
+	}
+	// A good address: the service runs, and stops cleanly.
+	free, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.LocalAddr().String()
+	_ = free.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if code, _, errText := run(ctx, env(nil), "", "run", "--state", state, "--spool", spool,
+		"--listen", "127.0.0.1:0", "--listen-http", "", "--listen-dns", addr); code != 0 {
+		t.Fatalf("a good address: %d %q", code, errText)
+	}
+}
+
 // Proves SPEC §9: a command line that is wrong is refused with a fixed line
 // that repeats none of it.
 func TestUsageRefusals(t *testing.T) {

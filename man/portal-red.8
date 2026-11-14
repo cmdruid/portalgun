@@ -7,7 +7,7 @@ portal\-red \- the public host of portalgun
 .B portal\-red init \-\-zone \fIzone\fB \-\-admin\-key \fIkey\fB [\-\-state \fIdir\fB]
 .B "           [\-\-new\-key]"
 .B portal\-red run [\-\-state \fIdir\fB] [\-\-spool \fIdir\fB] [\-\-listen \fIaddr\fB]
-.B "           [\-\-listen\-http \fIaddr\fB]"
+.B "           [\-\-listen\-http \fIaddr\fB] [\-\-listen\-dns \fIaddr\fB]"
 .B portal\-red receive [\-\-spool \fIdir\fB]
 .fi
 .SH DESCRIPTION
@@ -32,7 +32,7 @@ reads it with
 The operator runs no command on red in daily use.
 .PP
 The service runs under an account of its own, never as root.
-Its unit lets it bind privileged ports, such as 80 and 443.
+Its unit lets it bind privileged ports, such as 53, 80 and 443.
 .SH COMMANDS
 .TP
 .B init
@@ -59,6 +59,26 @@ and on the address of
 (default
 .BR :80 )
 for a redirect from plain HTTP to HTTPS, which an empty value turns off.
+With
+.BR \-\-listen\-dns ,
+one IP address and a port, such as
+.BR 203.0.113.7:53 ,
+it answers DNS over UDP and TCP on exactly that address, and only while
+some grant holds a wildcard: the challenge name
+.BI _acme\-challenge. label . zone
+of each wildcard, for its certificate, and nothing else.
+There is no default, and the unspecified address is refused: a local
+resolver may hold port 53 elsewhere on the machine.
+Without it red answers no DNS, and a grant with a wildcard is logged once as
+one whose wildcards cannot get certificates.
+The responder answers each source (an IPv4 address, or an IPv6 /64) at most
+20 times a second, and beyond that gives a truncated answer over UDP and
+closes a TCP connection; it holds at most 64 TCP connections, 4 from one
+source, each for at most 5 seconds or 8 questions.
+It never answers a response, an update or a notify, refuses ANY and zone
+transfers, offers no recursion, ignores EDNS, and sends no answer longer than
+512 bytes, nor one without records longer than its question.
+It logs nothing of a question; it counts them.
 It watches the spool directory for pushed files.
 It stops cleanly on SIGINT and SIGTERM.
 .TP

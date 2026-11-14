@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -47,6 +48,7 @@ const (
 
 const usage = `usage: portal-red init --zone <zone> --admin-key <key> [--state <dir>] [--new-key]
        portal-red run [--state <dir>] [--spool <dir>] [--listen <addr>] [--listen-http <addr>]
+                      [--listen-dns <addr>]
        portal-red receive [--spool <dir>]
 `
 
@@ -147,15 +149,25 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
-	var stateDir, spool, listen, listenHTTP string
+	var stateDir, spool, listen, listenHTTP, listenDNS string
 	ok := parse("run", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&stateDir, "state", DefaultState, "")
 		fs.StringVar(&spool, "spool", DefaultSpool, "")
 		fs.StringVar(&listen, "listen", DefaultListen, "")
 		fs.StringVar(&listenHTTP, "listen-http", DefaultListenHTTP, "")
+		// No default: without it red answers no DNS (SPEC §8).
+		fs.StringVar(&listenDNS, "listen-dns", "", "")
 	})
 	if !ok || stateDir == "" || spool == "" || listen == "" {
 		return usageError(stderr)
+	}
+	if listenDNS != "" {
+		if !dnsAddress(listenDNS) {
+			return fail(stderr, "the DNS address must be one IP address and a port, not all addresses")
+		}
+		if !canBindDNS(listenDNS) {
+			return fail(stderr, "cannot listen on the address given for DNS")
+		}
 	}
 	dir, err := statedir.Open(stateDir)
 	if err != nil {
@@ -174,7 +186,7 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, HTTPListener: httpLn, Log: log})
+	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, HTTPListener: httpLn, DNSAddr: listenDNS, Log: log})
 	switch {
 	case err == nil:
 		return exitOK
@@ -182,6 +194,32 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		return fail(stderr, "the state directory is not initialised; run init first")
 	}
 	return fail(stderr, "the service stopped")
+}
+
+// dnsAddress reports whether s names exactly one address to answer DNS on:
+// an IP address literal, not the unspecified address, with a port that is not
+// 0. The responder must listen on the public address alone, since a local
+// resolver may hold port 53 elsewhere on the machine (SPEC §8).
+func dnsAddress(s string) bool {
+	ap, err := netip.ParseAddrPort(s)
+	return err == nil && !ap.Addr().IsUnspecified() && ap.Addr().Zone() == "" && ap.Port() != 0
+}
+
+// canBindDNS reports whether addr can be bound for UDP and TCP now. Red binds
+// it only while a grant holds a wildcard; this finds an address that cannot be
+// bound at start, as port 80's is found.
+func canBindDNS(addr string) bool {
+	pc, err := net.ListenPacket("udp", addr)
+	if err != nil {
+		return false
+	}
+	defer pc.Close()
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
 }
 
 func cmdReceive(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {

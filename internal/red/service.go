@@ -46,6 +46,11 @@ type ServiceConfig struct {
 	// (ServeRedirect), from the start, whether or not a file has been
 	// loaded. RunService closes it when it returns.
 	HTTPListener net.Listener
+	// DNSAddr is Config.DNSAddr: the one address, "host:port", on which red
+	// answers DNS questions for its wildcards' challenge names while some
+	// grant holds a wildcard. Empty means none, and wildcards then get no
+	// certificates.
+	DNSAddr string
 	// Poll is how often the spool is looked at. Default 250 ms.
 	Poll time.Duration
 	// Tunnel holds the tunnel's timers.
@@ -152,6 +157,7 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 		Tunnel:       cfg.Tunnel,
 		Log:          log,
 		Clock:        cfg.Clock,
+		DNSAddr:      cfg.DNSAddr,
 		OnNote:       rec.mark,
 	})
 	if err != nil {

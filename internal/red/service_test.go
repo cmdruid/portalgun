@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -13,10 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
+
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/signed"
 	statedir "github.com/cmdruid/portalgun/internal/state"
+	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 var fastPush = push.Options{Poll: 2 * time.Millisecond, Wait: within}
@@ -37,6 +41,8 @@ type host struct {
 	// withHTTP gives the service a port 80 listener, at httpAddr.
 	withHTTP bool
 	httpAddr string
+	// dnsAddr is given to the service as its DNS address.
+	dnsAddr string
 }
 
 func newHost(t *testing.T) *host {
@@ -84,7 +90,7 @@ func (h *host) run() {
 		h.done <- RunService(ctx, ServiceConfig{
 			State: h.state, Spool: h.spool, Listener: ln, HTTPListener: httpLn, Poll: 2 * time.Millisecond,
 			Tunnel: fastTunnel(), HelloTimeout: 3 * time.Second, Log: newLogger(h.log),
-			Clock: h.clock, StatusEvery: h.statusEvery,
+			Clock: h.clock, StatusEvery: h.statusEvery, DNSAddr: h.dnsAddr,
 		})
 	}()
 	h.t.Cleanup(h.stopService)
@@ -418,6 +424,38 @@ func TestRunServiceNotInitialised(t *testing.T) {
 	err = RunService(context.Background(), ServiceConfig{State: dir, Spool: t.TempDir(), Listener: ln})
 	if !errors.Is(err, ErrNotInitialised) {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// Proves SPEC §8: the service answers DNS on exactly the address it is given, once a grant holds a wildcard; given none, it says once that wildcards cannot get certificates.
+func TestServiceDNSAddress(t *testing.T) {
+	port, err := testutil.QuietPort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHost(t)
+	h.dnsAddr = fmt.Sprintf("127.0.0.1:%d", port)
+	h.run()
+	p := newPortal(t, "alpha")
+	if a := h.push(h.file(h.goodStatement(1), h.grantFor(p, 1, "a.w.example.test"))); a.Result != push.Accepted || len(a.LeftOut) != 0 {
+		t.Fatalf("answer %+v", a)
+	}
+	q := new(dns.Msg)
+	q.SetQuestion("www.example.test.", dns.TypeA)
+	testutil.Eventually(t, within, "red to answer on its DNS address", func() bool {
+		in, _, err := (&dns.Client{Net: "udp", Timeout: time.Second}).Exchange(q, h.dnsAddr)
+		return err == nil && in.Rcode == dns.RcodeRefused
+	})
+
+	quiet := newHost(t)
+	quiet.run()
+	if a := quiet.push(quiet.file(quiet.goodStatement(1), quiet.grantFor(p, 1, "a.w.example.test"))); a.Result != push.Accepted {
+		t.Fatalf("answer %+v", a)
+	}
+	const line = "no DNS address given, so wildcards cannot get certificates"
+	testutil.Eventually(t, within, "the line logged", func() bool { return strings.Contains(quiet.log.String(), line) })
+	if n := strings.Count(quiet.log.String(), line); n != 1 {
+		t.Fatalf("logged %d times", n)
 	}
 }
 
