@@ -29,9 +29,9 @@ var (
 	// ErrRequestPort: the port is a privileged one.
 	ErrRequestPort = errors.New("blue: that port cannot be asked for")
 	// ErrPortNotYours: the caller's socket did not take blue's connection
-	// to 127.0.0.1 on the port, or another account also listens on the
-	// port, or blue could not read the machine's sockets to know.
-	ErrPortNotYours = errors.New("blue: the caller is not the only account listening on that port")
+	// to 127.0.0.1 on the port (another account's did, or nothing did), or
+	// blue could not read the machine's sockets to know.
+	ErrPortNotYours = errors.New("blue: another account, or none, takes connections to 127.0.0.1 on that port")
 	// ErrNameAskedFor: the name already has a pending request.
 	ErrNameAskedFor = errors.New("blue: the name already has a pending request")
 	// ErrTooManyRequests: the caller has four pending requests, or the
@@ -71,8 +71,8 @@ const (
 //   - a port below 1024 (ErrRequestPort);
 //   - a caller that is not the one listening on the port: blue connects to
 //     127.0.0.1 on the port, and the socket that took the connection must
-//     be the caller's, and every socket listening on the port, on any
-//     address, too (portRule; ErrPortNotYours, also when nothing takes the
+//     be the caller's; a socket listening on another address of the port
+//     is not judged (portRule; ErrPortNotYours, also when nothing takes the
 //     connection, the tables cannot be read, or the connection's other end
 //     is not found in them);
 //   - a name with a pending request (ErrNameAskedFor);

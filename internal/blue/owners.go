@@ -14,13 +14,12 @@ import (
 type ownerState int
 
 const (
-	// ownerHere: the owner's service takes connections on the port, alone.
+	// ownerHere: the owner's service takes connections on the port.
 	ownerHere ownerState = iota
 	// ownerNobody: nothing took blue's connection to 127.0.0.1 on the port:
 	// the service is down. Nobody else has the port either.
 	ownerNobody
-	// ownerOther: another account's socket took blue's connection, or
-	// another account also listens on the port.
+	// ownerOther: another account's socket took blue's connection.
 	ownerOther
 	// ownerUnknown: the machine's sockets could not be read, or blue's
 	// connection was never seen in them: who has the port is not known.

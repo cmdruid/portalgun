@@ -234,8 +234,8 @@ const (
 	ReasonTooManyLinks = "too many links"
 	// ReasonNoSuchLink: the name has no link of that identifier.
 	ReasonNoSuchLink = "no such link"
-	// ReasonPortNotYours: the caller is not the one account listening on
-	// the port, alone, for connections to 127.0.0.1.
+	// ReasonPortNotYours: the socket that takes connections to
+	// 127.0.0.1 on the port is not the caller's.
 	ReasonPortNotYours = "port not yours"
 	// ReasonPortNotAllowed: the port is a privileged one.
 	ReasonPortNotAllowed = "port not allowed"

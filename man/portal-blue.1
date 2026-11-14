@@ -642,8 +642,9 @@ The port rule: blue refuses the request unless the asking account is the one
 listening on the port.
 Blue connects to 127.0.0.1 on the port, as it does when it forwards, and
 sends nothing: the socket that takes the connection must belong to the
-asking account, and every socket that listens on the port, on any address,
-must belong to it too.
+asking account.
+A socket listening on another address of the port is not judged: only the
+one that takes blue's own connection to 127.0.0.1 is.
 A port where nothing takes the connection within two seconds is refused.
 So an account can ask only for a service it is running, and cannot have a
 name pointed at another account's service.
@@ -710,8 +711,7 @@ Only the wildcard's account can map, and only to a port in the block on
 which its own service takes connections, by the port rule of
 .BR register :
 blue connects to 127.0.0.1 on the port and sends nothing, and the socket
-that takes the connection, and every socket listening on the port, must be
-that account's.
+that takes the connection must be that account's.
 A port that another name of the portal leads to is refused.
 Several random names may be mapped to one port.
 A random name is always

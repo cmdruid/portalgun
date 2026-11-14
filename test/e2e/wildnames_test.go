@@ -44,7 +44,7 @@ const (
 // The lines portal-blue prints for map, as the operator reads them.
 const (
 	wnMapNotAllowed = "portal-blue: this account may not do that: only the wildcard's account maps its random names, and root and the service's own account may only unmap them\n"
-	wnPortNotMine   = "portal-blue: only the wildcard's account, when its service is listening on that port alone, can map a random name to it"
+	wnPortNotMine   = "portal-blue: only the wildcard's account, when its service takes connections on that port, can map a random name to it"
 	wnLinkNotMine   = "portal-blue: this account may not manage links for that name\n"
 	wnWarning       = "Warning: a service that trusts local callers is now exposed to the whole internet.\n"
 )

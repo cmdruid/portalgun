@@ -153,7 +153,7 @@ func TestMapRefusalFor(t *testing.T) {
 		{blue.ErrPortOutsideBlock, control.ReasonPortOutsideBlock},
 		// Proves SPEC §8: a port another entry leads to is "port leads to another name".
 		{blue.ErrPortOtherName, control.ReasonPortOtherName},
-		// Proves SPEC §8: a port the caller's service does not take connections on alone is "port not yours".
+		// Proves SPEC §8: a port the caller's service does not take connections on is "port not yours".
 		{blue.ErrPortNotYours, control.ReasonPortNotYours},
 		// Proves SPEC §8: a change not saved is "could not be saved".
 		{blue.ErrMapNotSaved, control.ReasonNotSaved},

@@ -20,7 +20,7 @@ const (
 	mapNotRandom   = "that name is not a random name of this portal"
 	mapOutside     = "that port is outside the block of ports granted for the random names"
 	mapOtherName   = "another name of this portal already leads to that port"
-	mapPortNotMine = "only the wildcard's account, when its service is listening on that port alone, can map a random name to it: the service must take connections to 127.0.0.1 on that port, and no other account may listen on that port, on any address"
+	mapPortNotMine = "only the wildcard's account, when its service takes connections on that port, can map a random name to it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's"
 	mapNotSaved    = "the service could not save the mapping, so none was made"
 	unmapNotSaved  = "the mapping has ended, but the service could not save that: it would come back if the service restarted, and the service has raised its alarm"
 )

@@ -104,7 +104,7 @@ func TestRegisterUsage(t *testing.T) {
 // Proves SPEC §6 and §9: each refusal of `register` and `register
 // --cancel` is a fixed sentence, exit 1, nothing on standard output; "port
 // not yours" says plainly that only the account whose service listens on
-// the port, alone, can ask.
+// the port can ask.
 func TestRegisterRefusals(t *testing.T) {
 	for _, c := range []struct {
 		reason string
@@ -133,7 +133,7 @@ func TestRegisterRefusals(t *testing.T) {
 			t.Errorf("%s: exit %d, %q, %q", c.reason, r.code, r.stdout, r.stderr)
 		}
 	}
-	if !strings.Contains(registerPortNotMe, "only the account whose service is listening on that port, alone, can ask for a name for it") {
+	if !strings.Contains(registerPortNotMe, "only the account whose service takes connections on that port can ask for a name for it") {
 		t.Fatal("the sentence for a port not the caller's does not say who may ask")
 	}
 	// Proves SPEC §10: an answer of the wrong kind is not taken for success.
@@ -154,7 +154,7 @@ func TestRequestRefusalFor(t *testing.T) {
 		{blue.ErrRequestName, control.ReasonNameNotAllowed},
 		// Proves SPEC §6: a privileged port is "port not allowed".
 		{blue.ErrRequestPort, control.ReasonPortNotAllowed},
-		// Proves SPEC §6: a port the caller is not alone listening on is "port not yours".
+		// Proves SPEC §6: a port whose connection the caller's socket does not take is "port not yours".
 		{blue.ErrPortNotYours, control.ReasonPortNotYours},
 		// Proves SPEC §6: a name already asked for is "name already asked for".
 		{blue.ErrNameAskedFor, control.ReasonNameAskedFor},

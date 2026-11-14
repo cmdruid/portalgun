@@ -239,37 +239,33 @@ const (
 	// read. A reading of the tables can pass over a row (a socket listed
 	// before it closed between two reads), so the tables are read again.
 	portUnseen portAnswer = iota
-	// portYours: the asker took blue's connection, and every socket
-	// listening on the port is the asker's.
+	// portYours: the asker's socket took blue's connection.
 	portYours
-	// portNotYours: another account took blue's connection, or another
-	// account also listens on the port.
+	// portNotYours: another account's socket took blue's connection.
 	portNotYours
 )
 
 // portRule is the rule of who may ask for a name for a port, over one
 // reading of the tables (SPEC §6, "A name's account": blue refuses the
-// request unless the asking account is the one listening on that port).
-// Blue has connected to 127.0.0.1:port, as it does when it forwards, and
-// near is its own end of that connection. Two conditions must hold:
-//
-//  1. The other end of that connection, the row whose local address and
-//     port are 127.0.0.1:port (or the same mapped into IPv6) and whose
-//     remote address and port are near, is the asker's. That socket was
-//     made by the listener that took the connection and carries its
-//     owner's number, while it waits to be accepted too. No other row can
-//     pass for it: another account would need a socket with exactly those
-//     four values, and it can neither bind 127.0.0.1:port while the
-//     owner's listener holds it (the kernel refuses the address in use,
-//     and shares a port with SO_REUSEPORT only between sockets of one
-//     account) nor make a second socket of a pair of ends already in use
-//     by blue's connection. Every such row must be the asker's; with none,
-//     the answer is portUnseen.
-//  2. Every socket listening on port, on any address, is the asker's.
-//
-// The first condition alone decides who takes connections to 127.0.0.1;
-// it does not rest on the reading being complete, since a row passed over
-// only makes the answer portUnseen. It is a pure function.
+// request unless the socket that takes blue's own connection to
+// 127.0.0.1 on that port is the asker's). Blue has connected to
+// 127.0.0.1:port, as it does when it forwards, and near is its own end of
+// that connection. The other end of that connection, the row whose local
+// address and port are 127.0.0.1:port (or the same mapped into IPv6) and
+// whose remote address and port are near, must be the asker's. That socket
+// was made by the listener that took the connection and carries its
+// owner's number, while it waits to be accepted too. No other row can pass
+// for it: another account would need a socket with exactly those four
+// values, and it can neither bind 127.0.0.1:port while the owner's
+// listener holds it (the kernel refuses the address in use, and shares a
+// port with SO_REUSEPORT only between sockets of one account) nor make a
+// second socket of a pair of ends already in use by blue's connection.
+// Every such row must be the asker's; with none, the answer is
+// portUnseen. Only that socket is judged: a socket listening on another
+// address of the port never takes blue's connection, and what is listening
+// is not read at all. The answer does not rest on the reading being
+// complete, since a row passed over only makes the answer portUnseen. It is
+// a pure function.
 func portRule(socks []Socket, port int, near netip.AddrPort, asker uint32) portAnswer {
 	lo := netip.AddrFrom4([4]byte{127, 0, 0, 1})
 	found := false
@@ -286,11 +282,6 @@ func portRule(socks []Socket, port int, near netip.AddrPort, asker uint32) portA
 	if !found {
 		return portUnseen
 	}
-	for _, s := range socks {
-		if s.State == TCPListen && s.Port == port && s.UID != asker {
-			return portNotYours
-		}
-	}
 	return portYours
 }
 
@@ -306,7 +297,7 @@ const (
 // did not finish before its contexts ended; a fixed word.
 const portReasonUnfinished = "the check did not finish in time"
 
-// portCheck judges whether asker is the one listening on port (portRule):
+// portCheck judges whether the socket that takes blue's connection to port is asker's (portRule):
 // it connects to 127.0.0.1:port by dial within wait, reads the tables by
 // sockets up to portReadings times while the connection is open, and closes
 // the connection having sent nothing. It returns true, or false and the
@@ -331,7 +322,8 @@ func filtered(sockets func() ([]Socket, error)) tableReader {
 		if err != nil {
 			return nil, err
 		}
-		return slices.DeleteFunc(socks, func(s Socket) bool { return !q.keep(s) }), nil
+		// A new slice: socks may be the caller's own, not to be changed.
+		return slices.DeleteFunc(slices.Clone(socks), func(s Socket) bool { return !q.keep(s) }), nil
 	}
 }
 
@@ -385,8 +377,7 @@ func openPort(ctx context.Context, dial func(context.Context, int) (net.Conn, er
 // readings in all) only for those whose connection's other end was not
 // seen; then it closes every connection, having sent nothing. Each reading
 // keeps only the rows portRule looks at for the ports still to judge: the
-// listeners on them, and the rows whose remote end is one of blue's own
-// connections. Its answer for each of ats is the reason portCheck would
+// rows whose remote end is one of blue's own connections. Its answer for each of ats is the reason portCheck would
 // give, "" for yours; a port whose check did not finish, its opening cut
 // short by dialCtx or its readings by readCtx, has portReasonUnfinished. It
 // also returns the ports whose opening was slow (portOpening.slow).
@@ -500,8 +491,8 @@ func readSocketTables() ([]Socket, error) {
 	return readTablesAt(context.Background(), tcp4Table, tcp6Table, nil)
 }
 
-// tableQuery is what a reading of the tables keeps: the rows on ports, the
-// listening ones and those whose remote end is one of near.
+// tableQuery is what a reading of the tables keeps: the rows on ports whose
+// remote end is one of near (the other ends of blue's own connections).
 type tableQuery struct {
 	ports map[int]bool
 	near  map[netip.AddrPort]bool
@@ -515,7 +506,7 @@ func (q *tableQuery) keep(s Socket) bool {
 	if !q.ports[s.Port] {
 		return false
 	}
-	return s.State == TCPListen || q.near[netip.AddrPortFrom(s.Remote.Unmap(), uint16(s.RemotePort))]
+	return s.State != TCPListen && q.near[netip.AddrPortFrom(s.Remote.Unmap(), uint16(s.RemotePort))]
 }
 
 // readTablesAt reads the tables at v4Path and v6Path (scanSocketTable),

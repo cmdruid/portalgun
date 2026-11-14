@@ -202,7 +202,7 @@ func TestSocketTableFlooded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the flooded table: %v", err)
 	}
-	if len(socks) != 2 || portRule(socks, 631, near, 0) != portYours {
+	if len(socks) != 1 || portRule(socks, 631, near, 0) != portYours {
 		t.Fatalf("kept %d rows: %v", len(socks), socks)
 	}
 	bad := floodedTable(140000, tcp4Listen, tcp4Taken, "  99: not a row")
@@ -258,7 +258,7 @@ func TestPortRule(t *testing.T) {
 		asker uint32
 		want  portAnswer
 	}{
-		// Proves SPEC §6 (review of phase B): the asker's socket took blue's connection to 127.0.0.1 and the asker alone listens on the port: the port is the asker's.
+		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's.
 		{"taken by the asker", []Socket{l("127.0.0.1", me), taken(me), blueEnd}, me, portYours},
 		// Proves SPEC §6 (review of phase B): the asker's socket took the connection while the listener does not appear in the reading: the connection decides.
 		{"taken, listener passed over", []Socket{taken(me), blueEnd}, me, portYours},
@@ -268,10 +268,14 @@ func TestPortRule(t *testing.T) {
 		{"taken by another, its listener passed over", []Socket{l("::", me), taken(other), blueEnd}, me, portNotYours},
 		// Proves SPEC §6 (review of phase B): the other end of the connection not among the rows read is neither answer: the tables are read again.
 		{"not found", []Socket{l("127.0.0.1", me), l("::", me), blueEnd}, me, portUnseen},
-		// Proves SPEC §6 (review of phase B): the asker took the connection but another account also listens on the port, on another address: refused.
-		{"another listens on ::1", []Socket{l("127.0.0.1", me), l("::1", other), taken(me), blueEnd}, me, portNotYours},
-		// Proves SPEC §6 (review of phase B): the asker took the connection but another account listens on 0.0.0.0: refused.
-		{"another listens on 0.0.0.0", []Socket{l("127.0.0.1", me), l("0.0.0.0", other), taken(me), blueEnd}, me, portNotYours},
+		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's, whatever another account listens on, on another address.
+		{"another listens on ::1", []Socket{l("127.0.0.1", me), l("::1", other), taken(me), blueEnd}, me, portYours},
+		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's, though another account listens on 127.0.0.2 or a LAN address.
+		{"another listens on 127.0.0.2 and a LAN address", []Socket{l("127.0.0.1", me), l("127.0.0.2", other), l("192.168.1.5", other), taken(me), blueEnd}, me, portYours},
+		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's, though another account's listener on 0.0.0.0 is not the one that took it.
+		{"another listens on 0.0.0.0", []Socket{l("127.0.0.1", me), l("0.0.0.0", other), taken(me), blueEnd}, me, portYours},
+		// Proves SPEC §6: the socket that takes blue's own connection decides, whoever else listens: another account's socket took it, the asker's listener on another address does not help.
+		{"taken by another, asker on 127.0.0.2", []Socket{l("127.0.0.2", me), l("0.0.0.0", other), taken(other), blueEnd}, me, portNotYours},
 		// Proves SPEC §6 (review of phase B): a row with the right ports but another remote address is not the connection's other end.
 		{"another remote address", []Socket{l("127.0.0.1", me), {Addr: addr("127.0.0.1"), Port: 8080, Remote: addr("127.0.0.2"), RemotePort: 50000, State: TCPEstablished, UID: me}, blueEnd}, me, portUnseen},
 		// Proves SPEC §6 (review of phase B): a row with the right addresses but another remote port is not the connection's other end.
@@ -574,7 +578,9 @@ func TestRegisterRefusals(t *testing.T) {
 	w.listen(1023, ownerUID)
 	both := append(append([]Socket{}, *w.socks.Load()...),
 		listening("127.0.0.1", 9100, ownerUID), listening("0.0.0.0", 9100, otherUID),
-		listening("::", 9101, otherUID))
+		listening("::", 9101, otherUID),
+		// 9102: the asker's socket takes the connection; another account listens on other addresses.
+		listening("127.0.0.1", 9102, ownerUID), listening("127.0.0.2", 9102, otherUID), listening("::1", 9102, otherUID))
 	w.socks.Store(&both)
 	for _, tc := range []struct {
 		what   string
@@ -616,14 +622,21 @@ func TestRegisterRefusals(t *testing.T) {
 		{"nobody listens", ownerUID, "a.example.test", 8081, grant.ModeLink, ErrPortNotYours},
 		// Proves SPEC §6: a port another account listens on is refused.
 		{"another's port", otherUID, "a.example.test", 8080, grant.ModeLink, ErrPortNotYours},
-		// Proves SPEC §6: a port the asker shares with another account is refused.
-		{"shared port", ownerUID, "a.example.test", 9100, grant.ModeLink, ErrPortNotYours},
 		// Proves SPEC §6 (review of phase B): a port where only another account's socket takes the connection to 127.0.0.1 is refused, whoever else listens.
 		{"taken by another", ownerUID, "a.example.test", 9101, grant.ModeLink, ErrPortNotYours},
 	} {
 		id, err := w.blue.Register(tc.caller, mustName(t, tc.name), tc.port, tc.mode)
 		if err != tc.want || id != "" {
 			t.Errorf("%s: %q, %v; want %v", tc.what, id, err, tc.want)
+		}
+	}
+	// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's: a bystander listening on another address of the port (127.0.0.2, ::1, or 0.0.0.0 beside the asker's 127.0.0.1) does not refuse the request.
+	for _, port := range []int{9100, 9102} {
+		if _, err := w.blue.Register(ownerUID, mustName(t, "a.example.test"), port, grant.ModeLink); err != nil {
+			t.Fatalf("port %d with a bystander on another address: %v", port, err)
+		}
+		if err := w.blue.CancelRequest(ownerUID, mustName(t, "a.example.test")); err != nil {
+			t.Fatal(err)
 		}
 	}
 	// Proves SPEC §6: when the machine's sockets cannot be read, a request is refused and the log says why.

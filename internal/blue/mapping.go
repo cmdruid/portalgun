@@ -238,7 +238,7 @@ func mayUnmap(g *grant.Grant, caller, self uint32, passwd []byte) mapVerdict {
 //   - a name that is not a random name of the grant (ErrNotRandomName);
 //   - a port outside the grant's block (ErrPortOutsideBlock);
 //   - a port a static or fixed entry leads to (ErrPortOtherName);
-//   - a port the caller's service does not take connections on, alone
+//   - a port the caller's service does not take connections on
 //     (ErrPortNotYours: portCheck, as for register).
 //
 // A random name already mapped is mapped again to port. Several random names

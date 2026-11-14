@@ -426,7 +426,7 @@ func TestMapWho(t *testing.T) {
 	w := startMaps(t, nil)
 	a, b := mustName(t, randA), mustName(t, randB)
 	w.listen(w.port+1, otherUID)
-	both := append(append([]Socket{}, *w.socks.Load()...), listening("127.0.0.1", w.port+3, ownerUID), listening("::", w.port+3, otherUID))
+	both := append(append([]Socket{}, *w.socks.Load()...), listening("127.0.0.2", w.port+3, ownerUID), listening("127.0.0.1", w.port+3, otherUID))
 	w.socks.Store(&both)
 	issued, _ := w.fake.counts()
 	w.handshakeFails(randA)
@@ -455,8 +455,8 @@ func TestMapWho(t *testing.T) {
 		{"another's port", ownerUID, randA, w.port + 1, ErrPortNotYours},
 		// Proves SPEC §8: a port in the block nothing listens on is refused.
 		{"nothing listens", ownerUID, randA, w.port + 2, ErrPortNotYours},
-		// Proves SPEC §8: a port the account shares with another account is refused.
-		{"shared port", ownerUID, randA, w.port + 3, ErrPortNotYours},
+		// Proves SPEC §8: a port where another account's socket takes blue's connection is refused, whatever the asker listens on, on another address.
+		{"another takes it, asker elsewhere", ownerUID, randA, w.port + 3, ErrPortNotYours},
 	} {
 		if err := w.blue.Map(tc.caller, mustName(t, tc.name), tc.port); err != tc.want {
 			t.Errorf("%s: %v; want %v", tc.what, err, tc.want)
@@ -851,6 +851,28 @@ func TestMappingEndsByGrant(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join(w.blue.impl.cfg.State.Path(), mappingsFile))
 			return err == nil && strings.Contains(string(b), randA) != tc.ends
 		})
+	}
+}
+
+// Proves SPEC §8: the owner of a port is the account whose socket takes blue's own connection to 127.0.0.1 on it: a bystander listening on another address of a port (127.0.0.2, ::1, 0.0.0.0 beside the owner's 127.0.0.1) does not refuse a mapping, does not end it in the pass, and does not hold a fixed name.
+func TestBystanderOnAnotherAddress(t *testing.T) {
+	w := startMaps(t, nil)
+	p := w.blue.impl
+	more := append([]Socket{}, *w.socks.Load()...)
+	for _, port := range []int{w.port, w.fixedPort} {
+		more = append(more, listening("127.0.0.2", port, otherUID), listening("::1", port, otherUID), listening("0.0.0.0", port, otherUID))
+	}
+	w.socks.Store(&more)
+	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
+		t.Fatalf("a bystander on other addresses refused the mapping: %v", err)
+	}
+	p.ownersPass()
+	p.ownersPass()
+	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
+		t.Fatalf("a bystander on other addresses: %v, %v", w.mapped(), w.blue.Serving())
+	}
+	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 0 || raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 0 {
+		t.Fatalf("an alarm for a bystander: %q", w.log.all())
 	}
 }
 
