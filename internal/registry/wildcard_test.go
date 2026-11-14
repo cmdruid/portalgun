@@ -246,11 +246,11 @@ func TestAddFixedRules(t *testing.T) {
 	bad("x.apps.example.test", grant.ModeOpen, 8081, ErrExists)
 	bad("a.b.apps.example.test", grant.ModeOpen, 8081, ErrInvalid)
 	bad("Y.apps.example.test", grant.ModeOpen, 8081, ErrInvalid)
-	bad("y.apps.example.test", "key", 8081, ErrInvalid)
+	bad("y.apps.example.test", "keys", 8081, ErrInvalid)
 	bad("y.apps.example.test", grant.ModeOpen, 0, ErrInvalid)
 	bad("y.other.example.test", grant.ModeOpen, 8081, ErrInvalid)
 	// Proves SPEC §8: names with one owner may share a port; another owner's port is refused.
-	if err := r.AddFixed("z.apps.example.test", grant.ModeOpen, 8080, 10); err != nil {
+	if err := r.AddFixed("z.apps.example.test", grant.ModeLink, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 9000, &grant.Account{Name: "other", UID: 1002}, 10); err != nil {
@@ -260,7 +260,7 @@ func TestAddFixedRules(t *testing.T) {
 	if err := r.AddName("shop2.example.test", "blue1", grant.ModeOpen, 8080, &grant.Account{Name: "other", UID: 1002}, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("static onto a fixed name's port: %v", err)
 	}
-	if err := r.AddName("shop3.example.test", "blue1", grant.ModeOpen, 8080, &wAcct, 10); err != nil {
+	if err := r.AddName("shop3.example.test", "blue1", grant.ModeLink, 8080, &wAcct, 10); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §8: a fixed name cannot be activated alone.
@@ -413,7 +413,7 @@ func TestMigrationFromVersion5KeepsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "6" {
+	if v := schemaVersionOf(t, d); v != "7" {
 		t.Fatalf("version %s", v)
 	}
 	n, err := r.GetName("a.example.test")
@@ -437,7 +437,7 @@ func TestFixedNameCheck(t *testing.T) {
 		port int
 	}{
 		{"X.apps.example.test", grant.ModeOpen, 80},
-		{"x.apps.example.test", "key", 80},
+		{"x.apps.example.test", "keys", 80},
 		{"x.apps.example.test", grant.ModeOpen, 70000},
 	} {
 		if err := CheckFixed(c.name, c.mode, c.port); !errors.Is(err, ErrInvalid) {

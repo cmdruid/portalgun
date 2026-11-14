@@ -3,7 +3,9 @@ package registry
 import (
 	"database/sql"
 	"errors"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
@@ -35,6 +37,9 @@ const (
 	// DestPort is a port on the private machine's loopback address; the
 	// value is the port as decimal text.
 	DestPort DestKind = "port"
+	// DestSocket is a Unix socket in blue's directory of sockets; the value
+	// is the socket's name.
+	DestSocket DestKind = "socket"
 	// DestNone is no destination fixed by the admin: a wildcard, and a
 	// random name, which the portal maps to a port of the block.
 	DestNone DestKind = "none"
@@ -65,20 +70,32 @@ type Name struct {
 	// Blue is the blue portal that holds (or will hold) it.
 	Blue string
 	Kind Kind
-	// Mode is grant.ModeOpen or grant.ModeLink.
+	// Mode is one of the four modes of grant.Mode.
 	Mode grant.Mode
 	// Dest is where it leads.
 	Dest Dest
 	// Port is the destination's port, 1 to 65535, if Dest is a port, else 0.
 	Port int
+	// Socket is the destination's socket name if Dest is a socket, else "".
+	Socket string
 	// Account is the owning account, or nil. A wildcard's is the account
 	// that owns every name under it; a fixed or random name has none of its
 	// own.
 	Account *grant.Account
 	State   State
-	// Generation is, for a link name, a number the registry never gave the
-	// name before; 0 for an open name.
+	// Generation is, for a name whose mode has link, a number the registry
+	// never gave the name before; 0 otherwise.
 	Generation uint64
+	// KeyGeneration is the same for a name whose mode has key, counted apart
+	// from Generation; 0 otherwise.
+	KeyGeneration uint64
+	// Route is the one route of a name whose mode has key; nil otherwise.
+	Route *grant.Route
+	// KeyMaxTTL is the longest life of a key the admin set, in seconds; 0
+	// for none.
+	KeyMaxTTL int64
+	// Door marks a fixed name made by name add --door.
+	Door bool
 	// Added is the time it was added, Unix seconds.
 	Added int64
 	// BlockFirst and BlockLast are, for a wildcard, the port block of its
@@ -86,14 +103,17 @@ type Name struct {
 	BlockFirst, BlockLast int
 }
 
-const nameCols = `name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, block_first, block_last`
+const nameCols = `name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, block_first, block_last, route_path, route_methods, route_max_body, key_max_ttl, door, key_generation`
 
 func scanName(s scanner) (Name, error) {
 	var n Name
-	var kind, mode, st, dk, dv string
+	var kind, mode, st, dk, dv, rpath, rmeth string
+	var rbody, ttl, keygen int64
+	var door int
 	var an sql.NullString
 	var au sql.NullInt64
-	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &dk, &dv, &an, &au, &st, &n.Generation, &n.Added, &n.BlockFirst, &n.BlockLast); err != nil {
+	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &dk, &dv, &an, &au, &st, &n.Generation, &n.Added, &n.BlockFirst, &n.BlockLast,
+		&rpath, &rmeth, &rbody, &ttl, &door, &keygen); err != nil {
 		return Name{}, err
 	}
 	n.Kind, n.Mode, n.State = Kind(kind), grant.Mode(mode), State(st)
@@ -105,8 +125,15 @@ func scanName(s scanner) (Name, error) {
 		}
 		n.Port = port
 	}
+	if n.Dest.Kind == DestSocket {
+		n.Socket = dv
+	}
 	if an.Valid {
 		n.Account = &grant.Account{Name: an.String, UID: uint32(au.Int64)}
+	}
+	n.KeyGeneration, n.KeyMaxTTL, n.Door = uint64(keygen), ttl, door != 0
+	if rpath != "" {
+		n.Route = &grant.Route{Path: rpath, Methods: strings.Split(rmeth, ","), MaxBody: rbody}
 	}
 	return n, nil
 }
@@ -138,22 +165,112 @@ func validAccount(a grant.Account) bool {
 	return true
 }
 
+// NameOptions are the values of a static or fixed name that the admin sets:
+// the mode, where it leads (exactly one of Port and Socket), the account of
+// a static name, and, when the mode has key, the route and the longest life
+// of a key. Door marks a fixed name made by name add --door.
+type NameOptions struct {
+	Mode    grant.Mode
+	Port    int    // 1 to 65535, or 0 with Socket
+	Socket  string // a grant.ValidSocketName, or "" with Port
+	Account *grant.Account
+	// Route is given exactly when Mode has key. Its Methods may be in any
+	// order; they are stored ascending.
+	Route *grant.Route
+	// KeyMaxTTL is the longest life of a key in seconds, 0 for none; only
+	// with a mode that has key, at most grant.MaxKeyTTL.
+	KeyMaxTTL int64
+	Door      bool // a fixed name only
+}
+
+// routeMethods are the methods a route may allow, ascending.
+var routeMethods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}
+
+// canonicalRoute returns r with its methods ascending, or false if the path
+// is not plain, a method is not one a route may allow or is repeated, there
+// are none, or the body is not from 0 to grant.MaxRouteBody. It is pure.
+func canonicalRoute(r grant.Route) (grant.Route, bool) {
+	if !grant.PlainPath(r.Path) || len(r.Methods) == 0 || r.MaxBody < 0 || r.MaxBody > grant.MaxRouteBody {
+		return grant.Route{}, false
+	}
+	ms := append([]string(nil), r.Methods...)
+	sort.Strings(ms)
+	for i, m := range ms {
+		if i > 0 && ms[i-1] == m {
+			return grant.Route{}, false
+		}
+		known := false
+		for _, k := range routeMethods {
+			known = known || k == m
+		}
+		if !known {
+			return grant.Route{}, false
+		}
+	}
+	return grant.Route{Path: r.Path, Methods: ms, MaxBody: r.MaxBody}, true
+}
+
+// CheckOptions applies the rules of a static or fixed name's own options,
+// which need no zone and no other name (SPEC §6, "Proposed for phase K"): the
+// mode is one of the four; exactly one of a port (1 to 65535) and a socket
+// (grant.ValidSocketName); an account, if given, is valid; a static name that
+// is not open has an account, and a fixed name has none of its own; a route
+// (plain path, methods, body to grant.MaxRouteBody) exactly when the mode has
+// key; a longest life of a key (0 to grant.MaxKeyTTL) only then; a door only
+// on a fixed name. kind is KindStatic or KindFixed. It returns nil or
+// ErrInvalid wrapped with a fixed text, never any part of the input. It is
+// pure.
+func CheckOptions(kind Kind, o NameOptions) error {
+	if !o.Mode.Known() {
+		return invalid("a name's mode is open, link, key or link,key")
+	}
+	if (o.Port != 0) == (o.Socket != "") {
+		return invalid("a name leads to exactly one of a port and a socket")
+	}
+	if o.Socket == "" && (o.Port < 1 || o.Port > 65535) {
+		return invalid("a port is 1 to 65535")
+	}
+	if o.Socket != "" && !grant.ValidSocketName(o.Socket) {
+		return invalid("a socket's name is one label of lower-case letters, digits and hyphens, at most 63 bytes")
+	}
+	if o.Account != nil && !validAccount(*o.Account) {
+		return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
+	}
+	switch {
+	case kind == KindFixed && o.Account != nil:
+		return invalid("a fixed name takes its wildcard's account and has none of its own")
+	case kind == KindStatic && o.Mode.Protected() && o.Account == nil:
+		return invalid("a name that is not open must have an account")
+	}
+	if o.Mode.HasKey() != (o.Route != nil) {
+		return invalid("a route is given exactly when the mode has key")
+	}
+	if o.Route != nil {
+		if _, ok := canonicalRoute(*o.Route); !ok {
+			return invalid("a route is a plain path, one or more of DELETE GET HEAD OPTIONS PATCH POST PUT, and a body of 0 to 16 MiB")
+		}
+	}
+	if o.KeyMaxTTL != 0 && !o.Mode.HasKey() {
+		return invalid("a key's longest life is given only when the mode has key")
+	}
+	if o.KeyMaxTTL < 0 || o.KeyMaxTTL > grant.MaxKeyTTL {
+		return invalid("a key's longest life is 0 to ten years")
+	}
+	if o.Door && kind != KindFixed {
+		return invalid("only a fixed name can be a door")
+	}
+	return nil
+}
+
 // checkNameValues applies the rules of a name's own values, which need no
-// zone: the name is valid and canonical, the mode open or link, the port 1 to
-// 65535, the account (if any) as SPEC §6 says.
-func checkNameValues(name string, mode grant.Mode, port int, account *grant.Account) (names.Name, error) {
+// zone: the name is valid and canonical, and CheckOptions holds.
+func checkNameValues(name string, kind Kind, o NameOptions) (names.Name, error) {
 	n, err := names.Parse(name)
 	if err != nil {
 		return names.Name{}, invalid("a name must be valid and in canonical form")
 	}
-	if mode != grant.ModeOpen && mode != grant.ModeLink {
-		return names.Name{}, invalid("a name's mode is open or link")
-	}
-	if port < 1 || port > 65535 {
-		return names.Name{}, invalid("a port is 1 to 65535")
-	}
-	if account != nil && !validAccount(*account) {
-		return names.Name{}, invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
+	if err := CheckOptions(kind, o); err != nil {
+		return names.Name{}, err
 	}
 	return n, nil
 }
@@ -174,12 +291,18 @@ func checkNameZone(n, zone names.Name) error {
 // CheckName applies, without touching any file, every rule AddName applies to
 // a name's own values and place: the name valid, in canonical form and
 // exactly one label under zone (a red portal's zone) and not reserved; the
-// mode open or link; the port 1 to 65535; the account, if any, as SPEC §6
-// says. It returns nil or ErrInvalid wrapped with a fixed text that names the
-// rule broken, never any part of the input. It does not know whether the name
-// is registered or held back.
+// mode one of the four; the port 1 to 65535; the account, if any, as SPEC §6
+// says; and a name whose mode is not open has an account. It returns nil or
+// ErrInvalid wrapped with a fixed text that names the rule broken, never any
+// part of the input. It does not know whether the name is registered or held
+// back.
 func CheckName(name, zone string, mode grant.Mode, port int, account *grant.Account) error {
-	n, err := checkNameValues(name, mode, port, account)
+	return CheckNameWith(name, zone, NameOptions{Mode: mode, Port: port, Account: account})
+}
+
+// CheckNameWith is CheckName for every option of a static name.
+func CheckNameWith(name, zone string, o NameOptions) error {
+	n, err := checkNameValues(name, KindStatic, o)
 	if err != nil {
 		return err
 	}
@@ -191,26 +314,32 @@ func CheckName(name, zone string, mode grant.Mode, port int, account *grant.Acco
 }
 
 // AddName registers a static name for blue portal blue, as pending, at time
-// at. A link name's generation is the time at in seconds since 1970, or one
-// above the highest generation the registry ever gave that name if that is
-// not smaller; an open name's is 0. account may be nil.
+// at, leading to a port. See AddNameWith.
+func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account *grant.Account, at int64) error {
+	return r.AddNameWith(name, blue, NameOptions{Mode: mode, Port: port, Account: account}, at)
+}
+
+// AddNameWith registers a static name for blue portal blue, as pending, at
+// time at. A name whose mode has link is given a link generation, and one
+// whose mode has key a key generation, each the time at in seconds since 1970,
+// or one above the highest generation of that kind the registry ever gave that
+// name if that is not smaller; an open name has none.
 //
 // Refused: ErrInvalid for a name that is not valid (names.Parse), is not
 // exactly one label under the zone of the blue portal's red portal, has a
-// reserved label (names.Reserved), a mode other than grant.ModeOpen or
-// grant.ModeLink, a port outside 1 to 65535, or an account that breaks SPEC §6
-// (name matching ^[a-z_][a-z0-9_-]{0,31}$, not "root" or "nobody", uid not 0
-// and not 65534); ErrNotFound if the blue portal is not registered; ErrExists
-// if the name is registered; ErrHeldBack if the name was held and its last
-// holder's portal key is not this blue portal's, and Release has not been
-// called for it; ErrInvalid also if the portal holds grant.MaxNames static
-// and fixed names already. A name that was only ever pending leaves no history and is
-// never held back.
-func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account *grant.Account, at int64) error {
+// reserved label (names.Reserved), or options CheckOptions refuses; ErrNotFound
+// if the blue portal is not registered; ErrExists if the name is registered;
+// ErrHeldBack if the name was held and its last holder's portal key is not
+// this blue portal's, and Release has not been called for it; ErrInvalid also
+// if the portal holds grant.MaxNames static and fixed names already, if the
+// destination is inside the portal's random port block, or if another name of
+// the portal leads to it with another account or another openness (see
+// destFree).
+func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
 	}
-	n, err := checkNameValues(name, mode, port, account)
+	n, err := checkNameValues(name, KindStatic, o)
 	if err != nil {
 		return err
 	}
@@ -242,10 +371,10 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 		if err := t.freeOfWildcard(name, b); err != nil {
 			return err
 		}
-		if err := t.portOutsideBlock(b.Name, port); err != nil {
+		if err := t.portOutsideBlock(b.Name, o.Port); err != nil {
 			return err
 		}
-		if err := t.portOwnerFree(b.Name, port, account, true); err != nil {
+		if err := t.destFree(b.Name, o, o.Account, KindStatic); err != nil {
 			return err
 		}
 		if held, err := t.heldBackFrom(name, b); err != nil || held {
@@ -254,26 +383,66 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 			}
 			return ErrHeldBack
 		}
-		var gen uint64
-		if mode == grant.ModeLink {
-			if gen, err = t.newGeneration(name, 0, at); err != nil {
-				return err
-			}
-		}
-		var an any
-		var au any
-		if account != nil {
-			an, au = account.Name, int64(account.UID)
-		}
-		_, err = t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,0)`,
-			name, blue, string(KindStatic), string(mode), string(DestPort), strconv.Itoa(port), an, au, string(StatePending), gen, at)
-		return err
+		return t.insertOptions(name, b.Name, KindStatic, o, o.Account, StatePending, at)
 	})
 }
 
-func (t *tx) rememberGeneration(name string, gen uint64) error {
-	_, err := t.exec(`INSERT INTO name_generation(name, highest) VALUES(?, ?)
-		ON CONFLICT(name) DO UPDATE SET highest = max(highest, excluded.highest)`, name, gen)
+// insertOptions gives a new static or fixed name its generations, which need
+// the memory of the generations given before, and stores it.
+func (t *tx) insertOptions(name, blue string, kind Kind, o NameOptions, account *grant.Account, st State, at int64) error {
+	n := Name{Name: name, Blue: blue, Kind: kind, Mode: o.Mode, Account: account, State: st, Added: at,
+		KeyMaxTTL: o.KeyMaxTTL, Door: o.Door}
+	if o.Socket != "" {
+		n.Dest = Dest{Kind: DestSocket, Value: o.Socket}
+	} else {
+		n.Dest = Dest{Kind: DestPort, Value: strconv.Itoa(o.Port)}
+	}
+	var err error
+	if o.Mode.HasLink() {
+		if n.Generation, err = t.newGeneration(name, 0, at, false); err != nil {
+			return err
+		}
+	}
+	if o.Mode.HasKey() {
+		if n.KeyGeneration, err = t.newGeneration(name, 0, at, true); err != nil {
+			return err
+		}
+		rt, _ := canonicalRoute(*o.Route)
+		n.Route = &rt
+	}
+	return t.insertName(n)
+}
+
+// insertName stores a name row with every column.
+func (t *tx) insertName(n Name) error {
+	var an, au any
+	if n.Account != nil {
+		an, au = n.Account.Name, int64(n.Account.UID)
+	}
+	var rpath, rmeth string
+	var rbody int64
+	if n.Route != nil {
+		rpath, rmeth, rbody = n.Route.Path, strings.Join(n.Route.Methods, ","), n.Route.MaxBody
+	}
+	door := 0
+	if n.Door {
+		door = 1
+	}
+	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		n.Name, n.Blue, string(n.Kind), string(n.Mode), string(n.Dest.Kind), n.Dest.Value, an, au,
+		string(n.State), n.Generation, n.Added, n.BlockFirst, n.BlockLast,
+		rpath, rmeth, rbody, n.KeyMaxTTL, door, n.KeyGeneration)
+	return err
+}
+
+func (t *tx) rememberGeneration(name string, gen uint64, key bool) error {
+	q := `INSERT INTO name_generation(name, highest, highest_key) VALUES(?, ?, 0)
+		ON CONFLICT(name) DO UPDATE SET highest = max(highest, excluded.highest)`
+	if key {
+		q = `INSERT INTO name_generation(name, highest, highest_key) VALUES(?, 0, ?)
+		ON CONFLICT(name) DO UPDATE SET highest_key = max(highest_key, excluded.highest_key)`
+	}
+	_, err := t.exec(q, name, gen)
 	return err
 }
 
@@ -282,29 +451,47 @@ func (t *tx) rememberGeneration(name string, gen uint64) error {
 // highest the registry remembers for the name) and current (the name's
 // generation now) if that is not smaller. A registry restored from an older
 // copy forgets numbers it gave since, but the time has gone on past them all,
-// as long as the clock has not gone back. It is pure.
+// as long as the clock has not gone back. It is pure. A key generation is
+// given the same way, from the highest key generation.
 func nextGeneration(highest, current uint64, at int64) uint64 {
 	return max(uint64(at), max(highest, current)+1)
 }
 
 // newGeneration gives name its next generation at time at (current is the
-// name's generation now, 0 for a name being added) and remembers it.
-func (t *tx) newGeneration(name string, current uint64, at int64) (uint64, error) {
+// name's generation now, 0 for a name being added) and remembers it; with key
+// it is the name's key generation, counted apart from its link generation.
+func (t *tx) newGeneration(name string, current uint64, at int64, key bool) (uint64, error) {
+	col := "highest"
+	if key {
+		col = "highest_key"
+	}
 	var highest uint64
-	err := t.row(`SELECT highest FROM name_generation WHERE name = ?`, name).Scan(&highest)
+	err := t.row(`SELECT `+col+` FROM name_generation WHERE name = ?`, name).Scan(&highest)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
 	gen := nextGeneration(highest, current, at)
-	return gen, t.rememberGeneration(name, gen)
+	return gen, t.rememberGeneration(name, gen, key)
 }
 
-// RaiseGeneration gives a link name a new generation number and returns it
-// (SPEC §6 "Making a link": a change to the name ends its links): the time at
-// in seconds since 1970, or one above the highest the name ever had if that is
-// not smaller. If the name is active its red portal becomes pending.
-// ErrNotFound if there is no such name; ErrInvalid if it is not a link name.
+// RaiseGeneration gives a name whose mode has link a new link generation
+// number and returns it (SPEC §6 "Making a link": a change to the name ends
+// its links): the time at in seconds since 1970, or one above the highest the
+// name ever had if that is not smaller. Its key generation is not touched. If
+// the name is active its red portal becomes pending. ErrNotFound if there is
+// no such name; ErrInvalid if its mode has no link.
 func (r *Registry) RaiseGeneration(name string, at int64) (uint64, error) {
+	return r.raise(name, at, false)
+}
+
+// RaiseKeyGeneration is RaiseGeneration for a name whose mode has key: it
+// gives it a new key generation, which ends every key of the name, and leaves
+// its link generation alone. ErrInvalid if its mode has no key.
+func (r *Registry) RaiseKeyGeneration(name string, at int64) (uint64, error) {
+	return r.raise(name, at, true)
+}
+
+func (r *Registry) raise(name string, at int64, key bool) (uint64, error) {
 	if err := checkTime(at); err != nil {
 		return 0, err
 	}
@@ -314,13 +501,19 @@ func (r *Registry) RaiseGeneration(name string, at int64) (uint64, error) {
 		if err != nil {
 			return err
 		}
-		if n.Mode != grant.ModeLink {
+		col, cur := "generation", n.Generation
+		switch {
+		case key && !n.Mode.HasKey():
+			return invalid("only a name whose mode has key has keys to end")
+		case !key && !n.Mode.HasLink():
 			return invalid("only a link name has links to end")
+		case key:
+			col, cur = "key_generation", n.KeyGeneration
 		}
-		if out, err = t.newGeneration(name, n.Generation, at); err != nil {
+		if out, err = t.newGeneration(name, cur, at, key); err != nil {
 			return err
 		}
-		if _, err := t.exec(`UPDATE name SET generation = ? WHERE name = ?`, out, name); err != nil {
+		if _, err := t.exec(`UPDATE name SET `+col+` = ? WHERE name = ?`, out, name); err != nil {
 			return err
 		}
 		if n.State == StateActive {

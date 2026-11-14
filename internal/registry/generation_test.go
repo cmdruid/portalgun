@@ -43,7 +43,7 @@ func TestGenerationNeverRepeats(t *testing.T) {
 	const nm = "a.example.test"
 	add := func(mode grant.Mode, at int64) {
 		t.Helper()
-		if err := r.AddName(nm, "blue1", mode, 80, nil, at); err != nil {
+		if err := r.AddName(nm, "blue1", mode, 80, &wAcct, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestGenerationNeverRepeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	addBlue(t, r, "blue2", "red1")
-	if err := r.AddName(nm, "blue2", grant.ModeLink, 80, nil, 20); err != nil {
+	if err := r.AddName(nm, "blue2", grant.ModeLink, 80, &wAcct, 20); err != nil {
 		t.Fatal(err)
 	}
 	wantNewGeneration(t, genOf(t, r, nm), seen, 20)
@@ -123,7 +123,7 @@ func TestMigrationFromVersion2KeepsGenerations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "6" {
+	if v := schemaVersionOf(t, d); v != "7" {
 		t.Fatalf("version %s", v)
 	}
 	if g := genOf(t, r, "a.example.test"); g != 3 {
@@ -132,14 +132,14 @@ func TestMigrationFromVersion2KeepsGenerations(t *testing.T) {
 	if err := r.RemoveName("a.example.test", 200); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, nil, 201); err != nil {
+	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 81, &wAcct, 201); err != nil {
 		t.Fatal(err)
 	}
 	wantNewGeneration(t, genOf(t, r, "a.example.test"), []uint64{3}, 201)
 	if err := r.RemoveName("o.example.test", 202); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("o.example.test", "blue1", grant.ModeLink, 80, nil, 203); err != nil {
+	if err := r.AddName("o.example.test", "blue1", grant.ModeLink, 81, &wAcct, 203); err != nil {
 		t.Fatal(err)
 	}
 	wantNewGeneration(t, genOf(t, r, "o.example.test"), nil, 203)
@@ -149,10 +149,10 @@ func TestRaiseGeneration(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
-	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, nil, 10); err != nil {
+	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, &wAcct, 10); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("o.example.test", "blue1", grant.ModeOpen, 80, nil, 10); err != nil {
+	if err := r.AddName("o.example.test", "blue1", grant.ModeOpen, 81, nil, 10); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §6: raising a link name's generation gives a number above the highest it had, each time.
@@ -176,7 +176,7 @@ func TestRaiseGeneration(t *testing.T) {
 	if err := r.RemoveName("a.example.test", 12); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, nil, 13); err != nil {
+	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, &wAcct, 13); err != nil {
 		t.Fatal(err)
 	}
 	wantNewGeneration(t, genOf(t, r, "a.example.test"), seen, 13)
@@ -222,7 +222,7 @@ func TestGenerationIsTheTime(t *testing.T) {
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
 	const at = 1_800_000_000
-	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, nil, at); err != nil {
+	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, &wAcct, at); err != nil {
 		t.Fatal(err)
 	}
 	if g := genOf(t, r, "a.example.test"); g != at {
@@ -239,7 +239,7 @@ func TestGenerationTwoRaisesInOneSecond(t *testing.T) {
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
 	const at = 1_800_000_000
-	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, nil, at); err != nil {
+	if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, &wAcct, at); err != nil {
 		t.Fatal(err)
 	}
 	seen := []uint64{genOf(t, r, "a.example.test")}
@@ -279,7 +279,7 @@ func TestGenerationAfterRestore(t *testing.T) {
 			r, _ := openDir(t, path)
 			addRed(t, r, "red1", "example.test")
 			addBlue(t, r, "blue1", "red1")
-			if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, nil, at); err != nil {
+			if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, &wAcct, at); err != nil {
 				t.Fatal(err)
 			}
 			first := genOf(t, r, "a.example.test")
@@ -306,7 +306,7 @@ func TestGenerationAfterRestore(t *testing.T) {
 				if err := r.RemoveName("a.example.test", at+7200); err != nil {
 					t.Fatal(err)
 				}
-				if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, nil, at+7201); err != nil {
+				if err := r.AddName("a.example.test", "blue1", grant.ModeLink, 80, &wAcct, at+7201); err != nil {
 					t.Fatal(err)
 				}
 				again = genOf(t, r, "a.example.test")

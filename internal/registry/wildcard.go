@@ -40,11 +40,27 @@ func CheckBlock(first, last int) error {
 }
 
 // CheckFixed applies the rules of a fixed name's own values, which need no
-// zone and no wildcard: the name valid and in canonical form, the mode open
-// or link, the port 1 to 65535.
+// zone and no wildcard: the name valid and in canonical form, the mode one of
+// the four, the port 1 to 65535. A mode that has key needs CheckFixedWith,
+// for its route.
 func CheckFixed(name string, mode grant.Mode, port int) error {
-	_, err := checkNameValues(name, mode, port, nil)
-	return err
+	return CheckFixedWith(name, NameOptions{Mode: mode, Port: port})
+}
+
+// CheckFixedWith is CheckFixed for every option of a fixed name: see
+// CheckOptions. A fixed name has no account of its own. A door's own label is
+// names.DoorNameLen characters of the random alphabet.
+func CheckFixedWith(name string, o NameOptions) error {
+	if _, err := checkNameValues(name, KindFixed, o); err != nil {
+		return err
+	}
+	if o.Door {
+		label, _, _ := strings.Cut(name, ".")
+		if !names.IsRandomLabel(label, names.DoorNameLen) {
+			return invalid("a door's label is 26 random characters")
+		}
+	}
+	return nil
 }
 
 // sameOwner reports whether a and b are the same owner: both none, or both
@@ -141,26 +157,31 @@ func (t *tx) portOutsideBlock(blue string, port int) error {
 	return nil
 }
 
-// portOwnerFree refuses a port that another name of blue portal blue leads
-// to when that name has another owner than owner (SPEC §8, "Several names may
-// lead to one destination only when they have the same owner"). A fixed
-// name's owner is its wildcard's account. With onlyFixed only fixed names are
-// compared, as a static name has always been free to share a port.
-func (t *tx) portOwnerFree(blue string, port int, owner *grant.Account, onlyFixed bool) error {
-	w, has, err := t.wildcardOf(blue)
-	if err != nil || !has {
+// destFree applies the rules of one destination among the names of blue
+// portal blue, for a new static or fixed name of kind newKind, with options o
+// and owner owner (a fixed name's owner is its wildcard's account): another
+// name that leads to the same port or socket must have the same owner (SPEC §8,
+// "Several names may lead to one destination only when they have the same
+// owner"; two static names are free to share one when either has no account),
+// and an open name never shares a destination with a name that is not open,
+// whichever was there first. A name's destination is the port or the socket
+// it leads to, compared by kind and value.
+func (t *tx) destFree(blue string, o NameOptions, owner *grant.Account, newKind Kind) error {
+	w, _, err := t.wildcardOf(blue)
+	if err != nil {
 		return err
 	}
-	return t.scanAll(`SELECT kind, account_name, account_uid FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?)`,
-		[]any{blue, string(DestPort), strconv.Itoa(port), string(KindStatic), string(KindFixed)}, func(rs *sql.Rows) error {
-			var kind string
+	dk, dv := DestPort, strconv.Itoa(o.Port)
+	if o.Socket != "" {
+		dk, dv = DestSocket, o.Socket
+	}
+	return t.scanAll(`SELECT kind, mode, account_name, account_uid FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?)`,
+		[]any{blue, string(dk), dv, string(KindStatic), string(KindFixed)}, func(rs *sql.Rows) error {
+			var kind, mode string
 			var an sql.NullString
 			var au sql.NullInt64
-			if err := rs.Scan(&kind, &an, &au); err != nil {
+			if err := rs.Scan(&kind, &mode, &an, &au); err != nil {
 				return err
-			}
-			if onlyFixed && Kind(kind) != KindFixed {
-				return nil
 			}
 			var other *grant.Account
 			switch {
@@ -169,11 +190,30 @@ func (t *tx) portOwnerFree(blue string, port int, owner *grant.Account, onlyFixe
 			case an.Valid:
 				other = &grant.Account{Name: an.String, UID: uint32(au.Int64)}
 			}
-			if !sameOwner(owner, other) {
-				return invalid("another name of this portal with another owner leads to this port")
+			if err := CheckSharedDest(newKind, o.Mode, owner, Kind(kind), grant.Mode(mode), other); err != nil {
+				return err
 			}
 			return nil
 		})
+}
+
+// CheckSharedDest is the rule of two names of one portal that lead to one
+// destination: they have the same owner (the same account, or both none),
+// except that two static names may share one when either has no account; and
+// they are both open or both not open. It returns nil or ErrInvalid wrapped
+// with a fixed text. It is pure.
+func CheckSharedDest(kindA Kind, modeA grant.Mode, accA *grant.Account, kindB Kind, modeB grant.Mode, accB *grant.Account) error {
+	if kindA == KindStatic && kindB == KindStatic {
+		if accA != nil && accB != nil && *accA != *accB {
+			return invalid("another name of this portal with another account leads to this destination")
+		}
+	} else if !sameOwner(accA, accB) {
+		return invalid("another name of this portal with another account leads to this destination")
+	}
+	if (modeA == grant.ModeOpen) != (modeB == grant.ModeOpen) {
+		return invalid("an open name and a name that is not open cannot lead to one destination")
+	}
+	return nil
 }
 
 // AddWildcard registers the wildcard name, "*.<label>.<zone>", for blue portal
@@ -252,9 +292,8 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 			}
 		}
 		acct := account
-		if _, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,0)`,
-			name, blue, string(KindWildcard), string(grant.ModeOpen), string(DestNone), "",
-			acct.Name, int64(acct.UID), string(StatePending), 0, at); err != nil {
+		if err := t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Mode: grant.ModeOpen,
+			Dest: Dest{Kind: DestNone}, Account: &acct, State: StatePending, Added: at}); err != nil {
 			return err
 		}
 		if len(random) == 0 {
@@ -352,8 +391,8 @@ func (t *tx) addRandom(w Name, random []string, first, last int, at int64) error
 		}
 	}
 	for _, full := range random {
-		if _, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,NULL,NULL,?,0,?,0,0)`,
-			full, w.Blue, string(KindRandom), string(grant.ModeOpen), string(DestNone), "", string(w.State), at); err != nil {
+		if err := t.insertName(Name{Name: full, Blue: w.Blue, Kind: KindRandom, Mode: grant.ModeOpen,
+			Dest: Dest{Kind: DestNone}, State: w.State, Added: at}); err != nil {
 			return err
 		}
 	}
@@ -367,19 +406,27 @@ func (t *tx) addRandom(w Name, random []string, first, last int, at int64) error
 }
 
 // AddFixed registers a fixed name, "<label>.<wildcard label>.<zone>", under the
-// registered wildcard it stands under, as pending at time at, or active if
-// the wildcard is. It belongs to the wildcard's portal and account. A link
-// name's generation is given as AddName gives it.
-//
-// Refused: ErrInvalid for a name that is not valid and canonical, a mode
-// other than open or link, a port outside 1 to 65535, a name that stands
-// under no registered wildcard, a port inside the wildcard's port block or
-// another name's with another owner; ErrExists if the name is registered.
+// registered wildcard it stands under, leading to a port. See AddFixedWith.
 func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) error {
+	return r.AddFixedWith(name, NameOptions{Mode: mode, Port: port}, at)
+}
+
+// AddFixedWith registers a fixed name, "<label>.<wildcard label>.<zone>",
+// under the registered wildcard it stands under, as pending at time at, or
+// active if the wildcard is. It belongs to the wildcard's portal and account,
+// and has none of its own. Its generations are given as AddNameWith gives
+// them.
+//
+// Refused: ErrInvalid for a name that is not valid and canonical, options
+// CheckFixedWith refuses, a name that stands under no registered wildcard, a
+// destination inside the wildcard's port block, or another name's with
+// another owner or another openness (destFree); ErrExists if the name is
+// registered.
+func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
 	}
-	if _, err := checkNameValues(name, mode, port, nil); err != nil {
+	if err := CheckFixedWith(name, o); err != nil {
 		return err
 	}
 	return r.do(true, func(t *tx) error {
@@ -403,21 +450,13 @@ func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) er
 		if err := t.checkRoomFor(w.Blue); err != nil {
 			return err
 		}
-		if err := t.portOutsideBlock(w.Blue, port); err != nil {
+		if err := t.portOutsideBlock(w.Blue, o.Port); err != nil {
 			return err
 		}
-		if err := t.portOwnerFree(w.Blue, port, w.Account, false); err != nil {
+		if err := t.destFree(w.Blue, o, w.Account, KindFixed); err != nil {
 			return err
 		}
-		var gen uint64
-		if mode == grant.ModeLink {
-			if gen, err = t.newGeneration(name, 0, at); err != nil {
-				return err
-			}
-		}
-		if _, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,NULL,NULL,?,?,?,0,0)`,
-			name, w.Blue, string(KindFixed), string(mode), string(DestPort), strconv.Itoa(port),
-			string(w.State), gen, at); err != nil {
+		if err := t.insertOptions(name, w.Blue, KindFixed, o, nil, w.State, at); err != nil {
 			return err
 		}
 		if w.State == StateActive {

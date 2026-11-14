@@ -46,7 +46,7 @@ func TestMigrationFromVersion3KeepsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "6" {
+	if v := schemaVersionOf(t, d); v != "7" {
 		t.Fatalf("version %s", v)
 	}
 	if n, err := r.GetName("a.example.test"); err != nil || n.Generation != 3 {
@@ -117,8 +117,10 @@ func TestCheckName(t *testing.T) {
 	}{
 		// Proves SPEC §5: one label under the zone, open or link, a port and a good account is accepted.
 		{"good", "a.example.test", "example.test", grant.ModeOpen, 8080, svc, true},
-		// Proves SPEC §5: an account is optional.
-		{"no account", "a.example.test", "example.test", grant.ModeLink, 8080, nil, true},
+		// Proves SPEC §6 ("Proposed for phase K") K-15: a plain open name of its own may have no account.
+		{"open no account", "a.example.test", "example.test", grant.ModeOpen, 8080, nil, true},
+		// Proves SPEC §6 ("Proposed for phase K") K-14: a name that is not open must have an account.
+		{"link no account", "a.example.test", "example.test", grant.ModeLink, 8080, nil, false},
 		// Proves SPEC §5: a name in another zone is refused.
 		{"other zone", "a.example.org", "example.test", grant.ModeOpen, 8080, nil, false},
 		// Proves SPEC §5: two labels under the zone are refused.

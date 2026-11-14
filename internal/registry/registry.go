@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1, 2, 3, 4 or 5 is
-// upgraded to version 6 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1, 2, 3, 4, 5 or 6 is
+// upgraded to version 7 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -228,7 +228,7 @@ func initSchema(t *tx) error {
 		return ErrSchema
 	}
 	switch v {
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6":
 		from, _ := strconv.Atoi(v)
 		return t.migrateFrom(from)
 	case strconv.Itoa(SchemaVersion):
@@ -237,9 +237,9 @@ func initSchema(t *tx) error {
 	return ErrSchema
 }
 
-// migrateFrom takes a file of version from, 1 to 5, to the current version.
+// migrateFrom takes a file of version from, 1 to 6, to the current version.
 func (t *tx) migrateFrom(from int) error {
-	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6}
+	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7}
 	for _, q := range steps[from-1:] {
 		if _, err := t.exec(q); err != nil {
 			return err
@@ -339,6 +339,24 @@ UPDATE name SET dest_value = CAST(port AS TEXT);
 ALTER TABLE name DROP COLUMN port;
 ALTER TABLE name ADD COLUMN block_first INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE name ADD COLUMN block_last INTEGER NOT NULL DEFAULT 0;
+`
+
+// migrateV6toV7 takes a version-6 file to version 7: a name's mode may be any
+// of the four (link, key, link,key beside open), its destination may be a
+// socket (the value is the socket's name), and a name that has keys has a
+// route (path, methods as one text ascending and comma-separated, largest
+// body), a longest life of its keys in seconds, a key generation, and a mark
+// if it is a door. The memory of the highest generation ever given to a name
+// holds the highest key generation too, so none is used twice. Names that
+// exist have no key.
+const migrateV6toV7 = `
+ALTER TABLE name ADD COLUMN route_path TEXT NOT NULL DEFAULT '';
+ALTER TABLE name ADD COLUMN route_methods TEXT NOT NULL DEFAULT '';
+ALTER TABLE name ADD COLUMN route_max_body INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE name ADD COLUMN key_max_ttl INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE name ADD COLUMN door INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE name ADD COLUMN key_generation INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE name_generation ADD COLUMN highest_key INTEGER NOT NULL DEFAULT 0;
 `
 
 // Close closes the file.
