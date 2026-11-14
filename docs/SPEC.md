@@ -2908,6 +2908,49 @@ Found on the real machines: `map` was refused about one time in five.
 - Rows of connections already closed are not read: blue's connection is
   open, so its other end is never one of them.
 
+*Proposed: the responder's limits after its review (2026-11-14),*
+replacing "The responder's limits" above. The review from the internet
+showed that someone who forges a validator's address could stop a
+certificate from being issued: the forged questions used up the
+address's share, the validator was told to come back by TCP, and its TCP
+question was counted against the same share and closed; the host's
+firewall dropped its UDP besides. With 100 forged questions a second, 9
+of a validator's 60 were answered; after the changes, all 60, at 1000 a
+second too.
+
+- **UDP and TCP are counted apart.** Each has twenty answers a second for
+  a source, in a table of 4096 sources of its own. A TCP source cannot be
+  forged, so forged UDP takes nothing from it. A source is an IPv4
+  address; for IPv6, a /64 over UDP and a /48 over TCP.
+- **No question over UDP goes unanswered because of a limit:** over a
+  limit it gets the truncated answer, never longer than the question.
+- **A source the table has forgotten gets no new share within the
+  second,** when the table is full of sources heard in that second: so
+  that going round more than 4096 forged addresses does not lift the
+  limit for each.
+- **One hundred full answers a second over UDP for all sources
+  together,** counted only for answers at a challenge name; refusals are
+  not counted. Over it, the truncated answer. So what red can be made to
+  send at forged addresses is at most about 50 kB a second in all.
+- **TCP:** 256 connections at once and four from a source; a
+  connection's first question must arrive whole within one second; a
+  connection lives five seconds or eight questions.
+- **A name that is refused reads nothing of red's state:** the question's
+  shape decides first.
+- **If the listener cannot be opened, red tries again** while it serves,
+  from a tenth of a second, doubling to ten seconds.
+- **The host's firewall no longer limits UDP port 53 and does not track
+  it:** red's own limit and the truncated answer are the limit, and
+  forged questions cannot fill the kernel's table of connections. New TCP
+  connections to ports 53, 80 and 443 stay limited to fifty a second for
+  a source. When the firewall's table of sources is full (65,536) it lets
+  new sources through unlimited: by choice, since refusing them would let
+  a forger shut every new visitor out.
+- *What remains.* Some sixty-four real addresses that each reconnect four
+  times a second can hold every TCP connection; a forger spending the
+  hundred answers sends every asker to TCP, which the validators in use
+  follow. Either delays a certificate; neither gets one.
+
 *Proposed: the owner is checked at every connection (2026-11-14),*
 replacing "How often a port's owner is checked, for now" and the pass
 over owners above, after the reviews of phase C.
