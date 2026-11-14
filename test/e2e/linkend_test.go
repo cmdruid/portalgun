@@ -65,6 +65,7 @@ func startEndWorld(t *testing.T) *endWorld {
 	var playing atomic.Int64
 	playing.Store(-1)
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"
+	kernel := &svcKernel{}
 	opts := bluecmd.Options{
 		Caller: func(c *net.UnixConn) (control.Caller, bool) {
 			if v := playing.Load(); v >= 0 {
@@ -73,6 +74,8 @@ func startEndWorld(t *testing.T) *endWorld {
 			return control.PeerCaller(c)
 		},
 		AccountFile:  func() ([]byte, error) { return []byte(accounts), nil },
+		Sockets:      kernel.sockets,
+		DialPort:     kernel.dial,
 		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {
