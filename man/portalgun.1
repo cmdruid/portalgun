@@ -23,16 +23,21 @@ The commands are:
 .B blue add \fIblue\fB \-\-red \fIred\fB \-\-pair \fIstring\fB
 .B blue rm \fIblue\fB
 .B blue list
-.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link \-\-port \fIport\fB
-.B "         [\-\-account \fIaccount\fB:\fInumber\fB]"
+.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
+.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\-\-account \fIaccount\fB:\fInumber\fB]"
+.B "         [\fIkey options\fB]"
 .B name add \(aq*.\fIlabel\fB.\fIzone\fB\(aq \-\-blue \fIblue\fB
 .B "         \-\-account \fIaccount\fB:\fInumber\fB"
 .B "         [\-\-random \fIn\fB \-\-ports \fIlow\fB\-\fIhigh\fB]"
-.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link \-\-port \fIport\fB
+.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link|key|link,key
+.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
+.B name add \-\-door \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
+.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
 .B name verify \fIname\fB
 .B name rm \fIname\fB
 .B name list
 .B link revoke \-\-all \fIname\fB
+.B key revoke \-\-all \fIname\fB
 .B push [\fIred\fB]
 .B push \-\-reset\-clock
 .B push \-\-take\-over [\fIred\fB]
@@ -41,6 +46,16 @@ The commands are:
 .B request dismiss \fIblue id\fB
 .B status [\fIred\fB]
 .B check [\-\-notify \fIprogram\fB]
+.fi
+.PP
+The
+.I key options
+belong to a mode that has
+.BR key :
+.PP
+.nf
+.B \-\-route \fIpath\fB \-\-methods \fIGET,POST,...\fB [\-\-max\-body \fIbytes\fB]
+.B "         [\-\-key\-max\-ttl \fIduration\fB|\fIdays\fBd]"
 .fi
 .SH DESCRIPTION
 .B portalgun
@@ -236,8 +251,9 @@ Prints one line for each blue, the fields separated by tabs: its name, red,
 portal key, certificate authority and account address.
 .SS Names
 .TP
-.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link \-\-port \fIport\fB
-.B "         [\-\-account \fIaccount\fB:\fInumber\fB]"
+.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
+.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\-\-account \fIaccount\fB:\fInumber\fB]"
+.B "         [\fIkey options\fB]"
 Grants a static name to a blue.
 It records the name as pending and prints the two DNS records to add: the
 same address records as
@@ -247,11 +263,8 @@ certificate.
 The name is in no grant until
 .B name verify
 finds the records right.
-The mode is
-.B open
-(anyone reaches the service; it must guard itself) or
-.B link
-(only a browser with a session from a magic link).
+The mode says who gets in; see
+.BR Modes .
 For an
 .B open
 name it warns that a service that trusts local callers is exposed to the
@@ -260,12 +273,26 @@ For a
 .B link
 name it says who makes links: the account if one is given, otherwise only
 root.
+For a name with
+.B key
+it says who makes keys and prints the address a client uses,
+.BI https:// name / key route\fR,
+with a reminder to keep it out of logs.
+A name leads to exactly one of
+.B \-\-port
+and
+.BR \-\-socket ;
+see
+.BR Destinations .
 .B \-\-account
 names the account on the private machine that owns the service, always with
 its number, which
 .B id
 shows there, as in
 .BR sheepdog:997 .
+A name that is not
+.B open
+needs one.
 It refuses root, the
 .B nobody
 account, a name that already exists, a name held back, and any value that
@@ -320,7 +347,8 @@ and
 it adds names to the block it has (the block, if given again, must be the
 same) and prints the new names, one a line.
 .TP
-.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link \-\-port \fIport\fB
+.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link|key|link,key
+.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
 Adds a fixed name under a wildcard that is registered.
 It takes neither
 .B \-\-blue
@@ -329,12 +357,31 @@ nor
 the wildcard decides both, and giving either is refused.
 The port is not inside the wildcard's block, and not the port of another
 name of the blue with another owner.
+An
+.B open
+fixed name is refused on a port or socket that a protected name of the blue
+leads to.
 A fixed name needs no DNS records: it is active when its wildcard is, and
 pending with it.
 The output says which.
-A
+A name with
 .B link
-name has links as a static one does.
+or
+.B key
+has links or keys as a static one does; its account is the wildcard's.
+.TP
+.B name add \-\-door \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
+.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
+Adds a door name: a fixed name under the blue's wildcard, whose label the
+admin draws itself, 26 random letters and digits, so none is typed.
+It takes neither a name nor
+.BR \-\-account ,
+and the blue must have a wildcard.
+It prints the whole name on a line of its own, to copy, and then what
+.B name add
+prints for a fixed name.
+See
+.BR "Door names" .
 .TP
 .B name verify \fIname
 Looks up a pending name's records through the resolver and activates it if
@@ -375,11 +422,18 @@ and the certificates allow it.
 .TP
 .B name list
 Prints one line for each name, the fields separated by tabs: the name, its
-blue, mode, port, account as
+blue, mode, destination, account as
 .IR account : number
 or
 .BR \- ,
 and state.
+The mode is one of the four texts of
+.BR Modes .
+The destination is
+.BI "port " N
+or
+.BI "socket " name
+for a static or fixed name.
 A wildcard has mode
 .BR \- ,
 shows its port block as
@@ -387,12 +441,154 @@ shows its port block as
 or
 .B \-
 if it has none, and its account.
-A fixed name shows its own mode and port.
+A fixed name shows its own mode and destination.
 A random name is
 .BR open ,
 and shows its wildcard's port block.
 A fixed or random name shows its wildcard's account, which owns it.
-.SS Links
+A door name has the word
+.B door
+as a seventh field.
+A static name that is not
+.B open
+and has no account shows, in place of the account,
+.B \-
+followed by
+.BR "(needs an account: remove and add again with \-\-account)" ;
+no grant is signed until it is fixed.
+.SS Modes
+A name has one of four modes, which say what the portal checks before a
+request reaches the service:
+.TP
+.B open
+Nothing.
+Anyone on the internet reaches the service, and the service's own sign-in
+faces everyone.
+This is the dangerous mode: a service that trusts callers on the private
+machine, because it takes them for local, is exposed to everyone.
+An
+.B open
+name may have no account.
+.TP
+.B link
+Only a browser with a session from a magic link.
+.TP
+.B key
+Only a program that carries a key.
+.TP
+.B link,key
+Both ways in.
+A request whose first path segment is a live key of the name is a program's
+and is judged by the rules of keys; any other request is judged by the rules
+of links.
+.PP
+A name that is not
+.B open
+is protected, and needs an account: the account on the private machine that
+owns the service, and that makes its links and keys.
+Only the admin sets or changes a mode.
+Changing a name's mode, or its destination between a port and a socket,
+ends its links and keys; changing its port, its socket's name or its route
+does not.
+.PP
+A key is made on the private machine by the name's account, with
+.BR "portal\-blue key new" ,
+and shown once; the portal keeps only a hash.
+A client carries it as the first segment of the path:
+.BI https:// name / key route\fR.
+The portal looks the key up among the keys of that name, removes it from the
+path, and tells the service the key's identifier, in a header, never the key.
+It removes the
+.B Referer
+header and asks that none be sent on.
+A name has at most 64 live keys.
+.B \-\-key\-max\-ttl
+sets the longest life any key of the name may be given; without it a key
+lives until revoked.
+It is a duration such as
+.B 90m
+or
+.BR 12h ,
+or whole days such as
+.BR 90d .
+.PP
+A name with
+.B key
+has a narrow route, which
+.B \-\-route
+and
+.B \-\-methods
+require.
+The route is one path, compared whole, as text, and must be in its plainest
+form.
+Nothing else of the service is reachable.
+.B \-\-methods
+is a comma\-separated list from
+.BR DELETE ,
+.BR GET ,
+.BR HEAD ,
+.BR OPTIONS ,
+.BR PATCH ,
+.B POST
+and
+.BR PUT .
+.B \-\-max\-body
+is the largest body in bytes, at most 16 MiB; the default is one MiB.
+A request must declare the length of its body, or it is refused; a body
+longer than the largest is refused before it is read.
+.PP
+Port 80 does not redirect a name that takes keys, since the key would then
+travel in the clear: it gives a fixed refusal.
+A key in an address is easily kept by a log or a client's settings.
+Keep the address out of logs and of client configuration that others can
+read.
+.PP
+The admin refuses what would let a protected name's traffic be taken or
+mixed: an
+.B open
+name on a port or socket that a protected name leads to, and two names with
+different accounts on one destination.
+It also refuses to sign a grant while the registry holds a protected name
+that has no account, and names which: such a name, kept from an earlier
+version, is removed with
+.B name rm
+and added again with
+.BR \-\-account .
+.SS Destinations
+A name leads to a port on 127.0.0.1 of the private machine, given with
+.BR \-\-port ,
+or to a Unix socket, given with
+.B \-\-socket
+as a name.
+A name leads to one of them, never both.
+The socket's name is one label of lower\-case letters, digits and hyphens, at
+most 63 bytes.
+It stands for the file
+.IB name .sock
+in blue's directory of sockets on the private machine, by default
+.IR /run/portal\-blue\-sockets .
+The service creates the file there, with mode 0660; only the name's account
+and blue can open it.
+A random name leads only to a port.
+.PP
+A socket is safer than a port.
+Any account on the private machine can connect to a port, and so pass blue
+by, going straight to the service; blue checks at every connection that a
+socket belongs to the name's account, and no other account can open it.
+.SS Door names
+A door name is a fixed name under the wildcard whose label the admin draws:
+26 random letters and digits, made by
+.B name add \-\-door
+and printed once, on a line of its own.
+It is unlisted, not secret.
+It travels in the clear, in the TLS handshake and in DNS, and the public host
+sees and may log it.
+What it does is keep strangers' traffic off the private machine: red refuses
+every name that is not granted, and nobody guesses the label.
+The key is the lock; the door name only hides the door.
+The wildcard's certificate keeps the name out of the public logs of
+certificates, which a certificate for the name itself would not.
+.SS Links and keys
 .TP
 .B link revoke \-\-all \fIname
 Ends every link and every session of a
@@ -401,9 +597,21 @@ name, by raising the name's generation number and pushing at once.
 They end when the portal receives the grant.
 A single link is ended on the private machine, by
 .BR "portal\-blue link revoke" .
-It refuses an
-.B open
-name.
+It refuses a name that has no
+.BR link .
+It does not end the name's keys.
+.TP
+.B key revoke \-\-all \fIname
+Ends every key of a name that has
+.BR key ,
+by raising the name's key generation, separate from its link generation, and
+pushing at once.
+They end when the portal receives the grant.
+It does not end the name's links.
+A single key is ended on the private machine, by
+.BR "portal\-blue key revoke" .
+It refuses a name that has no
+.BR key .
 .SS Pushing
 .TP
 .B push [\fIred\fB]
@@ -484,8 +692,15 @@ Reads back from red what each portal last reported and prints it: whether
 red says the portal is connected and when it last was, the newest report's
 times, which grant and tunnel statement the portal holds and whether the
 registry issued them, the counts of refusals, displacements and alarms,
-each certificate's expiry, each name the portal serves with its destination
-and its owner's number, and each random name it has mapped with its port and
+each certificate's expiry, each name the portal serves with its destination,
+written
+.BI "port " N
+or
+.BI "socket " name\fR,
+and its owner's number, how many links and sessions each name has, and, for a
+name with
+.BR key ,
+how many keys, and each random name it has mapped with its port and
 its owner.
 Red's own words are marked as red's word.
 It exits with status 1 if a red cannot be read back.
