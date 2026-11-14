@@ -2657,6 +2657,30 @@ a test that failed first.
 - **Refusals without a live key are logged once a second for a name,**
   with a count of the rest.
 
+*After the reading of the code (2026-11-14),* which found the alarm for
+the directory of sockets blind to a fixed name's socket, and a keys file
+that lapsed keys could make too large to be read again; both fixed from
+tests that failed first. Where it found the text above behind the code,
+the code stands, and the text is this:
+
+- **What is refused before the key is looked at** is refused as for any
+  name, whatever key the request carries: `CONNECT` (405), an upgrade
+  that is not a WebSocket's (400), a `Host` that is not the handshake's
+  name (421). The one fixed 404 is for what the key's rules refuse.
+- **The directory's group is judged at every look,** not only at start.
+- **The alarm for the directory** is raised while a granted socket's file
+  is another account's, while more than sixteen files are no granted
+  name's socket, or while the directory holds more than blue will list
+  (4096). A few stray files alone raise nothing.
+- **The kernel's question has what is left of the connection's second,
+  and never less than a tenth of a second,** so that a question asked as
+  the second ends is still a fair one.
+- **Port 80 answers a name that takes keys with 403** and a fixed text.
+- **A name never holds more than 64 keys in blue's state,** lapsed ones
+  included: making a key first removes the name's lapsed keys.
+- **A payload neither begins nor ends with a space,** at the control
+  socket as in the stores.
+
 *A socket as a destination.*
 
 - **The admin names a socket, not a path:** one label of lower-case
