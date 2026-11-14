@@ -2733,6 +2733,41 @@ message.*
   name, is refused. An empty answer and a refusal carry what makes a
   resolver stop asking and nothing more.
 
+*Proposed for names under a wildcard (plan steps C3 to C5).*
+
+- **The grant gains the wildcard's account,** by name and number, beside
+  its label; a grant with a wildcard and no account is not valid. **The
+  report gains,** for each name served, its destination and its owner's
+  number, and each mapping with its random name, its port and its owner.
+  Both are changes to signed structures, made before the first release.
+- **A random name's label is sixteen characters** of lower-case letters
+  and the digits 2 to 7, eighty random bits, made by the admin (replacing
+  the form of two words and four characters: no list of words is needed,
+  and one generator serves random names and door names, whose label is
+  twenty-six such characters). At most 256 random names for a wildcard.
+- **A port block** is a range within 1024 to 65535 of at most 1024 ports,
+  holding no port that another entry of the same portal leads to.
+- **A wildcard's CAA record** is the static name's with the other
+  challenge: `<label>.<zone>. CAA 0 issue "<authority>;
+  accounturi=<account>; validationmethods=dns-01"`. With no `issuewild`
+  record beside it, it governs the wildcard and every name under the
+  label. **Its delegation** is `_acme-challenge.<label>.<zone>. NS
+  tunnel.<zone>.`, and `name verify` requires exactly that name server and
+  no other.
+- **A fixed name is active when its wildcard is,** and pending with it.
+- **A fixed name under a wildcard may be `open` or `link`** in this
+  phase; `key` comes with phase K.
+- **`name rm` takes a random name in full,** and a wildcard as
+  `'*.<label>.<zone>'`, which removes everything under it and holds the
+  label back.
+- **The responder's limits:** twenty answers a second for each source
+  address, counted in a table of at most 4096 sources, the oldest
+  forgotten first; over the limit a UDP question gets a truncated answer,
+  which sends a real resolver to TCP and costs a forger nothing to
+  receive; at most 64 TCP connections at once and four from one source,
+  each closed after five seconds or eight questions; no answer longer
+  than 512 bytes.
+
 *What a door name is worth.* It keeps out whoever scans the internet or
 reads the logs of certificates, and nobody else. Someone on the network
 path reads it in each handshake; every resolver the client asks keeps
