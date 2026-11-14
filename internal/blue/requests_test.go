@@ -925,6 +925,10 @@ func TestGrantDropsRequest(t *testing.T) {
 	e := static("a.example.test", grant.ModeLink, 8080)
 	e.Account = &grant.Account{Name: "other", UID: otherUID}
 	w.sendAccepted(t, []grant.Entry{static(linkHost, grant.ModeLink, 8080), e}, nil)
+	// The grant is visible in the status a step before the request is
+	// dropped (accept: remember, then dropGranted), so the drop, which is
+	// logged once it is done, is waited for.
+	testutil.Eventually(t, within, "the request dropped", func() bool { return w.log.count("request dropped: the grant holds the name") >= 1 })
 	if l := w.pending(); len(l) != 1 || l[0].Name != "keep.example.test" {
 		t.Fatalf("after the grant: %v", l)
 	}
