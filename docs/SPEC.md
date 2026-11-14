@@ -2908,6 +2908,61 @@ Found on the real machines: `map` was refused about one time in five.
 - Rows of connections already closed are not read: blue's connection is
   open, so its other end is never one of them.
 
+*Proposed: the owner is checked at every connection (2026-11-14),*
+replacing "How often a port's owner is checked, for now" and the pass
+over owners above, after the reviews of phase C.
+
+*What the review found.* An account with no rights at all could take a
+name's traffic whenever its service was down: it binds the port first
+when the service restarts, and receives the name's requests, after blue's
+TLS, under the name's certificate. The pass every fifteen seconds did not
+catch it: the account closes its listener while the pass looks, or keeps
+the port and lets blue's check wait in a full queue, and either reads as
+"nothing listens", which keeps a name. The report went on showing the
+name as its owner's. So the standing rule's reading in the audit, "the
+owner is checked at every connection", is built now and not in phase K.
+
+- **Blue asks the kernel about each connection it opens to a port that
+  has an owner, before it sends anything on it.** It asks for the one
+  socket at the other end of its own connection, by that connection's
+  two addresses and two ports, which no other connection has. The
+  kernel answers in about a millionth of a second, whatever the number
+  of sockets on the machine; a spike showed it on both kernels in use,
+  without privileges, for sockets of other accounts. Blue no longer
+  reads the tables of all sockets, for anything.
+- **The answer must be an established connection whose owner is the
+  destination's owner.** Then the request goes on, on that connection.
+  The kernel names no owner until the service accepts the connection
+  (above): blue asks again, a thousandth of a second apart, for at most
+  one second, and sends nothing meanwhile. Anything else refuses the
+  request with a fixed answer and closes the connection: another
+  account's socket; no owner after the second (a service that does not
+  accept, or root's); a socket that is not an established connection;
+  a question the kernel would not answer.
+- **Nothing is ended or held by what the kernel shows.** A name whose
+  port another account holds is refused connection by connection, and
+  raises `owner taken <name>` when it is first seen; when its owner's
+  service takes connections again, it is served again. An account can
+  no longer end another's mapping by holding its port for a moment. A
+  mapping still ends when its account's name or number changes in the
+  account file, or the grant takes its port away.
+- **`register` and `map` ask the same question** of a connection opened
+  for the purpose, and refuse as before.
+- **The pass over owners goes,** with its deadline, its workers, its
+  order of slow ports, the reading of tables as a stream and the bound on
+  their size. What stays of it is the look at the account file for
+  mappings, every fifteen seconds.
+- **A name with no account is not checked,** as before: a plain `open`
+  name of its own may have none (above).
+- **Blue's unit allows the kernel's question** (the netlink address
+  family), and needs no capability for it. If blue cannot ask, every
+  request to a port with an owner is refused, and `owner unknown` is
+  raised.
+- *What it does not stop.* An account that holds the port of a service
+  that is down denies that name, as it could by other means; it gets
+  none of its traffic. The admin sees the alarm, not the account's
+  number in the report.
+
 *The review of `map` from the private machine (2026-11-14).* An
 independent reader with three accounts on the private machine, none of
 them the wildcard's, tried to end, take or blind another account's names.
