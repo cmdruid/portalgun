@@ -58,6 +58,8 @@ const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--res
   red show <red> | red list | red rm <red>
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
   name add <name> --blue <blue> --mode open|link --port <port> [--account <account>:<number>]
+  name add '*.<label>.<zone>' --blue <blue> --account <account>:<number> [--random <n> --ports <low>-<high>]
+  name add <name>.<label>.<zone> --mode open|link --port <port>
   name verify <name> | name rm <name> | name list
   link revoke --all <name>
   push [<red>] | push --reset-clock | push --take-over [<red>]
@@ -90,6 +92,9 @@ type Env struct {
 	// TPM is the TPM's device, or a software TPM's socket; "" means
 	// DefaultTPM.
 	TPM string
+	// Rand is where random bytes come from, for the labels of random names;
+	// nil means the system's source.
+	Rand io.Reader
 }
 
 // Main builds the real dependencies from the global flags and runs the
@@ -220,6 +225,17 @@ func (v vouchWatch) CAA(ctx context.Context, n names.Name) ([]CAARecord, error) 
 
 func (v vouchWatch) NameServers(ctx context.Context, z names.Name) ([]names.Name, error) {
 	out, err := v.inner.NameServers(ctx, z)
+	v.note(err)
+	return out, err
+}
+
+// ChallengeNameServers passes the lookup on if the Resolver can make it.
+func (v vouchWatch) ChallengeNameServers(ctx context.Context, n names.Name) ([]names.Name, error) {
+	c, ok := v.inner.(ChallengeResolver)
+	if !ok {
+		return nil, ErrLookup
+	}
+	out, err := c.ChallengeNameServers(ctx, n)
 	v.note(err)
 	return out, err
 }

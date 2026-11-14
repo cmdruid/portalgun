@@ -25,6 +25,9 @@ const (
 	msgListFirst   = "refused: run request list first; a request is approved as it was listed"
 	reasonLapsed   = "the request has lapsed"
 	reasonReused   = "the identifier was used before for another request"
+	// reasonNotWildcards: a name under the portal's wildcard may be asked
+	// for only by the wildcard's own account.
+	reasonNotWildcards = "the name stands under the portal's wildcard, which belongs to another account"
 )
 
 const (
@@ -47,6 +50,9 @@ type requestFacts struct {
 	HeldBack bool
 	Reused   bool
 	Now      int64
+	// Under is the account of the asking portal's wildcard if the request's
+	// name stands under it, else nil.
+	Under *grant.Account
 }
 
 // lapsed reports whether a request made at made has lapsed at now: it was
@@ -69,6 +75,21 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 		return reasonLapsed
 	}
 	acct := q.Account
+	if f.Under != nil {
+		// A name under the portal's wildcard: only the wildcard's account
+		// may ask for it, and it is then added as `name add` adds a fixed
+		// name, with the wildcard's account and no account of its own.
+		if acct != *f.Under {
+			return reasonNotWildcards
+		}
+		if err := registry.CheckFixed(q.Name, q.Mode, q.Port); err != nil {
+			return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
+		}
+		if f.Exists {
+			return msgNameExists
+		}
+		return ""
+	}
 	if err := registry.CheckName(q.Name, f.Zone, q.Mode, q.Port, &acct); err != nil {
 		return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
 	}
@@ -92,7 +113,15 @@ func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool,
 	if err != nil {
 		return requestFacts{}, err
 	}
-	return requestFacts{Zone: zone, Exists: exists, HeldBack: held, Reused: reused, Now: now}, nil
+	f := requestFacts{Zone: zone, Exists: exists, HeldBack: held, Reused: reused, Now: now}
+	switch w, err := r.reg.WildcardFor(q.Name); {
+	case err == nil && w.Blue == blue && w.Account != nil:
+		a := *w.Account
+		f.Under = &a
+	case err != nil && !errors.Is(err, registry.ErrNotFound):
+		return requestFacts{}, err
+	}
+	return f, nil
 }
 
 // approveRefusal says whether a request may be approved from what reading
@@ -341,6 +370,9 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 		return r.fail(msgReqNotValid + reason)
 	}
 	r.say("%s", approvingLine(q))
+	if f.Under != nil {
+		return r.addFixed(q.Name, q.Mode, q.Port, " by approval of request "+q.ID)
+	}
 	acct := q.Account
 	return r.addName(q.Name, blue, q.Mode, q.Port, &acct, " by approval of request "+q.ID)
 }

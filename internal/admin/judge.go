@@ -103,6 +103,10 @@ type blueFacts struct {
 type nameFacts struct {
 	Name    string
 	Failure string
+	// Wildcard: the name is a wildcard, whose certificate the portal reports
+	// under a name this program does not know; it is not held to the rule
+	// that a portal reports a certificate for each name.
+	Wildcard bool
 	// Active is when the name's current holding began, Unix seconds.
 	Active int64
 }
@@ -334,7 +338,7 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 		if n.Failure != "" {
 			out = append(out, "name "+n.Name+": "+n.Failure)
 		}
-		if servesNothing(now, rep, n) {
+		if !n.Wildcard && servesNothing(now, rep, n) {
 			out = append(out, "name "+n.Name+": its portal reports no certificate for it")
 		}
 	}

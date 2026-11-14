@@ -56,6 +56,23 @@ type Resolver interface {
 	DS(ctx context.Context, zone names.Name) ([]string, error)
 }
 
+// ChallengeResolver is a Resolver that can also look up the delegation of a
+// wildcard's challenge name. It is a separate interface because that name
+// begins with an underscore, which a names.Name cannot hold: the lookup takes
+// the name below it. A Resolver that is not a ChallengeResolver cannot verify
+// or check a wildcard.
+type ChallengeResolver interface {
+	Resolver
+	// ChallengeNameServers returns the name servers that the NS records
+	// owned by "_acme-challenge." and name name, sorted ascending, without
+	// repeats: the delegation of the challenge name. A challenge name with no
+	// NS record of its own has an empty list, whether it does not exist or an
+	// address record of a wildcard covers it: a wildcard record that answers
+	// for the name is not a delegation. A name that does not exist at all is
+	// ErrNoSuchName.
+	ChallengeNameServers(ctx context.Context, name names.Name) ([]names.Name, error)
+}
+
 // The DoH client's limits.
 const (
 	dohTimeout   = 10 * time.Second
@@ -100,8 +117,14 @@ func NewDoH(address string, roots *x509.CertPool) (*DoH, error) {
 // name, after checking the response answers that question. nxdomain is true
 // for a name error.
 func (d *DoH) ask(ctx context.Context, name names.Name, qtype uint16) (rrs []dns.RR, nxdomain bool, err error) {
+	return d.askOwner(ctx, name.String(), qtype)
+}
+
+// askOwner is ask for an owner name given as text, which the caller has
+// built from a valid name and a fixed prefix.
+func (d *DoH) askOwner(ctx context.Context, owner string, qtype uint16) (rrs []dns.RR, nxdomain bool, err error) {
 	q := new(dns.Msg)
-	q.SetQuestion(dns.Fqdn(name.String()), qtype)
+	q.SetQuestion(dns.Fqdn(owner), qtype)
 	q.Id = 0
 	q.RecursionDesired = true
 	// Ask the resolver to validate and to say so (RFC 6840 §5.7: a client
@@ -140,7 +163,7 @@ func (d *DoH) ask(ctx context.Context, name names.Name, qtype uint16) (rrs []dns
 		return nil, false, ErrLookup
 	}
 	qq := m.Question[0]
-	if qq.Qtype != qtype || qq.Qclass != dns.ClassINET || !strings.EqualFold(dns.Fqdn(qq.Name), dns.Fqdn(name.String())) {
+	if qq.Qtype != qtype || qq.Qclass != dns.ClassINET || !strings.EqualFold(dns.Fqdn(qq.Name), dns.Fqdn(owner)) {
 		return nil, false, ErrLookup
 	}
 	// A truncated answer may leave records out, a second CAA record among
@@ -161,10 +184,10 @@ func (d *DoH) ask(ctx context.Context, name names.Name, qtype uint16) (rrs []dns
 	if m.Rcode == dns.RcodeNameError {
 		return nil, true, nil
 	}
-	owner := dns.Fqdn(name.String())
+	want := dns.Fqdn(owner)
 	for _, rr := range m.Answer {
 		h := rr.Header()
-		if h == nil || h.Class != dns.ClassINET || !strings.EqualFold(dns.Fqdn(h.Name), owner) {
+		if h == nil || h.Class != dns.ClassINET || !strings.EqualFold(dns.Fqdn(h.Name), want) {
 			continue
 		}
 		if h.Rrtype == dns.TypeCNAME {
@@ -230,6 +253,20 @@ func (d *DoH) CAA(ctx context.Context, name names.Name) ([]CAARecord, error) {
 // NameServers asks for the NS records of zone.
 func (d *DoH) NameServers(ctx context.Context, zone names.Name) ([]names.Name, error) {
 	rrs, nxd, err := d.ask(ctx, zone, dns.TypeNS)
+	return nsNames(rrs, nxd, err)
+}
+
+// ChallengeNameServers asks for the NS records owned by the challenge name
+// under name. A record that does not have that name as its owner does not
+// count (askOwner keeps only those), so an address record of a wildcard that
+// covers it, or a delegation of a name above it, is no delegation of it.
+func (d *DoH) ChallengeNameServers(ctx context.Context, name names.Name) ([]names.Name, error) {
+	rrs, nxd, err := d.askOwner(ctx, "_acme-challenge."+name.String(), dns.TypeNS)
+	return nsNames(rrs, nxd, err)
+}
+
+// nsNames reads the name servers out of NS records, sorted, without repeats.
+func nsNames(rrs []dns.RR, nxd bool, err error) ([]names.Name, error) {
 	if err != nil {
 		return nil, err
 	}

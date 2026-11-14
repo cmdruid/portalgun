@@ -124,6 +124,12 @@ func ParseCAAValue(v string) (CAAValue, error) {
 // the parameters accounturi=<account> and validationmethods=tls-alpn-01, in
 // either order.
 func caaMatches(rec CAARecord, authority, account string) bool {
+	return caaMatchesMethod(rec, authority, account, "tls-alpn-01")
+}
+
+// caaMatchesMethod is caaMatches for a record that allows the one challenge
+// method named: a wildcard's allows "dns-01".
+func caaMatchesMethod(rec CAARecord, authority, account, method string) bool {
 	if rec.Flag != 0 || rec.Tag != "issue" {
 		return false
 	}
@@ -136,7 +142,7 @@ func caaMatches(rec CAARecord, authority, account string) bool {
 		switch {
 		case p.Tag == "accounturi" && p.Value == account && !gotAccount:
 			gotAccount = true
-		case p.Tag == "validationmethods" && p.Value == "tls-alpn-01" && !gotMethods:
+		case p.Tag == "validationmethods" && p.Value == method && !gotMethods:
 			gotMethods = true
 		default:
 			return false

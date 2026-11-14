@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -44,12 +45,19 @@ type fakeResolver struct {
 	// The zone's name servers and DS records, and the errors to give instead.
 	ns, ds       []string
 	nsErr, dsErr error
+	// challenge holds, for a wildcard's base name "<label>.<zone>", the name
+	// servers of its challenge name, "_acme-challenge." before it. A base
+	// with no entry has none: the name is covered by the wildcard's address
+	// record, which is no delegation. challengeErr gives an error instead.
+	challenge    map[string][]string
+	challengeErr map[string]error
 }
 
 func newFakeResolver() *fakeResolver {
 	return &fakeResolver{
 		addrs: map[string][]netip.Addr{}, addrErr: map[string]error{},
 		caa: map[string][]CAARecord{}, caaErr: map[string]error{},
+		challenge: map[string][]string{}, challengeErr: map[string]error{},
 		ns: []string{"ns1.example.test", "ns2.example.test"},
 		ds: []string{"12345 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"},
 		// The zone's one record, which forbids every authority.
@@ -62,6 +70,21 @@ func (f *fakeResolver) NameServers(_ context.Context, z names.Name) ([]names.Nam
 	}
 	var out []names.Name
 	for _, s := range f.ns {
+		n, err := names.Parse(s)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+func (f *fakeResolver) ChallengeNameServers(_ context.Context, base names.Name) ([]names.Name, error) {
+	if err := f.challengeErr[base.String()]; err != nil {
+		return nil, err
+	}
+	var out []names.Name
+	for _, s := range f.challenge[base.String()] {
 		n, err := names.Parse(s)
 		if err != nil {
 			panic(err)
@@ -267,6 +290,8 @@ type fixture struct {
 	// accounts counts the authority accounts handed out: each new portal
 	// has its own, and the first is testAccount.
 	accounts int
+	// rng is passed as Env.Rand; nil is the system's.
+	rng io.Reader
 }
 
 // nextAccount is the authority account of the next portal.
@@ -304,7 +329,7 @@ func (f *fixture) runIn(stdin string, args ...string) result {
 	code := Run(context.Background(), Env{
 		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr, SSH: f.ssh, Wait: wait,
 		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
-		Signer: f.signer, TPM: f.tpm,
+		Signer: f.signer, TPM: f.tpm, Rand: f.rng,
 	}, args)
 	return result{code, out.String(), errb.String()}
 }

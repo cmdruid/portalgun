@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -224,22 +225,12 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		if err != nil {
 			return r.regErr(err)
 		}
-		entries := make([]grant.Entry, 0, len(act))
-		for _, n := range act {
-			e := grant.Entry{
-				Kind: grant.KindStatic, Name: n.Name, Mode: n.Mode,
-				Port: n.Port, Generation: n.Generation,
-			}
-			if n.Account != nil {
-				a := *n.Account
-				e.Account = &a
-			}
-			entries = append(entries, e)
-		}
+		entries, wildcard, wildcardAccount := grantEntries(act)
 		g := grant.Grant{
 			Format: grant.Format, OldestFormat: grant.OldestFormat,
 			Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
-			Serial: serials[0], Signed: now, Expires: expires, Entries: entries,
+			Serial: serials[0], Signed: now, Expires: expires,
+			Wildcard: wildcard, WildcardAccount: wildcardAccount, Entries: entries,
 		}
 		payload, err := g.Marshal()
 		if err != nil {
@@ -328,6 +319,49 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	}
 	r.say("the change is kept; `portalgun push` sends it later")
 	return exitPending
+}
+
+// grantEntries turns a portal's active names into the entries of its grant,
+// and returns the wildcard's label and account too: static and fixed names
+// in ascending order (a fixed name has no account of its own, and its
+// generation as a link name has), then, if there are any active random names,
+// the one random entry with its names and the wildcard's port block. Only
+// active names are in a grant, and the wildcard is one of them only once
+// verified.
+func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string, account *grant.Account) {
+	entries = make([]grant.Entry, 0, len(act))
+	var random []string
+	var first, last int
+	for _, n := range act {
+		switch n.Kind {
+		case registry.KindWildcard:
+			wildcard = registry.WildcardLabel(n.Name)
+			if n.Account != nil {
+				a := *n.Account
+				account = &a
+			}
+			first, last = n.BlockFirst, n.BlockLast
+		case registry.KindRandom:
+			random = append(random, n.Name)
+		case registry.KindStatic, registry.KindFixed:
+			kind := grant.KindStatic
+			if n.Kind == registry.KindFixed {
+				kind = grant.KindFixed
+			}
+			e := grant.Entry{Kind: kind, Name: n.Name, Mode: n.Mode, Port: n.Port, Generation: n.Generation}
+			if n.Account != nil && n.Kind == registry.KindStatic {
+				a := *n.Account
+				e.Account = &a
+			}
+			entries = append(entries, e)
+		}
+	}
+	slices.SortFunc(entries, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
+	if len(random) > 0 {
+		slices.Sort(random)
+		entries = append(entries, grant.Entry{Kind: grant.KindRandom, Names: random, FirstPort: first, LastPort: last})
+	}
+	return entries, wildcard, account
 }
 
 // heldIsOurs reports whether a push that named expect and came to v should

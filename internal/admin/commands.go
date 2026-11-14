@@ -291,7 +291,14 @@ func cmdBlueRm(r *runner, arg string) int {
 	r.logAction("blue rm " + b.Name)
 	r.say("blue %s removed", b.Name)
 	for _, n := range active {
-		r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
+		switch n.Kind {
+		case registry.KindStatic:
+			r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
+		case registry.KindWildcard:
+			for _, line := range wildcardRecords(n, b) {
+				r.say("remove this record from DNS: %s", line)
+			}
+		}
 	}
 	r.say("%s", msgBackup)
 	return r.signAndPush(b.Red)
@@ -311,7 +318,14 @@ func cmdBlueList(r *runner) int {
 // ---- names ----
 
 func caaLine(name string, p pairing.Pair) string {
-	return fmt.Sprintf("%s. CAA 0 issue \"%s; accounturi=%s; validationmethods=tls-alpn-01\"", name, p.Authority, p.Account)
+	return caaLineFor(name, p, "tls-alpn-01")
+}
+
+// caaLineFor is the CAA record that lets the portal's own account, and no
+// other, obtain a certificate for name by the one challenge method given: a
+// static name's is tls-alpn-01 and a wildcard's is dns-01.
+func caaLineFor(name string, p pairing.Pair, method string) string {
+	return fmt.Sprintf("%s. CAA 0 issue \"%s; accounturi=%s; validationmethods=%s\"", name, p.Authority, p.Account, method)
 }
 
 func parseNameAdd(rest []string) parsed {
@@ -320,8 +334,32 @@ func parseNameAdd(rest []string) parsed {
 	mode := fs.String("mode", "", "")
 	port := fs.String("port", "", "")
 	account := fs.String("account", "", "")
+	random := fs.String("random", "", "")
+	ports := fs.String("ports", "", "")
 	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) != 1 || *blue == "" || *port == "" {
+	if !ok || len(pos) != 1 {
+		return usageErr("")
+	}
+	var acct *grant.Account
+	if *account != "" {
+		an, num, found := strings.Cut(*account, ":")
+		if !found {
+			return usageErr("an account is given with its number, which `id` shows on the private machine: <account>:<number>")
+		}
+		uid, err := strconv.ParseUint(num, 10, 32)
+		if err != nil {
+			return usageErr("the account's number must be a number")
+		}
+		acct = &grant.Account{Name: an, UID: uint32(uid)}
+	}
+	name, blueName := pos[0], *blue
+	if strings.HasPrefix(name, "*.") {
+		return parseWildcardAdd(name, blueName, acct, *mode, *port, *random, *ports)
+	}
+	if *random != "" || *ports != "" {
+		return usageErr("--random and --ports are for a wildcard")
+	}
+	if *port == "" {
 		return usageErr("")
 	}
 	var m grant.Mode
@@ -337,20 +375,27 @@ func parseNameAdd(rest []string) parsed {
 	if err != nil {
 		return usageErr("the port must be a number")
 	}
-	var acct *grant.Account
-	if *account != "" {
-		an, num, found := strings.Cut(*account, ":")
-		if !found {
-			return usageErr("an account is given with its number, which `id` shows on the private machine: <account>:<number>")
+	return parsed{act: func(r *runner) int { return r.nameAdd(name, blueName, m, p, acct) }}
+}
+
+// nameAdd is `name add` for a name that is not a wildcard. A name that stands
+// under a registered wildcard is a fixed name: the wildcard decides its
+// portal and its account, so none is given. Any other name is a static name
+// and needs its portal.
+func (r *runner) nameAdd(name, blueName string, m grant.Mode, p int, acct *grant.Account) int {
+	_, err := r.reg.WildcardFor(name)
+	switch {
+	case err == nil:
+		if blueName != "" || acct != nil {
+			return r.fail(msgFixedGiven)
 		}
-		uid, err := strconv.ParseUint(num, 10, 32)
-		if err != nil {
-			return usageErr("the account's number must be a number")
-		}
-		acct = &grant.Account{Name: an, UID: uint32(uid)}
+		return r.addFixed(name, m, p, "")
+	case !errors.Is(err, registry.ErrNotFound):
+		return r.regErr(err)
+	case blueName == "":
+		return r.fail(msgNoBlue)
 	}
-	name, blueName := pos[0], *blue
-	return parsed{act: func(r *runner) int { return r.addName(name, blueName, m, p, acct, "") }}
+	return r.addName(name, blueName, m, p, acct, "")
 }
 
 // addName is what `name add` does with its values, and what `request approve`
@@ -378,14 +423,7 @@ func (r *runner) addName(name, blueName string, m grant.Mode, p int, acct *grant
 	r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
 	r.say("%s", caaLine(n.Name, b.Pair))
 	r.say("The name is pending until `portalgun name verify` finds them.")
-	switch {
-	case n.Mode == grant.ModeOpen:
-		r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
-	case n.Account != nil:
-		r.say("A link name: once it is active, nobody reaches the service without a link, which the account %s makes on the private machine (`portal-blue link new`).", n.Account.Name)
-	default:
-		r.say("A link name with no account: once it is active, nobody reaches the service without a link, which only root makes on the private machine (`portal-blue link new`).")
-	}
+	r.modeNote(n, n.Account)
 	return exitOK
 }
 
@@ -401,9 +439,22 @@ func sameAddrs(a, b []netip.Addr) bool {
 // checkStatic looks up a static name's records and returns the fixed text of
 // the first check that fails, or "" if every check passes.
 func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red) string {
-	nm, err1 := names.Parse(n.Name)
-	tn, err2 := names.Parse("tunnel." + red.Zone)
-	if err1 != nil || err2 != nil {
+	nm, err := names.Parse(n.Name)
+	if err != nil {
+		return msgLookup
+	}
+	if why := r.checkAddresses(nm, red, msgNoAddress, msgDiffer); why != "" {
+		return why
+	}
+	return r.checkCAA(nm, b, "tls-alpn-01")
+}
+
+// checkAddresses looks up the address records of nm and of the red portal's
+// tunnel name and returns the fixed text of the first check that fails, or
+// "" if nm has some and they are the tunnel's.
+func (r *runner) checkAddresses(nm names.Name, red registry.Red, none, differ string) string {
+	tn, err := names.Parse("tunnel." + red.Zone)
+	if err != nil {
 		return msgLookup
 	}
 	addrs, err := r.env.Resolver.Addresses(r.ctx, nm)
@@ -413,11 +464,11 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 	case errors.Is(err, ErrAlias):
 		return msgAlias
 	case errors.Is(err, ErrNoSuchName):
-		return msgNoAddress
+		return none
 	case err != nil:
 		return msgLookup
 	case len(addrs) == 0:
-		return msgNoAddress
+		return none
 	}
 	taddrs, err := r.env.Resolver.Addresses(r.ctx, tn)
 	switch {
@@ -427,8 +478,15 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 		return msgTunnelLook
 	}
 	if !sameAddrs(addrs, taddrs) {
-		return msgDiffer
+		return differ
 	}
+	return ""
+}
+
+// checkCAA looks up the CAA records of nm and returns the fixed text of the
+// first check that fails, or "" if there is exactly one and it is the record
+// that lets the portal's account obtain a certificate by method alone.
+func (r *runner) checkCAA(nm names.Name, b registry.Blue, method string) string {
 	recs, err := r.env.Resolver.CAA(r.ctx, nm)
 	switch {
 	case errors.Is(err, ErrNotValidated):
@@ -443,7 +501,7 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 		return msgNoCAA
 	case len(recs) > 1:
 		return msgManyCAA
-	case !caaMatches(recs[0], b.Pair.Authority, b.Pair.Account):
+	case !caaMatchesMethod(recs[0], b.Pair.Authority, b.Pair.Account, method):
 		return msgWrongCAA
 	}
 	return ""
@@ -466,7 +524,15 @@ func cmdNameVerify(r *runner, arg string) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	if why := r.checkStatic(n, b, red); why != "" {
+	switch n.Kind {
+	case registry.KindFixed, registry.KindRandom:
+		return r.fail(msgUnderWildcard)
+	}
+	check := r.checkStatic
+	if n.Kind == registry.KindWildcard {
+		check = r.checkWildcard
+	}
+	if why := check(n, b, red); why != "" {
 		r.unvouchedSaid = r.unvouchedSaid || why == msgUnvouched
 		r.fail("name " + n.Name + " stays pending: " + why)
 		fmt.Fprintln(r.env.Stderr, "portalgun: "+msgEarlyAnswer)
@@ -477,6 +543,13 @@ func cmdNameVerify(r *runner, arg string) int {
 	}
 	r.logAction("name verify " + n.Name)
 	r.say("name %s is active", n.Name)
+	if n.Kind == registry.KindWildcard {
+		under, err := r.under(n)
+		if err != nil {
+			return r.regErr(err)
+		}
+		r.say("%d names under it are active with it", len(under))
+	}
 	return r.signAndPush(red.Name)
 }
 
@@ -489,17 +562,33 @@ func cmdNameRm(r *runner, arg string) int {
 	if err != nil {
 		return r.regErr(err)
 	}
+	under, err := r.under(n)
+	if err != nil {
+		return r.regErr(err)
+	}
 	if err := r.reg.RemoveName(n.Name, r.now()); err != nil {
 		return r.regErr(err)
 	}
 	r.logAction("name rm " + n.Name)
 	if n.State != registry.StateActive {
 		r.say("name %s was pending and is gone", n.Name)
+		if n.Kind == registry.KindWildcard {
+			r.say("%d names under it are gone with it", len(under))
+		}
 		return exitOK
 	}
 	r.say("name %s removed", n.Name)
-	r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
-	r.say("%s", msgBackup)
+	switch n.Kind {
+	case registry.KindWildcard:
+		r.say("%d names under it are gone with it", len(under))
+		for _, line := range wildcardRecords(n, b) {
+			r.say("remove this record from DNS: %s", line)
+		}
+		r.say("%s", msgBackup)
+	case registry.KindStatic:
+		r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
+		r.say("%s", msgBackup)
+	}
 	return r.signAndPush(b.Red)
 }
 
@@ -543,12 +632,16 @@ func cmdNameList(r *runner) int {
 	if err != nil {
 		return r.regErr(err)
 	}
+	// A fixed or a random name is its wildcard's account's, and a random
+	// name leads into its wildcard's port block.
+	wild := map[string]registry.Name{}
 	for _, n := range all {
-		acct := "-"
-		if n.Account != nil {
-			acct = n.Account.Name + ":" + strconv.FormatUint(uint64(n.Account.UID), 10)
+		if n.Kind == registry.KindWildcard {
+			wild[n.Blue] = n
 		}
-		r.say("%s\t%s\t%s\t%d\t%s\t%s", n.Name, n.Blue, n.Mode, n.Port, acct, n.State)
+	}
+	for _, n := range all {
+		r.say("%s", listLine(n, wild[n.Blue]))
 	}
 	return exitOK
 }

@@ -403,7 +403,17 @@ func (r *runner) gather(rr redRead) (redFacts, error) {
 			if len(hist) > 0 && hist[len(hist)-1].To == nil {
 				since = hist[len(hist)-1].From
 			}
-			bf.Names = append(bf.Names, nameFacts{Name: n.Name, Failure: r.checkStatic(n, b, red), Active: since})
+			switch n.Kind {
+			case registry.KindStatic:
+				bf.Names = append(bf.Names, nameFacts{Name: n.Name, Failure: r.checkStatic(n, b, red), Active: since})
+			case registry.KindWildcard:
+				// One finding for each difference: the CAA records, then
+				// the delegation's name servers.
+				caa, deleg := r.wildcardDNS(n, b, red)
+				bf.Names = append(bf.Names,
+					nameFacts{Name: n.Name, Failure: caa, Active: since, Wildcard: true},
+					nameFacts{Name: n.Name, Failure: deleg, Active: since, Wildcard: true})
+			}
 		}
 		rf.Blues = append(rf.Blues, bf)
 	}
