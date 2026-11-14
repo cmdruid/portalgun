@@ -236,7 +236,7 @@ func TestRedInitHostFlow(t *testing.T) {
 	if f.host.get("copy.stdin") != "#!/bin/sh\necho a stand-in for portal-red\n" {
 		t.Fatal("the copy session was not given the binary")
 	}
-	if f.host.get("root.stdin") != setupScript {
+	if f.host.get("root.stdin") != hostScript(setupScript) {
 		t.Fatal("the root session was not given the script")
 	}
 	if !strings.Contains(f.host.get("check.sh"), "bad()") {
@@ -778,20 +778,33 @@ func TestSetupArgs(t *testing.T) {
 	}
 }
 
-// scriptArgsSection is the script's argument checks, which run on their own.
-func scriptArgsSection(t *testing.T) string {
+// scriptArgsSection is the argument checks of a script as the host is
+// given it: the shared functions' marked part and then the script's own,
+// which run on their own.
+func scriptArgsSection(t *testing.T, script string) string {
 	t.Helper()
-	_, rest, ok := strings.Cut(setupScript, "# BEGIN ARGUMENTS\n")
-	section, _, ok2 := strings.Cut(rest, "# END ARGUMENTS\n")
-	if !ok || !ok2 {
-		t.Fatal("the script has no marked argument checks")
+	var out strings.Builder
+	rest := hostScript(script)
+	for i := 0; ; i++ {
+		_, after, ok := strings.Cut(rest, "# BEGIN ARGUMENTS\n")
+		if !ok {
+			if i != 2 {
+				t.Fatalf("the shared functions and the script have %d marked argument checks, not 2", i)
+			}
+			return out.String()
+		}
+		section, tail, ok := strings.Cut(after, "# END ARGUMENTS\n")
+		if !ok {
+			t.Fatal("marked argument checks have no end")
+		}
+		out.WriteString(section)
+		rest = tail
 	}
-	return section
 }
 
 // Proves SPEC §9: the host's script checks its own arguments again, refusing with status 10 anything outside the alphabet portalgun gives.
 func TestSetupScriptChecksArguments(t *testing.T) {
-	section := scriptArgsSection(t)
+	section := scriptArgsSection(t, setupScript)
 	good, err := setupArgs(setupInput{Zone: testZone, AdminKey: "BAbc-_9", SSHKey: "AAAAC3+/=", Temp: testTemp, SHA256: strings.Repeat("ab", 32)})
 	if err != nil {
 		t.Fatal(err)
@@ -847,7 +860,7 @@ func TestSetupScriptChecksArguments(t *testing.T) {
 // Proves SPEC §9: the host's script is valid POSIX sh, writes the locked account's forced command exactly, and its text is the one pinned for review.
 func TestSetupScriptText(t *testing.T) {
 	cmd := exec.Command("sh", "-n")
-	cmd.Stdin = strings.NewReader(setupScript)
+	cmd.Stdin = strings.NewReader(hostScript(setupScript))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("sh -n: %v %s", err, out)
 	}

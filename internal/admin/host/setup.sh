@@ -1,5 +1,6 @@
 # portalgun red init: prepares a public host (SPEC §9, "accounts and
-# confinement"). portalgun runs it as root over the operator's own login:
+# confinement"). portalgun runs it as root over the operator's own login,
+# after the functions in common.sh:
 #
 #   sudo -n sh -s -- <zone> <admin key> <SSH key> <temporary file> <SHA-256> \
 #       <service unit> <firewall unit> <firewall rules> <keep|new>
@@ -24,10 +25,6 @@
 #   15 the host has no Ed25519 SSH host key
 #   19 anything else
 
-set -eu
-umask 022
-exec 3>&1 1>&2
-
 finish() {
 	status=$?
 	case $status in
@@ -41,10 +38,6 @@ trap finish EXIT
 # runs can read the rest of this text from standard input.
 main() {
 	# BEGIN ARGUMENTS
-	bad() {
-		echo "portal-red setup: the arguments are not valid" >&2
-		exit 10
-	}
 	[ $# -eq 9 ] || bad
 	zone=$1
 	admin_key=$2
@@ -55,18 +48,12 @@ main() {
 	fw_unit=$7
 	fw_rules=$8
 	key_mode=$9
-	case $zone in '' | [!a-z0-9]* | *[!a-z0-9.-]*) bad ;; esac
-	case $admin_key in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) bad ;; esac
-	case $ssh_key in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9+/=]*) bad ;; esac
-	case $tmp in
-	/tmp/portal-red.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;;
-	*) bad ;;
-	esac
-	case $sum in '' | *[!0-9a-f]*) bad ;; esac
-	[ ${#sum} -eq 64 ] || bad
-	for b in "$unit" "$fw_unit" "$fw_rules"; do
-		case $b in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9+/=]*) bad ;; esac
-	done
+	check_zone "$zone"
+	check_admin_key "$admin_key"
+	check_base64 "$ssh_key"
+	check_temp "$tmp"
+	check_sum "$sum"
+	check_base64 "$unit" "$fw_unit" "$fw_rules"
 	case $key_mode in keep | new) ;; *) bad ;; esac
 	# END ARGUMENTS
 
@@ -92,21 +79,8 @@ main() {
 		exit 15
 	fi
 
-	# The binary: copied out of the operator's file into a root-owned one,
-	# and checked there, so that nothing can change it after the check.
-	mkdir -p /usr/local/bin
-	if [ ! -f "$tmp" ] || [ -L "$tmp" ]; then
-		echo "portal-red setup: the copied binary is not there" >&2
-		exit 12
-	fi
-	install -o root -g root -m 0755 "$tmp" /usr/local/bin/portal-red.new
-	rm -f "$tmp"
-	got=$(sha256sum /usr/local/bin/portal-red.new)
-	if [ "${got%% *}" != "$sum" ]; then
-		rm -f /usr/local/bin/portal-red.new
-		echo "portal-red setup: the binary's SHA-256 is not the one sent" >&2
-		exit 12
-	fi
+	# The binary, checked before it takes its place.
+	take_binary "$tmp" "$sum"
 	mv -f /usr/local/bin/portal-red.new /usr/local/bin/portal-red
 
 	# The accounts: red's service, and the locked account that takes pushes.
@@ -174,22 +148,11 @@ main() {
 	# and admin key again changes nothing, but with new the tunnel key is
 	# replaced, and what red stored for the old one removed; another zone or
 	# admin key is refused. The service, restarted below, takes the new key.
-	set -- --zone "$zone" --admin-key "$admin_key" --state /var/lib/portal-red
+	set -- "$zone" "$admin_key"
 	if [ "$key_mode" = new ]; then
 		set -- "$@" --new-key
 	fi
-	errors=$(mktemp)
-	if ! key=$(cd / && runuser -u portal-red -- /usr/local/bin/portal-red init "$@" 2>"$errors"); then
-		if grep -qxF 'portal-red: the state directory was initialised with another zone or admin key' "$errors"; then
-			rm -f "$errors"
-			echo "portal-red setup: red's state belongs to another zone or admin key" >&2
-			exit 13
-		fi
-		cat "$errors" >&2
-		rm -f "$errors"
-		exit 19
-	fi
-	rm -f "$errors"
+	read_tunnel_key /usr/local/bin/portal-red "$@" || exit 19
 
 	# The locked account's one key. The directory and the file belong to
 	# root, so the account cannot change them, and neither is writable by

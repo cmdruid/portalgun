@@ -2,9 +2,101 @@
 sh -c 'umask 077; f=$(mktemp /tmp/portal-red.XXXXXXXXXX) && cat >"$f" && printf "%s\n" "$f"'
 ==== the setup: the remote command, with the script below on its standard input ====
 sudo -n sh -s -- example.test <the admin's public key> <the base64 of the new SSH public key> <the temporary file the copy printed> <portal-red's SHA-256> <the base64 of /etc/systemd/system/portal-red.service> <the base64 of /etc/systemd/system/portal-red-firewall.service> <the base64 of /etc/portal-red/firewall.nft> <keep for a red not yet recorded; new for one recorded, to replace its tunnel key>
-==== the setup script, run as root ====
+==== the setup script, run as root, after the functions it shares ====
+# portalgun's functions for a public host (SPEC §9). portalgun sends this
+# text first and the script that uses it after it, as one text on the
+# standard input of
+#
+#   sudo -n sh -s -- <arguments>
+#
+# over the operator's own login: red init's script (setup.sh) or red
+# upgrade's (upgrade.sh). Nothing in this text runs but the three lines
+# below; the rest defines functions. Standard output is kept as descriptor
+# 3 for the lines portalgun reads, and everything else goes to standard
+# error.
+
+set -eu
+umask 022
+exec 3>&1 1>&2
+
+# BEGIN ARGUMENTS
+# The checks of the arguments: each refuses, with status 10, a value outside
+# the alphabet portalgun has held it to.
+bad() {
+	echo "portal-red host script: the arguments are not valid" >&2
+	exit 10
+}
+check_zone() {
+	case $1 in '' | [!a-z0-9]* | *[!a-z0-9.-]*) bad ;; esac
+}
+check_admin_key() {
+	case $1 in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) bad ;; esac
+}
+check_base64() { # one argument or more
+	for b in "$@"; do
+		case $b in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9+/=]*) bad ;; esac
+	done
+}
+check_temp() {
+	case $1 in
+	/tmp/portal-red.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;;
+	*) bad ;;
+	esac
+}
+check_sum() {
+	case $1 in '' | *[!0-9a-f]*) bad ;; esac
+	[ ${#1} -eq 64 ] || bad
+}
+# END ARGUMENTS
+
+# take_binary <temporary file> <SHA-256>: copies the binary the operator's
+# session left in the temporary file into a root-owned file beside its
+# place, /usr/local/bin/portal-red.new, and checks it there, so that nothing
+# can change it after the check. The temporary file is removed. A binary
+# that is not there, or is not the one sent, ends the script with status 12
+# and leaves nothing behind.
+take_binary() {
+	mkdir -p /usr/local/bin
+	if [ ! -f "$1" ] || [ -L "$1" ]; then
+		echo "portal-red host script: the copied binary is not there" >&2
+		exit 12
+	fi
+	install -o root -g root -m 0755 "$1" /usr/local/bin/portal-red.new
+	rm -f "$1"
+	got=$(sha256sum /usr/local/bin/portal-red.new)
+	if [ "${got%% *}" != "$2" ]; then
+		rm -f /usr/local/bin/portal-red.new
+		echo "portal-red host script: the binary's SHA-256 is not the one sent" >&2
+		exit 12
+	fi
+}
+
+# read_tunnel_key <program> <zone> <admin key> [--new-key]: runs the
+# program's init as red's own account on red's state, and sets key to the
+# tunnel key it prints. On a state made for the same zone and admin key,
+# init without --new-key changes nothing. A state made for another zone or
+# admin key ends the script with status 13; any other failure returns 1,
+# with what the program said on standard error.
+read_tunnel_key() {
+	prog=$1
+	shift
+	set -- --zone "$1" --admin-key "$2" --state /var/lib/portal-red ${3+"$3"}
+	errors=$(mktemp)
+	if ! key=$(cd / && runuser -u portal-red -- "$prog" init "$@" 2>"$errors"); then
+		if grep -qxF 'portal-red: the state directory was initialised with another zone or admin key' "$errors"; then
+			rm -f "$errors"
+			echo "portal-red host script: red's state belongs to another zone or admin key" >&2
+			exit 13
+		fi
+		cat "$errors" >&2
+		rm -f "$errors"
+		return 1
+	fi
+	rm -f "$errors"
+}
 # portalgun red init: prepares a public host (SPEC §9, "accounts and
-# confinement"). portalgun runs it as root over the operator's own login:
+# confinement"). portalgun runs it as root over the operator's own login,
+# after the functions in common.sh:
 #
 #   sudo -n sh -s -- <zone> <admin key> <SSH key> <temporary file> <SHA-256> \
 #       <service unit> <firewall unit> <firewall rules> <keep|new>
@@ -29,10 +121,6 @@ sudo -n sh -s -- example.test <the admin's public key> <the base64 of the new SS
 #   15 the host has no Ed25519 SSH host key
 #   19 anything else
 
-set -eu
-umask 022
-exec 3>&1 1>&2
-
 finish() {
 	status=$?
 	case $status in
@@ -46,10 +134,6 @@ trap finish EXIT
 # runs can read the rest of this text from standard input.
 main() {
 	# BEGIN ARGUMENTS
-	bad() {
-		echo "portal-red setup: the arguments are not valid" >&2
-		exit 10
-	}
 	[ $# -eq 9 ] || bad
 	zone=$1
 	admin_key=$2
@@ -60,18 +144,12 @@ main() {
 	fw_unit=$7
 	fw_rules=$8
 	key_mode=$9
-	case $zone in '' | [!a-z0-9]* | *[!a-z0-9.-]*) bad ;; esac
-	case $admin_key in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) bad ;; esac
-	case $ssh_key in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9+/=]*) bad ;; esac
-	case $tmp in
-	/tmp/portal-red.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;;
-	*) bad ;;
-	esac
-	case $sum in '' | *[!0-9a-f]*) bad ;; esac
-	[ ${#sum} -eq 64 ] || bad
-	for b in "$unit" "$fw_unit" "$fw_rules"; do
-		case $b in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9+/=]*) bad ;; esac
-	done
+	check_zone "$zone"
+	check_admin_key "$admin_key"
+	check_base64 "$ssh_key"
+	check_temp "$tmp"
+	check_sum "$sum"
+	check_base64 "$unit" "$fw_unit" "$fw_rules"
 	case $key_mode in keep | new) ;; *) bad ;; esac
 	# END ARGUMENTS
 
@@ -97,21 +175,8 @@ main() {
 		exit 15
 	fi
 
-	# The binary: copied out of the operator's file into a root-owned one,
-	# and checked there, so that nothing can change it after the check.
-	mkdir -p /usr/local/bin
-	if [ ! -f "$tmp" ] || [ -L "$tmp" ]; then
-		echo "portal-red setup: the copied binary is not there" >&2
-		exit 12
-	fi
-	install -o root -g root -m 0755 "$tmp" /usr/local/bin/portal-red.new
-	rm -f "$tmp"
-	got=$(sha256sum /usr/local/bin/portal-red.new)
-	if [ "${got%% *}" != "$sum" ]; then
-		rm -f /usr/local/bin/portal-red.new
-		echo "portal-red setup: the binary's SHA-256 is not the one sent" >&2
-		exit 12
-	fi
+	# The binary, checked before it takes its place.
+	take_binary "$tmp" "$sum"
 	mv -f /usr/local/bin/portal-red.new /usr/local/bin/portal-red
 
 	# The accounts: red's service, and the locked account that takes pushes.
@@ -179,22 +244,11 @@ main() {
 	# and admin key again changes nothing, but with new the tunnel key is
 	# replaced, and what red stored for the old one removed; another zone or
 	# admin key is refused. The service, restarted below, takes the new key.
-	set -- --zone "$zone" --admin-key "$admin_key" --state /var/lib/portal-red
+	set -- "$zone" "$admin_key"
 	if [ "$key_mode" = new ]; then
 		set -- "$@" --new-key
 	fi
-	errors=$(mktemp)
-	if ! key=$(cd / && runuser -u portal-red -- /usr/local/bin/portal-red init "$@" 2>"$errors"); then
-		if grep -qxF 'portal-red: the state directory was initialised with another zone or admin key' "$errors"; then
-			rm -f "$errors"
-			echo "portal-red setup: red's state belongs to another zone or admin key" >&2
-			exit 13
-		fi
-		cat "$errors" >&2
-		rm -f "$errors"
-		exit 19
-	fi
-	rm -f "$errors"
+	read_tunnel_key /usr/local/bin/portal-red "$@" || exit 19
 
 	# The locked account's one key. The directory and the file belong to
 	# root, so the account cannot change them, and neither is writable by

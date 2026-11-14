@@ -28,10 +28,13 @@ import (
 )
 
 // What `red init` installs on a public host, and the script that installs
-// it (SPEC §9, "accounts and confinement"). The texts are constant: what
-// varies reaches the script as arguments that this program has held to a
-// strict alphabet.
+// it (SPEC §9, "accounts and confinement"), which runs after the functions
+// it shares with `red upgrade`'s script (hostScript). The texts are
+// constant: what varies reaches a script as arguments that this program has
+// held to a strict alphabet.
 var (
+	//go:embed host/common.sh
+	commonScript string
 	//go:embed host/setup.sh
 	setupScript string
 	//go:embed host/portal-red.service
@@ -168,6 +171,10 @@ const (
 	zoneText = "abcdefghijklmnopqrstuvwxyz0123456789.-"
 	hexLower = "0123456789abcdef"
 )
+
+// hostScript is the text a root session on the host is given on its
+// standard input: the shared functions, then the script that uses them.
+func hostScript(script string) string { return commonScript + script }
 
 func inAlphabet(s, alphabet string) bool {
 	for i := 0; i < len(s); i++ {
@@ -642,7 +649,7 @@ func (r *runner) redInitHost(a redInitArgs) int {
 		return r.fail(err.Error() + "; nothing is recorded")
 	}
 	command := rootCommand + " " + strings.Join(args, " ")
-	st := r.loginSession(s, command, strings.NewReader(setupScript), maxHostAnswer, setupLimit)
+	st := r.loginSession(s, command, strings.NewReader(hostScript(setupScript)), maxHostAnswer, setupLimit)
 	if st.code != 0 {
 		return r.failHost(setupFailure(st.code), st)
 	}
@@ -774,7 +781,7 @@ func showSetup(w io.Writer, zone string) {
 			"<the temporary file the copy printed> <portal-red's SHA-256> "+
 			"<the base64 of "+hostUnitPath+"> <the base64 of "+hostFirewallUnitPath+"> <the base64 of "+hostFirewallPath+"> "+
 			"<keep for a red not yet recorded; new for one recorded, to replace its tunnel key>\n")
-	section("the setup script, run as root", setupScript)
+	section("the setup script, run as root, after the functions it shares", hostScript(setupScript))
 	section(hostUnitPath, redUnit)
 	section(hostFirewallUnitPath, firewallUnit)
 	section(hostFirewallPath, firewallRules)
