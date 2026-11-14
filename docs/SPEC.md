@@ -2785,11 +2785,15 @@ points above are silent.
   tables of sockets once and checks every port that a name with an owner
   leads to, sixteen at a time, the whole pass within five seconds. A name
   whose port another account now holds stops being served, its
-  connections are closed, and a mapping to it is dropped. A port whose
-  check does not finish in the pass, or a table that cannot be read,
-  changes nothing in that pass and raises the alarm `owner unknown`: a
-  bystander who can slow the check must not be able to end a name by it.
-  A name ended this way raises `owner taken <name>`.
+  connections are closed, and a mapping to it is dropped; it raises
+  `owner taken <name>`. A name whose owner cannot be known (a table that
+  cannot be read, a check that does not finish in the pass) is held: not
+  served until a pass can tell, and never ended, since an ending cannot
+  be undone. Ports that were slow in one pass are checked last in the
+  next, so that they cannot keep the others from being judged. A table
+  that cannot be read raises `owner unknown` when it first holds a name.
+  A port nothing listens on changes nothing: a service that is down
+  keeps its name.
 - **Nothing with an owner is served before it is judged.** When blue
   starts, and when a grant brings a name with an owner, the check runs
   first. A mapping restored from blue's state whose port another account
