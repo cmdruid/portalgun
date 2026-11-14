@@ -38,7 +38,7 @@ func (r *Report) validateLinks() error {
 		if _, err := names.Parse(l.Name); err != nil {
 			return invalid(ruleLinkName)
 		}
-		if l.Links < 0 || l.Links > 256 || l.Sessions < 0 || l.Sessions > 1024 {
+		if l.Links < 0 || l.Links > 256 || l.Sessions < 0 || l.Sessions > 1024 || l.Keys < 0 || l.Keys > MaxKeysPerName {
 			return invalid(ruleLinkCount)
 		}
 		if i > 0 {
@@ -128,11 +128,17 @@ func (r *Report) validateServed() error {
 				return invalid(ruleServedOrder)
 			}
 		}
-		if v.To.Kind != DestPort {
+		switch v.To.Kind {
+		case DestPort:
+			if v.To.Port < 1 || v.To.Port > 65535 || v.To.Socket != "" {
+				return invalid(ruleDestPort)
+			}
+		case DestSocket:
+			if v.To.Port != 0 || !ValidSocketName(v.To.Socket) {
+				return invalid(ruleDestSocket)
+			}
+		default:
 			return invalid(ruleDestKind)
-		}
-		if v.To.Port < 1 || v.To.Port > 65535 {
-			return invalid(ruleDestPort)
 		}
 		if v.Owner != nil && (*v.Owner == 0 || *v.Owner == 65534) {
 			return invalid(ruleOwnerUID)

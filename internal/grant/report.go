@@ -38,15 +38,18 @@ const MaxServed = 2048
 // MaxMapped is the most entries a report's Mapped may hold.
 const MaxMapped = MaxRandomNames
 
-// DestPort is the destination kind of a service on 127.0.0.1 at a port. A
-// later kind (a Unix socket, with a path) adds a field to Destination, not to
-// Served.
-const DestPort = "port"
+// The destination kinds: a service on 127.0.0.1 at a port, or on a Unix
+// socket by its name.
+const (
+	DestPort   = "port"
+	DestSocket = "socket"
+)
 
 // Destination is where a name leads: a kind and its value.
 type Destination struct {
-	Kind string `json:"kind"`           // only DestPort is valid for now
-	Port int    `json:"port,omitempty"` // for DestPort: from 1 to 65535
+	Kind   string `json:"kind"`             // DestPort or DestSocket
+	Port   int    `json:"port,omitempty"`   // for DestPort: from 1 to 65535
+	Socket string `json:"socket,omitempty"` // for DestSocket: the socket's name
 }
 
 // Served is a name blue serves, where it leads and who owns the service.
@@ -87,11 +90,16 @@ type Refusal struct {
 	Time   int64  `json:"time"`
 }
 
-// LinkCount says how many links and sessions of a link name are live.
+// MaxKeysPerName is the most live keys a LinkCount may report for a name.
+const MaxKeysPerName = 64
+
+// LinkCount says how many links, sessions and keys are live: one for each
+// protected name.
 type LinkCount struct {
 	Name     string `json:"name"`
 	Links    int    `json:"links"`
 	Sessions int    `json:"sessions"`
+	Keys     int    `json:"keys,omitempty"` // live keys, 0 to MaxKeysPerName
 }
 
 // Request is a local account's pending request for a name (SPEC §6).
@@ -126,14 +134,16 @@ type Counts struct {
 //     negative; Reason from 1 to 100 bytes of printable ASCII; Time at
 //     least 1.
 //   - Links not nil, in order, no Name twice; each Name a valid name; Links
-//     from 0 to 256 and Sessions from 0 to 1024.
+//     from 0 to 256, Sessions from 0 to 1024 and Keys from 0 to
+//     MaxKeysPerName.
 //   - Requests not nil, at most 16, in order, no ID twice; each ID 32
 //     lower-case hex digits; Name a valid name; Port from 1024 to 65535; Mode
 //     open or link; Account as in a grant; Made at least 1; and no more than
 //     four with the same Account.UID.
 //   - Served not nil, at most MaxServed, in ascending order of Name with no
-//     Name twice; each Name a valid name; To.Kind is "port" (any other kind
-//     is refused) and To.Port from 1 to 65535; Owner, if present, neither 0
+//     Name twice; each Name a valid name; To.Kind is "port" (To.Port from 1 to
+//     65535, no To.Socket) or "socket" (To.Port 0 and To.Socket
+//     ValidSocketName); any other kind is refused; Owner, if present, neither 0
 //     nor 65534.
 //   - Mapped not nil, at most MaxMapped, in ascending order of Name with no
 //     Name twice; each Name a valid name; Port from 1024 to 65535; Owner as

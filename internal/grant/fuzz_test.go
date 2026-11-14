@@ -25,6 +25,16 @@ func FuzzParseGrant(f *testing.F) {
 		f.Fatal(err)
 	}
 	seedFuzz(f, valid, "tunnel")
+	keyed := validGrant(f)
+	keyed.Entries[1] = Entry{Kind: KindStatic, Name: "app.example.test", Mode: ModeLinkKey, Socket: "s-1", Generation: 2, KeyGeneration: 3,
+		Route: &Route{Path: "/a/b", Methods: []string{"GET", "PUT"}, MaxBody: 99}, KeyMaxTTL: 60}
+	keyed.Entries[2] = Entry{Kind: KindFixed, Name: "bbbbbbbbbbbbbbbbbbbbbbbbbb.w.example.test", Mode: ModeKey, Port: 8081, KeyGeneration: 1,
+		Route: &Route{Path: "/", Methods: []string{"POST"}}, Door: true}
+	if p, err := keyed.Marshal(); err == nil {
+		f.Add(p)
+	} else {
+		f.Fatal(err)
+	}
 	empty := validGrant(f)
 	empty.Wildcard, empty.WildcardAccount, empty.Entries = "", nil, []Entry{}
 	if p, err := empty.Marshal(); err == nil {
@@ -40,6 +50,8 @@ func FuzzParseGrant(f *testing.F) {
 		func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 1023, 2048 },
 		func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 20000, 21023 },
 		func(g *Grant) { g.Entries[4].Names = manyRandom(256) },
+		func(g *Grant) { g.Entries[1].Socket = "x" },
+		func(g *Grant) { g.Entries[1].Route = &Route{Path: "/a/", Methods: []string{"GET"}} },
 	} {
 		g := validGrant(f)
 		mutate(g)
@@ -90,7 +102,10 @@ func FuzzParseReport(f *testing.F) {
 	for _, mutate := range []func(r *Report){
 		func(r *Report) { r.Served, r.Mapped = []Served{}, []Mapped{} },
 		func(r *Report) { r.Served, r.Mapped = nil, nil },
-		func(r *Report) { r.Served[0].To.Kind = "socket" },
+		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "s-1"} },
+		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 1, Socket: "s"} },
+		func(r *Report) { r.Links[0].Keys = MaxKeysPerName },
+		func(r *Report) { r.Links[0].Keys = MaxKeysPerName + 1 },
 		func(r *Report) { r.Served[0].Owner = uidp(0) },
 		func(r *Report) { r.Mapped[0].Port = 1023 },
 		func(r *Report) { r.Served = servedN(MaxServed) },

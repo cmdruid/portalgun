@@ -76,7 +76,9 @@ func (g *Grant) validate() error {
 				return invalid(ruleOrder)
 			}
 			prev = e.Name
-			leads[e.Port] = true
+			if e.Socket == "" {
+				leads[e.Port] = true
+			}
 			if seen[e.Name] {
 				return invalid(ruleNamesDup)
 			}
@@ -123,14 +125,30 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 			return invalid(ruleFixedName)
 		}
 	}
-	if e.Mode != ModeOpen && e.Mode != ModeLink {
+	if !e.Mode.Known() {
 		return invalid(ruleMode)
 	}
-	if e.Port < 1 || e.Port > 65535 {
+	if e.Socket != "" {
+		if e.Port != 0 {
+			return invalid(ruleDestOne)
+		}
+		if !ValidSocketName(e.Socket) {
+			return invalid(ruleSocketName)
+		}
+	} else if e.Port < 1 || e.Port > 65535 {
 		return invalid(rulePort)
 	}
-	if (e.Mode == ModeLink) != (e.Generation >= 1) {
+	if e.Mode.HasLink() != (e.Generation >= 1) {
 		return invalid(ruleGeneration)
+	}
+	if e.Mode.HasKey() != (e.KeyGeneration >= 1) {
+		return invalid(ruleKeyGeneration)
+	}
+	if err := validKeyFields(e); err != nil {
+		return err
+	}
+	if e.Door && (e.Kind != KindFixed || !isDoorName(e.Name)) {
+		return invalid(ruleDoor)
 	}
 	if e.Account != nil && e.Kind == KindFixed {
 		return invalid(ruleFixedAccount)
@@ -146,11 +164,55 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	return nil
 }
 
+func isDoorName(name string) bool {
+	n, err := names.Parse(name)
+	if err != nil {
+		return false
+	}
+	l := n.Labels()
+	return len(l) > 0 && names.IsRandomLabel(l[0], names.DoorNameLen)
+}
+
+var routeMethods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}
+
+func validKeyFields(e *Entry) error {
+	if e.Mode.HasKey() != (e.Route != nil) {
+		return invalid(ruleRoute)
+	}
+	if e.KeyMaxTTL < 0 || e.KeyMaxTTL > MaxKeyTTL || (e.KeyMaxTTL != 0 && !e.Mode.HasKey()) {
+		return invalid(ruleKeyTTL)
+	}
+	r := e.Route
+	if r == nil {
+		return nil
+	}
+	if !PlainPath(r.Path) {
+		return invalid(ruleRoutePath)
+	}
+	if len(r.Methods) == 0 {
+		return invalid(ruleRouteMethods)
+	}
+	for i, m := range r.Methods {
+		known := false
+		for _, k := range routeMethods {
+			known = known || m == k
+		}
+		if !known || (i > 0 && m <= r.Methods[i-1]) {
+			return invalid(ruleRouteMethods)
+		}
+	}
+	if r.MaxBody < 0 || r.MaxBody > MaxRouteBody {
+		return invalid(ruleRouteBody)
+	}
+	return nil
+}
+
 func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bool, leads map[int]bool) error {
 	if wildcard == "" {
 		return invalid(ruleRandomNoWild)
 	}
-	if e.Name != "" || e.Mode != "" || e.Port != 0 || e.Account != nil || e.Generation != 0 {
+	if e.Name != "" || e.Mode != "" || e.Port != 0 || e.Account != nil || e.Generation != 0 ||
+		e.Socket != "" || e.KeyGeneration != 0 || e.Route != nil || e.KeyMaxTTL != 0 || e.Door {
 		return invalid(ruleRandomExtra)
 	}
 	if len(e.Names) == 0 {

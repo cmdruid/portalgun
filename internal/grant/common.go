@@ -37,7 +37,8 @@ const (
 	ruleServedName       = "served name is not a valid name"
 	ruleServedDup        = "a served name appears twice"
 	ruleServedOrder      = "served names are not in ascending order"
-	ruleDestKind         = "destination kind is not port"
+	ruleDestKind         = "destination kind is not port or socket"
+	ruleDestSocket       = "destination socket does not fit its kind"
 	ruleDestPort         = "destination port is not from 1 to 65535"
 	ruleOwnerUID         = "owner number is 0 or 65534"
 	ruleMappedNil        = "mapped is nil"
@@ -53,8 +54,17 @@ const (
 	ruleStaticWild       = "static name uses the wildcard label"
 	ruleFixedNoWild      = "fixed entry without a wildcard"
 	ruleFixedName        = "fixed name is not one label under the wildcard"
-	ruleMode             = "mode is not open or link"
+	ruleMode             = "mode is not open, link, key or link,key"
 	rulePort             = "port is not from 1 to 65535"
+	ruleDestOne          = "entry has both a port and a socket"
+	ruleSocketName       = "socket is not one label of lower-case letters, digits and hyphens"
+	ruleKeyGeneration    = "key generation does not fit the mode"
+	ruleRoute            = "route is present only with a key mode, and always with one"
+	ruleRoutePath        = "route path is not a plain path of at most 256 bytes"
+	ruleRouteMethods     = "route methods are not ascending, distinct, known and not empty"
+	ruleRouteBody        = "route max_body is not from 0 to 16 MiB"
+	ruleKeyTTL           = "key max_ttl is not from 0 to ten years, or is set without a key mode"
+	ruleDoor             = "door is set on an entry that is not a fixed name of 26 random characters"
 	ruleGeneration       = "generation does not fit the mode"
 	ruleAccountName      = "account name does not match the pattern"
 	ruleAccountUID       = "account uid is 0 or 65534"
@@ -85,7 +95,7 @@ const (
 	ruleRefusalTime      = "refusal time is below 1"
 	ruleLinksNil         = "links is nil"
 	ruleLinkName         = "link name is not a valid name"
-	ruleLinkCount        = "link or session count is out of range"
+	ruleLinkCount        = "link, session or key count is out of range"
 	ruleLinkDup          = "a link name appears twice"
 	ruleLinkOrder        = "links are not in ascending order"
 	ruleRequestsNil      = "requests is nil"
@@ -104,6 +114,38 @@ const (
 	ruleStmtKey          = "statement names another tunnel key"
 	ruleOtherPush        = "grant not signed with the file's statement"
 )
+
+var socketPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ValidSocketName reports whether s is a socket's name: one label of
+// lower-case letters, digits and hyphens, not beginning or ending with a
+// hyphen, at most 63 bytes.
+func ValidSocketName(s string) bool { return socketPattern.MatchString(s) }
+
+// PlainPath reports whether s is a route path in plainest form: it begins
+// with "/", has at most MaxRoutePath bytes, only bytes 0x21 to 0x7E, none of
+// '%', backslash, '?' and '#', no empty segment and no segment "." or "..".
+// The path "/" alone is valid.
+func PlainPath(s string) bool {
+	if len(s) < 1 || len(s) > MaxRoutePath || s[0] != '/' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x21 || c > 0x7E || c == '%' || c == '\\' || c == '?' || c == '#' {
+			return false
+		}
+	}
+	if s == "/" {
+		return true
+	}
+	for _, seg := range strings.Split(s[1:], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 var accountPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 

@@ -133,15 +133,40 @@ type Entry struct {
 
 	// Static and fixed entries.
 	Name       string   `json:"name,omitempty"`       // the full name
-	Mode       Mode     `json:"mode,omitempty"`       // open or link
-	Port       int      `json:"port,omitempty"`       // the service's port on 127.0.0.1
+	Mode       Mode     `json:"mode,omitempty"`       // open, link, key or link,key
+	Port       int      `json:"port,omitempty"`       // the service's port on 127.0.0.1; set instead of Socket
 	Account    *Account `json:"account,omitempty"`    // the owner, if the name has one
-	Generation uint64   `json:"generation,omitempty"` // link entries: at least 1; otherwise 0
+	Generation uint64   `json:"generation,omitempty"` // Mode.HasLink: at least 1; otherwise 0
+
+	Socket        string `json:"socket,omitempty"`         // the socket's name: one label; set instead of Port
+	KeyGeneration uint64 `json:"key_generation,omitempty"` // at least 1 exactly when Mode.HasKey()
+	Route         *Route `json:"route,omitempty"`          // present exactly when Mode.HasKey()
+	KeyMaxTTL     int64  `json:"key_max_ttl,omitempty"`    // seconds; 0 = none; only when Mode.HasKey()
+	Door          bool   `json:"door,omitempty"`           // fixed entries only: the name is a door
 
 	// The random entry.
 	Names     []string `json:"names,omitempty"`      // full names, ascending, no repeats
 	FirstPort int      `json:"first_port,omitempty"` // the port block, both ends included
 	LastPort  int      `json:"last_port,omitempty"`
+}
+
+// Limits of a key name's route and keys.
+const (
+	// MaxRoutePath is the most bytes a route's path may have.
+	MaxRoutePath = 256
+	// MaxRouteBody is the largest body a route may allow, in bytes.
+	MaxRouteBody = 16 << 20
+	// MaxKeyTTL is the longest life a name may set for a key, in seconds:
+	// ten years.
+	MaxKeyTTL = 10 * 365 * 24 * 3600
+)
+
+// Route is the one route of a key name: one path, compared whole, with the
+// methods allowed and the largest body.
+type Route struct {
+	Path    string   `json:"path"`     // one path, compared whole; see PlainPath
+	Methods []string `json:"methods"`  // ascending, no repeats, not empty
+	MaxBody int64    `json:"max_body"` // 0 to MaxRouteBody
 }
 
 // Grant is the payload of a grant: what one blue portal may serve.
@@ -185,8 +210,16 @@ type Grant struct {
 //     is not reserved and is not the Wildcard label.
 //   - A fixed entry needs a Wildcard, and its Name is exactly one label under
 //     "<wildcard>.<zone>".
-//   - A static or fixed entry has Mode open or link; Port from 1 to 65535;
-//     Generation at least 1 if Mode is link and 0 otherwise; and an Account,
+//   - A static or fixed entry has a known Mode (open, link, key or
+//     link,key); exactly one of Port (1 to 65535) and Socket (ValidSocketName);
+//     Generation at least 1 exactly when Mode.HasLink and KeyGeneration at
+//     least 1 exactly when Mode.HasKey; a Route exactly when Mode.HasKey,
+//     whose Path is PlainPath, whose Methods are from DELETE, GET, HEAD,
+//     OPTIONS, PATCH, POST, PUT in ascending order, none twice, at least
+//     one, and whose MaxBody is from 0 to MaxRouteBody; KeyMaxTTL 0 unless
+//     Mode.HasKey and then from 0 to MaxKeyTTL; Door true only on a fixed
+//     entry whose own label is names.DoorNameLen characters of the random
+//     alphabet; and an Account,
 //     if present (and never present on a fixed entry, which belongs to the
 //     wildcard's account), whose Name matches ^[a-z_][a-z0-9_-]{0,31}$ and whose UID
 //     is neither 0 nor 65534. Its Names, FirstPort and LastPort are empty.
@@ -196,8 +229,8 @@ type Grant struct {
 //     to 7, they are at most MaxRandomNames, and they are in strictly
 //     ascending order. FirstPort and LastPort are from 1024 to 65535,
 //     FirstPort is not above LastPort, and the block holds at most
-//     MaxPortBlock ports, none of which a static or fixed entry leads to.
-//     Every other field of it is empty.
+//     MaxPortBlock ports, none of which a static or fixed entry with a port leads to.
+//     Every other field of it is empty, the key and socket fields too.
 //   - No more than MaxNames static and fixed entries.
 //   - No name appears twice in the grant, in any entry.
 //   - An entry of any other Kind is invalid.

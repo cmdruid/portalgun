@@ -78,8 +78,8 @@ func worstReport(t testing.TB, n int) *Report {
 	owner := uint32(4294967294)
 	for _, name := range worstStatic(n) {
 		r.Certificates = append(r.Certificates, cert(name, false))
-		r.Links = append(r.Links, LinkCount{Name: name, Links: 256, Sessions: 1024})
-		r.Served = append(r.Served, Served{Name: name, To: Destination{Kind: DestPort, Port: 65535}, Owner: &owner})
+		r.Links = append(r.Links, LinkCount{Name: name, Links: 256, Sessions: 1024, Keys: MaxKeysPerName})
+		r.Served = append(r.Served, Served{Name: name, To: Destination{Kind: DestSocket, Socket: strings.Repeat("s", 63)}, Owner: &owner})
 	}
 	r.Certificates = append(r.Certificates, cert(worstWildcard()+"."+worstZone(), true))
 	for _, name := range worstRandom() {

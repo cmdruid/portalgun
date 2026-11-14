@@ -81,8 +81,8 @@ func TestReportServedRefusals(t *testing.T) {
 		{"served name capital", func(r *Report) { r.Served[2].Name = "Web.example.test" }, ruleServedName},
 		// Proves SPEC §8: a served name is not empty.
 		{"served name empty", func(r *Report) { r.Served[0].Name = "" }, ruleServedName},
-		// Proves SPEC §8: only a destination of kind port is valid for now.
-		{"destination socket", func(r *Report) { r.Served[0].To.Kind = "socket" }, ruleDestKind},
+		// Proves SPEC §8: a destination's kind is port or socket, no other.
+		{"destination pipe", func(r *Report) { r.Served[0].To.Kind = "pipe" }, ruleDestKind},
 		// Proves SPEC §8: a destination has a kind.
 		{"destination no kind", func(r *Report) { r.Served[0].To.Kind = "" }, ruleDestKind},
 		// Proves SPEC §8: a destination's port is at least 1.
