@@ -534,6 +534,36 @@ func TestRedUpgradeUnitsDiffer(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9: a host prepared by the version before the DNS responder, whose unit gives red no DNS address and whose firewall leaves port 53 alone, is refused by red upgrade, which names the unit and the rules and says red init must be run again.
+func TestRedUpgradeRefusesHostBeforeDNS(t *testing.T) {
+	u := newUpgradeFixture(t)
+	for p, file := range map[string]string{
+		hostUnitPath:         "portal-red.service",
+		hostFirewallUnitPath: "portal-red-firewall.service",
+		hostFirewallPath:     "firewall.nft",
+	} {
+		b, err := os.ReadFile(filepath.Join("testdata", "host-before-dns", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.up.write(u.up.path(p), string(b), 0o644)
+	}
+	before := u.up.files()
+	r := u.upgrade()
+	if r.code != 1 || !strings.Contains(r.err, "`red init` must be run again") || !strings.Contains(r.err, "nothing was changed") {
+		t.Fatalf("exit %d: %q", r.code, r.err)
+	}
+	want := "differs from what this version installs: " + hostUnitPath + "\n" +
+		"differs from what this version installs: " + hostFirewallPath + "\n"
+	if !strings.HasSuffix(r.out, want) {
+		t.Fatalf("output:\n%s", r.out)
+	}
+	sameFiles(t, before, u.up.files())
+	if u.up.get("systemctl.log") != "" {
+		t.Fatal("the service was restarted")
+	}
+}
+
 // Proves SPEC §9: each way the upgrade can fail on the host before anything changes has its own fixed line, and the host holds what it held.
 func TestRedUpgradeHostRefusals(t *testing.T) {
 	rows := []struct {

@@ -20,6 +20,13 @@ Nothing for the public host is here: `portalgun red init` installs
    Note each one's SHA-256 (`sha256sum bin/*`).
 2. On the public host: run `portalgun red init` from the admin host. It
    copies and installs `portal-red`, and prints the zone's DNS records.
+   Before a wildcard can get a certificate, red must answer DNS on port 53
+   of the host's own public address, and of no other: as root on the host,
+   put the line `PORTAL_RED_DNS=<address>:53` (for example
+   `PORTAL_RED_DNS=192.0.2.7:53`) in `/etc/portal-red/dns.conf`, then
+   `systemctl restart portal-red`. Without it red answers no DNS. If the
+   host runs `ufw`, `red init` says when port 53 is not allowed there; allow
+   it over UDP and TCP (`ufw allow 53`), as 80 and 443 must be.
 3. On the private machine: copy `portal-blue`, `install-blue.sh` and
    `portal-blue.service` there, with the invite from `portalgun red show`.
    As root, run `./install-blue.sh ./portal-blue`. It prints the binary's

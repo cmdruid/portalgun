@@ -448,6 +448,10 @@ func TestRedInitMalformedAnswers(t *testing.T) {
 		{"comment", "", "tunnel-key " + tk + "\nhost-key " + hl + " INJECT@host\n"},
 		// Proves SPEC §4: an extra line is refused.
 		{"extra line", "", "tunnel-key " + tk + "\nhost-key " + hl + "\nINJECT\n"},
+		// Proves SPEC §4: a third line that is not the one about ufw is refused.
+		{"another third line", "", "tunnel-key " + tk + "\nhost-key " + hl + "\nufw-dns-closedINJECT\n"},
+		// Proves SPEC §4: the line about ufw before the two is refused.
+		{"ufw line first", "", "ufw-dns-closed\ntunnel-key " + tk + "\nhost-key " + hl + "\nINJECT\n"},
 		// Proves SPEC §4: lines in the other order are refused.
 		{"order", "", "host-key " + hl + "\ntunnel-key " + tk + "\n"},
 		// Proves SPEC §4: carriage returns are refused.
@@ -722,6 +726,103 @@ func TestRedInitAddressPushHost(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8: red init tells the operator that red answers DNS only on an address it is given, and where to give it, naming the push host's address when it is one; and says nothing of ufw when the host reports nothing.
+func TestRedInitSaysDNSAddress(t *testing.T) {
+	f := newHostFixture(t)
+	r := f.run("red", "init", "r1", "admin@192.0.2.10", "--zone", testZone, "--binary", f.binary, "--wait", "0")
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
+	}
+	if !strings.Contains(r.out, "on the host, put the line PORTAL_RED_DNS=192.0.2.10:53 in "+hostDNSConfPath+", then: systemctl restart portal-red\n") {
+		t.Fatalf("output:\n%s", r.out)
+	}
+	if strings.Contains(r.out, "ufw") {
+		t.Fatalf("ufw named:\n%s", r.out)
+	}
+	g := newHostFixture(t)
+	if r := g.init(); r.code != 0 || !strings.Contains(r.out, "PORTAL_RED_DNS=<the public host's address>:53") {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
+	}
+}
+
+// Proves SPEC §8: a host whose ufw does not plainly allow port 53 says so after its two lines, and red init tells the operator to allow it there; the host is recorded as usual.
+func TestRedInitSaysUFW(t *testing.T) {
+	f := newHostFixture(t)
+	f.host.set("root.out", "tunnel-key "+f.red.pub.String()+"\nhost-key "+f.host.hostLine+"\n"+ufwDNSClosed+"\n")
+	r := f.init()
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
+	}
+	if !strings.Contains(r.out, "the host's ufw is active and does not plainly allow port 53 over UDP and TCP: allow it there (ufw allow 53), or wildcards get no certificates\n") {
+		t.Fatalf("output:\n%s", r.out)
+	}
+	if l := f.must(0, "red", "list").out; !strings.HasPrefix(l, "r1\t") {
+		t.Fatalf("red list %q", l)
+	}
+}
+
+// Proves SPEC §8: the setup script's check of ufw reports port 53 closed unless ufw is absent, inactive, or plainly allows 53 from anywhere over UDP and TCP; it changes nothing in ufw.
+func TestSetupScriptUFWCheck(t *testing.T) {
+	i, j := strings.Index(setupScript, "# BEGIN UFW"), strings.Index(setupScript, "# END UFW")
+	if i < 0 || j < i {
+		t.Fatal("the script has no ufw check")
+	}
+	check := setupScript[i:j]
+	if strings.Contains(check, "ufw allow") || strings.Contains(check, "ufw enable") || strings.Contains(check, "ufw insert") {
+		t.Fatal("the check changes ufw")
+	}
+	head := "Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
+	for _, row := range []struct {
+		what   string
+		status string // "" for no ufw at all
+		closed bool
+	}{
+		// Proves SPEC §8: a host without ufw is not reported.
+		{"no ufw", "", false},
+		// Proves SPEC §8: an inactive ufw is not reported.
+		{"inactive", "Status: inactive\n", false},
+		// Proves SPEC §8: the first real host's rules, 22, 80 and 443 alone, are reported.
+		{"22, 80 and 443", head + "22/tcp                     ALLOW       Anywhere\n80/tcp                     ALLOW       Anywhere\n443/tcp                    ALLOW       Anywhere\n22/tcp (v6)                ALLOW       Anywhere (v6)\n", true},
+		// Proves SPEC §8: a rule for 53 over both protocols is enough.
+		{"53", head + "22/tcp                     ALLOW       Anywhere\n53                         ALLOW       Anywhere\n53 (v6)                    ALLOW       Anywhere (v6)\n", false},
+		// Proves SPEC §8: 53/udp and 53/tcp together are enough.
+		{"53/udp and 53/tcp", head + "53/udp                     ALLOW       Anywhere\n53/tcp                     ALLOW       Anywhere\n", false},
+		// Proves SPEC §8: a list of ports holding 53, and 53/udp, are enough.
+		{"a list and udp", head + "53,80,443/tcp              ALLOW       Anywhere\n53/udp                     ALLOW       Anywhere\n", false},
+		// Proves SPEC §8: verbose output's ALLOW IN is read too.
+		{"allow in", head + "53                         ALLOW IN    Anywhere\n", false},
+		// Proves SPEC §8: UDP alone is reported: TCP is where a resolver goes when it is truncated.
+		{"udp alone", head + "53/udp                     ALLOW       Anywhere\n", true},
+		// Proves SPEC §8: a rule for one source only is reported.
+		{"one source", head + "53                         ALLOW       192.0.2.9\n", true},
+		// Proves SPEC §8: a rule for outgoing traffic is reported.
+		{"out", head + "53                         ALLOW OUT   Anywhere\n", true},
+		// Proves SPEC §8: a rule that denies 53 is reported.
+		{"deny", head + "53                         DENY        Anywhere\n", true},
+	} {
+		dir := t.TempDir()
+		if row.status != "" {
+			stub := "#!/bin/sh\n[ \"$*\" = status ] || exit 9\nprintf '%s' '" + row.status + "'\n"
+			if err := os.WriteFile(filepath.Join(dir, "ufw"), []byte(stub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("sh", "-c", check+"\nif ufw_blocks_dns; then echo closed; else echo open; fi")
+		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v %s", row.what, err, out)
+		}
+		want := "open\n"
+		if row.closed {
+			want = "closed\n"
+		}
+		if string(out) != want {
+			t.Errorf("%s: %q, want %q", row.what, out, want)
+		}
+	}
+}
+
 // Proves SPEC §9: a push that is not accepted leaves the red recorded and pending, and exits 3.
 func TestRedInitPushPending(t *testing.T) {
 	f := newHostFixture(t)
@@ -875,6 +976,17 @@ func TestSetupScriptText(t *testing.T) {
 	if !strings.Contains(firewallUnit, "ExecStart=/usr/sbin/nft -f "+hostFirewallPath+"\n") {
 		t.Error("the firewall unit does not load the file the script writes")
 	}
+	// Proves SPEC §8: red's unit gives it its DNS address from the file the operator writes, as one argument, empty (no responder) when the file is absent; red init never writes that file.
+	if !strings.Contains(redUnit, "\nEnvironmentFile=-"+hostDNSConfPath+"\n") || !strings.Contains(redUnit, " --listen-dns ${PORTAL_RED_DNS}\n") {
+		t.Error("the unit does not take red's DNS address from " + hostDNSConfPath)
+	}
+	if strings.Contains(setupScript, hostDNSConfPath) {
+		t.Error("the script writes the operator's DNS file")
+	}
+	// Proves SPEC §8: red's unit lets it bind port 53 as it binds 80 and 443.
+	if !strings.Contains(redUnit, "\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n") || !strings.Contains(redUnit, "\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n") {
+		t.Error("the unit does not let red bind privileged ports")
+	}
 }
 
 // Proves SPEC §9 "accounts and confinement": the service units pass the service manager's own verification.
@@ -917,6 +1029,17 @@ func TestFirewallRules(t *testing.T) {
 			t.Fatalf("the rules name another table: %q", l)
 		}
 	}
+	// Proves SPEC §8: the kernel limits each source's new TCP connections and UDP packets to port 53 before they reach red, as it does 80 and 443.
+	for _, rule := range []string{
+		"tcp dport { 53, 80, 443 } ct state new update @fast4 { ip saddr limit rate over 50/second burst 100 packets } drop",
+		"tcp dport { 53, 80, 443 } ct state new update @fast6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } drop",
+		"udp dport 53 update @dns4 { ip saddr limit rate over 50/second burst 100 packets } drop",
+		"udp dport 53 update @dns6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } drop",
+	} {
+		if !strings.Contains(firewallRules, "\t\t"+rule+"\n") {
+			t.Errorf("the rules lack %q", rule)
+		}
+	}
 	if _, err := exec.LookPath("nft"); err != nil {
 		t.Log("nft is not installed here; the rules were not checked")
 		t.Skip("nft is not installed")
@@ -946,17 +1069,21 @@ func FuzzParseHostAnswer(f *testing.F) {
 	k, _ := ssh.NewPublicKey(pub)
 	line := strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(k)), "\n")
 	f.Add([]byte("tunnel-key " + tunnel.Public().String() + "\nhost-key " + line + "\n"))
+	f.Add([]byte("tunnel-key " + tunnel.Public().String() + "\nhost-key " + line + "\nufw-dns-closed\n"))
 	f.Add([]byte("tunnel-key x\nhost-key ssh-ed25519 AAAA\n"))
 	f.Add([]byte(""))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		tk, hk, err := parseHostAnswer(b)
+		a, err := parseHostAnswer(b)
 		if err != nil {
 			if err != errHostAnswer {
 				t.Fatal("an error that is not the fixed one")
 			}
 			return
 		}
-		want := "tunnel-key " + tk.String() + "\nhost-key " + string(ssh.MarshalAuthorizedKey(hk))
+		want := "tunnel-key " + a.tunnelKey.String() + "\nhost-key " + string(ssh.MarshalAuthorizedKey(a.hostKey))
+		if a.ufwDNSClosed {
+			want += ufwDNSClosed + "\n"
+		}
 		if string(b) != want {
 			t.Fatalf("accepted %q, which is not its one spelling", b)
 		}

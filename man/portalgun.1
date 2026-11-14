@@ -107,6 +107,24 @@ receives pushes and a firewall, records the host's SSH key, prints the
 zone's two DNS records (the address of
 .BR tunnel.\fIzone\fB ,
 and a CAA record that forbids all issuance), and waits until they answer.
+The firewall limits how fast one source may open connections to ports 53,
+80 and 443 and send to UDP port 53.
+Red answers DNS for wildcards on port 53 of one address only, which
+.B red init
+does not choose: it prints the line
+.BI PORTAL_RED_DNS= address :53
+for the operator to put in
+.I /etc/portal\-red/dns.conf
+on the host, which neither
+.B red init
+nor
+.B red upgrade
+writes.
+If the host's
+.B ufw
+is active and does not plainly allow port 53 over UDP and TCP, it says so;
+it changes nothing in
+.BR ufw .
 The login is the one given to
 .BR ssh ;
 .B \-\-push\-host

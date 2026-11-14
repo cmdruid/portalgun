@@ -1,0 +1,13 @@
+[Unit]
+Description=portalgun's limit on how fast one address may connect to the red portal
+Wants=network-pre.target
+Before=network-pre.target portal-red.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/portal-red/firewall.nft
+ExecStop=-/usr/sbin/nft delete table inet portalgun
+
+[Install]
+WantedBy=multi-user.target

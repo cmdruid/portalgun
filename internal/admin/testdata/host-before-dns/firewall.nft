@@ -1,0 +1,31 @@
+# portalgun: the public host's limit on how fast one address may open
+# connections to portal-red (SPEC §11, "A full house"). It defines one table
+# of its own, inet portalgun, and touches no other. A source is one IPv4
+# address or one IPv6 /64. Of the new connections a source opens to TCP port
+# 80 or 443, those beyond 50 a second, after a burst of 100, are dropped.
+# Loading this file again replaces the table in one step.
+
+table inet portalgun
+delete table inet portalgun
+
+table inet portalgun {
+	set fast4 {
+		type ipv4_addr
+		size 65536
+		flags dynamic,timeout
+		timeout 1m
+	}
+
+	set fast6 {
+		type ipv6_addr
+		size 65536
+		flags dynamic,timeout
+		timeout 1m
+	}
+
+	chain input {
+		type filter hook input priority filter; policy accept;
+		tcp dport { 80, 443 } ct state new update @fast4 { ip saddr limit rate over 50/second burst 100 packets } drop
+		tcp dport { 80, 443 } ct state new update @fast6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } drop
+	}
+}

@@ -4,7 +4,11 @@ Wants=network-online.target portal-red-firewall.service
 After=network-online.target portal-red-firewall.service
 
 [Service]
-ExecStart=/usr/local/bin/portal-red run --state /var/lib/portal-red --spool /var/spool/portal-red
+# The one address red answers DNS on for wildcards, as the line
+# PORTAL_RED_DNS=<address>:53 in /etc/portal-red/dns.conf, which the
+# operator writes. Without it red answers no DNS.
+EnvironmentFile=-/etc/portal-red/dns.conf
+ExecStart=/usr/local/bin/portal-red run --state /var/lib/portal-red --spool /var/spool/portal-red --listen-dns ${PORTAL_RED_DNS}
 User=portal-red
 Group=portal-red
 SupplementaryGroups=portal-spool

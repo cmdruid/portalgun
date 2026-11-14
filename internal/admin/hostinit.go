@@ -51,8 +51,11 @@ const (
 	hostUnitPath         = "/etc/systemd/system/portal-red.service"
 	hostFirewallUnitPath = "/etc/systemd/system/portal-red-firewall.service"
 	hostFirewallPath     = "/etc/portal-red/firewall.nft"
-	hostAuthorizedKeys   = "/var/lib/portal-push/.ssh/authorized_keys"
-	hostForcedCommand    = `restrict,command="/usr/local/bin/portal-red receive --spool /var/spool/portal-red"`
+	// hostDNSConfPath is the file the operator writes red's DNS address in;
+	// red init and red upgrade never write it.
+	hostDNSConfPath    = "/etc/portal-red/dns.conf"
+	hostAuthorizedKeys = "/var/lib/portal-push/.ssh/authorized_keys"
+	hostForcedCommand  = `restrict,command="/usr/local/bin/portal-red receive --spool /var/spool/portal-red"`
 	// pushAccount is the locked account on the public host.
 	pushAccount = "portal-push"
 )
@@ -131,36 +134,54 @@ func parseTempPath(out []byte) (string, error) {
 	return s, nil
 }
 
+// ufwDNSClosed is the line the setup script prints, after its two, when the
+// host's ufw is active and does not plainly allow port 53 over UDP and TCP.
+const ufwDNSClosed = "ufw-dns-closed"
+
+// hostAnswer is what the setup script printed.
+type hostAnswer struct {
+	tunnelKey signed.PublicKey
+	hostKey   ssh.PublicKey
+	// ufwDNSClosed says the host's ufw does not plainly allow port 53.
+	ufwDNSClosed bool
+}
+
 // parseHostAnswer reads what the setup script printed: exactly the two lines
 // "tunnel-key <key>" and "host-key ssh-ed25519 <base64>", each in its one
-// accepted spelling. The input is hostile and never repeated.
-func parseHostAnswer(out []byte) (signed.PublicKey, ssh.PublicKey, error) {
+// accepted spelling, and perhaps the line ufwDNSClosed after them. The input
+// is hostile and never repeated.
+func parseHostAnswer(out []byte) (hostAnswer, error) {
 	if len(out) > maxHostAnswer {
-		return signed.PublicKey{}, nil, errHostAnswer
+		return hostAnswer{}, errHostAnswer
 	}
 	lines := strings.Split(string(out), "\n")
+	ufw := false
+	if len(lines) == 4 && lines[2] == ufwDNSClosed {
+		ufw = true
+		lines = append(lines[:2], lines[3])
+	}
 	if len(lines) != 3 || lines[2] != "" {
-		return signed.PublicKey{}, nil, errHostAnswer
+		return hostAnswer{}, errHostAnswer
 	}
 	tk, ok := strings.CutPrefix(lines[0], "tunnel-key ")
 	if !ok {
-		return signed.PublicKey{}, nil, errHostAnswer
+		return hostAnswer{}, errHostAnswer
 	}
 	tunnelKey, err := signed.ParsePublicKey(signed.Ed25519, tk)
 	if err != nil || tunnelKey.String() != tk {
-		return signed.PublicKey{}, nil, errHostAnswer
+		return hostAnswer{}, errHostAnswer
 	}
 	hk, ok := strings.CutPrefix(lines[1], "host-key ")
 	if !ok || !strings.HasPrefix(hk, ssh.KeyAlgoED25519+" ") {
-		return signed.PublicKey{}, nil, errHostAnswer
+		return hostAnswer{}, errHostAnswer
 	}
 	hostKey, comment, options, rest, err := ssh.ParseAuthorizedKey([]byte(hk))
 	if err != nil || comment != "" || len(options) != 0 || len(rest) != 0 ||
 		hostKey.Type() != ssh.KeyAlgoED25519 ||
 		string(ssh.MarshalAuthorizedKey(hostKey)) != hk+"\n" {
-		return signed.PublicKey{}, nil, errHostAnswer
+		return hostAnswer{}, errHostAnswer
 	}
-	return tunnelKey, hostKey, nil
+	return hostAnswer{tunnelKey: tunnelKey, hostKey: hostKey, ufwDNSClosed: ufw}, nil
 }
 
 // The alphabets of the values that reach a shell on the host.
@@ -677,10 +698,11 @@ func (r *runner) redInitHost(a redInitArgs) int {
 	r.say("the host is set up: its accounts, portal-red, the locked account, the service and the firewall")
 
 	// 5. What the host answered: its tunnel key and its SSH host key.
-	tunnelKey, hostKey, err := parseHostAnswer(st.out)
+	ans, err := parseHostAnswer(st.out)
 	if err != nil {
 		return r.fail(err.Error() + "; nothing is recorded")
 	}
+	tunnelKey, hostKey := ans.tunnelKey, ans.hostKey
 	if key.fresh {
 		if keys.Write(sshKeyFile, key.private) != nil || keys.Remove(sshKeyNewFile) != nil {
 			return r.fail("the new SSH key could not be kept; it is in keys/ssh.new; nothing is recorded")
@@ -695,6 +717,7 @@ func (r *runner) redInitHost(a redInitArgs) int {
 	}
 	r.say("the host's SSH key, recorded for %s: %s", s.pushHost, ssh.FingerprintSHA256(hostKey))
 	r.say("compare it with what the host's console shows for: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
+	r.sayDNS(s, ans.ufwDNSClosed)
 
 	// 6. The record, and the first push through the locked account.
 	dest := pushAccount + "@" + s.pushHost
@@ -717,6 +740,26 @@ func (r *runner) redInitHost(a redInitArgs) int {
 		return exitPending
 	}
 	return code
+}
+
+// sayDNS tells the operator what red needs on the host before a wildcard can
+// get a certificate: the one address it answers DNS on, which red init does
+// not choose, since the address the admin pushes to need not be one the host
+// can bind; and, when the host's ufw does not plainly allow port 53, that it
+// must.
+func (r *runner) sayDNS(s hostSetup, ufwClosed bool) {
+	addr := "<the public host's address>"
+	switch {
+	case s.pushAddr.Is4():
+		addr = s.pushAddr.String()
+	case s.pushAddr.Is6():
+		addr = "[" + s.pushAddr.String() + "]"
+	}
+	r.say("for wildcards, red answers DNS on port 53 of one address it is given, the host's own address that tunnel.%s leads to, and on none until then:", s.zone)
+	r.say("on the host, put the line PORTAL_RED_DNS=%s:53 in %s, then: systemctl restart portal-red", addr, hostDNSConfPath)
+	if ufwClosed {
+		r.say("the host's ufw is active and does not plainly allow port 53 over UDP and TCP: allow it there (ufw allow 53), or wildcards get no certificates")
+	}
 }
 
 // zoneRecordsMissing returns what is not right yet of the zone's two

@@ -17,6 +17,10 @@
 # Standard output carries the two lines portalgun reads, and nothing else:
 #   tunnel-key <red's tunnel key>
 #   host-key ssh-ed25519 <this host's SSH key>
+# and after them, if the host's ufw is active and does not plainly allow
+# port 53 over UDP and TCP from anywhere, the line
+#   ufw-dns-closed
+# This script changes nothing in ufw: the operator decides.
 # Everything else goes to standard error. The exit status says what failed:
 #   10 the arguments            11 a program this needs is missing
 #   12 the binary is not the one sent
@@ -33,6 +37,31 @@ finish() {
 	esac
 }
 trap finish EXIT
+
+# BEGIN UFW
+# ufw_blocks_dns succeeds if ufw is installed and active and its rules do not
+# plainly allow port 53 from anywhere, over both UDP and TCP: a rule for 53
+# alone, or 53/udp and 53/tcp, or a list of ports holding 53. A range, a
+# rule for some sources only and an application profile are not read, and
+# the operator is told to look.
+ufw_blocks_dns() {
+	command -v ufw >/dev/null 2>&1 || return 1
+	ufw_status=$(LC_ALL=C ufw status 2>/dev/null) || return 1
+	case $ufw_status in "Status: active"*) ;; *) return 1 ;; esac
+	printf '%s\n' "$ufw_status" | awk '
+		$2 == "ALLOW" && ($3 == "Anywhere" || ($3 == "IN" && $4 == "Anywhere")) {
+			n = split($1, to, "/")
+			proto = (n > 1) ? to[2] : "any"
+			m = split(to[1], ports, ",")
+			for (i = 1; i <= m; i++) {
+				if (ports[i] != "53") continue
+				if (proto == "any" || proto == "tcp") tcp = 1
+				if (proto == "any" || proto == "udp") udp = 1
+			}
+		}
+		END { exit (tcp && udp) ? 1 : 0 }'
+}
+# END UFW
 
 # The shell reads the whole of main before running any of it, so nothing it
 # runs can read the rest of this text from standard input.
@@ -171,6 +200,9 @@ main() {
 	host_type= host_key=
 	read -r host_type host_key _ </etc/ssh/ssh_host_ed25519_key.pub || [ -n "$host_key" ]
 	printf 'tunnel-key %s\nhost-key %s %s\n' "$key" "$host_type" "$host_key" >&3
+	if ufw_blocks_dns; then
+		echo ufw-dns-closed >&3
+	fi
 }
 
 main "$@" </dev/null
