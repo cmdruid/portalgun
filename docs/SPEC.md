@@ -2001,8 +2001,11 @@ button from a script on the page.
 10. **Decided (2026-11-12): `register`.** `--mode` must be given, `open` or `link`, as
     for `name add`. The asker passes the check of the port when the
     socket that takes blue's own connection to `127.0.0.1` on that port is
-    the asker's, and every socket listening on that port, on any address,
-    is the asker's ("The reviews of phase B").
+    the asker's ("The reviews of phase B"). **Decided by the owner
+    (2026-11-14):** only that socket is judged. The second condition this
+    point had, that every socket listening on that port, on any address,
+    be the asker's, is dropped (§8, "The review of `map`"): an account
+    that wants a stricter binding uses a Unix socket.
 
 ### What the first link had to settle
 
@@ -2215,8 +2218,8 @@ the build did the following. Proposed, built and tested, then confirmed by the o
   pending, whoever made it: one request for a name at a time.
 - **Which ports.** 1024 to 65535. When the request is made blue connects
   to `127.0.0.1` on the port and reads the kernel's tables of TCP
-  sockets for the other end of that connection and for the port's
-  listeners ("The reviews of phase B"). If it cannot read them, or any
+  sockets for the other end of that connection ("The reviews of phase
+  B"; the port's other listeners are no longer read, point 10 above). If it cannot read them, or any
   row of them, or nothing takes the connection, it refuses the request
   and says so in its log.
 - **Withdrawing.** An account withdraws its own request; root and blue's
@@ -2859,12 +2862,17 @@ them the wildcard's, tried to end, take or blind another account's names.
   name: the table is now read as a stream. After a restart a restored
   mapping was served for up to one pass before it was judged: the check
   now runs first.
-- *Open, for the owner.* `register` and `map` require that every socket
-  listening on the port, on any address, is the asker's. Blue connects to
-  `127.0.0.1` only, so a listener on another address never receives a
-  name's traffic; but any account can bind one and so end another
-  account's mapping, or hold its request back. The proposal is to judge
-  only the socket that takes blue's connection.
+- *Decided by the owner (2026-11-14).* `register` and `map` required
+  that every socket listening on the port, on any address, be the
+  asker's. Blue connects to `127.0.0.1` only, so a listener on another
+  address never receives a name's traffic; but any account could bind one
+  and so end another account's mapping, or hold its request back. The
+  condition is dropped: only the socket that takes blue's own connection
+  is judged, at `register`, at `map` and in the pass. The kernel does not
+  let another account take that connection while the owner's listener
+  stands: it refuses a second bind of the address, and shares a port only
+  between sockets of one account. An account that wants a stricter
+  binding uses a Unix socket (phase K).
 - *Recorded, not prevented.* The wildcard's account can run a service on
   its own port that relays to another account's port on loopback, as any
   account on the machine can connect to any loopback port. Portalgun does
