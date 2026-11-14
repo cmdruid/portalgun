@@ -31,11 +31,11 @@ const (
 	// start ("mappings unread"), or an ending of a mapping could not be
 	// saved ("mappings unsaved").
 	alarmMappings = "mappings"
-	// alarmOwner is raised when another account takes connections on the
-	// port of a served name that has an owner ("owner taken <name>"), and
-	// when the machine's sockets could not be read to know ("owner
-	// unknown"); blue then stops serving the name until it finds the owner
-	// back (ownersPass).
+	// alarmOwner is raised when another account accepts a connection to
+	// the port of a served name that has an owner, or a mapping ends because
+	// its account changed ("owner taken <name>"), and when the kernel could
+	// not be asked, or the account file read, to know ("owner unknown").
+	// Nothing is ended or held by it: each such connection is refused.
 	alarmOwner = "owner"
 )
 

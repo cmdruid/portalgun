@@ -265,16 +265,26 @@ func readAccountFile() ([]byte, error) {
 // from /etc/passwd. A file that cannot be read is logged and taken as
 // empty, which holds no account.
 func (p *portal) accountFile() []byte {
+	b, ok := p.readAccounts()
+	if !ok {
+		p.log.Warn("the account file cannot be read; no name's account is recognised")
+		return nil
+	}
+	return b
+}
+
+// readAccounts reads the account file, by Config.AccountFile or from
+// /etc/passwd, and says whether it could.
+func (p *portal) readAccounts() ([]byte, bool) {
 	read := p.cfg.AccountFile
 	if read == nil {
 		read = readAccountFile
 	}
 	b, err := read()
 	if err != nil {
-		p.log.Warn("the account file cannot be read; no name's account is recognised")
-		return nil
+		return nil, false
 	}
-	return b
+	return b, true
 }
 
 // selfUID is blue's own account number.

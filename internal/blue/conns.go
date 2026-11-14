@@ -13,12 +13,14 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// servedAs is how a grant serves a name: whether it does, and the port and
-// mode of its entry.
+// servedAs is how a grant serves a name: whether it does, the port and
+// mode of its entry, and its owner, if it has one.
 type servedAs struct {
-	ok   bool
-	port int
-	mode grant.Mode
+	ok    bool
+	port  int
+	mode  grant.Mode
+	owner uint32
+	owned bool
 }
 
 // servedAsIn returns how v serves n; a view without a grant serves nothing.
@@ -27,17 +29,18 @@ func servedAsIn(v view, n names.Name) servedAs {
 	if !ok {
 		return servedAs{}
 	}
-	return servedAs{ok: true, port: d.port, mode: d.mode}
+	return servedAs{ok: true, port: d.port, mode: d.mode, owner: d.owner, owned: d.owned}
 }
 
 // stillServed is the rule for an open browser connection (SPEC §5,
 // "reconnection and displacement"): a connection opened for n while it was
 // served as was stays open only while what blue serves, v, serves n in the
-// same way: the name is in it, with the same port and mode. A grant that
-// removes the name, or changes its entry's port or mode, a grant in force
-// that has expired (no grant), a random name's mapping that ends or moves
-// to another port, and a name held because another account took its port,
-// close it.
+// same way: the name is in it, with the same port, mode and owner. A grant
+// that removes the name, or changes its entry's port, mode or account, a
+// grant in force that has expired (no grant), and a random name's mapping
+// that ends or moves to another port, close it. A stream already open was
+// checked when it opened (SPEC §8, "Proposed: the owner is checked at every
+// connection"); it is closed when its name's account changes.
 func stillServed(was servedAs, v view, n names.Name) bool {
 	return was.ok && servedAsIn(v, n) == was
 }

@@ -44,6 +44,9 @@ const (
 	ruleBadAnswer   = "service answer refused"
 	ruleServiceWait = "service did not answer in time"
 	ruleBusy        = "too many requests in flight"
+	// ruleOwner: the connection to a port with an owner was not accepted
+	// by the owner's service (ownedDialer; the log gives the reason).
+	ruleOwner = "connection not accepted by the name's account"
 )
 
 var (
@@ -59,6 +62,13 @@ var (
 	// errBodyEnded is what a read of a body returns once the request is over.
 	errBodyEnded = errors.New("blue: request body read after the request ended")
 )
+
+// ownerRefusal is the dial's error for a connection to a port with an
+// owner that the rule refused (ownedDialer): reason is one of its fixed
+// words.
+type ownerRefusal struct{ reason string }
+
+func (e *ownerRefusal) Error() string { return "blue: the connection is not the name's account's" }
 
 // handler applies the request rules and forwards what passes.
 type handler struct {
@@ -117,7 +127,9 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		h.fwd.refuse(w, r, name, code, bodyBadRequest, ruleUpgrade)
 		return
 	}
-	t := target{port: d.port, name: name, websocket: up == upgradeWebSocket}
+	// The owner is the one the request was routed by (view.lookup): the
+	// dialer judges the connection by it, never by the grant read again.
+	t := target{port: d.port, name: name, websocket: up == upgradeWebSocket, owner: d.owner, owned: d.owned}
 	// A link name's own paths and its sessions (SPEC §6). An open name's
 	// traffic is untouched: there /.portalgun/ is a path like any other.
 	// A connection given up to a WebSocket has been closed by the proxy
@@ -303,6 +315,12 @@ type forwarder struct {
 	now func() time.Time
 	// after runs a function once a time has passed, by the same clock.
 	after afterFunc
+	// dialer opens each connection to a service, and judges one to a port
+	// with an owner before the transport has it (ownedDialer).
+	dialer ownedDialer
+	// ownerRefused, if set, is told of each request refused by that
+	// judgement, after it is answered (portal.ownerRefused: the alarms).
+	ownerRefused func(name names.Name, reason string)
 }
 
 // target is where a request that passed the rules goes.
@@ -310,6 +328,10 @@ type target struct {
 	port      int
 	name      names.Name
 	websocket bool
+	// owner is the account whose service alone may accept the request's
+	// connection, if owned (dest.owner).
+	owner uint32
+	owned bool
 	// session is the live session a request on a link name came with, or
 	// nil on an open name.
 	session *link.Session
@@ -344,22 +366,40 @@ func loopback(port int) string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 
-func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after afterFunc) *forwarder {
-	var d net.Dialer
+func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after afterFunc,
+	peerOf func(local, remote netip.AddrPort) (Peer, error)) *forwarder {
+	f := &forwarder{log: lg, lim: lim, now: now, after: after, dialer: connOwnerDialer(peerOf, now, after)}
 	t := &http.Transport{
 		Proxy: nil, // never a proxy from the environment
 		// The address handed in is ignored: blue dials the literal
 		// loopback address and the entry's port, never a name.
+		//
+		// The owner's check (SPEC §8, "Proposed: the owner is checked at
+		// every connection") is here, inside the dial: the connection is
+		// opened within its own limit (two seconds; the transport does not
+		// cancel a dial when the request goes, so the request's context
+		// cannot be relied on), and to a port with an owner it is returned
+		// only once the kernel shows it accepted by that owner. The
+		// transport writes nothing on a connection before its dial returns,
+		// and upstream is plain HTTP/1.1, with no preface. That this judges
+		// every request rests on DisableKeepAlives below: a connection is
+		// dialled for one request and never handed to another, and the
+		// transport retries a request only on a reused connection, which
+		// there never is (TestForwarderKeepsNoConnection).
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			port, ok := portFrom(ctx)
 			if !ok {
 				return nil, errNoPort
 			}
-			c, err := d.DialContext(ctx, "tcp4", loopback(port))
-			if err != nil {
+			ex := exchangeFrom(ctx)
+			c, why := f.dialer.open(ctx, port, ex.owner, ex.owned)
+			switch {
+			case c != nil:
+				return c, nil
+			case why == ownedReasonNoTaker:
 				return nil, errUnreachable
 			}
-			return c, nil
+			return nil, &ownerRefusal{reason: why}
 		},
 		// Pass bodies through as the service sent them.
 		DisableCompression: true,
@@ -378,7 +418,6 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 		// is sent (SPEC §11); then the round trip ends with a timeout error.
 		ResponseHeaderTimeout: lim.serviceWait,
 	}
-	f := &forwarder{log: lg, lim: lim, now: now, after: after}
 	f.proxy = &httputil.ReverseProxy{
 		Rewrite:        rewrite,
 		Transport:      t,
@@ -546,6 +585,14 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 		panic(http.ErrAbortHandler)
 	case r.Context().Err() != nil:
 		// The client has gone: there is nobody to answer.
+	case errors.As(err, new(*ownerRefusal)):
+		var ref *ownerRefusal
+		errors.As(err, &ref)
+		f.log.Warn("request refused: its connection was not accepted by the name's account", "name", ex.name.String(), "reason", ref.reason)
+		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleOwner)
+		if f.ownerRefused != nil {
+			f.ownerRefused(ex.name, ref.reason)
+		}
 	case isServiceWait(err):
 		f.refuse(w, r, ex.name, http.StatusGatewayTimeout, bodyGatewayTimeout, ruleServiceWait)
 	case errors.Is(err, errUnreachable), errors.Is(err, errNoPort):

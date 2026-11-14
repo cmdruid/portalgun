@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,7 +46,7 @@ func restoredLinks(t *testing.T, first, next grant.Entry) (*fixture, string, str
 	cfg := func(o *fixtureOpts) {
 		o.config = func(c *Config) {
 			c.UID = func() uint32 { return selfUID }
-			c.Sockets = func() ([]Socket, error) { return ownedPorts(map[int]uint32{port: owner.Load()})() }
+			c.PeerOf = func(l, r netip.AddrPort) (Peer, error) { return ownedPorts(map[int]uint32{port: owner.Load()})(l, r) }
 		}
 	}
 	f := s.start(c, cfg)

@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"slices"
@@ -21,8 +24,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The tests of this file run against the kernel of the machine they run
-// on, in one account: they open real sockets and read the real tables.
+// Most tests of this file run against the kernel of the machine they run
+// on, in one account: they open real sockets and ask the real kernel, its
+// answers relabelled as the accounts the test plays.
 
 // serveAll accepts every connection to ln and holds each until its caller
 // closes it, as a service waiting for a request does; all are closed when
@@ -62,181 +66,14 @@ func serveAll(t *testing.T, ln net.Listener) {
 	})
 }
 
-// churn opens and closes a socket listening on 127.0.0.1 on the port
-// port^0x8000, in a loop until the test ends: what a hostile account does
-// to make a reading of the kernel's tables pass over a row. The two ports
-// fall in the same bucket of the kernel's listening hash (its hash of an
-// address and a port is the address's hash XOR the port, over fewer than
-// 32768 buckets). It reports false if that port cannot be listened on.
-func churn(t *testing.T, port int) bool {
-	t.Helper()
-	near := port ^ 0x8000
-	if near < 1024 {
-		return false
-	}
-	first, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(near))
-	if err != nil {
-		return false
-	}
-	first.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		var lc net.ListenConfig
-		for ctx.Err() == nil {
-			ln, err := lc.Listen(ctx, "tcp4", "127.0.0.1:"+strconv.Itoa(near))
-			if err == nil {
-				ln.Close()
-			}
-		}
-	}()
-	t.Cleanup(func() { cancel(); wg.Wait() })
-	return true
-}
-
-// racedListener opens a listener on 127.0.0.1 on a port the system
-// chooses, serving every connection, and starts churn beside it; it
-// returns the listener's port.
-func racedListener(t *testing.T) int {
-	t.Helper()
-	for range 50 {
-		ln, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := ln.Addr().(*net.TCPAddr).Port
-		if !churn(t, port) {
-			ln.Close()
-			continue
-		}
-		serveAll(t, ln)
-		return port
-	}
-	t.Fatal("no port found whose neighbour in the listening hash is free")
-	return 0
-}
-
-// v6Only opens a socket listening on [::] on port (0 for one the system
-// chooses) with IPV6_V6ONLY, serving every connection, and returns its
-// port. Go sets IPV6_V6ONLY on a "tcp6" socket.
-func v6Only(t *testing.T, port int) int {
-	t.Helper()
-	ln, err := net.Listen("tcp6", "[::]:"+strconv.Itoa(port))
-	if err != nil {
-		t.Skipf("no IPv6 listener here: %v", err)
-	}
-	serveAll(t, ln)
-	return ln.Addr().(*net.TCPAddr).Port
-}
-
-// kernelCheck is portCheck as blue runs it: a real connection and the
-// kernel's tables, read through sockets.
-func kernelCheck(port int, asker uint32, wait time.Duration, sockets func() ([]Socket, error)) (bool, string) {
-	return portCheck(context.Background(), dialLoopback, sockets, wait, port, asker)
-}
-
-// Proves SPEC §6 ("A name's account": blue refuses the request unless the
-// asking account is the one listening on that port), against the kernel
-// of this machine: an account that holds [::]:P with IPV6_V6ONLY beside
-// another account's 127.0.0.1:P, and opens and closes a socket in the same
-// bucket of the kernel's listening hash in a loop to make blue's reading
-// of the tables pass over the other's row, is never given the port. The
-// rows of this process on the port are played as two accounts: those on
-// 127.0.0.1 (the listener, and every connection it takes) are otherUID's,
-// the rest ownerUID's, the asker.
-func TestRegisterRaceForAnothersPort(t *testing.T) {
-	port := racedListener(t)
-	v6Only(t, port)
-	me := uint32(os.Getuid())
-	relabel := func(socks []Socket) []Socket {
-		for i := range socks {
-			if socks[i].Port == port && socks[i].UID == me {
-				if socks[i].Addr.Unmap() == netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
-					socks[i].UID = otherUID
-				} else {
-					socks[i].UID = ownerUID
-				}
-			}
-		}
-		return socks
-	}
-	w := startRequests(t, func(o *fixtureOpts) {
-		base := o.config
-		o.config = func(c *Config) {
-			base(c)
-			c.DialPort = nil
-			c.Sockets = func() ([]Socket, error) {
-				socks, err := readSocketTables()
-				return relabel(socks), err
-			}
-		}
-	})
-	// Before the fix, the attacker was given the port within a few dozen
-	// attempts in most runs, and within this many in all but a few.
-	const tries = 800
-	for i := range tries {
-		id, err := w.blue.Register(ownerUID, mustName(t, "a.example.test"), port, grant.ModeLink)
-		if err == nil {
-			t.Fatalf("attempt %d of %d: the attacker was given another account's port (request %s)", i+1, tries, id)
-		}
-		if err != ErrPortNotYours {
-			t.Fatalf("attempt %d: %v", i+1, err)
-		}
-	}
-}
-
-// Proves SPEC §6 (review of phase B), against the kernel of this machine:
-// a socket listening on 127.0.0.1 on a port the system chooses takes
-// blue's connection, and the other end of it is found under this
-// account's number: the check passes for this account and fails for
-// another number. The same holds while the connection waits in the queue
-// of a listener that never accepts: the kernel writes the listener's
-// owner on the row before it is accepted.
-func TestPortCheckOnThisKernel(t *testing.T) {
-	me := uint32(os.Getuid())
-	served, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	serveAll(t, served)
-	queued, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { queued.Close() })
-	for _, ln := range []net.Listener{served, queued} {
-		port := ln.Addr().(*net.TCPAddr).Port
-		if ok, reason := kernelCheck(port, me, time.Minute, readSocketTables); !ok {
-			t.Errorf("port %d: refused this account its own listener: %s", port, reason)
-		}
-		if ok, reason := kernelCheck(port, me+1, time.Minute, readSocketTables); ok || reason != portReasonNotMine {
-			t.Errorf("port %d: another number: %v, %q", port, ok, reason)
-		}
-	}
-}
-
-// Proves SPEC §6 (review of phase B), against the kernel of this machine:
-// a port where only a socket on [::] with IPV6_V6ONLY listens does not
-// pass, for its own account either: nothing takes a connection to
-// 127.0.0.1, which is refused.
-func TestPortCheckV6OnlyRefused(t *testing.T) {
-	port := v6Only(t, 0)
-	ok, reason := kernelCheck(port, uint32(os.Getuid()), time.Minute, readSocketTables)
-	if ok || reason != portReasonNoTaker {
-		t.Fatalf("[::]:%d alone: %v, %q", port, ok, reason)
-	}
-}
-
 // Proves SPEC §6 (review of phase B), against the kernel of this machine:
 // no other socket can bind the address and port of a listener on
-// 127.0.0.1, so none can make a row with the four values of the other end
-// of blue's connection. Shown in one account: a second socket on
-// 127.0.0.1:P, with SO_REUSEPORT or without, and one on 0.0.0.0:P, are
-// refused as the address in use. (The kernel shares a port with
-// SO_REUSEPORT only between sockets of one account, and only when the
-// first set it too, which this listener did not.)
+// 127.0.0.1, so none can take blue's connection while the owner's listener
+// stands. Shown in one account: a second socket on 127.0.0.1:P, with
+// SO_REUSEPORT or without, and one on 0.0.0.0:P, are refused as the address
+// in use. (The kernel shares a port with SO_REUSEPORT only between sockets
+// of one account, and only when the first set it too, which this listener
+// did not.)
 func TestNoSecondSocketOnTheListenersAddress(t *testing.T) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -274,63 +111,42 @@ func TestNoSecondSocketOnTheListenersAddress(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 (review of phase B), against the kernel of this machine:
-// with blue's reading of the tables raced as the review raced it (a socket
-// in the listener's bucket opened and closed in a loop), the check never
-// passes for a number that is not the listener's, and for the listener's
-// own number it passes or, when every reading passed over the connection's
-// row, refuses: it is never wrongly allowed.
-func TestPortCheckRaced(t *testing.T) {
-	port := racedListener(t)
-	me := uint32(os.Getuid())
-	var readings atomic.Int64
-	sockets := func() ([]Socket, error) {
-		readings.Add(1)
-		return readSocketTables()
-	}
-	const checks = 300
-	passed, unseen := 0, 0
-	for range checks {
-		ok, reason := kernelCheck(port, me, time.Minute, sockets)
-		switch {
-		case ok:
-			passed++
-		case reason == portReasonUnseen:
-			unseen++
-		default:
-			t.Fatalf("the listener's own number refused: %s", reason)
-		}
-		if ok, reason := kernelCheck(port, me+1, time.Minute, sockets); ok || (reason != portReasonNotMine && reason != portReasonUnseen) {
-			t.Fatalf("another number: %v, %q", ok, reason)
-		}
-	}
-	t.Logf("own number: %d of %d passed, %d refused unseen; %d readings for %d checks", passed, checks, unseen, readings.Load(), 2*checks)
-}
-
-// Proves SPEC §6 (review of phase B), against the kernel of this machine:
-// a listener whose queue of connections waiting to be accepted is full
-// and never accepts. The kernel drops blue's opening of a connection, so
-// nothing takes it within the wait, and the request is refused; were the
-// connection to complete all the same, its row would carry the listener's
-// owner, so another number never passes.
-func TestPortCheckQueueFull(t *testing.T) {
+// backlogZero listens on 127.0.0.1:port (0 for one the system chooses) with
+// a queue of connections waiting to be accepted of one: once one waits, the
+// kernel drops every later opening. It reports false if the port cannot be
+// bound. The listener is closed when the test ends.
+func backlogZero(t *testing.T, port int) (net.Listener, bool) {
+	t.Helper()
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { unix.Close(fd) })
-	if err := unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
-		t.Fatal(err)
+	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
+	if err := unix.Bind(fd, &unix.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		unix.Close(fd)
+		return nil, false
 	}
 	if err := unix.Listen(fd, 0); err != nil {
+		unix.Close(fd)
 		t.Fatal(err)
 	}
-	sa, err := unix.Getsockname(fd)
+	f := os.NewFile(uintptr(fd), "listener")
+	ln, err := net.FileListener(f)
+	f.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := sa.(*unix.SockaddrInet4).Port
-	// Fill the queue: connect until a connection is not taken in time.
+	t.Cleanup(func() { ln.Close() })
+	return ln, true
+}
+
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"),
+// against the kernel of this machine: the connection opened to judge a
+// port has a limit of its own: to a listener whose queue is full and never
+// accepts, the opening is dropped and refused within it.
+func TestOpeningQueueFull(t *testing.T) {
+	ln, _ := backlogZero(t, 0)
+	port := ln.Addr().(*net.TCPAddr).Port
 	var held []net.Conn
 	t.Cleanup(func() {
 		for _, c := range held {
@@ -349,63 +165,19 @@ func TestPortCheckQueueFull(t *testing.T) {
 	if !full {
 		t.Fatal("the queue never filled")
 	}
-	me := uint32(os.Getuid())
-	ok, reason := kernelCheck(port, me, 200*time.Millisecond, readSocketTables)
-	t.Logf("a full queue after %d connections: own number %v, %q", len(held), ok, reason)
-	if ok || reason != portReasonNoTaker {
-		t.Errorf("own number: %v, %q; want refused, nothing takes the connection", ok, reason)
-	}
-	if ok, _ := kernelCheck(port, me+1, 200*time.Millisecond, readSocketTables); ok {
-		t.Error("another number passed")
+	o := ownedDialer{dial: dialLoopback, peerOf: kernelPeer(time.Now), now: time.Now, after: machineAfter, connectWait: 200 * time.Millisecond}
+	start := time.Now()
+	c, why := o.open(context.Background(), port, uint32(os.Getuid()), true)
+	t.Logf("a full queue after %d connections: %v %q in %v", len(held), c != nil, why, time.Since(start))
+	if c != nil || (why != ownedReasonNoTaker && why != ownedReasonUnaccepted) {
+		t.Errorf("own number: %v, %q; want refused", c != nil, why)
 	}
 }
 
-// Proves SPEC §6 (review of phase B): a reading that passed over the row of
-// the connection's other end is followed by another, a fresh reading each
-// time, at most five in all; the row seen in the fifth passes, and never
-// seen refuses. A reading that fails refuses at once.
-func TestPortCheckReadsAgain(t *testing.T) {
-	w := &requestWorld{conns: map[int]Socket{}}
-	w.socks.Store(&[]Socket{listening("127.0.0.1", 8080, ownerUID)})
-	for _, tc := range []struct {
-		missed int
-		want   bool
-		reason string
-		reads  int
-	}{
-		{0, true, "", 1},
-		{4, true, "", 5},
-		{5, false, portReasonUnseen, 5},
-		{100, false, portReasonUnseen, 5},
-	} {
-		reads := 0
-		sockets := func() ([]Socket, error) {
-			reads++
-			if reads <= tc.missed {
-				return *w.socks.Load(), nil
-			}
-			return w.sockets()
-		}
-		ok, reason := portCheck(context.Background(), w.dial, sockets, time.Minute, 8080, ownerUID)
-		if ok != tc.want || reason != tc.reason || reads != tc.reads {
-			t.Errorf("row missed in %d readings: %v, %q after %d readings", tc.missed, ok, reason, reads)
-		}
-	}
-	w.fail.Store(true)
-	reads := 0
-	failing := func() ([]Socket, error) { reads++; return w.sockets() }
-	if ok, reason := portCheck(context.Background(), w.dial, failing, time.Minute, 8080, ownerUID); ok || reason != portReasonUnread || reads != 1 {
-		t.Errorf("a reading that fails: %v, %q after %d readings", ok, reason, reads)
-	}
-	if n := w.open(); n != 0 {
-		t.Errorf("%d connections left open", n)
-	}
-}
-
-// Proves SPEC §6 (review of phase B): blue makes its connection and reads
-// the tables without the lock that the acceptance of grants and the
-// making of links take: a link is made while a request's connection is
-// still being made.
+// Proves SPEC §6 (review of phase B): blue makes its connection and asks
+// the kernel without the lock that the acceptance of grants and the making
+// of links take: a link is made while a request's connection is still being
+// made.
 func TestRegisterLeavesJudgeFree(t *testing.T) {
 	dialling, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -453,319 +225,335 @@ func TestRegisterLeavesJudgeFree(t *testing.T) {
 	}
 }
 
-// relabelled plays the kernel's real tables with their owners renamed: a
-// row of this test's account is the owner's (ownerUID), and while steal is
-// set a row on a port in stolen is another account's (otherUID).
+// relabelled plays the kernel's real answers with their owners renamed: a
+// socket of this test's account is the owner's (ownerUID), and while steal
+// is set a socket on a port in stolen is another account's (otherUID).
 type relabelled struct {
 	steal  atomic.Bool
 	stolen sync.Map // port -> true
 }
 
-func (r *relabelled) sockets() ([]Socket, error) {
-	socks, err := readSocketTables()
-	if err != nil {
-		return nil, err
+func (r *relabelled) peerOf(local, remote netip.AddrPort) (Peer, error) {
+	p, err := kernelPeer(time.Now)(local, remote)
+	if err != nil || p.UID != uint32(os.Getuid()) {
+		return p, err
 	}
-	me := uint32(os.Getuid())
-	for i := range socks {
-		if socks[i].UID != me {
-			continue
-		}
-		socks[i].UID = ownerUID
-		if _, ok := r.stolen.Load(socks[i].Port); ok && r.steal.Load() {
-			socks[i].UID = otherUID
-		}
+	p.UID = ownerUID
+	if _, ok := r.stolen.Load(int(remote.Port())); ok && r.steal.Load() {
+		p.UID = otherUID
 	}
-	return socks, nil
+	return p, nil
 }
 
 // startRelabelled is a mapWorld on the kernel of this machine: real
-// connections, and the real tables relabelled by r.
-func startRelabelled(t *testing.T, r *relabelled, more func(*Config)) *mapWorld {
+// connections, and the real answers relabelled by r.
+func startRelabelled(t *testing.T, r *relabelled) *mapWorld {
 	t.Helper()
 	return startMaps(t, func(o *fixtureOpts) {
 		base := o.config
 		o.config = func(c *Config) {
 			base(c)
 			c.DialPort = nil
-			c.Sockets = r.sockets
-			if more != nil {
-				more(c)
-			}
+			c.PeerOf = r.peerOf
 		}
 	})
 }
 
-// stuckListener listens on 127.0.0.1:port with a queue of connections
-// waiting to be accepted of one, and never accepts: once one connection
-// waits, the kernel drops every later opening, which then takes as long as
-// its caller waits. It reports false if the port cannot be bound. The
-// socket is closed when the test ends.
-func stuckListener(t *testing.T, port int) bool {
+// answering serves every request on 127.0.0.1:port with body, until stop is
+// called. It reports false if the port cannot be listened on.
+func answering(t *testing.T, port int, body string) (stop func(), ok bool) {
 	t.Helper()
-	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		return nil, false
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	var once sync.Once
+	stop = func() { once.Do(func() { srv.Close() }) }
+	t.Cleanup(stop)
+	return stop, true
+}
+
+// squatter is another account's socket on a port: it accepts every
+// connection, reads all it is sent, and counts it.
+type squatter struct {
+	got      atomic.Int64 // bytes received
+	accepted atomic.Int64
+	ended    atomic.Int64 // connections closed by the other end
+}
+
+// squat runs a squatter on ln until the test ends.
+func squat(t *testing.T, ln net.Listener) *squatter {
+	t.Helper()
+	s := &squatter{}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			s.accepted.Add(1)
+			wg.Go(func() {
+				_ = c.SetReadDeadline(time.Now().Add(within))
+				n, _ := io.Copy(io.Discard, c)
+				s.got.Add(n)
+				c.Close()
+				s.ended.Add(1)
+			})
+		}
+	})
+	t.Cleanup(func() { ln.Close(); wg.Wait() })
+	return s
+}
+
+// gotNothing fails the test unless every connection the squatter accepted
+// has been closed with nothing sent on it.
+func (s *squatter) gotNothing(t *testing.T) {
+	t.Helper()
+	testutil.Eventually(t, within, "the squatter's connections closed", func() bool { return s.ended.Load() == s.accepted.Load() })
+	if n := s.got.Load(); n != 0 {
+		t.Fatalf("the squatter received %d bytes of the name's traffic", n)
+	}
+}
+
+// squatWorld is a relabelled mapWorld whose grant has a block of four free
+// ports at base, randA mapped to base by the wildcard's account while its
+// service answers "ok" there.
+func squatWorld(t *testing.T) (*mapWorld, *relabelled, int, func()) {
+	t.Helper()
+	r := &relabelled{}
+	w := startRelabelled(t, r)
+	if _, err := kernelPeer(time.Now)(testBlueEnd, testServiceEnd); errors.Is(err, errPeerAsk) {
+		t.Skipf("the kernel cannot be asked here: %v", err)
+	}
+	for base := 21000; base < 31000; base += 7 {
+		stop, ok := answering(t, base, "ok")
+		if !ok {
+			continue
+		}
+		free := true
+		for i := 1; i <= 3 && free; i++ {
+			ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(base+i))
+			if err != nil {
+				free = false
+				continue
+			}
+			ln.Close()
+		}
+		if !free {
+			stop()
+			continue
+		}
+		w.sendWild(wildGrant(base, w.fixedPort, randA, randB))
+		w.waitAccepted()
+		if err := w.blue.Map(ownerUID, mustName(t, randA), base); err != nil {
+			t.Fatal(err)
+		}
+		if code, body := w.bodyOf(t, randA); code != 200 || body != "ok" {
+			t.Fatalf("before: %d %q", code, body)
+		}
+		return w, r, base, stop
+	}
+	t.Fatal("no free block")
+	return nil, nil, 0, nil
+}
+
+// mappedA reports whether randA is still mapped.
+func (w *mapWorld) mappedA(t *testing.T) bool {
+	return slices.ContainsFunc(w.mapped(), func(m mapping) bool { return m.name == mustName(t, randA) })
+}
+
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"),
+// against the kernel of this machine (the review of phase C, inverted):
+// while the owner's service is down, an account that binds its port gets
+// nothing: every request to the name is refused with blue's 502, and not a
+// byte is written to the squatter's socket; the mapping stays, and
+// "owner taken" is raised; when the owner's service is back the name is
+// served again.
+func TestSquatDuringRestart(t *testing.T) {
+	w, r, base, stopOwner := squatWorld(t)
+	stopOwner() // the owner's service restarts
+	r.stolen.Store(base, true)
+	r.steal.Store(true)
+	ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(base))
+	if err != nil {
+		t.Fatal("the other account could not bind the port")
+	}
+	s := squat(t, ln)
+	for range 3 {
+		if code, body := w.bodyOf(t, randA); code != http.StatusBadGateway || body != bodyBadGateway {
+			t.Fatalf("with the port squatted: %d %q", code, body)
+		}
+	}
+	s.gotNothing(t)
+	if s.accepted.Load() == 0 {
+		t.Fatal("the squatter never took blue's connection: the test proves nothing")
+	}
+	if !w.mappedA(t) {
+		t.Fatal("the squatter ended the owner's mapping")
+	}
+	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 1 {
+		t.Fatalf("the alarm: %q", w.log.all())
+	}
+	// The squatter goes; the owner's service comes back.
+	ln.Close()
+	r.steal.Store(false)
+	if _, ok := answering(t, base, "ok"); !ok {
+		t.Fatal("the owner could not bind its port again")
+	}
+	if code, body := w.bodyOf(t, randA); code != 200 || body != "ok" {
+		t.Fatalf("the owner back: %d %q", code, body)
+	}
+}
+
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"),
+// against the kernel of this machine (the review of phase C, inverted):
+// there is no pass to dodge: an account that lets go of the port and binds
+// it again, time after time, gets nothing each time it holds it, and the
+// owner's mapping stays.
+func TestSquatterCannotDodge(t *testing.T) {
+	w, r, base, stopOwner := squatWorld(t)
+	stopOwner()
+	r.stolen.Store(base, true)
+	r.steal.Store(true)
+	for i := range 3 {
+		ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(base))
+		if err != nil {
+			t.Fatal("the other account could not bind the port")
+		}
+		s := squat(t, ln)
+		code, body := w.bodyOf(t, randA)
+		if code != http.StatusBadGateway || body != bodyBadGateway {
+			t.Fatalf("round %d: %d %q", i, code, body)
+		}
+		s.gotNothing(t)
+		ln.Close()
+		if !w.mappedA(t) {
+			t.Fatalf("round %d: the mapping ended", i)
+		}
+	}
+}
+
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"),
+// against the kernel of this machine (the review of phase C, inverted): an
+// account that keeps the port with a full queue, so that blue's connection
+// waits, and accepts it later, gets nothing either: the request is refused
+// within the connection's own limits, nothing is written to its socket, and
+// the mapping stays.
+func TestSquatterKeepsThePort(t *testing.T) {
+	w, r, base, stopOwner := squatWorld(t)
+	stopOwner()
+	r.stolen.Store(base, true)
+	r.steal.Store(true)
+	ln, ok := backlogZero(t, base)
+	if !ok {
+		t.Fatal("the other account could not bind the port")
+	}
+	// A connection of its own fills the queue.
+	filler, err := net.Dial("tcp4", "127.0.0.1:"+strconv.Itoa(base))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := unix.Bind(fd, &unix.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}); err != nil {
-		unix.Close(fd)
-		return false
+	defer filler.Close()
+	type answer struct {
+		code int
+		body string
 	}
-	if err := unix.Listen(fd, 0); err != nil {
-		unix.Close(fd)
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { unix.Close(fd) })
-	return true
-}
-
-// randomLabels returns n distinct random names under the wildcard hive, in
-// ascending order, with first among them.
-func randomLabels(n int, first string) []string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
-	out := []string{first}
-	for i := 0; len(out) < n; i++ {
-		out = append(out, "bbbbbbbbbbbbbb"+string(alphabet[i/32])+string(alphabet[i%32])+".hive.example.test")
-	}
-	slices.Sort(out)
-	return out
-}
-
-// stuckBlock finds a block of ports below those the system hands out whose
-// first port is free and whose next n can each be held by a stuckListener;
-// it serves the first (serveAll) and returns it.
-func stuckBlock(t *testing.T, n int) int {
-	t.Helper()
-	for b := 20000; b+n < 32000; b += n + 1 {
-		ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(b))
-		if err != nil {
-			continue
-		}
-		ok := true
-		for i := 1; i <= n && ok; i++ {
-			ok = stuckListener(t, b+i)
-		}
-		if !ok {
-			ln.Close()
-			continue
-		}
-		serveAll(t, ln)
-		return b
-	}
-	t.Fatal("no free block of ports")
-	return 0
-}
-
-// timedPass runs one owners' pass and returns how long it took, failing the
-// test if it does not end within the tests' wait.
-func timedPass(t *testing.T, p *portal, what string) time.Duration {
-	t.Helper()
-	done := make(chan time.Duration, 1)
+	got := make(chan answer, 1)
 	start := time.Now()
-	go func() { p.ownersPass(); done <- time.Since(start) }()
-	var took time.Duration
-	testutil.Eventually(t, within, what+": the pass ended", func() bool {
+	go func() {
+		rc := w.rawTo(t, randA)
+		rc.write(request("GET", randA, "/", ""))
+		resp, body := rc.response("GET")
+		got <- answer{resp.StatusCode, body}
+	}()
+	// Then it accepts: its filler, and blue's connection if it came; and
+	// reads what it is sent.
+	s := squat(t, ln)
+	var a answer
+	testutil.Eventually(t, within, "the request answered", func() bool {
 		select {
-		case took = <-done:
+		case a = <-got:
 			return true
 		default:
 			return false
 		}
 	})
-	return took
+	took := time.Since(start)
+	filler.Close()
+	t.Logf("a squatter with a full queue: %d %q in %v, %d accepted", a.code, a.body, took, s.accepted.Load())
+	if a.code != http.StatusBadGateway || a.body != bodyBadGateway {
+		t.Fatalf("%d %q", a.code, a.body)
+	}
+	if took > defaultConnectWait+peerAcceptWait+2*time.Second {
+		t.Errorf("the request took %v", took)
+	}
+	s.gotNothing(t)
+	if !w.mappedA(t) {
+		t.Fatal("the mapping ended")
+	}
 }
 
-// Proves SPEC §8: the pass that checks every served name's owner is bounded in time whatever the names (review of phase C).
-//
-// Against the kernel of this machine: the wildcard's account maps 255 random
-// names to ports whose queue it keeps full, so that every connection to
-// them waits its whole time, and one more to a port it serves. A pass still
-// ends within its deadline, the fixed names and that port are judged in it,
-// and when that port passes to another account just after a pass, the next
-// pass ends its mapping.
-func TestOwnersPassBounded(t *testing.T) {
-	r := &relabelled{}
-	w := startRelabelled(t, r, nil)
-	p := w.blue.impl
-	const stuck = 255
-	base := stuckBlock(t, stuck)
-	rn := randomLabels(stuck+1, "aaaaaaaaaaaaaaaa.hive.example.test")
-	g := wildGrant(base, w.fixedPort)
-	g.Entries = append(g.Entries, grant.Entry{Kind: grant.KindRandom, Names: rn, FirstPort: base, LastPort: base + grant.MaxPortBlock - 1})
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"):
+// the check in the dial judges every request only because the forwarder
+// never keeps a connection to a service for a second request: keep-alives
+// stay off, and two requests on one browser connection to a name with an
+// owner are two connections to the service, each asked about.
+func TestForwarderKeepsNoConnection(t *testing.T) {
+	f := newForwarder(slog.New(slog.DiscardHandler), Config{}.limits(), time.Now, machineAfter, nil)
+	if tr, ok := f.proxy.Transport.(*http.Transport); !ok || !tr.DisableKeepAlives {
+		t.Fatal("the forwarder's transport keeps connections")
+	}
+	var mu sync.Mutex
+	asked := map[uint16]bool{}
+	var w *mapWorld
+	w = startMaps(t, func(o *fixtureOpts) {
+		base := o.config
+		o.config = func(c *Config) {
+			base(c)
+			c.PeerOf = func(local, remote netip.AddrPort) (Peer, error) {
+				mu.Lock()
+				asked[local.Port()] = true
+				mu.Unlock()
+				return w.peerOf(local, remote)
+			}
+		}
+	})
+	rc := w.rawTo(t, fixedOpen)
+	for range 2 {
+		rc.write(request("GET", fixedOpen, "/", ""))
+		if resp, body := rc.response("GET"); resp.StatusCode != http.StatusOK || body != "ok" {
+			t.Fatalf("%d %q", resp.StatusCode, body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 2 {
+		t.Fatalf("two requests asked about %d connections", len(asked))
+	}
+}
+
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a grant that brings a name with an owner to a port another account holds is never served to that account, from its first request: there is no pass to wait for (review of phase C, "judged first", now subsumed).
+func TestNewGrantOwnedNameJudgedFirst(t *testing.T) {
+	w := startMaps(t, nil)
+	var hits atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = rw.Write([]byte("stolen"))
+	}))
+	t.Cleanup(other.Close)
+	taken := servicePort(t, other)
+	w.listen(taken, otherUID)
+	g := wildGrant(w.port, w.fixedPort)
+	g.Entries[0] = fixedEntry(fixedOpen, taken)
 	w.sendWild(g)
 	w.waitAccepted()
-	if err := w.blue.Map(ownerUID, mustName(t, rn[0]), base); err != nil {
-		t.Fatal(err)
-	}
-	for i, name := range rn[1:] {
-		if err := w.blue.Map(ownerUID, mustName(t, name), base+1+i); err != nil {
-			t.Fatalf("map %d: %v", base+1+i, err)
-		}
-	}
-	r.stolen.Store(base, true)
-	fastMapped := func() bool {
-		return slices.ContainsFunc(w.mapped(), func(m mapping) bool { return m.name == mustName(t, rn[0]) })
-	}
-	took := timedPass(t, p, "first")
-	t.Logf("a pass over %d stuck ports took %v", stuck, took)
-	if took > defaultOwnersDeadline+2*time.Second {
-		t.Errorf("the pass took %v, past its deadline of %v", took, defaultOwnersDeadline)
-	}
-	if !fastMapped() {
-		t.Fatal("the mapping of the port served ended")
-	}
-	for _, n := range []string{fixedOpen, fixedLink, rn[0]} {
-		if _, ok := p.currentView().lookup(mustName(t, n)); !ok {
-			t.Errorf("%s not served after the first pass", n)
-		}
-	}
-	// The port passes to another account just after the pass.
-	r.steal.Store(true)
-	took = timedPass(t, p, "second")
-	t.Logf("the next pass took %v", took)
-	if took > defaultOwnersDeadline+2*time.Second {
-		t.Errorf("the next pass took %v, past its deadline of %v", took, defaultOwnersDeadline)
-	}
-	if fastMapped() {
-		t.Fatal("the mapping of the port that passed to another account was not ended by the next pass")
-	}
-}
-
-// unacceptedFor is a reading of w's tables in which the other ends of
-// blue's connections have no owner (the kernel writes 0, as while they wait
-// to be accepted) in the first n readings, and the listener's owner after.
-// It counts the readings.
-func unacceptedFor(w *requestWorld, n int, reads *int) func() ([]Socket, error) {
-	return func() ([]Socket, error) {
-		*reads++
-		socks, err := w.sockets()
-		if err != nil || *reads > n {
-			return socks, err
-		}
-		for i := range socks {
-			if socks[i].State != TCPListen {
-				socks[i].UID = 0
-			}
-		}
-		return socks, nil
-	}
-}
-
-// Proves SPEC §6: while the other end of blue's connection has no owner
-// yet (not yet accepted), the tables are read again after a pause, with
-// the connection open: the owner seen in a later reading passes; never
-// seen within portAcceptReadings readings (19 pauses), or within the
-// connection's wait, refuses as not taken in time, never as another
-// account's, and the port is slow. Another account's number seen after 0
-// refuses at once.
-func TestCheckPortsWaitsForAccept(t *testing.T) {
-	w := &requestWorld{conns: map[int]Socket{}}
-	w.socks.Store(&[]Socket{listening("127.0.0.1", 8080, ownerUID)})
-	at := ownedPort{port: 8080, uid: ownerUID}
-	ctx := context.Background()
-	for _, tc := range []struct {
-		what     string
-		unowned  int // readings with no owner
-		pauses   int // pauses the wait allows, -1 for any
-		reason   string
-		reads    int
-		paused   int
-		slowPort bool
-	}{
-		{"accepted at once", 0, -1, "", 1, 0, false},
-		{"accepted after three readings", 3, -1, "", 4, 3, false},
-		{"accepted in the last reading", portAcceptReadings - 1, -1, "", portAcceptReadings, portAcceptReadings - 1, false},
-		{"never accepted", 1000, -1, portReasonUnaccepted, portAcceptReadings, portAcceptReadings - 1, true},
-		{"the wait ends first", 1000, 2, portReasonUnaccepted, 3, 3, true},
-	} {
-		reads, paused := 0, 0
-		pause := func(context.Context) bool {
-			paused++
-			return tc.pauses < 0 || paused <= tc.pauses
-		}
-		res, slow := checkPorts(ctx, ctx, w.dial, filtered(unacceptedFor(w, tc.unowned, &reads)), pause, time.Minute, 1, []ownedPort{at})
-		if res[at] != tc.reason || reads != tc.reads || paused != tc.paused || slow[8080] != tc.slowPort {
-			t.Errorf("%s: %q after %d readings and %d pauses, slow %v", tc.what, res[at], reads, paused, slow[8080])
-		}
-	}
-	// No owner, then another account's number: refused at once.
-	reads := 0
-	unowned := unacceptedFor(w, 2, &reads)
-	other := func() ([]Socket, error) {
-		socks, err := unowned()
-		for i := range socks {
-			if socks[i].State != TCPListen && reads > 2 {
-				socks[i].UID = otherUID
-			}
-		}
-		return socks, err
-	}
-	res, _ := checkPorts(ctx, ctx, w.dial, filtered(other), func(context.Context) bool { return true }, time.Minute, 1, []ownedPort{at})
-	if res[at] != portReasonNotMine || reads != 3 {
-		t.Errorf("no owner, then another's: %q after %d readings", res[at], reads)
-	}
-	if n := w.open(); n != 0 {
-		t.Errorf("%d connections left open", n)
-	}
-}
-
-// Proves SPEC §6: a port whose connection is never accepted does not hold
-// up the others checked with it: they are judged in the first reading,
-// while it alone is read again; it alone is slow.
-func TestCheckPortsUnacceptedAlone(t *testing.T) {
-	w := &requestWorld{conns: map[int]Socket{}}
-	w.socks.Store(&[]Socket{listening("127.0.0.1", 8080, ownerUID), listening("127.0.0.1", 9090, ownerUID)})
-	stuck, fine := ownedPort{port: 8080, uid: ownerUID}, ownedPort{port: 9090, uid: ownerUID}
-	reads := 0
-	var asked [][]int
-	sockets := func(_ context.Context, q *tableQuery) ([]Socket, error) {
-		reads++
-		var ports []int
-		for p := range q.ports {
-			ports = append(ports, p)
-		}
-		slices.Sort(ports)
-		asked = append(asked, ports)
-		socks, _ := w.sockets()
-		for i := range socks {
-			if socks[i].State != TCPListen && socks[i].Port == 8080 {
-				socks[i].UID = 0
-			}
-		}
-		return slices.DeleteFunc(socks, func(s Socket) bool { return !q.keep(s) }), nil
-	}
-	ctx := context.Background()
-	res, slow := checkPorts(ctx, ctx, w.dial, sockets, func(context.Context) bool { return true }, time.Minute, 2, []ownedPort{stuck, fine})
-	if res[fine] != "" || res[stuck] != portReasonUnaccepted || !slow[8080] || slow[9090] {
-		t.Fatalf("%v, slow %v", res, slow)
-	}
-	if reads != portAcceptReadings || !slices.Equal(asked[0], []int{8080, 9090}) || !slices.Equal(asked[1], []int{8080}) {
-		t.Fatalf("%d readings, asked %v", reads, asked)
-	}
-}
-
-// Proves SPEC §6 on this machine's kernel: a connection that waits in its
-// listener's queue, never accepted, is never another account's: the
-// check refuses it as not taken in time (the kernel writes 0 for its
-// owner) or, on a kernel that writes the listener's owner, passes it.
-// Another number never passes.
-func TestPortCheckNeverAccepted(t *testing.T) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	port := ln.Addr().(*net.TCPAddr).Port
-	me := uint32(os.Getuid())
-	if me == 0 {
-		t.Skip("run as root: the kernel's 0 would be this account's own number")
-	}
-	ok, reason := kernelCheck(port, me, time.Minute, readSocketTables)
-	t.Logf("a listener that never accepts: own number %v, %q", ok, reason)
-	if !ok && reason != portReasonUnaccepted {
-		t.Errorf("own number: %v, %q; want passed or not taken in time", ok, reason)
-	}
-	if ok, reason := kernelCheck(port, me+1, time.Minute, readSocketTables); ok || reason == "" {
-		t.Errorf("another number: %v, %q", ok, reason)
+	w.refusedAsNotOwners(t, fixedOpen, ownedReasonNotYours)
+	if hits.Load() != 0 {
+		t.Fatal("the other account's service received the name's request")
 	}
 }

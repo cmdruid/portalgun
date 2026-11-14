@@ -105,10 +105,12 @@ func makeReport(in reportInput) *grant.Report {
 }
 
 // servedList lists the names blue serves at v (view.lookup): the static and
-// fixed names of its grant that are not held, and the random names mapped,
-// each with its destination and its owner's number: the account the grant
-// says owns the entry (grant.Grant.Owner), and for a random name the
-// mapping's owner. It is nil for no grant.
+// fixed names of its grant, and the random names mapped, each with its
+// destination and its owner's number: the account the grant says owns the
+// entry (grant.Grant.Owner), and for a random name the mapping's owner. A
+// name whose port another account holds is still listed as its owner's:
+// its connections are refused one by one (ownedDialer), and the admin's
+// sign of it is the alarm "owner taken <name>". It is nil for no grant.
 func servedList(v view) []grant.Served {
 	if v.g == nil {
 		return nil
@@ -123,7 +125,7 @@ func servedList(v view) []grant.Served {
 		if !ok {
 			continue
 		}
-		out = append(out, grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}, Owner: ownerOf(v.g, d, v.x, n)})
+		out = append(out, grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}, Owner: ownerOf(d)})
 	}
 	return out
 }
@@ -131,7 +133,7 @@ func servedList(v view) []grant.Served {
 // mappedList lists every mapping blue holds, with its random name, its port
 // and its owner (SPEC §8: the admin sees mappings). A mapping is listed
 // whether or not a grant is in force at the moment: it is blue's state, and
-// ends only by the rules of endMappings, unmap and ownersPass.
+// ends only by the rules of endMappings, unmap and accountsLook.
 func mappedList(x *serveExtra) []grant.Mapped {
 	var out []grant.Mapped
 	for _, m := range x.mappedList() {

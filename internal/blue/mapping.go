@@ -17,8 +17,8 @@ import (
 
 // The random names of a wildcard and their mappings (SPEC §5, and §8
 // "Standing rules"): a random name is served only while it is mapped to a
-// port of the grant's block, by the wildcard's account, whose service takes
-// connections there. A mapping is blue's own state, kept in a file of the
+// port of the grant's block, by the wildcard's account, and each connection
+// to that port is the account's (ownedDialer). A mapping is blue's own state, kept in a file of the
 // state directory, saved before the caller is answered.
 
 // mappingsFile is the file of the state directory that holds the mappings.
@@ -60,8 +60,8 @@ const (
 // The details of the owner alarm, the word after its kind. ownerWordTaken is
 // followed by the name.
 const (
-	ownerWordTaken   = "taken"   // another account takes connections on a name's port
-	ownerWordUnknown = "unknown" // the machine's sockets could not be read to know who does
+	ownerWordTaken   = "taken"   // another account accepted a connection to a name's port, or a mapping's account changed
+	ownerWordUnknown = "unknown" // the kernel could not be asked, or the account file read, to know whose a connection is
 )
 
 // mapping is one random name mapped to a port, with the account that mapped
@@ -74,17 +74,15 @@ type mapping struct {
 }
 
 // serveExtra is what blue serves beyond what the grant says: the random
-// names mapped, and the names held back because another account has taken
-// their port (ownersPass). Once published it is never changed: a change is
-// a new one.
+// names mapped. Once published it is never changed: a change is a new one.
 type serveExtra struct {
 	mapped map[names.Name]mapping
-	held   map[names.Name]bool
-	// unjudged says no owners' pass has ended in this run yet: nothing with
-	// an owner is served (view.lookup), since what was restored from the
-	// state directory has not been judged against the machine as it is now
-	// (a review of phase C).
-	unjudged bool
+	// accountsUnread says the account file could not be read at its last
+	// look (accountsLook), or has not been looked at yet in this run: no
+	// random name is served (view.lookup), since whether its mapping's
+	// account still holds its number is not known, and none is ended
+	// (standing rule 7).
+	accountsUnread bool
 }
 
 // view is what blue serves at one moment: the grant in force and what is
@@ -103,41 +101,44 @@ func (p *portal) currentView() view {
 }
 
 // dest is where a served name leads: the grant's entry that covers it, the
-// port, and the access mode.
+// port, the access mode, and the owner, if it has one: the account whose
+// service alone may take the name's connections (ownedDialer), as it was
+// when the name was looked up. A request is judged by the owner it was
+// routed by, never by a grant or mapping read again later.
 type dest struct {
-	e    *grant.Entry
-	port int
-	mode grant.Mode
+	e     *grant.Entry
+	port  int
+	mode  grant.Mode
+	owner uint32
+	owned bool
 }
 
 // lookup is the rule of what blue serves: a static or fixed entry of the
-// grant (lookupServed), and a random name of the grant while it is mapped by
-// a mapping the grant keeps (mappingKept), always open; nothing that is
-// held; nothing with an owner before the first owners' pass of the run has
-// ended (serveExtra.unjudged); nothing without a grant.
+// grant (lookupServed), with the entry's owner (grant.Grant.Owner) if it
+// has one; and a random name of the grant while it is mapped by a mapping
+// the grant keeps (mappingKept), always open, with the mapping's owner,
+// unless the account file could not be read at its last look
+// (serveExtra.accountsUnread); nothing without a grant.
 func (v view) lookup(n names.Name) (dest, bool) {
 	if v.g == nil {
 		return dest{}, false
 	}
-	if v.x != nil && v.x.held[n] {
-		return dest{}, false
-	}
-	unjudged := v.x != nil && v.x.unjudged
 	if e, ok := lookupServed(v.g, n); ok {
-		if unjudged && v.g.Owner(e) != nil {
-			return dest{}, false
+		d := dest{e: e, port: e.Port, mode: e.Mode}
+		if a := v.g.Owner(e); a != nil {
+			d.owner, d.owned = a.UID, true
 		}
-		return dest{e: e, port: e.Port, mode: e.Mode}, true
+		return d, true
 	}
 	e, ok := v.g.Lookup(n)
-	if !ok || e.Kind != grant.KindRandom || v.x == nil || unjudged {
+	if !ok || e.Kind != grant.KindRandom || v.x == nil || v.x.accountsUnread {
 		return dest{}, false
 	}
 	m, ok := v.x.mapped[n]
 	if !ok || !mappingKept(v.g, m) {
 		return dest{}, false
 	}
-	return dest{e: e, port: m.port, mode: grant.ModeOpen}, true
+	return dest{e: e, port: m.port, mode: grant.ModeOpen, owner: m.owner.UID, owned: true}, true
 }
 
 // mappedList returns the mappings in ascending order of name.
@@ -204,7 +205,7 @@ const (
 // the wildcard's account, as g names it, while the account file passwd
 // gives its number to its name alone (accountHolds). Root and blue's own
 // account (self) may not, nor anyone else. Whether the caller's service
-// takes connections on the port is judged apart (portCheck). It is a pure
+// accepts connections on the port is judged apart (ownedDialer). It is a pure
 // function.
 func mayMap(g *grant.Grant, caller, self uint32, passwd []byte) mapVerdict {
 	if caller == 0 || caller == self || g == nil || g.WildcardAccount == nil || g.WildcardAccount.UID != caller {
@@ -238,8 +239,8 @@ func mayUnmap(g *grant.Grant, caller, self uint32, passwd []byte) mapVerdict {
 //   - a name that is not a random name of the grant (ErrNotRandomName);
 //   - a port outside the grant's block (ErrPortOutsideBlock);
 //   - a port a static or fixed entry leads to (ErrPortOtherName);
-//   - a port the caller's service does not take connections on
-//     (ErrPortNotYours: portCheck, as for register).
+//   - a port whose connection the caller's service does not accept
+//     (ErrPortNotYours: ownedDialer, as for register).
 //
 // A random name already mapped is mapped again to port. Several random names
 // may be mapped to one port. A report follows at once.
@@ -298,9 +299,6 @@ func (p *portal) mapName(caller uint32, n names.Name, port int) error {
 		return refuse(why, err)
 	}
 	if ok, reason := p.portYours(port, caller); !ok {
-		if reason == portReasonUnread {
-			p.log.Warn("the machine's listening sockets cannot be read; mappings are refused")
-		}
 		return refuse(reason, ErrPortNotYours)
 	}
 	p.judge.Lock()
@@ -420,11 +418,10 @@ func (p *portal) endMappings(g *grant.Grant, why string) []mapping {
 // clone returns a copy of x that may be changed; a nil x gives an empty
 // one.
 func (x *serveExtra) clone() *serveExtra {
-	out := &serveExtra{mapped: map[names.Name]mapping{}, held: map[names.Name]bool{}}
+	out := &serveExtra{mapped: map[names.Name]mapping{}}
 	if x != nil {
 		maps.Copy(out.mapped, x.mapped)
-		maps.Copy(out.held, x.held)
-		out.unjudged = x.unjudged
+		out.accountsUnread = x.accountsUnread
 	}
 	return out
 }
@@ -455,11 +452,11 @@ func (p *portal) saveMappingsLocked(x *serveExtra) error {
 // mappings. A file that cannot be read or does not decode is logged, the
 // alarm is raised ("mappings unread"), and blue starts with none; the file
 // is left as it is until the first change that is saved replaces it. Then
-// the mappings the stored grant does not keep are ended. Nothing with an
-// owner is served until the first owners' pass has judged it
-// (serveExtra.unjudged).
+// the mappings the stored grant does not keep are ended. No random name is
+// served until the account file has been looked at (accountsLook), which
+// Run does before it serves.
 func (p *portal) loadMappings() {
-	x := &serveExtra{mapped: map[names.Name]mapping{}, held: map[names.Name]bool{}, unjudged: true}
+	x := &serveExtra{mapped: map[names.Name]mapping{}, accountsUnread: true}
 	b, err := p.cfg.State.Read(mappingsFile, maxMappingsFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

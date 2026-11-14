@@ -29,8 +29,8 @@ var (
 	// ErrRequestPort: the port is a privileged one.
 	ErrRequestPort = errors.New("blue: that port cannot be asked for")
 	// ErrPortNotYours: the caller's socket did not take blue's connection
-	// to 127.0.0.1 on the port (another account's did, or nothing did), or
-	// blue could not read the machine's sockets to know.
+	// to 127.0.0.1 on the port (another account's did, or nothing did, or
+	// none accepted it in time), or blue could not ask the kernel to know.
 	ErrPortNotYours = errors.New("blue: another account, or none, takes connections to 127.0.0.1 on that port")
 	// ErrNameAskedFor: the name already has a pending request.
 	ErrNameAskedFor = errors.New("blue: the name already has a pending request")
@@ -69,12 +69,13 @@ const (
 //     a fixed name, one label directly under the wildcard's label, not
 //     reserved and not held (requestable);
 //   - a port below 1024 (ErrRequestPort);
-//   - a caller that is not the one listening on the port: blue connects to
-//     127.0.0.1 on the port, and the socket that took the connection must
-//     be the caller's; a socket listening on another address of the port
-//     is not judged (portRule; ErrPortNotYours, also when nothing takes the
-//     connection, the tables cannot be read, or the connection's other end
-//     is not found in them);
+//   - a caller that is not the one accepting on the port: blue connects to
+//     127.0.0.1 on the port, and the socket at the other end of that
+//     connection must be accepted by the caller's process, as for every
+//     connection to a port with an owner; a socket listening on another
+//     address of the port is not judged (ownedDialer; ErrPortNotYours,
+//     also when nothing takes the connection, it is not accepted within a
+//     second, or the kernel cannot be asked);
 //   - a name with a pending request (ErrNameAskedFor);
 //   - a caller with four pending requests, or a portal with sixteen
 //     (ErrTooManyRequests).
@@ -186,9 +187,6 @@ func (p *portal) register(caller uint32, name names.Name, port int, mode grant.M
 		return refuse("port not allowed", ErrRequestPort)
 	}
 	if ok, reason := p.portYours(port, caller); !ok {
-		if reason == portReasonUnread {
-			p.log.Warn("the machine's listening sockets cannot be read; requests are refused")
-		}
 		return refuse(reason, ErrPortNotYours)
 	}
 	p.judge.Lock()

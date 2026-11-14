@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
@@ -106,20 +107,13 @@ type Config struct {
 	// more when Run ends. The same pass removes the requests for names
 	// that have lapsed (seven days by blue's time). Zero means 15 seconds.
 	LinksEvery time.Duration
-	// OwnersEvery is how often blue checks the owner of every served name
-	// that has one, and of every mapping, by connecting to its port as
-	// register does (SPEC §8, "How often a port's owner is checked, for
-	// now"): a mapping whose owner changed ends, and a name whose port
-	// another account took is not served until its owner is back. Zero
-	// means 15 seconds, the links' pass's own default.
-	OwnersEvery time.Duration
-	// OwnersDeadline is how long one such pass may take, whatever the
-	// names: its connections are opened side by side within the first half
-	// of it, and the tables read within the rest. A port whose check did not
-	// finish in it is held for that pass, as an owner not known, and not
-	// ended. Measured on the machine's steady clock, as PortWait is. Zero
-	// means five seconds.
-	OwnersDeadline time.Duration
+	// AccountsEvery is how often blue reads the account file for the
+	// mappings' accounts (SPEC §8, "Proposed: the owner is checked at every
+	// connection"): a mapping whose account's name or number changed ends;
+	// while the file cannot be read no random name is served and none
+	// ends. It is read once before blue serves. Zero means 15 seconds, the
+	// links' pass's own default.
+	AccountsEvery time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
 	// the value given; a negative value is treated as zero.
@@ -224,25 +218,24 @@ type Config struct {
 	// by its ordinary rule. Zero means 10 seconds.
 	SendTimeout time.Duration
 
-	// The check of an account asking for a name for a port (SPEC §6, "A
-	// name's account"): blue connects to 127.0.0.1 on the port and finds
-	// the other end of that connection, and the port's listeners, in the
-	// kernel's tables of TCP sockets.
+	// The owner of a destination (SPEC §8, "Proposed: the owner is checked
+	// at every connection"): before blue sends anything on a connection to
+	// a port with an owner, forwarded or opened to judge a register or a
+	// map, it asks the kernel for the socket at the other end of that very
+	// connection.
 
-	// Sockets returns every row of the machine's tables of TCP sockets.
-	// Nil means the kernel's tables, /proc/net/tcp and /proc/net/tcp6, each
-	// read as a stream of at most 256 MiB, keeping only the rows a check
-	// asks about. An error refuses the request.
-	Sockets func() ([]Socket, error)
-	// DialPort connects to 127.0.0.1 on a port; the connection's
-	// LocalAddr must be a *net.TCPAddr. Nil means a real TCP connection.
+	// PeerOf answers that question for blue's connection from local (its
+	// own end) to remote (127.0.0.1 and the port). Nil means this
+	// machine's kernel, asked by netlink (NETLINK_SOCK_DIAG); an error
+	// refuses the connection.
+	PeerOf func(local, remote netip.AddrPort) (Peer, error)
+	// DialPort connects to 127.0.0.1 on a port for the check of register
+	// and map (never for a forwarded request); the connection's LocalAddr
+	// must be a *net.TCPAddr. Nil means a real TCP connection.
 	DialPort func(ctx context.Context, port int) (net.Conn, error)
-	// PortWait is how long the connection may take; then nothing takes
-	// connections on the port and the request is refused. It also bounds,
-	// from the end of the connection, how long blue reads the tables again
-	// while the connection's other end has no owner yet (not accepted):
-	// then the request is refused, and the pass of the owners holds the
-	// name as an owner not known. Zero means two seconds.
+	// PortWait is how long that connection may take to open; then nothing
+	// takes connections on the port and the request is refused. Zero means
+	// two seconds, the limit of a forwarded request's connection too.
 	PortWait time.Duration
 
 	// ConfirmAfter is how long after blue last served a link's

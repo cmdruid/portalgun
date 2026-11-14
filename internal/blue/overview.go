@@ -39,8 +39,9 @@ type NameState struct {
 	// it is mapped to, or 0 while it is not mapped.
 	Port int
 	// Served is true if blue serves the name now: a static or fixed name of
-	// the grant that is not held because another account took its port, or
-	// a random name that is mapped.
+	// the grant, or a random name that is mapped while the account file can
+	// be read. Whether a connection to its port is its owner's is judged
+	// for each connection, not here.
 	Served bool
 	// CertificateExpires is when the certificate in hand that serves the
 	// name expires, in seconds since 1970, or 0 if there is none valid now.

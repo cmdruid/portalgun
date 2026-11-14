@@ -2,17 +2,14 @@ package blue
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -167,67 +164,6 @@ func TestMappingKept(t *testing.T) {
 	} {
 		if got := mappingKept(tc.g, m); got != tc.want {
 			t.Errorf("%s: %v; want %v", tc.what, got, tc.want)
-		}
-	}
-}
-
-func TestOwnerStateOf(t *testing.T) {
-	for _, tc := range []struct {
-		what   string
-		ok     bool
-		reason string
-		want   ownerState
-	}{
-		// Proves SPEC §8: the owner's service taking blue's connection, alone, is the owner here.
-		{"owner", true, "", ownerHere},
-		// Proves SPEC §8: a connection nothing takes is a port nothing listens on, not another account.
-		{"nothing listening", false, portReasonNoTaker, ownerNobody},
-		// Proves SPEC §8: a connection another account's socket takes is another account on the port.
-		{"another account", false, portReasonNotMine, ownerOther},
-		// Proves SPEC §8: tables that cannot be read leave the owner unknown.
-		{"tables unread", false, portReasonUnread, ownerUnknown},
-		// Proves SPEC §8: a connection never seen in the tables leaves the owner unknown.
-		{"connection unseen", false, portReasonUnseen, ownerUnknown},
-		// Proves SPEC §8: a connection whose other end never had an owner (not accepted in time, or root's) leaves the owner unknown, never another account.
-		{"connection not accepted", false, portReasonUnaccepted, ownerUnknown},
-	} {
-		if got := ownerStateOf(tc.ok, tc.reason); got != tc.want {
-			t.Errorf("%s: %v; want %v", tc.what, got, tc.want)
-		}
-	}
-}
-
-func TestOwnerVerdict(t *testing.T) {
-	for _, tc := range []struct {
-		what              string
-		st                ownerState
-		accountHeld, mapd bool
-		end, hold         bool
-	}{
-		// Proves SPEC §8: a mapping whose owner still takes connections on its port stays.
-		{"mapping, owner unchanged", ownerHere, true, true, false, false},
-		// Proves SPEC §8: a mapping ends when another account takes connections on its port.
-		{"mapping, another account", ownerOther, true, true, true, false},
-		// Proves SPEC §8: a mapping whose port nothing listens on is not ended for it.
-		{"mapping, nothing listening", ownerNobody, true, true, false, false},
-		// Proves SPEC §8: a mapping ends when the account file no longer gives its number to its name.
-		{"mapping, number re-given", ownerHere, false, true, true, false},
-		// Proves SPEC §8: a mapping whose number was re-given ends even while nothing listens.
-		{"mapping, number re-given, nothing listening", ownerNobody, false, true, true, false},
-		// Proves SPEC §8 (standing rule 7): a mapping whose owner cannot be known is held, not ended.
-		{"mapping, unknown", ownerUnknown, true, true, false, true},
-		// Proves SPEC §8: a name whose owner still takes connections on its port is served.
-		{"name, owner unchanged", ownerHere, true, false, false, false},
-		// Proves SPEC §8: a name whose port another account has taken is held, not served.
-		{"name, another account", ownerOther, true, false, false, true},
-		// Proves SPEC §8: a name whose port nothing listens on is still served (a service that is down).
-		{"name, nothing listening", ownerNobody, true, false, false, false},
-		// Proves SPEC §8 (standing rule 7): a name whose owner cannot be known is held.
-		{"name, unknown", ownerUnknown, true, false, false, true},
-	} {
-		end, hold := ownerVerdict(tc.st, tc.accountHeld, tc.mapd)
-		if end != tc.end || hold != tc.hold {
-			t.Errorf("%s: end %v hold %v; want %v %v", tc.what, end, hold, tc.end, tc.hold)
 		}
 	}
 }
@@ -428,7 +364,7 @@ func TestMapWho(t *testing.T) {
 	w := startMaps(t, nil)
 	a, b := mustName(t, randA), mustName(t, randB)
 	w.listen(w.port+1, otherUID)
-	both := append(append([]Socket{}, *w.socks.Load()...), listening("127.0.0.2", w.port+3, ownerUID), listening("127.0.0.1", w.port+3, otherUID))
+	both := append(append([]playedSocket{}, *w.socks.Load()...), listening("127.0.0.2", w.port+3, ownerUID), listening("127.0.0.1", w.port+3, otherUID))
 	w.socks.Store(&both)
 	issued, _ := w.fake.counts()
 	w.handshakeFails(randA)
@@ -598,7 +534,7 @@ func TestMappingSurvivesRestart(t *testing.T) {
 	t.Cleanup(srv.Close)
 	w.port, w.fixedPort = servicePort(t, srv), 3000
 	rw := &requestWorld{sink: newSink(false)}
-	rw.socks.Store(&[]Socket{listening("127.0.0.1", w.port, ownerUID)})
+	rw.socks.Store(&[]playedSocket{listening("127.0.0.1", w.port, ownerUID)})
 	cfg := func(o *fixtureOpts) { o.config = requestConfig(rw); w.opts(nil)(o) }
 	f := s.start(c, cfg)
 	rw.fixture = f
@@ -621,8 +557,8 @@ func TestMappingSurvivesRestart(t *testing.T) {
 	})
 }
 
-// Proves SPEC §8: after a restart nothing with an owner is served until the pass has judged its owner; a restored mapping whose port another account now holds is never served, and ends (review of phase C).
-func TestRestoredMappingJudgedFirst(t *testing.T) {
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): after a restart the account file is looked at before anything is served: a restored mapping whose account's number the file now gives another name is never served, and ends.
+func TestRestoredMappingAccountLookedFirst(t *testing.T) {
 	s := newSameRed(t)
 	c := testutil.NewClock(time.Now())
 	w := &mapWorld{svc: newWSService(), fixedSvc: newWSService()}
@@ -632,7 +568,7 @@ func TestRestoredMappingJudgedFirst(t *testing.T) {
 	t.Cleanup(srv.Close)
 	w.port, w.fixedPort = servicePort(t, srv), 3000
 	rw := &requestWorld{sink: newSink(false)}
-	rw.socks.Store(&[]Socket{listening("127.0.0.1", w.port, ownerUID)})
+	rw.socks.Store(&[]playedSocket{listening("127.0.0.1", w.port, ownerUID)})
 	cfg := func(o *fixtureOpts) { o.config = requestConfig(rw); w.opts(nil)(o) }
 	f := s.start(c, cfg)
 	rw.fixture = f
@@ -644,53 +580,15 @@ func TestRestoredMappingJudgedFirst(t *testing.T) {
 	}
 	f.stop()
 
-	// While blue was down, the port passed to another account. The first
-	// reading of the tables after the restart waits until the test lets it.
-	rw.listen(w.port, otherUID)
-	reading, release := make(chan struct{}, 1), make(chan struct{})
-	var once sync.Once
-	free := func() { once.Do(func() { close(release) }) }
-	t.Cleanup(free)
-	g := s.start(c, func(o *fixtureOpts) {
-		cfg(o)
-		base := o.config
-		o.config = func(c *Config) {
-			base(c)
-			c.Sockets = func() ([]Socket, error) {
-				select {
-				case reading <- struct{}{}:
-				default:
-				}
-				<-release
-				return rw.sockets()
-			}
-		}
-	})
+	// While blue was down, svc's number passed to another name.
+	moved := strings.Replace(requestPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
+	w.accounts.Store(&moved)
+	g := s.start(c, cfg)
 	rw.fixture = g
 	p := g.blue.impl
-	if len(w.mapped()) != 1 {
-		t.Fatalf("the mapping not restored: %v", w.mapped())
+	if _, ok := p.currentView().lookup(mustName(t, randA)); ok {
+		t.Error("a restored mapping is served before the account file is looked at")
 	}
-	for _, n := range []string{randA, fixedOpen, fixedLink} {
-		if _, ok := p.currentView().lookup(mustName(t, n)); ok {
-			t.Errorf("%s served before its owner was judged in this run", n)
-		}
-	}
-	testutil.Eventually(t, within, "the pass reads the tables at start", func() bool {
-		select {
-		case <-reading:
-			return true
-		default:
-			return false
-		}
-	})
-	for _, n := range []string{randA, fixedOpen, fixedLink} {
-		if _, ok := p.currentView().lookup(mustName(t, n)); ok {
-			t.Errorf("%s served while the first pass runs", n)
-		}
-	}
-	w.handshakeFails(randA)
-	free()
 	testutil.Eventually(t, within, "the mapping ended", func() bool { return len(w.mapped()) == 0 })
 	g.waitServing(fixedOpen, fixedLink)
 	w.handshakeFails(randA)
@@ -856,11 +754,10 @@ func TestMappingEndsByGrant(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: the owner of a port is the account whose socket takes blue's own connection to 127.0.0.1 on it: a bystander listening on another address of a port (127.0.0.2, ::1, 0.0.0.0 beside the owner's 127.0.0.1) does not refuse a mapping, does not end it in the pass, and does not hold a fixed name.
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): the owner of a port is the account whose process accepts blue's own connection to 127.0.0.1 on it: a bystander listening on another address of a port (127.0.0.2, ::1, 0.0.0.0 beside the owner's 127.0.0.1) does not refuse a mapping, nor a request.
 func TestBystanderOnAnotherAddress(t *testing.T) {
 	w := startMaps(t, nil)
-	p := w.blue.impl
-	more := append([]Socket{}, *w.socks.Load()...)
+	more := append([]playedSocket{}, *w.socks.Load()...)
 	for _, port := range []int{w.port, w.fixedPort} {
 		more = append(more, listening("127.0.0.2", port, otherUID), listening("::1", port, otherUID), listening("0.0.0.0", port, otherUID))
 	}
@@ -868,253 +765,175 @@ func TestBystanderOnAnotherAddress(t *testing.T) {
 	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
 		t.Fatalf("a bystander on other addresses refused the mapping: %v", err)
 	}
-	p.ownersPass()
-	p.ownersPass()
-	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
-		t.Fatalf("a bystander on other addresses: %v, %v", w.mapped(), w.blue.Serving())
-	}
+	w.getOK(t, randA)
+	w.getOK(t, fixedOpen)
 	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 0 || raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 0 {
 		t.Fatalf("an alarm for a bystander: %q", w.log.all())
 	}
 }
 
-// Proves SPEC §8: the pass checks every served name's owner: a mapping whose
-// port another account takes ends (with the alarm), one whose port nothing
-// listens on stays, one whose number the account file gives another name
-// ends; a fixed name whose port another account takes is not served until
-// its owner is back, and the alarm is raised once; nothing listening is not
-// that.
-func TestOwnersPass(t *testing.T) {
+// bodyOf is what GET / on name answers through blue.
+func (w *mapWorld) bodyOf(t *testing.T, name string) (int, string) {
+	t.Helper()
+	rc := w.rawTo(t, name)
+	rc.write(request("GET", name, "/", ""))
+	resp, body := rc.response("GET")
+	return resp.StatusCode, body
+}
+
+// refusedAsNotOwners fails the test unless GET / on name is refused with
+// blue's fixed 502, and logged under the owner's rule with reason.
+func (w *mapWorld) refusedAsNotOwners(t *testing.T, name, reason string) {
+	t.Helper()
+	if code, body := w.bodyOf(t, name); code != http.StatusBadGateway || body != bodyBadGateway {
+		t.Fatalf("%s: %d %q; want blue's 502", name, code, body)
+	}
+	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
+		return strings.Contains(l, "its connection was not accepted by the name's account") && strings.Contains(l, name) && strings.Contains(l, reason)
+	}) {
+		t.Fatalf("%s: the log does not say %q: %q", name, reason, w.log.all())
+	}
+}
+
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"):
+// each request to a name with an owner is judged on its own connection: one
+// whose connection another account accepted is refused with a fixed 502, and
+// raises "owner taken <name>" once however many are refused; the name stays
+// served and its mapping stays; when the owner accepts again the name is
+// served again. A kernel that cannot be asked refuses each request and
+// raises "owner unknown"; nothing ends.
+func TestOwnerCheckedAtEachConnection(t *testing.T) {
 	w := startMaps(t, nil)
-	p := w.blue.impl
 	a, b := mustName(t, randA), mustName(t, randB)
 	for _, n := range []names.Name{a, b} {
 		if err := w.blue.Map(ownerUID, n, w.port); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Owner unchanged: nothing changes.
-	p.ownersPass()
-	if len(w.mapped()) != 2 || !w.servingIs(randA, randB, fixedOpen, fixedLink) {
-		t.Fatalf("owner unchanged: %v, %v", w.mapped(), w.blue.Serving())
-	}
-	// Nothing listening: nothing ends, nothing is held.
-	w.socks.Store(&[]Socket{})
-	p.ownersPass()
-	if len(w.mapped()) != 2 || !w.servingIs(randA, randB, fixedOpen, fixedLink) {
-		t.Fatalf("nothing listening: %v, %v", w.mapped(), w.blue.Serving())
-	}
-	// Another account on the fixed names' port: they are held, and the alarm raised once.
-	w.listen(w.port, ownerUID)
+	w.getOK(t, randA)
+	w.getOK(t, fixedOpen)
+	// Another account accepts on the fixed names' port and the random names'.
 	w.listen(w.fixedPort, otherUID)
-	p.ownersPass()
-	p.ownersPass()
-	if !w.servingIs(randA, randB) {
-		t.Fatalf("another account on the fixed port: %v", w.blue.Serving())
+	w.listen(w.port, otherUID)
+	for range 2 {
+		w.refusedAsNotOwners(t, fixedOpen, ownedReasonNotYours)
+		w.refusedAsNotOwners(t, randA, ownedReasonNotYours)
 	}
-	w.handshakeFails(fixedOpen)
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 1 {
-		t.Fatalf("the alarm for %s: %q", fixedOpen, w.log.all())
+	if !w.servingIs(randA, randB, fixedOpen, fixedLink) || len(w.mapped()) != 2 {
+		t.Fatalf("a name ended or held by what the kernel shows: %v, %v", w.blue.Serving(), w.mapped())
+	}
+	for _, n := range []string{fixedOpen, randA} {
+		if raised(w.log, alarmOwner, ownerWordTaken+" "+n) != 1 {
+			t.Fatalf("the alarm for %s: %q", n, w.log.all())
+		}
 	}
 	// The owner back: served again.
 	w.listen(w.fixedPort, ownerUID)
-	p.ownersPass()
-	if !w.servingIs(randA, randB, fixedOpen, fixedLink) {
-		t.Fatalf("the owner back: %v", w.blue.Serving())
-	}
+	w.listen(w.port, ownerUID)
 	w.getOK(t, fixedOpen)
-	// The account's number given another name: the mappings end.
-	moved := strings.Replace(requestPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
-	w.accounts.Store(&moved)
-	p.ownersPass()
-	if len(w.mapped()) != 0 {
-		t.Fatalf("number re-given: %v", w.mapped())
-	}
-	pw := requestPasswd()
-	w.accounts.Store(&pw)
-	// Another account on the random names' port: the mapping ends, with the alarm.
-	if err := w.blue.Map(ownerUID, a, w.port); err != nil {
-		t.Fatal(err)
-	}
-	w.listen(w.port, otherUID)
-	p.ownersPass()
-	if len(w.mapped()) != 0 {
-		t.Fatalf("another account on the port: %v", w.mapped())
-	}
-	w.handshakeFails(randA)
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 1 {
-		t.Fatalf("the alarm for %s: %q", randA, w.log.all())
-	}
-	// The tables unread: the fixed names are held, not ended, and the alarm says so.
+	w.getOK(t, randA)
+	// The kernel cannot be asked: refused, nothing ends.
 	w.fail.Store(true)
-	p.ownersPass()
-	if !w.servingIs() {
-		t.Fatalf("tables unread: %v", w.blue.Serving())
-	}
+	w.refusedAsNotOwners(t, fixedOpen, ownedReasonUnasked)
+	w.refusedAsNotOwners(t, randB, ownedReasonUnasked)
 	if raised(w.log, alarmOwner, ownerWordUnknown) != 1 {
 		t.Fatalf("the alarm for unknown owners: %q", w.log.all())
 	}
-	w.fail.Store(false)
-	p.ownersPass()
-	if !w.servingIs(fixedOpen, fixedLink) {
-		t.Fatalf("tables read again: %v", w.blue.Serving())
+	if !w.servingIs(randA, randB, fixedOpen, fixedLink) || len(w.mapped()) != 2 {
+		t.Fatalf("the kernel unasked: %v, %v", w.blue.Serving(), w.mapped())
 	}
+	w.fail.Store(false)
+	w.getOK(t, fixedOpen)
+	// A name with no owner is not judged.
+	w.fail.Store(true)
+	defer w.fail.Store(false)
+	g := wildGrant(w.port, w.fixedPort, randA, randB)
+	g.Entries = append(g.Entries, static("plain.example.test", grant.ModeOpen, w.fixedPort))
+	w.sendWild(g)
+	w.waitAccepted()
+	w.getOK(t, "plain.example.test")
 }
 
-// Proves SPEC §8 (standing rule 7): an account file that cannot be read
-// leaves a mapping's owner unknown: the name is held, not served, and the
-// mapping is not ended; read again, the name is served again.
-func TestOwnersPassAccountFileUnread(t *testing.T) {
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"):
+// the account file is looked at every fifteen seconds: a mapping whose
+// account's number the file gives another name ends, with the alarm; while
+// the file cannot be read no random name is served and none ends, and the
+// alarm "owner unknown" is raised; read again, the names are served again.
+func TestAccountsLook(t *testing.T) {
 	w := startMaps(t, nil)
 	p := w.blue.impl
 	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
 		t.Fatal(err)
 	}
 	w.accountsFail.Store(true)
-	p.ownersPass()
+	p.accountsLook()
 	if len(w.mapped()) != 1 || !w.servingIs(fixedOpen, fixedLink) {
 		t.Fatalf("account file unread: %v, %v", w.mapped(), w.blue.Serving())
 	}
+	w.handshakeFails(randA)
+	if raised(w.log, alarmOwner, ownerWordUnknown) != 1 {
+		t.Fatalf("the alarm: %q", w.log.all())
+	}
 	w.accountsFail.Store(false)
-	p.ownersPass()
+	p.accountsLook()
 	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
 		t.Fatalf("account file read again: %v, %v", w.mapped(), w.blue.Serving())
 	}
+	w.getOK(t, randA)
+	moved := strings.Replace(requestPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
+	w.accounts.Store(&moved)
+	p.accountsLook()
+	if len(w.mapped()) != 0 {
+		t.Fatalf("number re-given: %v", w.mapped())
+	}
+	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 1 {
+		t.Fatalf("the alarm for %s: %q", randA, w.log.all())
+	}
+	w.handshakeFails(randA)
 }
 
-// Proves SPEC §8: a port whose check does not finish within the pass's deadline counts as an owner not known for that pass: its names are held, not ended, logged once as a count (review of phase C).
-func TestOwnersPassUnfinishedHeld(t *testing.T) {
-	var stuck atomic.Bool
-	var w *mapWorld
-	w = startMaps(t, func(o *fixtureOpts) {
-		base := o.config
-		o.config = func(c *Config) {
-			base(c)
-			c.PortWait = time.Hour
-			c.OwnersDeadline = 200 * time.Millisecond
-			c.DialPort = func(ctx context.Context, port int) (net.Conn, error) {
-				if stuck.Load() {
-					<-ctx.Done()
-					return nil, ctx.Err()
-				}
-				return w.dial(ctx, port)
-			}
-		}
-	})
-	p := w.blue.impl
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"):
+// a connection not yet accepted is waited for, with nothing sent: accepted
+// after a few questions, the request is served; never accepted within the
+// second, the request is refused as not accepted in time, never as another
+// account's, and so is a map; the mapping is kept.
+func TestUnacceptedConnection(t *testing.T) {
+	w := startMaps(t, nil)
 	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
 		t.Fatal(err)
 	}
-	const late = "owners' pass: checks not finished in time; their names are held for this pass"
-	stuck.Store(true)
-	p.ownersPass()
-	if len(w.mapped()) != 1 || !w.servingIs() {
-		t.Fatalf("checks unfinished: %v, %v", w.mapped(), w.blue.Serving())
-	}
-	if n := w.log.count(late); n != 1 {
-		t.Fatalf("logged %d times: %q", n, w.log.all())
-	}
-	stuck.Store(false)
-	p.ownersPass()
-	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
-		t.Fatalf("checks finished again: %v, %v", w.mapped(), w.blue.Serving())
-	}
-	if n := w.log.count(late); n != 1 {
-		t.Fatalf("logged %d times: %q", n, w.log.all())
-	}
-}
-
-// Proves SPEC §8: a port whose connection blue never sees accepted in a
-// whole pass (the kernel writes 0 for the owner of its other end) has an
-// owner not known: the mapping is kept, never ended as taken; its names
-// are held for that pass, with the alarm for unknown owners, and served
-// again when a later pass sees the owner. A map asked for meanwhile is
-// refused as the port not yours, logged as not taken in time.
-func TestOwnersPassUnaccepted(t *testing.T) {
-	var unaccepted atomic.Bool
-	var w *mapWorld
-	w = startMaps(t, func(o *fixtureOpts) {
-		base := o.config
-		o.config = func(c *Config) {
-			base(c)
-			c.PortWait = 100 * time.Millisecond
-			c.Sockets = func() ([]Socket, error) {
-				socks, err := w.sockets()
-				if err == nil && unaccepted.Load() {
-					for i := range socks {
-						if socks[i].State != TCPListen {
-							socks[i].UID = 0
-						}
-					}
-				}
-				return socks, err
-			}
-		}
-	})
-	p := w.blue.impl
-	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
-		t.Fatal(err)
-	}
-	unaccepted.Store(true)
-	p.ownersPass()
-	if len(w.mapped()) != 1 || !w.servingIs() {
-		t.Fatalf("never accepted: %v, %v", w.mapped(), w.blue.Serving())
-	}
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 0 || raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 0 {
+	w.unaccepted.Store(3)
+	w.getOK(t, randA)
+	w.unaccepted.Store(1000)
+	w.refusedAsNotOwners(t, randA, ownedReasonUnaccepted)
+	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 0 {
 		t.Fatalf("an alarm of a port taken: %q", w.log.all())
-	}
-	if raised(w.log, alarmOwner, ownerWordUnknown) != 1 {
-		t.Fatalf("the alarm for unknown owners: %q", w.log.all())
-	}
-	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
-		return strings.Contains(l, "name not served: the connection to its port was not taken by an account in time")
-	}) {
-		t.Fatalf("the log: %q", w.log.all())
 	}
 	if err := w.blue.Map(ownerUID, mustName(t, randB), w.port); !errors.Is(err, ErrPortNotYours) {
 		t.Fatalf("map while never accepted: %v", err)
 	}
 	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
-		return strings.Contains(l, "map refused") && strings.Contains(l, portReasonUnaccepted)
+		return strings.Contains(l, "map refused") && strings.Contains(l, ownedReasonUnaccepted)
 	}) {
 		t.Fatalf("the refusal's log: %q", w.log.all())
 	}
-	unaccepted.Store(false)
-	p.ownersPass()
-	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
-		t.Fatalf("accepted again: %v, %v", w.mapped(), w.blue.Serving())
+	if len(w.mapped()) != 1 {
+		t.Fatalf("the mapping: %v", w.mapped())
 	}
+	w.unaccepted.Store(0)
+	w.getOK(t, randA)
 	if n := w.open(); n != 0 {
 		t.Fatalf("%d connections left open", n)
 	}
 }
 
-func TestOwnersOrder(t *testing.T) {
-	a, b, c := ownedPort{port: 1, uid: 7}, ownedPort{port: 2, uid: 7}, ownedPort{port: 3, uid: 8}
-	for _, tc := range []struct {
-		what string
-		slow map[int]bool
-		want []ownedPort
-	}{
-		// Proves SPEC §8: with no port slow in the last pass, the pass checks the ports in the order given (review of phase C).
-		{"none slow", nil, []ownedPort{a, b, c}},
-		// Proves SPEC §8: a port slow in the last pass is checked after every other, which keep their order (review of phase C).
-		{"first slow", map[int]bool{1: true}, []ownedPort{b, c, a}},
-		// Proves SPEC §8: ports slow in the last pass keep their own order among themselves (review of phase C).
-		{"two slow", map[int]bool{1: true, 2: true}, []ownedPort{c, a, b}},
-	} {
-		if got := ownersOrder([]ownedPort{a, b, c}, tc.slow); !slices.Equal(got, tc.want) {
-			t.Errorf("%s: %v, want %v", tc.what, got, tc.want)
-		}
-	}
-}
-
-// Proves SPEC §8: a held name's open connection is closed by the pass.
-func TestOwnersPassClosesConnections(t *testing.T) {
+// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a stream already open was checked when it opened, and is closed when a grant changes its name's account, as when its port or mode changes.
+func TestOwnerChangeClosesConnections(t *testing.T) {
 	w := startMaps(t, nil)
 	fx := w.openOn(t, fixedOpen, w.fixedSvc)
-	w.listen(w.fixedPort, otherUID)
-	w.blue.impl.ownersPass()
+	g := wildGrant(w.port, w.fixedPort, randA, randB)
+	g.WildcardAccount = &grant.Account{Name: "other", UID: otherUID}
+	w.sendWild(g)
 	fx.closedNow(t)
 }
 

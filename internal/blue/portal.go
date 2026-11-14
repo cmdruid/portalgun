@@ -165,7 +165,7 @@ type portal struct {
 	// rmu guards requests, the pending requests for names, with
 	// requestsSaved and requestsFailing. In the order judge, wmu, mu, lmu,
 	// rmu it comes last, and it is a leaf: nothing else is taken while it
-	// is held (blue's time, the account file and the machine's sockets are
+	// is held (blue's time, the account file and the kernel's answers are
 	// read before it). Register takes it under judge, so that no name is
 	// asked for while a grant that may hold it is judged. The write of the
 	// requests file is done under it, so that one change is saved at a
@@ -182,12 +182,12 @@ type portal struct {
 	// extra is replaced only under it. It is taken only under judge, so
 	// that what it changes is judged against a grant that does not change
 	// meanwhile, and it is a leaf: nothing else is taken while it is held
-	// (blue's time, the account file and the machine's sockets are read
+	// (blue's time, the account file and the kernel's answers are read
 	// before judge is taken), and the one thing done under it is the write
 	// of the mappings file, so that a mapping is made only once saved.
 	mmu sync.Mutex
 	// extra is what blue serves beyond the grant: the random names mapped
-	// and the names held back (view). It is read without a lock and never
+	// (view). It is read without a lock and never
 	// changed once stored.
 	extra atomic.Pointer[serveExtra]
 	// mappingsSaved is the hash of the mappings file as last saved (or read
@@ -200,16 +200,6 @@ type portal struct {
 	// held, and it is never taken while lmu is.
 	fmu      sync.Mutex
 	forwards map[link.ID]map[*forwardHold]struct{}
-
-	// omu is held for the whole of an owners' pass (ownersPass), so that one
-	// runs at a time, and guards slowPorts. It is taken before judge.
-	omu sync.Mutex
-	// slowPorts holds the ports whose opening was slow in the last pass
-	// (checkPorts): the next pass opens them after the others, so that they
-	// cannot keep a port that answers at once from being checked.
-	slowPorts map[int]bool
-	// ownersNudge asks the owners' loop for a pass at once (nudgeOwners).
-	ownersNudge chan struct{}
 
 	// accountAlarmed holds the names whose account's number has moved and
 	// for which the alarm was raised since the last grant accepted (SPEC §6,
@@ -259,7 +249,6 @@ func newPortal(cfg Config) (*portal, error) {
 		reportNudge:    make(chan struct{}, 1),
 		checkNudge:     make(chan struct{}, 1),
 		servedNudge:    make(chan struct{}, 1),
-		ownersNudge:    make(chan struct{}, 1),
 		alarms:         newAlarmQueue(),
 		alarmStates:    make(map[string]alarmEntry),
 		accountAlarmed: make(map[names.Name]bool),
@@ -336,6 +325,11 @@ func (p *portal) run(ctx context.Context) error {
 		certs.set(servedSubjects(g))
 	}
 
+	// The account file is looked at once before anything is served, so
+	// that a mapping restored from the state directory is served only if
+	// its account still holds its number.
+	p.accountsLook()
+
 	actx, stop := context.WithCancel(ctx)
 	// tunnels hands each tunnel that comes up to the reporting goroutine.
 	tunnels := make(chan *tunnel.Blue, 1)
@@ -346,7 +340,7 @@ func (p *portal) run(ctx context.Context) error {
 	wg.Go(func() { p.servedLoop(actx) })
 	wg.Go(func() { p.persistLoop(actx) })
 	wg.Go(func() { p.linksLoop(actx) })
-	wg.Go(func() { p.ownersLoop(actx) })
+	wg.Go(func() { p.accountsLoop(actx) })
 
 	p.reconnect(ctx, certs, tunnels)
 
@@ -415,9 +409,8 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	// The data path's limits are kept by the network's deadlines, which run
 	// on the machine's clock; so they are measured on it too, not on
 	// Config.Clock, which only blue's rules about grants read.
-	fwd := newForwarder(p.log, lim, time.Now, func(d time.Duration, f func()) func() bool {
-		return time.AfterFunc(d, f).Stop
-	})
+	fwd := newForwarder(p.log, lim, time.Now, machineAfter, p.peerOf())
+	fwd.ownerRefused = p.ownerRefused
 	h := &handler{p: p, fwd: fwd, conns: reg}
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{
@@ -558,11 +551,6 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	p.amu.Unlock()
 	p.sweepConns()
 	p.nudgeServed()
-	if x := p.extra.Load(); x != nil && x.unjudged {
-		// No owners' pass has ended in this run: what the grant serves with
-		// an owner waits for one, asked for now.
-		p.nudgeOwners()
-	}
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		// A random name is served while it is mapped (view.lookup).

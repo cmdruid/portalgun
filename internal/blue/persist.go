@@ -25,36 +25,6 @@ func (c Config) linksEvery() time.Duration {
 	return orDefault(c.LinksEvery, defaultLinksEvery)
 }
 
-func (c Config) ownersEvery() time.Duration {
-	return orDefault(c.OwnersEvery, defaultLinksEvery)
-}
-
-func (c Config) ownersDeadline() time.Duration {
-	return orDefault(c.OwnersDeadline, defaultOwnersDeadline)
-}
-
-// ownersLoop is the check of every served name's owner, for the whole of
-// Run, every OwnersEvery until ctx ends (ownersPass: SPEC §8, "How often a
-// port's owner is checked, for now": in the pass that runs every fifteen
-// seconds). The first pass runs at once as Run starts: until one has ended,
-// nothing with an owner is served (serveExtra.unjudged), so that what was
-// restored from the state directory is judged against the machine as it is
-// now before it is served (a review of phase C). A pass asked for
-// (nudgeOwners) runs at once too.
-func (p *portal) ownersLoop(ctx context.Context) {
-	t := time.NewTicker(p.cfg.ownersEvery())
-	defer t.Stop()
-	for {
-		p.ownersPass()
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		case <-p.ownersNudge:
-		}
-	}
-}
-
 // linksLoop is the periodic pass over the links, for the whole of Run, every
 // LinksEvery until ctx ends (linksPass), with the requests'
 // (requestsPass).

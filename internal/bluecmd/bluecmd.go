@@ -18,6 +18,7 @@ import (
 	"log"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -78,11 +79,12 @@ type Options struct {
 	// AccountFile returns the machine's account file. Nil means
 	// /etc/passwd.
 	AccountFile func() ([]byte, error)
-	// Sockets returns every row of the machine's tables of TCP sockets.
-	// Nil means the kernel's tables.
-	Sockets func() ([]blue.Socket, error)
-	// DialPort connects to 127.0.0.1 on a port, to judge who listens on
-	// it. Nil means a real TCP connection.
+	// PeerOf answers, for blue's connection from local to remote, what the
+	// kernel says of the socket at its other end (blue's Config.PeerOf).
+	// Nil means the kernel.
+	PeerOf func(local, remote netip.AddrPort) (blue.Peer, error)
+	// DialPort connects to 127.0.0.1 on a port, to judge who accepts on it
+	// for register and map. Nil means a real TCP connection.
 	DialPort func(ctx context.Context, port int) (net.Conn, error)
 	// ConfirmAfter is blue's Config.ConfirmAfter: how long after serving a
 	// link's confirmation page a confirmation counts. Zero means blue's
@@ -363,7 +365,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		Log:         logger,
 		Alarm:       alarm,
 		AccountFile: opts.AccountFile,
-		Sockets:     opts.Sockets,
+		PeerOf:      opts.PeerOf,
 		DialPort:    opts.DialPort,
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,

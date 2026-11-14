@@ -1,9 +1,7 @@
 package blue
 
 import (
-	"bytes"
 	"context"
-	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -23,306 +21,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// Real rows of this machine's tables (loopback addresses only), and the
-// header lines as the kernel writes them.
-const (
-	tcp4Header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode                                                     "
-	// 127.0.0.1:631 listening, owned by root.
-	tcp4Listen = "   6: 0100007F:0277 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 42326174 1 0000000000000000 100 0 0 10 0                  "
-	// 127.0.0.1:18067 to 127.0.0.1:48296, in TIME_WAIT: twelve fields.
-	tcp4TimeWait = "  35: 0100007F:4693 0100007F:BCA8 06 00000000:00000000 03:00001210 00000000     0        0 0 3 0000000000000000                                      "
-	// 127.0.0.1:631 from 127.0.0.1:59712, taken by root's listener and
-	// waiting to be accepted (no inode yet).
-	tcp4Taken  = "  12: 0100007F:0277 0100007F:E940 01 00000000:00000000 00:00000000 00000000     0        0 0 1 0000000000000000 20 4 30 10 -1                     "
-	tcp6Header = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"
-	// [::1]:631 listening, owned by root.
-	tcp6Listen = "   0: 00000000000000000000000001000000:0277 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 42326173 1 0000000000000000 100 0 0 10 0"
-)
-
 func addr(s string) netip.Addr { return netip.MustParseAddr(s) }
-
-func TestParseSocketTable(t *testing.T) {
-	join := func(lines ...string) []byte { return []byte(strings.Join(lines, "\n") + "\n") }
-	lis := func(a string, port int, uid uint32) []Socket { return []Socket{listening(a, port, uid)} }
-	for _, tc := range []struct {
-		what string
-		in   []byte
-		v6   bool
-		want []Socket
-		ok   bool
-	}{
-		// Proves SPEC §6: a real IPv4 row that listens is read with its address, port, state and owner, and the header is skipped.
-		{"ipv4 listen", join(tcp4Header, tcp4Listen), false, lis("127.0.0.1", 631, 0), true},
-		// Proves SPEC §6 (review of phase B): a row that is not listening is read too, with its remote end and state.
-		{"ipv4 time-wait", join(tcp4Header, tcp4TimeWait), false, []Socket{{Addr: addr("127.0.0.1"), Port: 18067, Remote: addr("127.0.0.1"), RemotePort: 48296, State: 6, UID: 0}}, true},
-		// Proves SPEC §6 (review of phase B): a real row of a connection taken by a listener, waiting to be accepted, is read with its remote end and its owner.
-		{"ipv4 taken", join(tcp4Header, tcp4Taken), false, []Socket{{Addr: addr("127.0.0.1"), Port: 631, Remote: addr("127.0.0.1"), RemotePort: 59712, State: TCPEstablished, UID: 0}}, true},
-		// Proves SPEC §6: a real IPv6 row that listens is read with its address, port and owner.
-		{"ipv6 listen", join(tcp6Header, tcp6Listen), true, lis("::1", 631, 0), true},
-		// Proves SPEC §6: a table with only its header has no sockets.
-		{"header only", join(tcp4Header), false, nil, true},
-		// Proves SPEC §6: the owner's number is the eighth field, in decimal.
-		{"owner", join(tcp4Header, strings.Replace(tcp4Listen, "00000000     0 ", "00000000  1001 ", 1)), false, lis("127.0.0.1", 631, 1001), true},
-		// Proves SPEC §6: 0.0.0.0 is read as the wildcard.
-		{"wildcard", join(tcp4Header, strings.Replace(tcp4Listen, "0100007F:0277", "00000000:1F90", 1)), false, lis("0.0.0.0", 8080, 0), true},
-		// Proves SPEC §6: :: is read as the IPv6 wildcard.
-		{"ipv6 wildcard", join(tcp6Header, strings.Replace(tcp6Listen, "00000000000000000000000001000000:0277", "00000000000000000000000000000000:1F90", 1)), true, lis("::", 8080, 0), true},
-		// Proves SPEC §6: an IPv4 address mapped into IPv6 is read as such.
-		{"mapped", join(tcp6Header, strings.Replace(tcp6Listen, "00000000000000000000000001000000", "0000000000000000FFFF00000100007F", 1)), true, lis("::ffff:127.0.0.1", 631, 0), true},
-		// Proves SPEC §6 (review of phase B): a remote address that does not parse makes the whole reading fail.
-		{"bad remote", join(tcp4Header, strings.Replace(tcp4Taken, "0100007F:E940", "0100007G:E940", 1)), false, nil, false},
-		// Proves SPEC §6 (review of phase B): a remote port of other than four hexadecimal digits makes the whole reading fail.
-		{"bad remote port", join(tcp4Header, strings.Replace(tcp4Taken, "0100007F:E940", "0100007F:E94", 1)), false, nil, false},
-		// Proves SPEC §6: a table without its header is refused whole.
-		{"no header", join(tcp4Listen), false, nil, false},
-		// Proves SPEC §6: an empty table is refused.
-		{"empty", nil, false, nil, false},
-		// Proves SPEC §6: a row that does not parse makes the whole reading fail, so that no listener is passed over.
-		{"bad row among good", join(tcp4Header, tcp4Listen, "   7: zz00007F:0277 00000000:0000 0A 0 0 0 0 0"), false, nil, false},
-		// Proves SPEC §6: an IPv4 address of the IPv6 table's length is refused.
-		{"v6 address in v4 table", join(tcp4Header, tcp6Listen), false, nil, false},
-		// Proves SPEC §6: an IPv6 address of the IPv4 table's length is refused.
-		{"v4 address in v6 table", join(tcp6Header, tcp4Listen), true, nil, false},
-		// Proves SPEC §6: a row with fewer than eight fields is refused.
-		{"short row", join(tcp4Header, "   6: 0100007F:0277 00000000:0000 0A 00000000:00000000 00:00000000 00000000"), false, nil, false},
-		// Proves SPEC §6: an owner's number that is not decimal is refused.
-		{"owner hex", join(tcp4Header, strings.Replace(tcp4Listen, "00000000     0 ", "00000000    -1 ", 1)), false, nil, false},
-		// Proves SPEC §6: a port of other than four hexadecimal digits is refused.
-		{"port length", join(tcp4Header, strings.Replace(tcp4Listen, ":0277", ":277", 1)), false, nil, false},
-		// Proves SPEC §6: a state of other than two hexadecimal digits is refused.
-		{"state", join(tcp4Header, strings.Replace(tcp4Listen, " 0A ", " A ", 1)), false, nil, false},
-		// Proves SPEC §6: a slot without its colon is refused.
-		{"slot", join(tcp4Header, strings.Replace(tcp4Listen, "6:", "6", 1)), false, nil, false},
-	} {
-		got, err := parseSocketTable(tc.in, tc.v6)
-		if (err == nil) != tc.ok || (tc.ok && !slices.Equal(got, tc.want)) {
-			t.Errorf("%s: got %v, %v", tc.what, got, err)
-		}
-		if err != nil && err != errSocketTable {
-			t.Errorf("%s: error %v", tc.what, err)
-		}
-	}
-}
-
-// Proves SPEC §6 and AGENTS.md rule 2: no table makes the reader panic; an
-// error is the one fixed error; every socket read has a port of 16 bits and
-// an address of the table's family.
-func FuzzParseSocketTable(f *testing.F) {
-	f.Add([]byte(tcp4Header+"\n"+tcp4Listen+"\n"+tcp4TimeWait+"\n"), false)
-	f.Add([]byte(tcp4Header+"\n"+tcp4Taken+"\n"), false)
-	f.Add([]byte(tcp6Header+"\n"+tcp6Listen+"\n"), true)
-	f.Add([]byte(tcp6Header+"\n"+tcp4Listen+"\n"), true)
-	f.Add([]byte("sl\n0: :0 x 0A x x x 0\n"), false)
-	f.Add([]byte(""), false)
-	f.Fuzz(func(t *testing.T, b []byte, v6 bool) {
-		socks, err := parseSocketTable(b, v6)
-		if err != nil {
-			if err != errSocketTable || socks != nil {
-				t.Fatal("an error with sockets, or another error")
-			}
-			return
-		}
-		for _, s := range socks {
-			if s.Port < 0 || s.Port > 65535 || s.Addr.Is6() != v6 || !s.Addr.IsValid() ||
-				s.RemotePort < 0 || s.RemotePort > 65535 || s.Remote.Is6() != v6 || !s.Remote.IsValid() {
-				t.Fatalf("read %+v", s)
-			}
-		}
-	})
-}
-
-// Proves SPEC §6: blue reads the kernel's tables with the right byte order:
-// sockets this test opens, on ports the system chooses, are found with
-// their addresses, ports and owner.
-func TestSocketTablesByteOrder(t *testing.T) {
-	type opened struct {
-		addr netip.Addr
-		port int
-	}
-	var want []opened
-	for _, a := range []struct{ network, addr string }{
-		{"tcp4", "127.0.0.1:0"}, {"tcp4", "0.0.0.0:0"}, {"tcp6", "[::1]:0"}, {"tcp6", "[::]:0"},
-	} {
-		ln, err := net.Listen(a.network, a.addr)
-		if err != nil {
-			if a.network == "tcp6" {
-				t.Logf("no IPv6 here: %v", err)
-				continue
-			}
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { ln.Close() })
-		ap := ln.Addr().(*net.TCPAddr).AddrPort()
-		want = append(want, opened{addr: ap.Addr(), port: int(ap.Port())})
-	}
-	socks, err := readSocketTables()
-	if err != nil {
-		t.Fatalf("the kernel's tables: %v", err)
-	}
-	uid := uint32(os.Getuid())
-	for _, w := range want {
-		if !slices.ContainsFunc(socks, func(s Socket) bool {
-			return s.Addr == w.addr && s.Port == w.port && s.State == TCPListen && s.UID == uid && s.RemotePort == 0 && s.Remote.IsUnspecified()
-		}) {
-			t.Errorf("%v port %d (owner %d) not found among %d sockets", w.addr, w.port, uid, len(socks))
-		}
-	}
-}
-
-// floodedTable is a table of the kernel's form holding n rows of short
-// connections a bystander opened and closed between two of its own
-// addresses (in TIME_WAIT: no descriptor held), then rows, then more, each
-// row a line.
-func floodedTable(n int, rows ...string) []byte {
-	var b strings.Builder
-	b.WriteString(tcp4Header + "\n")
-	for i := range n {
-		fmt.Fprintf(&b, "%6d: 0200007F:%04X 0300007F:%04X 06 00000000:00000000 03:00001210 00000000  1003        0 0 3 0000000000000000                                      \n",
-			i, 20000+i%20000, 40000+i/20000)
-	}
-	for _, r := range rows {
-		b.WriteString(r + "\n")
-	}
-	return []byte(b.String())
-}
-
-// Proves SPEC §8 (standing rule 7, review of phase C): a table a bystander has filled with 140,000 short connections is still read, keeping only the rows the check asks about; a row that does not parse, anywhere in it, still fails the reading.
-func TestSocketTableFlooded(t *testing.T) {
-	dir := t.TempDir()
-	v4, v6 := filepath.Join(dir, "tcp"), filepath.Join(dir, "tcp6")
-	table := floodedTable(140000, tcp4Listen, tcp4Taken)
-	if err := os.WriteFile(v4, table, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	near := netip.MustParseAddrPort("127.0.0.1:59712")
-	q := &tableQuery{ports: map[int]bool{631: true}, near: map[netip.AddrPort]bool{near: true}}
-	start := time.Now()
-	socks, err := readTablesAt(context.Background(), v4, v6, q)
-	t.Logf("a table of %d bytes read in %v", len(table), time.Since(start))
-	if err != nil {
-		t.Fatalf("the flooded table: %v", err)
-	}
-	if len(socks) != 1 || portRule(socks, 631, near, 1003) != portUnaccepted {
-		t.Fatalf("kept %d rows: %v", len(socks), socks)
-	}
-	bad := floodedTable(140000, tcp4Listen, tcp4Taken, "  99: not a row")
-	if err := os.WriteFile(v4, bad, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if socks, err := readTablesAt(context.Background(), v4, v6, q); err != errSocketTable || socks != nil {
-		t.Fatalf("a row that does not parse: %v, %v", socks, err)
-	}
-}
-
-func TestScanSocketTableBounds(t *testing.T) {
-	table := floodedTable(10, tcp4Listen)
-	ended, cancel := context.WithCancel(context.Background())
-	cancel()
-	long := tcp4Listen + strings.Repeat(" 0", maxRowBytes)
-	for _, tc := range []struct {
-		what  string
-		ctx   context.Context
-		in    []byte
-		limit int64
-		ok    bool
-	}{
-		// Proves SPEC §8 (review of phase C): a table within the bound is read.
-		{"at the bound", context.Background(), table, int64(len(table)), true},
-		// Proves SPEC §8 (standing rule 7): a table past the bound is refused, not read in part.
-		{"past the bound", context.Background(), table, int64(len(table)) - 1, false},
-		// Proves SPEC §8 (standing rule 7): a row longer than maxRowBytes is refused.
-		{"row too long", context.Background(), []byte(tcp4Header + "\n" + long + "\n"), maxTableBytes, false},
-		// Proves SPEC §8 (standing rule 7): a reading whose context has ended is refused.
-		{"context ended", ended, floodedTable(2*rowsPerLook, tcp4Listen), maxTableBytes, false},
-	} {
-		socks, err := scanSocketTable(tc.ctx, bytes.NewReader(tc.in), false, tc.limit, nil)
-		if (err == nil) != tc.ok || (err != nil && (err != errSocketTable || socks != nil)) {
-			t.Errorf("%s: %d rows, %v", tc.what, len(socks), err)
-		}
-	}
-}
-
-func TestPortRule(t *testing.T) {
-	const me, other = 1001, 1002
-	near := netip.MustParseAddrPort("127.0.0.1:50000")
-	// taken is the other end of blue's connection, owned by uid.
-	taken := func(uid uint32) Socket {
-		return Socket{Addr: addr("127.0.0.1"), Port: 8080, Remote: addr("127.0.0.1"), RemotePort: 50000, State: TCPEstablished, UID: uid}
-	}
-	// lingering is a row of an older connection between the same two ends,
-	// in TIME_WAIT, as the kernel writes it (owner 0).
-	lingering := func(uid uint32) Socket {
-		s := taken(uid)
-		s.State = TCPTimeWait
-		return s
-	}
-	// blueEnd is blue's own end of it.
-	blueEnd := Socket{Addr: addr("127.0.0.1"), Port: 50000, Remote: addr("127.0.0.1"), RemotePort: 8080, State: TCPEstablished, UID: selfUID}
-	l := func(a string, uid uint32) Socket { return listening(a, 8080, uid) }
-	for _, tc := range []struct {
-		what  string
-		socks []Socket
-		asker uint32
-		want  portAnswer
-	}{
-		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's.
-		{"taken by the asker", []Socket{l("127.0.0.1", me), taken(me), blueEnd}, me, portYours},
-		// Proves SPEC §6 (review of phase B): the asker's socket took the connection while the listener does not appear in the reading: the connection decides.
-		{"taken, listener passed over", []Socket{taken(me), blueEnd}, me, portYours},
-		// Proves SPEC §6 (review of phase B): another account's socket took the connection: refused, whatever the asker listens on.
-		{"taken by another", []Socket{l("127.0.0.1", other), l("::", me), taken(other), blueEnd}, me, portNotYours},
-		// Proves SPEC §6 (review of phase B): another account's socket took the connection and its listener was passed over: still refused.
-		{"taken by another, its listener passed over", []Socket{l("::", me), taken(other), blueEnd}, me, portNotYours},
-		// Proves SPEC §6 (review of phase B): the other end of the connection not among the rows read is neither answer: the tables are read again.
-		{"not found", []Socket{l("127.0.0.1", me), l("::", me), blueEnd}, me, portUnseen},
-		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's, whatever another account listens on, on another address.
-		{"another listens on ::1", []Socket{l("127.0.0.1", me), l("::1", other), taken(me), blueEnd}, me, portYours},
-		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's, though another account listens on 127.0.0.2 or a LAN address.
-		{"another listens on 127.0.0.2 and a LAN address", []Socket{l("127.0.0.1", me), l("127.0.0.2", other), l("192.168.1.5", other), taken(me), blueEnd}, me, portYours},
-		// Proves SPEC §6: the asker passes the check of the port when the socket that takes blue's own connection to 127.0.0.1 on that port is the asker's, though another account's listener on 0.0.0.0 is not the one that took it.
-		{"another listens on 0.0.0.0", []Socket{l("127.0.0.1", me), l("0.0.0.0", other), taken(me), blueEnd}, me, portYours},
-		// Proves SPEC §6: the socket that takes blue's own connection decides, whoever else listens: another account's socket took it, the asker's listener on another address does not help.
-		{"taken by another, asker on 127.0.0.2", []Socket{l("127.0.0.2", me), l("0.0.0.0", other), taken(other), blueEnd}, me, portNotYours},
-		// Proves SPEC §6 (review of phase B): a row with the right ports but another remote address is not the connection's other end.
-		{"another remote address", []Socket{l("127.0.0.1", me), {Addr: addr("127.0.0.1"), Port: 8080, Remote: addr("127.0.0.2"), RemotePort: 50000, State: TCPEstablished, UID: me}, blueEnd}, me, portUnseen},
-		// Proves SPEC §6 (review of phase B): a row with the right addresses but another remote port is not the connection's other end.
-		{"another remote port", []Socket{l("127.0.0.1", me), {Addr: addr("127.0.0.1"), Port: 8080, Remote: addr("127.0.0.1"), RemotePort: 50001, State: TCPEstablished, UID: me}}, me, portUnseen},
-		// Proves SPEC §6 (review of phase B): a row on another local address is not the connection's other end.
-		{"another local address", []Socket{{Addr: addr("127.0.0.2"), Port: 8080, Remote: addr("127.0.0.1"), RemotePort: 50000, State: TCPEstablished, UID: me}}, me, portUnseen},
-		// Proves SPEC §6 (review of phase B): a listening row is never the connection's other end.
-		{"a listening row", []Socket{{Addr: addr("127.0.0.1"), Port: 8080, Remote: addr("127.0.0.1"), RemotePort: 50000, State: TCPListen, UID: me}}, me, portUnseen},
-		// Proves SPEC §6 (review of phase B): a connection taken by a dual-stack socket on ::, as the kernel writes it in IPv6 with mapped addresses, is the asker's.
-		{"mapped", []Socket{l("::", me), {Addr: addr("::ffff:127.0.0.1"), Port: 8080, Remote: addr("::ffff:127.0.0.1"), RemotePort: 50000, State: TCPEstablished, UID: me}}, me, portYours},
-		// Proves SPEC §6 (review of phase B): two rows for the other end, one of another account, refuse.
-		{"two rows, one another's", []Socket{taken(me), taken(other)}, me, portNotYours},
-		// Proves SPEC §6: the other end of blue's connection with no owner yet (the kernel writes 0 while it waits to be accepted, as for root's) is not known: neither yours nor another's.
-		{"no owner yet", []Socket{l("127.0.0.1", me), taken(0), blueEnd}, me, portUnaccepted},
-		// Proves SPEC §6: a row with no owner yet and another account's row for the other end refuse at once.
-		{"no owner and another's", []Socket{taken(0), taken(other)}, me, portNotYours},
-		// Proves SPEC §6: another account's row and a row with no owner yet refuse at once, in the other order too.
-		{"another's and no owner", []Socket{taken(other), taken(0)}, me, portNotYours},
-		// Proves SPEC §6: a row of the asker's beside one with no owner yet is not yet known: the tables are read again.
-		{"the asker's and no owner", []Socket{taken(me), taken(0)}, me, portUnaccepted},
-		// Proves SPEC §6: 0 is never taken for the asker: root never asks, and a row with no owner is not surely root's.
-		{"asker 0", []Socket{taken(0)}, 0, portUnaccepted},
-		// Proves SPEC §6: a lingering TIME_WAIT row of an older connection between the same two ends is not read: beside the asker's row, the asker's.
-		{"lingering TIME_WAIT, the asker's", []Socket{lingering(0), taken(me), blueEnd}, me, portYours},
-		// Proves SPEC §6: a lingering TIME_WAIT row alone is not the connection's other end: unseen, never passed.
-		{"lingering TIME_WAIT alone", []Socket{l("127.0.0.1", me), lingering(0)}, me, portUnseen},
-		// Proves SPEC §6: a lingering TIME_WAIT row beside another account's row does not help: refused.
-		{"lingering TIME_WAIT, another's", []Socket{lingering(0), taken(other)}, me, portNotYours},
-		// Proves SPEC §6: a lingering TIME_WAIT row beside a row with no owner yet: not known.
-		{"lingering TIME_WAIT, no owner", []Socket{lingering(0), taken(0)}, me, portUnaccepted},
-		// Proves SPEC §6: listeners on other ports do not count, either way.
-		{"other ports", []Socket{l("127.0.0.1", me), taken(me), listening("0.0.0.0", 8081, other)}, me, portYours},
-		// Proves SPEC §6: nothing read at all is not found.
-		{"nothing", nil, me, portUnseen},
-	} {
-		if got := portRule(tc.socks, 8080, near, tc.asker); got != tc.want {
-			t.Errorf("%s: %v; want %v", tc.what, got, tc.want)
-		}
-	}
-}
 
 func TestAccountNamed(t *testing.T) {
 	for _, tc := range []struct {
@@ -434,36 +133,51 @@ func itoa(i int) string { return strconv.Itoa(i) }
 
 // requestWorld is a blue portal with the request tests' accounts, whose
 // listening sockets the test sets, serving app.example.test. The test
-// plays the kernel: a connection blue makes to 127.0.0.1 on a port is
-// taken by the listener there (on 127.0.0.1, else 0.0.0.0, else ::), and
-// the tables then hold its other end under that listener's owner.
+// plays the kernel: a connection blue makes to 127.0.0.1 on a port, to
+// judge a register or a map, is taken by the listener there (on 127.0.0.1,
+// else 0.0.0.0, else ::) and accepted by that listener's owner; a real
+// connection blue forwards on is accepted by the owner of the listener the
+// test plays on its port. The first `unaccepted` questions about each
+// connection show it not accepted yet (no inode).
 type requestWorld struct {
 	*fixture
-	socks atomic.Pointer[[]Socket] // the listening sockets
-	fail  atomic.Bool              // the socket tables cannot be read
+	socks atomic.Pointer[[]playedSocket] // the listening sockets
+	fail  atomic.Bool                    // the kernel cannot be asked
 	sink  *alarmSink
+	// unaccepted is how many questions about each connection show it not
+	// accepted yet.
+	unaccepted atomic.Int64
 
 	mu    sync.Mutex
-	conns map[int]Socket // blue's open connections by its own port: their other ends
+	conns map[int]uint32 // blue's open played connections by its own port: the account that accepted them
+	asked map[int]int64  // questions asked about each connection, by blue's own port
 	next  int            // blue's next own port
 	dials int            // connections blue has made
 }
 
+// playedSocket is a socket listening on Addr:Port that the test plays,
+// owned by UID.
+type playedSocket struct {
+	Addr netip.Addr
+	Port int
+	UID  uint32
+}
+
 // taker returns the listener of socks that takes a connection to
 // 127.0.0.1:port, as the kernel chooses it.
-func taker(socks []Socket, port int) (Socket, bool) {
+func taker(socks []playedSocket, port int) (playedSocket, bool) {
 	for _, want := range []netip.Addr{addr("127.0.0.1"), addr("0.0.0.0"), addr("::")} {
 		for _, s := range socks {
-			if s.State == TCPListen && s.Port == port && s.Addr == want {
+			if s.Port == port && s.Addr == want {
 				return s, true
 			}
 		}
 	}
-	return Socket{}, false
+	return playedSocket{}, false
 }
 
 // playedConn is blue's end of a connection the test plays: LocalAddr is
-// blue's own end, and Close takes the other end out of the tables.
+// blue's own end, and Close takes the other end away.
 type playedConn struct {
 	net.Conn
 	local *net.TCPAddr
@@ -486,30 +200,41 @@ func (w *requestWorld) dial(_ context.Context, port int) (net.Conn, error) {
 	w.dials++
 	w.next++
 	near := 40000 + w.next%20000
-	w.conns[near] = Socket{Addr: addr("127.0.0.1"), Port: port, Remote: addr("127.0.0.1"), RemotePort: near, State: TCPEstablished, UID: l.UID}
+	w.conns[near] = l.UID
 	a, b := net.Pipe()
 	b.Close()
 	return &playedConn{Conn: a, local: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: near}, done: func() {
 		w.mu.Lock()
 		delete(w.conns, near)
+		delete(w.asked, near)
 		w.mu.Unlock()
 	}}, nil
 }
 
-func (w *requestWorld) sockets() ([]Socket, error) {
+// peerOf plays the kernel's answer about the other end of blue's
+// connection from local to remote.
+func (w *requestWorld) peerOf(local, remote netip.AddrPort) (Peer, error) {
 	if w.fail.Load() {
-		return nil, errSocketTable
+		return Peer{}, errPeerAsk
 	}
-	out := append([]Socket{}, *w.socks.Load()...)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, s := range w.conns {
-		out = append(out, s)
+	uid, ok := w.conns[int(local.Port())]
+	if !ok {
+		l, found := taker(*w.socks.Load(), int(remote.Port()))
+		if !found {
+			return Peer{}, errPeerGone
+		}
+		uid = l.UID
 	}
-	return out, nil
+	w.asked[int(local.Port())]++
+	if w.asked[int(local.Port())] <= w.unaccepted.Load() {
+		return Peer{State: TCPEstablished, Src: remote, Dst: local}, nil
+	}
+	return Peer{State: TCPEstablished, UID: uid, Inode: 1, Src: remote, Dst: local}, nil
 }
 
-// open is how many connections blue holds open.
+// open is how many played connections blue holds open.
 func (w *requestWorld) open() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -517,11 +242,12 @@ func (w *requestWorld) open() int {
 }
 
 func requestConfig(w *requestWorld) func(*Config) {
-	w.conns = map[int]Socket{}
+	w.conns = map[int]uint32{}
+	w.asked = map[int]int64{}
 	return func(c *Config) {
 		c.UID = func() uint32 { return selfUID }
 		c.AccountFile = func() ([]byte, error) { return []byte(requestPasswd()), nil }
-		c.Sockets = w.sockets
+		c.PeerOf = w.peerOf
 		c.DialPort = w.dial
 		withAlarm(w.sink)(c)
 		c.ReportSoon = 10 * time.Millisecond
@@ -532,7 +258,7 @@ func requestConfig(w *requestWorld) func(*Config) {
 func startRequests(t *testing.T, more func(*fixtureOpts)) *requestWorld {
 	t.Helper()
 	w := &requestWorld{sink: newSink(false)}
-	w.socks.Store(&[]Socket{})
+	w.socks.Store(&[]playedSocket{})
 	o := fixtureOpts{config: requestConfig(w)}
 	if more != nil {
 		more(&o)
@@ -546,7 +272,7 @@ func startRequests(t *testing.T, more func(*fixtureOpts)) *requestWorld {
 // listen makes uid the only account listening on port, on 127.0.0.1,
 // beside whatever else listens on other ports.
 func (w *requestWorld) listen(port int, uid uint32) {
-	var out []Socket
+	var out []playedSocket
 	for _, s := range *w.socks.Load() {
 		if s.Port != port {
 			out = append(out, s)
@@ -556,14 +282,9 @@ func (w *requestWorld) listen(port int, uid uint32) {
 	w.socks.Store(&out)
 }
 
-// listening is a row of a socket listening on a:port, owned by uid.
-func listening(a string, port int, uid uint32) Socket {
-	ad := addr(a)
-	none := netip.IPv4Unspecified()
-	if ad.Is6() {
-		none = netip.IPv6Unspecified()
-	}
-	return Socket{Addr: ad, Port: port, Remote: none, State: TCPListen, UID: uid}
+// listening is a socket listening on a:port, owned by uid.
+func listening(a string, port int, uid uint32) playedSocket {
+	return playedSocket{Addr: addr(a), Port: port, UID: uid}
 }
 
 func (w *requestWorld) pending() []grant.Request { return w.blue.impl.requestList() }
@@ -599,7 +320,7 @@ func TestRegisterRefusals(t *testing.T) {
 	w.listen(9006, 1500)
 	w.listen(80, ownerUID)
 	w.listen(1023, ownerUID)
-	both := append(append([]Socket{}, *w.socks.Load()...),
+	both := append(append([]playedSocket{}, *w.socks.Load()...),
 		listening("127.0.0.1", 9100, ownerUID), listening("0.0.0.0", 9100, otherUID),
 		listening("::", 9101, otherUID),
 		// 9102: the asker's socket takes the connection; another account listens on other addresses.
@@ -662,12 +383,14 @@ func TestRegisterRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Proves SPEC §6: when the machine's sockets cannot be read, a request is refused and the log says why.
+	// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): when the kernel cannot be asked, a request is refused and the log says why.
 	w.fail.Store(true)
 	if _, err := w.blue.Register(ownerUID, mustName(t, "a.example.test"), 8080, grant.ModeLink); err != ErrPortNotYours {
-		t.Fatalf("sockets unread: %v", err)
+		t.Fatalf("the kernel unasked: %v", err)
 	}
-	if w.log.count("the machine's listening sockets cannot be read; requests are refused") != 1 {
+	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
+		return strings.Contains(l, "request refused") && strings.Contains(l, ownedReasonUnasked)
+	}) {
 		t.Fatal("the log does not say why")
 	}
 	w.fail.Store(false)
@@ -911,7 +634,7 @@ func TestRequestsAcrossRestart(t *testing.T) {
 	s := newSameRed(t)
 	c := testutil.NewClock(time.Now())
 	w := &requestWorld{sink: newSink(false)}
-	w.socks.Store(&[]Socket{listening("0.0.0.0", 8080, ownerUID)})
+	w.socks.Store(&[]playedSocket{listening("0.0.0.0", 8080, ownerUID)})
 	cfg := func(o *fixtureOpts) { o.config = requestConfig(w) }
 	f := s.start(c, cfg)
 	id, err := f.blue.Register(ownerUID, mustName(t, "a.example.test"), 8080, grant.ModeOpen)

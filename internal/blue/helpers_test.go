@@ -131,22 +131,25 @@ func statementWith(t testing.TB, admin signed.Signer, tunnelName string, key sig
 
 // ownedPorts plays the kernel of this machine for a world whose services
 // run in this test's account but which the grant gives to other accounts:
-// the real tables, with each row of this account on a port of owners given
-// to that port's owner. Blue's owners' pass then finds each service's owner
+// the kernel's real answer, with a socket of this account on a port of
+// owners given to that port's owner, and on any other port to svc
+// (ownerUID). Blue then finds each service's owner
 // as the grant names it.
-func ownedPorts(owners map[int]uint32) func() ([]Socket, error) {
+func ownedPorts(owners map[int]uint32) func(local, remote netip.AddrPort) (Peer, error) {
 	me := uint32(os.Getuid())
-	return func() ([]Socket, error) {
-		socks, err := readSocketTables()
+	ask := kernelPeer(time.Now)
+	return func(local, remote netip.AddrPort) (Peer, error) {
+		p, err := ask(local, remote)
 		if err != nil {
-			return nil, err
+			return p, err
 		}
-		for i := range socks {
-			if uid, ok := owners[socks[i].Port]; ok && socks[i].UID == me {
-				socks[i].UID = uid
+		if p.UID == me {
+			p.UID = ownerUID
+			if uid, ok := owners[int(remote.Port())]; ok {
+				p.UID = uid
 			}
 		}
-		return socks, nil
+		return p, nil
 	}
 }
 
