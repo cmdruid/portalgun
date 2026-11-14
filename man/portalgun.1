@@ -570,6 +570,8 @@ in blue's directory of sockets on the private machine, by default
 The service creates the file there, with mode 0660; only the name's account
 and blue can open it.
 A random name leads only to a port.
+The socket's name is public on the private machine, where every account can
+read the kernel's list of sockets; do not reuse a door name's label for it.
 .PP
 A socket is safer than a port.
 Any account on the private machine can connect to a port, and so pass blue

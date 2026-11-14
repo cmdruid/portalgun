@@ -27,12 +27,13 @@ Nothing for the public host is here: `portalgun red init` installs
    `systemctl restart portal-red`. Without it red answers no DNS. If the
    host runs `ufw`, `red init` says when port 53 is not allowed there; allow
    it over UDP and TCP (`ufw allow 53`), as 80 and 443 must be.
-3. On the private machine: copy `portal-blue`, `install-blue.sh` and
-   `portal-blue.service` there, with the invite from `portalgun red show`.
+3. On the private machine: copy `portal-blue`, `install-blue.sh`,
+   `portal-blue-sockets-mount.sh` and `portal-blue.service` there, with the invite from `portalgun red show`.
    As root, run `./install-blue.sh ./portal-blue`. It also makes the group
    `portal-blue-sock` (with the account `portal-blue` as its only member)
-   and installs the `tmpfiles.d` line for `/run/portal-blue-sockets`, the
-   directory where socket destinations live; it restarts blue only if blue
+   and writes and enables a systemd mount unit that mounts a small tmpfs of
+   its own on `/run/portal-blue-sockets`, the directory where socket
+   destinations live (see "A service behind a socket"); it restarts blue only if blue
    was running and the account just joined the group. It prints the binary's
    SHA-256; compare it with the one from step 1. It does not start the
    service. Then, as the `portal-blue` account, run
@@ -60,19 +61,61 @@ and run `test/smoke/real.sh`.
 
 A name whose destination is a socket (`portalgun name add ... --socket <name>`)
 is served from `/run/portal-blue-sockets/<name>.sock`. `install-blue.sh` makes
-the directory, and by hand the same is:
+the group, the membership and the directory. The directory is a mount of its
+own, a small tmpfs, and not a plain directory on the machine's `/run`: every
+account may create a file in it, so if it were on `/run` any account could
+fill `/run` (space and inodes) and break systemd, logins and `sudo`. As a
+mount of its own it can be filled only up to its own limits: 1 MB and 1024
+files. The installer writes the unit
+`/etc/systemd/system/run-portal\x2dblue\x2dsockets.mount` (the escaped path),
+with the numbers of the account and the group looked up at that moment:
 
-```sh
-getent group portal-blue-sock >/dev/null || groupadd --system portal-blue-sock
-usermod -aG portal-blue-sock portal-blue          # this account, and no other
-install -m 0644 deploy/portal-blue-sockets.conf /etc/tmpfiles.d/
-systemd-tmpfiles --create /etc/tmpfiles.d/portal-blue-sockets.conf
-systemctl try-restart portal-blue                 # only if the group list changed
 ```
+[Mount]
+What=tmpfs
+Where=/run/portal-blue-sockets
+Type=tmpfs
+Options=mode=3733,uid=<portal-blue>,gid=<portal-blue-sock>,size=1m,nr_inodes=1024,nosuid,nodev,noexec
+
+[Install]
+WantedBy=multi-user.target
+```
+
+and runs `systemctl enable --now` on it. Running the installer again changes
+nothing if the unit is as it should be and mounted; if the numbers changed
+(the group was made again) it writes the unit again and mounts again, and the
+sockets in the old mount are gone. It removes the `tmpfiles.d` line an older
+install left. If the old install left `/run/portal-blue-sockets` a plain
+directory with sockets in it, the installer says on standard error that
+services with sockets there must be restarted to bind in the new mount (the
+mount hides what was in the directory). `portal-blue.service` has `After=` and
+`Wants=` for the mount, so it is mounted before blue starts. These are not
+`RequiresMountsFor=`, so a failed mount does not keep blue from running for
+ports: blue's check of the directory fails and no socket destination is
+served. Blue looks at the directory every 15 seconds, so a late mount is
+noticed. A service that binds a socket there at boot needs the mount before it
+starts: its unit should carry `RequiresMountsFor=/run/portal-blue-sockets`
+(a socket unit too).
 
 The directory must be owned by `portal-blue`, group `portal-blue-sock` (a
 group whose only member is `portal-blue`, and that is nobody's primary
-group), mode 3733.
+group), mode 3733. `findmnt -n -o FSTYPE /run/portal-blue-sockets` says
+`tmpfs`.
+
+If an account fills it, no new socket can be created until root removes the
+junk: as root, `ls -la /run/portal-blue-sockets`, then remove what is not a
+service's socket. `/run` itself is not touched. Blue raises an alarm when it
+sees files in the directory that are not the sockets of granted names (see
+the log: `journalctl -u portal-blue | grep -i socket`).
+
+The socket group must be a local group, in `/etc/group`, with no member but
+`portal-blue`. Members given by a directory service (LDAP, SSSD) or by a
+unit's `SupplementaryGroups=` are not seen by blue's check, and would open
+every socket to them.
+
+The names of sockets are public on the machine: every account can read
+`/proc/net/unix`. So a socket's name must never be a door name's label, or
+anything else that is secret.
 
 The service runs as the name's account and creates
 `/run/portal-blue-sockets/<name>.sock` with mode 0660. Its group is then
@@ -89,9 +132,13 @@ ListenStream=/run/portal-blue-sockets/<name>.sock
 SocketUser=<account>
 SocketGroup=portal-blue-sock
 SocketMode=0660
+Accept=no
+RequiresMountsFor=/run/portal-blue-sockets
 ```
 
-and the service it starts must `accept` as the name's account (`User=<account>`
+The socket unit must use `Accept=no`. With `Accept=yes` systemd itself, as
+root, accepts each connection, and blue refuses a connection accepted by
+root. The service it starts must `accept` as the name's account (`User=<account>`
 in the service unit): blue asks the kernel which account accepted each
 connection and refuses a service of another.
 
@@ -113,8 +160,10 @@ set-id or sticky bit; socket closed to blue.
 
 - Private machine: `./install-blue.sh --remove` stops the service and removes
   the unit and the binary. It leaves `/var/lib/portal-blue` and the
-  account, because the keys are in that directory, and says so.
-  `--remove --purge` removes those too. After removing it, delete the
+  account, because the keys are in that directory, and the group
+  `portal-blue-sock` and the mount unit of `/run/portal-blue-sockets`
+  (still mounted), and says so. `--remove --purge` removes those too: the
+  mount unit (and the mount), the group, the account and the state. After removing it, delete the
   portal on the admin host with `portalgun blue rm`.
 - Admin host: `./install-admin.sh --remove` disables the timers and removes
   the units and the binary. It leaves `/var/lib/portalgun` (the registry and

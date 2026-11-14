@@ -7,8 +7,8 @@
 #
 #   test/smoke/real-keys.sh --prepare   on the private machine: the group of the
 #                                       directory of sockets, the account's
-#                                       membership and the tmpfiles line, if
-#                                       missing; the test service on a socket;
+#                                       membership and the tmpfs mount of the
+#                                       directory, if missing; the test service on a socket;
 #                                       on the admin: add the door and push
 #   test/smoke/real-keys.sh             make a key and use it, refuse what must
 #                                       be refused, end the key two ways
@@ -89,7 +89,7 @@ UNIT=pg-key-hello
 OTHER_UNIT=pg-key-other
 BLUE=/usr/local/bin/portal-blue
 HELLO=/usr/local/bin/portal-hello
-CONF_SRC=$HERE/../../deploy/portal-blue-sockets.conf
+MOUNT_SRC=$HERE/../../deploy/portal-blue-sockets-mount.sh
 
 portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
 # jail COMMAND: run one shell command on the private machine, as root.
@@ -150,7 +150,7 @@ if [ "$MODE" = remove ]; then
 	stop_unit "$UNIT"
 	stop_unit "$OTHER_UNIT"
 	jail "rm -f $SOCKPATH"
-	ok "keys revoked, door removed, test services stopped, $SOCKPATH removed; the group $SOCKGROUP, its membership, the tmpfiles line and $SOCKDIR stay (they are part of the installation), and so does $KEY_BYSTANDER"
+	ok "keys revoked, door removed, test services stopped, $SOCKPATH removed; the group $SOCKGROUP, its membership, the mount of $SOCKDIR and its unit stay (they are part of the installation), and so does $KEY_BYSTANDER"
 	PASSED=yes
 	exit 0
 fi
@@ -161,22 +161,34 @@ portalgun name list | awk -F'\t' -v w="*$SUFFIX" '$1 == w { f = 1 } END { exit !
 
 if [ "$MODE" = prepare ]; then
 	step "the directory of sockets on the private machine"
-	[ -f "$CONF_SRC" ] || not_ready "$CONF_SRC is missing"
-	conf=$(base64 -w0 <"$CONF_SRC")
-	out=$(jail "set -e
+	[ -f "$MOUNT_SRC" ] || not_ready "$MOUNT_SRC is missing"
+	# The installer's own shell, shared: it makes the directory a tmpfs mount of
+	# its own. An older plain directory may hold a test socket: stop the test
+	# units first (the mount hides the socket), and start them again after.
+	mountsh=$(base64 -w0 <"$MOUNT_SRC")
+	stop_unit "$UNIT"
+	stop_unit "$OTHER_UNIT"
+	out=$(jail "set -eu
+ACCOUNT=portal-blue
+SOCKGROUP=$SOCKGROUP
 id portal-blue >/dev/null 2>&1 || { echo 'no account portal-blue here: install blue first' >&2; exit 1; }
 id $WILD_ACCOUNT >/dev/null 2>&1 || { echo 'no account $WILD_ACCOUNT here' >&2; exit 1; }
 getent group $SOCKGROUP >/dev/null 2>&1 || groupadd --system $SOCKGROUP
 changed=no
 if ! id -nG portal-blue | tr ' ' '\\n' | grep -qx $SOCKGROUP; then usermod -aG $SOCKGROUP portal-blue; changed=yes; fi
-echo $conf | base64 -d >/etc/tmpfiles.d/portal-blue-sockets.conf
-systemd-tmpfiles --create /etc/tmpfiles.d/portal-blue-sockets.conf
+f=\$(mktemp)
+echo $mountsh | base64 -d >\$f
+. \$f
+rm -f \$f
+sockets_mount_make >&2
 if [ \$changed = yes ] && systemctl is-active --quiet portal-blue.service; then systemctl restart portal-blue.service; echo restarted; fi
 echo members=\$(getent group $SOCKGROUP | cut -d: -f4)
+echo fstype=\$(findmnt -n -o FSTYPE $SOCKDIR)
 stat -c 'dir=%U:%G:%a' $SOCKDIR")
 	case "$out" in *"members=portal-blue"$'\n'*) ;; *) fail "the group $SOCKGROUP must have no member but portal-blue: $out" ;; esac
+	case "$out" in *"fstype=tmpfs"$'\n'*) ;; *) fail "the directory of sockets is not a mount point of type tmpfs: $out" ;; esac
 	case "$out" in *"dir=portal-blue:$SOCKGROUP:3733"*) ;; *) fail "the directory of sockets is not portal-blue:$SOCKGROUP mode 3733: $out" ;; esac
-	case "$out" in *restarted*) ok "the account joined $SOCKGROUP; blue was restarted" ;; *) ok "$SOCKGROUP has portal-blue and no one else; $SOCKDIR is 3733" ;; esac
+	case "$out" in *restarted*) ok "the account joined $SOCKGROUP; blue was restarted" ;; *) ok "$SOCKGROUP has portal-blue and no one else; $SOCKDIR is a tmpfs mount, 3733" ;; esac
 
 	step "the test service on the socket"
 	jail "id $KEY_BYSTANDER >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin $KEY_BYSTANDER

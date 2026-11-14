@@ -630,6 +630,23 @@ in
 with mode 0660, so that only the name's account and blue can open it.
 Blue checks the file, and asks the kernel which account accepted each
 connection, so the service must accept as the name's account.
+.IP \(bu 3
+A socket\-activated service needs
+.B Accept=no
+in its socket unit: with
+.B Accept=yes
+systemd accepts as root, and blue refuses a connection accepted by root.
+.IP \(bu 3
+A socket's name is public on the machine: every account can read
+the kernel's list of sockets.
+Never use a door name's label, or anything secret, for it.
+.IP \(bu 3
+The directory is a small tmpfs mount of its own (1 MB, 1024 files), so that an
+account that fills it does not fill the machine's
+.BR /run .
+Blue raises an alarm when it holds files that are not the sockets of granted
+names.
+.PP
 .SS Door names
 A door name is not listed:
 .B names

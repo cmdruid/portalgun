@@ -4,7 +4,9 @@
 #   install-blue.sh --remove [--purge]
 # Safe to run again. It does not enable or start the service, but it
 # restarts a running one when the account's group list changed (the group
-# portal-blue-sock, for the directory of sockets).
+# portal-blue-sock, for the directory of sockets). The directory of sockets,
+# /run/portal-blue-sockets, is a small tmpfs mount of its own, from a mount
+# unit this script writes.
 set -eu
 
 ACCOUNT=portal-blue
@@ -14,7 +16,6 @@ MANDIR=/usr/local/share/man/man1
 MAN=$MANDIR/portal-blue.1
 STATE=/var/lib/portal-blue
 SOCKGROUP=portal-blue-sock
-SOCKCONF=/etc/tmpfiles.d/portal-blue-sockets.conf
 HERE=$(cd "$(dirname "$0")" && pwd)
 PAGE=$HERE/../man/portal-blue.1
 
@@ -35,13 +36,18 @@ if [ "${1:-}" = "--remove" ]; then
 	rm -f "$UNIT" "$BIN" "$MAN"
 	systemctl daemon-reload
 	if [ "$purge" = yes ]; then
+		. "$HERE/portal-blue-sockets-mount.sh"
+		systemctl disable --now "$MOUNTUNIT" >/dev/null 2>&1 || true
+		rm -f "/etc/systemd/system/$MOUNTUNIT" /etc/tmpfiles.d/portal-blue-sockets.conf
+		systemctl daemon-reload
 		rm -rf "$STATE"
 		if id "$ACCOUNT" >/dev/null 2>&1; then userdel "$ACCOUNT" || true; fi
-		echo "removed the service, the binary, the manual page, the account and $STATE"
+		if getent group "$SOCKGROUP" >/dev/null 2>&1; then groupdel "$SOCKGROUP" || true; fi
+		echo "removed the service, the binary, the manual page, the account, the group $SOCKGROUP, the mount of $SOCKDIR and $STATE"
 	else
 		echo "removed the service, the binary and the manual page."
 		echo "left in place: $STATE and the account $ACCOUNT. The keys live in $STATE;"
-		echo "also left: the group $SOCKGROUP, $SOCKCONF and /run/portal-blue-sockets (remove them by hand if no service uses them)"
+		echo "also left: the group $SOCKGROUP and the mount unit of /run/portal-blue-sockets, still mounted (remove them by hand if no service uses them)"
 		echo "to remove them too, run: install-blue.sh --remove --purge"
 	fi
 	exit 0
@@ -50,7 +56,7 @@ fi
 [ $# -eq 1 ] || die "usage: install-blue.sh <path to portal-blue binary>"
 [ -f "$1" ] || die "the binary named is not a file"
 [ -f "$HERE/portal-blue.service" ] || die "portal-blue.service is not next to this script"
-[ -f "$HERE/portal-blue-sockets.conf" ] || die "portal-blue-sockets.conf is not next to this script"
+[ -f "$HERE/portal-blue-sockets-mount.sh" ] || die "portal-blue-sockets-mount.sh is not next to this script"
 
 if ! id "$ACCOUNT" >/dev/null 2>&1; then
 	nologin=/usr/sbin/nologin
@@ -85,6 +91,10 @@ fi
 
 install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$STATE"
 
+# The directory of sockets: a small tmpfs mount of its own, before the service unit that names it.
+. "$HERE/portal-blue-sockets-mount.sh"
+sockets_mount_make
+
 install -o root -g root -m 0644 "$HERE/portal-blue.service" "$UNIT"
 if command -v systemd-analyze >/dev/null 2>&1; then
 	out=$(systemd-analyze verify "$UNIT" 2>&1) || true
@@ -94,11 +104,6 @@ if command -v systemd-analyze >/dev/null 2>&1; then
 	fi
 fi
 systemctl daemon-reload
-
-install -d -o root -g root -m 0755 /etc/tmpfiles.d
-install -o root -g root -m 0644 "$HERE/portal-blue-sockets.conf" "$SOCKCONF"
-systemd-tmpfiles --create "$SOCKCONF"
-echo "installed $SOCKCONF; /run/portal-blue-sockets made"
 
 if [ "$regroup" = yes ] && systemctl is-active --quiet portal-blue.service; then
 	systemctl restart portal-blue.service
