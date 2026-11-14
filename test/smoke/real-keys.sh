@@ -34,11 +34,21 @@ KEY=
 KEYID=
 KEY2=
 KEY2ID=
+DOOR=
+KEYMADE=no
 
+# cleanup: runs on every exit. A key made in this run (mkkey ran) and a run
+# that did not reach its passing end: the owner's keys of the door are all
+# revoked, so no live key stays on the machines; failure there is ignored. It
+# never prints a key: the output of the revoke is dropped.
 cleanup() {
 	local rc=$?
-	trap - EXIT
+	trap - EXIT INT TERM
 	rm -f "$BODY" "$BIG"
+	if [ "$KEYMADE" = yes ] && [ "$PASSED" != yes ] && [ -n "$DOOR" ]; then
+		as "$WILD_ACCOUNT" key revoke "$DOOR" --all >/dev/null 2>&1 || true
+		echo "smoke: a key was made in this run and the run did not end: revoked all keys of $DOOR as $WILD_ACCOUNT (failure ignored)" >&2
+	fi
 	if [ "$PASSED" = no ]; then
 		echo "smoke: FAILED at $STEP" >&2
 		[ "$rc" -eq 0 ] && rc=1
@@ -92,21 +102,42 @@ HELLO=/usr/local/bin/portal-hello
 MOUNT_SRC=$HERE/../../deploy/portal-blue-sockets-mount.sh
 
 portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
-# jail COMMAND: run one shell command on the private machine, as root.
-jail() { ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(printf '%q' "$1")"; }
-# as ACCOUNT ARGS...: run portal-blue on the private machine as that account.
+# sq WORD: WORD in single quotes, for any POSIX shell (no bash-only $'...').
+sq() {
+	local s=$1 q="'\\''"
+	printf "'%s'" "${s//\'/$q}"
+}
+# jail COMMAND: run a shell command on the private machine, as root, under
+# sh (which may be dash). A one-line command goes in the command line; a
+# script of several lines goes to `sh -s` on standard input.
+jail() {
+	case "$1" in
+	*$'\n'*) printf '%s\n' "$1" | ssh -o BatchMode=yes "$JAIL_SSH" sudo sh -s ;;
+	*) ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(sq "$1")" ;;
+	esac
+}
+# as ACCOUNT ARGS...: run portal-blue on the private machine as that account;
+# each argument reaches it as one argument.
 # Prints standard output and standard error together, then "exit=N". Not for
 # `key new`: that one's standard output is the key.
 as() {
-	local who=$1
+	local who=$1 cmd a
 	shift
-	jail "sudo -u $who $BLUE $* 2>&1; echo exit=\$?"
+	cmd="sudo -u $(sq "$who") $(sq "$BLUE")"
+	for a in "$@"; do
+		cmd+=" $(sq "$a")"
+	done
+	jail "$cmd 2>&1; echo exit=\$?"
 }
 # door: the door's name, from name list: the line marked door, of this blue,
-# mode key, on this socket, under the wildcard. Prints nothing if there is none.
+# mode key, on this socket, under the wildcard. Prints nothing if there is none;
+# fails if name list fails. The listing is read whole first: no pipe is cut
+# short by an early exit.
 door() {
-	portalgun name list | awk -F'\t' -v blue="$BLUE_NAME" -v sock="socket $KEY_SOCKET" -v suf="$SUFFIX" '
-		$7 == "door" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }'
+	local list
+	list=$(portalgun name list) || { echo "smoke: name list failed" >&2; return 1; }
+	awk -F'\t' -v blue="$BLUE_NAME" -v sock="socket $KEY_SOCKET" -v suf="$SUFFIX" '
+		$7 == "door" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
 }
 # wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
 wait_for() {
@@ -141,7 +172,7 @@ if [ "$MODE" = remove ]; then
 	DOOR=$(door)
 	if [ -n "$DOOR" ]; then
 		out=$(as "$WILD_ACCOUNT" key revoke "$DOOR" --all || true)
-		case "$out" in *"revoked "*) echo "smoke: $out" | head -n 1 ;; *) echo "smoke: key revoke --all got: $out" >&2 ;; esac
+		case "$out" in *"revoked "*) echo "smoke: ${out%%$'\n'*}" ;; *) echo "smoke: key revoke --all got: $out" >&2 ;; esac
 		portalgun name rm "$DOOR"
 	else
 		echo "smoke: no door for socket $KEY_SOCKET in name list" >&2
@@ -156,7 +187,8 @@ if [ "$MODE" = remove ]; then
 fi
 
 step "the wildcard is recorded"
-portalgun name list | awk -F'\t' -v w="*$SUFFIX" '$1 == w { f = 1 } END { exit !f }' ||
+LIST=$(portalgun name list) || fail "name list failed"
+awk -F'\t' -v w="*$SUFFIX" '$1 == w { f = 1 } END { exit !f }' <<<"$LIST" ||
 	not_ready "*$SUFFIX is not in name list; add and verify the wildcard first (see real-wild.sh)"
 
 if [ "$MODE" = prepare ]; then
@@ -180,8 +212,8 @@ f=\$(mktemp)
 echo $mountsh | base64 -d >\$f
 . \$f
 rm -f \$f
-sockets_mount_make >&2
-if [ \$changed = yes ] && systemctl is-active --quiet portal-blue.service; then systemctl restart portal-blue.service; echo restarted; fi
+sockets_mount_make >&2 || exit 1
+if { [ \$changed = yes ] || [ \$SOCKETS_MOUNT_REPLACED = yes ]; } && systemctl is-active --quiet portal-blue.service; then systemctl restart portal-blue.service; echo restarted; fi
 echo members=\$(getent group $SOCKGROUP | cut -d: -f4)
 echo fstype=\$(findmnt -n -o FSTYPE $SOCKDIR)
 stat -c 'dir=%U:%G:%a' $SOCKDIR")
@@ -212,7 +244,11 @@ rm -f $SOCKPATH"
 		[ -n "$DOOR" ] || { printf '%s\n' "$out" >&2; fail "name add --door printed no door that name list shows"; }
 		ok "the door $DOOR added and pushed"
 	fi
-	served() { as "$WILD_ACCOUNT" names | grep -Eq "^$DOOR[[:space:]]+key[[:space:]]+socket $KEY_SOCKET[[:space:]]+yes"; }
+	served() {
+		local o
+		o=$(as "$WILD_ACCOUNT" names)
+		grep -Eq "^$DOOR[[:space:]]+key[[:space:]]+socket $KEY_SOCKET[[:space:]]+yes" <<<"$o"
+	}
 	wait_for 180 "the door shown as served by portal-blue names" served
 	PASSED=yes
 	ok "portal-blue names shows $DOOR served"
@@ -248,11 +284,15 @@ body_lacks() { ! grep -qF -f <(printf '%s' "$1") "$BODY"; }
 # machine; nothing is printed here, and no file holds the key.
 mkkey() {
 	local res
+	KEYMADE=yes
 	res=$(jail "e=\$(mktemp); o=\$(sudo -u $1 $BLUE key new $DOOR --payload smoke 2>\$e); rc=\$?
 printf 'out=%s\\n' \"\$o\"; echo exit=\$rc; sed 's/^/err=/' \$e; rm -f \$e")
-	NEWKEY=$(printf '%s\n' "$res" | sed -n 's/^out=//p' | head -n 1)
-	NEWRC=$(printf '%s\n' "$res" | sed -n 's/^exit=//p' | head -n 1)
-	NEWID=$(printf '%s\n' "$res" | sed -n 's/^err=key \([0-9a-f]*\), expires .*/\1/p' | head -n 1)
+	NEWKEY=$(printf '%s\n' "$res" | sed -n 's/^out=//p')
+	NEWKEY=${NEWKEY%%$'\n'*}
+	NEWRC=$(printf '%s\n' "$res" | sed -n 's/^exit=//p')
+	NEWRC=${NEWRC%%$'\n'*}
+	NEWID=$(printf '%s\n' "$res" | sed -n 's/^err=key \([0-9a-f]*\), expires .*/\1/p')
+	NEWID=${NEWID%%$'\n'*}
 }
 # refused WHAT STATUS METHOD ADDRESS [CURL ARGS...]: the status is STATUS and
 # the service on the socket heard nothing.
@@ -275,7 +315,7 @@ ok "$DOOR answers 404 with no key; $SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660"
 
 step "a) key new, as the account"
 mkkey "$WILD_ACCOUNT"
-{ [ "$NEWRC" = 0 ] && printf '%s' "$NEWKEY" | grep -Eq '^[A-Za-z0-9_-]{43}$'; } || fail "key new gave no key of 43 characters (exit ${NEWRC:-?})"
+{ [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]]; } || fail "key new gave no key of 43 characters (exit ${NEWRC:-?})"
 [ -n "$NEWID" ] || fail "key new printed no identifier on standard error"
 KEY=$NEWKEY
 KEYID=$NEWID
