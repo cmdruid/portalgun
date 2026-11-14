@@ -2826,6 +2826,28 @@ points above are silent.
   those this version needs.** A host prepared before the responder
   existed is prepared again with `red init`.
 
+*Proposed: a wildcard's life over time (plan step C6, 2026-11-14).*
+
+- **A value is sent again when the tunnel comes back.** If the tunnel
+  ends after blue offered a value and before red confirmed it, blue waits
+  for the next tunnel, offers the value on it and waits for red again,
+  all within the one wait of ten seconds, which a reconnection does not
+  lengthen. If no tunnel returns in that time the attempt fails and is
+  retried as any other. As first built, blue gave the attempt up the
+  moment the tunnel ended. A value red confirmed just before the tunnel
+  dropped is not offered again: the validation fails, and the next
+  attempt offers a new one.
+- **A wildcard's certificate is retried, restarted and alarmed exactly as
+  a static name's:** the same delays, the same restart when a tunnel or a
+  grant arrives (at most once in fifteen minutes), the same alarm after
+  three failures in a row or with less than two days left.
+- **`check` and the alarm name a wildcard's certificate as it is issued,**
+  `*.<label>.<zone>`, so that it is not taken for a static name.
+- **`status` shows what the report carries:** a line for each name served
+  with its destination and its owner's number, and a line for each
+  mapping with its port and its owner by name and number (standing
+  rule 4).
+
 *The review of `map` from the private machine (2026-11-14).* An
 independent reader with three accounts on the private machine, none of
 them the wildcard's, tried to end, take or blind another account's names.
