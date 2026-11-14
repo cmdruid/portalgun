@@ -1201,8 +1201,9 @@ connection during the handshake, as red does for a name nobody holds.
   HTTP, and the service sees the public `Host`. Blue dials the address
   `127.0.0.1` itself, never the name `localhost`: that name also means the
   IPv6 loopback, and a spike showed a connection to it reaching whichever
-  of the two a second local user had bound (§4). HTTPS upstreams, Unix
-  sockets and path rewriting are not in the first version.
+  of the two a second local user had bound (§4). HTTPS upstreams are
+  not in the first version. (A Unix socket as a destination, and the
+  removal of a key from a path, come with phase K: §6.)
 - Every request therefore reaches the service from the loopback address,
   with the visitor's address only in a header. A service that gives local
   callers extra trust (an admin page, a debug console, "no password from
@@ -2552,6 +2553,115 @@ review. The first consumer's client trusts no staging certificate, so
 its name, and no other, gets a production certificate once keys, sockets
 and the door name are built and have had their own code and security
 reviews.
+
+**Proposed for phase K (2026-11-14),** where the outline above and the
+rulings of §8 are silent or need a form. The plan's draft was read by an
+independent reviewer first; what is marked *measured* was run, on the
+private machine's kernel where it concerns the kernel.
+
+*A name's ways in, in the grant.*
+
+- **`mode` is one of four texts:** `open`, `link`, `key`, `link,key`. No
+  other spelling is valid.
+- **An entry has a port or a socket, never both.** A random entry has
+  ports only.
+- **An entry whose mode holds `key` carries a key generation,** apart
+  from the generation that ends links, so that ending every link does not
+  end a program's key. Each is at least 1 and never used twice.
+- **It carries a route:** one path, compared whole; the methods allowed,
+  from `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, `PUT`; and
+  the largest body, up to 16 MiB. The path is at most 256 bytes and in
+  plainest form. A route that is a beginning of paths, several routes and
+  upgrades are later.
+- **It may carry the longest life of a key.** `key new` without `--ttl`
+  then makes a key of that life; with none set, one that lives until
+  revoked.
+- **An account is required unless the mode is `open`** (§8). The admin
+  refuses to sign a grant whose registry holds a protected name without
+  one, and says which.
+- **A change of an entry's mode or of its destination's kind ends its
+  links and its keys.** A change of a port, a socket's name or a route
+  does not.
+
+*A key's request.*
+
+- **The request-target, as the client sent it, is `/`, the key's 43
+  characters, then the route's path byte for byte, then an optional
+  query** that blue does not read and passes on. Anything else in the
+  first place is not a key. *Measured:* the server hands blue the target
+  unchanged over HTTP/1 and HTTP/2.
+- **A key is looked up by its hash, within the name asked for.** Another
+  name's key is no key.
+- **The body's length must be declared.** One over the route's largest is
+  refused (413); one of unknown length is refused (411); both before a
+  byte is read. *Measured:* cutting a body in mid-stream still hands the
+  service a complete first piece.
+- **What the service gets:** the route's path without the key, the query,
+  `X-Portalgun-Key`, `X-Portalgun-Payload`; no `Referer`. The answer
+  gains `Referrer-Policy: no-referrer`.
+- **Every refusal of a key's request is one fixed answer** but for 411,
+  413 and the limit below, which a holder of a live key alone can reach.
+- **At most 250 requests at once for one name by key,** counted after the
+  key is checked, so that requests without a key take none of them;
+  over it, 503. The portal's own limit stands above it. Names without
+  `key` are not limited by this.
+- **At most 64 live keys for a name;** a payload of at most 1024 bytes.
+
+*A name with both ways in.*
+
+- **A request whose first segment is a live key of the name is a
+  program's;** every other is judged by the rules for links.
+- **Blue's cookie is removed from a key's request,** and the service's
+  answers are cleaned of blue's cookie and headers as on a link name,
+  since both ways share one origin.
+
+*A socket as a destination.*
+
+- **The admin names a socket, not a path:** one label of lower-case
+  letters, digits and hyphens, at most 63 bytes. It stands for the file
+  of that name with `.sock` in blue's directory of sockets on the private
+  machine.
+- **The directory of sockets** is made when blue is installed, apart from
+  blue's own runtime directory: owned by blue's account, its group a
+  group whose only member is blue's account, with the set-group and
+  sticky bits, and open to every account to make a file in but not to
+  list. A socket made in it takes the directory's group. *Measured:* a
+  socket made there by an account outside the group, with mode 0660, was
+  opened by the group's member and refused to a third account, which
+  could neither list the directory nor remove the file.
+- **This replaces, for sockets, "a directory above it that others can
+  write" in §8's ruling,** which the directory would break as written:
+  others can make files in it, and cannot remove or replace another
+  account's. What the ruling protects stands: no account but root, blue's
+  and the owner's can open the socket.
+- **Blue checks at every connection** that the file is a socket, that it
+  belongs to the name's account, that its group is the directory's, and
+  that it has no permission for others; and at start, that the group has
+  no member but blue's account. Then it connects and asks the kernel
+  about its own connection, before sending a byte.
+- **The owner is the account whose process accepted,** as for a port.
+  *Measured:* the kernel's table of Unix sockets, asked for one socket by
+  its number, shows blue's connection with no peer until the service
+  accepts, and then the accepting socket with its owner: the accepter's
+  when root made the listener, and the accepter's when another account
+  made it. Each question took about 20 millionths of a second, asked
+  from blue's unit as deployed. So a service started by socket
+  activation is served, and a listener handed to another account is not.
+- **An account that makes the file first denies the name** and gets none
+  of its traffic, as with a port; root removes the file.
+
+*A door name.*
+
+- **`name add --door`** makes a fixed name under the portal's wildcard
+  whose label is 26 random characters, and prints it once more than the
+  listing does. The entry is marked as a door, and blue shows it in
+  `names` only to its account and to root.
+
+*The consumer's certificate.* **Decided by the owner (2026-11-14):** the
+wildcard's certificate may come from another authority than the portal's
+other names, so that the consumer's door, alone under a wildcard of its
+own account, has a production certificate while every other name stays
+on staging.
 
 ## 7. What each machine holds
 
