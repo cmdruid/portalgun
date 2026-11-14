@@ -148,6 +148,11 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 	wantServes := "portal private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort) + ", owner " + strconv.Itoa(svcUID)
 	statusWait("status to show the fixed name served", func(o string) bool { return strings.Contains(o, wantServes) })
 
+	// From now on the kernel is played as a real one is seen to write a
+	// connection that waits to be accepted: its other end has no owner (0)
+	// in the first three readings of the tables, its service's after.
+	// Proves SPEC §6: a map succeeds though the service accepts blue's connection only after blue's first readings of the tables, and the owners' pass keeps the mapping.
+	k.unaccepted.Store(3)
 	blueRun("map", wnRandA, strconv.Itoa(port))
 	wantMaps := "portal private: maps " + wnRandA + ": port " + strconv.Itoa(port) + ", owner svc (" + strconv.Itoa(svcUID) + ")"
 	out = statusWait("status to show the mapped name", func(o string) bool { return strings.Contains(o, wantMaps) })

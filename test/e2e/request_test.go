@@ -51,6 +51,12 @@ type reqWorld struct {
 	socks   atomic.Pointer[[]blue.Socket]
 	taken   sync.Map // blue's connections by its own port: the row of their other end
 	near    atomic.Int64
+	// unaccepted is how many readings of the tables show the other end of
+	// each new connection of blue's with no owner, as the kernel writes it
+	// (0) while the connection waits in its listener's queue, before its
+	// listener's owner; 0 shows the owner at once.
+	unaccepted atomic.Int64
+	readings   sync.Map // blue's connections by its own port: *atomic.Int64, the readings that have shown them
 	// admin runs an admin command and returns its exit status, standard
 	// output and standard error.
 	admin func(args ...string) (int, string, string)
@@ -238,17 +244,26 @@ func (r *reqWorld) dial(_ context.Context, port int) (net.Conn, error) {
 			Remote: netip.MustParseAddr("127.0.0.1"), RemotePort: near, State: blue.TCPEstablished, UID: s.UID})
 		a, b := net.Pipe()
 		b.Close()
-		return &playedConn{Conn: a, local: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: near}, done: func() { r.taken.Delete(near) }}, nil
+		return &playedConn{Conn: a, local: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: near}, done: func() {
+			r.taken.Delete(near)
+			r.readings.Delete(near)
+		}}, nil
 	}
 	return nil, syscall.ECONNREFUSED
 }
 
 // sockets plays the kernel's tables: the listeners and the other ends of
-// blue's open connections.
+// blue's open connections, each with no owner in its first r.unaccepted
+// readings.
 func (r *reqWorld) sockets() ([]blue.Socket, error) {
 	out := append([]blue.Socket{}, *r.socks.Load()...)
-	r.taken.Range(func(_, v any) bool {
-		out = append(out, v.(blue.Socket))
+	r.taken.Range(func(k, v any) bool {
+		s := v.(blue.Socket)
+		n, _ := r.readings.LoadOrStore(k, new(atomic.Int64))
+		if n.(*atomic.Int64).Add(1) <= r.unaccepted.Load() {
+			s.UID = 0
+		}
+		out = append(out, s)
 		return true
 	})
 	return out, nil
