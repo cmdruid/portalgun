@@ -398,6 +398,87 @@ Needed from the owner in phase B:
    not edit. `sheepdogd` must not be run under an account the service
    manager makes for the moment: blue cannot name such an account.
 
+### Phase C, step by step
+
+Phase C is deliverable 4 of the specification (§15): wildcards. Draft of
+2026-11-13, to be reviewed independently before any of it is built.
+
+**The check that proves it.** On loopback, `make check` passes, and its
+end-to-end test, driven by commands alone, shows a portal granted
+`*.<label>.<zone>` obtaining the wildcard certificate from the test
+authority by a DNS challenge that red answers, then serving a fixed name
+and a mapped random name under it, while a name never provisioned, a
+deeper name and an unmapped random name are closed. `make browsers` shows
+two names under one wildcard certificate in both browsers, with a request
+for one on the other's connection answered 421 and retried. On the real
+machines, the same from the staging authority through the zone's
+delegation.
+
+**What changes, and what does not.** Red gains a DNS responder and one
+tunnel message; blue gains the DNS challenge and name matching under a
+wildcard; the admin gains the wildcard forms of `name add` and `name
+verify`. The grant and the report already carry wildcards, fixed names
+and random names (plan step 2), so no signed structure changes. Red's
+code changes, so the public host is redeployed in this phase.
+
+**Dependencies.** One is to be chosen in step C1: a DNS library for red's
+responder, which parses questions from the whole internet. The candidate
+is the one the certificate library and the spikes already use.
+
+| # | Step | Its check |
+|---|---|---|
+| C1 | **Spikes**, outside the tree, each a yes or no. (a) With the pinned certificate library and the pinned test authority, does a DNS challenge handed to our own solver obtain a wildcard certificate, beside the existing challenge for static names, in one portal? (b) Which DNS library, at which version, and does its server refuse what we need refused with nothing configured by default? (c) Can the test authority be told to ask a responder on a loopback port we choose? | A written answer to each; the library pinned in `go.mod` through `internal/pinned` |
+| C2 | **One wildcard, end to end.** The tunnel's challenge message (blue offers a value, red confirms it is served, blue withdraws it); red's responder answering exactly that value for exactly the holder's challenge name; blue obtaining the wildcard certificate; one fixed name served. A test helper signs the grant | End to end against the test authority: the certificate obtained by DNS, one request through a fixed name |
+| C3 | **Names under a wildcard, on blue.** Fixed names with their mode (open, or link with phase B's rules unchanged); random names, the port block, `map` and `unmap` over the control socket and as commands; what is closed at the handshake; a deeper name; one name's request on another's connection | A table with a row for each rule of §5; the end-to-end cases of §13 for wildcards; the browser gate's "connection reuse and 421" |
+| C4 | **The admin's side**, beside C3. Registry kinds for a wildcard, fixed names and random names; `name add '*.<label>'` with its three records, `--random` and `--ports`; `name add <name>.<label>`; `name verify` for a wildcard (address, delegation, CAA exactly as expected); `name rm`; the conditions `check` adds | By commands, with the test resolver: each form accepted and each refusal; a wildcard pending until its three records verify; the pushed grant as §10 gives it |
+| C5 | **The responder against the internet**, beside C3 and C4. UDP and TCP; only the public address; twenty answers a second for each source; a value never served for another portal, after withdrawal, after its tunnel closed, or after ten minutes; nothing answered below a challenge name; the answers that make a resolver stop asking; the firewall and the unit on the public host | A table of questions and answers; a fuzz test of questions; end to end: a value outlives neither its portal's tunnel nor ten minutes |
+| C6 | **Life over time.** Renewal of the wildcard certificate, back-off, the value sent again after a reconnection while an order is pending, the alarm and `check` when it fails or nears its end | End-to-end cases with shortened lifetimes, as phase A's step 8 |
+| C7 | Help text and manual pages for what C added | The pages' tests |
+| C8 | **The real machines.** The public host redeployed; a wildcard on the real zone from the staging authority through the delegation; the smoke script extended | The script passes; the reviews' DNS attacks replayed against the real responder |
+| C9 | **Reviews.** An independent code review, and three security reviews: from the internet at red's port 53; from a hostile public host; from the private machine (`map`, the port block, a neighbour's names). Fixes, each from a failing test | Every finding verified, then closed or recorded; every gate passes |
+| C10 | **Acceptance** with the owner | A name under the wildcard opened in the owner's browser |
+
+Order: C1, then C2. C3, C4 and C5 run side by side: they touch blue, the
+admin and red. C6 follows C3 and C5. C7 can start once C4's commands are
+fixed.
+
+What the specification leaves open, to be written as **Proposed** before
+the step that needs it: the challenge message's form (§10 names none);
+when a fixed name becomes active (it has no records of its own); the
+form of a random name, how many, the size and range of a port block;
+whether mappings outlive a restart; `name rm` for a random name; what
+`name verify` reports while a delegation has not yet spread.
+
+Needed from the owner: before C8, three records for a wildcard label on
+the real zone, as `name add` will print them, one of them a delegation
+of the challenge name to the public host; and a word that the public
+host may be prepared again, which `red init` does by rotating its keys.
+
+**Who does the work, and how inference is spent.** The main session
+writes each contract and reads every file where a mistake is a security
+fault; everything else is delegated to the cheapest model that does it
+reliably, three or four agents at a time, each with one package and one
+gate.
+
+| Step | Main session | Sub-agents (model) |
+|---|---|---|
+| C1 | The three questions | One agent for (a) and (c) together, one for (b) (Sonnet) |
+| C2 | The message's contract; integration | Case table from §5 and §10 (Haiku); the tunnel message and red's responder core (Opus); blue's DNS challenge (Opus) |
+| C3 | The matching rule's table | Name matching under a wildcard as a pure function, with fuzz (Sonnet); blue's serving, `map` and the port block (Opus); end-to-end and browser cases (Sonnet) |
+| C4 | Command design; the registry's change | Registry and commands (Sonnet); `name verify` for a wildcard (Sonnet) |
+| C5 | Reads the responder | The responder's limits and lifetimes (Opus); the fuzz test and the question table (Sonnet); unit and firewall (Sonnet) |
+| C6 | Which lifetimes to shorten | Renewal and reconnection cases (Sonnet), on blue's certificate code (Opus only if it must change) |
+| C7 | Reads the pages | Pages and tests (Sonnet) |
+| C8 | Everything on the real machines | The script's new cases (Sonnet) |
+| C9 | Verifies each finding | Four reviews (Opus); fixes grouped by package, one agent each (Opus for red and blue, Sonnet for the admin) |
+
+Rules that held cost down in phase B and are kept: a pure rule is written
+once by a mid model against a table; a reviewer's proof becomes the
+failing test of its fix; an agent runs its own narrow gate and the main
+session runs the full one once for each integration; the slow gate runs on
+a copy of the tree while work goes on; no agent is given the whole
+specification, only its sections.
+
 ### Progress and decisions
 
 - **Status** is a table at the end of this plan, one row for each step,
