@@ -2655,6 +2655,31 @@ private machine's kernel where it concerns the kernel.
   activation is served, and a listener handed to another account is not.
 - **An account that makes the file first denies the name** and gets none
   of its traffic, as with a port; root removes the file.
+- **After the reading from the private machine (2026-11-14),** which
+  found no way to another account's traffic, headers or keys, and these
+  ways to deny:
+  - *The directory is a small mount of its own* (1 MB, 1024 files), not a
+    directory of the machine's `/run`, which an account could otherwise
+    fill through it. An account can fill only this mount; new sockets
+    then cannot be made until root clears it. *Measured:* the mount keeps
+    the rules above, and filling it leaves `/run` untouched.
+  - *Blue looks at what the directory holds,* with its look at the
+    account files, removes nothing, and raises an alarm when a granted
+    socket's file is another account's or the directory holds files that
+    are no granted name's socket. It never logs such a file's name.
+  - *The kernel's question about a socket is slower the more Unix sockets
+    the machine holds:* it walks them all. An account holding about a
+    million made every question miss its tenth of a second, and every
+    socket name was refused. The question now has what is left of the
+    connection's one second; a question that still runs out refuses and
+    raises an alarm of its own, not `owner unknown`. An account with
+    memory for ten times as many can still deny socket names, as it can
+    exhaust the machine; a limit on each account's memory is the
+    machine's to set.
+  - *A socket's name is public on the private machine* (the kernel lists
+    bound sockets to every account): it must not be a door's label.
+  - *Socket activation is served only when the service itself accepts*
+    (`Accept=no`); the socket's group must be a local group.
 
 *A door name.*
 
