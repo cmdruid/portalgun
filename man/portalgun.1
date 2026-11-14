@@ -16,6 +16,7 @@ The commands are:
 .B "         [\-\-ssh\-config \fIfile\fB] [\-\-wait \fIduration\fB] [\-\-show]"
 .B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-by\-hand
 .B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-prepared \fItunnel\-key\fB
+.B red upgrade \fIred login\fB \-\-binary \fIpath\fB [\-\-ssh\-config \fIfile\fB] [\-\-show]
 .B red show \fIred\fB
 .B red list
 .B red rm \fIred\fB
@@ -140,6 +141,42 @@ It refuses a zone that is not signed.
 and
 .B \-\-prepared
 cannot be combined with each other or with the options of the first form.
+.TP
+.B red upgrade \fIred login\fB \-\-binary \fIpath\fB [\-\-ssh\-config \fIfile\fB] [\-\-show]
+Puts a new
+.B portal\-red
+on a public host that
+.B red init
+prepared, over the operator's own login to it, and changes nothing else:
+not the tunnel key, the SSH key of the locked account, the accounts, the
+units, the firewall or red's state.
+Both sessions are held to the host's SSH key that
+.B red init
+recorded, whatever the login's host is called; a host that shows another
+key is refused before anything is copied.
+On the host the binary is checked against the SHA\-256 computed here, the
+new one must read red's state as it is, and it takes the old one's place;
+the service is restarted and asked for its status through the locked
+account.
+It prints the old and the new binary's SHA\-256, how long after the restart
+the service answered (it was down for at most that long), and whether red's
+state holds the tunnel key the registry records.
+The blue portals reconnect by themselves.
+If the new binary does not answer, the old one is put back and restarted,
+and the command fails.
+If the host's units or firewall rules are not the ones this version of
+.B red init
+installs, it names each that differs, changes nothing, and fails:
+.B red init
+must be run again, which also replaces the tunnel key and the SSH key.
+The login must be able to run
+.B sudo \-n
+without a password, as for
+.BR red init .
+With
+.B \-\-show
+it prints what it would run on the host and the files it would compare,
+touches nothing, and needs neither the admin directory nor the host.
 .TP
 .B red show \fIred
 Prints the invite for a blue to start from: one line of text, which
