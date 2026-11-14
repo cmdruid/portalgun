@@ -302,8 +302,12 @@ func TestNoDNSAddressNoListener(t *testing.T) {
 	if f.r.DNSAddr() != "" {
 		t.Fatal("a listener without an address")
 	}
-	f.load(f.goodStatement(2), f.grantFor(holder, 2, "b.w."+zone))
 	const line = "no DNS address given, so wildcards cannot get certificates"
+	// Serve counts itself as serving, and says the line, on its own
+	// goroutine: the line is waited for before the second file is loaded,
+	// which must then add no second one.
+	testutil.Eventually(t, within, "the line logged", func() bool { return strings.Count(f.log.String(), line) >= 1 })
+	f.load(f.goodStatement(2), f.grantFor(holder, 2, "b.w."+zone))
 	if n := strings.Count(f.log.String(), line); n != 1 {
 		t.Fatalf("the line is logged %d times:\n%s", n, f.log.String())
 	}
