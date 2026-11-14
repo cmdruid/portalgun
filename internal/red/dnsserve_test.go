@@ -433,35 +433,48 @@ func TestDNSRateOverSocket(t *testing.T) {
 			t.Fatalf("over the rate: %d bytes to a question of %d", n, qn)
 		}
 	}
-	// Proves SPEC §8: over TCP, a question over the rate closes the connection with nothing sent.
-	c := tcpFrom(t, "127.0.0.1", addr)
-	writeTCP(t, c, rawQuestion(t, 30, wildcardChallengeName, dns.TypeTXT))
-	if !closedQuietly(t, c) {
-		t.Fatal("tcp: answered over the rate")
+	// Proves SPEC §8: a source's TCP questions are counted apart from its UDP ones: with its UDP second spent, twenty TCP questions are answered; the twenty-first, over the rate, closes the connection with nothing sent.
+	for i := 0; i < 21; {
+		c := tcpFrom(t, "127.0.0.1", addr)
+		for j := 0; j < 7 && i < 21; j, i = j+1, i+1 {
+			writeTCP(t, c, rawQuestion(t, uint16(30+i), wildcardChallengeName, dns.TypeTXT))
+			got := readTCP(t, c)
+			if i < 20 && got == nil {
+				t.Fatalf("tcp question %d not answered", i+1)
+			}
+			if i == 20 && got != nil {
+				t.Fatal("tcp: answered over the rate")
+			}
+		}
 	}
 	// Proves SPEC §8: the next second, the source is served again.
 	f.clock.Advance(time.Second)
-	if a, _, _ := ask(40); a.Truncated || len(a.Answer) != 1 {
+	if a, _, _ := ask(60); a.Truncated || len(a.Answer) != 1 {
 		t.Fatalf("the next second: %v", a)
 	}
-	c = tcpFrom(t, "127.0.0.1", addr)
-	writeTCP(t, c, rawQuestion(t, 41, wildcardChallengeName, dns.TypeTXT))
+	c := tcpFrom(t, "127.0.0.1", addr)
+	writeTCP(t, c, rawQuestion(t, 61, wildcardChallengeName, dns.TypeTXT))
 	if b := readTCP(t, c); b == nil {
 		t.Fatal("tcp: not served the next second")
 	}
 	got := f.r.DNSCounts()
-	if got.Truncated != 2 || got.TCPOverRate != 1 || got.Answered != 22 {
+	if got.Truncated != 2 || got.TCPOverRate != 1 || got.Answered != 42 {
 		t.Fatalf("counts %+v", got)
 	}
 }
 
-// Proves SPEC §8: a flood of 5000 forged sources through the socket leaves the table of sources at its bound of 4096, and a real source keeps its share.
+// Proves SPEC §8: a flood of 5000 forged sources through the socket leaves the table of sources at its bound of 4096, every forged question gets an answer, full or truncated, never silence, at most 100 of them full in the second, and a real source keeps its share: each of its questions is answered over UDP, or truncated and then answered over TCP.
 func TestDNSRateFloodOverSocket(t *testing.T) {
 	f := newWildcardFixture(t)
 	addr := f.heldWith(t, 1)
 	real := udpFrom(t, "127.0.0.1", addr)
 	raw := rawQuestion(t, 7, wildcardChallengeName, dns.TypeTXT)
-	served := 0
+	before := f.r.DNSCounts()
+	replied := func() uint64 {
+		c := f.r.DNSCounts()
+		return c.Answered + c.Truncated + c.OverBudget - before.Answered - before.Truncated - before.OverBudget
+	}
+	served, viaTCP := 0, 0
 	for i := range 5000 {
 		src := fmt.Sprintf("127.1.%d.%d", i/250, 1+i%250)
 		c, err := net.DialUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort(src+":0")), net.UDPAddrFromAddrPort(netip.MustParseAddrPort(addr)))
@@ -475,9 +488,9 @@ func TestDNSRateFloodOverSocket(t *testing.T) {
 		}
 		if (i+1)%50 == 0 {
 			// The socket's buffer is not unbounded: wait for red to catch up.
-			sent := uint64(i + 1 + served)
+			sent := uint64(i + 1 + served + viaTCP)
 			testutil.Eventually(t, within, "the forged questions so far counted", func() bool {
-				return f.r.DNSCounts().Answered == sent
+				return replied() == sent
 			})
 		}
 		if i%250 == 0 {
@@ -485,20 +498,29 @@ func TestDNSRateFloodOverSocket(t *testing.T) {
 				t.Fatal(err)
 			}
 			var a dns.Msg
-			if err := a.Unpack(readUDP(t, real)); err != nil || a.Truncated || len(a.Answer) != 1 {
+			if err := a.Unpack(readUDP(t, real)); err != nil || (!a.Truncated && len(a.Answer) != 1) {
 				t.Fatalf("the real source refused after %d forged: %v", i, a.MsgHdr)
+			}
+			if a.Truncated {
+				c := tcpFrom(t, "127.0.0.1", addr)
+				writeTCP(t, c, raw)
+				if err := a.Unpack(readTCP(t, c)); err != nil || a.Truncated || len(a.Answer) != 1 {
+					t.Fatalf("the real source refused over TCP after %d forged: %v", i, a.MsgHdr)
+				}
+				_ = c.Close()
+				viaTCP++
 			}
 			served++
 		}
 	}
 	testutil.Eventually(t, within, "every forged question counted", func() bool {
-		return f.r.DNSCounts().Answered == uint64(5000+served)
+		return replied() == uint64(5000+served+viaTCP)
 	})
-	if n := f.r.impl.dnsRate.len(); n != 4096 {
+	if n := f.r.impl.dnsUDPRate.len(); n != 4096 {
 		t.Fatalf("the table holds %d sources", n)
 	}
-	if served != 20 {
-		t.Fatalf("served %d", served)
+	if full := f.r.DNSCounts().Answered - before.Answered - uint64(viaTCP); served != 20 || full > 100 {
+		t.Fatalf("served %d, %d of them over TCP; %d full answers over UDP", served, viaTCP, full)
 	}
 }
 
@@ -551,7 +573,7 @@ func TestDNSRateTable(t *testing.T) {
 
 // Proves SPEC §8: a flood of 5000 forged sources neither grows the table past 4096 nor takes away a real source's twenty, and the oldest source is the one forgotten.
 func TestDNSRateTableFlood(t *testing.T) {
-	tb := newRateTable(defaultDNSRate, defaultDNSRateSources)
+	tb := newHeldRateTable(defaultDNSRate, defaultDNSRateSources)
 	real := netip.MustParsePrefix("198.51.100.7/32")
 	served := 0
 	for i := range 5000 {
@@ -572,27 +594,50 @@ func TestDNSRateTableFlood(t *testing.T) {
 	if tb.allow(real, 0) {
 		t.Fatal("the real source's count was lost")
 	}
-	// The first forged source is long forgotten: it starts afresh.
+	// Proves SPEC §8: a source forgotten from the UDP table while it is full of sources heard within the second does not start afresh: its second is spent.
 	first := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, 0, 0}), 32)
-	for range 20 {
-		if !tb.allow(first, 0) {
-			t.Fatal("a forgotten source kept its count")
+	if tb.allow(first, 999*time.Millisecond) {
+		t.Fatal("a forgotten source started afresh within the second")
+	}
+	// Proves SPEC §8: once a second has passed since the least recently heard source was heard, a new source has its twenty again.
+	second := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, 0, 1}), 32)
+	for i := range 20 {
+		if !tb.allow(second, time.Second) {
+			t.Fatalf("question %d of a source new after the second refused", i+1)
+		}
+	}
+	// The source whose second was spent is served when that second ends.
+	if !tb.allow(first, 999*time.Millisecond+time.Second) {
+		t.Fatal("a source whose second was spent was not served the next second")
+	}
+}
+
+// Proves SPEC §8: the TCP table, whose sources cannot be forged, gives a source new to a full table its twenty at once.
+func TestDNSTCPRateTableFull(t *testing.T) {
+	tb := newRateTable(defaultDNSRate, defaultDNSRateSources)
+	for i := range defaultDNSRateSources {
+		tb.allow(netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), 32), 0)
+	}
+	src := netip.MustParsePrefix("198.51.100.7/32")
+	for i := range 20 {
+		if !tb.allow(src, 0) {
+			t.Fatalf("question %d refused", i+1)
 		}
 	}
 }
 
-// Proves SPEC §8: the listener holds at most 64 TCP connections at once; the 65th is closed with nothing sent.
+// Proves SPEC §8: the listener holds at most 256 TCP connections at once; the 257th is closed with nothing sent.
 func TestDNSTCPTotal(t *testing.T) {
 	f := newWildcardFixture(t)
 	addr := f.heldWith(t, 1)
-	for i := range 64 {
+	for i := range 256 {
 		tcpFrom(t, fmt.Sprintf("127.2.0.%d", 1+i/4), addr)
 	}
 	l := f.listener()
-	testutil.Eventually(t, within, "64 connections held", func() bool { n, _ := l.gate.counts(); return n == 64 })
+	testutil.Eventually(t, within, "256 connections held", func() bool { n, _ := l.gate.counts(); return n == 256 })
 	c := tcpFrom(t, "127.2.1.1", addr)
 	if !closedQuietly(t, c) {
-		t.Fatal("the 65th was answered")
+		t.Fatal("the 257th was answered")
 	}
 	if got := f.r.DNSCounts(); got.TCPFull != 1 || got.TCPSourceFull != 0 {
 		t.Fatalf("counts %+v", got)
@@ -646,6 +691,12 @@ func TestDNSTCPLife(t *testing.T) {
 	busy := tcpFrom(t, "127.0.0.1", addr)
 	idle := tcpFrom(t, "127.0.0.2", addr)
 	testutil.Eventually(t, within, "two connections held", func() bool { n, _ := l.gate.counts(); return n == 2 })
+	for _, c := range []net.Conn{busy, idle} {
+		writeTCP(t, c, rawQuestion(t, 1, wildcardChallengeName, dns.TypeTXT))
+		if readTCP(t, c) == nil {
+			t.Fatal("the first question not answered")
+		}
+	}
 	f.clock.Advance(5*time.Second - time.Millisecond)
 	writeTCP(t, busy, rawQuestion(t, 1, wildcardChallengeName, dns.TypeTXT))
 	if readTCP(t, busy) == nil {
@@ -659,6 +710,39 @@ func TestDNSTCPLife(t *testing.T) {
 		t.Fatal("a connection outlived five seconds")
 	}
 	testutil.Eventually(t, within, "no connection held", func() bool { n, s := l.gate.counts(); return n == 0 && s == 0 })
+}
+
+// Proves SPEC §8: a TCP connection whose first question has not come whole within one second of its acceptance, by red's clock, is closed with nothing sent, and gives back its place; one whose first question came in time lives on.
+func TestDNSTCPFirstQuestion(t *testing.T) {
+	f := newWildcardFixture(t)
+	addr := f.heldWith(t, 1)
+	l := f.listener()
+	silent := tcpFrom(t, "127.0.0.1", addr)
+	partial := tcpFrom(t, "127.0.0.2", addr)
+	prompt := tcpFrom(t, "127.0.0.3", addr)
+	testutil.Eventually(t, within, "three connections held", func() bool { n, _ := l.gate.counts(); return n == 3 })
+	q := rawQuestion(t, 1, wildcardChallengeName, dns.TypeTXT)
+	if _, err := partial.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q[:5]...)); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Second - time.Millisecond)
+	writeTCP(t, prompt, q)
+	if readTCP(t, prompt) == nil {
+		t.Fatal("a first question within the second not answered")
+	}
+	f.clock.Advance(time.Millisecond)
+	if !closedQuietly(t, silent) {
+		t.Fatal("a connection that sent nothing outlived its first second")
+	}
+	if !closedQuietly(t, partial) {
+		t.Fatal("a connection with half a first question outlived its first second")
+	}
+	testutil.Eventually(t, within, "their places given back", func() bool { n, _ := l.gate.counts(); return n == 1 })
+	f.clock.Advance(3 * time.Second)
+	writeTCP(t, prompt, q)
+	if readTCP(t, prompt) == nil {
+		t.Fatal("a connection that asked in time closed before its life")
+	}
 }
 
 // Proves SPEC §8: refused, dropped and over-limit questions are counted by reason, and none is logged: the log holds nothing of a question, its name or its address.
@@ -706,17 +790,17 @@ func TestDNSCountsNotLogged(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: with nothing configured the responder's limits are twenty answers a second for each source, counted for at most 4096 sources, 64 TCP connections and four from one source, each closed after five seconds or eight questions; no limit may be negative.
+// Proves SPEC §8: with nothing configured the responder's limits are twenty answers a second for each source over UDP and over TCP, each counted for at most 4096 sources, a hundred full UDP answers a second in all, 256 TCP connections and four from one source, each closed if its first question has not come within a second, and after five seconds or eight questions; no limit may be negative.
 func TestDNSLimitsOf(t *testing.T) {
 	lim, err := dnsLimitsOf(Config{})
-	want := dnsLimits{rate: 20, rateSources: 4096, maxTCP: 64, maxTCPPerSource: 4, tcpQs: 8, tcpLife: 5 * time.Second}
+	want := dnsLimits{rate: 20, rateSources: 4096, answerBudget: 100, maxTCP: 256, maxTCPPerSource: 4, tcpQs: 8, tcpFirst: time.Second, tcpLife: 5 * time.Second}
 	if err != nil || lim != want {
 		t.Fatalf("defaults %+v %v, want %+v", lim, err, want)
 	}
 	if maxDNSMessage != 512 {
 		t.Fatal("the bound on an answer is not 512 bytes")
 	}
-	for _, cfg := range []Config{{DNSRate: -1}, {DNSRateSources: -1}, {DNSMaxTCP: -1}, {DNSMaxTCPPerSource: -1}, {DNSTCPQuestions: -1}, {DNSTCPLife: -time.Second}} {
+	for _, cfg := range []Config{{DNSRate: -1}, {DNSRateSources: -1}, {DNSMaxTCP: -1}, {DNSMaxTCPPerSource: -1}, {DNSTCPQuestions: -1}, {DNSTCPLife: -time.Second}, {DNSAnswerBudget: -1}, {DNSTCPFirst: -time.Second}} {
 		if _, err := dnsLimitsOf(cfg); err == nil {
 			t.Errorf("%+v accepted", cfg)
 		}
@@ -743,14 +827,21 @@ func isChallengeName(name string) bool {
 }
 
 // fuzzResponder is a responder holding four values for the wildcard "w",
-// whose sources have one answer a second each, so that a second message
-// meets the rate.
+// whose sources have one answer a second each over UDP and over TCP, so that
+// a second message over either meets the rate.
 func fuzzResponder() *dnsResponder {
-	held := dnsanswer.Held{wildcardChallengeName: {challengeValue(1), challengeValue(2), challengeValue(3), challengeValue(4)}}
+	held := []string{challengeValue(1), challengeValue(2), challengeValue(3), challengeValue(4)}
 	return &dnsResponder{
-		held:       func() dnsanswer.Held { return held },
+		values: func(name string) []string {
+			if name == wildcardChallengeName {
+				return held
+			}
+			return nil
+		},
 		nameServer: nsServer,
-		rate:       newRateTable(1, 16),
+		udpRate:    newHeldRateTable(1, 16),
+		tcpRate:    newRateTable(1, 16),
+		budget:     newAnswerBudget(100),
 		clock:      testutil.NewClock(time.Unix(1_800_000_000, 0)),
 		counts:     &dnsCounts{},
 	}
@@ -767,9 +858,9 @@ func FuzzDNSResponder(f *testing.F) {
 	f.Fuzz(func(t *testing.T, pkt []byte) {
 		r := fuzzResponder()
 		src := netip.MustParsePrefix("192.0.2.1/32")
-		for i, tcp := range []bool{false, false, true} {
+		for i, tcp := range []bool{false, false, true, true} {
 			reply, closeConn := r.answer(src, pkt, tcp)
-			if got := r.counts.load(); got.Answered+got.Refused+got.Dropped+got.Truncated+got.TCPOverRate != uint64(i+1) {
+			if got := r.counts.load(); got.Answered+got.Refused+got.Dropped+got.Truncated+got.OverBudget+got.TCPOverRate != uint64(i+1) {
 				t.Fatalf("counts %+v after %d messages", got, i+1)
 			}
 			if reply == nil {

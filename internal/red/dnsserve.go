@@ -32,8 +32,13 @@ import (
 //     dnsanswer.ApexGain of the name server: 46 bytes and the length of
 //     tunnel.<zone>. A TXT answer with values is bounded by 512 bytes alone,
 //     and is given only while values are held.
-//   - Each source has DNSRate answers a second; beyond that, over UDP, a
-//     truncated answer with no records, and over TCP the connection closed.
+//   - Each source has DNSRate answers a second over UDP and as many over TCP,
+//     counted apart; beyond that, over UDP, a truncated answer with no
+//     records, and over TCP the connection closed. All UDP sources together
+//     have DNSAnswerBudget full answers at a challenge name a second; beyond
+//     that, the truncated answer. No UDP question is left unanswered for a
+//     limit, so that forged questions in an asker's name cannot turn its own
+//     into silence: the truncated answer sends it to TCP.
 //   - Nothing of a message is logged: each is counted by what it got.
 
 // DNSCounts is how many messages red's DNS listener has answered, refused
@@ -63,6 +68,11 @@ type DNSCounts struct {
 	// Truncated counts UDP questions over their source's rate, each given a
 	// truncated answer with no records.
 	Truncated uint64
+	// OverBudget counts UDP questions within their source's rate whose full
+	// answer at a challenge name was over the budget of all sources
+	// (DNSAnswerBudget), each given a truncated answer with no records
+	// instead.
+	OverBudget uint64
 	// TCPOverRate counts TCP connections closed, with nothing more sent, for
 	// a question over its source's rate.
 	TCPOverRate uint64
@@ -85,6 +95,7 @@ const (
 	dnsDroppedUpdate
 	dnsDroppedMalformed
 	dnsTruncated
+	dnsOverBudget
 	dnsTCPOverRate
 	dnsTCPFull
 	dnsTCPSourceFull
@@ -109,6 +120,7 @@ func (c *dnsCounts) load() DNSCounts {
 		DroppedUpdate:    c.n[dnsDroppedUpdate].Load(),
 		DroppedMalformed: c.n[dnsDroppedMalformed].Load(),
 		Truncated:        c.n[dnsTruncated].Load(),
+		OverBudget:       c.n[dnsOverBudget].Load(),
 		TCPOverRate:      c.n[dnsTCPOverRate].Load(),
 		TCPFull:          c.n[dnsTCPFull].Load(),
 		TCPSourceFull:    c.n[dnsTCPSourceFull].Load(),
@@ -154,7 +166,11 @@ func readQuestion(pkt []byte) (*dns.Msg, dnsReason) {
 // It returns, too, the most bytes the packed answer may hold: the question's
 // length for a refusal, that plus dnsanswer.ApexGain for an answer at a
 // challenge name with no value, and maxDNSMessage for one with values.
-func replyTo(q *dns.Msg, qlen int, held func() dnsanswer.Held, nameServer string) (*dns.Msg, dnsReason, int) {
+//
+// What is held is read, by values, only for a question at a challenge name:
+// the question's own shape decides first, so that a refusal reads nothing of
+// red's state.
+func replyTo(q *dns.Msg, qlen int, values func(name string) []string, nameServer string) (*dns.Msg, dnsReason, int) {
 	m := new(dns.Msg)
 	m.SetReply(q)
 	m.RecursionAvailable = false
@@ -169,7 +185,15 @@ func replyTo(q *dns.Msg, qlen int, held func() dnsanswer.Held, nameServer string
 	case dnsanswer.Meta(qq.Qtype):
 		return m, dnsRefusedType, qlen
 	}
-	r := dnsanswer.Answer(qq, held(), nameServer)
+	name, ok := dnsanswer.Asked(qq, nameServer)
+	if !ok {
+		return m, dnsRefusedName, qlen
+	}
+	var vs []string
+	if qq.Qtype == dns.TypeTXT {
+		vs = values(name)
+	}
+	r := dnsanswer.AnswerValues(qq, vs, nameServer)
 	if r.Rcode != dns.RcodeSuccess {
 		return m, dnsRefusedName, qlen
 	}
@@ -219,21 +243,30 @@ func packBounded(m *dns.Msg, limit int) []byte {
 // dnsResponder decides what one message gets. It holds no socket, so that a
 // test hands it bytes as the network would.
 type dnsResponder struct {
-	held func() dnsanswer.Held
+	// values returns the values held for one challenge name, fully
+	// qualified and in lower case.
+	values func(name string) []string
 	// nameServer is "tunnel.<zone>.", in lower case: the name server of
 	// every challenge name.
 	nameServer string
-	rate       *rateTable
-	clock      clock.Clock
-	counts     *dnsCounts
+	// udpRate and tcpRate count each source's questions over UDP and over
+	// TCP: apart, so that forged UDP from an address never spends what that
+	// address is given over TCP, where it cannot be forged. budget counts
+	// the full UDP answers at a challenge name of all sources together.
+	udpRate, tcpRate *rateTable
+	budget           *answerBudget
+	clock            clock.Clock
+	counts           *dnsCounts
 }
 
 // answer returns the bytes to send back for the message pkt from src, or nil
 // for nothing; and, for TCP, whether the connection must be closed. A message
 // that gets no answer, and over TCP a question over its source's rate, close
-// the connection. Over UDP a question over its source's rate gets a
+// the connection. Over UDP a question over its source's rate, or one whose
+// full answer at a challenge name is over the budget of all sources, gets a
 // truncated answer with no records, no longer than the question, which sends
-// a real resolver to TCP. Every message is counted by what it got.
+// a real resolver to TCP: a UDP question is never left unanswered for a
+// limit. Every message is counted by what it got.
 func (r *dnsResponder) answer(src netip.Prefix, pkt []byte, tcp bool) (reply []byte, closeConn bool) {
 	q, why := readQuestion(pkt)
 	if q == nil {
@@ -242,17 +275,20 @@ func (r *dnsResponder) answer(src netip.Prefix, pkt []byte, tcp bool) (reply []b
 	}
 	var m *dns.Msg
 	limit := len(pkt)
-	if r.rate.allow(src, r.clock.Elapsed()) {
-		m, why, limit = replyTo(q, len(pkt), r.held, r.nameServer)
-	} else {
-		if tcp {
-			r.counts.add(dnsTCPOverRate)
-			return nil, true
+	now := r.clock.Elapsed()
+	switch {
+	case tcp && !r.tcpRate.allow(src, now):
+		r.counts.add(dnsTCPOverRate)
+		return nil, true
+	case tcp:
+		m, why, limit = replyTo(q, len(pkt), r.values, r.nameServer)
+	case !r.udpRate.allow(src, now):
+		m, why = truncated(q), dnsTruncated
+	default:
+		m, why, limit = replyTo(q, len(pkt), r.values, r.nameServer)
+		if why == dnsAnswered && !r.budget.allow(now) {
+			m, why, limit = truncated(q), dnsOverBudget, len(pkt)
 		}
-		m = new(dns.Msg)
-		m.SetReply(q)
-		m.Truncated = true
-		why = dnsTruncated
 	}
 	b := packBounded(m, limit)
 	if b == nil {
@@ -261,6 +297,16 @@ func (r *dnsResponder) answer(src netip.Prefix, pkt []byte, tcp bool) (reply []b
 	}
 	r.counts.add(why)
 	return b, false
+}
+
+// truncated is the answer to q that sends its asker to TCP: q's header and
+// first question, with TC set and no records. Packed, it is never longer
+// than q: no other section is kept, and an OPT record in q is not answered.
+func truncated(q *dns.Msg) *dns.Msg {
+	m := new(dns.Msg)
+	m.SetReply(q)
+	m.Truncated = true
+	return m
 }
 
 // dnsPoll is how often a TCP connection that waits for a question looks at
@@ -380,7 +426,7 @@ func (l *dnsListener) serveTCP() {
 		backoff = 0
 		src, ok := netip.Prefix{}, false
 		if ta, isTCP := c.RemoteAddr().(*net.TCPAddr); isTCP {
-			src, ok = sourceOf(ta.AddrPort().Addr())
+			src, ok = tcpSourceOf(ta.AddrPort().Addr())
 		}
 		if !ok {
 			l.counts.add(dnsDroppedMalformed)
@@ -415,8 +461,12 @@ func (l *dnsListener) serveTCP() {
 // serveConn answers the questions of one TCP connection, each a message
 // after its length in two bytes, until lim.tcpQs have been read or
 // lim.tcpLife has passed by red's clock since it was accepted, whichever
-// comes first, or a message gets no answer, or one is over its source's
-// rate. Then it closes the connection. start is when it was accepted.
+// comes first, or its first question has not come whole within lim.tcpFirst
+// of that, or a message gets no answer, or one is over its source's rate.
+// Then it closes the connection. start is when it was accepted. The first
+// question's shorter time is what keeps a few sources that open
+// connections and send nothing from holding the listener's places: each
+// place they take is given back within lim.tcpFirst.
 func (l *dnsListener) serveConn(c net.Conn, src netip.Prefix, start time.Duration) {
 	defer l.wg.Done()
 	defer func() {
@@ -426,7 +476,14 @@ func (l *dnsListener) serveConn(c net.Conn, src netip.Prefix, start time.Duratio
 		_ = c.Close()
 		l.gate.leave(src)
 	}()
-	left := func() time.Duration { return l.lim.tcpLife - (l.clock.Elapsed() - start) }
+	first := true
+	left := func() time.Duration {
+		life := l.lim.tcpLife
+		if first {
+			life = min(life, l.lim.tcpFirst)
+		}
+		return life - (l.clock.Elapsed() - start)
+	}
 	buf := make([]byte, 2+maxDNSMessage)
 	for range l.lim.tcpQs {
 		if !l.readFull(c, buf[:2], left) {
@@ -440,6 +497,7 @@ func (l *dnsListener) serveConn(c net.Conn, src netip.Prefix, start time.Duratio
 		if !l.readFull(c, buf[2:2+n], left) {
 			return
 		}
+		first = false
 		reply, closeConn := l.resp.answer(src, buf[2:2+n], true)
 		if reply != nil {
 			d := left()
@@ -488,37 +546,111 @@ func (l *dnsListener) readFull(c net.Conn, b []byte, left func() time.Duration) 
 // Without an address in the configuration nothing is opened, and the first
 // file with a wildcard served is logged once as one whose wildcards cannot
 // get certificates.
+//
+// If the listener cannot be opened (its address is in use for a moment, say,
+// while an old red lets go of it), red logs so once and tries again, after
+// dnsRetryFirst and then twice as long each time up to dnsRetryMost, for as
+// long as it serves; it logs when the listener is open at last. When red
+// stops serving, syncDNS ends the trying and waits for it to end.
 func (s *state) syncDNS() {
 	s.dnsMu.Lock()
-	defer s.dnsMu.Unlock()
-	s.mu.Lock()
-	want := s.serving > 0 && s.file != nil
-	wildcard := want && s.file.anyWildcard()
-	s.mu.Unlock()
+	want, wildcard := s.wantDNS()
 	if s.cfg.DNSAddr == "" {
 		if wildcard && !s.noDNSLogged {
 			s.noDNSLogged = true
 			s.log.Warn("no DNS address given, so wildcards cannot get certificates")
 		}
+		s.dnsMu.Unlock()
 		return
 	}
+	var done chan struct{}
 	switch {
-	case want && s.dns == nil:
-		resp := &dnsResponder{
-			held: s.heldChallenges, nameServer: dns.Fqdn(strings.ToLower(s.cfg.TunnelName.String())),
-			rate: s.dnsRate, clock: s.cfg.Clock, counts: &s.dnsCounts,
+	case want && s.dns == nil && s.dnsRetryStop == nil:
+		if err := s.openDNS(); err != nil {
+			s.log.Error("the DNS listener could not be opened; red tries again while it serves", "err", err)
+			s.dnsRetryStop, s.dnsRetryDone = make(chan struct{}), make(chan struct{})
+			go s.retryDNS(s.dnsRetryStop, s.dnsRetryDone)
 		}
-		l, err := newDNSListener(s.cfg.DNSAddr, resp, s.dnsLim)
-		if err != nil {
-			s.log.Error("the DNS listener could not be opened")
+	case !want:
+		if s.dnsRetryStop != nil {
+			close(s.dnsRetryStop)
+			done = s.dnsRetryDone
+			s.dnsRetryStop, s.dnsRetryDone = nil, nil
+		}
+		if s.dns != nil {
+			s.dns.stop()
+			s.dns = nil
+			s.log.Info("DNS listener closed")
+		}
+	}
+	s.dnsMu.Unlock()
+	if done != nil {
+		<-done // the trying takes dnsMu to try: it is waited for without it
+	}
+}
+
+// The pace at which red tries again to open a DNS listener it could not
+// open. They pace the trying only; nothing is measured by them.
+const (
+	dnsRetryFirst = 100 * time.Millisecond
+	dnsRetryMost  = 10 * time.Second
+)
+
+// wantDNS reports whether the DNS listener should be open, and whether a
+// grant in force holds a wildcard.
+func (s *state) wantDNS() (want, wildcard bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	want = s.serving > 0 && s.file != nil
+	return want, want && s.file.anyWildcard()
+}
+
+// openDNS opens the DNS listener. The caller holds dnsMu, and s.dns is nil.
+func (s *state) openDNS() error {
+	resp := &dnsResponder{
+		values: s.heldValues, nameServer: dns.Fqdn(strings.ToLower(s.cfg.TunnelName.String())),
+		udpRate: s.dnsUDPRate, tcpRate: s.dnsTCPRate, budget: s.dnsBudget,
+		clock: s.cfg.Clock, counts: &s.dnsCounts,
+	}
+	l, err := newDNSListener(s.cfg.DNSAddr, resp, s.dnsLim)
+	if err != nil {
+		return err
+	}
+	s.dns = l
+	s.log.Info("DNS listener open")
+	return nil
+}
+
+// retryDNS tries to open the DNS listener until it is open or stop is
+// closed, and closes done when it ends.
+func (s *state) retryDNS(stop, done chan struct{}) {
+	defer close(done)
+	wait := dnsRetryFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-stop:
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		wait = min(2*wait, dnsRetryMost)
+		s.dnsMu.Lock()
+		select {
+		case <-stop:
+			s.dnsMu.Unlock()
+			return
+		default:
+		}
+		// While red is between two calls of Serve it is not wanted, and
+		// the trying goes on until syncDNS ends it.
+		if want, _ := s.wantDNS(); s.dns != nil || (want && s.openDNS() == nil) {
+			// Open: the trying is over. Its channels stay for syncDNS,
+			// which closes stop and waits on done when red stops serving.
+			s.dnsMu.Unlock()
 			return
 		}
-		s.dns = l
-		s.log.Info("DNS listener open")
-	case !want && s.dns != nil:
-		s.dns.stop()
-		s.dns = nil
-		s.log.Info("DNS listener closed")
+		s.dnsMu.Unlock()
 	}
 }
 

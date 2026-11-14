@@ -2,6 +2,7 @@ package red
 
 import (
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -64,10 +65,8 @@ func (b *blue) send(t testing.TB, typ tunnel.MessageType, value string) {
 // ask puts one question to red's DNS listener over network.
 func (f *wildcardFixture) ask(t testing.TB, network, name string, qtype uint16) *dns.Msg {
 	t.Helper()
+	testutil.Eventually(t, within, "red's DNS listener open", func() bool { return f.r.DNSAddr() != "" })
 	addr := f.r.DNSAddr()
-	if addr == "" {
-		t.Fatal("red's DNS listener is not open")
-	}
 	q := new(dns.Msg)
 	q.SetQuestion(name, qtype)
 	in, _, err := (&dns.Client{Net: network, Timeout: within}).Exchange(q, addr)
@@ -100,6 +99,9 @@ func (f *wildcardFixture) holder(t *testing.T) (holder, plain *testPortal, hb *b
 	holder, plain = newPortal(t, "holder"), newPortal(t, "plain")
 	f.load(f.goodStatement(1), f.grantFor(holder, 1, "a.w."+zone), f.grantFor(plain, 1, "static."+zone))
 	f.serve()
+	// The listener may be opened at a later try, if the port the system gave
+	// for UDP was in use for TCP.
+	testutil.Eventually(t, within, "the DNS listener open", func() bool { return f.r.DNSAddr() != "" })
 	return holder, plain, f.mustBlue(holder, nil)
 }
 
@@ -390,5 +392,93 @@ func TestNoDNSAddressNoWildcardSilent(t *testing.T) {
 	}
 	if strings.Contains(f.log.String(), "DNS") {
 		t.Fatalf("logged:\n%s", f.log.String())
+	}
+}
+
+// blockedDNSAddr returns a loopback address whose UDP port another socket
+// holds, so that red cannot open its DNS listener there, and a function that
+// lets it go.
+func blockedDNSAddr(t *testing.T) (addr string, free func()) {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	return pc.LocalAddr().String(), func() { _ = pc.Close() }
+}
+
+// Proves SPEC §8: a DNS listener that cannot be opened when red starts to serve, its address in use for a moment, is tried again while red serves, and opens on that address once it is free; red logs the failure once and the opening when it comes.
+func TestDNSListenerTriedAgain(t *testing.T) {
+	addr, free := blockedDNSAddr(t)
+	f := newWildcardFixture(t, func(c *Config) { c.DNSAddr = addr })
+	holder := newPortal(t, "holder")
+	f.load(f.goodStatement(1), f.grantFor(holder, 1, "a.w."+zone))
+	f.serve()
+	const failed, opened = "the DNS listener could not be opened", "DNS listener open"
+	testutil.Eventually(t, within, "the failure logged", func() bool { return strings.Contains(f.log.String(), failed) })
+	if f.r.DNSAddr() != "" {
+		t.Fatal("a listener on an address in use")
+	}
+	free()
+	testutil.Eventually(t, within, "the listener open at last", func() bool { return f.r.DNSAddr() == addr })
+	if in := f.ask(t, "udp", wildcardChallengeName, dns.TypeNS); in.Rcode != dns.RcodeSuccess || len(in.Answer) != 1 {
+		t.Fatalf("NS: %v", in)
+	}
+	if log := f.log.String(); strings.Count(log, failed) != 1 || strings.Count(log, opened) != 1 {
+		t.Fatalf("logged:\n%s", log)
+	}
+	if err := f.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if f.r.DNSAddr() != "" {
+		t.Fatal("still listening after Serve ended")
+	}
+}
+
+// Proves SPEC §8: when red stops serving while it is trying again to open its DNS listener, the trying ends with Serve, and nothing is opened after.
+func TestDNSListenerTryingEndsWithServe(t *testing.T) {
+	addr, free := blockedDNSAddr(t)
+	f := newWildcardFixture(t, func(c *Config) { c.DNSAddr = addr })
+	holder := newPortal(t, "holder")
+	f.load(f.goodStatement(1), f.grantFor(holder, 1, "a.w."+zone))
+	f.serve()
+	testutil.Eventually(t, within, "the trying begun", func() bool {
+		f.r.impl.dnsMu.Lock()
+		defer f.r.impl.dnsMu.Unlock()
+		return f.r.impl.dnsRetryStop != nil
+	})
+	if err := f.stop(); err != nil {
+		t.Fatal(err)
+	}
+	// Serve waited for the trying to end before it returned.
+	f.r.impl.dnsMu.Lock()
+	stop := f.r.impl.dnsRetryStop
+	f.r.impl.dnsMu.Unlock()
+	free()
+	if stop != nil || f.r.DNSAddr() != "" {
+		t.Fatal("the trying outlived Serve")
+	}
+}
+
+// Proves SPEC §8: a challenge value is served only at the wildcard it was taken for: when a pushed file moves a portal's grant from one wildcard label to another while the portal holds values, they are served at neither label.
+func TestChallengeValuesFollowTheLabel(t *testing.T) {
+	f := newWildcardFixture(t)
+	holder, plain, hb := f.holder(t)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+	hb.nextOf(t, tunnel.TypeChallengeServed)
+	if got := f.values(t); !slices.Equal(got, []string{challengeValue(1)}) {
+		t.Fatalf("at w before: %q", got)
+	}
+	// The same portal, the same tunnel, now granted the wildcard "v".
+	f.load(f.goodStatement(1), f.grantFor(holder, 2, "a.v."+zone), f.grantFor(plain, 1, "static."+zone))
+	if !f.r.Connected(holder.pub) {
+		t.Fatal("the holder lost its tunnel")
+	}
+	for _, name := range []string{wildcardChallengeName, "_acme-challenge.v." + zone + "."} {
+		f.clock.Advance(time.Second)
+		if in := f.ask(t, "udp", name, dns.TypeTXT); in.Rcode != dns.RcodeSuccess || len(in.Answer) != 0 {
+			t.Fatalf("%s after the label moved: %v", name, in)
+		}
 	}
 }

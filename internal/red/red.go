@@ -103,21 +103,28 @@ type Config struct {
 	DNSAddr string
 	// The DNS listener's limits (SPEC §8, "The responder's limits"). Each is
 	// the default when zero; none may be negative. A source is one IPv4
-	// address or one IPv6 /64.
+	// address, or over UDP one IPv6 /64 and over TCP one IPv6 /48.
 	//
 	// DNSRate is how many questions a second one source has answered,
-	// default 20, counted in a table of at most DNSRateSources sources,
-	// default 4096, whose least recently heard is forgotten for a new one.
-	// Over the rate a UDP question gets a truncated answer with no records,
-	// and a TCP connection is closed.
+	// default 20, over UDP and over TCP apart, each counted in a table of at
+	// most DNSRateSources sources, default 4096, whose least recently heard
+	// is forgotten for a new one. A source new to the UDP table while it is
+	// full of sources heard within the last second starts with its second
+	// spent. Over the rate a UDP question gets a truncated answer with no
+	// records, and a TCP connection is closed.
 	DNSRate, DNSRateSources int
+	// DNSAnswerBudget is how many full answers at a challenge name all UDP
+	// sources together are given a second, default 100; beyond it a UDP
+	// question gets the truncated answer.
+	DNSAnswerBudget int
 	// DNSMaxTCP and DNSMaxTCPPerSource are how many TCP connections the
-	// listener holds at once, in all and from one source: default 64 and 4.
+	// listener holds at once, in all and from one source: default 256 and 4.
 	// A connection beyond either is closed with nothing sent. Each is closed
-	// after DNSTCPLife by the clock, default 5 s, or DNSTCPQuestions
-	// questions, default 8, whichever comes first.
+	// if its first question has not come whole within DNSTCPFirst by the
+	// clock, default 1 s, and after DNSTCPLife, default 5 s, or
+	// DNSTCPQuestions questions, default 8, whichever comes first.
 	DNSMaxTCP, DNSMaxTCPPerSource, DNSTCPQuestions int
-	DNSTCPLife                                     time.Duration
+	DNSTCPFirst, DNSTCPLife                        time.Duration
 	// OnNote, if not nil, is called after the notes of a portal in the file
 	// changed: its tunnel came up or ended, or a report was kept. It is
 	// called with no lock held, from the goroutine that saw the change, and

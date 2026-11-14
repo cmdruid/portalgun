@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cmdruid/portalgun/internal/dnsanswer"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
@@ -27,36 +26,29 @@ type heldValue struct {
 	at    time.Duration
 }
 
-// heldChallenges returns, for every wildcard in the file in force, its
-// challenge name and the values now held for it. A value past its life, or
-// held by a portal that no longer has the wildcard, is not given.
-func (s *state) heldChallenges() dnsanswer.Held {
+// heldValues returns the values now held for the challenge name name, fully
+// qualified and in lower case (as dnsanswer.Asked gives it): those of the
+// portals whose grants in force hold its wildcard. A value past its life is
+// not given. It reads the grants of that one name alone; the DNS listener
+// calls it only for a question dnsanswer.Asked has found to be at a
+// challenge name, so that a question red refuses takes none of red's state.
+func (s *state) heldValues(name string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	held := dnsanswer.Held{}
 	if s.file == nil {
-		return held
+		return nil
 	}
 	now := s.cfg.Clock.Elapsed()
-	zone := s.zone()
-	for key, pg := range s.file.grants {
-		if pg.grant.Wildcard == "" {
-			continue
-		}
-		name := dnsanswer.Name(pg.grant.Wildcard, zone)
-		vs := held[name]
-		if vs == nil {
-			vs = []string{}
-		}
+	var vs []string
+	for _, key := range s.file.challenges[name] {
 		if pt := s.portals[key]; pt != nil {
 			pt.values = liveValues(pt.values, now)
 			for _, v := range pt.values {
 				vs = append(vs, v.value)
 			}
 		}
-		held[name] = vs
 	}
-	return held
+	return vs
 }
 
 // zone is the zone, taken from the tunnel's name "tunnel.<zone>".

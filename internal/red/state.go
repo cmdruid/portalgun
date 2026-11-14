@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
+	"github.com/cmdruid/portalgun/internal/dnsanswer"
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -53,10 +54,18 @@ type state struct {
 	// noDNSLogged says the file was logged as one whose wildcards cannot get
 	// certificates, for want of an address; guarded by dnsMu.
 	noDNSLogged bool
-	// dnsLim and dnsRate are the DNS listener's limits and its count of each
-	// source's questions, which outlives the listener.
-	dnsLim  dnsLimits
-	dnsRate *rateTable
+	// dnsRetryStop and dnsRetryDone belong to the goroutine that tries
+	// again to open the DNS listener after it could not be opened, while it
+	// runs; guarded by dnsMu. Closing dnsRetryStop ends it, and dnsRetryDone
+	// is closed when it has ended.
+	dnsRetryStop, dnsRetryDone chan struct{}
+	// dnsLim is the DNS listener's limits. dnsUDPRate and dnsTCPRate count
+	// each source's questions over UDP and over TCP apart, and dnsBudget the
+	// full UDP answers of all sources; they outlive the listener.
+	dnsLim     dnsLimits
+	dnsUDPRate *rateTable
+	dnsTCPRate *rateTable
+	dnsBudget  *answerBudget
 }
 
 // file is a pushed file in force.
@@ -66,6 +75,10 @@ type file struct {
 	// routes maps each name to the portal key of the first grant in the
 	// file that covers it. Grant.Lookup on that grant has the last word.
 	routes map[names.Name]signed.PublicKey
+	// challenges maps each wildcard's challenge name, fully qualified and in
+	// lower case, to the keys of the grants that hold the wildcard, so that a
+	// DNS question reads what is held for its one name and nothing else.
+	challenges map[string][]signed.PublicKey
 }
 
 // portalGrant is one accepted grant.
@@ -130,9 +143,12 @@ func newState(cfg Config) (*state, error) {
 	}
 	return &state{
 		cfg: cfg, log: log, id: id, lim: newLimiter(lim),
-		dnsLim: dnsLim, dnsRate: newRateTable(dnsLim.rate, dnsLim.rateSources),
-		portals: make(map[signed.PublicKey]*portal),
-		notes:   make(map[signed.PublicKey]*note),
+		dnsLim:     dnsLim,
+		dnsUDPRate: newHeldRateTable(dnsLim.rate, dnsLim.rateSources),
+		dnsTCPRate: newRateTable(dnsLim.rate, dnsLim.rateSources),
+		dnsBudget:  newAnswerBudget(dnsLim.answerBudget),
+		portals:    make(map[signed.PublicKey]*portal),
+		notes:      make(map[signed.PublicKey]*note),
 	}, nil
 }
 
@@ -165,14 +181,19 @@ func (s *state) loadJudged(p *grant.Pushed) error {
 // loadMu.
 func (s *state) install(p *grant.Pushed) {
 	nf := &file{
-		statement: p.StatementEnvelope,
-		grants:    make(map[signed.PublicKey]*portalGrant, len(p.Grants)),
-		routes:    make(map[names.Name]signed.PublicKey),
+		statement:  p.StatementEnvelope,
+		grants:     make(map[signed.PublicKey]*portalGrant, len(p.Grants)),
+		routes:     make(map[names.Name]signed.PublicKey),
+		challenges: make(map[string][]signed.PublicKey),
 	}
 	for _, pg := range p.Grants {
 		key, err := signed.ParsePublicKey(signed.Ed25519, pg.Grant.PortalKey)
 		if err != nil {
 			continue // OpenPushed has checked the key; this cannot happen
+		}
+		if pg.Grant.Wildcard != "" {
+			name := dnsanswer.Name(pg.Grant.Wildcard, s.zone())
+			nf.challenges[name] = append(nf.challenges[name], key)
 		}
 		nf.grants[key] = &portalGrant{grant: pg.Grant, envelope: pg.Envelope}
 		for _, e := range pg.Grant.Entries {
