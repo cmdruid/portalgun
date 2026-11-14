@@ -2874,6 +2874,15 @@ only for wildcards already in a grant.
   connected portal holds, by that portal's offering. Every other name is
   refused, and every limit stands; no answer is larger than its question
   by more than the one record, whatever the label.
+- **Proposed: the challenge name's name servers are taken without the
+  resolver's vouching.** Found on the real machines next: `name verify`
+  required every answer to be validated, and this one cannot be. The
+  name is delegated to red by an unsigned delegation, so its answer is in
+  no signed zone. Every other lookup (the address, the CAA record, the
+  zone's own records) must still be vouched for. A forged answer here can
+  make a wildcard active whose certificate then cannot be obtained, which
+  the alarm reports, and nothing more: what binds issuance is the CAA
+  record in the signed zone.
 - *What it costs.* Port 53 answers on a host that has an address and no
   wildcard yet. *What it gains beside verification.* An asker can no
   longer tell which labels are wildcards by which questions are refused.

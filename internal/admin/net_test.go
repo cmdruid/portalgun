@@ -382,3 +382,22 @@ func TestDoHHTTPSOnly(t *testing.T) {
 		t.Errorf("untrusted certificate: %v", err)
 	}
 }
+
+// Proves SPEC §8: the challenge name's name servers are taken without the resolver's vouching, since the name is delegated to red and no signed zone holds red's answer; every other lookup still needs it.
+func TestDoHChallengeNameServersUnvouched(t *testing.T) {
+	d := dohServer(t, func(q *dns.Msg, w http.ResponseWriter) {
+		name := q.Question[0].Name
+		m := answerTo(q, dns.RcodeSuccess,
+			&dns.NS{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeNS, Class: dns.ClassINET}, Ns: "tunnel.example.test."})
+		m.AuthenticatedData = false
+		reply(w, m)
+	})
+	base := mustName(t, "w.example.test")
+	ns, err := d.ChallengeNameServers(context.Background(), base)
+	if err != nil || len(ns) != 1 || ns[0].String() != "tunnel.example.test" {
+		t.Fatalf("the delegation, not vouched for: %v %v", ns, err)
+	}
+	if _, err := d.NameServers(context.Background(), mustName(t, "example.test")); !errors.Is(err, ErrNotValidated) {
+		t.Fatalf("a zone's name servers, not vouched for: %v", err)
+	}
+}

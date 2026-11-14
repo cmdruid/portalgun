@@ -117,12 +117,14 @@ func NewDoH(address string, roots *x509.CertPool) (*DoH, error) {
 // name, after checking the response answers that question. nxdomain is true
 // for a name error.
 func (d *DoH) ask(ctx context.Context, name names.Name, qtype uint16) (rrs []dns.RR, nxdomain bool, err error) {
-	return d.askOwner(ctx, name.String(), qtype)
+	return d.askOwner(ctx, name.String(), qtype, true)
 }
 
 // askOwner is ask for an owner name given as text, which the caller has
-// built from a valid name and a fixed prefix.
-func (d *DoH) askOwner(ctx context.Context, owner string, qtype uint16) (rrs []dns.RR, nxdomain bool, err error) {
+// built from a valid name and a fixed prefix. If vouched is false the answer
+// is taken without the resolver's vouching: for a name delegated to red, whose
+// answer no signed zone holds.
+func (d *DoH) askOwner(ctx context.Context, owner string, qtype uint16, vouched bool) (rrs []dns.RR, nxdomain bool, err error) {
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn(owner), qtype)
 	q.Id = 0
@@ -177,8 +179,9 @@ func (d *DoH) askOwner(ctx context.Context, owner string, qtype uint16) (rrs []d
 		return nil, false, ErrLookup
 	}
 	// The answer counts only if the resolver vouches for it, a name error
-	// as much as records.
-	if !m.AuthenticatedData {
+	// as much as records, unless the caller asked for a name no signed zone
+	// answers for.
+	if vouched && !m.AuthenticatedData {
 		return nil, false, ErrNotValidated
 	}
 	if m.Rcode == dns.RcodeNameError {
@@ -260,8 +263,13 @@ func (d *DoH) NameServers(ctx context.Context, zone names.Name) ([]names.Name, e
 // under name. A record that does not have that name as its owner does not
 // count (askOwner keeps only those), so an address record of a wildcard that
 // covers it, or a delegation of a name above it, is no delegation of it.
+// The answer comes from red, to which the name is delegated, and the
+// delegation is unsigned, so no resolver can vouch for it and none is asked
+// to (SPEC §8): a forged answer here can make a wildcard active whose
+// certificate then cannot be obtained, and nothing more, since what binds
+// issuance is the CAA record in the signed zone.
 func (d *DoH) ChallengeNameServers(ctx context.Context, name names.Name) ([]names.Name, error) {
-	rrs, nxd, err := d.askOwner(ctx, "_acme-challenge."+name.String(), dns.TypeNS)
+	rrs, nxd, err := d.askOwner(ctx, "_acme-challenge."+name.String(), dns.TypeNS, false)
 	return nsNames(rrs, nxd, err)
 }
 
