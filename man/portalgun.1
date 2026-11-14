@@ -495,6 +495,10 @@ It looks at pushes that are pending or refused, grants past half their life,
 reports that are missing, old or not the portal's, portals that have been
 disconnected for more than three days, certificates near their end, and the
 DNS records of the zone and of each active name.
+For an active wildcard these are the CAA records at its label and the
+delegation of its challenge name, whose name servers must be exactly
+.BR tunnel.\fIzone\fB ,
+each reported on its own line.
 It gives its lines to the
 .B \-\-notify
 program on standard input, and exits with status 1 when it has any.

@@ -128,3 +128,21 @@ func TestManPagesArePlain(t *testing.T) {
 		}
 	}
 }
+
+// Proves SPEC §8 (wildcards, "Standing rules" and "what building steps C3 to
+// C5 settled"): the page of portal-blue names each alarm that wildcards
+// added, by the words on its line, and the rules of map and unmap that an
+// operator relies on.
+func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
+	page := manText(t, "portal-blue.1")
+	for _, want := range []string{
+		"mappings unread", "mappings unsaved", "owner taken", "owner unknown",
+		"certificate name", "every fifteen seconds",
+		"the wildcard's account", "root and the service's own account can unmap",
+		"is served only while it is mapped",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+}

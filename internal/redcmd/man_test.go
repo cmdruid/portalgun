@@ -73,3 +73,19 @@ func TestManPageHoldsTheUsage(t *testing.T) {
 		}
 	}
 }
+
+// Proves SPEC §8 ("Where the responder listens"): the page of portal-red
+// holds the file that the unit reads for the responder's address, the line
+// in it, port 53 and the refusal of `red upgrade` for a host prepared before
+// the responder existed.
+func TestManPageHoldsWhereTheResponderListens(t *testing.T) {
+	page := manText(t, "portal-red.8")
+	for _, want := range []string{
+		"/etc/portal-red/dns.conf", "PORTAL_RED_DNS=", "--listen-dns",
+		"UDP and TCP", "portalgun red init again", "portalgun red upgrade refuses",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+}

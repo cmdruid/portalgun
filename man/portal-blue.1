@@ -745,6 +745,68 @@ The same check stops serving any other name with an owner whose port another
 account has taken, until the owner is back, and raises the alarm.
 .B names
 shows a mapped random name with its port, as served.
+.SH ALARMS
+A line given to the program of
+.B \-\-alarm
+is
+.B "portal\-blue alarm: "
+followed by a kind and, where one applies, a detail.
+A cause that lasts is raised again after a day, and no kind is raised twice
+within an hour.
+These are the alarms that wildcards added.
+.TP
+.B certificate \fIname
+A certificate has less than two days left, or its last three attempts failed.
+For a wildcard the name is the wildcard,
+.BR *.apps.example.test ,
+and its certificate is obtained by the DNS challenge, which the public host
+answers.
+Look at the last error that
+.B names
+and
+.B "portalgun status"
+show.
+On the admin host run
+.B "portalgun check"
+and
+.BR "portalgun name verify" :
+the delegation of
+.B _acme\-challenge
+under the wildcard must be exactly the tunnel's name server, and the CAA
+record the one that was printed.
+On the public host, red must run with
+.B \-\-listen\-dns
+and port 53 must be open over UDP and TCP.
+Nothing else needs doing; blue tries again by itself.
+.TP
+.B mappings unread
+The file of mappings could not be read at start.
+Blue serves no random name, and each stays closed until it is mapped again.
+Look at the permissions and the disk of the state directory, then
+.B map
+the names again.
+.TP
+.B mappings unsaved
+A mapping that has ended could not be saved, so it would come back if the
+service restarted.
+Free the disk or repair the state directory, and do not restart the service
+until it can write again.
+.TP
+.B owner taken \fIname
+Another account takes connections on the port of a name that has an owner,
+so blue stopped serving the name and closed its connections.
+A mapping to that port is dropped.
+Find out who runs the service on the port.
+Map the name again once the owner's service is back, or ask the admin for a
+port that is the owner's.
+.TP
+.B owner unknown
+Blue could not tell who takes connections on a port, because the machine's
+sockets could not be read or the check did not finish in time, and it changed
+nothing in that pass.
+It looks again every fifteen seconds.
+If it lasts, look at the load on the machine and at what holds a port open
+without answering.
 .SH FILES
 .TP
 .I /var/lib/portal\-blue

@@ -115,6 +115,23 @@ Where
 leaves pushed files for the service.
 The default of
 .BR \-\-spool .
+.TP
+.I /etc/portal\-red/dns.conf
+Read by the unit, not by
+.BR portal\-red .
+One line,
+.BI PORTAL_RED_DNS= address :53\fR,
+gives the address for
+.BR \-\-listen\-dns .
+The operator writes it on the host and restarts the service.
+Without the file red answers no DNS, and wildcards get no certificates.
+Port 53 must be open over UDP and TCP in the host's firewall.
+A host prepared before the responder existed lacks the unit and the firewall
+rules for it: its operator runs
+.B portalgun red init
+again, because
+.B portalgun red upgrade
+refuses such a host.
 .SH EXIT STATUS
 .TP
 .B 0
