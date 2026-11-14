@@ -7,8 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 // Eventually calls cond repeatedly, a few milliseconds apart, until it
@@ -27,12 +31,47 @@ func RepoRoot() (string, error) {
 
 // DNS is a resolver for tests. It answers every address question for any name
 // with 127.0.0.1, answers every other question with no records and no error,
-// and listens on a loopback UDP and TCP port chosen by the system.
+// and listens on a loopback UDP and TCP port chosen by the system. It holds no
+// TXT record of its own; a name registered with ForwardTXT has its TXT
+// questions put to a responder.
 type DNS struct {
 	// Addr is the resolver's address, as "127.0.0.1:port".
 	Addr string
 
 	stop func() error
+
+	mu     sync.RWMutex
+	routes map[string]string // lower-case fully qualified name -> responder address
+}
+
+// ForwardTXT makes the resolver put the TXT questions for name to the
+// responder at addr, over TCP, and relay its answer's code and records. It
+// returns the function that removes the registration. A registered name that
+// the responder cannot be reached for is answered with a server failure.
+// It is safe to call while the resolver serves, and while other tests use it.
+func (d *DNS) ForwardTXT(name, addr string) (remove func()) {
+	name = strings.ToLower(dns.Fqdn(name))
+	d.mu.Lock()
+	if d.routes == nil {
+		d.routes = make(map[string]string)
+	}
+	d.routes[name] = addr
+	d.mu.Unlock()
+	return func() {
+		d.mu.Lock()
+		if d.routes[name] == addr {
+			delete(d.routes, name)
+		}
+		d.mu.Unlock()
+	}
+}
+
+// route returns where the TXT questions for name go.
+func (d *DNS) route(name string) (string, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	a, ok := d.routes[strings.ToLower(name)]
+	return a, ok
 }
 
 // StartDNS starts a DNS.

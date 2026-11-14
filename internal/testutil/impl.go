@@ -91,16 +91,33 @@ func startDNS() (*DNS, error) {
 		return nil, err
 	}
 	addr := pc.LocalAddr().String()
+	d := &DNS{Addr: addr}
 	mux := dns.NewServeMux()
 	mux.HandleFunc(".", func(w dns.ResponseWriter, r *dns.Msg) {
 		m := new(dns.Msg)
 		m.SetReply(r)
 		for _, q := range r.Question {
-			if q.Qtype == dns.TypeA {
+			switch q.Qtype {
+			case dns.TypeA:
 				m.Answer = append(m.Answer, &dns.A{
 					Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 1},
 					A:   net.IPv4(127, 0, 0, 1),
 				})
+			case dns.TypeTXT:
+				target, ok := d.route(q.Name)
+				if !ok {
+					break
+				}
+				fq := new(dns.Msg)
+				fq.SetQuestion(q.Name, dns.TypeTXT)
+				c := &dns.Client{Net: "tcp", Timeout: 3 * time.Second}
+				in, _, err := c.Exchange(fq, target)
+				if err != nil {
+					m.Rcode = dns.RcodeServerFailure
+					break
+				}
+				m.Rcode = in.Rcode
+				m.Answer = append(m.Answer, in.Answer...)
 			}
 		}
 		_ = w.WriteMsg(m)
@@ -112,7 +129,6 @@ func startDNS() (*DNS, error) {
 	go func() { _ = udp.ActivateAndServe() }()
 	go func() { _ = tcp.ActivateAndServe() }()
 	up.Wait()
-	d := &DNS{Addr: addr}
 	d.stop = func() error {
 		e1 := udp.Shutdown()
 		e2 := tcp.Shutdown()
