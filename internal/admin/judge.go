@@ -322,11 +322,16 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	}
 	if rep != nil {
 		for _, c := range rep.Certificates {
+			// A wildcard's certificate is named as it is issued, "*.<name>".
+			cn := c.Name
+			if c.Wildcard {
+				cn = "*." + cn
+			}
 			if c.NotAfter != 0 && c.NotAfter-now < certMinLeft {
-				add("the certificate for " + c.Name + " has less than two days left")
+				add("the certificate for " + cn + " has less than two days left")
 			}
 			if c.Failures >= certMaxFailures {
-				text := "the certificate for " + c.Name + " has failed three attempts or more in a row"
+				text := "the certificate for " + cn + " has failed three attempts or more in a row"
 				if c.LastError != "" {
 					text += ", " + outside(c.LastError)
 				}

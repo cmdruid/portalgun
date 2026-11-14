@@ -466,6 +466,16 @@ func TestCheckReportRules(t *testing.T) {
 				r.Certificates[0].Failures, r.Certificates[0].LastError = 3, "the authority said no"
 			})
 		}, []string{"portal b1: the certificate for app.example.test has failed three attempts or more in a row, reported [the authority said no]"}},
+		// Proves SPEC §5, §9: a wildcard's certificate is judged as a name's is, and the finding names it as the wildcard "*.<label>.<zone>", so that it is not taken for a static name's of the same label.
+		{"wildcard certificate", func(w *world) {
+			w.refresh("b1", func(r *grant.Report) {
+				r.Certificates = append(r.Certificates,
+					grant.Certificate{Name: "app.example.test", Wildcard: true, NotAfter: r.Time + 100_000, Failures: 3, LastError: "the challenge failed"})
+			})
+		}, []string{
+			"portal b1: the certificate for *.app.example.test has less than two days left",
+			"portal b1: the certificate for *.app.example.test has failed three attempts or more in a row, reported [the challenge failed]",
+		}},
 		// Proves SPEC §9: red's word that a portal has been disconnected for four days is a finding.
 		{"disconnected", func(w *world) {
 			w.entries["b2"].connected = false
