@@ -32,18 +32,6 @@ type Socket struct {
 	UID        uint32
 }
 
-// The states of a row that blue's rules read (the kernel's numbering).
-const (
-	// TCPEstablished is a connected socket, one waiting in its listener's
-	// queue to be accepted included.
-	TCPEstablished uint8 = 0x01
-	// TCPTimeWait is a socket of a connection both ends have closed, kept
-	// for a while by the kernel with no owner.
-	TCPTimeWait uint8 = 0x06
-	// TCPListen is a listening socket.
-	TCPListen uint8 = 0x0A
-)
-
 // The kernel's tables of TCP sockets (SPEC §6, "Before phase B is built",
 // Tested: blue can read them under its unit's confinement).
 //
