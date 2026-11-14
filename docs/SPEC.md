@@ -2719,7 +2719,7 @@ phases C and K follow these.
   upgrade`, which keeps its keys.
 
 *Proposed for the first wildcard (plan step C2), where §10 names no
-message.*
+message.* Confirmed by the owner (2026-11-14).
 
 - **Three messages on the tunnel's control stream,** beside those of §10.
   Blue to red, `challenge`: one value, 43 characters of the base64url
@@ -2741,7 +2741,7 @@ message.*
   name, is refused. An empty answer and a refusal carry what makes a
   resolver stop asking and nothing more.
 
-*Proposed for names under a wildcard (plan steps C3 to C5).*
+*Proposed for names under a wildcard (plan steps C3 to C5).* Confirmed by the owner (2026-11-14).
 
 - **The grant gains the wildcard's account,** by name and number, beside
   its label; a grant with a wildcard and no account is not valid. **The
@@ -2787,7 +2787,7 @@ message.*
   asking the kernel about one connection directly.
 
 *Proposed: what building steps C3 to C5 settled (2026-11-14),* where the
-points above are silent.
+points above are silent. Confirmed by the owner (2026-11-14).
 
 - **The pass over owners.** Every fifteen seconds blue reads the kernel's
   tables of sockets once and checks every port that a name with an owner
@@ -2834,7 +2834,7 @@ points above are silent.
   those this version needs.** A host prepared before the responder
   existed is prepared again with `red init`.
 
-*Proposed: a wildcard's life over time (plan step C6, 2026-11-14).*
+*Proposed: a wildcard's life over time (plan step C6, 2026-11-14).* Confirmed by the owner (2026-11-14).
 
 - **A value is sent again when the tunnel comes back.** If the tunnel
   ends after blue offered a value and before red confirmed it, blue waits
@@ -2874,8 +2874,8 @@ only for wildcards already in a grant.
   connected portal holds, by that portal's offering. Every other name is
   refused, and every limit stands; no answer is larger than its question
   by more than the one record, whatever the label.
-- **Proposed: the challenge name's name servers are taken without the
-  resolver's vouching.** Found on the real machines next: `name verify`
+- **Proposed, then confirmed by the owner (2026-11-14): the challenge
+  name's name servers are taken without the resolver's vouching.** Found on the real machines next: `name verify`
   required every answer to be validated, and this one cannot be. The
   name is delegated to red by an unsigned delegation, so its answer is in
   no signed zone. Every other lookup (the address, the CAA record, the
@@ -2887,7 +2887,7 @@ only for wildcards already in a grant.
   wildcard yet. *What it gains beside verification.* An asker can no
   longer tell which labels are wildcards by which questions are refused.
 
-*Proposed: whose a connection is, before it is accepted (2026-11-14).*
+*Proposed: whose a connection is, before it is accepted (2026-11-14).* Confirmed by the owner (2026-11-14).
 Found on the real machines: `map` was refused about one time in five.
 
 - **Until a service accepts a connection, the kernel does not say whose
@@ -2909,7 +2909,7 @@ Found on the real machines: `map` was refused about one time in five.
   open, so its other end is never one of them.
 
 *Proposed: the responder's limits after its review (2026-11-14),*
-replacing "The responder's limits" above. The review from the internet
+replacing "The responder's limits" above. Confirmed by the owner (2026-11-14). The review from the internet
 showed that someone who forges a validator's address could stop a
 certificate from being issued: the forged questions used up the
 address's share, the validator was told to come back by TCP, and its TCP
@@ -2953,7 +2953,7 @@ second too.
 
 *Proposed: the owner is checked at every connection (2026-11-14),*
 replacing "How often a port's owner is checked, for now" and the pass
-over owners above, after the reviews of phase C.
+over owners above, after the reviews of phase C. Confirmed by the owner (2026-11-14).
 
 An independent reader went through this design before it was built and
 changed it: the sign of "not accepted yet" is the inode, not an owner of
