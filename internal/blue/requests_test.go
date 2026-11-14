@@ -202,7 +202,7 @@ func TestSocketTableFlooded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the flooded table: %v", err)
 	}
-	if len(socks) != 1 || portRule(socks, 631, near, 0) != portYours {
+	if len(socks) != 1 || portRule(socks, 631, near, 1003) != portUnaccepted {
 		t.Fatalf("kept %d rows: %v", len(socks), socks)
 	}
 	bad := floodedTable(140000, tcp4Listen, tcp4Taken, "  99: not a row")
@@ -249,6 +249,13 @@ func TestPortRule(t *testing.T) {
 	taken := func(uid uint32) Socket {
 		return Socket{Addr: addr("127.0.0.1"), Port: 8080, Remote: addr("127.0.0.1"), RemotePort: 50000, State: TCPEstablished, UID: uid}
 	}
+	// lingering is a row of an older connection between the same two ends,
+	// in TIME_WAIT, as the kernel writes it (owner 0).
+	lingering := func(uid uint32) Socket {
+		s := taken(uid)
+		s.State = TCPTimeWait
+		return s
+	}
 	// blueEnd is blue's own end of it.
 	blueEnd := Socket{Addr: addr("127.0.0.1"), Port: 50000, Remote: addr("127.0.0.1"), RemotePort: 8080, State: TCPEstablished, UID: selfUID}
 	l := func(a string, uid uint32) Socket { return listening(a, 8080, uid) }
@@ -288,8 +295,24 @@ func TestPortRule(t *testing.T) {
 		{"mapped", []Socket{l("::", me), {Addr: addr("::ffff:127.0.0.1"), Port: 8080, Remote: addr("::ffff:127.0.0.1"), RemotePort: 50000, State: TCPEstablished, UID: me}}, me, portYours},
 		// Proves SPEC §6 (review of phase B): two rows for the other end, one of another account, refuse.
 		{"two rows, one another's", []Socket{taken(me), taken(other)}, me, portNotYours},
-		// Proves SPEC §6 (review of phase B): a row of a socket that no longer has an owner (the kernel writes 0, as for a socket in TIME_WAIT) refuses.
-		{"no owner", []Socket{l("127.0.0.1", me), taken(0)}, me, portNotYours},
+		// Proves SPEC §6: the other end of blue's connection with no owner yet (the kernel writes 0 while it waits to be accepted, as for root's) is not known: neither yours nor another's.
+		{"no owner yet", []Socket{l("127.0.0.1", me), taken(0), blueEnd}, me, portUnaccepted},
+		// Proves SPEC §6: a row with no owner yet and another account's row for the other end refuse at once.
+		{"no owner and another's", []Socket{taken(0), taken(other)}, me, portNotYours},
+		// Proves SPEC §6: another account's row and a row with no owner yet refuse at once, in the other order too.
+		{"another's and no owner", []Socket{taken(other), taken(0)}, me, portNotYours},
+		// Proves SPEC §6: a row of the asker's beside one with no owner yet is not yet known: the tables are read again.
+		{"the asker's and no owner", []Socket{taken(me), taken(0)}, me, portUnaccepted},
+		// Proves SPEC §6: 0 is never taken for the asker: root never asks, and a row with no owner is not surely root's.
+		{"asker 0", []Socket{taken(0)}, 0, portUnaccepted},
+		// Proves SPEC §6: a lingering TIME_WAIT row of an older connection between the same two ends is not read: beside the asker's row, the asker's.
+		{"lingering TIME_WAIT, the asker's", []Socket{lingering(0), taken(me), blueEnd}, me, portYours},
+		// Proves SPEC §6: a lingering TIME_WAIT row alone is not the connection's other end: unseen, never passed.
+		{"lingering TIME_WAIT alone", []Socket{l("127.0.0.1", me), lingering(0)}, me, portUnseen},
+		// Proves SPEC §6: a lingering TIME_WAIT row beside another account's row does not help: refused.
+		{"lingering TIME_WAIT, another's", []Socket{lingering(0), taken(other)}, me, portNotYours},
+		// Proves SPEC §6: a lingering TIME_WAIT row beside a row with no owner yet: not known.
+		{"lingering TIME_WAIT, no owner", []Socket{lingering(0), taken(0)}, me, portUnaccepted},
 		// Proves SPEC §6: listeners on other ports do not count, either way.
 		{"other ports", []Socket{l("127.0.0.1", me), taken(me), listening("0.0.0.0", 8081, other)}, me, portYours},
 		// Proves SPEC §6: nothing read at all is not found.

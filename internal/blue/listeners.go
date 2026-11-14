@@ -37,6 +37,9 @@ const (
 	// TCPEstablished is a connected socket, one waiting in its listener's
 	// queue to be accepted included.
 	TCPEstablished uint8 = 0x01
+	// TCPTimeWait is a socket of a connection both ends have closed, kept
+	// for a while by the kernel with no owner.
+	TCPTimeWait uint8 = 0x06
 	// TCPListen is a listening socket.
 	TCPListen uint8 = 0x0A
 )
@@ -69,13 +72,19 @@ const (
 	rowsPerLook = 4096
 )
 
-// The check of the port (portCheck): how many times the tables are read
-// for the row of blue's connection, and how long the connection may take
-// by default.
+// The check of the port (portCheck): in how many readings of the tables
+// the row of blue's connection may go unseen; how many readings there are
+// at most in all, and how long blue pauses between two of them, while that
+// row has no owner yet (portUnaccepted); and how long the connection may
+// take by default, its acceptance included. With these, a service has
+// about a second (19 pauses of 50 ms, between 20 readings) to accept blue's
+// connection, and never more than the connection's own wait.
 const (
-	portReadings     = 5
-	defaultPortWait  = 2 * time.Second
-	loopbackAddrText = "127.0.0.1"
+	portReadings       = 5
+	portAcceptReadings = 20
+	portAcceptPause    = 50 * time.Millisecond
+	defaultPortWait    = 2 * time.Second
+	loopbackAddrText   = "127.0.0.1"
 )
 
 // errSocketTable is a table of sockets that could not be read, or holds a
@@ -243,6 +252,12 @@ const (
 	portYours
 	// portNotYours: another account's socket took blue's connection.
 	portNotYours
+	// portUnaccepted: the other end of blue's connection is in the tables
+	// with no owner (the kernel writes 0): the connection waits in its
+	// listener's queue to be accepted, or root's socket took it. Who has
+	// the port is not known yet, so the tables are read again, after a
+	// pause, while the connection stays open.
+	portUnaccepted
 )
 
 // portRule is the rule of who may ask for a name for a port, over one
@@ -253,36 +268,53 @@ const (
 // that connection. The other end of that connection, the row whose local
 // address and port are 127.0.0.1:port (or the same mapped into IPv6) and
 // whose remote address and port are near, must be the asker's. That socket
-// was made by the listener that took the connection and carries its
-// owner's number, while it waits to be accepted too. No other row can pass
-// for it: another account would need a socket with exactly those four
-// values, and it can neither bind 127.0.0.1:port while the owner's
-// listener holds it (the kernel refuses the address in use, and shares a
-// port with SO_REUSEPORT only between sockets of one account) nor make a
-// second socket of a pair of ends already in use by blue's connection.
-// Every such row must be the asker's; with none, the answer is
-// portUnseen. Only that socket is judged: a socket listening on another
-// address of the port never takes blue's connection, and what is listening
-// is not read at all. The answer does not rest on the reading being
-// complete, since a row passed over only makes the answer portUnseen. It is
-// a pure function.
+// was made by the listener that took the connection, but it carries its
+// owner's number only once the service has accepted it: while it waits in
+// the listener's queue, the kernel writes 0 for its owner, as it does for
+// root's sockets and for a socket no descriptor holds any more. So a row
+// with 0 says nothing of who has the port, and asks for another reading
+// (portUnaccepted), whoever asks: root never asks for a name and is never
+// a name's account, so 0 is never taken for the asker. A row in TIME_WAIT is not read at all:
+// blue's connection is open, so its other end cannot be in TIME_WAIT, and
+// such a row is a lingering one of an older connection between the same
+// two ends (it has no owner either). No other row can pass for the other
+// end: another account would need a socket with exactly those four values,
+// and it can neither bind 127.0.0.1:port while the owner's listener holds
+// it (the kernel refuses the address in use, and shares a port with
+// SO_REUSEPORT only between sockets of one account) nor make a second
+// socket of a pair of ends already in use by blue's connection. So a row
+// with another account's number (not 0) refuses at once (portNotYours); a
+// row with 0 and none of another account makes the answer portUnaccepted;
+// and only rows that are all the asker's make it portYours. With none, the
+// answer is portUnseen. Only that socket is judged: a socket listening on
+// another address of the port never takes blue's connection, and what is
+// listening is not read at all. The answer does not rest on the reading
+// being complete, since a row passed over only makes the answer portUnseen
+// or portUnaccepted. It is a pure function.
 func portRule(socks []Socket, port int, near netip.AddrPort, asker uint32) portAnswer {
 	lo := netip.AddrFrom4([4]byte{127, 0, 0, 1})
-	found := false
+	found, unowned := false, false
 	for _, s := range socks {
-		if s.State == TCPListen || s.Port != port || s.Addr.Unmap() != lo ||
+		if s.State == TCPListen || s.State == TCPTimeWait || s.Port != port || s.Addr.Unmap() != lo ||
 			s.RemotePort != int(near.Port()) || s.Remote.Unmap() != near.Addr().Unmap() {
 			continue
 		}
-		if s.UID != asker {
+		switch s.UID {
+		case 0:
+			unowned = true
+		case asker:
+			found = true
+		default:
 			return portNotYours
 		}
-		found = true
 	}
-	if !found {
-		return portUnseen
+	switch {
+	case unowned:
+		return portUnaccepted
+	case found:
+		return portYours
 	}
-	return portYours
+	return portUnseen
 }
 
 // The reasons portCheck gives for the log; fixed words.
@@ -291,6 +323,9 @@ const (
 	portReasonUnread  = "sockets unread"
 	portReasonUnseen  = "the connection not found in the tables"
 	portReasonNotMine = "port not yours"
+	// portReasonUnaccepted: the other end of blue's connection never had an
+	// owner while blue waited (portUnaccepted).
+	portReasonUnaccepted = "the connection was not taken by an account in time"
 )
 
 // portReasonUnfinished is the reason checkPorts gives a port whose check
@@ -299,15 +334,17 @@ const portReasonUnfinished = "the check did not finish in time"
 
 // portCheck judges whether the socket that takes blue's connection to port is asker's (portRule):
 // it connects to 127.0.0.1:port by dial within wait, reads the tables by
-// sockets up to portReadings times while the connection is open, and closes
-// the connection having sent nothing. It returns true, or false and the
-// reason. Nothing taking the connection in time, a reading that fails, or
-// the connection's other end never seen, refuse. It is checkPorts for one
-// port.
+// sockets while the connection is open (up to portReadings times while the
+// connection's other end is unseen; while it has no owner yet, after a
+// pause of portAcceptPause each time, up to portAcceptReadings times and
+// within wait), and closes the connection having sent nothing. It returns
+// true, or false and the reason. Nothing taking the connection in time, a
+// reading that fails, the connection's other end never seen, or never
+// with an owner, refuse. It is checkPorts for one port.
 func portCheck(ctx context.Context, dial func(context.Context, int) (net.Conn, error),
 	sockets func() ([]Socket, error), wait time.Duration, port int, asker uint32) (bool, string) {
 	at := ownedPort{port: port, uid: asker}
-	res, _ := checkPorts(ctx, ctx, dial, filtered(sockets), wait, 1, []ownedPort{at})
+	res, _ := checkPorts(ctx, ctx, dial, filtered(sockets), pauseFor(portAcceptPause), wait, 1, []ownedPort{at})
 	return res[at] == "", res[at]
 }
 
@@ -373,16 +410,23 @@ func openPort(ctx context.Context, dial func(context.Context, int) (net.Conn, er
 // the owners runs it (ownersPass): it opens a connection to each port once,
 // by workers side by side, each opening within wait and none begun or
 // waited for once dialCtx has ended; then, with every connection open, it
-// reads the tables once for all of them, and again (up to portReadings
-// readings in all) only for those whose connection's other end was not
-// seen; then it closes every connection, having sent nothing. Each reading
-// keeps only the rows portRule looks at for the ports still to judge: the
-// rows whose remote end is one of blue's own connections. Its answer for each of ats is the reason portCheck would
-// give, "" for yours; a port whose check did not finish, its opening cut
-// short by dialCtx or its readings by readCtx, has portReasonUnfinished. It
-// also returns the ports whose opening was slow (portOpening.slow).
+// reads the tables once for all of them, and again only for those not yet
+// judged: at once for a connection whose other end was not seen (at most
+// portReadings unseen readings for each), and after a pause (pause, of
+// portAcceptPause in production) when one's other end has no owner yet
+// (portUnaccepted), so that its service has time to accept it. The
+// readings are at most portAcceptReadings in all, and none follows a pause
+// that wait (from the end of the openings on) or readCtx cut short; then
+// it closes every connection, having sent nothing. Each reading keeps only
+// the rows portRule looks at for the ports still to judge: the rows whose
+// remote end is one of blue's own connections. Its answer for each of ats
+// is the reason portCheck would give, "" for yours; a port whose check did
+// not finish, its opening cut short by dialCtx or its readings by readCtx,
+// has portReasonUnfinished, and one whose other end never had an owner,
+// portReasonUnaccepted. It also returns the slow ports: those whose
+// opening was slow (portOpening.slow), and those never accepted.
 func checkPorts(dialCtx, readCtx context.Context, dial func(context.Context, int) (net.Conn, error),
-	sockets tableReader, wait time.Duration, workers int, ats []ownedPort) (map[ownedPort]string, map[int]bool) {
+	sockets tableReader, pause func(context.Context) bool, wait time.Duration, workers int, ats []ownedPort) (map[ownedPort]string, map[int]bool) {
 	index := map[int]int{}
 	var ports []int
 	for _, at := range ats {
@@ -434,8 +478,21 @@ func checkPorts(dialCtx, readCtx context.Context, dial func(context.Context, int
 		}
 		pending = append(pending, at)
 	}
-	for range portReadings {
+	// unseen counts, for each port still to judge, the readings that did not
+	// find its connection's other end; unowned says whether the last one
+	// found it with no owner yet. A port with no owner yet is read again
+	// after a pause, while the connection stays open, within wait (its
+	// connection's own wait, measured from now) and at most
+	// portAcceptReadings readings in all.
+	unseen := map[ownedPort]int{}
+	unowned := map[ownedPort]bool{}
+	acceptCtx, cancelAccept := context.WithTimeout(readCtx, wait)
+	defer cancelAccept()
+	for reading := 0; reading < portAcceptReadings; reading++ {
 		if len(pending) == 0 || readCtx.Err() != nil {
+			break
+		}
+		if slices.ContainsFunc(pending, func(at ownedPort) bool { return unowned[at] }) && !pause(acceptCtx) {
 			break
 		}
 		q := &tableQuery{ports: map[int]bool{}, near: map[netip.AddrPort]bool{}}
@@ -463,19 +520,54 @@ func checkPorts(dialCtx, readCtx context.Context, dial func(context.Context, int
 				res[at] = ""
 			case portNotYours:
 				res[at] = portReasonNotMine
+			case portUnaccepted:
+				unowned[at] = true
+				still = append(still, at)
 			default:
+				unowned[at] = false
+				if unseen[at]++; unseen[at] >= portReadings {
+					res[at] = portReasonUnseen
+					continue
+				}
 				still = append(still, at)
 			}
 		}
 		pending = still
 	}
 	for _, at := range pending {
-		res[at] = portReasonUnseen
-		if readCtx.Err() != nil {
+		switch {
+		case readCtx.Err() != nil:
 			res[at] = portReasonUnfinished
+		case unowned[at]:
+			res[at] = portReasonUnaccepted
+		default:
+			res[at] = portReasonUnseen
+		}
+	}
+	// A port whose connection was never accepted kept the readings waiting:
+	// it is slow, as one whose opening waited its whole time.
+	for at, why := range res {
+		if why == portReasonUnaccepted {
+			slow[at.port] = true
 		}
 	}
 	return res, slow
+}
+
+// pauseFor is the pause between two readings of the tables (checkPorts):
+// it waits d on the machine's steady clock, and says false at once if ctx
+// ends first.
+func pauseFor(d time.Duration) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		}
+	}
 }
 
 // dialLoopback connects to 127.0.0.1:port, as the forwarder does.
@@ -544,7 +636,7 @@ func (p *portal) portYours(port int, asker uint32) (bool, string) {
 	sockets, dial, wait := p.portPieces()
 	at := ownedPort{port: port, uid: asker}
 	ctx := context.Background()
-	res, _ := checkPorts(ctx, ctx, dial, sockets, wait, 1, []ownedPort{at})
+	res, _ := checkPorts(ctx, ctx, dial, sockets, pauseFor(portAcceptPause), wait, 1, []ownedPort{at})
 	return res[at] == "", res[at]
 }
 

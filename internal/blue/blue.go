@@ -238,8 +238,11 @@ type Config struct {
 	// LocalAddr must be a *net.TCPAddr. Nil means a real TCP connection.
 	DialPort func(ctx context.Context, port int) (net.Conn, error)
 	// PortWait is how long the connection may take; then nothing takes
-	// connections on the port and the request is refused. Zero means two
-	// seconds.
+	// connections on the port and the request is refused. It also bounds,
+	// from the end of the connection, how long blue reads the tables again
+	// while the connection's other end has no owner yet (not accepted):
+	// then the request is refused, and the pass of the owners holds the
+	// name as an owner not known. Zero means two seconds.
 	PortWait time.Duration
 
 	// ConfirmAfter is how long after blue last served a link's

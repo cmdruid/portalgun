@@ -630,3 +630,142 @@ func TestOwnersPassBounded(t *testing.T) {
 		t.Fatal("the mapping of the port that passed to another account was not ended by the next pass")
 	}
 }
+
+// unacceptedFor is a reading of w's tables in which the other ends of
+// blue's connections have no owner (the kernel writes 0, as while they wait
+// to be accepted) in the first n readings, and the listener's owner after.
+// It counts the readings.
+func unacceptedFor(w *requestWorld, n int, reads *int) func() ([]Socket, error) {
+	return func() ([]Socket, error) {
+		*reads++
+		socks, err := w.sockets()
+		if err != nil || *reads > n {
+			return socks, err
+		}
+		for i := range socks {
+			if socks[i].State != TCPListen {
+				socks[i].UID = 0
+			}
+		}
+		return socks, nil
+	}
+}
+
+// Proves SPEC §6: while the other end of blue's connection has no owner
+// yet (not yet accepted), the tables are read again after a pause, with
+// the connection open: the owner seen in a later reading passes; never
+// seen within portAcceptReadings readings (19 pauses), or within the
+// connection's wait, refuses as not taken in time, never as another
+// account's, and the port is slow. Another account's number seen after 0
+// refuses at once.
+func TestCheckPortsWaitsForAccept(t *testing.T) {
+	w := &requestWorld{conns: map[int]Socket{}}
+	w.socks.Store(&[]Socket{listening("127.0.0.1", 8080, ownerUID)})
+	at := ownedPort{port: 8080, uid: ownerUID}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		what     string
+		unowned  int // readings with no owner
+		pauses   int // pauses the wait allows, -1 for any
+		reason   string
+		reads    int
+		paused   int
+		slowPort bool
+	}{
+		{"accepted at once", 0, -1, "", 1, 0, false},
+		{"accepted after three readings", 3, -1, "", 4, 3, false},
+		{"accepted in the last reading", portAcceptReadings - 1, -1, "", portAcceptReadings, portAcceptReadings - 1, false},
+		{"never accepted", 1000, -1, portReasonUnaccepted, portAcceptReadings, portAcceptReadings - 1, true},
+		{"the wait ends first", 1000, 2, portReasonUnaccepted, 3, 3, true},
+	} {
+		reads, paused := 0, 0
+		pause := func(context.Context) bool {
+			paused++
+			return tc.pauses < 0 || paused <= tc.pauses
+		}
+		res, slow := checkPorts(ctx, ctx, w.dial, filtered(unacceptedFor(w, tc.unowned, &reads)), pause, time.Minute, 1, []ownedPort{at})
+		if res[at] != tc.reason || reads != tc.reads || paused != tc.paused || slow[8080] != tc.slowPort {
+			t.Errorf("%s: %q after %d readings and %d pauses, slow %v", tc.what, res[at], reads, paused, slow[8080])
+		}
+	}
+	// No owner, then another account's number: refused at once.
+	reads := 0
+	unowned := unacceptedFor(w, 2, &reads)
+	other := func() ([]Socket, error) {
+		socks, err := unowned()
+		for i := range socks {
+			if socks[i].State != TCPListen && reads > 2 {
+				socks[i].UID = otherUID
+			}
+		}
+		return socks, err
+	}
+	res, _ := checkPorts(ctx, ctx, w.dial, filtered(other), func(context.Context) bool { return true }, time.Minute, 1, []ownedPort{at})
+	if res[at] != portReasonNotMine || reads != 3 {
+		t.Errorf("no owner, then another's: %q after %d readings", res[at], reads)
+	}
+	if n := w.open(); n != 0 {
+		t.Errorf("%d connections left open", n)
+	}
+}
+
+// Proves SPEC §6: a port whose connection is never accepted does not hold
+// up the others checked with it: they are judged in the first reading,
+// while it alone is read again; it alone is slow.
+func TestCheckPortsUnacceptedAlone(t *testing.T) {
+	w := &requestWorld{conns: map[int]Socket{}}
+	w.socks.Store(&[]Socket{listening("127.0.0.1", 8080, ownerUID), listening("127.0.0.1", 9090, ownerUID)})
+	stuck, fine := ownedPort{port: 8080, uid: ownerUID}, ownedPort{port: 9090, uid: ownerUID}
+	reads := 0
+	var asked [][]int
+	sockets := func(_ context.Context, q *tableQuery) ([]Socket, error) {
+		reads++
+		var ports []int
+		for p := range q.ports {
+			ports = append(ports, p)
+		}
+		slices.Sort(ports)
+		asked = append(asked, ports)
+		socks, _ := w.sockets()
+		for i := range socks {
+			if socks[i].State != TCPListen && socks[i].Port == 8080 {
+				socks[i].UID = 0
+			}
+		}
+		return slices.DeleteFunc(socks, func(s Socket) bool { return !q.keep(s) }), nil
+	}
+	ctx := context.Background()
+	res, slow := checkPorts(ctx, ctx, w.dial, sockets, func(context.Context) bool { return true }, time.Minute, 2, []ownedPort{stuck, fine})
+	if res[fine] != "" || res[stuck] != portReasonUnaccepted || !slow[8080] || slow[9090] {
+		t.Fatalf("%v, slow %v", res, slow)
+	}
+	if reads != portAcceptReadings || !slices.Equal(asked[0], []int{8080, 9090}) || !slices.Equal(asked[1], []int{8080}) {
+		t.Fatalf("%d readings, asked %v", reads, asked)
+	}
+}
+
+// Proves SPEC §6 on this machine's kernel: a connection that waits in its
+// listener's queue, never accepted, is never another account's: the
+// check refuses it as not taken in time (the kernel writes 0 for its
+// owner) or, on a kernel that writes the listener's owner, passes it.
+// Another number never passes.
+func TestPortCheckNeverAccepted(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
+	me := uint32(os.Getuid())
+	if me == 0 {
+		t.Skip("run as root: the kernel's 0 would be this account's own number")
+	}
+	ok, reason := kernelCheck(port, me, time.Minute, readSocketTables)
+	t.Logf("a listener that never accepts: own number %v, %q", ok, reason)
+	if !ok && reason != portReasonUnaccepted {
+		t.Errorf("own number: %v, %q; want passed or not taken in time", ok, reason)
+	}
+	if ok, reason := kernelCheck(port, me+1, time.Minute, readSocketTables); ok || reason == "" {
+		t.Errorf("another number: %v, %q", ok, reason)
+	}
+}

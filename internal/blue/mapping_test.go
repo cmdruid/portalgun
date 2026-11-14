@@ -188,6 +188,8 @@ func TestOwnerStateOf(t *testing.T) {
 		{"tables unread", false, portReasonUnread, ownerUnknown},
 		// Proves SPEC §8: a connection never seen in the tables leaves the owner unknown.
 		{"connection unseen", false, portReasonUnseen, ownerUnknown},
+		// Proves SPEC §8: a connection whose other end never had an owner (not accepted in time, or root's) leaves the owner unknown, never another account.
+		{"connection not accepted", false, portReasonUnaccepted, ownerUnknown},
 	} {
 		if got := ownerStateOf(tc.ok, tc.reason); got != tc.want {
 			t.Errorf("%s: %v; want %v", tc.what, got, tc.want)
@@ -1019,6 +1021,71 @@ func TestOwnersPassUnfinishedHeld(t *testing.T) {
 	}
 	if n := w.log.count(late); n != 1 {
 		t.Fatalf("logged %d times: %q", n, w.log.all())
+	}
+}
+
+// Proves SPEC §8: a port whose connection blue never sees accepted in a
+// whole pass (the kernel writes 0 for the owner of its other end) has an
+// owner not known: the mapping is kept, never ended as taken; its names
+// are held for that pass, with the alarm for unknown owners, and served
+// again when a later pass sees the owner. A map asked for meanwhile is
+// refused as the port not yours, logged as not taken in time.
+func TestOwnersPassUnaccepted(t *testing.T) {
+	var unaccepted atomic.Bool
+	var w *mapWorld
+	w = startMaps(t, func(o *fixtureOpts) {
+		base := o.config
+		o.config = func(c *Config) {
+			base(c)
+			c.PortWait = 100 * time.Millisecond
+			c.Sockets = func() ([]Socket, error) {
+				socks, err := w.sockets()
+				if err == nil && unaccepted.Load() {
+					for i := range socks {
+						if socks[i].State != TCPListen {
+							socks[i].UID = 0
+						}
+					}
+				}
+				return socks, err
+			}
+		}
+	})
+	p := w.blue.impl
+	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
+		t.Fatal(err)
+	}
+	unaccepted.Store(true)
+	p.ownersPass()
+	if len(w.mapped()) != 1 || !w.servingIs() {
+		t.Fatalf("never accepted: %v, %v", w.mapped(), w.blue.Serving())
+	}
+	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 0 || raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 0 {
+		t.Fatalf("an alarm of a port taken: %q", w.log.all())
+	}
+	if raised(w.log, alarmOwner, ownerWordUnknown) != 1 {
+		t.Fatalf("the alarm for unknown owners: %q", w.log.all())
+	}
+	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
+		return strings.Contains(l, "name not served: the connection to its port was not taken by an account in time")
+	}) {
+		t.Fatalf("the log: %q", w.log.all())
+	}
+	if err := w.blue.Map(ownerUID, mustName(t, randB), w.port); !errors.Is(err, ErrPortNotYours) {
+		t.Fatalf("map while never accepted: %v", err)
+	}
+	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
+		return strings.Contains(l, "map refused") && strings.Contains(l, portReasonUnaccepted)
+	}) {
+		t.Fatalf("the refusal's log: %q", w.log.all())
+	}
+	unaccepted.Store(false)
+	p.ownersPass()
+	if len(w.mapped()) != 1 || !w.servingIs(randA, fixedOpen, fixedLink) {
+		t.Fatalf("accepted again: %v, %v", w.mapped(), w.blue.Serving())
+	}
+	if n := w.open(); n != 0 {
+		t.Fatalf("%d connections left open", n)
 	}
 }
 

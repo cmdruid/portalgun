@@ -22,7 +22,9 @@ const (
 	// ownerOther: another account's socket took blue's connection.
 	ownerOther
 	// ownerUnknown: the machine's sockets could not be read, or blue's
-	// connection was never seen in them: who has the port is not known.
+	// connection was never seen in them, or never with an owner (not
+	// accepted in time, or root's: portUnaccepted): who has the port is not
+	// known. Only another account's number, never 0, is ownerOther.
 	ownerUnknown
 )
 
@@ -165,7 +167,7 @@ func (p *portal) ownersPass() {
 	deadline := p.cfg.ownersDeadline()
 	readCtx, cancelRead := context.WithTimeout(context.Background(), deadline)
 	dialCtx, cancelDial := context.WithTimeout(readCtx, deadline/2)
-	res, slow := checkPorts(dialCtx, readCtx, dial, sockets, wait, ownersWorkers, ownersOrder(ats, p.slowPorts))
+	res, slow := checkPorts(dialCtx, readCtx, dial, sockets, pauseFor(portAcceptPause), wait, ownersWorkers, ownersOrder(ats, p.slowPorts))
 	cancelDial()
 	cancelRead()
 	p.slowPorts = slow
@@ -184,6 +186,9 @@ func (p *portal) ownersPass() {
 	// late holds the names held because their check did not finish: they
 	// are logged as a count, above, not one by one.
 	late := map[names.Name]bool{}
+	// unaccepted holds the names held because blue's connection to their
+	// port never had an owner while it waited (portReasonUnaccepted).
+	unaccepted := map[names.Name]bool{}
 	var ends []mapping
 	unknown := false
 	for _, it := range items {
@@ -207,6 +212,7 @@ func (p *portal) ownersPass() {
 			held[it.name] = true
 			taken[it.name] = st == ownerOther
 			late[it.name] = res[it.at] == portReasonUnfinished
+			unaccepted[it.name] = res[it.at] == portReasonUnaccepted && st == ownerUnknown
 			unknown = unknown || st == ownerUnknown
 		}
 	}
@@ -265,6 +271,8 @@ func (p *portal) ownersPass() {
 		if taken[n] {
 			p.log.Warn("name not served: another account takes connections on its port", "name", n.String())
 			p.alarmOwnerOf(ownerWordTaken, n.String())
+		} else if unaccepted[n] {
+			p.log.Warn("name not served: the connection to its port was not taken by an account in time", "name", n.String())
 		} else if !late[n] {
 			p.log.Warn("name not served: the machine's sockets cannot be read to know who takes connections on its port", "name", n.String())
 		}
