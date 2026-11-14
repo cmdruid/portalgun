@@ -66,6 +66,45 @@ func TestSolverTunnelNeverBack(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8 ("A value is sent again when the tunnel comes back ... all within the one wait of ten seconds, which a reconnection does not lengthen"): a send on the tunnel that came back is given what is left of the wait, not the whole wait again: a tunnel whose send never completes ends the attempt at the limit.
+func TestSolverResendWithinTheWait(t *testing.T) {
+	const limit = time.Hour
+	const left = 200 * time.Millisecond
+	f := solverFixture(t, limit)
+	sends := 0
+	gaveUp := make(chan struct{})
+	solver := challengeSolver{p: f.blue.impl, send: func(ctx context.Context, tb *tunnel.Blue, m tunnel.Message) error {
+		sends++
+		if sends == 1 {
+			return tb.Send(ctx, m)
+		}
+		// The tunnel that came back takes nothing.
+		<-ctx.Done()
+		close(gaveUp)
+		return ctx.Err()
+	}}
+	done := make(chan error, 1)
+	go func() { done <- solver.Present(context.Background(), hiveChallenge("token.thumbprint")) }()
+	f.waitChallenge(tunnel.TypeChallenge, 1)
+	f.endTunnel()
+	f.clock.Advance(limit - left)
+	f.nextTunnel()
+	select {
+	case <-gaveUp:
+	case <-time.After(within):
+		t.Fatalf("a send on the tunnel that came back outlasted what was left of the wait (%v)", left)
+	}
+	f.clock.Advance(left)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Present succeeded")
+		}
+	case <-time.After(within):
+		t.Fatal("Present did not fail at the limit")
+	}
+}
+
 // wildRig is the rig of the certificate jobs with a grant in force that
 // holds the wildcard "hive" and a static name.
 func wildRig(t *testing.T) (*magicRig, certSubject) {

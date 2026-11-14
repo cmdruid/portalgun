@@ -233,7 +233,11 @@ func (c *challengeWaits) served(value string) {
 // is served, so that the authority is asked to look only then (SPEC §5).
 // It has no Wait method, so the library makes no propagation check of its
 // own: no DNS question, no listener.
-type challengeSolver struct{ p *portal }
+type challengeSolver struct {
+	p *portal
+	// send sends m on tb; nil means tb.Send. A test's.
+	send func(ctx context.Context, tb *tunnel.Blue, m tunnel.Message) error
+}
 
 // Present sends the challenge's value to red and waits for red's
 // challenge-served for that value, up to Config.ChallengeWait on blue's
@@ -266,10 +270,21 @@ func (s challengeSolver) Present(ctx context.Context, chal acme.Challenge) error
 	// tunnels: it is for the value, not for the tunnel it was sent on.
 	done, end := p.challenges.wait(value)
 	defer end()
+	m := tunnel.Message{Type: tunnel.TypeChallenge, Value: value}
+	sendOn := s.send
+	if sendOn == nil {
+		sendOn = func(ctx context.Context, tb *tunnel.Blue, m tunnel.Message) error { return tb.Send(ctx, m) }
+	}
+	// Each send is given what is left of the one wait, so that a send
+	// that never completes cannot lengthen it.
 	send := func(tb *tunnel.Blue) error {
-		sctx, cancel := context.WithTimeout(ctx, limit)
+		left := limit - (p.clock.Elapsed() - start)
+		if left <= 0 {
+			return context.DeadlineExceeded
+		}
+		sctx, cancel := context.WithTimeout(ctx, left)
 		defer cancel()
-		return tb.Send(sctx, tunnel.Message{Type: tunnel.TypeChallenge, Value: value})
+		return sendOn(sctx, tb, m)
 	}
 	if err := send(tb); err != nil {
 		p.log.Warn("challenge not sent", "reason", "the tunnel did not take it")
