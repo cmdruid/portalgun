@@ -30,7 +30,7 @@ const SecretLen = 43
 const (
 	MaxPayload = 1024 // bytes
 	MaxKeys    = 64   // live keys of one name
-	MaxNames   = 300  // names that may hold keys in one saved state
+	MaxNames   = 40   // names that may hold keys in one saved state: the most names a grant holds
 	MaxTarget  = 8192 // bytes of a request-target that may be a key target
 )
 

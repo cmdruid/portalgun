@@ -148,7 +148,7 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"route path control", func(g *Grant) { at(g).Route.Path = "/a\x7fb" }, false, ruleRoutePath},
 		{"route path non-ASCII", func(g *Grant) { at(g).Route.Path = "/é" }, false, ruleRoutePath},
 		{"route path double slash", func(g *Grant) { at(g).Route.Path = "/a//b" }, false, ruleRoutePath},
-		{"route path trailing slash", func(g *Grant) { at(g).Route.Path = "/a/" }, false, ruleRoutePath},
+		{"route path two trailing slashes", func(g *Grant) { at(g).Route.Path = "/a//" }, false, ruleRoutePath},
 		{"route path dot", func(g *Grant) { at(g).Route.Path = "/a/./b" }, false, ruleRoutePath},
 		{"route path dot dot", func(g *Grant) { at(g).Route.Path = "/a/.." }, false, ruleRoutePath},
 		// Proves SPEC §6 ("Proposed for phase K"): a route allows at least one method.
@@ -209,7 +209,7 @@ func TestGrantSocketLeadsNowhere(t *testing.T) {
 func TestPlainPath(t *testing.T) {
 	for p, want := range map[string]bool{
 		"/": true, "/a": true, "/a/b-c_d.e": true, "/..a": true, "/a.": true, "/" + strings.Repeat("a", 255): true,
-		"": false, "a": false, "//": false, "/a/": false, "/.": false, "/a/../b": false, "/a b": false, "/a%41": false,
+		"/a/": true, "": false, "a": false, "//": false, "/a//": false, "/.": false, "/a/../b": false, "/a b": false, "/a%41": false,
 		"/" + strings.Repeat("a", 256): false,
 	} {
 		if PlainPath(p) != want {

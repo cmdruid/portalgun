@@ -51,7 +51,7 @@ func FuzzParseGrant(f *testing.F) {
 		func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 20000, 21023 },
 		func(g *Grant) { g.Entries[4].Names = manyRandom(256) },
 		func(g *Grant) { g.Entries[1].Socket = "x" },
-		func(g *Grant) { g.Entries[1].Route = &Route{Path: "/a/", Methods: []string{"GET"}} },
+		func(g *Grant) { g.Entries[1].Route = &Route{Path: "/a//", Methods: []string{"GET"}} },
 	} {
 		g := validGrant(f)
 		mutate(g)

@@ -124,8 +124,8 @@ func ValidSocketName(s string) bool { return socketPattern.MatchString(s) }
 
 // PlainPath reports whether s is a route path in plainest form: it begins
 // with "/", has at most MaxRoutePath bytes, only bytes 0x21 to 0x7E, none of
-// '%', backslash, '?' and '#', no empty segment and no segment "." or "..".
-// The path "/" alone is valid.
+// '%', backslash, '?' and '#', no empty segment but a last one (a path may end in one "/") and no segment
+// "." or "..". The path "/" alone is valid.
 func PlainPath(s string) bool {
 	if len(s) < 1 || len(s) > MaxRoutePath || s[0] != '/' {
 		return false
@@ -139,7 +139,12 @@ func PlainPath(s string) bool {
 	if s == "/" {
 		return true
 	}
-	for _, seg := range strings.Split(s[1:], "/") {
+	segs := strings.Split(s[1:], "/")
+	for i, seg := range segs {
+		// One "/" may end the path: a service's path may be "/v1/".
+		if seg == "" && i == len(segs)-1 {
+			continue
+		}
 		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
