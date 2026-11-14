@@ -297,9 +297,18 @@ func startMaps(t *testing.T, more func(*fixtureOpts)) *mapWorld {
 	w.accounts.Store(&pw)
 	srv := httptest.NewServer(w.svc)
 	t.Cleanup(srv.Close)
-	fsrv := httptest.NewServer(w.fixedSvc)
-	t.Cleanup(fsrv.Close)
-	w.port, w.fixedPort = servicePort(t, srv), servicePort(t, fsrv)
+	// The kernel may hand out neighbouring ports: the fixed names' port must
+	// lie outside the block of four that starts at the service's, or the
+	// grant below is not valid.
+	w.port = servicePort(t, srv)
+	for {
+		fsrv := httptest.NewServer(w.fixedSvc)
+		t.Cleanup(fsrv.Close)
+		w.fixedPort = servicePort(t, fsrv)
+		if w.fixedPort < w.port || w.fixedPort > w.port+3 {
+			break
+		}
+	}
 	w.requestWorld = startRequests(t, w.opts(more))
 	w.listen(w.port, ownerUID)
 	w.listen(w.fixedPort, ownerUID)

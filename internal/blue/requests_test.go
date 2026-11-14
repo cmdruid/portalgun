@@ -539,9 +539,11 @@ func TestGrantDropsRequestForWildcardLabel(t *testing.T) {
 	}
 	w.sendAccepted(t, []grant.Entry{static(linkHost, grant.ModeLink, 8080), fixedEntry("f.w.example.test", 8080)},
 		func(g *grant.Grant) { g.Wildcard = "w" })
-	if l := w.pending(); len(l) != 1 || l[0].Name != "keep.example.test" {
-		t.Fatalf("after the grant: %v", l)
-	}
+	// Blue reports the grant's serial a moment before it drops the requests.
+	testutil.Eventually(t, within, "the request for the wildcard's label to be dropped", func() bool {
+		l := w.pending()
+		return len(l) == 1 && l[0].Name == "keep.example.test"
+	})
 	if _, err := w.blue.Register(ownerUID, mustName(t, "w.example.test"), 8080, grant.ModeLink); err != ErrRequestName {
 		t.Fatalf("the wildcard label asked for again: %v", err)
 	}
