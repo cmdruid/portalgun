@@ -11,6 +11,22 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
+// socketLabel reports whether s is a socket's name: 1 to 63 bytes of
+// lower-case letters, digits and hyphens, not starting or ending with a
+// hyphen.
+func socketLabel(s string) bool {
+	if len(s) < 1 || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // ErrAnswer is returned for an answer that is too large, or is not in the
 // one spelling Marshal writes, or holds a value Marshal would refuse. It
 // holds no part of the answer.
@@ -49,10 +65,14 @@ type Grant struct {
 // Name is one name of the grant in force.
 type Name struct {
 	Name string `json:"name"`
-	// Mode is "open" or "link".
+	// Mode is ModeOpen, ModeLink, ModeKey or ModeLinkKey.
 	Mode string `json:"mode"`
-	// Port is the service's port, or 0 for a name with no port of its own.
-	Port int `json:"port"`
+	// Port is the service's port, 1 to 65535; left out, and 0, when the
+	// service is on a socket.
+	Port int `json:"port,omitempty"`
+	// Socket is the name of the service's socket; left out, and empty, when
+	// the service is on a port. Exactly one of Port and Socket is set.
+	Socket string `json:"socket,omitempty"`
 	// Served is true if the service serves this name in this version.
 	Served bool `json:"served"`
 	// Certificate is CertificateValid or CertificateNone.
@@ -65,8 +85,10 @@ type Name struct {
 // Validate checks n: Tunnel is up or down; a grant has a serial number of
 // at least 1 and signing and expiry times with the first before the
 // second; Names is not nil and strictly ascending by name; each name is a
-// valid name in its one spelling, Mode is open or link, Port is 0 to
-// 65535, and Certificate is valid with an expiry time after 0, or none
+// valid name in its one spelling, Mode is open, link, key or link,key,
+// exactly one of Port (1 to 65535) and Socket (a label of lower-case
+// letters, digits and hyphens, at most 63 bytes, not starting or ending
+// with a hyphen) is set, and Certificate is valid with an expiry time after 0, or none
 // without one.
 func (n *Names) Validate() error {
 	if n == nil || (n.Tunnel != TunnelUp && n.Tunnel != TunnelDown) || n.Names == nil {
@@ -87,7 +109,15 @@ func (n *Names) Validate() error {
 			return ErrAnswer
 		}
 		prev = e.Name
-		if (e.Mode != "open" && e.Mode != "link") || e.Port < 0 || e.Port > 65535 {
+		switch e.Mode {
+		case ModeOpen, ModeLink, ModeKey, ModeLinkKey:
+		default:
+			return ErrAnswer
+		}
+		if (e.Port != 0) == (e.Socket != "") {
+			return ErrAnswer
+		}
+		if e.Port < 0 || e.Port > 65535 || (e.Socket != "" && !socketLabel(e.Socket)) {
 			return ErrAnswer
 		}
 		switch e.Certificate {
@@ -258,6 +288,10 @@ const (
 	ReasonPortOutsideBlock = "port outside the block"
 	// ReasonPortOtherName: another entry of the grant leads to the port.
 	ReasonPortOtherName = "port leads to another name"
+	// ReasonNoSuchKey: the name has no key of that identifier.
+	ReasonNoSuchKey = "no such key"
+	// ReasonTooManyKeys: the name has its most keys.
+	ReasonTooManyKeys = "too many keys"
 )
 
 // Refusal is the answer to a request that is refused.
@@ -272,7 +306,8 @@ func validReason(s string) bool {
 		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink,
 		ReasonPortNotYours, ReasonPortNotAllowed, ReasonNameNotAllowed,
 		ReasonNameAskedFor, ReasonTooManyRequests, ReasonNoSuchRequest,
-		ReasonNotRandomName, ReasonPortOutsideBlock, ReasonPortOtherName:
+		ReasonNotRandomName, ReasonPortOutsideBlock, ReasonPortOtherName,
+		ReasonNoSuchKey, ReasonTooManyKeys:
 		return true
 	}
 	return false
@@ -547,6 +582,149 @@ func ParseUnmapped(b []byte) (*Unmapped, error) {
 		return nil, ErrAnswer
 	}
 	return u, nil
+}
+
+// MaxListKeys is the most a key-list answer holds: a name has at most 64
+// live keys.
+const MaxListKeys = 64
+
+// KeyMade is the answer to the key-new request: the key's identifier, the
+// key itself (43 characters of the base64url alphabet, sent this once), and
+// when it expires, in seconds since 1970, 0 for until revoked.
+type KeyMade struct {
+	ID      string `json:"id"`
+	Key     string `json:"key"`
+	Expires int64  `json:"expires"`
+}
+
+func keyOK(s string) bool {
+	_, ok := link.TokenFromQuery("t=" + s)
+	return ok
+}
+
+// Validate checks m: the identifier is 32 lower-case hexadecimal digits,
+// the key is 43 characters of the base64url alphabet, and the expiry is not
+// negative.
+func (m *KeyMade) Validate() error {
+	if m == nil || !hexID(m.ID) || !keyOK(m.Key) || m.Expires < 0 {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates m and returns it in its one spelling.
+func (m *KeyMade) Marshal() ([]byte, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(m)
+}
+
+// ParseKeyMade reads the answer to a key-new request, accepting it only if
+// it is at most MaxAnswer bytes, valid, and byte for byte what Marshal
+// writes.
+func ParseKeyMade(b []byte) (*KeyMade, error) {
+	m := new(KeyMade)
+	if err := parseStrict(b, m); err != nil {
+		return nil, err
+	}
+	again, err := m.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return m, nil
+}
+
+// KeyInfo is one key in a key-list answer. It never holds the key. Times
+// are seconds since 1970; Expires is 0 for until revoked.
+type KeyInfo struct {
+	ID      string `json:"id"`
+	Made    int64  `json:"made"`
+	Expires int64  `json:"expires"`
+	Payload string `json:"payload"`
+}
+
+// KeyList is the answer to the key-list request.
+type KeyList struct {
+	// Keys is never nil in a valid answer; written as [] when empty.
+	Keys []KeyInfo `json:"keys"`
+}
+
+// Validate checks l: the array is present, strictly ascending by id, at
+// most 64 keys, every identifier 32 lower-case hexadecimal digits, made at
+// least 1, expires not negative, and each payload at most 1024 bytes of
+// printable ASCII.
+func (l *KeyList) Validate() error {
+	if l == nil || l.Keys == nil || len(l.Keys) > MaxListKeys {
+		return ErrAnswer
+	}
+	for i, e := range l.Keys {
+		if !hexID(e.ID) || (i > 0 && e.ID <= l.Keys[i-1].ID) ||
+			e.Made < 1 || e.Expires < 0 || len(e.Payload) > MaxPayload || !printable(e.Payload) {
+			return ErrAnswer
+		}
+	}
+	return nil
+}
+
+// Marshal validates l and returns it in its one spelling.
+func (l *KeyList) Marshal() ([]byte, error) {
+	if err := l.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(l)
+}
+
+// ParseKeyList reads a key-list answer, as ParseLinkList reads a link-list
+// answer.
+func ParseKeyList(b []byte) (*KeyList, error) {
+	l := new(KeyList)
+	if err := parseStrict(b, l); err != nil {
+		return nil, err
+	}
+	again, err := l.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return l, nil
+}
+
+// KeysRevoked is the answer to key-revoke and key-revoke-all.
+type KeysRevoked struct {
+	// Revoked is how many keys ended, 0 to 64.
+	Revoked int `json:"revoked"`
+	// Saved says whether the service could save the change.
+	Saved bool `json:"saved"`
+}
+
+// Validate checks r: revoked is from 0 to 64.
+func (r *KeysRevoked) Validate() error {
+	if r == nil || r.Revoked < 0 || r.Revoked > MaxListKeys {
+		return ErrAnswer
+	}
+	return nil
+}
+
+// Marshal validates r and returns it in its one spelling.
+func (r *KeysRevoked) Marshal() ([]byte, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(r)
+}
+
+// ParseKeysRevoked reads a key revocation answer, as ParseLinkRevoked reads
+// a link's.
+func ParseKeysRevoked(b []byte) (*KeysRevoked, error) {
+	r := new(KeysRevoked)
+	if err := parseStrict(b, r); err != nil {
+		return nil, err
+	}
+	again, err := r.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return r, nil
 }
 
 // Marshal returns r in its one spelling.

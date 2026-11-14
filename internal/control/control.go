@@ -2,7 +2,8 @@
 // socket"): a Unix socket on which a caller sends one request and receives
 // one answer. It knows nothing about blue: the service gives it a handler.
 //
-// Nine requests exist: names; link-new, which asks for a magic link for
+// Thirteen requests exist (the last four are key-new, key-list,
+// key-revoke and key-revoke-all, for a name's keys): names; link-new, which asks for a magic link for
 // one name with the link's options; link-list, link-revoke and
 // link-revoke-all (SPEC §6, "Making a link"); register and
 // register-cancel, which ask for a name for a service the caller runs and
@@ -39,6 +40,8 @@ const (
 	MaxOption = 2_147_483_647
 	// MaxPayload is the longest link-new payload, in bytes.
 	MaxPayload = 1024
+	// MaxKeyTTL is the longest key-new ttl, in seconds: ten years.
+	MaxKeyTTL = 10 * 365 * 24 * 60 * 60
 )
 
 // RequestKind says which request a caller made.
@@ -65,6 +68,14 @@ const (
 	RequestMap
 	// RequestUnmap ends a random name's mapping.
 	RequestUnmap
+	// RequestKeyNew asks for a new key for one name.
+	RequestKeyNew
+	// RequestKeyList asks for a name's keys.
+	RequestKeyList
+	// RequestKeyRevoke asks to end one key of a name.
+	RequestKeyRevoke
+	// RequestKeyRevokeAll asks to end every key of a name.
+	RequestKeyRevokeAll
 )
 
 // The request words.
@@ -78,6 +89,10 @@ const (
 	registerCancel    = "register-cancel"
 	mapKind           = "map"
 	unmapKind         = "unmap"
+	keyNewKind        = "key-new"
+	keyListKind       = "key-list"
+	keyRevokeKind     = "key-revoke"
+	keyRevokeAllKind  = "key-revoke-all"
 )
 
 // The modes a register request may carry (SPEC §6, "Before phase B is
@@ -85,6 +100,14 @@ const (
 const (
 	ModeOpen = "open"
 	ModeLink = "link"
+)
+
+// The other modes a name may be listed in: a listed name's mode is one of
+// ModeOpen, ModeLink, ModeKey and ModeLinkKey. A register request still
+// carries only ModeOpen or ModeLink.
+const (
+	ModeKey     = "key"
+	ModeLinkKey = "link,key"
 )
 
 // NamesRequest returns the names request as a caller sends it.
@@ -211,18 +234,51 @@ func UnmapRequest(n names.Name) []byte {
 	return marshalRequest(nameRequest{Request: unmapKind, Name: n.String()})
 }
 
+type keyNewRequest struct {
+	Request string `json:"request"`
+	Name    string `json:"name"`
+	TTL     int64  `json:"ttl"`
+	Payload string `json:"payload"`
+}
+
+// KeyNewRequest returns the key-new request for n as a caller sends it:
+// {"request":"key-new","name":"<n>","ttl":T,"payload":"<p>"}; ttl is whole
+// seconds, 0 for not given. A value that ParseRequest would refuse is
+// written as given and is refused by the service.
+func KeyNewRequest(n names.Name, ttl int64, payload string) []byte {
+	return marshalRequest(keyNewRequest{Request: keyNewKind, Name: n.String(), TTL: ttl, Payload: payload})
+}
+
+// KeyListRequest returns the key-list request for n.
+func KeyListRequest(n names.Name) []byte {
+	return marshalRequest(nameRequest{Request: keyListKind, Name: n.String()})
+}
+
+// KeyRevokeRequest returns the key-revoke request for the key of n with
+// identifier id (32 lower-case hexadecimal digits).
+func KeyRevokeRequest(n names.Name, id string) []byte {
+	return marshalRequest(revokeRequest{Request: keyRevokeKind, Name: n.String(), ID: id})
+}
+
+// KeyRevokeAllRequest returns the key-revoke-all request for n.
+func KeyRevokeAllRequest(n names.Name) []byte {
+	return marshalRequest(nameRequest{Request: keyRevokeAllKind, Name: n.String()})
+}
+
 // Request is a request that has been accepted.
 type Request struct {
 	Kind RequestKind
 	// Name is the name of every request but names; zero for names.
 	Name names.Name
 	// TTL, Uses, Session and Idle are a link-new request's options, each
-	// from 1 to 2147483647: seconds, except Uses. Zero for the other kinds.
+	// from 1 to 2147483647: seconds, except Uses. A key-new request's TTL is
+	// from 0 (not given) to MaxKeyTTL. Zero for the other kinds.
 	TTL, Uses, Session, Idle int64
-	// Payload is a link-new request's payload: up to 1024 bytes of
+	// Payload is a link-new or key-new request's payload: up to 1024 bytes of
 	// printable ASCII, possibly empty.
 	Payload string
-	// ID is a link-revoke request's link identifier; empty for the others.
+	// ID is a link-revoke or key-revoke request's identifier; empty for the
+	// others.
 	ID string
 	// Port is a register or map request's port, from 1 to 65535; zero for
 	// the others.
@@ -254,8 +310,9 @@ func printable(s string) bool {
 // to 2147483647 and its payload is at most 1024 bytes of printable ASCII,
 // a link-revoke identifier is 32 lower-case hexadecimal digits, a
 // register request's port is a whole number from 1 to 65535 and its mode
-// open or link, and a map request's port is a whole number from 1 to
-// 65535. No
+// open or link, a map request's port is a whole number from 1 to
+// 65535, a key-new request's ttl is a whole number from 0 to MaxKeyTTL and
+// its payload as a link's, and a key-revoke identifier is as a link's. No
 // space, no other order, no repeated or extra field, no escape the encoder
 // would not write, nothing after. It is a pure function.
 func ParseRequest(b []byte) (Request, error) {
@@ -317,6 +374,24 @@ func ParseRequest(b []byte) (Request, error) {
 	case unmapKind:
 		r.Kind = RequestUnmap
 		want = UnmapRequest(n)
+	case keyNewKind:
+		if u.TTL < 0 || u.TTL > MaxKeyTTL || len(u.Payload) > MaxPayload || !printable(u.Payload) {
+			return Request{}, ErrRequest
+		}
+		r.Kind, r.TTL, r.Payload = RequestKeyNew, u.TTL, u.Payload
+		want = KeyNewRequest(n, u.TTL, u.Payload)
+	case keyListKind:
+		r.Kind = RequestKeyList
+		want = KeyListRequest(n)
+	case keyRevokeKind:
+		if !hexID(u.ID) {
+			return Request{}, ErrRequest
+		}
+		r.Kind, r.ID = RequestKeyRevoke, u.ID
+		want = KeyRevokeRequest(n, u.ID)
+	case keyRevokeAllKind:
+		r.Kind = RequestKeyRevokeAll
+		want = KeyRevokeAllRequest(n)
 	default:
 		return Request{}, ErrRequest
 	}

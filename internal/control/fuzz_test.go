@@ -42,6 +42,19 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":20001,"mode":"open"}`))
 	f.Add([]byte(`{"request":"unmap","name":"abcdefghijkmnpq2.apps.example.test"}`))
 	f.Add([]byte(`{"request":"unmap","name":"abcdefghijkmnpq2.apps.example.test","port":20001}`))
+	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":0,"payload":""}`))
+	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":315360000,"payload":"ci"}`))
+	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":315360001,"payload":""}`))
+	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":-1,"payload":""}`))
+	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":1,"payload":"` + `\` + `u0068"}`))
+	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":1}`))
+	f.Add([]byte(`{"request":"key-list","name":"wiki.example.test"}`))
+	f.Add([]byte(`{"request":"key-list","name":"wiki.example.test","id":"` + sampleID + `"}`))
+	f.Add([]byte(`{"request":"key-revoke","name":"wiki.example.test","id":"` + sampleID + `"}`))
+	f.Add([]byte(`{"request":"key-revoke","name":"wiki.example.test","id":"` + sampleID + `0"}`))
+	f.Add([]byte(`{"request":"key-revoke-all","name":"wiki.example.test"}`))
+	f.Add([]byte(`{"request":"key-revoke-all","name":"wiki.example.test","name":"a"}`))
+	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"key"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := ParseRequest(b)
 		if bytes.Equal(b, []byte(`{"request":"names"}`)) {
@@ -86,6 +99,17 @@ func FuzzParseRequest(f *testing.F) {
 			again = MapRequest(r.Name, r.Port)
 		case RequestUnmap:
 			again = UnmapRequest(r.Name)
+		case RequestKeyNew:
+			if r.TTL < 0 || r.TTL > MaxKeyTTL || len(r.Payload) > MaxPayload || !printable(r.Payload) {
+				t.Fatalf("accepted %q with a ttl or payload out of bounds", b)
+			}
+			again = KeyNewRequest(r.Name, r.TTL, r.Payload)
+		case RequestKeyList:
+			again = KeyListRequest(r.Name)
+		case RequestKeyRevoke:
+			again = KeyRevokeRequest(r.Name, r.ID)
+		case RequestKeyRevokeAll:
+			again = KeyRevokeAllRequest(r.Name)
 		default:
 			t.Fatalf("accepted %q as %v", b, r.Kind)
 		}
@@ -102,6 +126,8 @@ func FuzzParseNames(f *testing.F) {
 	b, _ := sampleNames().Marshal()
 	f.Add(b)
 	f.Add([]byte(`{"tunnel":"down","grant":null,"names":[]}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"link,key","socket":"door","served":true,"certificate":"none"}]}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"key","port":8080,"socket":"door","served":true,"certificate":"none"}]}`))
 	f.Add([]byte(`{"refused":"no answer"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		n, err := ParseNames(b)
