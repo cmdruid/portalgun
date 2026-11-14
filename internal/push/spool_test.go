@@ -366,7 +366,12 @@ func TestSubmitBadAnswer(t *testing.T) {
 				}
 				out := filepath.Join(spool, "out", id)
 				if what == "large" {
-					_ = os.WriteFile(out, make([]byte, MaxAnswer+1), 0o660)
+					// Put in place whole, as red puts an answer: a file
+					// written where it stands is seen empty first, and
+					// an empty answer is within the limit.
+					tmp := filepath.Join(spool, "large")
+					_ = os.WriteFile(tmp, make([]byte, MaxAnswer+1), 0o660)
+					_ = os.Rename(tmp, out)
 				} else {
 					_ = os.Symlink(secret, out)
 				}
