@@ -242,7 +242,7 @@ func TestListedNameModeAndSocket(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-43: a name is on a port or on a socket, exactly one.
 		{"socket", func(e *Name) { e.Port, e.Socket = 0, "door-1" }, true},
 		{"both", func(e *Name) { e.Socket = "door" }, false},
-		{"neither", func(e *Name) { e.Port = 0 }, false},
+		{"neither: a random name not mapped", func(e *Name) { e.Port = 0 }, true},
 		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-43: a socket is one label of lower-case letters, digits and hyphens, at most 63 bytes.
 		{"socket upper", func(e *Name) { e.Port, e.Socket = 0, "Door" }, false},
 		{"socket dot", func(e *Name) { e.Port, e.Socket = 0, "a.sock" }, false},

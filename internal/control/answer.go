@@ -71,7 +71,8 @@ type Name struct {
 	// service is on a socket.
 	Port int `json:"port,omitempty"`
 	// Socket is the name of the service's socket; left out, and empty, when
-	// the service is on a port. Exactly one of Port and Socket is set.
+	// the service is on a port. At most one of Port and Socket is set: a random
+	// name that is not mapped has neither.
 	Socket string `json:"socket,omitempty"`
 	// Served is true if the service serves this name in this version.
 	Served bool `json:"served"`
@@ -86,7 +87,7 @@ type Name struct {
 // at least 1 and signing and expiry times with the first before the
 // second; Names is not nil and strictly ascending by name; each name is a
 // valid name in its one spelling, Mode is open, link, key or link,key,
-// exactly one of Port (1 to 65535) and Socket (a label of lower-case
+// at most one of Port (1 to 65535) and Socket (a label of lower-case
 // letters, digits and hyphens, at most 63 bytes, not starting or ending
 // with a hyphen) is set, and Certificate is valid with an expiry time after 0, or none
 // without one.
@@ -114,7 +115,7 @@ func (n *Names) Validate() error {
 		default:
 			return ErrAnswer
 		}
-		if (e.Port != 0) == (e.Socket != "") {
+		if e.Port != 0 && e.Socket != "" {
 			return ErrAnswer
 		}
 		if e.Port < 0 || e.Port > 65535 || (e.Socket != "" && !socketLabel(e.Socket)) {
