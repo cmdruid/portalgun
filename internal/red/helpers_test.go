@@ -205,9 +205,14 @@ func (f *fixture) grantSigned(p *testPortal, serial int64, signer signed.Signer,
 	}
 	for _, h := range hosts {
 		kind := grant.KindStatic
-		if strings.HasSuffix(h, ".w."+zone) {
-			kind = grant.KindFixed
-			g.Wildcard = "w"
+		// Names under "w" and "v" are fixed names of the wildcard.
+		for _, w := range []string{"w", "v"} {
+			if strings.HasSuffix(h, "."+w+"."+zone) {
+				kind = grant.KindFixed
+				g.Wildcard = w
+			}
+		}
+		if kind == grant.KindFixed {
 			g.WildcardAccount = &grant.Account{Name: "wild", UID: 1100}
 		}
 		g.Entries = append(g.Entries, grant.Entry{Kind: kind, Name: h, Mode: grant.ModeOpen, Port: 8080})

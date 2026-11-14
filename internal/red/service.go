@@ -47,8 +47,8 @@ type ServiceConfig struct {
 	// loaded. RunService closes it when it returns.
 	HTTPListener net.Listener
 	// DNSAddr is Config.DNSAddr: the one address, "host:port", on which red
-	// answers DNS questions for its wildcards' challenge names while some
-	// grant holds a wildcard. Empty means none, and wildcards then get no
+	// answers DNS questions for the challenge names under its zone while it
+	// serves. Empty means none, and wildcards then get no
 	// certificates.
 	DNSAddr string
 	// Poll is how often the spool is looked at. Default 250 ms.

@@ -482,18 +482,21 @@ func (l *dnsListener) readFull(c net.Conn, b []byte, left func() time.Duration) 
 	return true
 }
 
-// syncDNS opens the DNS listener if red is serving and some grant in force
-// holds a wildcard, and closes it when neither is so. Without an address in
-// the configuration nothing is opened, and the first file with a wildcard is
-// logged once as one whose wildcards cannot get certificates.
+// syncDNS opens the DNS listener while red is serving, whatever its grants
+// hold, and closes it when red stops: the delegation of a challenge name is
+// answered before any grant holds its wildcard, so that it can be verified.
+// Without an address in the configuration nothing is opened, and the first
+// file with a wildcard served is logged once as one whose wildcards cannot
+// get certificates.
 func (s *state) syncDNS() {
 	s.dnsMu.Lock()
 	defer s.dnsMu.Unlock()
 	s.mu.Lock()
-	want := s.serving > 0 && s.file != nil && s.file.anyWildcard()
+	want := s.serving > 0 && s.file != nil
+	wildcard := want && s.file.anyWildcard()
 	s.mu.Unlock()
 	if s.cfg.DNSAddr == "" {
-		if want && !s.noDNSLogged {
+		if wildcard && !s.noDNSLogged {
 			s.noDNSLogged = true
 			s.log.Warn("no DNS address given, so wildcards cannot get certificates")
 		}

@@ -196,21 +196,65 @@ func TestChallengeEndsWithTunnel(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: red stops answering with a portal's values when its grant no longer holds the wildcard, and does not answer with them if a later grant holds it again; with no wildcard in the file the listener is closed.
+// Proves SPEC §8: red stops answering with a portal's values when its grant no longer holds the wildcard, and does not answer with them if a later grant holds it again; with no wildcard left in the file the listener stays open, on the same address, and still answers the challenge name's delegation.
 func TestChallengeEndsWithWildcard(t *testing.T) {
 	f := newWildcardFixture(t)
 	holder, plain, hb := f.holder(t)
 	hb.send(t, tunnel.TypeChallenge, challengeValue(1))
 	hb.nextOf(t, tunnel.TypeChallengeServed)
+	addr := f.r.DNSAddr()
 	f.load(f.goodStatement(1), f.grantFor(holder, 2, "static2."+zone), f.grantFor(plain, 1, "static."+zone))
-	testutil.Eventually(t, within, "the listener closed", func() bool { return f.r.DNSAddr() == "" })
+	if got := f.r.DNSAddr(); got != addr {
+		t.Fatalf("the listener moved from %q to %q when the last wildcard left", addr, got)
+	}
+	if got := f.values(t); len(got) != 0 {
+		t.Fatalf("a value served with no wildcard granted: %q", got)
+	}
+	if in := f.ask(t, "udp", wildcardChallengeName, dns.TypeNS); in.Rcode != dns.RcodeSuccess || len(in.Answer) != 1 {
+		t.Fatalf("NS with no wildcard granted: %v", in)
+	}
 	f.load(f.goodStatement(1), f.grantFor(holder, 3, "a.w."+zone), f.grantFor(plain, 1, "static."+zone))
-	testutil.Eventually(t, within, "the listener open", func() bool { return f.r.DNSAddr() != "" })
+	if got := f.r.DNSAddr(); got != addr {
+		t.Fatalf("the listener moved from %q to %q", addr, got)
+	}
 	if !f.r.Connected(holder.pub) {
 		t.Fatal("the holder lost its tunnel")
 	}
 	if got := f.values(t); len(got) != 0 {
 		t.Fatalf("a value came back: %q", got)
+	}
+}
+
+// Proves SPEC §8: with two wildcards held by two portals, a TXT question at each challenge name gets exactly its holder's values, never the other's, and one at a label nobody holds gets none.
+func TestChallengeValuesOnlyFromHolder(t *testing.T) {
+	f := newWildcardFixture(t)
+	hw, hv := newPortal(t, "holder-w"), newPortal(t, "holder-v")
+	f.load(f.goodStatement(1), f.grantFor(hw, 1, "a.w."+zone), f.grantFor(hv, 1, "a.v."+zone))
+	f.serve()
+	bw, bv := f.mustBlue(hw, nil), f.mustBlue(hv, nil)
+	bw.send(t, tunnel.TypeChallenge, challengeValue(1))
+	bw.nextOf(t, tunnel.TypeChallengeServed)
+	bv.send(t, tunnel.TypeChallenge, challengeValue(2))
+	bv.nextOf(t, tunnel.TypeChallengeServed)
+	txt := func(name string) []string {
+		in := f.ask(t, "udp", name, dns.TypeTXT)
+		if in.Rcode != dns.RcodeSuccess {
+			t.Fatalf("%s: %s", name, dns.RcodeToString[in.Rcode])
+		}
+		var out []string
+		for _, rr := range in.Answer {
+			out = append(out, rr.(*dns.TXT).Txt...)
+		}
+		return out
+	}
+	if got := txt(wildcardChallengeName); !slices.Equal(got, []string{challengeValue(1)}) {
+		t.Fatalf("at w: %q", got)
+	}
+	if got := txt("_acme-challenge.V." + zone + "."); !slices.Equal(got, []string{challengeValue(2)}) {
+		t.Fatalf("at v: %q", got)
+	}
+	if got := txt("_acme-challenge.u." + zone + "."); len(got) != 0 {
+		t.Fatalf("at a label nobody holds: %q", got)
 	}
 }
 
@@ -268,8 +312,8 @@ func TestChallengeFifthValueNotTaken(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: no value is held for, and nothing listens for, a red whose file holds no wildcard, or that is given no address, and the listener closes when Serve ends.
-func TestDNSListensOnlyWhileAWildcardIsHeld(t *testing.T) {
+// Proves SPEC §8: red given a DNS address listens while it serves, whether or not its file holds a wildcard, not before Serve and not after it ends; with no wildcard granted it answers the NS question at the challenge name of any label under its zone, over UDP and TCP, and a TXT question there with no value.
+func TestDNSListensWhileServing(t *testing.T) {
 	f := newWildcardFixture(t)
 	plain := newPortal(t, "plain")
 	f.load(f.goodStatement(1), f.grantFor(plain, 1, "static."+zone))
@@ -277,14 +321,32 @@ func TestDNSListensOnlyWhileAWildcardIsHeld(t *testing.T) {
 		t.Fatal("listening before Serve")
 	}
 	f.serve()
-	if f.r.DNSAddr() != "" {
-		t.Fatal("listening with no wildcard")
+	testutil.Eventually(t, within, "the listener open with no wildcard", func() bool { return f.r.DNSAddr() != "" })
+	addr := f.r.DNSAddr()
+	for _, network := range []string{"udp", "tcp"} {
+		for _, name := range []string{"_acme-challenge.anything." + zone + ".", "_ACME-Challenge.Other-One." + strings.ToUpper(zone) + "."} {
+			in := f.ask(t, network, name, dns.TypeNS)
+			if in.Rcode != dns.RcodeSuccess || !in.Authoritative || len(in.Answer) != 1 {
+				t.Fatalf("%s NS %s: %v", network, name, in)
+			}
+			if ns, ok := in.Answer[0].(*dns.NS); !ok || ns.Ns != nsServer || ns.Hdr.Name != name {
+				t.Fatalf("%s NS %s: %v", network, name, in.Answer[0])
+			}
+			in = f.ask(t, network, name, dns.TypeTXT)
+			if in.Rcode != dns.RcodeSuccess || len(in.Answer) != 0 || len(in.Ns) != 1 {
+				t.Fatalf("%s TXT %s: %v", network, name, in)
+			}
+		}
+		for _, name := range []string{zone + ".", nsServer, "_acme-challenge.a.b." + zone + ".", "_acme-challenge.anything.example.org."} {
+			if in := f.ask(t, network, name, dns.TypeNS); in.Rcode != dns.RcodeRefused || len(in.Answer)+len(in.Ns) != 0 {
+				t.Fatalf("%s NS %s: %v", network, name, in)
+			}
+		}
 	}
 	holder := newPortal(t, "holder")
 	f.load(f.goodStatement(1), f.grantFor(holder, 1, "a.w."+zone), f.grantFor(plain, 1, "static."+zone))
-	addr := f.r.DNSAddr()
-	if addr == "" {
-		t.Fatal("not listening with a wildcard")
+	if got := f.r.DNSAddr(); got != addr {
+		t.Fatalf("the listener moved from %q to %q when a wildcard came", addr, got)
 	}
 	f.stop()
 	if f.r.DNSAddr() != "" {
@@ -323,6 +385,9 @@ func TestNoDNSAddressNoWildcardSilent(t *testing.T) {
 	plain := newPortal(t, "plain")
 	f.load(f.goodStatement(1), f.grantFor(plain, 1, "static."+zone))
 	f.serve()
+	if f.r.DNSAddr() != "" {
+		t.Fatal("a listener without an address")
+	}
 	if strings.Contains(f.log.String(), "DNS") {
 		t.Fatalf("logged:\n%s", f.log.String())
 	}

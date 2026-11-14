@@ -94,9 +94,9 @@ type Config struct {
 	// it was last connected). Nil is the system's.
 	Clock clock.Clock
 	// DNSAddr is the address, "host:port", on which red answers DNS questions
-	// for its wildcards' challenge names, over UDP and TCP. Empty means no
-	// listener. The listener is open only while Serve runs and some grant in
-	// force holds a wildcard. A port of 0 is one the system picks; Red's
+	// for the challenge names under its zone, over UDP and TCP. Empty means no
+	// listener. The listener is open while Serve runs, whether or not any
+	// grant in force holds a wildcard. A port of 0 is one the system picks; Red's
 	// DNSAddr says which. Without an address, a file whose grants hold a
 	// wildcard is logged once as one whose wildcards cannot get
 	// certificates.
