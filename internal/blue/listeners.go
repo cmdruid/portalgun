@@ -558,12 +558,6 @@ func pauseFor(d time.Duration) func(context.Context) bool {
 	}
 }
 
-// dialLoopback connects to 127.0.0.1:port, as the forwarder does.
-func dialLoopback(ctx context.Context, port int) (net.Conn, error) {
-	var d net.Dialer
-	return d.DialContext(ctx, "tcp4", net.JoinHostPort(loopbackAddrText, strconv.Itoa(port)))
-}
-
 // readSocketTables reads every row of the kernel's tables of TCP sockets,
 // each table at most maxTableBytes. A machine without IPv6 has no table for
 // it, and so no IPv6 sockets.
