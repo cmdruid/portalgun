@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,6 +40,12 @@ type keyWorld struct {
 	port             int
 	// unixPeer, if set, plays the kernel's answers about Unix sockets.
 	unixPeer atomic.Pointer[func(uint32) (UnixSocket, error)]
+	// morePorts are other ports whose services are svc's, set before blue
+	// is started.
+	morePorts []int
+	// foreign, while set, has the kernel say another account (65000)
+	// accepted every connection to morePorts.
+	foreign atomic.Bool
 }
 
 // keyedEntry is a static entry of mode with a key generation and a route
@@ -68,6 +75,18 @@ func (w *keyWorld) entries(sockOwner uint32) []grant.Entry {
 
 func startKeys(t *testing.T) *keyWorld {
 	t.Helper()
+	w := newKeyWorld(t)
+	w.fixture = startFixture(t, fixtureOpts{config: w.config})
+	w.sendGrant(w.entries(w.socks.me)...)
+	w.waitServing(keySock, keyPort, linkKey)
+	return w
+}
+
+// newKeyWorld makes the world's services, the socket's and the port's, and
+// no blue: the caller starts one (or several, one after the other, on the
+// same state) with the configuration w.config.
+func newKeyWorld(t *testing.T) *keyWorld {
+	t.Helper()
 	if _, err := kernelUnixPeer(time.Now)(1); errors.Is(err, errPeerAsk) {
 		t.Skipf("the kernel cannot be asked here: %v", err)
 	}
@@ -79,23 +98,32 @@ func startKeys(t *testing.T) *keyWorld {
 	psrv := httptest.NewServer(w.portSvc)
 	t.Cleanup(psrv.Close)
 	w.port = servicePort(t, psrv)
-	real := kernelUnixPeer(time.Now)
-	w.fixture = startFixture(t, fixtureOpts{config: func(c *Config) {
-		w.socks.config(c)
-		c.ReportSoon = 10 * time.Millisecond
-		// The port's service runs in this test's account; the grant gives
-		// it to svc.
-		c.PeerOf = ownedPorts(map[int]uint32{w.port: ownerUID})
-		c.UnixPeerOf = func(ino uint32) (UnixSocket, error) {
-			if f := w.unixPeer.Load(); f != nil {
-				return (*f)(ino)
-			}
-			return real(ino)
-		}
-	}})
-	w.sendGrant(w.entries(w.socks.me)...)
-	w.waitServing(keySock, keyPort, linkKey)
 	return w
+}
+
+// config is the world's configuration of blue.
+func (w *keyWorld) config(c *Config) {
+	real := kernelUnixPeer(time.Now)
+	w.socks.config(c)
+	c.ReportSoon = 10 * time.Millisecond
+	// The ports' services run in this test's account; the grant gives
+	// them to svc.
+	c.PeerOf = func(local, remote netip.AddrPort) (Peer, error) {
+		owners := map[int]uint32{w.port: ownerUID}
+		for _, p := range w.morePorts {
+			owners[p] = ownerUID
+			if w.foreign.Load() {
+				owners[p] = 65000
+			}
+		}
+		return ownedPorts(owners)(local, remote)
+	}
+	c.UnixPeerOf = func(ino uint32) (UnixSocket, error) {
+		if f := w.unixPeer.Load(); f != nil {
+			return (*f)(ino)
+		}
+		return real(ino)
+	}
 }
 
 // newKey makes a key for host as blue's own account.
@@ -234,7 +262,7 @@ func TestKeyRefusals(t *testing.T) {
 	w := startKeys(t)
 	k := w.newKey(t, keySock, 0, "").Key
 	revoked := w.newKey(t, keySock, 0, "")
-	if err := w.blue.RevokeKey(w.socks.me, mustName(t, keySock), revoked.ID); err != nil {
+	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, keySock), revoked.ID); err != nil {
 		t.Fatal(err)
 	}
 	other := w.newKey(t, keyPort, 0, "").Key
@@ -524,20 +552,20 @@ func TestKeyMethods(t *testing.T) {
 	if err != nil || len(ks) != 2 {
 		t.Fatalf("the list: %v, %v", ks, err)
 	}
-	if err := w.blue.RevokeKey(me, sock, "00000000000000000000000000000000"); !errors.Is(err, ErrNoSuchKey) {
+	if _, err := w.blue.RevokeKey(me, sock, "00000000000000000000000000000000"); !errors.Is(err, ErrNoSuchKey) {
 		t.Errorf("no such key: %v", err)
 	}
-	if err := w.blue.RevokeKey(me, port, a.ID); !errors.Is(err, ErrNoSuchKey) {
+	if _, err := w.blue.RevokeKey(me, port, a.ID); !errors.Is(err, ErrNoSuchKey) {
 		t.Errorf("another name's key revoked by this name: %v", err)
 	}
-	if err := w.blue.RevokeKey(me, sock, a.ID); err != nil {
+	if _, err := w.blue.RevokeKey(me, sock, a.ID); err != nil {
 		t.Fatal(err)
 	}
 	resp, body := w.rawAnswer(t, keySock, request("GET", keySock, "/"+a.Key+sockRoute, ""), "GET")
 	wantKeyRefusal(t, "a revoked key", resp, body)
 	n, err := w.blue.RevokeKeys(me, sock)
-	if err != nil || n != 1 {
-		t.Fatalf("revoke all: %d, %v", n, err)
+	if err != nil || n.Keys != 1 || !n.Saved {
+		t.Fatalf("revoke all: %+v, %v", n, err)
 	}
 	resp, body = w.rawAnswer(t, keySock, request("GET", keySock, "/"+b.Key+sockRoute, ""), "GET")
 	wantKeyRefusal(t, "every key revoked", resp, body)

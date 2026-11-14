@@ -216,12 +216,21 @@ type portal struct {
 	sockSaid *socketDir
 
 	// kmu guards accessKeys, every key of the portal for programs (SPEC
-	// §6, "Proposed for phase K"), kept in memory in this step. It is a
-	// leaf: nothing else is taken while it is held (blue's time is read
-	// before it). A key is made under judge, so that none is made between
-	// a grant's endings of keys and its being put in force.
+	// §6, "Proposed for phase K"), and keysSaved. It is a leaf: nothing
+	// else is taken while it is held (blue's time is read before it). The
+	// one thing done under it besides the store's own work is the write of
+	// the keys file, so that one change is saved at a time and a key is
+	// made only once saved (keysChange). A key is made under judge, so that
+	// none is made between a grant's endings of keys and its being put in
+	// force.
 	kmu        sync.Mutex
 	accessKeys *key.Store
+	// keysSaved is the hash of the keys as last saved (or read at start).
+	keysSaved [32]byte
+
+	// keyBusy counts the requests by key in flight for each name (SPEC §6,
+	// K-38: at most MaxKeyRequests).
+	keyBusy keyAdmission
 }
 
 func newPortal(cfg Config) (*portal, error) {
@@ -293,6 +302,9 @@ func newPortal(cfg Config) (*portal, error) {
 		p.linksSaved = encodedHash(data)
 	}
 	p.endUnservedLinks()
+	p.accessKeys = p.loadKeys()
+	p.keysSaved = encodedHash(p.accessKeys.Encode())
+	p.endUnservedKeys()
 	p.loadRequests()
 	p.loadMappings()
 	p.checkClock()
@@ -369,6 +381,7 @@ func (p *portal) run(ctx context.Context) error {
 	// Run ends.
 	p.finalWrite()
 	p.finalLinks()
+	p.finalKeys()
 	// Last, the certificate source, when nothing is left to ask it.
 	p.mu.Lock()
 	p.certs = nil

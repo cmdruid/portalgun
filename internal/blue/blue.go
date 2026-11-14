@@ -213,6 +213,12 @@ type Config struct {
 	// across all names and connections; a WebSocket counts while it is
 	// open. One more is answered 503 by blue. Zero means 1000.
 	MaxRequests int
+	// MaxKeyRequests is the most requests by key in flight at once for one
+	// name (SPEC §6, "Proposed for phase K"), counted once the key is
+	// checked and the request has passed its route, so that a request
+	// without a live key takes no place. One more is answered 503 by blue;
+	// MaxRequests stands above it. Zero means 250.
+	MaxKeyRequests int
 	// SendTimeout is how long the sending of one report may take; a send
 	// that does not complete in it ends the tunnel, and blue connects again
 	// by its ordinary rule. Zero means 10 seconds.
@@ -281,6 +287,7 @@ type limits struct {
 	writeStall, pingTimeout time.Duration
 	maxRequests             int
 	confirmAfter            time.Duration
+	maxKeyRequests          int
 }
 
 // The defaults of SPEC §11, and of the limits this version adds to them.
@@ -297,6 +304,7 @@ const (
 	defaultWriteStall              = 30 * time.Second
 	defaultPingTimeout             = 15 * time.Second
 	defaultMaxRequests             = 1000
+	defaultMaxKeyRequests          = 250
 	defaultSendTimeout             = 10 * time.Second
 	defaultConfirmAfter            = time.Second
 )
@@ -323,6 +331,7 @@ func (c Config) limits() limits {
 		writeStall:         orDefault(c.WriteStall, defaultWriteStall),
 		pingTimeout:        orDefault(c.PingTimeout, defaultPingTimeout),
 		maxRequests:        orDefault(c.MaxRequests, defaultMaxRequests),
+		maxKeyRequests:     orDefault(c.MaxKeyRequests, defaultMaxKeyRequests),
 		confirmAfter:       orDefault(c.ConfirmAfter, defaultConfirmAfter),
 	}
 }

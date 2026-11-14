@@ -11,6 +11,7 @@ import (
 
 // Proves SPEC §11: with nothing configured, blue's TLS handshake takes 15 s, its request headers 15 s and at most 64 kB, an idle connection 2 min, the wait for a service 120 s, and the slowest body accepted is 1 kB a second over 30 s.
 // Proves SPEC §11: the limits the reviews added are 100 streams on an HTTP/2 connection, a 30 s write stall, 1000 requests in flight, and 5 s for a challenge handshake.
+// Proves SPEC §6 ("Proposed for phase K"): [K-38] at most 250 requests by key at once for one name.
 func TestDefaultsAreTheTable(t *testing.T) {
 	got := Config{}.limits()
 	want := limits{
@@ -19,7 +20,7 @@ func TestDefaultsAreTheTable(t *testing.T) {
 		bodyRate: 1000, bodyWindow: 30 * time.Second,
 		challengeHandshake: 5 * time.Second, maxStreams: 100,
 		writeStall: 30 * time.Second, pingTimeout: 15 * time.Second, maxRequests: 1000,
-		confirmAfter: time.Second,
+		confirmAfter: time.Second, maxKeyRequests: 250,
 	}
 	if got != want {
 		t.Errorf("defaults\n got %+v\nwant %+v", got, want)

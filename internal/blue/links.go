@@ -789,15 +789,31 @@ const (
 	maxReportedSessions = 1024
 )
 
-// linkCounts returns, for each link name g serves, in ascending order of
-// name, how many of its links and sessions are live at now.
+// linkCounts returns, for each protected name g serves (one that takes
+// links, keys or both), in ascending order of name, how many of its links,
+// sessions and keys are live at now (SPEC §6, K-72, K-76): a name that
+// takes keys alone has no link and no session, and one that takes links
+// alone no key. Keys are counted under kmu, after lmu is let go.
 func (p *portal) linkCounts(g *grant.Grant, now time.Time) []grant.LinkCount {
 	var ns []names.Name
 	for _, n := range servedNames(g) {
-		if e, ok := lookupServed(g, n); ok && e.Mode.HasLink() {
+		if e, ok := lookupServed(g, n); ok && (e.Mode.HasLink() || e.Mode.HasKey()) {
 			ns = append(ns, n)
 		}
 	}
+	out := p.linkOnlyCounts(ns, now)
+	for i := range out {
+		n := ns[i]
+		if e, ok := lookupServed(g, n); ok && e.Mode.HasKey() {
+			out[i].Keys = min(p.keyCount(n, keyEntryOf(g, e), now), grant.MaxKeysPerName)
+		}
+	}
+	return out
+}
+
+// linkOnlyCounts returns, for each of ns, in their order once sorted (it
+// sorts ns in place), how many of its links and sessions are live at now.
+func (p *portal) linkOnlyCounts(ns []names.Name, now time.Time) []grant.LinkCount {
 	out := make([]grant.LinkCount, 0, len(ns))
 	if len(ns) == 0 {
 		return out

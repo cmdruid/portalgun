@@ -24,6 +24,10 @@ const (
 	// longer holds its number (SPEC §6, "Before phase B is built", items 3
 	// and 9).
 	alarmLinks = "links"
+	// alarmKeys is raised, as the links alarm is, when the keys file could
+	// not be read at start ("keys unread": blue started with no keys) or a
+	// change to the keys could not be saved ("keys unsaved").
+	alarmKeys = "keys"
 	// alarmRequests is raised when the requests file could not be read at
 	// start ("requests unread"): blue started with no pending requests.
 	alarmRequests = "requests"
@@ -45,6 +49,12 @@ const (
 	linksUnread  = "unread"  // the links file could not be read at start; blue started with none
 	linksUnsaved = "unsaved" // a change to the links could not be saved
 	linksAccount = "account" // a name's account no longer holds its number
+)
+
+// The details of the keys alarm, the word after its kind.
+const (
+	keysUnread  = "unread"  // the keys file could not be read at start; blue started with none
+	keysUnsaved = "unsaved" // a change to the keys could not be saved
 )
 
 // The words that follow a kind on an alarm's line, where one applies. A
@@ -73,6 +83,7 @@ const (
 	// wait: one for each detail.
 	mappingsRoom = 2
 	ownerRoom    = 2
+	keysRoom     = 2
 	// overdueAfter is how old, in seconds of blue's time, the grant last
 	// accepted (or with none ever, the state) may be before the alarm is
 	// raised.
@@ -259,6 +270,12 @@ func (p *portal) alarmLinks(detail string, name string) {
 	p.alarmEventAs(alarmLinks+" "+word, alarmLinks, word)
 }
 
+// alarmKeys raises the keys alarm with detail (keysUnread, keysUnsaved);
+// each detail has its own rate.
+func (p *portal) alarmKeys(detail string) {
+	p.alarmEventAs(alarmKeys+" "+detail, alarmKeys, detail)
+}
+
 // alarmRequests raises the requests alarm with detail (requestsUnread).
 func (p *portal) alarmRequests(detail string) {
 	p.alarmEventAs(alarmRequests+" "+detail, alarmRequests, detail)
@@ -382,6 +399,8 @@ func (q *alarmQueue) push(kind, line string) bool {
 		room = mappingsRoom
 	case alarmOwner:
 		room = ownerRoom
+	case alarmKeys:
+		room = keysRoom
 	}
 	q.mu.Lock()
 	if q.waiting[kind] >= room {
@@ -503,6 +522,7 @@ func (p *portal) checkAlarms() {
 	p.alarmPoke(alarmRequests + " " + requestsUnread)
 	p.alarmPokeKind(alarmMappings)
 	p.alarmPokeKind(alarmOwner)
+	p.alarmPokeKind(alarmKeys)
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.

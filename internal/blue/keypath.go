@@ -3,6 +3,8 @@ package blue
 import (
 	"net/http"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/key"
@@ -118,6 +120,11 @@ func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name,
 		route = d.e.Route
 	}
 	if code, rule := keyRoute(route, path, r.Method, asksUpgrade(r.Header), r.ContentLength); code != 0 {
+		if d.mode.HasLink() {
+			// On a name with both ways in, blue's own answers carry what
+			// they carry on a link name (SPEC §6, K-31: one origin).
+			ownHeaders(w.Header())
+		}
 		body := bodyNotFoundKey
 		switch code {
 		case http.StatusLengthRequired:
@@ -129,6 +136,110 @@ func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name,
 		return nil, true
 	}
 	return &keyRequest{key: k, path: route.Path, rawQuery: rawQuery}, true
+}
+
+// The rule of the limit for each name, as its fixed word, and its answer:
+// a 503 only a holder of a live key within its route can reach (K-32).
+const (
+	ruleKeyBusy = "too many key requests for the name"
+	bodyKeyBusy = bodyClosing
+)
+
+// keyAdmits is the rule of SPEC §6 (K-38) for one request by key on a name
+// with inFlight such requests already in flight: it is admitted while fewer
+// than max are. It is a pure function.
+func keyAdmits(inFlight, max int) bool { return inFlight < max }
+
+// keyAdmission counts the requests by key in flight for each name of a
+// portal (SPEC §6, K-38). A name's count is forgotten when it falls to 0,
+// so that only names with a request in flight are held.
+type keyAdmission struct {
+	mu    sync.Mutex
+	names map[names.Name]*keySlots
+}
+
+// keySlots is one name's count, and what its refusals keep to be logged at
+// most once every busyLogEvery while the name stays full.
+type keySlots struct {
+	inflight int
+	logged   time.Time
+	everLog  bool
+	unlogged uint64
+}
+
+// enter counts one request by key in for name, if keyAdmits, and reports
+// whether it did; the caller then calls leave for name when the request is
+// over, whichever way it ends.
+func (a *keyAdmission) enter(name names.Name, max int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.names[name]
+	if s == nil {
+		s = &keySlots{}
+	}
+	if !keyAdmits(s.inflight, max) {
+		return false
+	}
+	if a.names == nil {
+		a.names = map[names.Name]*keySlots{}
+	}
+	s.inflight++
+	a.names[name] = s
+	return true
+}
+
+// leave gives back the place a request by key for name took.
+func (a *keyAdmission) leave(name names.Name) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.names[name]
+	if s == nil {
+		return
+	}
+	s.inflight--
+	if s.inflight <= 0 {
+		delete(a.names, name)
+	}
+}
+
+// inFlight is how many requests by key for name are in flight.
+func (a *keyAdmission) inFlight(name names.Name) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.names[name]; s != nil {
+		return s.inflight
+	}
+	return 0
+}
+
+// refused says whether a refusal of name over the limit is to be logged at
+// now (once every busyLogEvery while the name is full), and how many were
+// not logged before it.
+func (a *keyAdmission) refused(name names.Name, now time.Time) (bool, uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.names[name]
+	if s == nil {
+		return true, 0
+	}
+	if !s.everLog || now.Sub(s.logged) >= busyLogEvery {
+		n := s.unlogged
+		s.logged, s.everLog, s.unlogged = now, true, 0
+		return true, n
+	}
+	s.unlogged++
+	return false, 0
+}
+
+// keyBusy answers a request by key refused over the limit for its name:
+// 503, the fixed body, the service not contacted; logged by its rule's
+// fixed word at most once every busyLogEvery for the name.
+func (h *handler) keyBusy(w http.ResponseWriter, name names.Name) {
+	if due, unlogged := h.p.keyBusy.refused(name, h.fwd.now()); due {
+		h.fwd.log.Info("request answered by blue", "name", name.String(), "status", http.StatusServiceUnavailable, "rule", ruleKeyBusy, "not_logged", unlogged)
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	fixed(w, http.StatusServiceUnavailable, bodyKeyBusy)
 }
 
 // refuseKey writes one of blue's answers to a request on a name that takes

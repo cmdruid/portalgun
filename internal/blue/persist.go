@@ -26,12 +26,13 @@ func (c Config) linksEvery() time.Duration {
 }
 
 // linksLoop is the periodic pass over the links, for the whole of Run, every
-// LinksEvery until ctx ends (linksPass), with the requests'
-// (requestsPass).
+// LinksEvery until ctx ends (linksPass), with the keys' (keysPass) and the
+// requests' (requestsPass).
 func (p *portal) linksLoop(ctx context.Context) {
 	t := time.NewTicker(p.cfg.linksEvery())
 	defer t.Stop()
 	var failing linksSaveFailures
+	keysFailing := linksSaveFailures{keys: true}
 	for {
 		select {
 		case <-ctx.Done():
@@ -39,6 +40,7 @@ func (p *portal) linksLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		failing.note(p, p.linksPass())
+		keysFailing.note(p, p.keysPass())
 		p.requestsPass()
 	}
 }
@@ -102,26 +104,36 @@ func (p *portal) linksPass() error {
 // failing on every pass: it is logged once, and then again only after a save
 // has succeeded or linksFailLogEvery has passed (measured time). Each
 // failure raises the alarm, whose own rule keeps it from being raised more
-// than once an hour.
+// than once an hour. With keys set it is the same for the keys' pass
+// (keysPass), with the keys' lines and alarm.
 type linksSaveFailures struct {
+	keys    bool
 	failing bool
 	logged  time.Duration
 }
 
 func (f *linksSaveFailures) note(p *portal, err error) {
+	what := "links"
+	if f.keys {
+		what = "keys"
+	}
 	if err == nil {
 		if f.failing {
-			p.log.Info("links saved again")
+			p.log.Info(what + " saved again")
 		}
 		f.failing = false
 		return
 	}
 	now := p.clock.Elapsed()
 	if !f.failing || now-f.logged >= linksFailLogEvery {
-		p.log.Warn("links not saved", "reason", "could not be saved")
+		p.log.Warn(what+" not saved", "reason", "could not be saved")
 		f.logged = now
 	}
 	f.failing = true
+	if f.keys {
+		p.alarmKeys(keysUnsaved)
+		return
+	}
 	p.alarmLinks(linksUnsaved, "")
 }
 

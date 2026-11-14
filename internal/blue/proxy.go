@@ -150,7 +150,28 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			if kr == nil {
 				return
 			}
+			// At most MaxKeyRequests by key in flight for the name (SPEC
+			// §6, K-38), counted only now that the key is live and the
+			// request within its route. The place is given back however
+			// the request ends: answered, the client gone, the service
+			// refused or unreachable, a panic (http.ErrAbortHandler).
+			if !h.p.keyBusy.enter(name, h.fwd.lim.maxKeyRequests) {
+				if d.mode.HasLink() {
+					ownHeaders(w.Header())
+				}
+				h.keyBusy(w, name)
+				return
+			}
+			defer h.p.keyBusy.leave(name)
 			t.key = kr
+			t.linkName = d.mode.HasLink()
+			// Both ways in share one origin (SPEC §6, K-31): the service's
+			// answer to a program is cleaned of blue's cookie and headers as
+			// on a link name, its informational answers and trailers
+			// included. On a name that takes keys alone the cleaning is the
+			// same: nothing a service says there may pass for blue's.
+			sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
+			defer h.fwd.removeBlues(w.Header(), name)
 			h.fwd.serve(w, r, t)
 			return
 		}
@@ -362,6 +383,9 @@ type target struct {
 	// key is the live key a program's request came with, and what of its
 	// request-target is forwarded, or nil.
 	key *keyRequest
+	// linkName says the name has link among its ways in: blue's own
+	// answers carry its headers (ownHeaders), a program's included.
+	linkName bool
 }
 
 // exchange is one forwarded request, carried in its context from serve to
@@ -512,6 +536,14 @@ func rewrite(pr *httputil.ProxyRequest) {
 		delete(pr.Out.Header, "Referer")
 		pr.Out.Header.Set(headerKey, ex.key.key.ID)
 		pr.Out.Header.Set(headerPayload, ex.key.key.Payload)
+		// Blue's session cookie is removed, as from a link name's
+		// request, every other cookie passing as it came (SPEC §6, K-31):
+		// on a name with both ways in a client may hold a session too.
+		if c := link.WithoutSession(pr.Out.Header["Cookie"]); c != nil {
+			pr.Out.Header["Cookie"] = c
+		} else {
+			delete(pr.Out.Header, "Cookie")
+		}
 	}
 	// On a link name, the three headers of SPEC §6, set by blue alone after
 	// every x-portalgun- header the client sent was removed above. The
@@ -548,6 +580,8 @@ func (f *forwarder) modifyResponse(res *http.Response) error {
 	// A program's request: the client is asked not to send the address,
 	// which holds the key, on to anyone (SPEC §6, K-30).
 	if ex.key != nil {
+		// Cleaned as on a link name (SPEC §6, K-31), a 101 included.
+		f.removeBlues(res.Header, ex.name)
 		res.Header.Set("Referrer-Policy", "no-referrer")
 	}
 	// An answer the service sent without a content type goes without one:
@@ -627,7 +661,7 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 		fixed(w, http.StatusBadGateway, bodyBadGateway)
 		return
 	}
-	if ex.session != nil {
+	if ex.session != nil || ex.linkName {
 		// On a link name, an answer in the service's place is blue's own
 		// and carries its headers (SPEC §6, "Before phase B is built", item
 		// 7). Nothing of the service's answer has been put in w's header.
