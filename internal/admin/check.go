@@ -277,6 +277,19 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 		}
 		r.say("%s", line)
 	}
+	// The report was verified and validated: its names are names, its
+	// destinations are ports, its owners are accounts, all in name order.
+	// shown cleans them again, so nothing from the report is printed raw.
+	for _, v := range rep.Served {
+		line := fmt.Sprintf("portal %s: serves %s: %s %d", name, shown(v.Name), shown(v.To.Kind), v.To.Port)
+		if v.Owner != nil {
+			line += fmt.Sprintf(", owner %d", *v.Owner)
+		}
+		r.say("%s", line)
+	}
+	for _, m := range rep.Mapped {
+		r.say("portal %s: maps %s: port %d, owner %s (%d)", name, shown(m.Name), m.Port, shown(m.Owner.Name), m.Owner.UID)
+	}
 }
 
 // ---- check ----

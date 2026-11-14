@@ -644,6 +644,39 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8: the admin sees which names a portal serves and which are mapped.
+func TestStatusServedAndMapped(t *testing.T) {
+	w := newWorld(t)
+	owner := uint32(1001)
+	w.refresh("b1", func(r *grant.Report) {
+		r.Served = []grant.Served{
+			{Name: "a.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 8080}, Owner: &owner},
+			{Name: "b.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 9090}},
+		}
+		r.Mapped = []grant.Mapped{{Name: "x7k2.w.example.test", Port: 2000, Owner: grant.Account{Name: "alice", UID: 1001}}}
+	})
+	r := w.run("status")
+	if r.code != 0 {
+		t.Fatalf("%d %s %s", r.code, r.out, r.err)
+	}
+	want := "portal b1: serves a.example.test: port 8080, owner 1001\n" +
+		"portal b1: serves b.example.test: port 9090\n" +
+		"portal b1: maps x7k2.w.example.test: port 2000, owner alice (1001)\n"
+	if !strings.Contains(r.out, want) {
+		t.Errorf("missing %q in\n%s", want, r.out)
+	}
+}
+
+// Proves SPEC §8: the admin sees which names a portal serves and which are mapped; a portal with no report shows none.
+func TestStatusServedNoReport(t *testing.T) {
+	w := newWorld(t)
+	w.raw = []byte("garbage")
+	r := w.run("status")
+	if strings.Contains(r.out, ": serves ") || strings.Contains(r.out, ": maps ") {
+		t.Fatalf("%s", r.out)
+	}
+}
+
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 // Proves SPEC §9: status exits 1 when a red cannot be read back, and says so, and shows that an old grant a report holds is not the newest.
