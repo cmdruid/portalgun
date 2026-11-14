@@ -564,6 +564,28 @@ func TestRedUpgradeRefusesHostBeforeDNS(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9: a host prepared by the version whose firewall limited UDP to port 53 for each source and tracked it is refused by red upgrade, which names the rules alone and says red init must be run again: red init puts the new rules in place.
+func TestRedUpgradeRefusesFirewallBeforeNotrack(t *testing.T) {
+	u := newUpgradeFixture(t)
+	b, err := os.ReadFile(filepath.Join("testdata", "host-before-notrack", "firewall.nft"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) == firewallRules {
+		t.Fatal("the old rules are this version's")
+	}
+	u.up.write(u.up.path(hostFirewallPath), string(b), 0o644)
+	before := u.up.files()
+	r := u.upgrade()
+	if r.code != 1 || !strings.Contains(r.err, "`red init` must be run again") || !strings.Contains(r.err, "nothing was changed") {
+		t.Fatalf("exit %d: %q", r.code, r.err)
+	}
+	if want := "differs from what this version installs: " + hostFirewallPath + "\n"; !strings.HasSuffix(r.out, want) || strings.Contains(r.out, hostUnitPath) {
+		t.Fatalf("output:\n%s", r.out)
+	}
+	sameFiles(t, before, u.up.files())
+}
+
 // Proves SPEC §9: each way the upgrade can fail on the host before anything changes has its own fixed line, and the host holds what it held.
 func TestRedUpgradeHostRefusals(t *testing.T) {
 	rows := []struct {

@@ -1,14 +1,18 @@
-// Command fwprobe is a proof from the security review of the DNS responder:
-// it measures the host's firewall.nft against forged UDP to port 53, inside
-// a user and network namespace of its own, on loopback only:
+// Command fwprobe is a manual tool, not part of any check: it measures the
+// host's firewall.nft against forged UDP to port 53, inside a user and
+// network namespace of its own, on loopback only:
 //
 //	go build -o /tmp/fwprobe ./internal/admin/host/testdata/fwprobe
-//	unshare -Urn sh -c 'ip link set lo up && nft -f internal/admin/host/firewall.nft && /tmp/fwprobe 70000'
+//	unshare -Urn sh -c 'ip link set lo up && nft -f internal/admin/host/firewall.nft &&
+//		nft add rule inet portalgun raw_out udp dport 53 notrack && /tmp/fwprobe 70000'
 //
 // It sends forged UDP to 127.0.0.1:53 from many 127/8 sources with a raw
-// socket, answers each as red would, and reports what passed the per-source
-// limit, the kernel's count of tracked connections, and whether fresh TCP
-// connections to 443 still succeed.
+// socket, answers each as red would, and reports how many reached the
+// answering socket, the kernel's count of tracked connections, and whether
+// fresh TCP connections to 443 still succeed. The added rule is the probe's
+// own: its forged packets leave through the output hook, where connection
+// tracking would take them before the input path's notrack is reached, as
+// it never does for a packet from the network.
 package main
 
 import (

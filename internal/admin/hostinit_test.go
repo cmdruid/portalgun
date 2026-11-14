@@ -1029,16 +1029,50 @@ func TestFirewallRules(t *testing.T) {
 			t.Fatalf("the rules name another table: %q", l)
 		}
 	}
-	// Proves SPEC §8: the kernel limits each source's new TCP connections and UDP packets to port 53 before they reach red, as it does 80 and 443.
+	// Proves SPEC §8: the kernel limits each source's new TCP connections to port 53 before they reach red, as it does 80 and 443.
 	for _, rule := range []string{
 		"tcp dport { 53, 80, 443 } ct state new update @fast4 { ip saddr limit rate over 50/second burst 100 packets } drop",
 		"tcp dport { 53, 80, 443 } ct state new update @fast6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } drop",
-		"udp dport 53 update @dns4 { ip saddr limit rate over 50/second burst 100 packets } drop",
-		"udp dport 53 update @dns6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } drop",
+		// Proves SPEC §8: UDP to and from port 53 is kept out of connection tracking, before tracking begins, so that forged questions cannot fill its table.
+		"type filter hook prerouting priority raw; policy accept;",
+		"udp dport 53 notrack",
+		"type filter hook output priority raw; policy accept;",
+		"udp sport 53 notrack",
 	} {
 		if !strings.Contains(firewallRules, "\t\t"+rule+"\n") {
 			t.Errorf("the rules lack %q", rule)
 		}
+	}
+	rules := ""
+	for _, l := range strings.Split(firewallRules, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			rules += l + "\n"
+		}
+	}
+	// Proves SPEC §8: the kernel neither limits nor drops UDP to port 53, so that questions forged in a real asker's name cannot have its own dropped in silence; red's own limit and truncated answer are the limit.
+	for _, l := range strings.Split(rules, "\n") {
+		if strings.Contains(l, "udp") && (strings.Contains(l, "drop") || strings.Contains(l, "limit") || strings.Contains(l, "reject") || strings.Contains(l, "@")) {
+			t.Errorf("a rule limits or drops UDP: %q", l)
+		}
+	}
+	// Proves SPEC §8: nothing in the table accepts or drops by connection state but new TCP connections, so untracked UDP to port 53 meets the chains' accept policy.
+	if strings.Count(rules, "ct state") != 2 || strings.Count(rules, "ct state new ") != 2 || strings.Count(rules, "policy accept;") != 3 || strings.Contains(rules, "policy drop") {
+		t.Errorf("the rules hold another use of connection state or another policy:\n%s", rules)
+	}
+	// Proves SPEC §11: each set of sources holds at most 65536, each forgotten a minute after it was last seen, and is declared without a full-set rule: a source that finds its set full is not limited by the kernel (the limit fails open), so that a forger of SYNs from many addresses cannot shut every new client out; red's own limits remain. The choice is written in the file.
+	for _, set := range []string{"fast4", "fast6"} {
+		decl := "set " + set + " {\n"
+		i := strings.Index(rules, decl)
+		if i < 0 {
+			t.Fatalf("no set %s", set)
+		}
+		body, _, _ := strings.Cut(rules[i+len(decl):], "}")
+		if body != map[string]string{"fast4": "type ipv4_addr\n", "fast6": "type ipv6_addr\n"}[set]+"size 65536\nflags dynamic,timeout\ntimeout 1m\n" {
+			t.Errorf("set %s:\n%s", set, body)
+		}
+	}
+	if strings.Count(rules, "set ") != 2 || !strings.Contains(firewallRules, "the limit fails open. This is chosen.") {
+		t.Error("the sets, or the comment that says they fail open by choice, are not as chosen")
 	}
 	if _, err := exec.LookPath("nft"); err != nil {
 		t.Log("nft is not installed here; the rules were not checked")

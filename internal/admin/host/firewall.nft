@@ -1,12 +1,27 @@
 # portalgun: the public host's limit on how fast one address may open
-# connections to portal-red (SPEC §11, "A full house") and ask it DNS
-# questions (SPEC §8, "The responder's limits"). It defines one table of its
-# own, inet portalgun, and touches no other. A source is one IPv4 address or
-# one IPv6 /64. Of the new connections a source opens to TCP port 53, 80 or
-# 443, those beyond 50 a second, after a burst of 100, are dropped; so are
-# its UDP packets to port 53 beyond 50 a second, after a burst of 100, before
-# they reach red, which answers 20 a second from one source and truncates
-# the rest. Loading this file again replaces the table in one step.
+# connections to portal-red (SPEC §11, "A full house"), and its UDP port 53
+# kept out of connection tracking (SPEC §8, "The responder's limits"). It
+# defines one table of its own, inet portalgun, and touches no other. A
+# source is one IPv4 address or one IPv6 /64. Of the new connections a
+# source opens to TCP port 53, 80 or 443, those beyond 50 a second, after a
+# burst of 100, are dropped. Loading this file again replaces the table in
+# one step.
+#
+# UDP to and from port 53 is not tracked, so that forged questions cannot
+# fill the kernel's table of connections, and is not limited here: a limit
+# for each source address would be filled by questions forged in a real
+# asker's name and drop the asker's own in silence. Red limits UDP questions
+# itself, and answers one over its limits with a truncated answer no longer
+# than the question, which sends the asker to TCP. A rule set elsewhere on
+# the host that accepts packets by their connection state must accept
+# "untracked" for UDP port 53, or accept that port by number.
+#
+# When a set of sources is full (65536 sources, each forgotten a minute
+# after it was last seen), a new source is not added and its connections
+# are not limited here: the limit fails open. This is chosen. Failing closed
+# would let anyone who forges SYNs from 65536 addresses shut out every new
+# client; failing open leaves red's own limits on connections, which count
+# only connections that are made.
 
 table inet portalgun
 delete table inet portalgun
@@ -26,25 +41,19 @@ table inet portalgun {
 		timeout 1m
 	}
 
-	set dns4 {
-		type ipv4_addr
-		size 65536
-		flags dynamic,timeout
-		timeout 1m
+	chain raw_in {
+		type filter hook prerouting priority raw; policy accept;
+		udp dport 53 notrack
 	}
 
-	set dns6 {
-		type ipv6_addr
-		size 65536
-		flags dynamic,timeout
-		timeout 1m
+	chain raw_out {
+		type filter hook output priority raw; policy accept;
+		udp sport 53 notrack
 	}
 
 	chain input {
 		type filter hook input priority filter; policy accept;
 		tcp dport { 53, 80, 443 } ct state new update @fast4 { ip saddr limit rate over 50/second burst 100 packets } drop
 		tcp dport { 53, 80, 443 } ct state new update @fast6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } drop
-		udp dport 53 update @dns4 { ip saddr limit rate over 50/second burst 100 packets } drop
-		udp dport 53 update @dns6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } drop
 	}
 }
