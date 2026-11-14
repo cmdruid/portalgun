@@ -173,7 +173,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !d.mode.HasLink() {
-			h.refuseKey(w, r, name, http.StatusNotFound, bodyNotFoundKey, ruleNoKey)
+			h.noKey(w, name)
 			return
 		}
 	}

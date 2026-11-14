@@ -218,6 +218,56 @@ func keyAdmits(inFlight, max int) bool { return inFlight < max }
 type keyAdmission struct {
 	mu    sync.Mutex
 	names map[names.Name]*keySlots
+	// noKey keeps, for each name, what the refusals of requests without a
+	// live key keep to be logged at most once every busyLogEvery
+	// (noKeyRefused): at most maxNoKeyNames names at once.
+	noKey map[names.Name]*logEvery
+}
+
+// logEvery is when a name's refusals were last logged, and how many since.
+type logEvery struct {
+	logged   time.Time
+	unlogged uint64
+}
+
+// maxNoKeyNames is the most names whose refusals without a key are kept
+// count of at once. A name's count is forgotten once it was logged at least
+// busyLogEvery ago and nothing has been left unlogged since, when room is
+// needed; while every place holds a name logged within busyLogEvery or with
+// refusals not yet logged, the refusals of other names are not logged.
+const maxNoKeyNames = 1024
+
+// noKeyRefused says whether a refusal of a request on name without a live
+// key is to be logged at now: the first of a name, and then one every
+// busyLogEvery, with how many were not logged before it.
+func (a *keyAdmission) noKeyRefused(name names.Name, now time.Time) (bool, uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.noKey[name]
+	if s == nil {
+		if a.noKey == nil {
+			a.noKey = map[names.Name]*logEvery{}
+		}
+		if len(a.noKey) >= maxNoKeyNames {
+			for n, o := range a.noKey {
+				if o.unlogged == 0 && now.Sub(o.logged) >= busyLogEvery {
+					delete(a.noKey, n)
+				}
+			}
+		}
+		if len(a.noKey) >= maxNoKeyNames {
+			return false, 0
+		}
+		a.noKey[name] = &logEvery{logged: now}
+		return true, 0
+	}
+	if now.Sub(s.logged) >= busyLogEvery {
+		n := s.unlogged
+		s.logged, s.unlogged = now, 0
+		return true, n
+	}
+	s.unlogged++
+	return false, 0
 }
 
 // keySlots is one name's count, and what its refusals keep to be logged at
@@ -302,6 +352,18 @@ func (h *handler) keyBusy(w http.ResponseWriter, name names.Name) {
 	}
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	fixed(w, http.StatusServiceUnavailable, bodyKeyBusy)
+}
+
+// noKey answers a request on a name that takes keys alone without a live
+// key of the name: the one fixed 404 of refuseKey, logged by its rule's
+// fixed word at most once every busyLogEvery for the name, with the count of
+// those not logged; never with the path or the key.
+func (h *handler) noKey(w http.ResponseWriter, name names.Name) {
+	if due, unlogged := h.p.keyBusy.noKeyRefused(name, h.fwd.now()); due {
+		h.fwd.log.Info("request answered by blue", "name", name.String(), "status", http.StatusNotFound, "rule", ruleNoKey, "not_logged", unlogged)
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	fixed(w, http.StatusNotFound, bodyNotFoundKey)
 }
 
 // refuseKey writes one of blue's answers to a request on a name that takes
