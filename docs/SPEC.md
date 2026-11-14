@@ -1524,7 +1524,12 @@ that is different for every certificate. **Decided:** red answers it.
   itself; the authority refuses, because red does not have the account the
   record names, and the record sits at the registrar where red cannot
   change it.
-- Red's DNS responder runs only while some portal holds a wildcard. It is
+- Red's DNS responder runs whenever red is given an address for it
+  (**decided by the owner, 2026-11-14**, replacing "only while some portal
+  holds a wildcard": `name verify` reaches the responder before a
+  wildcard is in any grant, as the paragraph above requires, and on the
+  real machines it could not; §8, "The responder before a wildcard is
+  granted"). It is
   authoritative for the delegated challenge names and nothing else. For those it answers as a small name server must (the
   challenge value, and correct empty and authority answers for other
   questions), over UDP and TCP; anything outside them it refuses. It
@@ -2850,6 +2855,28 @@ points above are silent.
   with its destination and its owner's number, and a line for each
   mapping with its port and its owner by name and number (standing
   rule 4).
+
+*The responder before a wildcard is granted.* **Decided by the owner
+(2026-11-14),** after the real machines showed that a wildcard could never
+be verified: `name verify` asks a public resolver for the challenge
+name's name servers, a question only red can answer, and red answered
+only for wildcards already in a grant.
+
+- **The responder runs whenever red has a DNS address.** With none it
+  opens nothing, as before.
+- **For every name `_acme-challenge.<label>.<zone>`, with one valid label,
+  red answers the delegation's own records:** its name server, its start
+  of authority, and an empty answer for anything else. This says only
+  that red is the server a delegation would lead to. A resolver asks it
+  only where the registrar's zone delegates the name, which the owner
+  alone can do.
+- **Challenge values are as before:** served only for a wildcard that a
+  connected portal holds, by that portal's offering. Every other name is
+  refused, and every limit stands; no answer is larger than its question
+  by more than the one record, whatever the label.
+- *What it costs.* Port 53 answers on a host that has an address and no
+  wildcard yet. *What it gains beside verification.* An asker can no
+  longer tell which labels are wildcards by which questions are refused.
 
 *The review of `map` from the private machine (2026-11-14).* An
 independent reader with three accounts on the private machine, none of
