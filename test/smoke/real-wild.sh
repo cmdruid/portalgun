@@ -225,6 +225,32 @@ if command -v openssl >/dev/null 2>&1; then
 	ok "$RANDOM_A is under the same wildcard certificate"
 fi
 
+step "headless browsers: two names under one certificate"
+# The reuse-and-421 case of test/browsers (go test -tags realbrowsers): in
+# Chromium and in Firefox, load the fixed name's page, then ask for the mapped
+# random name while the browser holds the fixed name's connection. A browser
+# may send the second name's request on that connection; blue answers 421 and
+# the browser makes it again on a connection of its own. Whether it reuses the
+# connection is reported, not required; the second name's answer must come
+# from the second name. It needs Go on this machine, and both names served by
+# portal-hello, as they are now.
+GO=${GO:-go}
+if ! command -v "$GO" >/dev/null 2>&1; then
+	skip "browsers not run: no Go found (set GO in $ENV_FILE to the go program)"
+else
+	wild_log=$(mktemp)
+	trap 'rm -f "$wild_log"; cleanup' EXIT
+	if (cd "$HERE/../.." && env REAL_WILD_NAME_A="$WILD_FIXED_NAME" REAL_WILD_NAME_B="$RANDOM_A" \
+		REAL_CA_ROOT="$CA_ROOT" REAL_CONNECT_IP="$CONNECT_IP" \
+		"$GO" test -tags realbrowsers -count=1 -timeout 10m -v -run TestRealWildcardBrowsers ./test/browsers/ >"$wild_log" 2>&1); then
+		grep -E '^\s*(---|ok|PASS)|(reused|saw 421|request to B succeeded):' "$wild_log" || true
+		ok "in Chromium and Firefox: $RANDOM_A was asked for with $WILD_FIXED_NAME's connection held, and answered as itself"
+	else
+		tail -n 60 "$wild_log" >&2
+		fail "the browsers' reuse case failed; the output is above"
+	fi
+fi
+
 # Each `status` is one SSH connection to the public host, and a host's
 # firewall may refuse an address that opens more than a few in half a minute.
 # So this loop asks no more than once in twenty seconds.
