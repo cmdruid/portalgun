@@ -487,12 +487,40 @@ three or four agents at a time, each with one package and one gate.
 | C8 | Everything on the real machines | The script's new cases (Sonnet); triage of logs (Haiku) |
 | C9 | Verifies each finding | Three reviews and the code review (Opus); rules without tests (Haiku); fixes grouped by package, one agent each (Opus for red and blue, Sonnet for the admin) |
 
+Changed by the owner on 2026-11-14, for pace: an agent runs only the tests of the packages it changed, the main session runs the full gates once for each batch of changes it integrates, and what acceptance does not need waits until after it (listed under "Deferred until after C10" below).
+
 Rules that held cost down in phase B and are kept: a pure rule is written
 once by a mid model against a table; a reviewer's proof becomes the
 failing test of its fix; an agent runs its own narrow gate and the main
 session runs the full one once for each integration; the slow gate runs on
 a copy of the tree while work goes on; every agent is given the digest,
 never the whole specification.
+
+### Deferred until after C10
+
+Recorded on 2026-11-14 so that phase C can be accepted first.
+
+- Tests for the wildcard rules that have none and are phase C's own:
+  nothing is looked up until `name verify` is run; a failed verify says
+  how long the wait may be and can be run again; challenge values are
+  held in memory only; commands that change the registry sign and push
+  before they return; when a removed wildcard's label is released. And a
+  look at the ten rules whose tests may prove less than the rule says.
+- From the review as a hostile public host: red can show the admin a
+  stale report for up to a day (the specification's sentence that red
+  gains nothing by dropping reports is no longer true, since reports
+  carry mappings); red can make blue fail about twenty validations an
+  hour while no certificate is in hand, more than "a few an hour".
+- From the review on the private machine: a full disk can leave an
+  `unmap` unsaved; the label `probe` can be asked for under a wildcard.
+- From the code review: the nits; the account file that cannot be read.
+- A warning in `request list` when a request's port is one another name
+  leads to.
+- Tests that failed now and then and were not explained:
+  `TestSlowServiceFastClient`, `TestRequestAfterNameRemoved`, and first
+  issuance timing out when a dozen worlds run at once.
+- Questions to red's port 53 from a machine that may send DNS out.
+- Firefox's retry after 421, which it has never been seen to need.
 
 ### Progress and decisions
 
