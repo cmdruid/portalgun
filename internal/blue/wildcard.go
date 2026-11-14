@@ -238,9 +238,11 @@ type challengeSolver struct{ p *portal }
 // Present sends the challenge's value to red and waits for red's
 // challenge-served for that value, up to Config.ChallengeWait on blue's
 // steady clock. It fails at once if no tunnel is up or the grant in force
-// does not hold the challenge's wildcard, and as soon as the tunnel ends
-// while it waits; the library's retry takes over. The value is never
-// logged.
+// does not hold the challenge's wildcard. If the tunnel ends while it waits
+// it goes on waiting, within the same limit, for the next one, and sends the
+// value again on it (red keeps values in memory only, and forgets them with
+// the tunnel); at the limit the library's retry takes over. The value is
+// never logged.
 func (s challengeSolver) Present(ctx context.Context, chal acme.Challenge) error {
 	p := s.p
 	want, ok := grantWildcard(p.inForce())
@@ -260,22 +262,47 @@ func (s challengeSolver) Present(ctx context.Context, chal acme.Challenge) error
 	limit := p.cfg.certTimes().challengeWait
 	start := p.clock.Elapsed()
 	// The wait is registered before the value is sent, so that a
-	// confirmation that comes at once is not missed.
+	// confirmation that comes at once is not missed. It is kept across
+	// tunnels: it is for the value, not for the tunnel it was sent on.
 	done, end := p.challenges.wait(value)
 	defer end()
-	sctx, cancel := context.WithTimeout(ctx, limit)
-	err := tb.Send(sctx, tunnel.Message{Type: tunnel.TypeChallenge, Value: value})
-	cancel()
-	if err != nil {
+	send := func(tb *tunnel.Blue) error {
+		sctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		return tb.Send(sctx, tunnel.Message{Type: tunnel.TypeChallenge, Value: value})
+	}
+	if err := send(tb); err != nil {
 		p.log.Warn("challenge not sent", "reason", "the tunnel did not take it")
 		return errChallengeTunnelEnded
 	}
 	p.log.Info("challenge sent to red", "wildcard", want.String())
+	// cur is the tunnel the value was last sent on, while it is up, and nil
+	// from when it ended; last is the last one that ended, which is not
+	// sent on again.
+	cur, last := tb, (*tunnel.Blue)(nil)
 	for {
 		left := limit - (p.clock.Elapsed() - start)
 		if left <= 0 {
 			p.log.Warn("challenge not confirmed by red in time", "wildcard", want.String())
+			if cur == nil {
+				return errChallengeTunnelEnded
+			}
 			return errChallengeNotServed
+		}
+		var gone <-chan struct{}
+		if cur != nil {
+			gone = cur.Done()
+		} else if next := p.tun.Load(); next != nil && next != last {
+			// The tunnel came back while the order is pending (SPEC §8):
+			// red forgot the value with the old tunnel, so it is sent
+			// again, and red's confirmation of it awaited.
+			if err := send(next); err != nil {
+				last = next
+			} else {
+				p.log.Info("challenge sent to red", "wildcard", want.String())
+				cur = next
+				continue
+			}
 		}
 		t := time.NewTimer(min(left, challengePoll))
 		select {
@@ -283,10 +310,10 @@ func (s challengeSolver) Present(ctx context.Context, chal acme.Challenge) error
 			t.Stop()
 			p.log.Info("challenge confirmed by red", "wildcard", want.String())
 			return nil
-		case <-tb.Done():
+		case <-gone:
 			t.Stop()
 			p.log.Warn("challenge not confirmed by red", "reason", "the tunnel ended")
-			return errChallengeTunnelEnded
+			cur, last = nil, cur
 		case <-ctx.Done():
 			t.Stop()
 			return ctx.Err()

@@ -420,21 +420,9 @@ func TestSolverFailsAtLimit(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: with no tunnel up Present fails at once and sends nothing; a tunnel lost while it waits fails it at once, without waiting for the limit, and the library's retry takes over.
+// Proves SPEC §8: with no tunnel up Present fails at once and sends nothing (a tunnel lost while it waits is TestSolverResendsOnReconnect's and TestSolverTunnelNeverBack's).
 func TestSolverTunnelDown(t *testing.T) {
 	f := solverFixture(t, time.Hour)
-	done := present(f, hiveChallenge("token.thumbprint"))
-	f.waitChallenge(tunnel.TypeChallenge, 1)
-	f.red.Close()
-	select {
-	case err := <-done:
-		if !errors.Is(err, errChallengeTunnelEnded) {
-			t.Fatalf("Present: %v; want %v", err, errChallengeTunnelEnded)
-		}
-	case <-time.After(within):
-		t.Fatal("Present did not fail when the tunnel ended")
-	}
-
 	// A blue whose tunnel never comes up.
 	g := startFixture(t, fixtureOpts{noTunnel: true, failDials: 1 << 30})
 	err := challengeSolver{p: g.blue.impl}.Present(context.Background(), hiveChallenge("token.thumbprint"))
