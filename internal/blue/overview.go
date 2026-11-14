@@ -21,6 +21,9 @@ type Overview struct {
 	// Wildcard is the state of the wildcard's certificate, or nil if the
 	// grant in force holds no wildcard.
 	Wildcard *WildcardState
+	// Self is the account number blue runs as: with root, one of the
+	// accounts that may see a door name.
+	Self uint32
 }
 
 // GrantSummary identifies a grant. Times are seconds since 1970.
@@ -47,6 +50,16 @@ type NameState struct {
 	// name expires, in seconds since 1970, or 0 if there is none valid now.
 	// A name under the wildcard is served with the wildcard's certificate.
 	CertificateExpires int64
+	// Socket is the name of the socket the service is on, or empty when it
+	// is on a port (Port).
+	Socket string
+	// Door is true if the entry is a door: a name that is not listed to
+	// other accounts.
+	Door bool
+	// HasOwner says whether the entry has an owning account; OwnerUID is its
+	// number, from the grant.
+	HasOwner bool
+	OwnerUID uint32
 }
 
 // WildcardState is the state of the wildcard's certificate. Times are
@@ -72,7 +85,7 @@ func (b *Blue) Overview() Overview {
 }
 
 func (p *portal) overview() Overview {
-	o := Overview{TunnelUp: p.up.Load(), Names: []NameState{}}
+	o := Overview{TunnelUp: p.up.Load(), Names: []NameState{}, Self: p.selfUID()}
 	v := p.currentView()
 	g := v.g
 	if g == nil {
@@ -83,7 +96,10 @@ func (p *portal) overview() Overview {
 	certs := p.certs
 	p.mu.Unlock()
 	add := func(name string, e *grant.Entry, mode grant.Mode, port int, served bool) {
-		ns := NameState{Name: name, Mode: mode, Port: port, Served: served}
+		ns := NameState{Name: name, Mode: mode, Port: port, Served: served, Socket: e.Socket, Door: e.Door}
+		if a := g.Owner(e); a != nil {
+			ns.HasOwner, ns.OwnerUID = true, a.UID
+		}
 		if certs != nil && served {
 			if s, ok := subjectOf(g, e); ok {
 				if t, ok := certs.expiry(s); ok {

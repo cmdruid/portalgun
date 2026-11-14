@@ -15,6 +15,11 @@ portal\-blue \- the private machine's portal for portalgun
 .B portal\-blue link list \fIname\fB [\-\-socket \fIpath\fB]
 .B portal\-blue link revoke \fIname id\fB [\-\-socket \fIpath\fB]
 .B portal\-blue link revoke \fIname\fB \-\-all [\-\-socket \fIpath\fB]
+.B portal\-blue key new \fIname\fB [\-\-ttl \fIduration\fB]
+.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB] [\-\-socket \fIpath\fB]"
+.B portal\-blue key list \fIname\fB [\-\-socket \fIpath\fB]
+.B portal\-blue key revoke \fIname id\fB [\-\-socket \fIpath\fB]
+.B portal\-blue key revoke \fIname\fB \-\-all [\-\-socket \fIpath\fB]
 .B portal\-blue register \fIname\fB \-\-port \fIport\fB \-\-mode open|link [\-\-socket \fIpath\fB]
 .B portal\-blue register \-\-cancel \fIname\fB [\-\-socket \fIpath\fB]
 .B portal\-blue map \fIrandom\-name port\fB [\-\-socket \fIpath\fB]
@@ -51,6 +56,8 @@ and
 .B register
 work for any caller admitted, and the
 .B link
+and
+.B key
 commands work for the account that owns the name, and for root and the
 service's own account.
 .B map
@@ -122,8 +129,12 @@ The service stops cleanly on SIGINT and SIGTERM.
 .TP
 .B names
 Prints the tunnel's state, the grant in force with its serial number and
-times, and a table of the names this machine holds: name, mode, port, whether
-it is served, and its certificate.
+times, and a table of the names this machine holds: name, mode (open, link,
+key or link,key), destination (a port, or
+.BR "socket \fIname" ),
+whether it is served, and its certificate.
+A door name is left out for every account but its own, root and the
+service's own account.
 It prints
 .B no names
 when there are none.
@@ -164,6 +175,44 @@ not.
 Root and the service's own account are told when the name is not a
 .B link
 name in force.
+.TP
+.B key new \fIname
+Makes a key for a name whose mode holds
+.BR key ,
+and prints it, alone, on the first line of standard output.
+This is the only time the key is shown.
+It prints the key's identifier and expiry on standard error, as
+.BR "key \fIid\fB, expires \fItime" ,
+with
+.B until revoked
+when it has none, and then advice: the address is
+.BI https:// name /\fIkey
+followed by the route's path that the admin set; keep it out of logs and out
+of files other accounts can read; the service is told the identifier in
+.BR X\-Portalgun\-Key ,
+never the key.
+.B \-\-ttl
+is a whole number and one unit, s, m, h or d, and may not exceed the longest
+life the admin set for the name.
+.B \-\-payload
+and
+.B \-\-payload\-file
+are as for
+.BR "link new" .
+.TP
+.B key list \fIname
+Prints one line for each key of the name, the fields separated by tabs:
+.BR "key \fIid\fB made \fItime\fB expires \fItime\fB payload \fItext" .
+A key is never printed.
+.TP
+.B key revoke \fIname id
+Ends one key at once, and prints
+.BR "revoked 1 key" .
+.TP
+.B key revoke \fIname\fB \-\-all
+Ends every key of the name, and prints how many.
+If a revocation is in force but could not be saved, the command says so and
+exits with status 1.
 .TP
 .B register
 Asks the admin for a name.
@@ -536,6 +585,54 @@ browser that runs the page and presses its button uses the link and then
 holds its session; and a link's address stays in the browser's history, which
 for a link with several uses stays good until the uses are spent or it
 expires.
+.SH FOR PROGRAMS BEHIND A KEY NAME
+This section is for whoever runs a service that programs, not browsers, call
+on a name whose access mode holds
+.BR key .
+.SS Keys
+A key is for a program.
+It is a bearer secret of 43 characters, shown once by
+.B key new
+and kept by blue only as a hash.
+The program carries it as the first segment of the request path:
+.BI https:// name /\fIkey\fB/\fIroute .
+Blue removes the segment before the service sees the request.
+The service sees the key's identifier in
+.B X\-Portalgun\-Key
+and the key's payload in
+.BR X\-Portalgun\-Payload ,
+and never the key.
+A key opens one path, set by the admin, for the methods the admin set, and a
+request body may declare a length up to the largest the admin set.
+A name has at most 64 live keys.
+.PP
+.B \-\-ttl
+may be up to the longest life the admin set for the name.
+Without it, the key lives that long, or until revoked if the admin set none.
+.B key revoke
+ends a key at once; a change by the admin to the name's entry ends its keys.
+Keys are kept in memory: a restart of the service ends them.
+A name whose mode is
+.B link,key
+serves browsers by link and programs by key.
+.PP
+The same accounts make keys as make links: the name's account, root and the
+service's own account.
+Bind the service's own tokens to the key's identifier, which is never used
+twice, so that ending the key ends what hangs on it.
+.SS A service on a socket
+The admin may give a name a socket instead of a port.
+The service creates
+.B \fIname\fB.sock
+in
+.B /run/portal\-blue\-sockets
+with mode 0660, so that only the name's account and blue can open it.
+Blue checks the file, and asks the kernel which account accepted each
+connection, so the service must accept as the name's account.
+.SS Door names
+A door name is not listed:
+.B names
+shows it only to its own account, root and the service's own account.
 .SH FOR SITES BEHIND AN OPEN NAME
 This section is for whoever builds a site on a name whose access mode is
 .BR open .

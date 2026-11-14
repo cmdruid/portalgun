@@ -1,5 +1,5 @@
 // Package bluecmd is the portal-blue program (SPEC §9): `init`, `run`,
-// `names`, the `link` commands, `register`, `map` and `unmap`. It is a package so that tests can run the
+// `names`, the `link` and `key` commands, `register`, `map` and `unmap`. It is a package so that tests can run the
 // program in-process.
 //
 // Nothing it prints repeats an argument, a file's content or what the
@@ -50,7 +50,7 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]\n       portal-blue map <random-name> <port> [--socket <path>]\n       portal-blue unmap <random-name> [--socket <path>]"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue key new <name> [--ttl <duration>] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue key list <name> [--socket <path>]\n       portal-blue key revoke <name> <id> [--socket <path>]\n       portal-blue key revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]\n       portal-blue map <random-name> <port> [--socket <path>]\n       portal-blue unmap <random-name> [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -119,6 +119,8 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 			return cmdLinkRevoke(ctx, args[2:], stdout, stderr)
 		}
 		return usage(stderr)
+	case "key":
+		return cmdKey(ctx, args[1:], stdin, stdout, stderr)
 	case "register":
 		return cmdRegister(ctx, args[1:], stdout, stderr)
 	case "map":
@@ -444,7 +446,7 @@ func controlHandler(b *blue.Blue) control.Handler {
 	return func(c control.Caller, r control.Request) []byte {
 		switch r.Kind {
 		case control.RequestNames:
-			return answer(namesAnswer(b.Overview()).Marshal())
+			return answer(namesAnswer(b.Overview(), c.UID).Marshal())
 		case control.RequestLinkNew:
 			return linkNewAnswer(b, c, r)
 		case control.RequestLinkList:
@@ -465,6 +467,38 @@ func controlHandler(b *blue.Blue) control.Handler {
 				return refusalFor(err)
 			}
 			return answer((&control.LinkRevoked{Revoked: true, Sessions: v.Sessions, Saved: v.Saved}).Marshal())
+		case control.RequestKeyNew:
+			m, err := b.NewKey(c.UID, r.Name, time.Duration(r.TTL)*time.Second, r.Payload)
+			if err != nil {
+				return keyRefusalFor(err)
+			}
+			exp := int64(0)
+			if !m.Expires.IsZero() {
+				exp = m.Expires.Unix()
+			}
+			return answer((&control.KeyMade{ID: m.ID, Key: m.Key, Expires: exp}).Marshal())
+		case control.RequestKeyList:
+			ks, err := b.Keys(c.UID, r.Name)
+			if err != nil {
+				return keyRefusalFor(err)
+			}
+			out := &control.KeyList{Keys: []control.KeyInfo{}}
+			for _, k := range ks {
+				out.Keys = append(out.Keys, control.KeyInfo{ID: k.ID, Made: k.Made, Expires: k.Expires, Payload: k.Payload})
+			}
+			return answer(out.Marshal())
+		case control.RequestKeyRevoke:
+			v, err := revokeOneKey(b, c.UID, r)
+			if err != nil {
+				return keyRefusalFor(err)
+			}
+			return answer(v.Marshal())
+		case control.RequestKeyRevokeAll:
+			v, err := revokeAllKeys(b, c.UID, r)
+			if err != nil {
+				return keyRefusalFor(err)
+			}
+			return answer(v.Marshal())
 		case control.RequestRegister:
 			return registerAnswer(b, c, r)
 		case control.RequestRegisterCancel:
@@ -546,6 +580,56 @@ func linkListAnswer(l link.Listing) *control.LinkList {
 	return out
 }
 
+// revokeOneKey and revokeAllKeys are the only places that call blue's key
+// revocations and turn the result into the answer's count and Saved flag.
+// With blue's present signatures, keys are in memory, so Saved is true.
+func revokeOneKey(b *blue.Blue, uid uint32, r control.Request) (*control.KeysRevoked, error) {
+	if err := b.RevokeKey(uid, r.Name, r.ID); err != nil {
+		return nil, err
+	}
+	return &control.KeysRevoked{Revoked: 1, Saved: true}, nil
+}
+
+func revokeAllKeys(b *blue.Blue, uid uint32, r control.Request) (*control.KeysRevoked, error) {
+	n, err := b.RevokeKeys(uid, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	return &control.KeysRevoked{Revoked: n, Saved: true}, nil
+}
+
+// keyRefusalFor is the refusal that an error of blue's key requests maps
+// to, with the reasons the link requests use; an error it does not know
+// gets no answer.
+func keyRefusalFor(err error) []byte {
+	switch {
+	case errors.Is(err, blue.ErrKeyNotAllowed):
+		return refusal(control.ReasonNotAllowed)
+	case errors.Is(err, blue.ErrNotKeyName):
+		return refusal(control.ReasonNotLinkName)
+	case errors.Is(err, blue.ErrKeyNotMade):
+		return refusal(control.ReasonNotSaved)
+	case errors.Is(err, blue.ErrKeyOptions):
+		return refusal(control.ReasonOptionsNotAllowed)
+	case errors.Is(err, blue.ErrKeysFull):
+		return refusal(control.ReasonTooManyKeys)
+	case errors.Is(err, blue.ErrNoSuchKey):
+		return refusal(control.ReasonNoSuchKey)
+	}
+	return nil
+}
+
+// showsName says whether `names` tells the caller, an account number, of
+// the name s: every name but a door is shown to everyone; a door only to
+// root, to blue's own account (self) and to the name's account. It is a
+// pure function.
+func showsName(caller, self uint32, s blue.NameState) bool {
+	if !s.Door {
+		return true
+	}
+	return caller == 0 || caller == self || (s.HasOwner && s.OwnerUID == caller)
+}
+
 func refusal(reason string) []byte {
 	out, err := (&control.Refusal{Refused: reason}).Marshal()
 	if err != nil {
@@ -554,7 +638,9 @@ func refusal(reason string) []byte {
 	return out
 }
 
-func namesAnswer(o blue.Overview) *control.Names {
+// namesAnswer is the names answer for the caller, an account number: the
+// names showsName admits, and nothing in place of the others.
+func namesAnswer(o blue.Overview, caller uint32) *control.Names {
 	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}}
 	if o.TunnelUp {
 		n.Tunnel = control.TunnelUp
@@ -563,7 +649,10 @@ func namesAnswer(o blue.Overview) *control.Names {
 		n.Grant = &control.Grant{Serial: g.Serial, Signed: g.Signed, Expires: g.Expires}
 	}
 	for _, s := range o.Names {
-		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Served: s.Served, Certificate: control.CertificateNone}
+		if !showsName(caller, o.Self, s) {
+			continue
+		}
+		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone}
 		if s.CertificateExpires > 0 {
 			e.Certificate, e.Expires = control.CertificateValid, s.CertificateExpires
 		}
@@ -610,11 +699,14 @@ func printNames(w io.Writer, n *control.Names) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tMODE\tPORT\tSERVED\tCERTIFICATE")
+	fmt.Fprintln(tw, "NAME\tMODE\tDESTINATION\tSERVED\tCERTIFICATE")
 	for _, e := range n.Names {
 		port := "-"
 		if e.Port > 0 {
 			port = strconv.Itoa(e.Port)
+		}
+		if e.Socket != "" {
+			port = "socket " + clean(e.Socket)
 		}
 		served := "no"
 		if e.Served {
