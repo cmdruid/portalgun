@@ -115,26 +115,26 @@ func reason(err error) string {
 	return "refused"
 }
 
-// servedInThisStep reports whether blue serves an entry in this step: static
-// entries whose mode is open or link, and fixed names under the wildcard
-// whose mode is open. A link name gets its certificate as an open one does;
-// what differs is its request path (handler.linkName). A fixed name is
-// served with the wildcard's certificate (subjectOf). Every other entry
-// (a fixed name of mode link, the random names) is treated as absent.
+// servedInThisStep reports whether blue serves an entry by the grant alone:
+// static entries, and fixed names under the wildcard, whose mode is open or
+// link. A link name gets its certificate as an open one does; what differs
+// is its request path (handler.linkName). A fixed name is served with the
+// wildcard's certificate (subjectOf), and its account, for who may make its
+// links, is the wildcard's (grant.Grant.Owner). The random names are served
+// only while mapped (view.lookup), never by the grant alone.
 func servedInThisStep(e *grant.Entry) bool {
 	if e == nil {
 		return false
 	}
 	switch e.Kind {
-	case grant.KindStatic:
+	case grant.KindStatic, grant.KindFixed:
 		return e.Mode == grant.ModeOpen || e.Mode == grant.ModeLink
-	case grant.KindFixed:
-		return e.Mode == grant.ModeOpen
 	}
 	return false
 }
 
-// lookupServed returns the entry of g that serves n, if blue serves it.
+// lookupServed returns the static or fixed entry of g that serves n, if
+// blue serves it by the grant alone (servedInThisStep).
 func lookupServed(g *grant.Grant, n names.Name) (*grant.Entry, bool) {
 	e, ok := g.Lookup(n)
 	if !ok || !servedInThisStep(e) {
@@ -144,26 +144,28 @@ func lookupServed(g *grant.Grant, n names.Name) (*grant.Entry, bool) {
 }
 
 // gate is the check at the handshake: the server name, exactly as the client
-// sent it, must be a valid name (names.FromHandshake) that g serves, with a
-// certificate blue keeps for g (subjectOf). It returns the name, its entry
-// and the subject of the certificate that serves it.
-func gate(serverName string, g *grant.Grant) (names.Name, *grant.Entry, certSubject, bool) {
+// sent it, must be a valid name (names.FromHandshake) that v serves
+// (view.lookup), with a certificate blue keeps for v's grant (subjectOf). It
+// returns the name, where it leads and the subject of the certificate that
+// serves it. A name under the wildcard that is neither fixed nor a mapped
+// random name, and a deeper name, fail here as any name not served does.
+func gate(serverName string, v view) (names.Name, dest, certSubject, bool) {
 	n, err := names.FromHandshake(serverName)
 	if err != nil {
-		return names.Name{}, nil, certSubject{}, false
+		return names.Name{}, dest{}, certSubject{}, false
 	}
-	e, ok := lookupServed(g, n)
+	d, ok := v.lookup(n)
 	if !ok {
-		return names.Name{}, nil, certSubject{}, false
+		return names.Name{}, dest{}, certSubject{}, false
 	}
-	s, ok := subjectOf(g, e)
+	s, ok := subjectOf(v.g, d.e)
 	if !ok {
-		return names.Name{}, nil, certSubject{}, false
+		return names.Name{}, dest{}, certSubject{}, false
 	}
-	return n, e, s, true
+	return n, d, s, true
 }
 
-// servedNames lists the names g serves in this step.
+// servedNames lists the static and fixed names g serves by itself.
 func servedNames(g *grant.Grant) []names.Name {
 	if g == nil {
 		return nil

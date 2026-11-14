@@ -25,8 +25,30 @@ func (c Config) linksEvery() time.Duration {
 	return orDefault(c.LinksEvery, defaultLinksEvery)
 }
 
+func (c Config) ownersEvery() time.Duration {
+	return orDefault(c.OwnersEvery, defaultLinksEvery)
+}
+
+// ownersLoop is the check of every served name's owner, for the whole of
+// Run, every OwnersEvery until ctx ends (ownersPass: SPEC §8, "How often a
+// port's owner is checked, for now": in the pass that runs every fifteen
+// seconds).
+func (p *portal) ownersLoop(ctx context.Context) {
+	t := time.NewTicker(p.cfg.ownersEvery())
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		p.ownersPass()
+	}
+}
+
 // linksLoop is the periodic pass over the links, for the whole of Run, every
-// LinksEvery until ctx ends (linksPass).
+// LinksEvery until ctx ends (linksPass), with the requests'
+// (requestsPass).
 func (p *portal) linksLoop(ctx context.Context) {
 	t := time.NewTicker(p.cfg.linksEvery())
 	defer t.Stop()

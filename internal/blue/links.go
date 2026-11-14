@@ -132,7 +132,7 @@ const (
 // called only when the rule needs it; making says that a link is to be
 // made, rather than listed or revoked.
 //
-// The name must be a static link entry of g, and, to make a link, g must be
+// The name must be a static or fixed link entry of g, and, to make a link, g must be
 // in force at now. Listing and revoking go by g whatever its expiry: the
 // links of a name whose grant has expired come back with a fresh grant of
 // the same entry, so their owner must be able to see and end them
@@ -158,9 +158,14 @@ func mayManageLinks(g *grant.Grant, now int64, n names.Name, caller, self uint32
 		return linkNotAllowed, nil
 	case privileged:
 		return linkAllowed, e
-	case e.Account == nil || e.Account.UID != caller:
+	}
+	// The name's account: a static entry's own, the wildcard's for a fixed
+	// name under it (grant.Grant.Owner).
+	owner := g.Owner(e)
+	switch {
+	case owner == nil || owner.UID != caller:
 		return linkNotAllowed, e
-	case !accountHolds(accounts(), e.Account.Name, caller):
+	case !accountHolds(accounts(), owner.Name, caller):
 		return linkAccountMoved, e
 	}
 	return linkAllowed, e
@@ -420,8 +425,9 @@ func (p *portal) mayManage(caller uint32, name names.Name, now time.Time, making
 	case linkNotAllowed:
 		return nil, ErrLinkNotAllowed
 	case linkAccountMoved:
+		owner := p.accepted.Owner(e)
 		p.log.Warn("link refused: the name's account does not hold its number in the account file",
-			"name", e.Name, "account", e.Account.Name, "uid", e.Account.UID)
+			"name", e.Name, "account", owner.Name, "uid", owner.UID)
 		p.alarmAccountMoved(e.Name)
 		return nil, ErrLinkNotAllowed
 	}
@@ -444,7 +450,7 @@ func (p *portal) newLink(caller uint32, name names.Name, o link.Options) (LinkMa
 	p.lmu.Lock()
 	err = p.change(func(next *link.Store) error {
 		var err error
-		tok, l, err = next.NewLink(name, entryOf(e), o, now, p.random())
+		tok, l, err = next.NewLink(name, entryOf(p.accepted, e), o, now, p.random())
 		return err
 	})
 	p.lmu.Unlock()
@@ -516,7 +522,7 @@ func (p *portal) revokeLinks(caller uint32, name names.Name) (Revoked, error) {
 	return Revoked{Sessions: len(ended), Saved: saved}, nil
 }
 
-// linkEntryOf returns g's entry for n if it is a static link entry that blue
+// linkEntryOf returns g's entry for n if it is a static or fixed link entry that blue
 // serves, and nil otherwise; a nil grant has none.
 func linkEntryOf(g *grant.Grant, n names.Name) *grant.Entry {
 	e, ok := lookupServed(g, n)
@@ -526,18 +532,20 @@ func linkEntryOf(g *grant.Grant, n names.Name) *grant.Entry {
 	return e
 }
 
-// entryOf is the link.Entry of a link entry of a grant: its generation and
-// its account, or none.
-func entryOf(e *grant.Entry) link.Entry {
+// entryOf is the link.Entry of a link entry e of the grant g: its
+// generation and its account (grant.Grant.Owner: a static entry's own, the
+// wildcard's for a fixed name), or none. A fixed name's links end when the
+// wildcard's account changes.
+func entryOf(g *grant.Grant, e *grant.Entry) link.Entry {
 	x := link.Entry{Generation: e.Generation}
-	if e.Account != nil {
-		x.Account, x.UID = e.Account.Name, e.Account.UID
+	if a := g.Owner(e); a != nil {
+		x.Account, x.UID = a.Name, a.UID
 	}
 	return x
 }
 
 // linkEntries is the rule of SPEC §6, "a change to the name ends its
-// links", as a table: each name g serves as a static link entry
+// links", as a table: each name g serves as a static or fixed link entry
 // (linkEntryOf), with the entry its links must have been made under to
 // live. A link or session of a name not in it, or made under another entry
 // (another generation, another account or none), is ended. Nothing in it
@@ -548,7 +556,7 @@ func linkEntries(g *grant.Grant) map[names.Name]link.Entry {
 	out := map[names.Name]link.Entry{}
 	for _, n := range servedNames(g) {
 		if e := linkEntryOf(g, n); e != nil {
-			out[n] = entryOf(e)
+			out[n] = entryOf(g, e)
 		}
 	}
 	return out
@@ -611,14 +619,15 @@ func (p *portal) endUnservedLinks() {
 }
 
 // entryInForce is the entry under which name's links live at this moment:
-// that of the grant in force, if it serves name as a static link entry.
+// that of the grant in force, if it serves name as a static or fixed link entry.
 // Blue's time is read here, so the caller holds no lock after mu.
 func (p *portal) entryInForce(name names.Name) (link.Entry, bool) {
-	e := linkEntryOf(p.inForce(), name)
+	g := p.inForce()
+	e := linkEntryOf(g, name)
 	if e == nil {
 		return link.Entry{}, false
 	}
-	return entryOf(e), true
+	return entryOf(g, e), true
 }
 
 // checkLink reports whether tok is a usable link of name at now, made under

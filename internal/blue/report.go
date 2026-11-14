@@ -36,6 +36,7 @@ type reportInput struct {
 	links            []grant.LinkCount   // one for each link name served, in any order
 	requests         []grant.Request     // the pending requests, in any order
 	served           []grant.Served      // each name served, in any order
+	mapped           []grant.Mapped      // each mapping, in any order
 }
 
 // makeReport is the rule of what a report holds (SPEC §4, "blue signs its
@@ -53,7 +54,7 @@ func makeReport(in reportInput) *grant.Report {
 		Links:        []grant.LinkCount{},
 		Requests:     []grant.Request{},
 		Served:       []grant.Served{},
-		Mapped:       []grant.Mapped{}, // mapping is a later step
+		Mapped:       []grant.Mapped{},
 		Counts: grant.Counts{
 			GrantsRefused: in.mem.Refused,
 			Displacements: in.mem.Displacements,
@@ -97,28 +98,44 @@ func makeReport(in reportInput) *grant.Report {
 	r.Served = append(r.Served, in.served...)
 	slices.SortFunc(r.Served, func(a, b grant.Served) int { return strings.Compare(a.Name, b.Name) })
 	r.Served = slices.CompactFunc(r.Served, func(a, b grant.Served) bool { return a.Name == b.Name })
+	r.Mapped = append(r.Mapped, in.mapped...)
+	slices.SortFunc(r.Mapped, func(a, b grant.Mapped) int { return strings.Compare(a.Name, b.Name) })
+	r.Mapped = slices.CompactFunc(r.Mapped, func(a, b grant.Mapped) bool { return a.Name == b.Name })
 	return r
 }
 
-// servedList lists the names blue serves from g, as in servedInThisStep, each
-// with its destination and its owner's number, the owner being the account
-// the grant says owns the entry (grant.Grant.Owner). It is nil for no grant.
-func servedList(g *grant.Grant) []grant.Served {
-	if g == nil {
+// servedList lists the names blue serves at v (view.lookup): the static and
+// fixed names of its grant that are not held, and the random names mapped,
+// each with its destination and its owner's number: the account the grant
+// says owns the entry (grant.Grant.Owner), and for a random name the
+// mapping's owner. It is nil for no grant.
+func servedList(v view) []grant.Served {
+	if v.g == nil {
 		return nil
 	}
+	cands := servedNames(v.g)
+	for _, m := range v.x.mappedList() {
+		cands = append(cands, m.name)
+	}
 	var out []grant.Served
-	for i := range g.Entries {
-		e := &g.Entries[i]
-		if !servedInThisStep(e) {
+	for _, n := range cands {
+		d, ok := v.lookup(n)
+		if !ok {
 			continue
 		}
-		s := grant.Served{Name: e.Name, To: grant.Destination{Kind: grant.DestPort, Port: e.Port}}
-		if a := g.Owner(e); a != nil {
-			uid := a.UID
-			s.Owner = &uid
-		}
-		out = append(out, s)
+		out = append(out, grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}, Owner: ownerOf(v.g, d, v.x, n)})
+	}
+	return out
+}
+
+// mappedList lists every mapping blue holds, with its random name, its port
+// and its owner (SPEC §8: the admin sees mappings). A mapping is listed
+// whether or not a grant is in force at the moment: it is blue's state, and
+// ends only by the rules of endMappings, unmap and ownersPass.
+func mappedList(x *serveExtra) []grant.Mapped {
+	var out []grant.Mapped
+	for _, m := range x.mappedList() {
+		out = append(out, grant.Mapped{Name: m.name.String(), Port: m.port, Owner: m.owner})
 	}
 	return out
 }
@@ -136,6 +153,7 @@ func (p *portal) currentReport() *grant.Report {
 	certs := p.certs
 	g, st := p.grant.Load(), p.stmt.Load()
 	p.mu.Unlock()
+	x := p.extra.Load()
 	if g != nil && now >= g.Expires {
 		g = nil
 	}
@@ -170,7 +188,8 @@ func (p *portal) currentReport() *grant.Report {
 	links := p.linkCounts(g, p.timeNow())
 	// The pending requests, under rmu alone.
 	requests := p.requestList()
-	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links, requests: requests, served: servedList(g)})
+	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links, requests: requests,
+		served: servedList(view{g: g, x: x}), mapped: mappedList(x)})
 }
 
 // maxReportedFailures is the most failures a report may carry.

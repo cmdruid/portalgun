@@ -121,6 +121,10 @@ type portal struct {
 	// admit counts the requests in flight across every tunnel, against
 	// MaxRequests.
 	admit admission
+	// refusedHandshakes counts the handshakes the gate has closed
+	// (configForClient): names blue does not serve. Nothing else of them is
+	// kept or logged.
+	refusedHandshakes atomic.Uint64
 
 	// reportNudge and checkNudge tell the reporting goroutine and the
 	// alarm's checks that something changed, and servedNudge the loop that
@@ -173,6 +177,22 @@ type portal struct {
 	// that keeps on is logged once.
 	requestsSaved   [32]byte
 	requestsFailing bool
+
+	// mmu guards mappingsSaved and the writes of the mappings file, and
+	// extra is replaced only under it. It is taken only under judge, so
+	// that what it changes is judged against a grant that does not change
+	// meanwhile, and it is a leaf: nothing else is taken while it is held
+	// (blue's time, the account file and the machine's sockets are read
+	// before judge is taken), and the one thing done under it is the write
+	// of the mappings file, so that a mapping is made only once saved.
+	mmu sync.Mutex
+	// extra is what blue serves beyond the grant: the random names mapped
+	// and the names held back (view). It is read without a lock and never
+	// changed once stored.
+	extra atomic.Pointer[serveExtra]
+	// mappingsSaved is the hash of the mappings file as last saved (or read
+	// at start).
+	mappingsSaved [32]byte
 
 	// fmu guards forwards: the forwarded requests in flight of each
 	// session, so that ending a session cancels them wherever they are
@@ -256,6 +276,7 @@ func newPortal(cfg Config) (*portal, error) {
 	}
 	p.endUnservedLinks()
 	p.loadRequests()
+	p.loadMappings()
 	p.checkClock()
 	return p, nil
 }
@@ -314,6 +335,7 @@ func (p *portal) run(ctx context.Context) error {
 	wg.Go(func() { p.servedLoop(actx) })
 	wg.Go(func() { p.persistLoop(actx) })
 	wg.Go(func() { p.linksLoop(actx) })
+	wg.Go(func() { p.ownersLoop(actx) })
 
 	p.reconnect(ctx, certs, tunnels)
 
@@ -452,7 +474,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 				if hook := p.registering.Load(); hook != nil {
 					(*hook)()
 				}
-				if err != nil || !reg.add(tc, n, p.inForce) {
+				if err != nil || !reg.add(tc, n, p.currentView) {
 					closeNow(tc)
 					return
 				}
@@ -506,8 +528,9 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 
 // applyGrant judges a grant's envelope and, if it is accepted and recorded,
 // puts it in force in one step, closes the connections of names it no
-// longer serves as they were served, and tells certs which names to keep. A
-// grant that fails is ignored and the one in force stays.
+// longer serves as they were served (the mappings it does not keep have
+// ended in acceptGrant), and tells certs which names to keep. A grant that
+// fails is ignored and the one in force stays.
 func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	g, changed := p.acceptGrant(envelope)
 	if g == nil {
@@ -526,11 +549,8 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	p.nudgeServed()
 	for i := range g.Entries {
 		e := &g.Entries[i]
-		if servedInThisStep(e) {
-			continue
-		}
-		if e.Kind == grant.KindRandom {
-			p.log.Info("entry not served in this step", "kind", string(e.Kind), "names", len(e.Names))
+		// A random name is served while it is mapped (view.lookup).
+		if servedInThisStep(e) || e.Kind == grant.KindRandom {
 			continue
 		}
 		p.log.Info("entry not served in this step", "kind", string(e.Kind), "mode", string(e.Mode), "name", e.Name)
@@ -547,8 +567,9 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 // that passes gets the name's certificate, offering HTTP/2 and HTTP/1.1, or,
 // if it is the authority's, the challenge certificate.
 func (p *portal) configForClient(hello *tls.ClientHelloInfo, certs certSource) (*tls.Config, error) {
-	n, _, s, ok := gate(hello.ServerName, p.inForce())
+	n, _, s, ok := gate(hello.ServerName, p.currentView())
 	if !ok {
+		p.refusedHandshakes.Add(1)
 		return nil, errRefused
 	}
 	get := func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return certs.certificate(h, n, s) }
@@ -573,14 +594,18 @@ func (p *portal) serving() []names.Name {
 	if certs == nil {
 		return nil
 	}
-	g := p.inForce()
+	v := p.currentView()
+	cands := servedNames(v.g)
+	for _, m := range v.x.mappedList() {
+		cands = append(cands, m.name)
+	}
 	var out []names.Name
-	for _, n := range servedNames(g) {
-		e, ok := lookupServed(g, n)
+	for _, n := range cands {
+		d, ok := v.lookup(n)
 		if !ok {
 			continue
 		}
-		if s, ok := subjectOf(g, e); ok && certs.has(s) {
+		if s, ok := subjectOf(v.g, d.e); ok && certs.has(s) {
 			out = append(out, n)
 		}
 	}

@@ -156,8 +156,8 @@ func TestGate(t *testing.T) {
 	}{
 		// Proves SPEC §5: a fixed name under the wildcard, of mode open, passes the handshake, with the wildcard's certificate.
 		{"fixed", "grafana.hive.example.test", true},
-		// Proves SPEC §5: a fixed name of mode link is not served in this step.
-		{"fixed link", "wiki.hive.example.test", false},
+		// Proves SPEC §8: a fixed name of mode link under the wildcard passes the handshake, with the wildcard's certificate.
+		{"fixed link", "wiki.hive.example.test", true},
 		// Proves SPEC §5: a name under the wildcard that is neither fixed nor random is not provisioned.
 		{"unprovisioned under wildcard", "other.hive.example.test", false},
 		// Proves SPEC §5: a name deeper than one label under the wildcard is not served.
@@ -172,7 +172,7 @@ func TestGate(t *testing.T) {
 		{"ungranted", "other.example.test", false},
 		// Proves SPEC §6: a static entry whose mode is link passes the handshake, as an open one does.
 		{"link", "secret.example.test", true},
-		// Proves SPEC §5: a random name is not served in this step.
+		// Proves SPEC §5: a random name that is not mapped is not served.
 		{"random", "aaaaaaaaaaaaaaa2.hive.example.test", false},
 		// Proves SPEC §5: a server name with a line break is refused before it is used.
 		{"line break", "app.example.test\n", false},
@@ -193,7 +193,7 @@ func TestGate(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			n, e, s, ok := gate(c.sni, g)
+			n, e, s, ok := gate(c.sni, grantView(g))
 			if ok != c.ok {
 				t.Fatalf("gate(%q) = %v; want %v", c.sni, ok, c.ok)
 			}
@@ -203,14 +203,16 @@ func TestGate(t *testing.T) {
 				want, port, sub = "secret.example.test", 8081, nameSub(t, "secret.example.test")
 			case "fixed":
 				want, port, sub = "grafana.hive.example.test", 3000, wildSub(t, "hive.example.test")
+			case "fixed link":
+				want, port, sub = "wiki.hive.example.test", 3001, wildSub(t, "hive.example.test")
 			}
-			if ok && (n.String() != want || e.Port != port || s != sub) {
-				t.Fatalf("gate gave %q port %d certificate %s", n, e.Port, s)
+			if ok && (n.String() != want || e.port != port || s != sub) {
+				t.Fatalf("gate gave %q port %d certificate %s", n, e.port, s)
 			}
 		})
 	}
 	// Proves SPEC §5: with no grant in force, nothing is served.
-	if _, _, _, ok := gate("app.example.test", nil); ok {
+	if _, _, _, ok := gate("app.example.test", grantView(nil)); ok {
 		t.Fatal("served with no grant")
 	}
 }

@@ -385,8 +385,9 @@ func TestStatementOnOpenTunnel(t *testing.T) {
 
 // Proves SPEC §8: a report lists each name blue serves with where it leads
 // and its owner's number: the entry's own account for a static name, the
-// wildcard's for a fixed one, none if there is none; a name blue does not
-// serve in this step is left out; Mapped is empty and the list is in order.
+// wildcard's for a fixed one of either mode, none if there is none; a
+// random name not mapped is left out; with no mapping Mapped is empty, and
+// the list is in order.
 func TestMakeReportServed(t *testing.T) {
 	key := newUnit(t).keys.Portal.String()
 	alice := &grant.Account{Name: "alice", UID: 1000}
@@ -400,7 +401,7 @@ func TestMakeReportServed(t *testing.T) {
 			{Kind: grant.KindRandom, Names: []string{"aaaaaaaaaaaaaaa2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
 		},
 	}
-	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(g)})
+	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(g))})
 	if _, err := r.Marshal(); err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
@@ -409,6 +410,7 @@ func TestMakeReportServed(t *testing.T) {
 		{Name: "app.example.test", To: grant.Destination{Kind: "port", Port: 3000}},
 		{Name: "grafana.hive.example.test", To: grant.Destination{Kind: "port", Port: 3002}, Owner: u(1002)},
 		{Name: "web.example.test", To: grant.Destination{Kind: "port", Port: 3001}, Owner: u(1000)},
+		{Name: "wiki.hive.example.test", To: grant.Destination{Kind: "port", Port: 3003}, Owner: u(1002)},
 	}
 	if len(r.Served) != len(want) {
 		t.Fatalf("served %+v", r.Served)
@@ -424,7 +426,7 @@ func TestMakeReportServed(t *testing.T) {
 		t.Fatalf("mapped %+v", r.Mapped)
 	}
 	// No grant in force: both lists present and empty.
-	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(nil)})
+	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(nil))})
 	if _, err := none.Marshal(); err != nil || none.Served == nil || len(none.Served) != 0 {
 		t.Fatalf("empty report: %v %+v", err, none.Served)
 	}

@@ -98,13 +98,13 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	defer h.p.admit.leave()
 
-	name, e, ok := h.p.route(r)
+	name, d, ok := h.p.route(r)
 	if !ok {
 		h.fwd.refuse(w, r, name, http.StatusMisdirectedRequest, bodyMisdirected, ruleMisdirected)
 		return
 	}
 	up, code := requestShape(r.Method, r.ProtoMajor, r.ProtoMinor, r.Header)
-	if code != 0 && e.Mode == grant.ModeLink {
+	if code != 0 && d.mode == grant.ModeLink {
 		// Every answer blue gives by itself on a link name carries its own
 		// headers (SPEC §6, "Before phase B is built", item 7).
 		ownHeaders(w.Header())
@@ -117,7 +117,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		h.fwd.refuse(w, r, name, code, bodyBadRequest, ruleUpgrade)
 		return
 	}
-	t := target{port: e.Port, name: name, websocket: up == upgradeWebSocket}
+	t := target{port: d.port, name: name, websocket: up == upgradeWebSocket}
 	// A link name's own paths and its sessions (SPEC §6). An open name's
 	// traffic is untouched: there /.portalgun/ is a path like any other.
 	// A connection given up to a WebSocket has been closed by the proxy
@@ -128,7 +128,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			h.conns.handlerDone(c)
 		}
 	}()
-	if e.Mode == grant.ModeLink {
+	if d.mode == grant.ModeLink {
 		fw, ok := h.linkName(w, r, name, up == upgradeWebSocket)
 		if !ok {
 			return
@@ -171,26 +171,29 @@ func (h *handler) closeAndWait() {
 }
 
 // route is the request rule (SPEC §5): the request's host (names.FromHost)
-// must equal its connection's handshake name (names.FromHandshake), and the
-// grant in force at this moment must still serve that name. It returns the
-// handshake's name whenever it passed the name rules, and the entry.
-func (p *portal) route(r *http.Request) (names.Name, *grant.Entry, bool) {
+// must equal its connection's handshake name (names.FromHandshake), and
+// what blue serves at this moment must still serve that name: the grant in
+// force, and for a random name its mapping (view.lookup). A request for
+// another name on the connection, even one under the same certificate, is
+// refused with 421. It returns the handshake's name whenever it passed the
+// name rules, and where it leads.
+func (p *portal) route(r *http.Request) (names.Name, dest, bool) {
 	if r.TLS == nil {
-		return names.Name{}, nil, false
+		return names.Name{}, dest{}, false
 	}
 	hs, err := names.FromHandshake(r.TLS.ServerName)
 	if err != nil {
-		return names.Name{}, nil, false
+		return names.Name{}, dest{}, false
 	}
 	host, err := names.FromHost(r.Host)
 	if err != nil || host != hs {
-		return hs, nil, false
+		return hs, dest{}, false
 	}
-	e, ok := lookupServed(p.inForce(), hs)
+	d, ok := p.currentView().lookup(hs)
 	if !ok {
-		return hs, nil, false
+		return hs, dest{}, false
 	}
-	return hs, e, true
+	return hs, d, true
 }
 
 func fixed(w http.ResponseWriter, code int, body string) {

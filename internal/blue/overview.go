@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
 )
 
 // Overview is what `portal-blue names` shows (SPEC §9): the tunnel's state,
@@ -34,10 +35,12 @@ type NameState struct {
 	Name string
 	// Mode is the entry's access mode; "open" for a random name.
 	Mode grant.Mode
-	// Port is the service's port on 127.0.0.1, or 0 for a random name,
-	// which has a port block and no port of its own.
+	// Port is the service's port on 127.0.0.1; for a random name, the port
+	// it is mapped to, or 0 while it is not mapped.
 	Port int
-	// Served is true if blue serves this kind of entry in this version.
+	// Served is true if blue serves the name now: a static or fixed name of
+	// the grant that is not held because another account took its port, or
+	// a random name that is mapped.
 	Served bool
 	// CertificateExpires is when the certificate in hand that serves the
 	// name expires, in seconds since 1970, or 0 if there is none valid now.
@@ -69,7 +72,8 @@ func (b *Blue) Overview() Overview {
 
 func (p *portal) overview() Overview {
 	o := Overview{TunnelUp: p.up.Load(), Names: []NameState{}}
-	g := p.inForce()
+	v := p.currentView()
+	g := v.g
 	if g == nil {
 		return o
 	}
@@ -91,12 +95,22 @@ func (p *portal) overview() Overview {
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		if e.Kind == grant.KindRandom {
-			for _, n := range e.Names {
-				add(n, e, grant.ModeOpen, 0, false)
+			for _, s := range e.Names {
+				port, served := 0, false
+				if n, err := names.Parse(s); err == nil {
+					if d, ok := v.lookup(n); ok {
+						port, served = d.port, true
+					}
+				}
+				add(s, e, grant.ModeOpen, port, served)
 			}
 			continue
 		}
-		add(e.Name, e, e.Mode, e.Port, servedInThisStep(e))
+		served := false
+		if n, err := names.Parse(e.Name); err == nil {
+			_, served = v.lookup(n)
+		}
+		add(e.Name, e, e.Mode, e.Port, served)
 	}
 	slices.SortFunc(o.Names, func(a, b NameState) int { return strings.Compare(a.Name, b.Name) })
 	if s, ok := grantWildcard(g); ok {

@@ -251,31 +251,55 @@ func TestAccountNamed(t *testing.T) {
 
 func TestRequestable(t *testing.T) {
 	tun := mustName(t, testTunnel)
-	g := &grant.Grant{Wildcard: "w", Entries: []grant.Entry{static(linkHost, grant.ModeLink, 8080), fixedEntry("f.w.example.test", 8080)}}
+	svc := grant.Account{Name: "svc", UID: ownerUID}
+	other := grant.Account{Name: "other", UID: otherUID}
+	g := &grant.Grant{Wildcard: "w", WildcardAccount: &svc, Entries: []grant.Entry{static(linkHost, grant.ModeLink, 8080), fixedEntry("f.w.example.test", 8080),
+		{Kind: grant.KindRandom, Names: []string{"aaaaaaaaaaaaaaa2.w.example.test"}, FirstPort: 9000, LastPort: 9009}}}
 	for _, tc := range []struct {
-		what string
-		name string
-		g    *grant.Grant
-		want bool
+		what  string
+		name  string
+		g     *grant.Grant
+		asker grant.Account
+		want  bool
 	}{
+		// Proves SPEC §8: the wildcard's account may ask for a fixed name under its portal's wildcard.
+		{"under wildcard", "new.w.example.test", g, svc, true},
+		// Proves SPEC §8: only the wildcard's account may ask for a fixed name under it.
+		{"under wildcard, another account", "new.w.example.test", g, other, false},
+		// Proves SPEC §8: the wildcard's account is matched by name as well as number.
+		{"under wildcard, number alone", "new.w.example.test", g, grant.Account{Name: "svc2", UID: ownerUID}, false},
+		// Proves SPEC §8: a fixed name the grant holds may not be asked for again.
+		{"fixed held", "f.w.example.test", g, svc, false},
+		// Proves SPEC §8: a random name of the grant may not be asked for as a fixed name.
+		{"random held", "aaaaaaaaaaaaaaa2.w.example.test", g, svc, false},
+		// Proves SPEC §5: a name deeper than one label under the wildcard may not.
+		{"deeper under wildcard", "x.new.w.example.test", g, svc, false},
+		// Proves SPEC §5: a name under another label than the wildcard's may not.
+		{"under another label", "new.v.example.test", g, svc, false},
+		// Proves SPEC §5: the reserved label may not be asked for under the wildcard either.
+		{"reserved under wildcard", "tunnel.w.example.test", g, svc, false},
+		// Proves SPEC §8: with no grant there is no wildcard to ask under.
+		{"under wildcard, no grant", "new.w.example.test", nil, svc, false},
+		// Proves SPEC §6: a name directly under the zone stays as it is for the wildcard's account.
+		{"wildcard's account, under the zone", "a.example.test", g, svc, true},
 		// Proves SPEC §6: one label directly under the zone may be asked for.
-		{"one label", "a.example.test", g, true},
+		{"one label", "a.example.test", g, other, true},
 		// Proves SPEC §6: with no grant, one label under the zone may be asked for.
-		{"no grant", "a.example.test", nil, true},
+		{"no grant", "a.example.test", nil, other, true},
 		// Proves SPEC §6: a name under another zone may not.
-		{"other zone", "a.other.test", g, false},
+		{"other zone", "a.other.test", g, other, false},
 		// Proves SPEC §6: a deeper name may not.
-		{"two labels", "x.a.example.test", g, false},
+		{"two labels", "x.a.example.test", g, other, false},
 		// Proves SPEC §6: the zone itself may not.
-		{"the zone", "example.test", g, false},
+		{"the zone", "example.test", g, other, false},
 		// Proves SPEC §6: the reserved label may not.
-		{"reserved", "tunnel.example.test", g, false},
+		{"reserved", "tunnel.example.test", g, other, false},
 		// Proves SPEC §6: a name the grant serves may not.
-		{"served", linkHost, g, false},
+		{"served", linkHost, g, other, false},
 		// Proves SPEC §6: the grant's wildcard label may not.
-		{"wildcard label", "w.example.test", g, false},
+		{"wildcard label", "w.example.test", g, other, false},
 	} {
-		if got := requestable(mustName(t, tc.name), tun, tc.g); got != tc.want {
+		if got := requestable(mustName(t, tc.name), tun, tc.g, tc.asker); got != tc.want {
 			t.Errorf("%s: %v; want %v", tc.what, got, tc.want)
 		}
 	}

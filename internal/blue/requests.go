@@ -64,7 +64,10 @@ const (
 //   - a mode other than open or link (ErrRequestMode);
 //   - a name that is not one label directly under the zone of blue's
 //     tunnel name, whose label is reserved or is the grant's wildcard
-//     label, or that the grant last accepted holds (ErrRequestName);
+//     label, or that the grant last accepted holds (ErrRequestName); a
+//     caller that is the wildcard's account of that grant may also ask for
+//     a fixed name, one label directly under the wildcard's label, not
+//     reserved and not held (requestable);
 //   - a port below 1024 (ErrRequestPort);
 //   - a caller that is not the one listening on the port: blue connects to
 //     127.0.0.1 on the port, and the socket that took the connection must
@@ -112,11 +115,15 @@ func (p *portal) asker(uid uint32) (grant.Account, bool) {
 	return a, true
 }
 
-// requestable reports whether name may be asked for on this portal: one
-// label directly under the zone of the tunnel's name, not reserved, not
-// the wildcard label of g, and not a name g holds. g is the grant last
+// requestable reports whether asker may ask for name on this portal: one
+// label directly under the zone of the tunnel's name, not reserved, not the
+// wildcard label of g, and not a name g holds; or, if asker is g's
+// wildcard's account by name and number (SPEC §8: only that account may
+// ask for a fixed name under it), one label, not reserved, directly under
+// the wildcard's label, and not a name g holds (a fixed or random name).
+// Nothing deeper, and nothing under another label. g is the grant last
 // accepted, or nil.
-func requestable(name names.Name, tunnel names.Name, g *grant.Grant) bool {
+func requestable(name names.Name, tunnel names.Name, g *grant.Grant, asker grant.Account) bool {
 	labels := tunnel.Labels()
 	if len(labels) < 2 || labels[0] != "tunnel" {
 		return false
@@ -126,13 +133,23 @@ func requestable(name names.Name, tunnel names.Name, g *grant.Grant) bool {
 		return false
 	}
 	below, ok := name.Below(zone)
-	if !ok || len(below) != 1 || names.Reserved(below[0]) {
+	if !ok || names.Reserved(below[0]) {
+		return false
+	}
+	switch len(below) {
+	case 1:
+		if g != nil && g.Wildcard != "" && g.Wildcard == below[0] {
+			return false
+		}
+	case 2:
+		if g == nil || g.Wildcard == "" || below[1] != g.Wildcard ||
+			g.WildcardAccount == nil || *g.WildcardAccount != asker {
+			return false
+		}
+	default:
 		return false
 	}
 	if g != nil {
-		if g.Wildcard != "" && g.Wildcard == below[0] {
-			return false
-		}
 		if _, held := g.Lookup(name); held {
 			return false
 		}
@@ -150,12 +167,12 @@ func (p *portal) register(caller uint32, name names.Name, port int, mode grant.M
 	// take judge too, and need not wait for them. What judge protects, the
 	// grant's names, is looked at under it, before the port so that the
 	// refusals keep their order, and again after it.
+	acct, ok := p.asker(caller)
 	nameFree := func() bool {
 		p.judge.Lock()
 		defer p.judge.Unlock()
-		return requestable(name, p.cfg.TunnelName, p.accepted)
+		return requestable(name, p.cfg.TunnelName, p.accepted, acct)
 	}
-	acct, ok := p.asker(caller)
 	if !ok {
 		return refuse("not allowed", ErrRequestNotAllowed)
 	}
@@ -176,7 +193,7 @@ func (p *portal) register(caller uint32, name names.Name, port int, mode grant.M
 	}
 	p.judge.Lock()
 	defer p.judge.Unlock()
-	if !requestable(name, p.cfg.TunnelName, p.accepted) {
+	if !requestable(name, p.cfg.TunnelName, p.accepted, acct) {
 		return refuse("name not allowed", ErrRequestName)
 	}
 	now := p.timeNow()

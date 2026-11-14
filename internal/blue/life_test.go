@@ -1521,7 +1521,7 @@ func TestNinthSessionAborts(t *testing.T) {
 	reg := newBrowserConns()
 	c := pipeConn(t)
 	p := w.blue.impl
-	if !reg.add(c, mustName(t, linkHost), p.inForce) {
+	if !reg.add(c, mustName(t, linkHost), p.currentView) {
 		t.Fatal("the connection was not recorded")
 	}
 	for i := range maxConnSessions {

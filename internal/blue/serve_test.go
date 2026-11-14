@@ -136,7 +136,7 @@ func TestHandshakeGate(t *testing.T) {
 		fixedEntry("grafana.hive.example.test", port),
 		grant.Entry{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: port, Generation: 1},
 	)
-	f.waitServing("app.example.test", "grafana.hive.example.test", "secret.example.test")
+	f.waitServing("app.example.test", "grafana.hive.example.test", "secret.example.test", "wiki.hive.example.test")
 	cases := []struct {
 		name, sni string
 		ok        bool
@@ -149,8 +149,8 @@ func TestHandshakeGate(t *testing.T) {
 		{"link", "secret.example.test", true},
 		// Proves SPEC §5: a fixed name of mode open under the wildcard completes TLS, on the wildcard's certificate.
 		{"fixed", "grafana.hive.example.test", true},
-		// Proves SPEC §5: a fixed name of mode link is not served in this step.
-		{"fixed link", "wiki.hive.example.test", false},
+		// Proves SPEC §8: a fixed name of mode link under the wildcard completes TLS, on the wildcard's certificate.
+		{"fixed link", "wiki.hive.example.test", true},
 		// Proves SPEC §5: a server name holding a space is refused at the handshake.
 		{"hostile", "app .example.test", false},
 		// Proves SPEC §5: a server name holding an escape sequence is refused at the handshake.

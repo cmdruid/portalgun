@@ -45,7 +45,7 @@ func TestStillServed(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := stillServed(c.was, c.g, c.n); got != c.want {
+			if got := stillServed(c.was, grantView(c.g), c.n); got != c.want {
 				t.Fatalf("got %v", got)
 			}
 		})

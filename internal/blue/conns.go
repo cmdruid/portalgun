@@ -21,23 +21,25 @@ type servedAs struct {
 	mode grant.Mode
 }
 
-// servedAsIn returns how g serves n; nil serves nothing.
-func servedAsIn(g *grant.Grant, n names.Name) servedAs {
-	e, ok := lookupServed(g, n)
+// servedAsIn returns how v serves n; a view without a grant serves nothing.
+func servedAsIn(v view, n names.Name) servedAs {
+	d, ok := v.lookup(n)
 	if !ok {
 		return servedAs{}
 	}
-	return servedAs{ok: true, port: e.Port, mode: e.Mode}
+	return servedAs{ok: true, port: d.port, mode: d.mode}
 }
 
 // stillServed is the rule for an open browser connection (SPEC §5,
 // "reconnection and displacement"): a connection opened for n while it was
-// served as was stays open only while the grant in force, g, serves n in
-// the same way: the name is in it, with the same port and mode. A grant
-// that removes the name, or changes its entry's port or mode, and a grant
-// in force that has expired (g is nil), close it.
-func stillServed(was servedAs, g *grant.Grant, n names.Name) bool {
-	return was.ok && servedAsIn(g, n) == was
+// served as was stays open only while what blue serves, v, serves n in the
+// same way: the name is in it, with the same port and mode. A grant that
+// removes the name, or changes its entry's port or mode, a grant in force
+// that has expired (no grant), a random name's mapping that ends or moves
+// to another port, and a name held because another account took its port,
+// close it.
+func stillServed(was servedAs, v view, n names.Name) bool {
+	return was.ok && servedAsIn(v, n) == was
 }
 
 // connRecord is what the registry keeps of one browser connection.
@@ -95,13 +97,13 @@ func newBrowserConns() *browserConns {
 	return &browserConns{conns: make(map[*tls.Conn]connRecord)}
 }
 
-// add records c, opened for n, as the grant in force (inForce, read under
-// mu) serves n at this moment. If it does not serve n, c is not recorded and
+// add records c, opened for n, as what blue serves (current, read under mu)
+// serves n at this moment. If it does not serve n, c is not recorded and
 // add returns false: the caller closes it.
-func (b *browserConns) add(c *tls.Conn, n names.Name, inForce func() *grant.Grant) bool {
+func (b *browserConns) add(c *tls.Conn, n names.Name, current func() view) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := servedAsIn(inForce(), n)
+	s := servedAsIn(current(), n)
 	if !s.ok {
 		return false
 	}
@@ -136,16 +138,16 @@ func (b *browserConns) handlerDone(c *tls.Conn) {
 	b.mu.Unlock()
 }
 
-// sweep closes every connection whose name the grant in force (inForce,
-// read under mu) no longer serves as it did when the connection was opened
+// sweep closes every connection whose name what blue serves (current, read
+// under mu) no longer serves as it did when the connection was opened
 // (stillServed), and forgets it. It returns how many it closed.
-func (b *browserConns) sweep(inForce func() *grant.Grant, log *slog.Logger) int {
+func (b *browserConns) sweep(current func() view, log *slog.Logger) int {
 	var gone []*tls.Conn
 	var gonenames []names.Name
 	b.mu.Lock()
-	g := inForce()
+	v := current()
 	for c, r := range b.conns {
-		if !stillServed(r.served, g, r.name) {
+		if !stillServed(r.served, v, r.name) {
 			gone = append(gone, c)
 			gonenames = append(gonenames, r.name)
 			delete(b.conns, c)
@@ -255,13 +257,14 @@ func connFrom(ctx context.Context) (*tls.Conn, bool) {
 }
 
 // sweepConns closes the current tunnel's connections for names no longer
-// served by the grant in force.
+// served as they were: by the grant in force, a mapping, or a name's owner
+// (stillServed).
 func (p *portal) sweepConns() {
 	p.mu.Lock()
 	reg := p.conns
 	p.mu.Unlock()
 	if reg != nil {
-		reg.sweep(p.inForce, p.log)
+		reg.sweep(p.currentView, p.log)
 	}
 }
 

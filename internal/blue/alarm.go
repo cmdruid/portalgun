@@ -27,6 +27,16 @@ const (
 	// alarmRequests is raised when the requests file could not be read at
 	// start ("requests unread"): blue started with no pending requests.
 	alarmRequests = "requests"
+	// alarmMappings is raised when the mappings file could not be read at
+	// start ("mappings unread"), or an ending of a mapping could not be
+	// saved ("mappings unsaved").
+	alarmMappings = "mappings"
+	// alarmOwner is raised when another account takes connections on the
+	// port of a served name that has an owner ("owner taken <name>"), and
+	// when the machine's sockets could not be read to know ("owner
+	// unknown"); blue then stops serving the name until it finds the owner
+	// back (ownersPass).
+	alarmOwner = "owner"
 )
 
 // The details of the links alarm, the word after its kind. linksAccount is
@@ -59,6 +69,10 @@ const (
 	// linksRoom is how many links alarms may wait: one for each of its
 	// details.
 	linksRoom = 3
+	// mappingsRoom and ownerRoom are how many mappings and owner alarms may
+	// wait: one for each detail.
+	mappingsRoom = 2
+	ownerRoom    = 2
 	// overdueAfter is how old, in seconds of blue's time, the grant last
 	// accepted (or with none ever, the state) may be before the alarm is
 	// raised.
@@ -216,10 +230,15 @@ func (p *portal) alarmPoke(key string) {
 
 // alarmPokeLinks pokes every key of the links kind.
 func (p *portal) alarmPokeLinks() {
+	p.alarmPokeKind(alarmLinks)
+}
+
+// alarmPokeKind pokes every key of kind.
+func (p *portal) alarmPokeKind(kind string) {
 	var keys []string
 	p.amu.Lock()
 	for key, e := range p.alarmStates {
-		if e.kind == alarmLinks {
+		if e.kind == kind {
 			keys = append(keys, key)
 		}
 	}
@@ -243,6 +262,23 @@ func (p *portal) alarmLinks(detail string, name string) {
 // alarmRequests raises the requests alarm with detail (requestsUnread).
 func (p *portal) alarmRequests(detail string) {
 	p.alarmEventAs(alarmRequests+" "+detail, alarmRequests, detail)
+}
+
+// alarmMappings raises the mappings alarm with detail (mappingsUnread,
+// mappingsUnsaved); each detail has its own rate.
+func (p *portal) alarmMappings(detail string) {
+	p.alarmEventAs(alarmMappings+" "+detail, alarmMappings, detail)
+}
+
+// alarmOwnerOf raises the owner alarm with detail (ownerWordTaken, ownerWordUnknown),
+// and for ownerWordTaken the name; each detail, and for ownerTaken each name,
+// has its own rate.
+func (p *portal) alarmOwnerOf(detail string, name string) {
+	word := detail
+	if name != "" {
+		word += " " + name
+	}
+	p.alarmEventAs(alarmOwner+" "+word, alarmOwner, word)
 }
 
 // alarmAccountMoved raises the links alarm for name, whose account no longer
@@ -342,6 +378,10 @@ func (q *alarmQueue) push(kind, line string) bool {
 		room = certificateRoom
 	case alarmLinks:
 		room = linksRoom
+	case alarmMappings:
+		room = mappingsRoom
+	case alarmOwner:
+		room = ownerRoom
 	}
 	q.mu.Lock()
 	if q.waiting[kind] >= room {
@@ -461,6 +501,8 @@ func (p *portal) checkAlarms() {
 	p.alarmPoke(alarmDisplaced)
 	p.alarmPokeLinks()
 	p.alarmPoke(alarmRequests + " " + requestsUnread)
+	p.alarmPokeKind(alarmMappings)
+	p.alarmPokeKind(alarmOwner)
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.

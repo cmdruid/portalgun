@@ -106,6 +106,13 @@ type Config struct {
 	// more when Run ends. The same pass removes the requests for names
 	// that have lapsed (seven days by blue's time). Zero means 15 seconds.
 	LinksEvery time.Duration
+	// OwnersEvery is how often blue checks the owner of every served name
+	// that has one, and of every mapping, by connecting to its port as
+	// register does (SPEC §8, "How often a port's owner is checked, for
+	// now"): a mapping whose owner changed ends, and a name whose port
+	// another account took is not served until its owner is back. Zero
+	// means 15 seconds, the links' pass's own default.
+	OwnersEvery time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
 	// the value given; a negative value is treated as zero.
@@ -572,4 +579,11 @@ func (b *Blue) Status() Status {
 // ascending order.
 func (b *Blue) Serving() []names.Name {
 	return b.impl.serving()
+}
+
+// RefusedHandshakes counts the handshakes blue has closed at its gate, with
+// nothing sent, since it was made: a server name it does not serve. A name
+// red refuses itself never reaches blue and is not counted.
+func (b *Blue) RefusedHandshakes() uint64 {
+	return b.impl.refusedHandshakes.Load()
 }
