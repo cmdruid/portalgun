@@ -2710,6 +2710,29 @@ phases C and K follow these.
 - **The public host may be brought to the current build** with `red
   upgrade`, which keeps its keys.
 
+*Proposed for the first wildcard (plan step C2), where §10 names no
+message.*
+
+- **Three messages on the tunnel's control stream,** beside those of §10.
+  Blue to red, `challenge`: one value, 43 characters of the base64url
+  alphabet, for the portal's one wildcard; blue names no label, since red
+  takes it from the grant. Red to blue, `challenge-served`: the same
+  value, once the responder answers with it. Blue to red,
+  `challenge-withdraw`: the same value.
+- **Red accepts a value only from a portal whose grant in force holds a
+  wildcard,** and holds at most four for a wildcard at once, so that a
+  renewal and an order under way can overlap; a fifth is refused. A value
+  not in that form closes the tunnel, as any message that does not parse.
+- **Blue asks the authority to look only after `challenge-served`** for
+  that value, and gives up the attempt if it does not come in ten
+  seconds.
+- **The responder's answers.** For `_acme-challenge.<label>.<zone>`, a TXT
+  question gets every value now held, with a lifetime of one second, or
+  an empty answer if there is none; any other kind of question there gets
+  an empty answer. Every other name, and every name below a challenge
+  name, is refused. An empty answer and a refusal carry what makes a
+  resolver stop asking and nothing more.
+
 *What a door name is worth.* It keeps out whoever scans the internet or
 reads the logs of certificates, and nobody else. Someone on the network
 path reads it in each handshake; every resolver the client asks keeps
