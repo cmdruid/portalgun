@@ -594,18 +594,19 @@ func linkListAnswer(l link.Listing) *control.LinkList {
 // revocations and turn the result into the answer's count and Saved flag.
 // With blue's present signatures, keys are in memory, so Saved is true.
 func revokeOneKey(b *blue.Blue, uid uint32, r control.Request) (*control.KeysRevoked, error) {
-	if err := b.RevokeKey(uid, r.Name, r.ID); err != nil {
-		return nil, err
-	}
-	return &control.KeysRevoked{Revoked: 1, Saved: true}, nil
-}
-
-func revokeAllKeys(b *blue.Blue, uid uint32, r control.Request) (*control.KeysRevoked, error) {
-	n, err := b.RevokeKeys(uid, r.Name)
+	done, err := b.RevokeKey(uid, r.Name, r.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &control.KeysRevoked{Revoked: n, Saved: true}, nil
+	return &control.KeysRevoked{Revoked: done.Keys, Saved: done.Saved}, nil
+}
+
+func revokeAllKeys(b *blue.Blue, uid uint32, r control.Request) (*control.KeysRevoked, error) {
+	done, err := b.RevokeKeys(uid, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	return &control.KeysRevoked{Revoked: done.Keys, Saved: done.Saved}, nil
 }
 
 // keyRefusalFor is the refusal that an error of blue's key requests maps
@@ -617,7 +618,7 @@ func keyRefusalFor(err error) []byte {
 		return refusal(control.ReasonNotAllowed)
 	case errors.Is(err, blue.ErrNotKeyName):
 		return refusal(control.ReasonNotLinkName)
-	case errors.Is(err, blue.ErrKeyNotMade):
+	case errors.Is(err, blue.ErrKeyNotMade), errors.Is(err, blue.ErrKeyNotSaved):
 		return refusal(control.ReasonNotSaved)
 	case errors.Is(err, blue.ErrKeyOptions):
 		return refusal(control.ReasonOptionsNotAllowed)

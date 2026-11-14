@@ -611,7 +611,8 @@ may be up to the longest life the admin set for the name.
 Without it, the key lives that long, or until revoked if the admin set none.
 .B key revoke
 ends a key at once; a change by the admin to the name's entry ends its keys.
-Keys are kept in memory: a restart of the service ends them.
+Keys are kept in the state directory, as hashes only, and outlive a restart
+of the service.
 A name whose mode is
 .B link,key
 serves browsers by link and programs by key.
