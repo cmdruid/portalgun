@@ -456,7 +456,10 @@ func TestLinkKeyCleaning(t *testing.T) {
 		before := svc.count()
 		resp, body = get(t, w.client(linkKey, proto.h2), "https://"+linkKey+"/"+k.Key+"/v1/other", cookies)
 		wantKeyRefusal(t, proto.name+": outside the route", resp, body)
-		wantOwn(t, resp.Header, false)
+		wantKeyAnswer(t, proto.name+": outside the route", resp.Header, true)
+		if resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: outside the route: no Cache-Control", proto.name)
+		}
 		if svc.count() != before {
 			t.Fatalf("%s: the refusal reached the service", proto.name)
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,8 +14,8 @@ import (
 )
 
 // Review from the position of a client on the internet (phase K, keys).
-// Each TestReviewNet… test below FAILS on the code as reviewed: it states
-// what the rules require and shows that blue does otherwise.
+// Each test below failed on the code as reviewed: it states what the rules
+// require.
 
 // h2To is rawH2With for any name of the fixture.
 func (f *fixture) h2To(t *testing.T, host string, settings ...http2.Setting) *h2Conn {
@@ -135,29 +136,40 @@ func TestReviewNetLinkKeyLivenessOracle(t *testing.T) {
 	}
 }
 
-// TestReviewNetLinkKeyAnswerFramable shows that on a name with both ways in
-// the service's answer to a request by key goes without the frame policy
-// that every answer of the service on a link name carries (linkAnswer:
-// "frame-ancestors 'self'"), though it is served in the very origin of the
-// browsers' sessions (K-31, one origin). Anyone holding a key of the name
-// can have another site frame the name's pages through the key's route. The
-// request below is also a cross-site one that the link rules (link.Judge)
-// would refuse with 403, and blue forwards it, with the browser's other
-// cookies, to the service.
-func TestReviewNetLinkKeyAnswerFramable(t *testing.T) {
+// On a name with both ways in the service's answer to a request by key is
+// served in the very origin of the browsers' sessions (K-31, one origin).
+// Anyone holding a key of the name could have another site load or frame
+// the key's route in a victim's browser. The request below is a cross-site
+// one, from a frame, that the link rules (link.Judge) refuse with 403; the
+// key does not make it a program's. It is judged by the link rules as a
+// request with an ended key is, and gets the same answer, which no page may
+// frame.
+//
+// Proves SPEC §6 ("Proposed for phase K"): on a name with both ways in, a request with a live key that carries a browser's cross-site marks is not a program's: the service is not contacted, and the answer is the link rules', byte for byte the one a revoked key gets, and cannot be framed.
+func TestLinkKeyCrossSiteRequestNotAProgram(t *testing.T) {
 	w := startKeys(t)
 	k := w.newKey(t, linkKey, 0, "")
+	gone := w.newKey(t, linkKey, 0, "")
+	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, linkKey), gone.ID); err != nil {
+		t.Fatal(err)
+	}
 	h := http.Header{
 		"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"iframe"},
 		"Origin": {"https://evil.example"}, "Cookie": {"svc=victim"},
 	}
 	before := w.portSvc.count()
-	resp, _ := send(t, w.client(linkKey, true), "POST", "https://"+linkKey+"/"+k.Key+sockRoute, "", h)
-	if resp.StatusCode != http.StatusOK || w.portSvc.count() != before+1 {
-		t.Fatalf("the cross-site request by key: %d", resp.StatusCode)
+	resp, body := send(t, w.client(linkKey, true), "POST", "https://"+linkKey+"/"+k.Key+sockRoute, "", h)
+	if resp.StatusCode != http.StatusForbidden || w.portSvc.count() != before {
+		t.Fatalf("the cross-site request by key: %d, the service contacted %d times", resp.StatusCode, w.portSvc.count()-before)
 	}
-	if !strings.Contains(strings.Join(resp.Header.Values("Content-Security-Policy"), ","), framePolicy) {
-		t.Fatalf("the service's answer to a key on a link,key name has no frame policy: %v", resp.Header)
+	if !strings.Contains(strings.Join(resp.Header.Values("Content-Security-Policy"), ","), "frame-ancestors 'none'") {
+		t.Fatalf("blue's answer to a cross-site request by key on a link,key name may be framed: %v", resp.Header)
+	}
+	r2, b2 := send(t, w.client(linkKey, true), "POST", "https://"+linkKey+"/"+gone.Key+sockRoute, "", h)
+	resp.Header.Del("Date")
+	r2.Header.Del("Date")
+	if r2.StatusCode != resp.StatusCode || b2 != body || !reflect.DeepEqual(r2.Header, resp.Header) {
+		t.Fatalf("live key: %d %v %q; revoked key: %d %v %q", resp.StatusCode, resp.Header, body, r2.StatusCode, r2.Header, b2)
 	}
 }
 

@@ -153,6 +153,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			if !h.p.keyBusy.enter(name, h.fwd.lim.maxKeyRequests) {
 				if d.mode.HasLink() {
 					ownHeaders(w.Header())
+					keyAnswerHeaders(w.Header())
 				}
 				h.keyBusy(w, name)
 				return
@@ -221,13 +222,16 @@ func (h *handler) forward(sw *stallWriter, r *http.Request, t target) {
 // ownAnswerHeaders are the header lines of an answer blue writes itself to
 // a request bound for t: on a link name its own headers (SPEC §6, "Before
 // phase B is built", item 7), and to a key's request the referrer policy
-// (SPEC §6, K-30).
+// (SPEC §6, K-30) and, on a name with both ways in, keyAnswerHeaders.
 func ownAnswerHeaders(h http.Header, t target) {
 	if t.session != nil || t.linkName {
 		ownHeaders(h)
 	}
 	if t.key != nil {
 		h.Set("Referrer-Policy", "no-referrer")
+		if t.linkName {
+			keyAnswerHeaders(h)
+		}
 	}
 }
 
@@ -678,6 +682,12 @@ func (f *forwarder) modifyResponse(res *http.Response) error {
 		// Cleaned as on a link name (SPEC §6, K-31), a 101 included.
 		f.removeBlues(res.Header, ex.name)
 		res.Header.Set("Referrer-Policy", "no-referrer")
+		// On a name with both ways in the answer is served in the origin
+		// of the browsers' sessions: if a browser ever renders it, it has
+		// no origin and no page may frame it.
+		if ex.linkName {
+			keyAnswerHeaders(res.Header)
+		}
 	}
 	// An answer the service sent without a content type goes without one:
 	// a nil value keeps the server from guessing one from the body. (Date is

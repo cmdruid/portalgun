@@ -3,6 +3,7 @@ package blue
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,6 +87,48 @@ func keyRoute(route *grant.Route, path, method string, upgrade bool, contentLeng
 	return 0, ""
 }
 
+// keyAnswerPolicy is the content policy line added to every answer to a
+// key's request on a name with both ways in, the service's and blue's own
+// (SPEC §6, "Proposed for phase K"): a browser that ever renders one gives
+// it no origin, so that nothing in it runs in the origin of the name's
+// sessions, and no page may frame it.
+const keyAnswerPolicy = "sandbox; frame-ancestors 'none'"
+
+// keyAnswerHeaders adds to h, the header lines of an answer to a key's
+// request on a name with both ways in, one line of keyAnswerPolicy beside
+// whatever content policy is there, never in its place (a browser applies
+// every policy it is given, so the line can only narrow), and
+// X-Content-Type-Options: nosniff. That one is set, not added: a browser
+// reads only the first value, so a line of the service's before it would
+// undo it, and nosniff is the header's only value.
+func keyAnswerHeaders(h http.Header) {
+	h.Add("Content-Security-Policy", keyAnswerPolicy)
+	h.Set("X-Content-Type-Options", "nosniff")
+}
+
+// browserCrossSite is the rule for a key's request on a name with both
+// ways in (SPEC §6, "Proposed for phase K"): a request that carries a
+// browser's marks of a request another site caused, or of one whose answer
+// goes into a frame, is not a program's. That is: Sec-Fetch-Site present and
+// not exactly one line that is "none" or "same-origin", byte for byte (as
+// link.Judge reads it); or a line of Sec-Fetch-Dest that is "iframe",
+// "frame", "embed" or "object", ASCII letters in any case, blanks around it
+// ignored. It is a pure function.
+func browserCrossSite(h http.Header) bool {
+	if site, ok := h["Sec-Fetch-Site"]; ok {
+		if len(site) != 1 || (site[0] != "none" && site[0] != "same-origin") {
+			return true
+		}
+	}
+	for _, d := range h["Sec-Fetch-Dest"] {
+		d = strings.Trim(d, " \t")
+		if asciiFold(d, "iframe") || asciiFold(d, "frame") || asciiFold(d, "embed") || asciiFold(d, "object") {
+			return true
+		}
+	}
+	return false
+}
+
 // asksUpgrade reports whether a request asks for an upgrade of any kind:
 // an Upgrade header, or a Connection header that names "upgrade". (CONNECT,
 // the extended CONNECT of HTTP/2 included, is refused before, by
@@ -102,7 +145,16 @@ func asksUpgrade(h http.Header) bool {
 // in. A request with a live key is handled (true): refused here, before a
 // byte of its body is read or a 100 Continue sent, if keyRoute refuses it
 // (and then nil), or returned to be forwarded.
+//
+// On a name with both ways in, a request with a browser's cross-site marks
+// (browserCrossSite) is not a program's, whatever its first segment: it is
+// not handled, and so judged by the rules for links exactly as a request
+// with an ended key or none is; blue's answer to it says nothing of whether
+// a key is live.
 func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name, d dest) (*keyRequest, bool) {
+	if d.mode.HasLink() && browserCrossSite(r.Header) {
+		return nil, false
+	}
 	candidate, path, rawQuery, ok := key.Target(r.RequestURI)
 	if !ok {
 		return nil, false
@@ -122,8 +174,10 @@ func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name,
 	if code, rule := keyRoute(route, path, r.Method, asksUpgrade(r.Header), r.ContentLength); code != 0 {
 		if d.mode.HasLink() {
 			// On a name with both ways in, blue's own answers carry what
-			// they carry on a link name (SPEC §6, K-31: one origin).
+			// they carry on a link name (SPEC §6, K-31: one origin), and
+			// those of every answer to a key's request there.
 			ownHeaders(w.Header())
+			keyAnswerHeaders(w.Header())
 		}
 		body := bodyNotFoundKey
 		switch code {
