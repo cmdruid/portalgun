@@ -2687,6 +2687,29 @@ phases C and K follow these.
   login rules of `red init`. A new binary gives a compromised host
   nothing, and the hash it prints proves nothing.
 
+*Decided by the owner (2026-11-13), where the rules did not.*
+
+- **A wildcard has one account, and every name under it is that
+  account's.** The admin names the account when it adds the wildcard.
+  Only that account maps its random names, and only that account may ask
+  for a fixed name under it; a fixed name under a wildcard takes no
+  account of its own. No two accounts ever share the names under one
+  certificate. (A portal holds at most one wildcard, §5: so on a machine
+  with several services' accounts, one has the wildcard and the others
+  have names of their own.)
+- **A key may expire:** `key new --ttl`, up to a longest lifetime the
+  admin sets for the name. Without `--ttl` it lives until revoked.
+- **An account is required** for a protected name and for a wildcard. A
+  plain `open` name of its own may still have none.
+- **Port 80 does not redirect a name that takes keys:** it gets a fixed
+  refusal, so that a client sent to `http://` by mistake is not carried on
+  after showing its key in the clear.
+- **A Unix socket that any account but root, blue's and the owner's can
+  open is refused,** whether by its own mode, its group, or a directory
+  above it that others can write.
+- **The public host may be brought to the current build** with `red
+  upgrade`, which keeps its keys.
+
 *What a door name is worth.* It keeps out whoever scans the internet or
 reads the logs of certificates, and nobody else. Someone on the network
 path reads it in each handshake; every resolver the client asks keeps

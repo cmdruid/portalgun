@@ -451,16 +451,10 @@ fixed. The review from the private machine is briefed at the end of C3,
 on `map` and the port block, not left to C9: phase B's costliest late
 findings came from that position.
 
-What the specification leaves open. For the owner, before C3 and C4:
-
-- Who may `map` and `unmap`. As written, any account the socket admits
-  can publish a neighbour's service if its port is in the block.
-- Which label of a door name is random. A random wildcard label is
-  public, in DNS and in the logs of certificates as `*.<label>`; only a
-  random fixed name under an ordinary wildcard is hidden.
-- What the admin sees of mappings, which the report does not carry.
-- Whether an account may ask (`register`) for a fixed name under its
-  portal's wildcard, which §6 mentions and `register` refuses.
+What the specification left open for the owner was decided on
+2026-11-13 and is in SPEC §8, "Standing rules": a wildcard has one
+account, which alone maps its random names and asks for names under it;
+the admin sees mappings; a door name's first label is the random one.
 
 To be written as **Proposed** before the step that needs each: the
 challenge message's form; when a fixed name becomes active; the form of a
