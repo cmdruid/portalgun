@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -126,6 +127,27 @@ func statementWith(t testing.TB, admin signed.Signer, tunnelName string, key sig
 		t.Fatal(err)
 	}
 	return env
+}
+
+// ownedPorts plays the kernel of this machine for a world whose services
+// run in this test's account but which the grant gives to other accounts:
+// the real tables, with each row of this account on a port of owners given
+// to that port's owner. Blue's owners' pass then finds each service's owner
+// as the grant names it.
+func ownedPorts(owners map[int]uint32) func() ([]Socket, error) {
+	me := uint32(os.Getuid())
+	return func() ([]Socket, error) {
+		socks, err := readSocketTables()
+		if err != nil {
+			return nil, err
+		}
+		for i := range socks {
+			if uid, ok := owners[socks[i].Port]; ok && socks[i].UID == me {
+				socks[i].UID = uid
+			}
+		}
+		return socks, nil
+	}
 }
 
 func static(name string, mode grant.Mode, port int) grant.Entry {

@@ -208,6 +208,8 @@ type portal struct {
 	// (checkPorts): the next pass opens them after the others, so that they
 	// cannot keep a port that answers at once from being checked.
 	slowPorts map[int]bool
+	// ownersNudge asks the owners' loop for a pass at once (nudgeOwners).
+	ownersNudge chan struct{}
 
 	// accountAlarmed holds the names whose account's number has moved and
 	// for which the alarm was raised since the last grant accepted (SPEC §6,
@@ -257,6 +259,7 @@ func newPortal(cfg Config) (*portal, error) {
 		reportNudge:    make(chan struct{}, 1),
 		checkNudge:     make(chan struct{}, 1),
 		servedNudge:    make(chan struct{}, 1),
+		ownersNudge:    make(chan struct{}, 1),
 		alarms:         newAlarmQueue(),
 		alarmStates:    make(map[string]alarmEntry),
 		accountAlarmed: make(map[names.Name]bool),
@@ -555,6 +558,11 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	p.amu.Unlock()
 	p.sweepConns()
 	p.nudgeServed()
+	if x := p.extra.Load(); x != nil && x.unjudged {
+		// No owners' pass has ended in this run: what the grant serves with
+		// an owner waits for one, asked for now.
+		p.nudgeOwners()
+	}
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		// A random name is served while it is mapped (view.lookup).

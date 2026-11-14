@@ -58,21 +58,28 @@ func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 	w.drip = newDripService(w.svc)
 	srv := httptest.NewServer(w.drip)
 	t.Cleanup(srv.Close)
+	// The other account's name has a port of its own (one destination, one
+	// owner), served by the same service.
+	srvB := httptest.NewServer(w.drip)
+	t.Cleanup(srvB.Close)
+	port, portB := servicePort(t, srv), servicePort(t, srvB)
 	o := fixtureOpts{config: func(c *Config) {
 		c.UID = func() uint32 { return selfUID }
 		c.AccountFile = func() ([]byte, error) { return []byte(*w.accounts.Load()), nil }
 		withAlarm(w.sink)(c)
 		c.ReportSoon = 10 * time.Millisecond
 		c.LinksEvery = 10 * time.Millisecond
+		// The services run in this test's account; the grant gives them to
+		// svc and other.
+		c.Sockets = ownedPorts(map[int]uint32{port: ownerUID, portB: otherUID})
 	}}
 	if more != nil {
 		more(&o)
 	}
 	w.fixture = startFixture(t, o)
-	port := servicePort(t, srv)
 	a := static(linkHost, grant.ModeLink, port)
 	a.Account = &grant.Account{Name: "svc", UID: ownerUID}
-	b := static(linkHostB, grant.ModeLink, port)
+	b := static(linkHostB, grant.ModeLink, portB)
 	b.Account = &grant.Account{Name: "other", UID: otherUID}
 	w.entries = []grant.Entry{a, b, static(openHost, grant.ModeOpen, port)}
 	w.sendGrant(w.entries...)

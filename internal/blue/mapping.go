@@ -80,6 +80,11 @@ type mapping struct {
 type serveExtra struct {
 	mapped map[names.Name]mapping
 	held   map[names.Name]bool
+	// unjudged says no owners' pass has ended in this run yet: nothing with
+	// an owner is served (view.lookup), since what was restored from the
+	// state directory has not been judged against the machine as it is now
+	// (a review of phase C).
+	unjudged bool
 }
 
 // view is what blue serves at one moment: the grant in force and what is
@@ -108,7 +113,8 @@ type dest struct {
 // lookup is the rule of what blue serves: a static or fixed entry of the
 // grant (lookupServed), and a random name of the grant while it is mapped by
 // a mapping the grant keeps (mappingKept), always open; nothing that is
-// held; nothing without a grant.
+// held; nothing with an owner before the first owners' pass of the run has
+// ended (serveExtra.unjudged); nothing without a grant.
 func (v view) lookup(n names.Name) (dest, bool) {
 	if v.g == nil {
 		return dest{}, false
@@ -116,11 +122,15 @@ func (v view) lookup(n names.Name) (dest, bool) {
 	if v.x != nil && v.x.held[n] {
 		return dest{}, false
 	}
+	unjudged := v.x != nil && v.x.unjudged
 	if e, ok := lookupServed(v.g, n); ok {
+		if unjudged && v.g.Owner(e) != nil {
+			return dest{}, false
+		}
 		return dest{e: e, port: e.Port, mode: e.Mode}, true
 	}
 	e, ok := v.g.Lookup(n)
-	if !ok || e.Kind != grant.KindRandom || v.x == nil {
+	if !ok || e.Kind != grant.KindRandom || v.x == nil || unjudged {
 		return dest{}, false
 	}
 	m, ok := v.x.mapped[n]
@@ -414,6 +424,7 @@ func (x *serveExtra) clone() *serveExtra {
 	if x != nil {
 		maps.Copy(out.mapped, x.mapped)
 		maps.Copy(out.held, x.held)
+		out.unjudged = x.unjudged
 	}
 	return out
 }
@@ -444,9 +455,11 @@ func (p *portal) saveMappingsLocked(x *serveExtra) error {
 // mappings. A file that cannot be read or does not decode is logged, the
 // alarm is raised ("mappings unread"), and blue starts with none; the file
 // is left as it is until the first change that is saved replaces it. Then
-// the mappings the stored grant does not keep are ended.
+// the mappings the stored grant does not keep are ended. Nothing with an
+// owner is served until the first owners' pass has judged it
+// (serveExtra.unjudged).
 func (p *portal) loadMappings() {
-	x := &serveExtra{mapped: map[names.Name]mapping{}, held: map[names.Name]bool{}}
+	x := &serveExtra{mapped: map[names.Name]mapping{}, held: map[names.Name]bool{}, unjudged: true}
 	b, err := p.cfg.State.Read(mappingsFile, maxMappingsFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

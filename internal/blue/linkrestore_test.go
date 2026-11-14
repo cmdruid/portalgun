@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +32,22 @@ func restoredLinks(t *testing.T, first, next grant.Entry) (*fixture, string, str
 	t.Cleanup(svc.Close)
 	port := servicePort(t, svc)
 	first.Port, next.Port = port, port
-	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.UID = func() uint32 { return selfUID } } }
+	// The service runs in this test's account; the kernel is played so that
+	// it is the account the grant in force names, first's and then next's.
+	var owner atomic.Uint32
+	ownerOf := func(e grant.Entry) uint32 {
+		if e.Account != nil {
+			return e.Account.UID
+		}
+		return uint32(os.Getuid())
+	}
+	owner.Store(ownerOf(first))
+	cfg := func(o *fixtureOpts) {
+		o.config = func(c *Config) {
+			c.UID = func() uint32 { return selfUID }
+			c.Sockets = func() ([]Socket, error) { return ownedPorts(map[int]uint32{port: owner.Load()})() }
+		}
+	}
 	f := s.start(c, cfg)
 	f.sendAccepted(t, []grant.Entry{first}, nil)
 	f.waitServing(linkHost)
@@ -43,6 +59,7 @@ func restoredLinks(t *testing.T, first, next grant.Entry) (*fixture, string, str
 	if err != nil {
 		t.Fatal(err)
 	}
+	owner.Store(ownerOf(next))
 	f.sendAccepted(t, []grant.Entry{next}, nil)
 	app := mustName(t, linkHost)
 	if l, sess := f.linkLives(t, app, unused, cookie); l || sess {

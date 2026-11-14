@@ -117,6 +117,8 @@ func (p *portal) ownersPass() {
 	defer p.omu.Unlock()
 	g := p.inForce()
 	if g == nil {
+		// Nothing is served; what a grant put in force later serves is
+		// judged by the pass it asks for (applyGrant).
 		return
 	}
 	x := p.extra.Load()
@@ -149,6 +151,7 @@ func (p *portal) ownersPass() {
 		items = append(items, item{name: m.name, at: ownedPort{port: m.port, uid: m.owner.UID}, mapping: &m})
 	}
 	if len(items) == 0 && len(x.heldNames()) == 0 {
+		p.judged(g)
 		return
 	}
 	var passwd []byte
@@ -223,6 +226,11 @@ func (p *portal) ownersPass() {
 		}
 	}
 	next.held = held
+	// What this pass judged is served from now on, if it is not held; a
+	// mapping made meanwhile was judged by map itself. A grant put in force
+	// meanwhile was not judged: the next pass, asked for at once, does.
+	again := cur.unjudged && p.inForce() != g
+	next.unjudged = again
 	var newly []names.Name
 	for n := range held {
 		if !cur.held[n] {
@@ -235,7 +243,7 @@ func (p *portal) ownersPass() {
 			back = append(back, n)
 		}
 	}
-	changed := len(gone) > 0 || len(newly) > 0 || len(back) > 0
+	changed := len(gone) > 0 || len(newly) > 0 || len(back) > 0 || cur.unjudged != next.unjudged
 	var err error
 	if changed {
 		p.extra.Store(next)
@@ -271,6 +279,39 @@ func (p *portal) ownersPass() {
 	if changed {
 		p.sweepConns()
 		p.nudgeReport()
+	}
+	if again {
+		p.nudgeOwners()
+	}
+}
+
+// judged records that an owners' pass over g has ended in this run with
+// nothing to judge (serveExtra.unjudged), unless another grant was put in
+// force meanwhile: then the next pass is asked for at once.
+func (p *portal) judged(g *grant.Grant) {
+	p.judge.Lock()
+	p.mmu.Lock()
+	again := false
+	if cur := p.extra.Load(); cur != nil && cur.unjudged {
+		if again = p.inForce() != g; !again {
+			next := cur.clone()
+			next.unjudged = false
+			p.extra.Store(next)
+		}
+	}
+	p.mmu.Unlock()
+	p.judge.Unlock()
+	if again {
+		p.nudgeOwners()
+	}
+}
+
+// nudgeOwners asks the owners' loop for a pass now, if one is not already
+// asked for.
+func (p *portal) nudgeOwners() {
+	select {
+	case p.ownersNudge <- struct{}{}:
+	default:
 	}
 }
 

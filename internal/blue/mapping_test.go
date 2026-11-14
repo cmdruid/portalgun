@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -616,6 +617,81 @@ func TestMappingSurvivesRestart(t *testing.T) {
 	g.waitReport("the mapping reported after the restart", func(r *grant.Report) bool {
 		return len(r.Mapped) == 1 && r.Mapped[0] == grant.Mapped{Name: randA, Port: w.port, Owner: svcAccount}
 	})
+}
+
+// Proves SPEC §8: after a restart nothing with an owner is served until the pass has judged its owner; a restored mapping whose port another account now holds is never served, and ends (review of phase C).
+func TestRestoredMappingJudgedFirst(t *testing.T) {
+	s := newSameRed(t)
+	c := testutil.NewClock(time.Now())
+	w := &mapWorld{svc: newWSService(), fixedSvc: newWSService()}
+	pw := requestPasswd()
+	w.accounts.Store(&pw)
+	srv := httptest.NewServer(w.svc)
+	t.Cleanup(srv.Close)
+	w.port, w.fixedPort = servicePort(t, srv), 3000
+	rw := &requestWorld{sink: newSink(false)}
+	rw.socks.Store(&[]Socket{listening("127.0.0.1", w.port, ownerUID)})
+	cfg := func(o *fixtureOpts) { o.config = requestConfig(rw); w.opts(nil)(o) }
+	f := s.start(c, cfg)
+	rw.fixture = f
+	w.requestWorld = rw
+	w.sendWild(wildGrant(w.port, w.fixedPort, randA, randB))
+	w.waitServing(fixedOpen, fixedLink)
+	if err := f.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
+		t.Fatal(err)
+	}
+	f.stop()
+
+	// While blue was down, the port passed to another account. The first
+	// reading of the tables after the restart waits until the test lets it.
+	rw.listen(w.port, otherUID)
+	reading, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free)
+	g := s.start(c, func(o *fixtureOpts) {
+		cfg(o)
+		base := o.config
+		o.config = func(c *Config) {
+			base(c)
+			c.Sockets = func() ([]Socket, error) {
+				select {
+				case reading <- struct{}{}:
+				default:
+				}
+				<-release
+				return rw.sockets()
+			}
+		}
+	})
+	rw.fixture = g
+	p := g.blue.impl
+	if len(w.mapped()) != 1 {
+		t.Fatalf("the mapping not restored: %v", w.mapped())
+	}
+	for _, n := range []string{randA, fixedOpen, fixedLink} {
+		if _, ok := p.currentView().lookup(mustName(t, n)); ok {
+			t.Errorf("%s served before its owner was judged in this run", n)
+		}
+	}
+	testutil.Eventually(t, within, "the pass reads the tables at start", func() bool {
+		select {
+		case <-reading:
+			return true
+		default:
+			return false
+		}
+	})
+	for _, n := range []string{randA, fixedOpen, fixedLink} {
+		if _, ok := p.currentView().lookup(mustName(t, n)); ok {
+			t.Errorf("%s served while the first pass runs", n)
+		}
+	}
+	w.handshakeFails(randA)
+	free()
+	testutil.Eventually(t, within, "the mapping ended", func() bool { return len(w.mapped()) == 0 })
+	g.waitServing(fixedOpen, fixedLink)
+	w.handshakeFails(randA)
 }
 
 // Proves SPEC §8: a mappings file that cannot be read at start is logged,

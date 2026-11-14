@@ -78,7 +78,7 @@ func (w *world) wildcardGrant(serial, signedAt, expires int64, label, fixed stri
 	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
 	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
-		Wildcard: label, WildcardAccount: &grant.Account{Name: "wild", UID: 1100}, Entries: es}
+		Wildcard: label, WildcardAccount: &grant.Account{Name: "svc", UID: svcUID}, Entries: es}
 	payload, err := g.Marshal()
 	if err != nil {
 		w.t.Fatal(err)
@@ -114,6 +114,11 @@ func startWildcardWorld(t *testing.T, static, label, fixed, forwardTo string, lg
 		withRedConfig(func(c *red.Config) { c.DNSAddr = dnsAddr }),
 		withBlueConfig(func(c *blue.Config) {
 			c.Log = slog.New(lg)
+			// The fixed name is svc's, and blue judges its owner before it
+			// serves it: the kernel is played (svcKernel) unless blueCfg
+			// plays it otherwise.
+			k := &svcKernel{}
+			c.Sockets, c.DialPort = k.sockets, k.dial
 			if blueCfg != nil {
 				blueCfg(c)
 			}
