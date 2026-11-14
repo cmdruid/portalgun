@@ -35,6 +35,7 @@ type reportInput struct {
 	certs            []grant.Certificate // one for each certificate kept, in any order
 	links            []grant.LinkCount   // one for each link name served, in any order
 	requests         []grant.Request     // the pending requests, in any order
+	served           []grant.Served      // each name served, in any order
 }
 
 // makeReport is the rule of what a report holds (SPEC §4, "blue signs its
@@ -51,6 +52,8 @@ func makeReport(in reportInput) *grant.Report {
 		Certificates: []grant.Certificate{},
 		Links:        []grant.LinkCount{},
 		Requests:     []grant.Request{},
+		Served:       []grant.Served{},
+		Mapped:       []grant.Mapped{}, // mapping is a later step
 		Counts: grant.Counts{
 			GrantsRefused: in.mem.Refused,
 			Displacements: in.mem.Displacements,
@@ -91,7 +94,33 @@ func makeReport(in reportInput) *grant.Report {
 	r.Links = slices.CompactFunc(r.Links, func(a, b grant.LinkCount) bool { return a.Name == b.Name })
 	r.Requests = append(r.Requests, in.requests...)
 	slices.SortFunc(r.Requests, func(a, b grant.Request) int { return strings.Compare(a.ID, b.ID) })
+	r.Served = append(r.Served, in.served...)
+	slices.SortFunc(r.Served, func(a, b grant.Served) int { return strings.Compare(a.Name, b.Name) })
+	r.Served = slices.CompactFunc(r.Served, func(a, b grant.Served) bool { return a.Name == b.Name })
 	return r
+}
+
+// servedList lists the names blue serves from g, as in servedInThisStep, each
+// with its destination and its owner's number, the owner being the account
+// the grant says owns the entry (grant.Grant.Owner). It is nil for no grant.
+func servedList(g *grant.Grant) []grant.Served {
+	if g == nil {
+		return nil
+	}
+	var out []grant.Served
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		if !servedInThisStep(e) {
+			continue
+		}
+		s := grant.Served{Name: e.Name, To: grant.Destination{Kind: grant.DestPort, Port: e.Port}}
+		if a := g.Owner(e); a != nil {
+			uid := a.UID
+			s.Owner = &uid
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // currentReport takes the portal's state as it now stands and makes a
@@ -141,7 +170,7 @@ func (p *portal) currentReport() *grant.Report {
 	links := p.linkCounts(g, p.timeNow())
 	// The pending requests, under rmu alone.
 	requests := p.requestList()
-	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links, requests: requests})
+	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links, requests: requests, served: servedList(g)})
 }
 
 // maxReportedFailures is the most failures a report may carry.

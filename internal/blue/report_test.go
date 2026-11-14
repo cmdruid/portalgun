@@ -382,3 +382,50 @@ func TestStatementOnOpenTunnel(t *testing.T) {
 	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
 	f.waitServing("app.example.test")
 }
+
+// Proves SPEC §8: a report lists each name blue serves with where it leads
+// and its owner's number: the entry's own account for a static name, the
+// wildcard's for a fixed one, none if there is none; a name blue does not
+// serve in this step is left out; Mapped is empty and the list is in order.
+func TestMakeReportServed(t *testing.T) {
+	key := newUnit(t).keys.Portal.String()
+	alice := &grant.Account{Name: "alice", UID: 1000}
+	g := &grant.Grant{
+		Wildcard: "hive", WildcardAccount: &grant.Account{Name: "carol", UID: 1002},
+		Entries: []grant.Entry{
+			{Kind: grant.KindStatic, Name: "web.example.test", Mode: grant.ModeOpen, Port: 3001, Account: alice},
+			{Kind: grant.KindStatic, Name: "app.example.test", Mode: grant.ModeLink, Port: 3000, Generation: 1},
+			fixedEntry("grafana.hive.example.test", 3002),
+			{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3003, Generation: 1},
+			{Kind: grant.KindRandom, Names: []string{"aaaaaaaaaaaaaaa2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
+		},
+	}
+	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(g)})
+	if _, err := r.Marshal(); err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	u := func(n uint32) *uint32 { return &n }
+	want := []grant.Served{
+		{Name: "app.example.test", To: grant.Destination{Kind: "port", Port: 3000}},
+		{Name: "grafana.hive.example.test", To: grant.Destination{Kind: "port", Port: 3002}, Owner: u(1002)},
+		{Name: "web.example.test", To: grant.Destination{Kind: "port", Port: 3001}, Owner: u(1000)},
+	}
+	if len(r.Served) != len(want) {
+		t.Fatalf("served %+v", r.Served)
+	}
+	for i := range want {
+		got := r.Served[i]
+		if got.Name != want[i].Name || got.To != want[i].To || (got.Owner == nil) != (want[i].Owner == nil) ||
+			got.Owner != nil && *got.Owner != *want[i].Owner {
+			t.Fatalf("served[%d] = %+v; want %+v", i, got, want[i])
+		}
+	}
+	if r.Mapped == nil || len(r.Mapped) != 0 {
+		t.Fatalf("mapped %+v", r.Mapped)
+	}
+	// No grant in force: both lists present and empty.
+	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(nil)})
+	if _, err := none.Marshal(); err != nil || none.Served == nil || len(none.Served) != 0 {
+		t.Fatalf("empty report: %v %+v", err, none.Served)
+	}
+}

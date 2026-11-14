@@ -144,7 +144,7 @@ func TestGate(t *testing.T) {
 		static("secret.example.test", grant.ModeLink, 8081),
 		fixedEntry("grafana.hive.example.test", 3000),
 		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3001, Generation: 1},
-		{Kind: grant.KindRandom, Names: []string{"amber-otter-k7m2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
+		{Kind: grant.KindRandom, Names: []string{"aaaaaaaaaaaaaaa2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
 	}, nil)
 	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
 	if err != nil {
@@ -173,7 +173,7 @@ func TestGate(t *testing.T) {
 		// Proves SPEC §6: a static entry whose mode is link passes the handshake, as an open one does.
 		{"link", "secret.example.test", true},
 		// Proves SPEC §5: a random name is not served in this step.
-		{"random", "amber-otter-k7m2.hive.example.test", false},
+		{"random", "aaaaaaaaaaaaaaa2.hive.example.test", false},
 		// Proves SPEC §5: a server name with a line break is refused before it is used.
 		{"line break", "app.example.test\n", false},
 		// Proves SPEC §5: a server name with an escape sequence is refused.

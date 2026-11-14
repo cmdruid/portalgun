@@ -174,6 +174,9 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 	if edit != nil {
 		edit(&g)
 	}
+	if g.Wildcard != "" && g.WildcardAccount == nil {
+		g.WildcardAccount = &grant.Account{Name: "hive", UID: 1100}
+	}
 	payload, err := g.Marshal()
 	if err != nil {
 		t.Fatal(err)
