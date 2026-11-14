@@ -688,6 +688,32 @@ applies to a key's requests, 250 at once, counted after the key is
 checked; a key's request declares its body's length; `key new` without
 `--ttl` takes the entry's longest life if there is one.
 
+**Deferred until after K13,** found by phase K's reviews or its building
+and not needed for acceptance:
+
+- A full disk on the private machine keeps the keys and links a grant
+  ended alive until the old grant lapses (tracker; the rule decided for
+  links, to be decided again for both).
+- A link does not record its name's mode, so a change between `link` and
+  `link,key` alone would not end links; nothing makes that change in
+  place before `name set` (phase D).
+- A request already being answered when its key ends runs to its end;
+  links close their connections. Proposed: keys as links.
+- A key generation is a time, so the public host sees when keys were
+  revoked; a counter would show only that they were.
+- `status` shows key counts from a report that may describe an older
+  grant, with only the portal's own line saying so.
+- The refusal "not accepted by the name's account" is logged once for
+  each request; the newer refusals are limited to one line a second.
+- The admin's `name list` puts its note on a missing account in the
+  account's column; `modeNote` keeps a branch nothing reaches.
+- The smoke script has no key name (its world has no account); the
+  browser gate has no case for a name with both ways in.
+- An inode number of the kernel's that wraps (hours of work for an
+  account) can cost a connection its answer, never pass one.
+- The alarms `kernel slow` and `sockets strays` are in the code and the
+  manual; §9 of the specification lists neither yet.
+
 **Not in phase K.** A route that is a prefix, several routes, an upgrade
 on a key; `register` for a key name or a socket (the admin adds the
 consumer's name); a socket for a random name; a limit for each name set
@@ -897,3 +923,4 @@ Phase B, step by step.
 | K8 Red | done 2026-11-14 (Sonnet): port 80 answers 403 to a name that takes keys |
 | K9 Integration | the end-to-end test by commands alone passes with the real kernel's answer (a door name, a key, a socket, each refusal, both revocations, port 80, another account's `names`); `make check` passes on the integrated tree. The smoke, units and browser gates pass on it, the browser worlds' link names given listeners of their own. Open: the browser case for a name with both ways in |
 | K11 Real machines | done 2026-11-14, on staging certificates: red upgraded (down 366 ms); blue and the test service of this build in the jail; the group and the directory of sockets made by the script as the installer makes them; `real-keys.sh --prepare` and the run pass at the first try: a door name under the test wildcard served by key over a socket (the service saw the route's path, the query, the key's identifier and the payload, and no key), each refusal with the service hearing nothing (no key, a wrong key, another path, another method, 413, 411), another account refused `key new` and not shown the door, port 80 answering 403, another account's service on the same socket path given nothing (502) and the owner's served again, `key revoke` and the admin's `key revoke --all`. `real.sh` and `real-wild.sh` pass on this build. The admin's directory from before is kept beside it |
+| K10 and K12 Reviews | three independent readings done 2026-11-14 (Opus), each asked for a failing test for what it could show. *An account on the private machine:* no way to another account's traffic, headers or keys; found that the directory of sockets let any account fill the machine's `/run` (now a small mount of its own, tried on the jail), that an account holding a million Unix sockets made the kernel's answer miss its limit and every socket name be refused (the question now has the connection's whole second, and its own alarm), and that a full disk keeps ended keys alive (deferred, in the tracker); blue now raises an alarm for files in the directory that are no granted name's socket. *A client on the internet:* nothing passes the key's check; found that requests without a key could hold every place of the portal's limit through answers blue itself writes, that a key's request carried method and path overrides past its route, that on a name with both ways in a key's answer could be framed in the session's origin, and that such a name told a live key from an ended one; all four being fixed from the reviewer's failing tests. *A hostile public host:* no fault; three low points deferred above. Open: the code review, the rules without tests, the slow gate |
