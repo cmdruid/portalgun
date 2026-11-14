@@ -639,18 +639,21 @@ one entry in the machine's account file.
 Blue records who asked, by name and by number, from the kernel.
 .PP
 The port rule: blue refuses the request unless the asking account is the one
-listening on the port.
-Blue connects to 127.0.0.1 on the port, as it does when it forwards, and
-sends nothing: the socket that takes the connection must belong to the
-asking account.
+accepting connections on the port.
+Blue connects to 127.0.0.1 on the port, as it does when it forwards, sends
+nothing, and asks the kernel about the other end of that one connection: it
+must be accepted by a process of the asking account.
 A socket listening on another address of the port is not judged: only the
 one that takes blue's own connection to 127.0.0.1 is.
 A port where nothing takes the connection within two seconds is refused.
 Until the service accepts the connection, the kernel does not say whose it
-is, so a service that does not accept it within about a second is refused
-too.
+is, so a service that does not accept it within a second is refused too.
 So an account can ask only for a service it is running, and cannot have a
 name pointed at another account's service.
+.PP
+The same rule holds for every request to a name that has an account, for as
+long as it is served: see
+.BR "THE OWNER OF A PORT" .
 The port must be from 1024 to 65535.
 .PP
 The name must be one label directly under this portal's zone, and not
@@ -740,14 +743,71 @@ not made.
 It records its owner by name and number, and ends, with its connections
 closed, when a grant arrives without the random name, without the wildcard,
 with another account for it, or with a block that no longer holds the port;
-and when blue, which checks every fifteen seconds, finds that the account file
-no longer gives the number to that account, or that another account takes
-connections on the port.
-A port on which nothing listens for a while does not end it.
-The same check stops serving any other name with an owner whose port another
-account has taken, until the owner is back, and raises the alarm.
+and when blue, which reads the account file every fifteen seconds, finds that
+it no longer gives the number to that account.
+While the account file cannot be read, no random name is served and none
+ends.
+What happens on the port never ends a mapping: a request whose connection
+another account accepts is refused (see
+.BR "THE OWNER OF A PORT" ),
+and the name is served again as soon as its owner's service accepts.
 .B names
 shows a mapped random name with its port, as served.
+.SH THE OWNER OF A PORT
+A name with an account (a protected name, a name of its own given an
+account, a fixed name under the wildcard, and a mapped random name, which
+are the wildcard account's) is served only to that account's service.
+Before blue sends anything on a connection it opened to the name's port, it
+asks the kernel, by netlink, about the socket at the other end of that very
+connection.
+The request goes on only if that socket is established, has been accepted,
+and its owner is the name's account.
+Until the service accepts, blue waits and sends nothing: it asks again after
+a thousandth of a second, doubling to a twentieth, for at most a second.
+The connection itself is given two seconds to open.
+.PP
+Anything else refuses that one request with a fixed answer,
+.B "502 bad gateway" ,
+and closes the connection at once: a connection accepted by another
+account, root included; one the service has already closed; one not
+accepted within the second; and a question the kernel did not answer.
+Blue's log names the reason.
+Nothing is ended or held: the next request is judged again, and a name is
+served as soon as its owner's service accepts.
+An account that binds the port while the owner's service is down receives
+no byte of the name's traffic.
+An open WebSocket or streamed answer was judged when it opened, and is
+closed when a grant changes the name's account, port or mode.
+A name with no account is not judged.
+.PP
+Set-ups that are refused, because the account that accepts is not the
+name's account:
+a service that accepts as root and only then gives up its privileges;
+a service behind a local proxy that another account runs, a published
+container port among them;
+a service that asks the kernel not to hand it a connection until data
+arrives
+.RB ( TCP_DEFER_ACCEPT ),
+since blue sends none before it knows.
+The account to name for a destination is the one whose process accepts.
+.PP
+Blue needs no capability for the question, but its unit must allow the
+netlink address family
+.RB ( RestrictAddressFamilies
+with
+.BR AF_NETLINK ).
+On a machine installed before this version, install the new
+.I portal\-blue.service
+from the release (as
+.B install\-blue.sh
+does), then run
+.B "systemctl daemon\-reload"
+and
+.BR "systemctl restart portal\-blue" .
+Under the old unit the kernel cannot be asked: every request to a name with
+an account is refused and
+.B owner unknown
+is raised.
 .SH ALARMS
 A line given to the program of
 .B \-\-alarm
@@ -796,21 +856,29 @@ Free the disk or repair the state directory, and do not restart the service
 until it can write again.
 .TP
 .B owner taken \fIname
-Another account takes connections on the port of a name that has an owner,
-so blue stopped serving the name and closed its connections.
-A mapping to that port is dropped.
-Find out who runs the service on the port.
-Map the name again once the owner's service is back, or ask the admin for a
-port that is the owner's.
+Another account accepted blue's connection to the port of a name that has
+an owner, and the request was refused; or a mapping ended because the
+account file no longer gives its number to its account.
+The name stays served, and each request whose connection is not its
+owner's is refused.
+Find out who runs the service on the port: it may be another account that
+bound the port while the owner's service was down, or a service that
+accepts as root or behind another account's proxy (see
+.BR "THE OWNER OF A PORT" ).
+Start the owner's service on the port again, or ask the admin for the
+account that really accepts.
 .TP
 .B owner unknown
-Blue could not tell who takes connections on a port, because the machine's
-sockets could not be read, the check did not finish in time, or the service
-on the port did not accept blue's connection in time (or is root's), and it
-changed nothing in that pass.
-It looks again every fifteen seconds.
-If it lasts, look at the load on the machine and at what holds a port open
-without answering.
+Blue could not ask the kernel whose a connection is, and refused the
+request; or the account file could not be read, so random names are not
+served, and none ends.
+If it follows an upgrade, the unit does not allow the netlink address
+family: install the new unit, run
+.B "systemctl daemon\-reload"
+and restart the service.
+Otherwise look at
+.I /etc/passwd
+and at the service's log.
 .SH FILES
 .TP
 .I /var/lib/portal\-blue
