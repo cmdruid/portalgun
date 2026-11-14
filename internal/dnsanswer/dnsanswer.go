@@ -1,7 +1,8 @@
 // Package dnsanswer is the rule by which the public host answers DNS
-// questions for a wildcard's challenge name (SPEC §8, "The responder's
-// answers"). It is a pure function from a question and the challenge values
-// now held to an answer: no network, no disk, no clock.
+// questions for the challenge names directly under its zone (SPEC §8, "The
+// responder's answers"). It is a pure function from a question and the
+// challenge values now held to an answer: no network, no disk, no clock, and
+// nothing kept of the names asked.
 //
 // It is a package of its own, not part of internal/red, so that the rule is
 // tested by a table and nothing else, and so that a test double of the
@@ -12,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/miekg/dns"
+
+	"github.com/cmdruid/portalgun/internal/names"
 )
 
 // Prefix is the label that begins every challenge name.
@@ -53,6 +56,12 @@ type Reply struct {
 // Answer returns the reply to q, given what is held, from the server whose
 // name is nameServer ("tunnel.<zone>.", fully qualified, in lower case), as
 // the authoritative server of the zone of one name each challenge name is.
+// The zone is nameServer without its first label.
+//
+// A challenge name is any name "_acme-challenge.<label>.<zone>." whose
+// <label> is one label by the rules of package names, whether or not
+// anything is held for it: the delegation of each is answered before its
+// wildcard is granted, so that it can be verified.
 //
 //   - A TXT question in class IN at a challenge name gets one TXT record, with
 //     a lifetime of TTL, for each value held for it, with the code NOERROR.
@@ -73,16 +82,14 @@ func Answer(q dns.Question, held Held, nameServer string) Reply {
 		return refused
 	}
 	name := fqdn(q.Name)
+	if !isChallengeName(name, fqdn(nameServer)) {
+		return refused
+	}
 	var values []string
-	found := false
 	for challenge, vs := range held {
 		if fqdn(challenge) == name {
-			found = true
 			values = append(values, vs...)
 		}
-	}
-	if !found {
-		return refused
 	}
 	r := Reply{Rcode: dns.RcodeSuccess}
 	switch q.Qtype {
@@ -151,11 +158,43 @@ func Name(label, zone string) string {
 	return fqdn(Prefix + "." + label + "." + zone)
 }
 
-// fqdn returns s in lower case with one trailing dot.
+// isChallengeName reports whether name, fully qualified and in lower case,
+// is "_acme-challenge.<label>.<zone>." for one valid label, where zone is
+// nameServer without its first label. A name in the library's spelling holds
+// a backslash wherever a label holds a dot or a byte that is not printable
+// ASCII; no valid label, prefix or zone holds one, so a name that matches
+// here as text is these labels on the wire.
+func isChallengeName(name, nameServer string) bool {
+	_, zone, ok := strings.Cut(nameServer, ".")
+	if !ok || zone == "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(name, Prefix+".")
+	if !ok {
+		return false
+	}
+	label, ok := strings.CutSuffix(rest, "."+zone)
+	return ok && names.ValidLabel(label)
+}
+
+// fqdn returns s with its ASCII letters in lower case and one trailing dot.
+// No other byte is changed: a character outside ASCII that Unicode would
+// lower to a letter stays what it is.
 func fqdn(s string) string {
-	s = strings.ToLower(s)
+	s = asciiLower(s)
 	if !strings.HasSuffix(s, ".") {
 		s += "."
 	}
 	return s
+}
+
+// asciiLower returns s with A to Z lowered, and every other byte as it is.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }

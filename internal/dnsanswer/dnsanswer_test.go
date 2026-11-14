@@ -2,6 +2,7 @@ package dnsanswer
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -45,8 +46,48 @@ func TestAnswer(t *testing.T) {
 		{"txt, two values", nameW, dns.TypeTXT, dns.ClassINET, held, dns.RcodeSuccess, []string{"one", "two"}, ""},
 		// Proves SPEC §8: a TXT question at a challenge name with no value gets an empty answer, with the SOA in the authority section.
 		{"txt, none held", nameX, dns.TypeTXT, dns.ClassINET, held, dns.RcodeSuccess, nil, "empty"},
-		// Proves SPEC §8: a challenge name with no entry in the set is not a challenge name.
-		{"txt, unknown label", "_acme-challenge.y.example.test.", dns.TypeTXT, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a TXT question at the challenge name of a label nobody holds gets an empty answer, with the SOA in the authority section.
+		{"txt, unknown label", "_acme-challenge.y.example.test.", dns.TypeTXT, dns.ClassINET, held, dns.RcodeSuccess, nil, "empty"},
+		// Proves SPEC §8: an NS question at the challenge name of a label nobody holds gets the one name server, so that the delegation can be verified before the wildcard is granted.
+		{"ns, unknown label", "_acme-challenge.y.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeSuccess, nil, "ns"},
+		// Proves SPEC §8: an SOA question at the challenge name of a label nobody holds gets the zone's SOA.
+		{"soa, unknown label", "_acme-challenge.y.example.test.", dns.TypeSOA, dns.ClassINET, held, dns.RcodeSuccess, nil, "soa"},
+		// Proves SPEC §8: any other kind of question at the challenge name of a label nobody holds gets an empty answer, with the SOA in the authority section.
+		{"a, unknown label", "_acme-challenge.y.example.test.", dns.TypeA, dns.ClassINET, held, dns.RcodeSuccess, nil, "empty"},
+		// Proves SPEC §8: the challenge name of a label nobody holds is answered under the question's own letter case.
+		{"ns, unknown label, mixed case", "_ACME-challenge.New-Label.Example.TEST.", dns.TypeNS, dns.ClassINET, held, dns.RcodeSuccess, nil, "ns"},
+		// Proves SPEC §8: a label of 63 bytes, the longest a name may have, has a challenge name that is answered.
+		{"ns, 63-byte label", "_acme-challenge." + strings.Repeat("a", 63) + ".example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeSuccess, nil, "ns"},
+		// Proves SPEC §8: a label of 64 bytes is not a label, and its challenge name is refused.
+		{"ns, 64-byte label", "_acme-challenge." + strings.Repeat("a", 64) + ".example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a challenge name with no label between the prefix and the zone is refused.
+		{"no label", "_acme-challenge.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a challenge name with two labels between the prefix and the zone is refused.
+		{"two labels", "_acme-challenge.a.w.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: the name server's own name is refused.
+		{"tunnel name", "tunnel.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: the zone is refused, for its NS too.
+		{"the zone's ns", "example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a challenge name under another zone is refused, even one whose last labels spell the zone's end.
+		{"zone as a suffix", "_acme-challenge.w.badexample.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a challenge name under a name below the zone is refused.
+		{"below a name in the zone", "_acme-challenge.w.sub.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a label beginning with a hyphen is not a label, and its challenge name is refused.
+		{"leading hyphen", "_acme-challenge.-a.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a label ending with a hyphen is not a label, and its challenge name is refused.
+		{"trailing hyphen", "_acme-challenge.a-.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a label with hyphens in its third and fourth places is not a label, and its challenge name is refused.
+		{"encoded label", "_acme-challenge.xn--a.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a label with a character other than a letter, digit or hyphen is not a label, and its challenge name is refused.
+		{"underscore label", "_acme-challenge.a_b.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a label holding an escaped dot is not a label, and its challenge name is refused.
+		{"escaped dot", `_acme-challenge.a\.b.example.test.`, dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a label holding bytes outside ASCII, as the library spells them, is not a label, and its challenge name is refused.
+		{"escaped bytes", `_acme-challenge.\226\132\170.example.test.`, dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a label holding a character outside ASCII that Unicode lowers to a letter is not a label, and its challenge name is refused.
+		{"kelvin sign", "_acme-challenge.K.example.test.", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: a prefix and label run together by an escaped dot are one label, and refused.
+		{"escaped prefix dot", `_acme-challenge\.w.example.test.`, dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
 		// Proves SPEC §8: names are compared without regard to letter case.
 		{"txt, mixed case", "_ACME-Challenge.W.Example.TEST.", dns.TypeTXT, dns.ClassINET, held, dns.RcodeSuccess, []string{"one", "two"}, ""},
 		// Proves SPEC §8: names are compared without regard to letter case, whichever side is capitalised.
@@ -97,8 +138,10 @@ func TestAnswer(t *testing.T) {
 		{"the root", ".", dns.TypeNS, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
 		// Proves SPEC §8: every other name is refused, and a name that ends the same way is not a challenge name.
 		{"longer first label", "x_acme-challenge.w.example.test.", dns.TypeTXT, dns.ClassINET, held, dns.RcodeRefused, nil, ""},
-		// Proves SPEC §8: every other name is refused, nothing is held for it.
-		{"nothing held anywhere", nameW, dns.TypeTXT, dns.ClassINET, nil, dns.RcodeRefused, nil, ""},
+		// Proves SPEC §8: with nothing held anywhere, a TXT question at a challenge name is still answered, with no value.
+		{"nothing held anywhere", nameW, dns.TypeTXT, dns.ClassINET, nil, dns.RcodeSuccess, nil, "empty"},
+		// Proves SPEC §8: with nothing held anywhere, an NS question at a challenge name gets the name server.
+		{"nothing held anywhere, ns", nameW, dns.TypeNS, dns.ClassINET, nil, dns.RcodeSuccess, nil, "ns"},
 		// Proves SPEC §8: a question outside class IN is refused.
 		{"chaos class", nameW, dns.TypeTXT, dns.ClassCHAOS, held, dns.RcodeRefused, nil, ""},
 		// Proves SPEC §8: a question outside class IN is refused.
@@ -215,6 +258,58 @@ func TestApexGain(t *testing.T) {
 				t.Errorf("%s %s: %d bytes, want the bound %d", q, dns.TypeToString[qt], len(b), len(qb)+ApexGain(server))
 			}
 		}
+	}
+}
+
+// Proves SPEC §8: the bytes an answer with no value adds to its question do not depend on the label asked for, held or not, from one byte to 63; the worst case, a 63-byte label in capitals under example.test, is a question of 110 bytes answered in 176, its question and ApexGain (66) exactly.
+func TestApexGainWorstCase(t *testing.T) {
+	pack := func(m *dns.Msg) int {
+		t.Helper()
+		m.Compress = true
+		b, err := m.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(b)
+	}
+	for _, qt := range []uint16{dns.TypeNS, dns.TypeSOA, dns.TypeA, dns.TypeTXT} {
+		gain := -1
+		for _, label := range []string{"w", "Y", "new-label", strings.Repeat("a", 63), strings.Repeat("Z", 63)} {
+			for _, upper := range []bool{false, true} {
+				name := "_acme-challenge." + label + ".example.test."
+				if upper {
+					name = strings.ToUpper(name)
+				}
+				m := new(dns.Msg)
+				m.SetQuestion(name, qt)
+				ql := pack(m)
+				r := Answer(m.Question[0], Held{nameW: nil}, server)
+				if r.Rcode != dns.RcodeSuccess {
+					t.Fatalf("%s %s: %s", name, dns.TypeToString[qt], dns.RcodeToString[r.Rcode])
+				}
+				a := new(dns.Msg)
+				a.SetReply(m)
+				a.Answer, a.Ns = r.Answer, r.Authority
+				al := pack(a)
+				if al > ql+ApexGain(server) {
+					t.Fatalf("%s %s: %d bytes to %d", name, dns.TypeToString[qt], al, ql)
+				}
+				if !upper {
+					continue
+				}
+				if gain == -1 {
+					gain = al - ql
+				} else if al-ql != gain {
+					t.Fatalf("%s %s: gain %d, another label's %d", name, dns.TypeToString[qt], al-ql, gain)
+				}
+				if len(label) == 63 && qt == dns.TypeSOA && (ql != 110 || al != 176) {
+					t.Fatalf("worst case: %d bytes to a question of %d", al, ql)
+				}
+			}
+		}
+	}
+	if ApexGain(server) != 66 {
+		t.Fatalf("gain %d", ApexGain(server))
 	}
 }
 

@@ -24,8 +24,9 @@ import (
 //     reads, gets nothing at all.
 //   - Every other message gets one answer, at most maxDNSMessage bytes long
 //     over UDP and TCP. A refusal, a truncated answer, and anything for a name
-//     that is not a challenge name now held, is never longer than the question
-//     it answers, byte for byte. An answer at a challenge name that carries no
+//     that is not a challenge name ("_acme-challenge.<label>.<zone>", for any
+//     one valid label, held or not), is never longer than the question it
+//     answers, byte for byte. An answer at a challenge name that carries no
 //     value (an NS or SOA answer, or an empty answer with the SOA in its
 //     authority section) is never longer than its question plus
 //     dnsanswer.ApexGain of the name server: 46 bytes and the length of
@@ -45,8 +46,8 @@ type DNSCounts struct {
 	// Refused counts the questions given REFUSED, with no records: the sum
 	// of the four below.
 	Refused uint64
-	// RefusedName: a name that is not a challenge name held now, or one
-	// below it. RefusedClass: a class other than IN. RefusedType: ANY, a
+	// RefusedName: a name that is not a challenge name directly under the
+	// zone, or one below it. RefusedClass: a class other than IN. RefusedType: ANY, a
 	// zone transfer or another meta type (dnsanswer.Meta). RefusedForm: not
 	// one question in an ordinary query: another opcode, no question or
 	// more than one, or records in the answer or authority section.

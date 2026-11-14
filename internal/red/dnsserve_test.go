@@ -14,6 +14,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/cmdruid/portalgun/internal/dnsanswer"
+	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/testutil"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
@@ -176,6 +177,8 @@ func soaLen(name string) int { return 2 + 10 + serverNameLen(name) + len("hostma
 
 func dnsRows() []dnsRow {
 	mixed := "_ACME-Challenge.W." + strings.ToUpper(zone) + "."
+	unheld := "_acme-challenge.nobody." + zone + "."
+	unheld63 := strings.ToUpper("_acme-challenge." + strings.Repeat("c", 63) + "." + zone + ".")
 	q := func(name string, qtype uint16, more ...func(*dns.Msg)) func(testing.TB, uint16) []byte {
 		return func(t testing.TB, id uint16) []byte { return rawQuestion(t, id, name, qtype, more...) }
 	}
@@ -204,6 +207,12 @@ func dnsRows() []dnsRow {
 		{"soa at the challenge name", q(wildcardChallengeName, dns.TypeSOA), false, dns.RcodeSuccess, true, 1, qLen(wildcardChallengeName) + soaLen(wildcardChallengeName), 0, dns.TypeSOA},
 		// Proves SPEC §8: an SOA question at a challenge name in mixed case gets the SOA under the question's spelling: the largest answer with no value.
 		{"soa at the challenge name, mixed case", q(mixed, dns.TypeSOA), false, dns.RcodeSuccess, true, 1, qLen(mixed) + soaLen(mixed), 0, dns.TypeSOA},
+		// Proves SPEC §8: an NS question at the challenge name of a label nobody holds gets the one name server.
+		{"ns at an unheld label", q(unheld, dns.TypeNS), false, dns.RcodeSuccess, true, 1, qLen(unheld) + nsLen(unheld), 0, dns.TypeNS},
+		// Proves SPEC §8: a TXT question at the challenge name of a 63-byte label nobody holds gets no value, with the SOA under the question's spelling, in its question and ApexGain exactly.
+		{"txt at an unheld 63-byte label, capitals", q(unheld63, dns.TypeTXT), false, dns.RcodeSuccess, true, 0, qLen(unheld63) + dnsanswer.ApexGain(nsServer), 1, 0},
+		// Proves SPEC §8: a challenge name with two labels between the prefix and the zone is refused.
+		{"two labels under the prefix", q("_acme-challenge.a.w."+zone+".", dns.TypeNS), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: every other name is refused, with no records, no longer than the question.
 		{"another name", q("www."+zone+".", dns.TypeA), false, dns.RcodeRefused, false, 0, 0, 0, 0},
 		// Proves SPEC §8: a name below a challenge name is refused.
@@ -714,6 +723,25 @@ func TestDNSLimitsOf(t *testing.T) {
 	}
 }
 
+// isChallengeName reports whether name, in the library's spelling, is
+// "_acme-challenge.<label>.<zone>." for one valid label, in any letter case.
+// It is written apart from dnsanswer's own test, so that the fuzz test checks
+// the rule rather than repeats it.
+func isChallengeName(name string) bool {
+	labels := dns.SplitDomainName(name)
+	zl := dns.SplitDomainName(zone)
+	if len(labels) != 2+len(zl) || !strings.EqualFold(labels[0], "_acme-challenge") {
+		return false
+	}
+	for i, l := range zl {
+		if !strings.EqualFold(labels[2+i], l) {
+			return false
+		}
+	}
+	l, err := names.FromHandshake(labels[1])
+	return err == nil && !strings.Contains(l.String(), ".")
+}
+
 // fuzzResponder is a responder holding four values for the wildcard "w",
 // whose sources have one answer a second each, so that a second message
 // meets the rate.
@@ -763,7 +791,7 @@ func FuzzDNSResponder(f *testing.F) {
 			if !a.Response || a.RecursionAvailable || len(a.Extra) != 0 {
 				t.Fatalf("answer %v", a.MsgHdr)
 			}
-			atApex := a.Rcode == dns.RcodeSuccess && !a.Truncated && len(a.Question) == 1 && strings.EqualFold(a.Question[0].Name, wildcardChallengeName)
+			atApex := a.Rcode == dns.RcodeSuccess && !a.Truncated && len(a.Question) == 1 && isChallengeName(a.Question[0].Name)
 			// A refusal, a truncated answer and anything not at a challenge
 			// name: no records, never longer than the message.
 			if !atApex {
@@ -777,6 +805,10 @@ func FuzzDNSResponder(f *testing.F) {
 			values := false
 			for _, rr := range a.Answer {
 				values = values || rr.Header().Rrtype == dns.TypeTXT
+			}
+			// Values only at the held wildcard's challenge name.
+			if values && !strings.EqualFold(a.Question[0].Name, wildcardChallengeName) {
+				t.Fatalf("values at %q", a.Question[0].Name)
 			}
 			if !values && len(reply) > len(pkt)+dnsanswer.ApexGain(nsServer) {
 				t.Fatalf("%d bytes to a message of %d at the challenge name", len(reply), len(pkt))

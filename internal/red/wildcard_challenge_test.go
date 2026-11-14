@@ -128,7 +128,7 @@ func TestChallengeServed(t *testing.T) {
 	}
 	before := f.r.DNSCounts()
 	for _, network := range []string{"udp", "tcp"} {
-		for _, name := range []string{"w." + zone + ".", "a.w." + zone + ".", "x." + wildcardChallengeName, "_acme-challenge.other." + zone + "."} {
+		for _, name := range []string{"w." + zone + ".", "a.w." + zone + ".", "x." + wildcardChallengeName, "_acme-challenge.a.w." + zone + "."} {
 			if in := f.ask(t, network, name, dns.TypeTXT); in.Rcode != dns.RcodeRefused || len(in.Answer) != 0 {
 				t.Fatalf("%s %s: %v", network, name, in)
 			}
@@ -136,9 +136,13 @@ func TestChallengeServed(t *testing.T) {
 		if in := f.ask(t, network, wildcardChallengeName, dns.TypeA); in.Rcode != dns.RcodeSuccess || len(in.Answer) != 0 {
 			t.Fatalf("%s A: %v", network, in)
 		}
+		// Proves SPEC §8: a TXT question at the challenge name of a label nobody holds gets no value, not even the holder's.
+		if in := f.ask(t, network, "_acme-challenge.other."+zone+".", dns.TypeTXT); in.Rcode != dns.RcodeSuccess || len(in.Answer) != 0 || len(in.Ns) != 1 {
+			t.Fatalf("%s TXT at another label: %v", network, in)
+		}
 	}
 	after := f.r.DNSCounts()
-	if after.Refused-before.Refused != 8 || after.Answered-before.Answered != 2 || before.Answered != 3 {
+	if after.Refused-before.Refused != 8 || after.Answered-before.Answered != 4 || before.Answered != 3 {
 		t.Fatalf("counts moved from %+v to %+v", before, after)
 	}
 }
