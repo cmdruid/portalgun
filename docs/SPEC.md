@@ -2621,6 +2621,42 @@ private machine's kernel where it concerns the kernel.
   answers are cleaned of blue's cookie and headers as on a link name,
   since both ways share one origin.
 
+*After the reading from the internet (2026-11-14),* which found nothing
+that passes the key's check, and four faults beside it, each fixed from
+a test that failed first.
+
+- **A request holds a place in the portal's limit only while it is being
+  forwarded.** An answer blue writes itself holds none, and is given two
+  seconds to be taken, not thirty. A client that would not read blue's
+  refusals held every place, and every name answered 503, with no key.
+  This holds for every kind of name.
+- **A key's request loses the headers by which a service may be told
+  another method or path:** `X-HTTP-Method-Override`, `X-HTTP-Method`,
+  `X-Method-Override`, `X-Original-URL`, `X-Rewrite-URL`,
+  `X-Original-Method`, and every `X-Forwarded-` header as before. The
+  route is what blue checked; a service that obeyed such a header would
+  act outside it. Open and link requests keep them. The query passes as
+  it came: a service behind a key must not take a method from it.
+- **On a name with both ways in, a request that a browser marks as
+  cross-site, or as for a frame, is not a program's,** whatever key it
+  carries: `Sec-Fetch-Site` present and neither `none` nor `same-origin`,
+  or `Sec-Fetch-Dest` one of `iframe`, `frame`, `embed`, `object`. It is
+  judged by the rules for links.
+- **Every answer to a key's request on such a name carries
+  `Content-Security-Policy: sandbox; frame-ancestors 'none'`** beside
+  the service's own, and `X-Content-Type-Options: nosniff`: shown in a
+  browser, it has no origin and no frame. Both ways share one origin, and
+  a key's holder could otherwise have a key's answer run in the origin of
+  another person's session. A plain `key` name gets neither rule.
+- **On a name with both ways in, a live key outside its route is no key:**
+  the request is judged by the rules for links, as one with an ended key
+  is, so that an answer the service never sees does not tell the two
+  apart. This replaces "one fixed refusal" for such names; a plain `key`
+  name keeps its one fixed 404. 411, 413 and the name's 503 are reached
+  only with a live key on its route.
+- **Refusals without a live key are logged once a second for a name,**
+  with a count of the rest.
+
 *A socket as a destination.*
 
 - **The admin names a socket, not a path:** one label of lower-case

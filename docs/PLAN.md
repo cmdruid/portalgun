@@ -711,6 +711,9 @@ and not needed for acceptance:
   browser gate has no case for a name with both ways in.
 - An inode number of the kernel's that wraps (hours of work for an
   account) can cost a connection its answer, never pass one.
+- On a name with both ways in, a request with a session whose path begins
+  with a key outside its route is forwarded with the key in its path, so
+  the service sees a key there, as it already did an ended one.
 - The alarms `kernel slow` and `sockets strays` are in the code and the
   manual; §9 of the specification lists neither yet.
 
