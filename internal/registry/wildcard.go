@@ -3,6 +3,7 @@ package registry
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -48,6 +49,39 @@ func CheckFixed(name string, mode grant.Mode, port int) error {
 
 // sameOwner reports whether a and b are the same owner: both none, or both
 // the same account by name and number.
+// CheckNamesHeld is the rule of how many static and fixed names a portal may
+// hold: held is how many it holds now, and one more is refused when that
+// would be more than grant.MaxNames (SPEC §8, "The most names a portal
+// holds"). It is pure.
+func CheckNamesHeld(held int) error {
+	if held >= grant.MaxNames {
+		return invalid(fmt.Sprintf("this portal already holds the most names a portal may (%d)", grant.MaxNames))
+	}
+	return nil
+}
+
+// namesHeld counts the static and fixed names of the blue portal, in any
+// state: each is, or will be, an entry of its grant.
+func (t *tx) namesHeld(blue string) (int, error) {
+	var n int
+	err := t.row(`SELECT COUNT(*) FROM name WHERE blue = ? AND kind IN (?, ?)`,
+		blue, string(KindStatic), string(KindFixed)).Scan(&n)
+	if err != nil {
+		return 0, ErrStorage
+	}
+	return n, nil
+}
+
+// checkRoomFor refuses a new static or fixed name of the blue portal if it
+// already holds the most a portal may.
+func (t *tx) checkRoomFor(blue string) error {
+	n, err := t.namesHeld(blue)
+	if err != nil {
+		return err
+	}
+	return CheckNamesHeld(n)
+}
+
 func sameOwner(a, b *grant.Account) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -365,6 +399,9 @@ func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) er
 				return err
 			}
 			return exists("this name is registered")
+		}
+		if err := t.checkRoomFor(w.Blue); err != nil {
+			return err
 		}
 		if err := t.portOutsideBlock(w.Blue, port); err != nil {
 			return err

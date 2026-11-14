@@ -43,13 +43,15 @@ const (
 // itself: the zone of the portal's red portal, whether the name exists
 // already, whether it is held back from the asking portal, whether the
 // registry saw the request's identifier for that portal with other content,
-// and the admin's clock (Unix seconds).
+// how many names the portal holds, and the admin's clock (Unix seconds).
 type requestFacts struct {
 	Zone     string
 	Exists   bool
 	HeldBack bool
 	Reused   bool
 	Now      int64
+	// Held is how many static and fixed names the asking portal holds.
+	Held int
 	// Under is the account of the asking portal's wildcard if the request's
 	// name stands under it, else nil.
 	Under *grant.Account
@@ -88,7 +90,7 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 		if f.Exists {
 			return msgNameExists
 		}
-		return ""
+		return fullReason(f.Held)
 	}
 	if err := registry.CheckName(q.Name, f.Zone, q.Mode, q.Port, &acct); err != nil {
 		return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
@@ -98,6 +100,15 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 	}
 	if f.HeldBack {
 		return strings.TrimPrefix(registry.ErrHeldBack.Error(), "registry: ")
+	}
+	return fullReason(f.Held)
+}
+
+// fullReason is the reason a portal that holds held static and fixed names
+// may not have another (registry.CheckNamesHeld), or "".
+func fullReason(held int) string {
+	if err := registry.CheckNamesHeld(held); err != nil {
+		return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
 	}
 	return ""
 }
@@ -114,6 +125,15 @@ func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool,
 		return requestFacts{}, err
 	}
 	f := requestFacts{Zone: zone, Exists: exists, HeldBack: held, Reused: reused, Now: now}
+	ns, err := r.reg.ListNames(blue)
+	if err != nil {
+		return requestFacts{}, err
+	}
+	for _, n := range ns {
+		if n.Kind == registry.KindStatic || n.Kind == registry.KindFixed {
+			f.Held++
+		}
+	}
 	switch w, err := r.reg.WildcardFor(q.Name); {
 	case err == nil && w.Blue == blue && w.Account != nil:
 		a := *w.Account

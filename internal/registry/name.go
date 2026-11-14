@@ -203,7 +203,8 @@ func CheckName(name, zone string, mode grant.Mode, port int, account *grant.Acco
 // and not 65534); ErrNotFound if the blue portal is not registered; ErrExists
 // if the name is registered; ErrHeldBack if the name was held and its last
 // holder's portal key is not this blue portal's, and Release has not been
-// called for it. A name that was only ever pending leaves no history and is
+// called for it; ErrInvalid also if the portal holds grant.MaxNames static
+// and fixed names already. A name that was only ever pending leaves no history and is
 // never held back.
 func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account *grant.Account, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -234,6 +235,9 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 				return err
 			}
 			return exists("this name is registered")
+		}
+		if err := t.checkRoomFor(b.Name); err != nil {
+			return err
 		}
 		if err := t.freeOfWildcard(name, b); err != nil {
 			return err
