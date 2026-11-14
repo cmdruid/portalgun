@@ -138,7 +138,8 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	// whose request-target begins with a live key of the name is a
 	// program's, judged by the key rules alone. Any other is refused with
 	// the one fixed answer on a key name, and on a name with both ways in
-	// judged by the rules for links, below.
+	// judged by the rules for links, below, as is there a live key's request
+	// outside its route or with a browser's cross-site marks (keyed).
 	if d.mode.HasKey() {
 		kr, handled := h.keyed(w, r, name, d)
 		if handled {

@@ -113,15 +113,15 @@ func TestKeylessAnswersHoldNoPortalPlace(t *testing.T) {
 	}
 }
 
-// TestReviewNetLinkKeyLivenessOracle shows that on a name with both ways in
-// a holder of a key that has ended (expired, revoked, or another name's)
-// learns from blue's answer whether it is live without the service being
-// contacted: outside the route, a live key gets blue's fixed 404, a key
-// that is not live gets the link rules' 401 page (with X-Portalgun-Answer
-// and Connection: close). K-32: "Every refusal of a key's request is one
-// fixed answer". (Whether K-39's fall-through is meant to override K-32 here
-// is a question for the specification.)
-func TestReviewNetLinkKeyLivenessOracle(t *testing.T) {
+// On a name with both ways in a holder of a key that has ended (expired,
+// revoked, or another name's) could learn from blue's answer whether it is
+// live without the service being contacted: outside the route, a live key
+// got blue's fixed 404, a key that is not live the link rules' 401 page
+// (with X-Portalgun-Answer and Connection: close). K-32: "Every refusal of
+// a key's request is one fixed answer".
+//
+// Proves SPEC §6 ("Proposed for phase K"): on a name with both ways in, a live key outside its route is judged by the link rules exactly as a revoked key is: the same status, headers, body and connection.
+func TestLinkKeyOutsideRouteIsNoKey(t *testing.T) {
 	w := startKeys(t)
 	live := w.newKey(t, linkKey, 0, "")
 	gone := w.newKey(t, linkKey, 0, "")
@@ -133,6 +133,53 @@ func TestReviewNetLinkKeyLivenessOracle(t *testing.T) {
 	r2, b2 := get(t, c, "https://"+linkKey+"/"+gone.Key+"/not-the-route", nil)
 	if r1.StatusCode != r2.StatusCode || b1 != b2 {
 		t.Fatalf("live key outside its route: %d %q; revoked key: %d %q; the two must not be told apart", r1.StatusCode, b1, r2.StatusCode, b2)
+	}
+	// Every way out of the route, over HTTP/1.1 written out by hand: the
+	// path, the method, an upgrade. The answers are the same, status, header
+	// lines but Date, and body, and so is whether blue closes the connection
+	// after them.
+	before := w.portSvc.count()
+	for _, c := range []struct{ what, method, req string }{
+		{"path", "GET", "GET /%s/not-the-route HTTP/1.1\r\nHost: " + linkKey + "\r\n\r\n"},
+		{"method", "PUT", "PUT /%s" + sockRoute + " HTTP/1.1\r\nHost: " + linkKey + "\r\nContent-Length: 0\r\n\r\n"},
+		{"upgrade", "GET", "GET /%s" + sockRoute + " HTTP/1.1\r\nHost: " + linkKey + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"},
+	} {
+		type answer struct {
+			status int
+			header http.Header
+			body   string
+			close  bool
+		}
+		ask := func(k string) answer {
+			resp, body := w.rawAnswer(t, linkKey, strings.Replace(c.req, "%s", k, 1), c.method)
+			resp.Header.Del("Date")
+			return answer{resp.StatusCode, resp.Header, body, resp.Close}
+		}
+		a1, a2 := ask(live.Key), ask(gone.Key)
+		if !reflect.DeepEqual(a1, a2) {
+			t.Errorf("%s: live key: %+v; revoked key: %+v", c.what, a1, a2)
+		}
+	}
+	if w.portSvc.count() != before {
+		t.Fatal("a request outside the route reached the service")
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase K"): on a name that takes keys alone, a live key outside its route still gets the one fixed 404, the same as a revoked key, and the service is not contacted.
+func TestKeyNameOutsideRouteFixed404(t *testing.T) {
+	w := startKeys(t)
+	live := w.newKey(t, keySock, 0, "")
+	gone := w.newKey(t, keySock, 0, "")
+	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, keySock), gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := w.sockSvc.count()
+	for _, k := range []string{live.Key, gone.Key} {
+		resp, body := w.rawAnswer(t, keySock, "GET /"+k+"/not-the-route HTTP/1.1\r\nHost: "+keySock+"\r\n\r\n", "GET")
+		wantKeyRefusal(t, "outside the route", resp, body)
+	}
+	if w.sockSvc.count() != before {
+		t.Fatal("a request outside the route reached the service")
 	}
 }
 

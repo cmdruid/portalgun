@@ -147,10 +147,11 @@ func asksUpgrade(h http.Header) bool {
 // (and then nil), or returned to be forwarded.
 //
 // On a name with both ways in, a request with a browser's cross-site marks
-// (browserCrossSite) is not a program's, whatever its first segment: it is
-// not handled, and so judged by the rules for links exactly as a request
-// with an ended key or none is; blue's answer to it says nothing of whether
-// a key is live.
+// (browserCrossSite), or with a live key outside its route (keyRoute's 404:
+// path, method, upgrade), is not a program's: it is not handled, and so
+// judged by the rules for links exactly as a request with an ended key or
+// none is; blue's answer to it says nothing of whether a key is live. Only
+// a live key on its route reaches 411, 413 and the name's 503.
 func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name, d dest) (*keyRequest, bool) {
 	if d.mode.HasLink() && browserCrossSite(r.Header) {
 		return nil, false
@@ -172,6 +173,13 @@ func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name,
 		route = d.e.Route
 	}
 	if code, rule := keyRoute(route, path, r.Method, asksUpgrade(r.Header), r.ContentLength); code != 0 {
+		if code == http.StatusNotFound && d.mode.HasLink() {
+			// On a name with both ways in, a live key outside its route is
+			// no key: the request is judged by the rules for links exactly
+			// as one with an ended key is, so that blue's answer to a
+			// request the service never sees does not tell the two apart.
+			return nil, false
+		}
 		if d.mode.HasLink() {
 			// On a name with both ways in, blue's own answers carry what
 			// they carry on a link name (SPEC §6, K-31: one origin), and

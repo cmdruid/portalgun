@@ -452,16 +452,17 @@ func TestLinkKeyCleaning(t *testing.T) {
 			t.Fatalf("%s: the session's request carries %s", proto.name, headerKey)
 		}
 
-		// Blue's own refusal of a key's request on the name: blue's headers.
+		// A live key outside its route is no key on the name: the request
+		// is judged by the rules for links, and so served by the session,
+		// as a request with an ended key would be.
 		before := svc.count()
 		resp, body = get(t, w.client(linkKey, proto.h2), "https://"+linkKey+"/"+k.Key+"/v1/other", cookies)
-		wantKeyRefusal(t, proto.name+": outside the route", resp, body)
-		wantKeyAnswer(t, proto.name+": outside the route", resp.Header, true)
-		if resp.Header.Get("Cache-Control") != "no-store" {
-			t.Fatalf("%s: outside the route: no Cache-Control", proto.name)
+		if resp.StatusCode != http.StatusOK || body != "from the service" || svc.count() != before+1 {
+			t.Fatalf("%s: a live key outside the route with a session: %d %q", proto.name, resp.StatusCode, body)
 		}
-		if svc.count() != before {
-			t.Fatalf("%s: the refusal reached the service", proto.name)
+		got = svc.last(t)
+		if got.header.Get(headerSession) == "" || got.header.Get(headerKey) != "" {
+			t.Fatalf("%s: outside the route, not a session's request: %v", proto.name, got.header)
 		}
 	}
 	noKeyLogged(t, w.log, k.Key, sockRoute, "/v1/", cookie)
