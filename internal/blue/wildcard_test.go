@@ -246,6 +246,10 @@ func TestWildcardAlarm(t *testing.T) {
 	f.fake.failAgain()
 	f.fake.failAgain()
 	f.blue.impl.checkAlarms()
+	// The failures also wake blue's own check, which may have judged the
+	// alarm raised just before this call and not yet logged it: the line
+	// is waited for, and exactly one is still required.
+	testutil.Eventually(t, within, "the alarm logged", func() bool { return raised(f.log, alarmCertificate, hiveWild) >= 1 })
 	if raised(f.log, alarmCertificate, hiveWild) != 1 {
 		t.Fatalf("alarm not raised for the wildcard: %v", f.log.all())
 	}
