@@ -1,0 +1,173 @@
+package blue
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
+)
+
+// Review from the position of a client on the internet (phase K, keys).
+// Each TestReviewNet… test below FAILS on the code as reviewed: it states
+// what the rules require and shows that blue does otherwise.
+
+// h2To is rawH2With for any name of the fixture.
+func (f *fixture) h2To(t *testing.T, host string, settings ...http2.Setting) *h2Conn {
+	t.Helper()
+	tc, err := f.dialTLS(ctxWithin(t), host, "h2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tc.Close() })
+	_ = tc.SetDeadline(time.Now().Add(within))
+	if _, err := io.WriteString(tc, http2.ClientPreface); err != nil {
+		t.Fatal(err)
+	}
+	c := &h2Conn{t: t, tc: tc, fr: http2.NewFramer(tc, tc), dec: hpack.NewDecoder(4096, nil)}
+	if err := c.fr.WriteSettings(settings...); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		fr, err := c.fr.ReadFrame()
+		if err != nil {
+			t.Fatalf("no settings from the server: %v", err)
+		}
+		if sf, ok := fr.(*http2.SettingsFrame); ok && !sf.IsAck() {
+			if err := c.fr.WriteSettingsAck(); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+	}
+}
+
+// startKeysWith is startKeys with more configuration.
+func startKeysWith(t *testing.T, more func(*Config)) *keyWorld {
+	t.Helper()
+	w := newKeyWorld(t)
+	w.fixture = startFixture(t, fixtureOpts{config: func(c *Config) { w.config(c); more(c) }})
+	w.sendGrant(w.entries(w.socks.me)...)
+	w.waitServing(keySock, keyPort, linkKey)
+	return w
+}
+
+// TestReviewNetKeylessHoldsPortalLimit shows that a client with NO key can
+// take every place of the portal's own limit (MaxRequests) and so shut out
+// every holder of a live key, cheaply: an HTTP/2 connection whose window is
+// zero, and requests on a key name that carry no key. Blue's fixed 404 is
+// written inside the handler, which then waits up to WriteStall (30 s) for
+// the stream to take 10 bytes, holding its place in the portal's limit
+// meanwhile. SPEC §6 (K-38) counts the per-name limit after the key "so that
+// requests without a key take none of them", and says the portal's own
+// limit stands above it; with the defaults, ten such connections of 100
+// streams, renewed every 30 s, hold all 1000 places. Here MaxRequests is 4.
+func TestReviewNetKeylessHoldsPortalLimit(t *testing.T) {
+	w := startKeysWith(t, func(c *Config) { c.MaxRequests = 4 })
+	k := w.newKey(t, keyPort, 0, "")
+	c := w.h2To(t, keyPort, zeroWindow)
+	for i := range 4 {
+		c.request(uint32(1+2*i), [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", keyPort}, {":path", "/v1/{x}"}}, nil)
+	}
+	// Each stream's head arrives, and its 10-byte body cannot.
+	for i := range 4 {
+		id := uint32(1 + 2*i)
+		for {
+			fr, err := c.fr.ReadFrame()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hf, ok := fr.(*http2.HeadersFrame); ok {
+				_, _ = c.dec.DecodeFull(hf.HeaderBlockFragment())
+				if hf.StreamID == id {
+					break
+				}
+			}
+		}
+	}
+	resp, body := get(t, w.client(keyPort, true), "https://"+keyPort+"/"+k.Key+portRoute, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("a live key's request on its route while keyless requests stall: %d %q; want 200 (keyless requests must not hold the portal's places)", resp.StatusCode, body)
+	}
+}
+
+// TestReviewNetLinkKeyLivenessOracle shows that on a name with both ways in
+// a holder of a key that has ended (expired, revoked, or another name's)
+// learns from blue's answer whether it is live without the service being
+// contacted: outside the route, a live key gets blue's fixed 404, a key
+// that is not live gets the link rules' 401 page (with X-Portalgun-Answer
+// and Connection: close). K-32: "Every refusal of a key's request is one
+// fixed answer". (Whether K-39's fall-through is meant to override K-32 here
+// is a question for the specification.)
+func TestReviewNetLinkKeyLivenessOracle(t *testing.T) {
+	w := startKeys(t)
+	live := w.newKey(t, linkKey, 0, "")
+	gone := w.newKey(t, linkKey, 0, "")
+	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, linkKey), gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	c := w.client(linkKey, true)
+	r1, b1 := get(t, c, "https://"+linkKey+"/"+live.Key+"/not-the-route", nil)
+	r2, b2 := get(t, c, "https://"+linkKey+"/"+gone.Key+"/not-the-route", nil)
+	if r1.StatusCode != r2.StatusCode || b1 != b2 {
+		t.Fatalf("live key outside its route: %d %q; revoked key: %d %q; the two must not be told apart", r1.StatusCode, b1, r2.StatusCode, b2)
+	}
+}
+
+// TestReviewNetLinkKeyAnswerFramable shows that on a name with both ways in
+// the service's answer to a request by key goes without the frame policy
+// that every answer of the service on a link name carries (linkAnswer:
+// "frame-ancestors 'self'"), though it is served in the very origin of the
+// browsers' sessions (K-31, one origin). Anyone holding a key of the name
+// can have another site frame the name's pages through the key's route. The
+// request below is also a cross-site one that the link rules (link.Judge)
+// would refuse with 403, and blue forwards it, with the browser's other
+// cookies, to the service.
+func TestReviewNetLinkKeyAnswerFramable(t *testing.T) {
+	w := startKeys(t)
+	k := w.newKey(t, linkKey, 0, "")
+	h := http.Header{
+		"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"iframe"},
+		"Origin": {"https://evil.example"}, "Cookie": {"svc=victim"},
+	}
+	before := w.portSvc.count()
+	resp, _ := send(t, w.client(linkKey, true), "POST", "https://"+linkKey+"/"+k.Key+sockRoute, "", h)
+	if resp.StatusCode != http.StatusOK || w.portSvc.count() != before+1 {
+		t.Fatalf("the cross-site request by key: %d", resp.StatusCode)
+	}
+	if !strings.Contains(strings.Join(resp.Header.Values("Content-Security-Policy"), ","), framePolicy) {
+		t.Fatalf("the service's answer to a key on a link,key name has no frame policy: %v", resp.Header)
+	}
+}
+
+// TestReviewNetMethodOverride shows that the route's methods are not all a
+// request by key can ask of the service: the headers by which common
+// frameworks (Rails/Rack, Express method-override, Laravel/Symfony, ASP.NET)
+// take another method, and those by which some take another path
+// (X-Original-URL, X-Rewrite-URL), pass to the service untouched. A key whose
+// route is POST /v1/hook can so ask a service that honours them for DELETE,
+// or for another path. K-35: "A narrow route forwards nothing but its one
+// path, the methods it allows and its largest body"; K-36: "what is
+// forwarded is exactly what was compared".
+func TestReviewNetMethodOverride(t *testing.T) {
+	w := startKeys(t)
+	k := w.newKey(t, keySock, 0, "")
+	over := []string{"X-Http-Method-Override", "X-Http-Method", "X-Method-Override", "X-Original-Url", "X-Rewrite-Url"}
+	req, _ := http.NewRequest("POST", "https://"+keySock+"/"+k.Key+sockRoute, bytes.NewReader(nil))
+	for _, h := range over {
+		req.Header.Set(h, "DELETE")
+	}
+	if resp, _ := do(t, w.client(keySock, true), req); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the request: %d", resp.StatusCode)
+	}
+	got := w.sockSvc.last(t)
+	for _, h := range over {
+		if v := got.header.Get(h); v != "" {
+			t.Errorf("the service received %s: %s with a key whose route allows GET and POST only", h, v)
+		}
+	}
+}
