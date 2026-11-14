@@ -226,11 +226,16 @@ func FuzzDecodeMessage(f *testing.F) {
 		{Type: TypeReport, Envelope: []byte(`{}`)},
 		{Type: TypeHello, Formats: []int{1, 2, 1000}},
 		{Type: TypeDisplaced},
+		{Type: TypeChallenge, Value: testValue},
+		{Type: TypeChallengeServed, Value: testValue},
+		{Type: TypeChallengeWithdraw, Value: testValue},
 	} {
 		b, _ := EncodeMessage(m)
 		f.Add(b)
 	}
 	f.Add([]byte(`{"type":"displaced","envelope":{}}`))
+	f.Add([]byte(`{"type":"challenge","value":"` + testValue[:42] + `"}`))
+	f.Add([]byte(`{"type":"challenge","value":"` + testValue + `","envelope":{}}`))
 	f.Add([]byte(`{"type":"hello","type":"hello","formats":[1]}`))
 	f.Add([]byte(`{"type":"grant","formats":[],"envelope":{}}`))
 	f.Add([]byte(`{"type":"grant","envelope":{"a": 1}}`))

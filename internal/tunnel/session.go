@@ -471,11 +471,13 @@ type redSession struct {
 }
 
 // redTakes: blue sends hellos and reports.
-func redTakes(t MessageType) bool { return t == TypeHello || t == TypeReport }
+func redTakes(t MessageType) bool {
+	return t == TypeHello || t == TypeReport || t == TypeChallenge || t == TypeChallengeWithdraw
+}
 
 // redSends: red sends statements, grants and displaced messages.
 func redSends(t MessageType) bool {
-	return t == TypeStatement || t == TypeGrant || t == TypeDisplaced
+	return t == TypeStatement || t == TypeGrant || t == TypeDisplaced || t == TypeChallengeServed
 }
 
 // startRed runs red's end on transport after the handshake: it starts the
@@ -581,11 +583,13 @@ func (c *browserConn) RemoteAddr() net.Addr { return c.remote }
 
 // blueTakes: red sends grants, statements and displaced messages.
 func blueTakes(t MessageType) bool {
-	return t == TypeGrant || t == TypeStatement || t == TypeDisplaced
+	return t == TypeGrant || t == TypeStatement || t == TypeDisplaced || t == TypeChallengeServed
 }
 
 // blueSends: blue sends reports.
-func blueSends(t MessageType) bool { return t == TypeReport }
+func blueSends(t MessageType) bool {
+	return t == TypeReport || t == TypeChallenge || t == TypeChallengeWithdraw
+}
 
 // startBlue runs blue's end on transport after the handshake, as Dial
 // describes: the control stream, the statement, verify, the hello.

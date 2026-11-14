@@ -17,9 +17,9 @@ const (
 func checkMessage(m Message) bool {
 	switch m.Type {
 	case TypeStatement, TypeGrant, TypeReport:
-		return len(m.Formats) == 0 && envelopeOK(m.Envelope)
+		return len(m.Formats) == 0 && envelopeOK(m.Envelope) && m.Value == ""
 	case TypeHello:
-		if len(m.Envelope) != 0 || len(m.Formats) < 1 || len(m.Formats) > maxFormats {
+		if len(m.Envelope) != 0 || m.Value != "" || len(m.Formats) < 1 || len(m.Formats) > maxFormats {
 			return false
 		}
 		prev := 0
@@ -31,9 +31,26 @@ func checkMessage(m Message) bool {
 		}
 		return true
 	case TypeDisplaced:
-		return len(m.Formats) == 0 && len(m.Envelope) == 0
+		return len(m.Formats) == 0 && len(m.Envelope) == 0 && m.Value == ""
+	case TypeChallenge, TypeChallengeServed, TypeChallengeWithdraw:
+		return len(m.Formats) == 0 && len(m.Envelope) == 0 && valueOK(m.Value)
 	}
 	return false
+}
+
+// valueOK reports whether v is a challenge value: ValueLength characters of
+// the base64url alphabet.
+func valueOK(v string) bool {
+	if len(v) != ValueLength {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // envelopeOK reports whether env is one JSON object written without spare

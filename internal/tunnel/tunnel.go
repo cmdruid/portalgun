@@ -125,16 +125,30 @@ const (
 	// replaced this one, which red is about to close (SPEC §5, "reconnection
 	// and displacement"). It carries nothing.
 	TypeDisplaced MessageType = "displaced"
+	// TypeChallenge, blue to red: one value (ValueLength characters of the
+	// base64url alphabet) for the portal's wildcard's challenge name.
+	TypeChallenge MessageType = "challenge"
+	// TypeChallengeServed, red to blue: the same value, once red's responder
+	// answers with it.
+	TypeChallengeServed MessageType = "challenge-served"
+	// TypeChallengeWithdraw, blue to red: the same value, which red stops
+	// answering with.
+	TypeChallengeWithdraw MessageType = "challenge-withdraw"
 )
+
+// ValueLength is the length of a challenge value: 43 characters.
+const ValueLength = 43
 
 // Message is one control message. A statement, a grant and a report carry
 // Envelope and no Formats; a hello carries Formats (at least one, at most
 // eight, each from 1 to 1000, ascending) and no Envelope; a displaced message
-// carries neither.
+// carries neither. A challenge, a challenge-served and a challenge-withdraw
+// carry Value and nothing else.
 type Message struct {
 	Type     MessageType     `json:"type"`
 	Formats  []int           `json:"formats,omitempty"`
 	Envelope json.RawMessage `json:"envelope,omitempty"`
+	Value    string          `json:"value,omitempty"`
 }
 
 // EncodeMessage returns m as it travels: JSON in one spelling, with the
@@ -212,8 +226,8 @@ func (r *Red) PortalKey() signed.PublicKey {
 	return r.impl.portal
 }
 
-// Send sends a control message to blue. Red may send a statement, a grant or
-// a displaced message; anything else is refused with ErrMessage and is not sent.
+// Send sends a control message to blue. Red may send a statement, a grant, a
+// displaced message or a challenge-served; anything else is refused with ErrMessage and is not sent.
 // A send not done by ctx's deadline returns an error wrapping
 // context.DeadlineExceeded, whether or not ctx has yet noticed its deadline
 // passing; if part of the message was written, the tunnel is closed and the
@@ -222,8 +236,8 @@ func (r *Red) Send(ctx context.Context, m Message) error {
 	return r.impl.send(ctx, m, redSends)
 }
 
-// Receive returns blue's next control message. Blue may send a hello or a
-// report. A message of another type, or one that does not decode, closes the
+// Receive returns blue's next control message. Blue may send a hello, a report, a
+// challenge or a challenge-withdraw. A message of another type, or one that does not decode, closes the
 // tunnel and is reported as ErrMessage. After the tunnel ends Receive returns
 // an error wrapping ErrClosed.
 func (r *Red) Receive(ctx context.Context) (Message, error) {
@@ -313,7 +327,8 @@ func (b *Blue) Statement() []byte {
 	return append([]byte(nil), b.impl.statement...)
 }
 
-// Send sends a control message to red. Blue may send a report; anything else
+// Send sends a control message to red. Blue may send a report, a challenge or a
+// challenge-withdraw; anything else
 // is refused with ErrMessage and is not sent. Its deadline is reported as
 // Red.Send's is.
 func (b *Blue) Send(ctx context.Context, m Message) error {
@@ -321,7 +336,7 @@ func (b *Blue) Send(ctx context.Context, m Message) error {
 }
 
 // Receive returns red's next control message. Red may send a grant, a
-// statement or a displaced message. A message of another type, or one that does not decode, closes
+// statement, a displaced message or a challenge-served. A message of another type, or one that does not decode, closes
 // the tunnel and is reported as ErrMessage. After the tunnel ends Receive
 // returns an error wrapping ErrClosed.
 func (b *Blue) Receive(ctx context.Context) (Message, error) {
