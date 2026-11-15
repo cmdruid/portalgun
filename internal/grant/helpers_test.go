@@ -37,7 +37,7 @@ func allRules() []string {
 		ruleMappedMany, ruleMappedName, ruleMappedDup, ruleMappedOrder,
 		ruleMappedPort, ruleTooManyNames, ruleDestOne, ruleSocketName, ruleKeyGeneration,
 		ruleRoute, ruleRoutePath, ruleRouteMethods, ruleRouteBody, ruleKeyTTL, ruleDoor,
-		ruleDestSocket,
+		ruleDestSocket, ruleIssuerNoWild, ruleIssuerForm, ruleIssuerDoorsOnly,
 	}
 }
 

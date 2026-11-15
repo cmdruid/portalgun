@@ -2,6 +2,7 @@ package grant
 
 import (
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/pairing"
 )
 
 func (g *Grant) validate() error {
@@ -26,6 +27,12 @@ func (g *Grant) validate() error {
 	}
 	if err := checkTimes(g.Serial, g.Signed, g.Expires); err != nil {
 		return err
+	}
+	if g.Wildcard == "" && g.WildcardIssuer != "" {
+		return invalid(ruleIssuerNoWild)
+	}
+	if g.WildcardIssuer != "" && !pairing.ValidAccount(g.WildcardIssuer) {
+		return invalid(ruleIssuerForm)
 	}
 	var wzone names.Name
 	if g.Wildcard == "" && g.WildcardAccount != nil {
@@ -72,6 +79,9 @@ func (g *Grant) validate() error {
 			if err := validNamed(e, g.Wildcard, zone, wzone); err != nil {
 				return err
 			}
+			if g.WildcardIssuer != "" && e.Kind == KindFixed && !e.Door {
+				return invalid(ruleIssuerDoorsOnly)
+			}
 			if i > 0 && e.Name < prev {
 				return invalid(ruleOrder)
 			}
@@ -88,6 +98,9 @@ func (g *Grant) validate() error {
 				return invalid(ruleRandomTwo)
 			}
 			sawRandom = true
+			if g.WildcardIssuer != "" {
+				return invalid(ruleIssuerDoorsOnly)
+			}
 			if err := validRandom(e, g.Wildcard, wzone, seen, leads); err != nil {
 				return err
 			}

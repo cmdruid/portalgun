@@ -32,6 +32,8 @@ const MaxLength = 2048
 const (
 	invitePrefix = "portalgun-invite."
 	pairPrefix   = "portalgun-pair."
+	// accountPrefix starts the line that carries a portal's second account.
+	accountPrefix = "portalgun-account."
 )
 
 // The errors. None holds any part of the input.
@@ -78,6 +80,11 @@ type Pair struct {
 // in a CAA record's parameter value (RFC 8659) without quoting: no space,
 // semicolon, quote or backslash.
 var accountPattern = regexp.MustCompile(`^https://[A-Za-z0-9._~:/?#@!$&'()*+,=%\[\]-]{1,500}$`)
+
+// ValidAccount reports whether s is an account address as a Pair carries it:
+// an https address of at most 508 bytes made of characters a CAA record takes
+// unquoted.
+func ValidAccount(s string) bool { return accountPattern.MatchString(s) }
 
 // Validate checks i: Format is Format (ErrFormat); Tunnel is a name whose
 // first label is "tunnel" with at least one more label; AdminKey is an ECDSA
@@ -172,6 +179,64 @@ func ParsePair(text string) (*Pair, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// WildcardAccount is the line that carries the portal's second ACME account
+// from blue to the admin: the portal's key, the second authority's name in
+// CAA records and the account's address there. It is neither secret nor
+// proof of anything; the admin decides whether to use it, in the grant.
+type WildcardAccount struct {
+	// Format is Format. Encode writes Format when it is left 0.
+	Format int `json:"format"`
+	// PortalKey is the portal's Ed25519 key, as signed.PublicKey.String.
+	PortalKey string `json:"portal_key"`
+	// Authority is the second authority's name in CAA records.
+	Authority string `json:"authority"`
+	// Account is the address of the portal's account with that authority.
+	Account string `json:"account"`
+}
+
+// Validate checks w as a Pair's fields are checked: Format is Format
+// (ErrFormat); PortalKey is an Ed25519 public key in its accepted form;
+// Authority is a valid name of at least two labels; Account is an account
+// address (ValidAccount).
+func (w *WildcardAccount) Validate() error {
+	if w == nil {
+		return ErrInvalid
+	}
+	if w.Format != Format {
+		return ErrFormat
+	}
+	if _, err := signed.ParsePublicKey(signed.Ed25519, w.PortalKey); err != nil {
+		return ErrInvalid
+	}
+	if a, err := names.Parse(w.Authority); err != nil || len(a.Labels()) < 2 {
+		return ErrInvalid
+	}
+	if !ValidAccount(w.Account) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// Encode validates w and returns the line, with no line break.
+func (w WildcardAccount) Encode() (string, error) {
+	if w.Format == 0 {
+		w.Format = Format
+	}
+	if err := w.Validate(); err != nil {
+		return "", err
+	}
+	return encode(accountPrefix, &w)
+}
+
+// ParseWildcardAccount reads the line, as ParsePair reads a pairing string.
+func ParseWildcardAccount(line string) (WildcardAccount, error) {
+	var w WildcardAccount
+	if err := parse(accountPrefix, line, &w, func() (string, error) { return w.Encode() }); err != nil {
+		return WildcardAccount{}, err
+	}
+	return w, nil
 }
 
 // Zone returns the zone of a tunnel address "tunnel.<zone>".

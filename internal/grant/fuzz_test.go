@@ -35,6 +35,21 @@ func FuzzParseGrant(f *testing.F) {
 	} else {
 		f.Fatal(err)
 	}
+	if p, err := issuerGrant(f).Marshal(); err == nil {
+		f.Add(p)
+	} else {
+		f.Fatal(err)
+	}
+	for _, mutate := range []func(g *Grant){
+		func(g *Grant) { g.WildcardIssuer = "http://acme.example.test/a" },
+		func(g *Grant) { g.WildcardIssuer = "" },
+		func(g *Grant) { g.Wildcard, g.WildcardAccount, g.Entries = "", nil, g.Entries[1:2] },
+		func(g *Grant) { g.Entries[2].Door = false },
+	} {
+		g := issuerGrant(f)
+		mutate(g)
+		f.Add(canonical(g))
+	}
 	empty := validGrant(f)
 	empty.Wildcard, empty.WildcardAccount, empty.Entries = "", nil, []Entry{}
 	if p, err := empty.Marshal(); err == nil {

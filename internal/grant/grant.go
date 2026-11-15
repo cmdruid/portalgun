@@ -185,6 +185,11 @@ type Grant struct {
 	// WildcardAccount is the wildcard's one account, by name and number: it
 	// owns every name under the wildcard. Present if and only if Wildcard is.
 	WildcardAccount *Account `json:"wildcard_account,omitempty"`
+	// WildcardIssuer is the address (a URI) of the ACME account under which
+	// the portal's wildcard certificate is issued; empty means the portal's
+	// own, first account. Present only if Wildcard is, and then the wildcard
+	// holds door names only.
+	WildcardIssuer string `json:"wildcard_issuer,omitempty"`
 	// Entries is never nil in a valid Grant; a portal with no names has an
 	// empty list, written as [].
 	Entries []Entry `json:"entries"`
@@ -204,6 +209,9 @@ type Grant struct {
 //   - Wildcard, if set, is one label, is not reserved (names.Reserved), and
 //     comes with a WildcardAccount, valid as an entry's Account is. Without
 //     a Wildcard there is no WildcardAccount.
+//   - WildcardIssuer, if set, needs a Wildcard, is an account address as
+//     pairing.ValidAccount takes it, and makes the wildcard hold door
+//     names only: no random entry, and every fixed entry has Door true.
 //   - Entries is not nil. Static and fixed entries come first, in ascending
 //     order of Name; at most one random entry comes last.
 //   - A static entry's Name is exactly one label under the zone; that label
