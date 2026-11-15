@@ -25,7 +25,7 @@ const (
 // sent them. Each is written before the memory file, and read once, at
 // start (loadStored). A statement's is written before its acceptance takes
 // effect; a grant that cannot be written is in force all the same, and is
-// written later (acceptGrant, grantPass). An envelope holds its
+// written later (acceptGrant, recordPass). An envelope holds its
 // payload in base64 and a signature, which the limits leave room for.
 const (
 	grantFile          = "grant.envelope"

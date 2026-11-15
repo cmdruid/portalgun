@@ -105,14 +105,14 @@ type portal struct {
 	// refusedOnDisk is the count of refusals in the memory file as last
 	// written. Guarded by wmu.
 	refusedOnDisk uint64
-	// unsaved is the grant in force while it is not recorded (SPEC §6,
-	// "Before phase B is built", item 9, as changed by the owner on
-	// 2026-11-14), or nil: mem holds it, as the grant blue acts on and
-	// reports, but every other write of the memory carries the grant
-	// recorded before it instead (persist), so that the memory file never
-	// names a grant the grant file may not hold. Set and cleared under wmu and mu both, so either is enough to
-	// read it.
-	unsaved *unsavedGrant
+	// unsaved is the grant in force, and unsavedStmt the statement held,
+	// while it is not recorded (SPEC §6, "Before phase B is built", item 9,
+	// as changed by the owner on 2026-11-14), or nil: mem holds it, as what
+	// blue acts on and reports, but every other write of the memory carries
+	// the record before it instead (recordable), so that the memory file
+	// never names what its envelope's file may not hold. Set and cleared
+	// under wmu and mu both, so either is enough to read them.
+	unsaved, unsavedStmt *unsavedRecord
 
 	// conns is the current tunnel's registry of browser connections, or
 	// nil while there is no tunnel. Guarded by mu.
@@ -388,12 +388,12 @@ func (p *portal) run(ctx context.Context) error {
 	stop()
 	wg.Wait()
 	// The time floor as measured, the refusals not yet written, the links
-	// with their sessions' last activity, the keys and a grant in force not
-	// yet recorded reach the disk once more as Run ends.
+	// with their sessions' last activity, the keys and a grant or statement
+	// not yet recorded reach the disk once more as Run ends.
 	p.finalWrite()
 	p.finalLinks()
 	p.finalKeys()
-	p.finalGrant()
+	p.finalRecord()
 	// Last, the certificate source, when nothing is left to ask it.
 	p.mu.Lock()
 	p.certs = nil

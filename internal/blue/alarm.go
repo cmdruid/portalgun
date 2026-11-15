@@ -48,19 +48,19 @@ const (
 	// every Unix socket on the machine: look for an account holding very
 	// many Unix sockets (`ss -x | wc -l` counts them, `ss -xp` says whose).
 	alarmKernel = "kernel"
-	// alarmGrant is raised while the grant in force is not recorded
-	// ("grant unsaved"): blue accepted it and acts on it, but could not
-	// write it, or the endings it makes, to its state directory (SPEC §6,
-	// "Before phase B is built", item 9, as changed by the owner on
-	// 2026-11-14). A restart would bring back the grant recorded before it
-	// until red delivers this one again. It lasts until the periodic pass
-	// records the grant in force.
-	alarmGrant = "grant"
+	// alarmMemory is raised while what blue acts on is not recorded
+	// ("memory unsaved"): the grant in force, or the statement held, that
+	// blue accepted but could not write, or record in its memory file, in
+	// its state directory (SPEC §6, "Before phase B is built", item 9, as
+	// changed by the owner on 2026-11-14). A restart would bring back what
+	// was recorded before it until red sends it again. It lasts until the
+	// periodic pass records both.
+	alarmMemory = "memory"
 )
 
-// The details of the grant alarm, the word after its kind.
+// The details of the memory alarm, the word after its kind.
 const (
-	grantUnsaved = "unsaved" // the grant in force is not recorded
+	memoryUnsaved = "unsaved" // the grant in force or the statement held is not recorded
 )
 
 // alarmSockets is raised while the directory of sockets holds the file of
@@ -544,7 +544,7 @@ func (p *portal) checkAlarms() {
 	behind := p.floor.ClockBehindAt(r, clockSlack)
 	now := p.floor.NowAt(r)
 	created, signedAt := p.mem.StateCreated, p.mem.GrantSigned
-	unsaved := p.unsaved != nil
+	unsaved := p.unsaved != nil || p.unsavedStmt != nil
 	certs := p.certs
 	p.mu.Unlock()
 	p.alarmCondition(alarmClockBehind, "", behind, r.Elapsed)
@@ -556,7 +556,7 @@ func (p *portal) checkAlarms() {
 	}
 	overdue, word := grantOverdue(signedAt, created, now)
 	p.alarmCondition(alarmGrantOverdue, word, overdue, r.Elapsed)
-	p.alarmCondition(alarmGrant, grantUnsaved, unsaved, r.Elapsed)
+	p.alarmCondition(alarmMemory, memoryUnsaved, unsaved, r.Elapsed)
 
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)

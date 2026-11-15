@@ -437,7 +437,7 @@ func TestMemorySurvivesRestart(t *testing.T) {
 // on 2026-11-14): a grant that passes every check but cannot be recorded is
 // in force all the same: its name is served and a browser's handshake for it
 // succeeds, it is reported as held, nothing is counted or reported as
-// refused, the memory file still records no grant, and the "grant unsaved"
+// refused, the memory file still records no grant, and the "memory unsaved"
 // alarm is raised and the log says so once.
 func TestGrantNotRecordedIsInForce(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
@@ -465,7 +465,7 @@ func TestGrantNotRecordedIsInForce(t *testing.T) {
 	if r := p.currentReport(); r.Grant == nil || r.Grant.Serial != f.serial || r.LastRefusal != nil {
 		t.Fatalf("reported %+v, last refusal %+v", r.Grant, r.LastRefusal)
 	}
-	if raised(f.log, alarmGrant, grantUnsaved) != 1 || f.log.count(logGrantUnsaved) != 1 {
+	if raised(f.log, alarmMemory, memoryUnsaved) != 1 || f.log.count(logGrantUnsaved) != 1 {
 		t.Fatalf("not alarmed or logged: %q", f.log.all())
 	}
 	m, err := readMemory(p.cfg.State)
@@ -526,7 +526,7 @@ func TestReasonsHoldNoInput(t *testing.T) {
 	for _, err := range []error{
 		grant.ErrLifetime, grant.ErrFuture, grant.ErrExpired, grant.ErrSerialAhead, grant.ErrSerialLower,
 		grant.ErrSerialReused, grant.ErrFormatRetired, errStatementOpen, errStatementParse, errStatementTunnel,
-		errStatementKey, errGrantOpen, errGrantParse, errGrantPortal, errGrantTunnel, errNotRecorded,
+		errStatementKey, errGrantOpen, errGrantParse, errGrantPortal, errGrantTunnel,
 		errors.New("anything else: \x1b[31m"),
 	} {
 		if r := reason(err); !fixedText(r) || strings.Contains(r, "\x1b") {

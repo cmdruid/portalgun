@@ -35,8 +35,16 @@ func (p *portal) inForce() *grant.Grant {
 }
 
 // verifyStatement judges the statement red presents in the handshake and,
-// if it is accepted, records it before the tunnel is taken up. An error
-// makes tunnel.Dial close the connection.
+// if it is accepted, takes it as held, recorded if it can be, before the
+// tunnel is taken up. An error makes tunnel.Dial close the connection: only
+// a failed check gives one.
+//
+// A statement that passes every check is held even when it cannot be
+// recorded (SPEC §6, "Before phase B is built", item 9, as changed by the
+// owner on 2026-11-14), as a grant is: refusing it would close every tunnel
+// a full disk meets, and so keep out the grant that ends what the admin took
+// away. Blue raises the lasting alarm ("memory unsaved"), and the periodic
+// pass records it later (recordPass).
 //
 // The very statement blue holds, delivered again (as every reconnection
 // does, and as red may do as often as it likes), is accepted and costs
@@ -55,12 +63,12 @@ func (p *portal) verifyStatement(envelope []byte, redKey signed.PublicKey) error
 	if cur := p.stmt.Load(); next == held && cur != nil && cur.Serial == st.Serial {
 		return nil
 	}
-	take := func() { p.stmt.Store(st) }
-	if err := p.remember(func(m *memory) { m.Statement = next }, st.Signed, statementFile, envelope, take); err != nil {
-		p.refuse(whatStatement, serial, errNotRecorded)
-		return errNotRecorded
-	}
+	recordErr := p.rememberStatement(st, next, envelope)
 	p.log.Info("statement accepted", "serial", st.Serial)
+	if recordErr != nil {
+		p.log.Warn(logStatementUnsaved, "serial", st.Serial)
+		p.alarmCondition(alarmMemory, memoryUnsaved, true, p.clock.Elapsed())
+	}
 	p.checkClock()
 	p.nudgeReport()
 	return nil
@@ -80,8 +88,8 @@ func (p *portal) verifyStatement(envelope []byte, redKey signed.PublicKey) error
 // (SPEC §6, "Before phase B is built", item 9, as changed by the owner on
 // 2026-11-14): otherwise anyone who fills the filesystem holding blue's
 // state would keep in force what the admin took away. What it ends is ended
-// in memory, it is put in force, blue raises its lasting alarm ("grant
-// unsaved") and the periodic pass records it later (grantPass). Only a
+// in memory, it is put in force, blue raises its lasting alarm ("memory
+// unsaved") and the periodic pass records it later (recordPass). Only a
 // failed check refuses a grant.
 func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	p.judge.Lock()
@@ -128,7 +136,7 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	p.log.Info("grant accepted", "serial", g.Serial)
 	if recordErr != nil {
 		p.log.Warn(logGrantUnsaved, "serial", g.Serial)
-		p.alarmCondition(alarmGrant, grantUnsaved, true, p.clock.Elapsed())
+		p.alarmCondition(alarmMemory, memoryUnsaved, true, p.clock.Elapsed())
 	}
 	// A request for a name the grant now serves has arrived (SPEC §6), under
 	// judge, so that none is made for it meanwhile.
@@ -145,19 +153,23 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	return g, true
 }
 
-// The log lines of a grant in force that is not recorded: when it is
-// accepted, when Run ends with it still not recorded, and when it is.
+// The log lines of what blue holds that is not recorded: a grant in force
+// or a statement held when it is accepted, either when Run ends with it
+// still not recorded, and both once they are.
 const (
-	logGrantUnsaved      = "grant in force not recorded: a restart would bring back the grant recorded before it until red sends this one again"
-	logGrantUnsavedFinal = "grant in force not recorded as blue stops: a restart brings back the grant recorded before it until red sends this one again"
-	logGrantRecorded     = "grant in force recorded"
+	logGrantUnsaved     = "grant in force not recorded: a restart would bring back the grant recorded before it until red sends this one again"
+	logStatementUnsaved = "statement held not recorded: a restart would bring back the statement recorded before it until red presents this one again"
+	logUnsavedFinal     = "what blue holds is not recorded as blue stops: a restart brings back what was recorded before it until red sends it again"
+	logRecorded         = "what blue holds is recorded"
 )
 
-// unsavedGrant is a grant in force that is not recorded: its envelope and
-// its record, to be written by grantPass, and the grant record that the
-// files in the state directory hold meanwhile, which every other write of
-// the memory carries (persist).
-type unsavedGrant struct {
+// unsavedRecord is a grant in force, or a statement held, that is not
+// recorded: its envelope and its record, to be written by recordPass, and
+// the record that the files in the state directory hold meanwhile, which
+// every other write of the memory carries (persist). signed and
+// recordedSigned are the grant's signing times; a statement has none in the
+// memory.
+type unsavedRecord struct {
 	envelope       []byte
 	next           grant.Accepted
 	signed         int64
@@ -165,18 +177,43 @@ type unsavedGrant struct {
 	recordedSigned int64
 }
 
+// unsavedAfter is the record of something accepted at next (signed at
+// signed) whose writes failed, while recorded and recordedSigned are what
+// the memory holds and old the earlier one not recorded, if any: the files
+// still hold what old says they hold, else what the memory held.
+func unsavedAfter(old *unsavedRecord, envelope []byte, next grant.Accepted, signed int64, recorded grant.Accepted, recordedSigned int64) *unsavedRecord {
+	u := &unsavedRecord{envelope: envelope, next: next, signed: signed, recorded: recorded, recordedSigned: recordedSigned}
+	if old != nil {
+		u.recorded, u.recordedSigned = old.recorded, old.recordedSigned
+	}
+	return u
+}
+
+// recordable is m as the memory file may hold it: while the grant in force
+// or the statement held is not recorded, with the record the files in the
+// state directory hold in its place. The caller holds wmu or mu.
+func (p *portal) recordable(m memory) memory {
+	if u := p.unsaved; u != nil {
+		m.Grant, m.GrantSigned = u.recorded, u.recordedSigned
+	}
+	if u := p.unsavedStmt; u != nil {
+		m.Statement = u.recorded
+	}
+	return m
+}
+
 // rememberGrant writes g's envelope and then the memory recording it, with
 // the floor raised for g's signing time, and in one step under mu puts g in
 // force, with the memory changed and the floor raised, whether or not the
 // writes succeeded. If one failed, g is kept as unsaved (the newest grant
 // in force, replacing any earlier one not recorded, whose record is carried
-// over) and the error is returned; if both succeeded, nothing is unsaved
-// any more. The caller holds judge.
+// over) and the error is returned; if both succeeded, the grant is not
+// unsaved any more. The caller holds judge.
 func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []byte) error {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
 	p.mu.Lock()
-	m := p.mem
+	m := p.recordable(p.mem)
 	floor := p.floor.Raise(g.Signed, p.clock)
 	p.mu.Unlock()
 	m.Grant, m.GrantSigned = next, g.Signed
@@ -185,12 +222,9 @@ func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []b
 		err = p.persistAs(m, floor)
 	}
 	p.mu.Lock()
-	var u *unsavedGrant
+	var u *unsavedRecord
 	if err != nil {
-		u = &unsavedGrant{envelope: envelope, next: next, signed: g.Signed, recorded: p.mem.Grant, recordedSigned: p.mem.GrantSigned}
-		if old := p.unsaved; old != nil {
-			u.recorded, u.recordedSigned = old.recorded, old.recordedSigned
-		}
+		u = unsavedAfter(p.unsaved, envelope, next, g.Signed, p.mem.Grant, p.mem.GrantSigned)
 	}
 	p.unsaved = u
 	p.mem.Grant, p.mem.GrantSigned = next, g.Signed
@@ -201,89 +235,99 @@ func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []b
 	return err
 }
 
-// recordGrant writes the grant in force, if it is not recorded: its
-// envelope and then the memory as it stands, which records it. It reports
-// whether there was one to write, and the error of the writes. It writes
-// only the grant in force at this moment, under wmu, which every
-// acceptance holds while it puts a grant in force: an older grant is never
-// written over a newer record. The caller holds judge, or Run has ended.
-func (p *portal) recordGrant() (bool, error) {
+// rememberStatement is rememberGrant for a statement: written if it can be,
+// held in any case, kept as unsaved if a write failed. The caller holds
+// judge.
+func (p *portal) rememberStatement(st *grant.Statement, next grant.Accepted, envelope []byte) error {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
 	p.mu.Lock()
-	u := p.unsaved
+	m := p.recordable(p.mem)
+	floor := p.floor.Raise(st.Signed, p.clock)
+	p.mu.Unlock()
+	m.Statement = next
+	err := p.write(statementFile, envelope)
+	if err == nil {
+		err = p.persistAs(m, floor)
+	}
+	p.mu.Lock()
+	var u *unsavedRecord
+	if err != nil {
+		u = unsavedAfter(p.unsavedStmt, envelope, next, 0, p.mem.Statement, 0)
+	}
+	p.unsavedStmt = u
+	p.mem.Statement = next
+	p.floor = floor
+	p.stmt.Store(st)
+	p.mu.Unlock()
+	return err
+}
+
+// recordUnsaved writes the grant in force and the statement held, those of
+// them not recorded: their envelopes and then the memory as it stands,
+// which records both. It reports whether there was anything to write, and
+// the error of the writes. It writes only what is in force at this moment,
+// under wmu, which every acceptance holds while it takes what it accepted:
+// an older grant or statement is never written over a newer record. The
+// caller holds judge, or Run has ended.
+func (p *portal) recordUnsaved() (bool, error) {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	p.mu.Lock()
+	ug, us := p.unsaved, p.unsavedStmt
 	m, floor := p.mem, p.floor
 	p.mu.Unlock()
-	if u == nil {
+	if ug == nil && us == nil {
 		return false, nil
 	}
-	m.Grant, m.GrantSigned = u.next, u.signed
-	if err := p.write(grantFile, u.envelope); err != nil {
-		return true, err
+	if us != nil {
+		if err := p.write(statementFile, us.envelope); err != nil {
+			return true, err
+		}
+		m.Statement = us.next
+	}
+	if ug != nil {
+		if err := p.write(grantFile, ug.envelope); err != nil {
+			return true, err
+		}
+		m.Grant, m.GrantSigned = ug.next, ug.signed
 	}
 	if err := p.persistAs(m, floor); err != nil {
 		return true, err
 	}
 	p.mu.Lock()
-	p.unsaved = nil
+	p.unsaved, p.unsavedStmt = nil, nil
 	p.mu.Unlock()
 	return true, nil
 }
 
-// grantPass records the grant in force if it is not recorded, beside the
-// periodic passes over the links and keys; once it is, the alarm clears and
-// the log says so. A failure is not logged: the log said so when the grant
-// was accepted, and the lasting alarm says it again.
-func (p *portal) grantPass() {
+// recordPass records the grant in force and the statement held, if either
+// is not recorded, beside the periodic passes over the links and keys; once
+// they are, the alarm clears and the log says so. A failure is not logged:
+// the log said so at the acceptance, and the lasting alarm says it again.
+func (p *portal) recordPass() {
 	p.judge.Lock()
-	tried, err := p.recordGrant()
+	tried, err := p.recordUnsaved()
 	p.judge.Unlock()
 	if !tried || err != nil {
 		return
 	}
-	p.log.Info(logGrantRecorded)
-	p.alarmCondition(alarmGrant, grantUnsaved, false, p.clock.Elapsed())
+	p.log.Info(logRecorded)
+	p.alarmCondition(alarmMemory, memoryUnsaved, false, p.clock.Elapsed())
 	p.nudgeReport()
 }
 
-// finalGrant is grantPass as Run ends, once more, logged if it fails.
-func (p *portal) finalGrant() {
-	tried, err := p.recordGrant()
+// finalRecord is recordPass as Run ends, once more, logged if it fails.
+func (p *portal) finalRecord() {
+	tried, err := p.recordUnsaved()
 	if !tried {
 		return
 	}
 	if err != nil {
-		p.log.Warn(logGrantUnsavedFinal)
+		p.log.Warn(logUnsavedFinal)
 		return
 	}
-	p.log.Info(logGrantRecorded)
-}
-
-// remember writes envelope to file and then the memory as change leaves it,
-// with the floor raised for something signed at signed (grant.Floor.Raise),
-// and only once both are on disk takes the change, the raised floor and,
-// through take, the accepted object as blue's own, in one step under mu. If
-// a write fails nothing changes. The caller holds judge.
-func (p *portal) remember(change func(*memory), signed int64, file string, envelope []byte, take func()) error {
-	p.wmu.Lock()
-	defer p.wmu.Unlock()
-	p.mu.Lock()
-	next := p.mem
-	floor := p.floor.Raise(signed, p.clock)
-	p.mu.Unlock()
-	change(&next)
-	if err := p.write(file, envelope); err != nil {
-		return err
-	}
-	if err := p.persist(next, floor); err != nil {
-		return err
-	}
-	p.mu.Lock()
-	change(&p.mem)
-	p.floor = floor
-	take()
-	p.mu.Unlock()
-	return nil
+	p.log.Info(logRecorded)
 }
 
 // refuse counts and records a refusal, with a fixed reason chosen from err,
@@ -383,17 +427,16 @@ func (p *portal) flush() error {
 // floor at this moment: every write of the memory carries the floor as blue
 // has measured it, whoever makes it. The caller holds wmu from taking m out
 // of p.mem until the write is done, so that no write carries less than one
-// made before it. While the grant in force is not recorded (unsaved), m
-// carries the grant record the state directory holds in its place, so that
-// the memory file names no grant the grant file may not hold.
+// made before it. While the grant in force or the statement held is not
+// recorded, m carries the record the state directory holds in its place
+// (recordable), so that the memory file names nothing its envelope's file
+// may not hold.
 func (p *portal) persist(m memory, floor grant.Floor) error {
-	if u := p.unsaved; u != nil {
-		m.Grant, m.GrantSigned = u.recorded, u.recordedSigned
-	}
-	return p.persistAs(m, floor)
+	return p.persistAs(p.recordable(m), floor)
 }
 
-// persistAs is persist with m written as it is: for the record of a grant.
+// persistAs is persist with m written as it is: for the record of what was
+// accepted.
 // The caller holds wmu.
 func (p *portal) persistAs(m memory, floor grant.Floor) error {
 	m.Floor = floor.Value(p.clock)

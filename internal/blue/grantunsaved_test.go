@@ -29,12 +29,12 @@ func failingAll(fail *atomic.Bool) func(*fixtureOpts) {
 	}
 }
 
-// grantAlarmActive reports whether the cause of the "grant unsaved" alarm
+// memoryAlarmActive reports whether the cause of the "memory unsaved" alarm
 // was present when blue last looked.
-func grantAlarmActive(p *portal) bool {
+func memoryAlarmActive(p *portal) bool {
 	p.amu.Lock()
 	defer p.amu.Unlock()
-	return p.alarmStates[alarmGrant].state.active
+	return p.alarmStates[alarmMemory].state.active
 }
 
 // recordedSerial is the serial number of the grant the memory file in p's
@@ -53,7 +53,7 @@ func recordedSerial(t *testing.T, p *portal) int64 {
 // raises a link name's generation, removes a name and adds one takes effect
 // at once: the ended session's cookie no longer works and its WebSocket is
 // closed, the removed name is no longer served, the added name is served,
-// the report holds the new serial and no refusal, and "grant unsaved" is
+// the report holds the new serial and no refusal, and "memory unsaved" is
 // raised and delivered; the memory file still records the old grant. A grant
 // with a lower serial than the unsaved one in force is refused. Making a
 // link and counting a link's use are still refused. Once saving works, the
@@ -102,10 +102,10 @@ func TestGrantUnsavedTakesEffect(t *testing.T) {
 	if r := p.currentReport(); r.Grant == nil || r.Grant.Serial != w.serial || r.LastRefusal != nil {
 		t.Fatalf("reported %+v, last refusal %+v", r.Grant, r.LastRefusal)
 	}
-	if raised(w.log, alarmGrant, grantUnsaved) != 1 || w.log.count(logGrantUnsaved) != 1 {
+	if raised(w.log, alarmMemory, memoryUnsaved) != 1 || w.log.count(logGrantUnsaved) != 1 {
 		t.Fatalf("not alarmed or logged once: %q", w.log.all())
 	}
-	testutil.Eventually(t, within, "the alarm delivered", func() bool { return w.sink.count("portal-blue alarm: grant unsaved") == 1 })
+	testutil.Eventually(t, within, "the alarm delivered", func() bool { return w.sink.count("portal-blue alarm: memory unsaved") == 1 })
 	if got := recordedSerial(t, p); got != old {
 		t.Fatalf("the memory file records serial %d; want the old %d", got, old)
 	}
@@ -133,17 +133,17 @@ func TestGrantUnsavedTakesEffect(t *testing.T) {
 	// owner on 2026-11-14): once saving works, the next pass records the
 	// grant in force, says so, and the alarm's cause clears.
 	fail.Store(false)
-	testutil.Eventually(t, within, "the grant recorded", func() bool { return w.log.count(logGrantRecorded) == 1 })
+	testutil.Eventually(t, within, "the grant recorded", func() bool { return w.log.count(logRecorded) == 1 })
 	if got := recordedSerial(t, p); got != w.serial {
 		t.Fatalf("the memory file records serial %d; want %d", got, w.serial)
 	}
-	testutil.Eventually(t, within, "the alarm's cause cleared", func() bool { return !grantAlarmActive(p) })
+	testutil.Eventually(t, within, "the alarm's cause cleared", func() bool { return !memoryAlarmActive(p) })
 }
 
 // Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
 // on 2026-11-14): with nothing writable, a grant that raises a key name's
 // generation refuses the old key at the edge at once (the service sees
-// nothing) and raises "grant unsaved"; no key can be made. If blue restarts
+// nothing) and raises "memory unsaved"; no key can be made. If blue restarts
 // while saving still fails, it starts with what is on disk, the old grant
 // and the old key, which works again: that is the window the rule accepts,
 // until red delivers the newer grant again, which ends the key again. Once
@@ -182,7 +182,7 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 	w.sendEnvelope(newer)
 	testutil.Eventually(t, within, "the grant in force", func() bool { return w.blue.Status().Grant.Serial == old+1 })
 	refused("a key the unsaved grant ended")
-	if raised(w.log, alarmGrant, grantUnsaved) != 1 {
+	if raised(w.log, alarmMemory, memoryUnsaved) != 1 {
 		t.Fatalf("not alarmed: %q", w.log.all())
 	}
 	if _, err := w.blue.NewKey(w.socks.me, name, 0, ""); !errors.Is(err, ErrKeyNotSaved) {
@@ -191,7 +191,7 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 
 	// Blue stops while saving still fails: one more attempt, logged.
 	w.stop()
-	if w.log.count(logGrantUnsavedFinal) != 1 {
+	if w.log.count(logUnsavedFinal) != 1 {
 		t.Fatalf("the final attempt not logged: %q", w.log.all())
 	}
 	// The window: the restarted blue holds the old grant and the old key
@@ -209,8 +209,8 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 
 	// Saving works again: the pass records the grant and the ending.
 	fail.Store(false)
-	testutil.Eventually(t, within, "the grant recorded", func() bool { return w.log.count(logGrantRecorded) == 1 })
-	testutil.Eventually(t, within, "the alarm's cause cleared", func() bool { return !grantAlarmActive(w.blue.impl) })
+	testutil.Eventually(t, within, "the grant recorded", func() bool { return w.log.count(logRecorded) == 1 })
+	testutil.Eventually(t, within, "the alarm's cause cleared", func() bool { return !memoryAlarmActive(w.blue.impl) })
 	testutil.Eventually(t, within, "the keys saved", func() bool {
 		p := w.blue.impl
 		b, err := s.dir.Read(accessKeysFile, key.MaxState)
@@ -281,7 +281,7 @@ func TestGrantUnsavedRecordsNewest(t *testing.T) {
 	}
 	stored(10, stored10)
 	failAll.Store(false)
-	u.p.grantPass()
+	u.p.recordPass()
 	stored(12, env12)
 	if u.p.unsaved != nil {
 		t.Fatal("still unsaved once recorded")
@@ -291,10 +291,10 @@ func TestGrantUnsavedRecordsNewest(t *testing.T) {
 	accept(13)
 	failAll.Store(false)
 	env14 := accept(14)
-	u.p.grantPass()
+	u.p.recordPass()
 	stored(14, env14)
-	if u.log.count(logGrantRecorded) != 1 {
-		t.Fatalf("recorded logged %d times; want 1, for 12", u.log.count(logGrantRecorded))
+	if u.log.count(logRecorded) != 1 {
+		t.Fatalf("recorded logged %d times; want 1, for 12", u.log.count(logRecorded))
 	}
 
 	failGrant.Store(true)
@@ -304,7 +304,7 @@ func TestGrantUnsavedRecordsNewest(t *testing.T) {
 	}
 	stored(14, env14)
 	failGrant.Store(false)
-	u.p.grantPass()
+	u.p.recordPass()
 	stored(15, env15)
 }
 
@@ -318,7 +318,7 @@ func TestGrantUnsavedMapAndRegisterRefused(t *testing.T) {
 	w.sendWild(wildGrant(w.port, w.fixedPort, randA, randB))
 	serial := w.serial
 	testutil.Eventually(t, within, "the grant in force", func() bool { return w.blue.Status().Grant.Serial == serial })
-	if raised(w.log, alarmGrant, grantUnsaved) != 1 {
+	if raised(w.log, alarmMemory, memoryUnsaved) != 1 {
 		t.Fatalf("not alarmed: %q", w.log.all())
 	}
 	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != ErrMapNotSaved {

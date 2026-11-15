@@ -22,10 +22,6 @@ var (
 	errGrantParse  = errors.New("blue: grant does not parse")
 	errGrantPortal = errors.New("blue: grant is for another portal key")
 	errGrantTunnel = errors.New("blue: grant names another tunnel")
-
-	// errNotRecorded refuses what passed every check but could not be
-	// written to blue's memory.
-	errNotRecorded = errors.New("blue: could not be recorded")
 )
 
 // checkStatement is the whole of blue's judgement of red's tunnel statement
@@ -109,8 +105,6 @@ func reason(err error) string {
 		return "names another tunnel"
 	case errors.Is(err, errStatementKey):
 		return "names another key than the one red proved"
-	case errors.Is(err, errNotRecorded):
-		return "could not be recorded"
 	}
 	return "refused"
 }

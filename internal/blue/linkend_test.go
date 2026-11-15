@@ -263,7 +263,7 @@ func TestGrantEndingsNotSaved(t *testing.T) {
 		t.Fatalf("the links alarm raised %d times; want 1", n)
 	}
 	// The grant itself was recorded: only the links were not saved.
-	if raised(w.log, alarmGrant, grantUnsaved) != 0 {
+	if raised(w.log, alarmMemory, memoryUnsaved) != 0 {
 		t.Fatal("a recorded grant alarmed as unsaved")
 	}
 
