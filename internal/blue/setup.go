@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/mholt/acmez/v3/acme"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -35,6 +36,10 @@ const (
 	// configFormat is the format of configFile and accountFile.
 	configFormat = 1
 )
+
+// wildcardAccountFile is the second account's record, written once by
+// SetupWildcard, in configFormat.
+const wildcardAccountFile = "wildcard-account.json"
 
 // The errors of Setup and LoadConfig. None holds any part of the input or
 // of what the authority said.
@@ -72,6 +77,18 @@ var (
 	// ErrAccountAddress: the authority gave an account address that the
 	// pairing string cannot carry.
 	ErrAccountAddress = errors.New("blue: the certificate authority gave an account address the pairing string cannot carry")
+	// ErrSameAuthority: the second authority is the one chosen at init, or
+	// it gave the first account's address again.
+	ErrSameAuthority = errors.New("blue: the second authority must be another than the one chosen at init; a second account at the same authority is refused")
+	// ErrWildcardDiffers: the state directory already holds a second account
+	// at another authority, or with another profile or roots file.
+	ErrWildcardDiffers = errors.New("blue: the state directory already holds a second account, at another authority or with other settings; nothing was changed")
+	// ErrWildcardHalf: only one of the second account's key and its record
+	// exists.
+	ErrWildcardHalf = errors.New("blue: only one of the second certificate account's key and record exists; run wildcard-authority again if it stopped part way")
+	// ErrNoTerms: the authority's directory gives no terms of service
+	// address that can be shown.
+	ErrNoTerms = errors.New("blue: the certificate authority's directory gives no terms of service address that can be shown")
 )
 
 // SetupOptions says how Setup opens the certificate account.
@@ -276,6 +293,315 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 	return pair, nil
 }
 
+// WildcardOptions says how SetupWildcard opens the second certificate
+// account.
+type WildcardOptions struct {
+	// Authority is the second certificate authority. Its Profile may be
+	// empty: the authority's own default profile.
+	Authority Authority
+	// AuthorityRootsFile is the path Authority.Roots was read from, or ""
+	// for the system's roots. It is remembered, so that Run trusts the same
+	// roots.
+	AuthorityRootsFile string
+	// AgreeTOS says that the operator accepts the second authority's
+	// subscriber agreement. SetupWildcard refuses without it.
+	AgreeTOS bool
+	// CAAIdentity is the authority's own name for itself in CAA records. If
+	// empty, the first one the authority's directory lists is used.
+	CAAIdentity string
+}
+
+// WildcardConfig is what SetupWildcard recorded: the second authority and
+// the account it opened there.
+type WildcardConfig struct {
+	// DirectoryURL and Profile are the second authority's; Profile may be
+	// empty.
+	DirectoryURL string
+	Profile      string
+	// RootsFile is the path of its roots, or "" for the system's.
+	RootsFile string
+	// Account is the account's address, and CAAIdentity the authority's
+	// name in CAA records.
+	Account     string
+	CAAIdentity string
+}
+
+// wildcardAccountJSON is wildcardAccountFile.
+type wildcardAccountJSON struct {
+	Format      int    `json:"format"`
+	Authority   string `json:"authority"`
+	Profile     string `json:"profile"`
+	Roots       string `json:"roots"`
+	Account     string `json:"account"`
+	CAAIdentity string `json:"caa_identity"`
+}
+
+// SetupWildcard is `portal-blue wildcard-authority` (SPEC §6, "The
+// consumer's certificate"): it opens a second certificate account, at a
+// second authority, under which the admin may have the portal's wildcard
+// certificate issued (grant.Grant.WildcardIssuer), and returns the line that
+// carries it to the admin. Nothing of the first authority, its account, its
+// key or its certificates changes.
+//
+// It refuses without opts.AgreeTOS (ErrNotAgreed), and on a state directory
+// that Setup has not set up with an account (ErrNoConfig), and then creates
+// nothing. The second authority's directory must not be the first's
+// (ErrSameAuthority). The second account has its own key,
+// keys/wildcard-account.pem, never the first account's, and its record,
+// wildcard-account.json (directory, profile, roots file, account address,
+// CAA identity); each is written once, the record last.
+//
+// Once a second account is recorded, SetupWildcard asks the authority
+// nothing more: with the same directory, profile and roots file it returns
+// the same line, and with any other it refuses (ErrWildcardDiffers). In
+// both cases nothing is changed. A run that stopped after making the key
+// and before the record finds the same account again: the authority returns
+// the account a key already has (RFC 8555 §7.3.1).
+//
+// The authority is not trusted: its answers are read with size and time
+// limits; a profile its directory does not offer is refused (ErrProfile);
+// and an account address the line cannot carry, or the first account's
+// own, is refused.
+func SetupWildcard(ctx context.Context, dir *state.Dir, opts WildcardOptions) (*pairing.WildcardAccount, error) {
+	if !opts.AgreeTOS {
+		return nil, ErrNotAgreed
+	}
+	if dir == nil {
+		return nil, errNoState
+	}
+	want := wildcardAccountJSON{
+		Format:    configFormat,
+		Authority: opts.Authority.DirectoryURL,
+		Profile:   opts.Authority.Profile,
+		Roots:     opts.AuthorityRootsFile,
+	}
+	if err := want.checkAuthority(); err != nil {
+		return nil, err
+	}
+	if opts.CAAIdentity != "" && !validCAAIdentity(opts.CAAIdentity) {
+		return nil, ErrCAAIdentity
+	}
+	first, err := LoadConfig(dir)
+	if err != nil {
+		return nil, err
+	}
+	firstAccount, err := readAccountRecord(dir)
+	if err != nil {
+		return nil, err
+	}
+	if firstAccount == nil {
+		return nil, ErrNoConfig
+	}
+	if want.Authority == first.DirectoryURL || sameStorage(want.Authority, first.DirectoryURL) {
+		return nil, ErrSameAuthority
+	}
+	priv, err := loadPrivateBase(dir)
+	if err != nil {
+		return nil, err
+	}
+	if priv.account == nil {
+		return nil, errKeyPair
+	}
+	pub, err := priv.public()
+	if err != nil {
+		return nil, err
+	}
+	portalKey := pub.Portal.String()
+
+	have, err := readWildcardRecord(dir)
+	if err != nil {
+		return nil, err
+	}
+	if have != nil {
+		// Opened already: the same line, without asking the authority.
+		if have.Authority != want.Authority || have.Profile != want.Profile || have.Roots != want.Roots {
+			return nil, ErrWildcardDiffers
+		}
+		if opts.CAAIdentity != "" && opts.CAAIdentity != have.CAAIdentity {
+			return nil, ErrCAAIdentity
+		}
+		if _, err := loadSecondAccount(dir); err != nil {
+			return nil, err
+		}
+		return makeWildcardAccount(portalKey, have.CAAIdentity, have.Account)
+	}
+
+	client := &acme.Client{
+		Directory:  opts.Authority.DirectoryURL,
+		HTTPClient: authorityHTTPClient(opts.Authority.Roots),
+		UserAgent:  "portal-blue",
+	}
+	d, err := client.GetDirectory(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrDirectory
+	}
+	if p := want.Profile; p != "" {
+		if d.Meta == nil {
+			return nil, ErrProfile
+		}
+		if _, ok := d.Meta.Profiles[p]; !ok {
+			return nil, ErrProfile
+		}
+	}
+	caa := opts.CAAIdentity
+	if caa == "" {
+		if d.Meta == nil || len(d.Meta.CAAIdentities) == 0 {
+			return nil, ErrNoCAAIdentity
+		}
+		caa = d.Meta.CAAIdentities[0]
+		if !validCAAIdentity(caa) {
+			return nil, ErrCAAIdentity
+		}
+	}
+	key, err := initWildcardKey(dir, priv.accountPEM)
+	if err != nil {
+		return nil, err
+	}
+	acct, err := client.NewAccount(ctx, acme.Account{
+		TermsOfServiceAgreed: true,
+		PrivateKey:           key,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrAccount
+	}
+	if acct.Status != "valid" {
+		return nil, ErrAccount
+	}
+	if acct.Location == firstAccount.Account {
+		return nil, ErrSameAuthority
+	}
+	line, err := makeWildcardAccount(portalKey, caa, acct.Location)
+	if err != nil {
+		return nil, err
+	}
+	want.Account, want.CAAIdentity = acct.Location, caa
+	recBytes, err := json.Marshal(want)
+	if err != nil {
+		return nil, err
+	}
+	if err := dir.WriteOnce(wildcardAccountFile, recBytes); err != nil {
+		return nil, err
+	}
+	return line, nil
+}
+
+// LoadWildcardConfig returns the second account SetupWildcard recorded in
+// dir, and false if there is none. A record that cannot be trusted gives
+// ErrConfig.
+func LoadWildcardConfig(dir *state.Dir) (WildcardConfig, bool, error) {
+	if dir == nil {
+		return WildcardConfig{}, false, errNoState
+	}
+	rec, err := readWildcardRecord(dir)
+	if err != nil || rec == nil {
+		return WildcardConfig{}, false, err
+	}
+	return WildcardConfig{
+		DirectoryURL: rec.Authority, Profile: rec.Profile, RootsFile: rec.Roots,
+		Account: rec.Account, CAAIdentity: rec.CAAIdentity,
+	}, true, nil
+}
+
+// AuthorityTerms reads the authority's directory and returns the address of
+// its terms of service, for the operator to read before agreeing to them.
+// The address is the authority's word: it is returned only if it is 1 to
+// 1000 bytes of printable ASCII with no space, and otherwise the answer is
+// ErrNoTerms.
+func AuthorityTerms(ctx context.Context, a Authority) (string, error) {
+	if !validDirectoryURL(a.DirectoryURL) {
+		return "", ErrAuthorityURL
+	}
+	client := &acme.Client{
+		Directory:  a.DirectoryURL,
+		HTTPClient: authorityHTTPClient(a.Roots),
+		UserAgent:  "portal-blue",
+	}
+	d, err := client.GetDirectory(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", ErrDirectory
+	}
+	if d.Meta == nil || !printableWord(d.Meta.TermsOfService, 1000) {
+		return "", ErrNoTerms
+	}
+	return d.Meta.TermsOfService, nil
+}
+
+// printableWord reports whether s is 1 to max bytes of printable ASCII
+// with no space.
+func printableWord(s string, max int) bool {
+	if len(s) < 1 || len(s) > max {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// checkAuthority checks the authority's part of a second account's record:
+// its directory, its profile (which may be empty) and its roots file.
+func (w wildcardAccountJSON) checkAuthority() error {
+	if !validDirectoryURL(w.Authority) {
+		return ErrAuthorityURL
+	}
+	if w.Profile != "" && !validProfile(w.Profile) {
+		return ErrProfile
+	}
+	if w.Roots != "" && !validRootsPath(w.Roots) {
+		return ErrRootsFile
+	}
+	return nil
+}
+
+// readWildcardRecord returns the second account SetupWildcard recorded in
+// dir, or nil if there is none.
+func readWildcardRecord(dir *state.Dir) (*wildcardAccountJSON, error) {
+	data, err := dir.Read(wildcardAccountFile, maxConfig)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, ErrConfig
+	}
+	var w wildcardAccountJSON
+	if err := strictJSON(data, &w); err != nil {
+		return nil, ErrConfig
+	}
+	if w.Format != configFormat || w.checkAuthority() != nil || !validCAAIdentity(w.CAAIdentity) || !pairing.ValidAccount(w.Account) {
+		return nil, ErrConfig
+	}
+	return &w, nil
+}
+
+// sameStorage reports whether the certificate library would keep the
+// certificates and accounts of the authorities whose directories are a and b
+// in the same place: it keys them by the directory's host and path alone.
+func sameStorage(a, b string) bool {
+	ka := (&certmagic.ACMEIssuer{CA: a}).IssuerKey()
+	kb := (&certmagic.ACMEIssuer{CA: b}).IssuerKey()
+	return certmagic.StorageKeys.Safe(ka) == certmagic.StorageKeys.Safe(kb)
+}
+
+// makeWildcardAccount is the line that carries the second account.
+func makeWildcardAccount(portalKey, caa, account string) (*pairing.WildcardAccount, error) {
+	w := &pairing.WildcardAccount{Format: pairing.Format, PortalKey: portalKey, Authority: caa, Account: account}
+	if err := w.Validate(); err != nil {
+		return nil, ErrAccountAddress
+	}
+	return w, nil
+}
+
 // LoadConfig returns the configuration Setup recorded in dir, or
 // ErrNoConfig. A file that is too large, is not in the spelling Setup
 // writes, or holds a value Setup would refuse gives ErrConfig.
@@ -324,7 +650,7 @@ func (c configJSON) check() (StoredConfig, error) {
 	if !validProfile(c.Profile) {
 		return StoredConfig{}, ErrProfile
 	}
-	if c.Roots != "" && (len(c.Roots) > 4096 || !filepath.IsAbs(c.Roots) || filepath.Clean(c.Roots) != c.Roots || hasControl(c.Roots)) {
+	if c.Roots != "" && !validRootsPath(c.Roots) {
 		return StoredConfig{}, ErrRootsFile
 	}
 	return StoredConfig{TunnelName: tn, AdminKey: ak, DirectoryURL: c.Authority, Profile: c.Profile, RootsFile: c.Roots}, nil
@@ -416,6 +742,12 @@ func validDirectoryURL(s string) bool {
 	}
 	u, err := url.Parse(s)
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.Fragment == "" && u.Opaque == "" && u.String() == s
+}
+
+// validRootsPath accepts an absolute, clean path of at most 4096 bytes with
+// no control character.
+func validRootsPath(s string) bool {
+	return len(s) <= 4096 && filepath.IsAbs(s) && filepath.Clean(s) == s && !hasControl(s)
 }
 
 // validProfile accepts 1 to 64 lower-case letters, digits and '-'.

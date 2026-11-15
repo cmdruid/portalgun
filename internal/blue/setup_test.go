@@ -412,8 +412,23 @@ type fakeAuthority struct {
 	location string
 	hugeDir  bool
 	caa      []string // the directory's CAA identities; set before Setup
+	// profiles and terms, if set (before use), are the directory's
+	// profiles and terms of service.
+	profiles map[string]string
+	terms    string
 	mu       sync.Mutex
 	accounts int
+	// orders counts the new orders asked for (each refused), and requests
+	// every request of any kind.
+	orders   int
+	requests int
+}
+
+// counts returns the requests and the orders the authority has had.
+func (f *fakeAuthority) counts() (requests, orders int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests, f.orders
 }
 
 func startFakeAuthority(t *testing.T, location string, hugeDir bool) *fakeAuthority {
@@ -435,10 +450,29 @@ func startFakeAuthority(t *testing.T, location string, hugeDir bool) *fakeAuthor
 			return
 		}
 		d := map[string]any{"newNonce": base + "/nonce", "newAccount": base + "/acct", "newOrder": base + "/order"}
+		meta := map[string]any{}
 		if f.caa != nil {
-			d["meta"] = map[string]any{"caaIdentities": f.caa}
+			meta["caaIdentities"] = f.caa
+		}
+		if f.profiles != nil {
+			meta["profiles"] = f.profiles
+		}
+		if f.terms != "" {
+			meta["termsOfService"] = f.terms
+		}
+		if len(meta) > 0 {
+			d["meta"] = meta
 		}
 		_ = json.NewEncoder(w).Encode(d)
+	})
+	mux.HandleFunc("/order", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.orders++
+		f.mu.Unlock()
+		w.Header().Set("Replay-Nonce", "nonce-"+time.Now().Format("150405.000000000"))
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"type":"urn:ietf:params:acme:error:unauthorized","detail":"refused by the test"}`))
 	})
 	mux.HandleFunc("/nonce", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Replay-Nonce", "nonce-"+time.Now().Format("150405.000000000"))
@@ -454,7 +488,12 @@ func startFakeAuthority(t *testing.T, location string, hugeDir bool) *fakeAuthor
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"status":"valid"}`))
 	})
-	f.srv = httptest.NewTLSServer(mux)
+	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.requests++
+		f.mu.Unlock()
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(f.srv.Close)
 	return f
 }

@@ -1,6 +1,7 @@
 package blue
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -24,6 +25,9 @@ const (
 	accountKeyFile  = "account.pem"
 	maxKeyFile      = 4096
 	pemPrivateBlock = "PRIVATE KEY"
+	// wildcardKeyFile is the key of the second certificate account, the
+	// one the wildcard's certificate may be issued under (SetupWildcard).
+	wildcardKeyFile = "wildcard-account.pem"
 )
 
 var (
@@ -40,6 +44,21 @@ type privateKeys struct {
 	// file as written.
 	account    *ecdsa.PrivateKey
 	accountPEM []byte
+	// accountAddress is the first account's address as Setup recorded it,
+	// or "" if none is recorded or its record cannot be read: it is only
+	// compared with a grant's wildcard issuer.
+	accountAddress string
+	// wildcard is the second certificate account, or nil if SetupWildcard
+	// has not opened one.
+	wildcard *secondAccount
+}
+
+// secondAccount is the second certificate account: its key, as parsed and
+// as written, and its record.
+type secondAccount struct {
+	key *ecdsa.PrivateKey
+	pem []byte
+	rec wildcardAccountJSON
 }
 
 func initKeys(dir *state.Dir) (Keys, error) {
@@ -109,7 +128,89 @@ func loadKeys(dir *state.Dir) (Keys, error) {
 	return priv.public()
 }
 
+// loadPrivate returns the portal's private keys and both of its certificate
+// accounts. The second account's key without its record, or its record
+// without its key, is refused (ErrWildcardHalf): blue never runs with half
+// of it.
 func loadPrivate(dir *state.Dir) (*privateKeys, error) {
+	priv, err := loadPrivateBase(dir)
+	if err != nil {
+		return nil, err
+	}
+	if priv.wildcard, err = loadSecondAccount(dir); err != nil {
+		return nil, err
+	}
+	return priv, nil
+}
+
+// loadSecondAccount returns the second certificate account, or nil if there
+// is none. Its key and its record go together: either without the other is
+// ErrWildcardHalf.
+func loadSecondAccount(dir *state.Dir) (*secondAccount, error) {
+	kd, err := dir.Sub(keysDir)
+	if err != nil {
+		return nil, err
+	}
+	wk, kerr := readKey(kd, wildcardKeyFile)
+	rec, err := readWildcardRecord(dir)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case errors.Is(kerr, fs.ErrNotExist) && rec == nil:
+		return nil, nil
+	case errors.Is(kerr, fs.ErrNotExist) || (kerr == nil && rec == nil):
+		return nil, ErrWildcardHalf
+	case kerr != nil:
+		return nil, kerr
+	}
+	key, err := parseAccountKey(wk)
+	if err != nil {
+		return nil, err
+	}
+	return &secondAccount{key: key, pem: wk, rec: *rec}, nil
+}
+
+// initWildcardKey returns the second account's key, making it first if there
+// is none. It is a key of its own, never the first account's (first): a file
+// holding the first account's key is refused. A missing key is made only
+// while no second account is recorded: once one is, a new key would quietly
+// leave the account the admin registered.
+func initWildcardKey(dir *state.Dir, first []byte) (*ecdsa.PrivateKey, error) {
+	kd, err := dir.Sub(keysDir)
+	if err != nil {
+		return nil, err
+	}
+	wk, err := readKey(kd, wildcardKeyFile)
+	if err == nil {
+		if bytes.Equal(wk, first) {
+			return nil, errKeyFile
+		}
+		return parseAccountKey(wk)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if rec, err := readWildcardRecord(dir); err != nil {
+		return nil, err
+	} else if rec != nil {
+		return nil, ErrWildcardHalf
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	if wk, err = encodeKey(key); err != nil {
+		return nil, err
+	}
+	if err := kd.WriteOnce(wildcardKeyFile, wk); err != nil {
+		return nil, err
+	}
+	return parseAccountKey(wk)
+}
+
+// loadPrivateBase is loadPrivate without the second account.
+func loadPrivateBase(dir *state.Dir) (*privateKeys, error) {
 	if dir == nil {
 		return nil, errNoState
 	}
@@ -142,6 +243,9 @@ func loadPrivate(dir *state.Dir) (*privateKeys, error) {
 			return nil, err
 		}
 		priv.accountPEM = ak
+		if rec, err := readAccountRecord(dir); err == nil && rec != nil {
+			priv.accountAddress = rec.Account
+		}
 	case errors.Is(err, fs.ErrNotExist):
 		// Init alone made this directory, or Setup stopped before making
 		// the account key. If Setup had recorded an account, its key must
