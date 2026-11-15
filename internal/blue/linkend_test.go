@@ -227,7 +227,12 @@ func TestReturningNameHasNoLinks(t *testing.T) {
 // saving works the periodic pass saves the endings.
 func TestGrantEndingsNotSaved(t *testing.T) {
 	var failing atomic.Bool
-	w := startLife(t, failingLinks(&failing))
+	// The periodic pass is held back, so that only the acceptance itself
+	// ends the session and closes what it has open; the test runs the pass.
+	w := startLife(t, func(o *fixtureOpts) {
+		failingLinks(&failing)(o)
+		also(func(c *Config) { c.LinksEvery = time.Hour })(o)
+	})
 	app := mustName(t, linkHost)
 	_, unused := w.makeLink(t, linkHost, link.DefaultOptions())
 	_, used := w.makeLink(t, linkHost, link.DefaultOptions())
@@ -262,9 +267,22 @@ func TestGrantEndingsNotSaved(t *testing.T) {
 		t.Fatal("a recorded grant alarmed as unsaved")
 	}
 
-	// Once saving works, the periodic pass saves the endings.
+	// The ending is in the store in memory, not yet saved; once saving
+	// works, the periodic pass saves it.
+	p := w.blue.impl
+	p.lmu.Lock()
+	_, left := p.links.Clone().EndOthers(linkEntries(p.inForce()))
+	p.lmu.Unlock()
+	if len(left) != 0 {
+		t.Fatalf("the store still holds links of %v", left)
+	}
+	if err := p.linksPass(); err == nil {
+		t.Fatal("the pass saved while saving fails")
+	}
 	failing.Store(false)
-	testutil.Eventually(t, within, "the links saved again", func() bool { return logged(w.log, "links saved again") })
+	if err := p.linksPass(); err != nil {
+		t.Fatalf("the pass once saving works: %v", err)
+	}
 }
 
 // Proves SPEC §6: the endings a grant makes are compared with the grant
