@@ -103,7 +103,7 @@ func TestSetupWildcardOpensSecondAccount(t *testing.T) {
 func TestSetupWildcardRefusals(t *testing.T) {
 	type row struct {
 		what string
-		run  func(t *testing.T) (dirPath string, err error, before map[string]string)
+		run  func(t *testing.T) (dirPath string, before map[string]string, err error)
 		want error
 	}
 	// prepared is a state directory set up at a first authority.
@@ -117,25 +117,25 @@ func TestSetupWildcardRefusals(t *testing.T) {
 	}
 	rows := []row{
 		// Proves SPEC §6 ("The consumer's certificate"): the second account means accepting its authority's subscriber agreement; without the consent nothing is made.
-		{"no consent", func(t *testing.T) (string, error, map[string]string) {
+		{"no consent", func(t *testing.T) (string, map[string]string, error) {
 			_, p := prepared(t)
 			b := startFakeAuthority(t, secondAddr, false)
 			o := b.wildOpts()
 			o.AgreeTOS = false
 			before := snapshot(t, p)
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), o)
-			return p, err, before
+			return p, before, err
 		}, ErrNotAgreed},
 		// Proves SPEC §6 ("The consumer's certificate"): a portal never set up gets no second account.
-		{"never set up", func(t *testing.T) (string, error, map[string]string) {
+		{"never set up", func(t *testing.T) (string, map[string]string, error) {
 			d := newState(t)
 			b := startFakeAuthority(t, secondAddr, false)
 			before := snapshot(t, d.Path())
 			_, err := SetupWildcard(setupCtx(t), d, b.wildOpts())
-			return d.Path(), err, before
+			return d.Path(), before, err
 		}, ErrNoConfig},
 		// Proves SPEC §6 ("The consumer's certificate"): a portal with keys but no account gets no second account.
-		{"keys only", func(t *testing.T) (string, error, map[string]string) {
+		{"keys only", func(t *testing.T) (string, map[string]string, error) {
 			d := newState(t)
 			if _, err := Init(d); err != nil {
 				t.Fatal(err)
@@ -143,26 +143,26 @@ func TestSetupWildcardRefusals(t *testing.T) {
 			b := startFakeAuthority(t, secondAddr, false)
 			before := snapshot(t, d.Path())
 			_, err := SetupWildcard(setupCtx(t), d, b.wildOpts())
-			return d.Path(), err, before
+			return d.Path(), before, err
 		}, ErrNoConfig},
 		// Proves SPEC §6 ("The consumer's certificate"): a second account at the first authority is refused.
-		{"same authority", func(t *testing.T) (string, error, map[string]string) {
+		{"same authority", func(t *testing.T) (string, map[string]string, error) {
 			a, p := prepared(t)
 			before := snapshot(t, p)
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), a.wildOpts())
-			return p, err, before
+			return p, before, err
 		}, ErrSameAuthority},
 		// Proves SPEC §6 ("The consumer's certificate"): an authority whose certificates the library would keep with the first's (the same host and path) is the same authority.
-		{"same storage", func(t *testing.T) (string, error, map[string]string) {
+		{"same storage", func(t *testing.T) (string, map[string]string, error) {
 			a, p := prepared(t)
 			o := a.wildOpts()
 			o.Authority.DirectoryURL += "?second"
 			before := snapshot(t, p)
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), o)
-			return p, err, before
+			return p, before, err
 		}, ErrSameAuthority},
 		// Proves SPEC §6 ("The consumer's certificate"): once a second account is opened, another authority is refused.
-		{"other authority after", func(t *testing.T) (string, error, map[string]string) {
+		{"other authority after", func(t *testing.T) (string, map[string]string, error) {
 			_, p := prepared(t)
 			b := startFakeAuthority(t, secondAddr, false)
 			if _, err := SetupWildcard(setupCtx(t), reopen(t, p), b.wildOpts()); err != nil {
@@ -171,10 +171,10 @@ func TestSetupWildcardRefusals(t *testing.T) {
 			c := startFakeAuthority(t, "https://fake-ca3.example.test/acct/3", false)
 			before := snapshot(t, p)
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), c.wildOpts())
-			return p, err, before
+			return p, before, err
 		}, ErrWildcardDiffers},
 		// Proves SPEC §6 ("The consumer's certificate"): once a second account is opened, the same authority with another profile is refused.
-		{"other profile after", func(t *testing.T) (string, error, map[string]string) {
+		{"other profile after", func(t *testing.T) (string, map[string]string, error) {
 			_, p := prepared(t)
 			b := startFakeAuthority(t, secondAddr, false)
 			if _, err := SetupWildcard(setupCtx(t), reopen(t, p), b.wildOpts()); err != nil {
@@ -184,10 +184,10 @@ func TestSetupWildcardRefusals(t *testing.T) {
 			o.Authority.Profile = "shortlived"
 			before := snapshot(t, p)
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), o)
-			return p, err, before
+			return p, before, err
 		}, ErrWildcardDiffers},
 		// Proves SPEC §6 ("The consumer's certificate"): a profile the second authority's directory does not offer is refused before any account is asked for.
-		{"profile not offered", func(t *testing.T) (string, error, map[string]string) {
+		{"profile not offered", func(t *testing.T) (string, map[string]string, error) {
 			_, p := prepared(t)
 			b := startFakeAuthority(t, secondAddr, false)
 			b.profiles = map[string]string{"classic": "the default"}
@@ -200,10 +200,10 @@ func TestSetupWildcardRefusals(t *testing.T) {
 				t.Error("an account was asked for")
 			}
 			b.mu.Unlock()
-			return p, err, before
+			return p, before, err
 		}, ErrProfile},
 		// Proves SPEC §6 ("The consumer's certificate") and AGENTS.md rule 2: an account address the line cannot carry is refused, and not repeated.
-		{"bad address", func(t *testing.T) (string, error, map[string]string) {
+		{"bad address", func(t *testing.T) (string, map[string]string, error) {
 			_, p := prepared(t)
 			b := startFakeAuthority(t, "http://fake-ca2.example.test/acct/2", false)
 			before := snapshot(t, p)
@@ -214,28 +214,28 @@ func TestSetupWildcardRefusals(t *testing.T) {
 			// The key made before the account was asked for stays, for a
 			// second run to use; nothing else is written.
 			_ = os.Remove(filepath.Join(p, keysDir, wildcardKeyFile))
-			return p, err, before
+			return p, before, err
 		}, ErrAccountAddress},
 		// Proves SPEC §6 ("The consumer's certificate"): an authority that gives the first account's address again is not a second account.
-		{"first address again", func(t *testing.T) (string, error, map[string]string) {
+		{"first address again", func(t *testing.T) (string, map[string]string, error) {
 			_, p := prepared(t)
 			b := startFakeAuthority(t, firstAddr, false)
 			before := snapshot(t, p)
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), b.wildOpts())
 			_ = os.Remove(filepath.Join(p, keysDir, wildcardKeyFile))
-			return p, err, before
+			return p, before, err
 		}, ErrSameAuthority},
 		// Proves SPEC §6 ("The consumer's certificate"): the second authority's directory address is a plain https address.
-		{"http authority", func(t *testing.T) (string, error, map[string]string) {
+		{"http authority", func(t *testing.T) (string, map[string]string, error) {
 			_, p := prepared(t)
 			before := snapshot(t, p)
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), WildcardOptions{Authority: Authority{DirectoryURL: "http://ca2.example.test/dir"}, AgreeTOS: true})
-			return p, err, before
+			return p, before, err
 		}, ErrAuthorityURL},
 	}
 	for _, r := range rows {
 		t.Run(r.what, func(t *testing.T) {
-			p, err, before := r.run(t)
+			p, before, err := r.run(t)
 			if !errors.Is(err, r.want) {
 				t.Fatalf("%v; want %v", err, r.want)
 			}
