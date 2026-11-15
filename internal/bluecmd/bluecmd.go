@@ -1,10 +1,14 @@
-// Package bluecmd is the portal-blue program (SPEC §9): `init`, `run`,
-// `names`, the `link` and `key` commands, `register`, `map` and `unmap`. It is a package so that tests can run the
+// Package bluecmd is the portal-blue program (SPEC §9): `init`,
+// `wildcard-authority`, `run`, `names`, the `link` and `key` commands,
+// `register`, `map` and `unmap`. It is a package so that tests can run the
 // program in-process.
 //
 // Nothing it prints repeats an argument, a file's content or what the
 // authority said: errors are mapped to fixed lines. What `names` prints came
-// from the service, and is printed with control characters removed.
+// from the service, and is printed with control characters removed. The one
+// exception is the address of an authority's terms of service, which
+// `wildcard-authority` prints for the operator to read, and only if it is
+// plain printable text.
 package bluecmd
 
 import (
@@ -50,7 +54,7 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue key new <name> [--ttl <duration>] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue key list <name> [--socket <path>]\n       portal-blue key revoke <name> <id> [--socket <path>]\n       portal-blue key revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]\n       portal-blue map <random-name> <port> [--socket <path>]\n       portal-blue unmap <random-name> [--socket <path>]"
+	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue wildcard-authority (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue key new <name> [--ttl <duration>] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue key list <name> [--socket <path>]\n       portal-blue key revoke <name> <id> [--socket <path>]\n       portal-blue key revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]\n       portal-blue map <random-name> <port> [--socket <path>]\n       portal-blue unmap <random-name> [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -109,6 +113,8 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 	switch args[0] {
 	case "init":
 		return cmdInit(ctx, args[1:], stdout, stderr)
+	case "wildcard-authority":
+		return cmdWildcardAuthority(ctx, args[1:], stdout, stderr)
 	case "run":
 		return cmdRun(ctx, opts, args[1:], stderr)
 	case "names":
@@ -180,6 +186,7 @@ var printable = []error{
 	blue.ErrInvite, blue.ErrAuthorityURL, blue.ErrProfile, blue.ErrRootsFile,
 	blue.ErrDirectory, blue.ErrNoCAAIdentity, blue.ErrCAAIdentity, blue.ErrAccount,
 	blue.ErrAccountAddress, blue.ErrNoKeys, state.ErrExposed,
+	blue.ErrSameAuthority, blue.ErrWildcardDiffers, blue.ErrWildcardHalf,
 }
 
 // message is a fixed line for err: the text of the first printable error it
@@ -353,6 +360,20 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 			return fail(stderr, "the authority roots file named at init cannot be used")
 		}
 	}
+	// The second account, if wildcard-authority opened one: its authority
+	// and that authority's roots. No flag: the state directory says.
+	var wildAuthority blue.Authority
+	if wc, ok, err := blue.LoadWildcardConfig(dir); err != nil {
+		return fail(stderr, message(err, "the second account's record cannot be read"))
+	} else if ok {
+		var wroots *x509.CertPool
+		if wc.RootsFile != "" {
+			if _, wroots, err = loadRoots(wc.RootsFile); err != nil {
+				return fail(stderr, "the second authority's roots file named at wildcard-authority cannot be used")
+			}
+		}
+		wildAuthority = blue.Authority{DirectoryURL: wc.DirectoryURL, Roots: wroots, Profile: wc.Profile}
+	}
 	addr := *dial
 	if addr == "" {
 		addr = net.JoinHostPort(cfg.TunnelName.String(), tunnelPort)
@@ -366,19 +387,21 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		}
 	}
 	b, err := blue.New(blue.Config{
-		State:       dir,
-		TunnelAddr:  addr,
-		TunnelName:  cfg.TunnelName,
-		AdminKey:    cfg.AdminKey,
-		Authority:   blue.Authority{DirectoryURL: cfg.DirectoryURL, Roots: roots, Profile: cfg.Profile},
-		Log:         logger,
-		Alarm:       alarm,
-		AccountFile: opts.AccountFile,
-		PeerOf:      opts.PeerOf,
-		SocketDir:   opts.SocketDir,
-		GroupFile:   opts.GroupFile,
-		UnixPeerOf:  opts.UnixPeerOf,
-		DialPort:    opts.DialPort,
+		State:      dir,
+		TunnelAddr: addr,
+		TunnelName: cfg.TunnelName,
+		AdminKey:   cfg.AdminKey,
+		Authority:  blue.Authority{DirectoryURL: cfg.DirectoryURL, Roots: roots, Profile: cfg.Profile},
+		// The zero value when there is no second account.
+		WildcardAuthority: wildAuthority,
+		Log:               logger,
+		Alarm:             alarm,
+		AccountFile:       opts.AccountFile,
+		PeerOf:            opts.PeerOf,
+		SocketDir:         opts.SocketDir,
+		GroupFile:         opts.GroupFile,
+		UnixPeerOf:        opts.UnixPeerOf,
+		DialPort:          opts.DialPort,
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,
 	})

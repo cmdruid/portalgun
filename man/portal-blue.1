@@ -7,6 +7,9 @@ portal\-blue \- the private machine's portal for portalgun
 .B portal\-blue init \fIinvite\fB \-\-agree\-tos [\-\-state \fIdir\fB]
 .B "           [\-\-authority \fIurl\fB | \-\-staging]"
 .B "           [\-\-authority\-roots \fIfile\fB] [\-\-caa\-identity \fIname\fB]"
+.B portal\-blue wildcard\-authority (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos
+.B "           [\-\-state \fIdir\fB] [\-\-authority\-roots \fIfile\fB]"
+.B "           [\-\-caa\-identity \fIname\fB] [\-\-profile \fIname\fB]"
 .B portal\-blue run [\-\-state \fIdir\fB] [\-\-socket \fIpath\fB]
 .B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
 .B portal\-blue names [\-\-socket \fIpath\fB]
@@ -108,11 +111,46 @@ names a PEM file of certificates to trust for the authority, and
 gives the name the authority uses for itself in CAA records, for an
 authority whose directory does not give one.
 .TP
+.B wildcard\-authority (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos
+Opens a second certificate account, at a second certificate authority, for
+the portal's wildcard certificate, and prints on standard output one line,
+.BR portalgun\-account. \fI...\fR,
+that carries the portal's key, the authority's name in CAA records and the
+account's address.
+See
+.B A SECOND AUTHORITY FOR THE WILDCARD
+below.
+Run it as the account the service runs as, after
+.BR init .
+.B \-\-production
+chooses the production service;
+.B \-\-authority
+gives another authority's directory address instead.
+.B \-\-staging
+is refused: the second authority is for a production certificate.
+.BR \-\-state ,
+.B \-\-authority\-roots
+and
+.B \-\-caa\-identity
+are as for
+.BR init .
+.B \-\-profile
+names the certificate profile to ask the second authority for; without it
+the authority's own default is used, and a profile its directory does not
+offer is refused.
+Before anything is made, the command prints the address of the
+authority's terms of service on standard error.
+Run again with the same authority, it prints the same line and changes
+nothing; with another authority it refuses.
+.TP
 .B run
 The service.
 It needs the state directory that
 .B init
 made.
+If
+.B wildcard\-authority
+has opened a second account, the service loads it at start, with no flag.
 It starts only if the control socket's directory cannot be written by other
 accounts and no other service answers on the socket.
 .B \-\-dial
@@ -814,6 +852,37 @@ The account then owns the name, and for a
 name it can make links with
 .BR "link new" .
 A request the admin does not want is left alone or dismissed, and lapses.
+.SH A SECOND AUTHORITY FOR THE WILDCARD
+A portal has one certificate authority and one account there, chosen at
+.BR init ,
+for example the staging service.
+The admin may have the portal's wildcard certificate, and that alone, come
+from a second authority, such as the production service, so that a door
+name under a wildcard of its own has a certificate every browser trusts.
+Every other name keeps the first authority and the first account, and
+nothing of them changes.
+.PP
+.B "portal\-blue wildcard\-authority \-\-production \-\-agree\-tos"
+opens the second account.
+.B \-\-agree\-tos
+says that you accept the second authority's subscriber agreement, whose
+address the command prints first; without it the command refuses and
+makes nothing.
+The account has a key of its own, kept beside the first.
+Give the line it prints to the admin, who records it on the admin host with
+.B "portalgun blue wildcard\-account \fIblue\fB \-\-account \fIline"
+and publishes the wildcard's CAA record for the second account.
+Then restart the service, so that it loads the second account.
+.PP
+The admin decides, in the signed grant, which account the wildcard's
+certificate is issued under; with nothing said it is the first.
+A grant that names an account the service does not hold gets no order at
+all: the wildcard's certificate shows
+.B "the grant names a certificate account blue does not hold"
+and the certificate alarm is raised at once.
+When the grant names another account than before, the certificate in hand
+is served until the newly named account's is obtained, and is never
+renewed under the old one.
 .SH RANDOM NAMES
 A portal with a wildcard, such as
 .BR *.apps.example.test ,
