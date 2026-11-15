@@ -52,6 +52,13 @@ type Config struct {
 	AdminKey signed.PublicKey
 	// Authority is the certificate authority.
 	Authority Authority
+	// WildcardAuthority is the second certificate authority, the one at
+	// which SetupWildcard opened the second account (LoadWildcardConfig),
+	// or the zero value if the state directory holds no second account.
+	// The wildcard's certificate is issued under that account only when
+	// the grant names it (grant.Grant.WildcardIssuer). Run refuses to start
+	// if its directory is not the one the state directory records.
+	WildcardAuthority Authority
 	// Tunnel holds the tunnel's timers.
 	Tunnel tunnel.Config
 	// Clock is the clock blue's own rules read. Nil means the machine's.

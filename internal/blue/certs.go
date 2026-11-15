@@ -76,6 +76,10 @@ const (
 	certErrRefused     = "the authority refused"
 	certErrChallenge   = "the challenge failed"
 	certErrOther       = "other"
+	// certErrNoAccount is no attempt at all: the grant names, for the
+	// wildcard's certificate, an account blue does not hold
+	// (chooseWildcardIssuer).
+	certErrNoAccount = "the grant names a certificate account blue does not hold"
 )
 
 // certErrorText is the rule that chooses the fixed text for a failed
@@ -132,18 +136,33 @@ var (
 	errNoCertificate = errors.New("blue: no certificate in hand for this name")
 	errNotChallenge  = errors.New("blue: no challenge for this name")
 	errNoConfig      = errors.New("blue: no configuration renews a certificate with these names")
+	// errWildcardAuthority: the second authority Run was given does not
+	// match the second account in the state directory.
+	errWildcardAuthority = errors.New("blue: the second certificate authority given is not the one the state directory's second account was opened at")
 )
 
 // magic is the certmagic certificate source. Everything in it is its own:
 // its cache, configs, issuers and storage, none of certmagic's package-level
-// defaults. One cache, one storage, one certificate key and one account
-// serve two configurations: cfg, whose issuer's only challenge is TLS-ALPN,
-// for a name's own certificate, and dnsCfg, whose issuer's only challenge
-// is DNS, solved through the tunnel (challengeSolver), for the wildcard's.
+// defaults. One cache, one storage and one certificate key serve every
+// configuration: cfg, whose issuer's only challenge is TLS-ALPN, for a
+// name's own certificate, and dnsCfg, whose issuer's only challenge is DNS,
+// solved through the tunnel (challengeSolver), for the wildcard's; both
+// under the portal's first account, at the first authority. If the state
+// directory holds a second account (SetupWildcard), wildCfg is a third:
+// DNS like dnsCfg, but at the second authority under the second account,
+// for the wildcard's certificate when the grant names that account
+// (chooseWildcardIssuer).
 type magic struct {
 	cache  *certmagic.Cache
 	cfg    *certmagic.Config
 	dnsCfg *certmagic.Config
+	// wildCfg is nil if blue holds no second account.
+	wildCfg *certmagic.Config
+	// first and second are the accounts' addresses; second is "" if blue
+	// holds no second account.
+	first, second string
+	// issuer returns the wildcard issuer the grant last accepted names.
+	issuer func() string
 	log    *slog.Logger
 	now    func() time.Time
 
@@ -164,6 +183,10 @@ type magic struct {
 	amu     sync.Mutex
 	tried   map[certSubject]certAttempts
 	changed func()
+	// named is the wildcard issuer named by the grant set last took, and
+	// choice what it chose; both guarded by amu.
+	named  string
+	choice issuerChoice
 
 	// held is the loopback port certmagic is told the challenge is served
 	// on. Nothing ever listens there: see newMagic.
@@ -186,6 +209,18 @@ func (k keySource) GenerateKey() (crypto.PrivateKey, error) { return k.key, nil 
 // it, and nobody can connect to it. If the port cannot be reserved there is
 // no source, and so no certificate is asked for.
 func newMagic(p *portal) (certSource, error) {
+	// The second authority must be the one the second account was opened
+	// at: Run is given both, or neither.
+	second := p.keys.wildcard
+	switch {
+	case second == nil && p.cfg.WildcardAuthority.DirectoryURL != "":
+		return nil, errWildcardAuthority
+	case second != nil && p.cfg.WildcardAuthority.DirectoryURL != second.rec.Authority:
+		return nil, errWildcardAuthority
+	case second != nil && sameStorage(second.rec.Authority, p.cfg.Authority.DirectoryURL):
+		// The two authorities' certificates would share their files.
+		return nil, errWildcardAuthority
+	}
 	sd, err := p.cfg.State.Sub(certStorageDir)
 	if err != nil {
 		return nil, err
@@ -221,16 +256,29 @@ func newMagic(p *portal) (certSource, error) {
 		Logger:             zl,
 	})
 	storage := &certmagic.FileStorage{Path: sd.Path()}
-	m.cfg = m.newConfig(p, storage, times, zl, nil)
-	m.dnsCfg = m.newConfig(p, storage, times, zl, challengeSolver{p: p})
+	m.cfg = m.newConfig(p, storage, times, zl, nil, p.cfg.Authority, p.keys.accountPEM)
+	m.dnsCfg = m.newConfig(p, storage, times, zl, challengeSolver{p: p}, p.cfg.Authority, p.keys.accountPEM)
+	m.first = p.keys.accountAddress
+	if second != nil {
+		// The same solver and certificate key as dnsCfg; the second
+		// authority and account.
+		m.wildCfg = m.newConfig(p, storage, times, zl, challengeSolver{p: p}, p.cfg.WildcardAuthority, second.pem)
+		m.second = second.rec.Account
+	}
+	m.issuer = func() string {
+		if g := p.grant.Load(); g != nil {
+			return g.WildcardIssuer
+		}
+		return ""
+	}
 	return m, nil
 }
 
 // newConfig makes one of the source's configurations on its cache and
-// storage, with an issuer for the portal's account. With solver nil the
-// issuer's only challenge is TLS-ALPN; otherwise it is DNS, solved by
-// solver.
-func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes, zl *zap.Logger, solver acmez.Solver) *certmagic.Config {
+// storage, with an issuer for the account whose key is accountPEM at the
+// authority a. With solver nil the issuer's only challenge is TLS-ALPN;
+// otherwise it is DNS, solved by solver.
+func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes, zl *zap.Logger, solver acmez.Solver, a Authority, accountPEM []byte) *certmagic.Config {
 	cfg := certmagic.New(m.cache, certmagic.Config{
 		Storage:            storage,
 		KeySource:          keySource{key: p.keys.cert},
@@ -255,7 +303,8 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 	cfg.OnEvent = m.onEvent
 	cfg.ShouldEmitFunc = attemptEvent
 
-	a := p.cfg.Authority
+	// TestCA is the CA itself: certmagic sends retries to TestCA, and a
+	// retry must go to the same authority, under the same account.
 	iss := certmagic.NewACMEIssuer(cfg, certmagic.ACMEIssuer{
 		CA:                        a.DirectoryURL,
 		TestCA:                    a.DirectoryURL,
@@ -272,13 +321,14 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 	iss.Email = ""
 	iss.AccountKeyPEM = ""
 	iss.ExternalAccount = nil
-	if p.keys.accountPEM != nil {
-		// The account Setup opened: certmagic looks it up by its key and
-		// never makes one of its own (ACMEIssuer.GetAccount). A portal set
-		// up by Init alone, without an account key, still lets certmagic
-		// make its account on first use; the two issuers share one storage,
-		// whose lock on the account's registration makes it once.
-		iss.AccountKeyPEM = string(p.keys.accountPEM)
+	if accountPEM != nil {
+		// The account Setup (or SetupWildcard) opened: certmagic looks it
+		// up by its key and never makes one of its own
+		// (ACMEIssuer.GetAccount). A portal set up by Init alone, without an
+		// account key, still lets certmagic make its account on first use;
+		// the two issuers share one storage, whose lock on the account's
+		// registration makes it once.
+		iss.AccountKeyPEM = string(accountPEM)
 	}
 	// A DNS solver of the issuer's own makes DNS its only challenge
 	// (certmagic's newACMEClient); without one, TLS-ALPN is. A nil solver
@@ -297,25 +347,72 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 // configForCert is the cache's GetConfigForCert: the configuration that
 // renews a certificate in the cache, chosen by the certificate's names
 // (certRoute). One with no names, or with both kinds, has none, and the
-// library leaves it alone.
+// library leaves it alone. A wildcard's is the one the grant's issuer
+// chooses (wildConfig), whichever account the certificate in the cache was
+// issued under: a certificate is never renewed under an account the grant
+// no longer names. (If that configuration's authority holds nothing for the
+// name, the library obtains a new certificate from it instead.) With no
+// account to choose, the library leaves it alone.
 func (m *magic) configForCert(c certmagic.Certificate) (*certmagic.Config, error) {
 	wild, ok := certRoute(c.Names)
 	switch {
 	case !ok:
 		return nil, errNoConfig
 	case wild:
-		return m.dnsCfg, nil
+		if cfg := m.wildConfig(); cfg != nil {
+			return cfg, nil
+		}
+		return nil, errNoConfig
 	}
 	return m.cfg, nil
 }
 
 // configFor is the configuration that obtains and renews the certificate of
-// s.
+// s, or nil if there is none: a wildcard whose grant names an account blue
+// does not hold.
 func (m *magic) configFor(s certSubject) *certmagic.Config {
 	if s.wildcard {
-		return m.dnsCfg
+		return m.wildConfig()
 	}
 	return m.cfg
+}
+
+// wildConfig is the configuration of the wildcard's certificate that the
+// grant's issuer chose when set last took it (chooseWildcardIssuer): dnsCfg
+// for the first account, wildCfg for the second, or nil for none.
+func (m *magic) wildConfig() *certmagic.Config {
+	m.amu.Lock()
+	c := m.choice
+	m.amu.Unlock()
+	return m.configOf(c)
+}
+
+// configOf is the configuration of a choice.
+func (m *magic) configOf(c issuerChoice) *certmagic.Config {
+	switch c {
+	case issuerFirst:
+		return m.dnsCfg
+	case issuerSecond:
+		return m.wildCfg
+	}
+	return nil
+}
+
+// otherWildConfigs are the wildcard configurations other than cfg.
+func (m *magic) otherWildConfigs(cfg *certmagic.Config) []*certmagic.Config {
+	var out []*certmagic.Config
+	for _, c := range []*certmagic.Config{m.dnsCfg, m.wildCfg} {
+		if c != nil && c != cfg {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// issuerKey is the key under which certmagic stores what cfg's one issuer
+// obtained: its authority's host and path.
+func issuerKey(cfg *certmagic.Config) string {
+	return cfg.Issuers[0].IssuerKey()
 }
 
 func (m *magic) certificate(hello *tls.ClientHelloInfo, n names.Name, s certSubject) (*tls.Certificate, error) {
@@ -492,8 +589,12 @@ func (m *magic) cacheRenewed(n certSubject) {
 	if m.ctx.Err() != nil {
 		return
 	}
+	cfg := m.configFor(n)
+	if cfg == nil {
+		return
+	}
 	m.wg.Go(func() {
-		if _, err := m.configFor(n).CacheManagedCertificate(m.ctx, n.identifier()); err != nil {
+		if _, err := cfg.CacheManagedCertificate(m.ctx, n.identifier()); err != nil {
 			if m.ctx.Err() == nil {
 				m.log.Warn("certificate renewed but not loaded", "name", n.String())
 			}
@@ -507,11 +608,34 @@ func (m *magic) cacheRenewed(n certSubject) {
 // set makes want the names kept. A new name waits its turn (certJobs); one
 // kept that is failing with no valid certificate starts its attempts again,
 // since a new grant has arrived (restartOnChange).
+//
+// It also takes the wildcard issuer that the grant last accepted names
+// (chooseWildcardIssuer). If that changes the account the wildcard's
+// certificate is issued under, the wildcard's attempts are forgotten and
+// its job starts again at once, under the newly named account; the
+// certificate in hand is still served until the new one is (manage).
 func (m *magic) set(want []certSubject) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ctx.Err() != nil {
 		return
+	}
+	named := m.issuer()
+	m.amu.Lock()
+	choice := chooseWildcardIssuer(named, m.first, m.second)
+	moved := choice != m.choice
+	m.named, m.choice = named, choice
+	m.amu.Unlock()
+	if moved {
+		for _, n := range want {
+			if !n.wildcard {
+				continue
+			}
+			m.amu.Lock()
+			delete(m.tried, n)
+			m.amu.Unlock()
+			m.jobs.restart(n, "the grant names another certificate account", func(*nameJob) bool { return true })
+		}
 	}
 	for _, n := range m.jobs.set(want) {
 		m.amu.Lock()
@@ -529,12 +653,23 @@ func (m *magic) set(want []certSubject) {
 // non-interactive calls, which never read standard input, and retries with
 // certmagic's own delays until ctx ends. Once the certificate is cached, the
 // cache's maintenance renews it.
+//
+// For the wildcard's certificate, the configuration is the one the grant's
+// issuer chose (configFor). With none, no order is placed (noAccount). A
+// certificate held under the other account is served until the chosen
+// account's is in hand (holdOther), and then no longer (dropOthers).
 func (m *magic) manage(ctx context.Context, n certSubject) {
 	name := n.identifier()
 	cfg := m.configFor(n)
+	if cfg == nil {
+		m.holdOther(ctx, n, nil)
+		m.noAccount(n)
+		return
+	}
 	cert, err := cfg.CacheManagedCertificate(ctx, name)
 	if err == nil {
 		if !cert.NeedsRenewal(cfg) {
+			m.dropOthers(n, cfg)
 			m.log.Info("certificate loaded", "name", name)
 			m.changed()
 			return
@@ -550,6 +685,7 @@ func (m *magic) manage(ctx context.Context, n certSubject) {
 		}
 		m.cache.Remove([]string{cert.Hash()})
 	} else {
+		m.holdOther(ctx, n, cfg)
 		if err := cfg.ObtainCertAsync(ctx, name); err != nil {
 			if ctx.Err() == nil {
 				// The error holds what the authority said; it is not logged.
@@ -565,10 +701,56 @@ func (m *magic) manage(ctx context.Context, n certSubject) {
 		m.log.Warn("certificate obtained but not loaded", "name", name)
 		return
 	}
+	m.dropOthers(n, cfg)
 	m.log.Info("certificate obtained", "name", name)
 	// certmagic's event for the success comes before the certificate is in
 	// the cache; a report made now holds its expiry.
 	m.changed()
+}
+
+// noAccount records that no order is placed for n, the wildcard's
+// certificate, because the grant names an account blue does not hold. It
+// counts as many failures as raise the certificate alarm: no attempt will
+// be made until a new grant arrives, so waiting for failures to add up
+// would never raise it. No attempt began, so the time of the last attempt
+// is left as it was.
+func (m *magic) noAccount(n certSubject) {
+	m.amu.Lock()
+	a := m.tried[n]
+	a.failures = max(a.failures, certificateFailures)
+	a.lastError = certErrNoAccount
+	m.tried[n] = a
+	m.amu.Unlock()
+	m.log.Warn("certificate not asked for: the grant names a certificate account blue does not hold", "name", n.String())
+	m.changed()
+}
+
+// holdOther puts in the cache, for the wildcard n with no valid certificate
+// in hand, the certificate stored under the other account (any account but
+// cfg's), so that it is served until the account the grant now names has
+// one. The cache's maintenance never renews it under that account
+// (configForCert).
+func (m *magic) holdOther(ctx context.Context, n certSubject, cfg *certmagic.Config) {
+	if !n.wildcard || m.has(n) {
+		return
+	}
+	for _, o := range m.otherWildConfigs(cfg) {
+		if _, err := o.CacheManagedCertificate(ctx, n.identifier()); err == nil {
+			m.log.Info("certificate of the other account served until a new one is obtained", "name", n.String())
+			m.changed()
+		}
+	}
+}
+
+// dropOthers takes out of the cache the certificates of the wildcard n
+// issued under any account but cfg's, once cfg's is in hand.
+func (m *magic) dropOthers(n certSubject, cfg *certmagic.Config) {
+	if !n.wildcard {
+		return
+	}
+	for _, o := range m.otherWildConfigs(cfg) {
+		m.cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: n.identifier(), IssuerKey: issuerKey(o)}})
+	}
 }
 
 // tunnelUp starts again the attempts of each name failing with no valid

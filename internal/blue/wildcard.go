@@ -161,6 +161,39 @@ func certRoute(certNames []string) (wildcard bool, ok bool) {
 	return wild, true
 }
 
+// issuerChoice is the account the wildcard's certificate is issued under.
+type issuerChoice int
+
+const (
+	// issuerFirst: the portal's own, first account, at the authority chosen
+	// at init (magic.dnsCfg).
+	issuerFirst issuerChoice = iota
+	// issuerSecond: the second account, at the second authority
+	// (SetupWildcard; magic.wildCfg).
+	issuerSecond
+	// issuerNone: an account blue does not hold. No order is placed.
+	issuerNone
+)
+
+// chooseWildcardIssuer is the rule (SPEC §6, "The consumer's certificate")
+// that chooses, from the grant's wildcard issuer named, the account the
+// wildcard's certificate is issued under, given the addresses of blue's
+// first account and of its second ("" if it has none): none named is the
+// first account, as before the second existed; the second's address is the
+// second; the first's address is the first; and anything else, an account
+// blue does not hold, is none at all.
+func chooseWildcardIssuer(named, first, second string) issuerChoice {
+	switch {
+	case named == "":
+		return issuerFirst
+	case second != "" && named == second:
+		return issuerSecond
+	case first != "" && named == first:
+		return issuerFirst
+	}
+	return issuerNone
+}
+
 // The reasons a wildcard's challenge is not presented. Each is a fixed text,
 // and none holds the value.
 var (
