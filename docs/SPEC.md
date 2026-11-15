@@ -2004,6 +2004,27 @@ button from a script on the page.
    restart can bring back links the admin ended; if they cannot be saved
    the grant is refused as one that could not be recorded, the old one
    stays, and the alarm is raised.
+   **Changed by the owner (2026-11-14),** after phase K's review from the
+   private machine: an account that filled the disk under blue's state
+   made blue refuse every new grant, so that keys and links the admin had
+   ended, and names it had removed, stayed for the old grant's thirty
+   days. Now **a grant that passes every check takes effect even when it
+   cannot be saved,** and so does the statement in the tunnel's
+   handshake, without which no grant would arrive after a reconnection.
+   Blue ends in memory what the grant ends, puts the grant in force with
+   its serial, logs once that a restart would bring the old one back
+   until the public host sends this one again, and raises the lasting
+   alarm `memory unsaved`. Its pass tries again until grant and statement
+   are recorded, never an older one over a newer, and once more when blue
+   stops. A restart before then starts from what the disk holds: the
+   window this point already accepts for a revocation. Only a failed
+   check refuses a grant or a statement. What must be saved first still
+   does not happen unsaved: no link or key is made, no use counted, no
+   request or mapping recorded. And at start, a grant or statement file
+   that verifies and is newer than what blue's memory records is taken
+   up: blue writes such a file only after accepting what it holds, so a
+   write cut short between the two no longer leaves blue with no grant
+   and every link and key ended.
 10. **Decided (2026-11-12): `register`.** `--mode` must be given, `open` or `link`, as
     for `name add`. The asker passes the check of the port when the
     socket that takes blue's own connection to `127.0.0.1` on that port is
@@ -2754,6 +2775,36 @@ wildcard's certificate may come from another authority than the portal's
 other names, so that the consumer's door, alone under a wildcard of its
 own account, has a production certificate while every other name stays
 on staging.
+
+**Proposed, as built (2026-11-14),** from a design made first:
+
+- **A second account, opened on the private machine.** `portal-blue
+  wildcard-authority --production --agree-tos` opens an account at a
+  second authority with a key of its own, written once beside the first,
+  and prints one line for the admin. `--agree-tos` there is the consent
+  to that authority's subscriber agreement. Nothing of the first
+  authority changes: its account, its key, its certificates, the pairing.
+  A second account at the first authority is refused.
+- **The admin decides.** `portalgun blue wildcard-account <blue>
+  --account <line>` records the account, before the wildcard is added;
+  the line must carry that portal's key, and the account must be no
+  portal's already. The wildcard's CAA record then names the second
+  authority and account, and `name verify` requires it; a static name's
+  record names the first, as before. The grant carries the account the
+  wildcard is issued under.
+- **Blue obeys the grant.** It asks the second authority for the
+  wildcard's certificate only when the grant names the account it opened
+  there; with none named, the first, as before. A grant that names an
+  account blue does not hold gets no order at all, a fixed error on the
+  wildcard's certificate, and the certificate alarm at once. A change of
+  the account named starts a new certificate under it; the old one is
+  served until the new one is held and never renewed.
+- **Decided by the owner (2026-11-14): such a wildcard holds door names
+  only.** The admin refuses random names, a typed fixed name and an
+  approved request under it; the grant's own rule refuses them too. So
+  "its name, and no other" holds by construction.
+- *What binds issuance* is still the CAA record in the signed zone: the
+  public host answers the challenge but holds neither account's key.
 
 ## 7. What each machine holds
 
