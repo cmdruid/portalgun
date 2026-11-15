@@ -66,15 +66,23 @@ func (p *portal) verifyStatement(envelope []byte, redKey signed.PublicKey) error
 	return nil
 }
 
-// acceptGrant judges a grant's envelope and, if it is accepted, records it
-// and only then puts it in force. It returns the grant now in force, or nil
-// if the grant was refused and the one in force stays, and whether the
-// grant in force changed.
+// acceptGrant judges a grant's envelope and, if it is accepted, puts it in
+// force, recorded if it can be. It returns the grant now in force, or nil if
+// the grant was refused and the one in force stays, and whether the grant in
+// force changed.
 //
 // The very grant in force, delivered again, is accepted and costs nothing:
 // no write, no log line, no report, and the caller has nothing to do. If it
 // is the grant blue remembers but not in force (its stored copy could not
 // be read at start), it is recorded and put in force as a new one is.
+//
+// A grant that passes every check takes effect even when it cannot be saved
+// (SPEC §6, "Before phase B is built", item 9, as changed by the owner on
+// 2026-11-14): otherwise anyone who fills the filesystem holding blue's
+// state would keep in force what the admin took away. What it ends is ended
+// in memory, it is put in force, blue raises its lasting alarm ("grant
+// unsaved") and the periodic pass records it later (grantPass). Only a
+// failed check refuses a grant.
 func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	p.judge.Lock()
 	defer p.judge.Unlock()
@@ -90,46 +98,38 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 		return cur, false
 	}
 	// Every link and session not made under its name's link entry in the
-	// new grant ends (SPEC §6, "a change to the name ends its links").
-	// The order matters (SPEC §6, "Before phase B is built", item 9): the
-	// endings are saved first, under lmu alone, which comes after judge and
-	// is let go before remember takes wmu and mu; only then is the grant
-	// recorded and put in force; then what the ended sessions had open is
-	// closed, with no lock held but judge. If the endings cannot be saved,
-	// the grant is refused as one that could not be recorded, and the old
-	// grant and the links stay. If they were saved and the grant then cannot
-	// be recorded, the links stay ended under the old grant: that fails
-	// closed. No link is made meanwhile, since newLink takes judge.
-	ended, err := p.endChangedLinks(g)
-	if err != nil {
-		p.log.Warn("grant not accepted: the links it ends could not be saved")
-		p.alarmLinks(linksUnsaved, "")
-		p.refuse(whatGrant, serial, errNotRecorded)
-		return nil, false
-	}
-	// Every key not made under its name's entry in the new grant ends too
-	// (SPEC §6, "Proposed for phase K"), in the same way and order: saved
-	// before the grant is in force, under kmu alone, let go before remember.
-	// If the endings cannot be saved, the grant is refused as one that could
-	// not be recorded, and the old grant and the keys stay (the links ended
-	// just now stay ended: that fails closed). A grant then not recorded
-	// leaves them ended under the old grant, as for links.
-	if err := p.endChangedKeys(g); err != nil {
-		p.log.Warn("grant not accepted: the keys it ends could not be saved")
-		p.alarmKeys(keysUnsaved)
-		p.refuse(whatGrant, serial, errNotRecorded)
-		p.closeEnded(ended)
-		return nil, false
-	}
-	change := func(m *memory) { m.Grant, m.GrantSigned = next, g.Signed }
-	take := func() { p.grant.Store(g); p.accepted = g }
-	if err := p.remember(change, g.Signed, grantFile, envelope, take); err != nil {
-		p.refuse(whatGrant, serial, errNotRecorded)
-		p.closeEnded(ended)
-		return nil, false
-	}
+	// new grant ends (SPEC §6, "a change to the name ends its links"), and
+	// every key not made under its name's entry (SPEC §6, "Proposed for
+	// phase K"). The order matters (SPEC §6, "Before phase B is built",
+	// item 9): the endings first, each in force in memory at once and saved
+	// if it can be, under lmu, then kmu, alone, which come after judge and
+	// are let go before rememberGrant takes wmu and mu; only then is the
+	// grant put in force, recorded or not; then what the ended sessions had
+	// open is closed, with no lock held but judge. So at no instant is a link
+	// or key the new grant ends usable under it. Until the grant is in force
+	// the old one is, with those links and keys already ended: that fails
+	// closed. No link or key is made meanwhile, since newLink and NewKey take
+	// judge. Endings not saved are saved by the periodic passes (linksPass,
+	// keysPass); a restart before then reads the grant recorded, whose
+	// endings at start (endUnservedLinks, endUnservedKeys) end them again if
+	// it is this one.
+	ended, linksErr := p.endChangedLinks(g)
+	keysErr := p.endChangedKeys(g)
+	recordErr := p.rememberGrant(g, next, envelope)
 	p.closeEnded(ended)
+	if linksErr != nil {
+		p.log.Warn("links change not saved; it is in force until blue restarts")
+		p.alarmLinks(linksUnsaved, "")
+	}
+	if keysErr != nil {
+		p.log.Warn("keys change not saved; it is in force until blue restarts")
+		p.alarmKeys(keysUnsaved)
+	}
 	p.log.Info("grant accepted", "serial", g.Serial)
+	if recordErr != nil {
+		p.log.Warn(logGrantUnsaved, "serial", g.Serial)
+		p.alarmCondition(alarmGrant, grantUnsaved, true, p.clock.Elapsed())
+	}
 	// A request for a name the grant now serves has arrived (SPEC §6), under
 	// judge, so that none is made for it meanwhile.
 	p.dropGranted(g)
@@ -143,6 +143,120 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	p.nudgeReport()
 	p.nudgeChecks()
 	return g, true
+}
+
+// The log lines of a grant in force that is not recorded: when it is
+// accepted, when Run ends with it still not recorded, and when it is.
+const (
+	logGrantUnsaved      = "grant in force not recorded: a restart would bring back the grant recorded before it until red sends this one again"
+	logGrantUnsavedFinal = "grant in force not recorded as blue stops: a restart brings back the grant recorded before it until red sends this one again"
+	logGrantRecorded     = "grant in force recorded"
+)
+
+// unsavedGrant is a grant in force that is not recorded: its envelope and
+// its record, to be written by grantPass, and the grant record that the
+// files in the state directory hold meanwhile, which every other write of
+// the memory carries (persist).
+type unsavedGrant struct {
+	envelope       []byte
+	next           grant.Accepted
+	signed         int64
+	recorded       grant.Accepted
+	recordedSigned int64
+}
+
+// rememberGrant writes g's envelope and then the memory recording it, with
+// the floor raised for g's signing time, and in one step under mu puts g in
+// force, with the memory changed and the floor raised, whether or not the
+// writes succeeded. If one failed, g is kept as unsaved (the newest grant
+// in force, replacing any earlier one not recorded, whose record is carried
+// over) and the error is returned; if both succeeded, nothing is unsaved
+// any more. The caller holds judge.
+func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []byte) error {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	p.mu.Lock()
+	m := p.mem
+	floor := p.floor.Raise(g.Signed, p.clock)
+	p.mu.Unlock()
+	m.Grant, m.GrantSigned = next, g.Signed
+	err := p.write(grantFile, envelope)
+	if err == nil {
+		err = p.persistAs(m, floor)
+	}
+	p.mu.Lock()
+	var u *unsavedGrant
+	if err != nil {
+		u = &unsavedGrant{envelope: envelope, next: next, signed: g.Signed, recorded: p.mem.Grant, recordedSigned: p.mem.GrantSigned}
+		if old := p.unsaved; old != nil {
+			u.recorded, u.recordedSigned = old.recorded, old.recordedSigned
+		}
+	}
+	p.unsaved = u
+	p.mem.Grant, p.mem.GrantSigned = next, g.Signed
+	p.floor = floor
+	p.grant.Store(g)
+	p.accepted = g
+	p.mu.Unlock()
+	return err
+}
+
+// recordGrant writes the grant in force, if it is not recorded: its
+// envelope and then the memory as it stands, which records it. It reports
+// whether there was one to write, and the error of the writes. It writes
+// only the grant in force at this moment, under wmu, which every
+// acceptance holds while it puts a grant in force: an older grant is never
+// written over a newer record. The caller holds judge, or Run has ended.
+func (p *portal) recordGrant() (bool, error) {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	p.mu.Lock()
+	u := p.unsaved
+	m, floor := p.mem, p.floor
+	p.mu.Unlock()
+	if u == nil {
+		return false, nil
+	}
+	m.Grant, m.GrantSigned = u.next, u.signed
+	if err := p.write(grantFile, u.envelope); err != nil {
+		return true, err
+	}
+	if err := p.persistAs(m, floor); err != nil {
+		return true, err
+	}
+	p.mu.Lock()
+	p.unsaved = nil
+	p.mu.Unlock()
+	return true, nil
+}
+
+// grantPass records the grant in force if it is not recorded, beside the
+// periodic passes over the links and keys; once it is, the alarm clears and
+// the log says so. A failure is not logged: the log said so when the grant
+// was accepted, and the lasting alarm says it again.
+func (p *portal) grantPass() {
+	p.judge.Lock()
+	tried, err := p.recordGrant()
+	p.judge.Unlock()
+	if !tried || err != nil {
+		return
+	}
+	p.log.Info(logGrantRecorded)
+	p.alarmCondition(alarmGrant, grantUnsaved, false, p.clock.Elapsed())
+	p.nudgeReport()
+}
+
+// finalGrant is grantPass as Run ends, once more, logged if it fails.
+func (p *portal) finalGrant() {
+	tried, err := p.recordGrant()
+	if !tried {
+		return
+	}
+	if err != nil {
+		p.log.Warn(logGrantUnsavedFinal)
+		return
+	}
+	p.log.Info(logGrantRecorded)
 }
 
 // remember writes envelope to file and then the memory as change leaves it,
@@ -269,8 +383,19 @@ func (p *portal) flush() error {
 // floor at this moment: every write of the memory carries the floor as blue
 // has measured it, whoever makes it. The caller holds wmu from taking m out
 // of p.mem until the write is done, so that no write carries less than one
-// made before it.
+// made before it. While the grant in force is not recorded (unsaved), m
+// carries the grant record the state directory holds in its place, so that
+// the memory file names no grant the grant file may not hold.
 func (p *portal) persist(m memory, floor grant.Floor) error {
+	if u := p.unsaved; u != nil {
+		m.Grant, m.GrantSigned = u.recorded, u.recordedSigned
+	}
+	return p.persistAs(m, floor)
+}
+
+// persistAs is persist with m written as it is: for the record of a grant.
+// The caller holds wmu.
+func (p *portal) persistAs(m memory, floor grant.Floor) error {
 	m.Floor = floor.Value(p.clock)
 	data, err := m.encode()
 	if err != nil {

@@ -445,8 +445,12 @@ func New(cfg Config) (*Blue, error) {
 // statement's envelope, each in a file of its own. A portal that is stopped
 // and started again therefore still refuses a lower serial number, and puts
 // back in force the grant it last accepted, if it has not expired, without
-// waiting for red. If a file cannot be written, the grant or statement is
-// refused: blue never acts on something it could not record. A refusal is
+// waiting for red. If a file cannot be written, a statement is refused; a
+// grant that passed every check is still put in force, with what it ends
+// ended, and recorded by the periodic pass once it can be (SPEC §6, "Before
+// phase B is built", item 9, as changed by the owner on 2026-11-14): until
+// then the "grant unsaved" alarm lasts, and a restart brings back the grant
+// recorded before it until red sends it again. A refusal is
 // recorded in the same file, with its reason as a short fixed text. The very
 // grant in force, or statement held, delivered again is accepted and costs
 // nothing: no write, no log line, no report.
@@ -480,7 +484,8 @@ func New(cfg Config) (*Blue, error) {
 // links kind is raised when the links file could not be read at start
 // ("links unread"), a change to the links could not be saved ("links
 // unsaved"), or a name's account no longer holds its number ("links account
-// <name>", once for the name until a new grant is accepted). Each kind (for
+// <name>", once for the name until a new grant is accepted). The grant kind
+// ("grant unsaved") is raised while the grant in force is not recorded. Each kind (for
 // certificates each name, for links each detail) is raised when its cause appears and
 // every 24 hours while it lasts, never twice within an hour; the conditions
 // that depend on time passing are looked at every AlarmEvery. Each raising

@@ -298,8 +298,7 @@ func TestCorruptKeysFile(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase K"): [K-18, K-88] when the keys cannot
 // be saved: a key is not made (ErrKeyNotSaved) and none is held; a
 // revocation is in force at once, reported as not saved, logged and
-// alarmed, as a link's; a grant whose endings of keys cannot be saved is not
-// accepted, and the keys and the old grant stay.
+// alarmed, as a link's.
 func TestKeysNotSaved(t *testing.T) {
 	var fail atomic.Bool
 	s := newSameRed(t)
@@ -325,23 +324,8 @@ func TestKeysNotSaved(t *testing.T) {
 	k := w.newKey(t, keyPort, 0, "")
 	gone := w.newKey(t, keyPort, 0, "")
 
-	// A grant that ends the keys, while they cannot be saved: refused.
-	fail.Store(true)
-	next := base
-	next.KeyGeneration = 2
-	w.serial++
-	w.sendEnvelope(grantFor(t, w.admin, w.keys.Portal, w.serial, []grant.Entry{next}, nil))
-	testutil.Eventually(t, within, "the grant refused", func() bool {
-		return logged(w.log, "grant not accepted: the keys it ends could not be saved")
-	})
-	if w.blue.Status().Grant.Serial == w.serial {
-		t.Fatal("the grant whose endings were not saved is in force")
-	}
-	if resp, _ := w.keyStatus(t, keyPort, k.Key, portRoute); resp.StatusCode != http.StatusOK {
-		t.Fatalf("the key under the old grant: %d", resp.StatusCode)
-	}
-
 	// A revocation that cannot be saved: in force at once, reported.
+	fail.Store(true)
 	v, err := w.blue.RevokeKey(w.socks.me, name, gone.ID)
 	if err != nil || v.Saved || v.Keys != 1 {
 		t.Fatalf("revoke with a failing write: %+v, %v", v, err)
@@ -355,9 +339,28 @@ func TestKeysNotSaved(t *testing.T) {
 	if w.portSvc.count() != before {
 		t.Fatal("a revoked key reached the service")
 	}
+	if resp, _ := w.keyStatus(t, keyPort, k.Key, portRoute); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the key not revoked: %d", resp.StatusCode)
+	}
+
+	// Proves SPEC §6 ("Before phase B is built", item 9, as changed by the
+	// owner on 2026-11-14): a grant that ends the keys while they cannot be
+	// saved is accepted, and the key it ends is refused at the edge at once.
+	next := base
+	next.KeyGeneration = 2
+	w.sendAccepted(t, []grant.Entry{next}, nil)
+	if n := w.log.count("keys change not saved; it is in force until blue restarts"); n != 2 {
+		t.Fatalf("keys changes not saved logged %d times; want 2 (the revocation, the grant)", n)
+	}
+	before = w.portSvc.count()
+	resp, body = w.keyStatus(t, keyPort, k.Key, portRoute)
+	wantKeyRefusal(t, "a key the unsaved grant ended", resp, body)
+	if w.portSvc.count() != before {
+		t.Fatal("a key the grant ended reached the service")
+	}
 	all, err := w.blue.RevokeKeys(w.socks.me, name)
-	if err != nil || all.Saved || all.Keys != 1 {
-		t.Fatalf("revoke all with a failing write: %+v, %v", all, err)
+	if err != nil || all.Keys != 0 {
+		t.Fatalf("revoke all after the grant: %+v, %v", all, err)
 	}
 	noKeyLogged(t, w.log, k.Key, gone.Key, portRoute, "/v1/")
 }

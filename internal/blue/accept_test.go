@@ -433,29 +433,40 @@ func TestMemorySurvivesRestart(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: the memory is written before a grant takes effect; a grant
-// that cannot be recorded is refused and nothing is served.
-func TestGrantNotRecordedIsRefused(t *testing.T) {
+// Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
+// on 2026-11-14): a grant that passes every check but cannot be recorded is
+// in force all the same: its name is served and a browser's handshake for it
+// succeeds, it is reported as held, nothing is counted or reported as
+// refused, the memory file still records no grant, and the "grant unsaved"
+// alarm is raised and the log says so once.
+func TestGrantNotRecordedIsInForce(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	p := f.blue.impl
 	p.judge.Lock()
 	p.write = func(string, []byte) error { return errors.New("disk full") }
 	p.judge.Unlock()
 	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
-	testutil.Eventually(t, within, "grant refused", func() bool { return f.log.count("grant refused") == 1 })
-	if p.grant.Load() != nil || p.inForce() != nil {
-		t.Fatal("a grant that was not recorded is in force")
+	f.waitServing("app.example.test")
+	if g := p.inForce(); g == nil || g.Serial != f.serial {
+		t.Fatal("the grant that was not recorded is not in force")
 	}
-	if got := f.blue.Serving(); len(got) != 0 {
-		t.Fatalf("serving %v", got)
+	tc, err := f.dialTLS(ctxWithin(t), "app.example.test")
+	if err != nil {
+		t.Fatalf("handshake: %v", err)
 	}
-	if _, err := f.dialTLS(ctxWithin(t), "app.example.test"); !isSilentRefusal(err) {
-		t.Fatalf("handshake: %v; want refused", err)
-	}
+	tc.Close()
 	s := f.blue.Status()
-	wantRefusal(t, s, 1, "grant", f.serial, "could not be recorded", f.clock.Now().Unix())
-	if s.Grant != (grant.Accepted{}) {
+	if s.Refused != 0 || s.LastRefusal != nil || f.log.count("grant refused") != 0 {
+		t.Fatalf("an unsaved grant counted as refused: %d, %+v", s.Refused, s.LastRefusal)
+	}
+	if s.Grant.Serial != f.serial {
 		t.Fatalf("remembered %+v", s.Grant)
+	}
+	if r := p.currentReport(); r.Grant == nil || r.Grant.Serial != f.serial || r.LastRefusal != nil {
+		t.Fatalf("reported %+v, last refusal %+v", r.Grant, r.LastRefusal)
+	}
+	if raised(f.log, alarmGrant, grantUnsaved) != 1 || f.log.count(logGrantUnsaved) != 1 {
+		t.Fatalf("not alarmed or logged: %q", f.log.all())
 	}
 	m, err := readMemory(p.cfg.State)
 	if err != nil {

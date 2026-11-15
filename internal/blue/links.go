@@ -580,31 +580,29 @@ func linkEntries(g *grant.Grant) map[names.Name]link.Entry {
 	return out
 }
 
-// endChangedLinks ends, in one saved change, every link and session that
-// the grant next does not keep (linkEntries), and returns the sessions it
-// ended. If the change cannot be saved nothing is ended, and the error is
-// errNotSaved. The caller holds judge; lmu is taken and let go here.
+// endChangedLinks ends every link and session that the grant next does
+// not keep (linkEntries), and returns the sessions it ended. It is an ending
+// (SPEC §6, "Before phase B is built", item 9, as changed by the owner on
+// 2026-11-14): in force in memory at once, then saved; if it cannot be
+// saved the error is errNotSaved, and linksPass saves it later. A grant
+// that ends nothing costs no write. The caller holds judge; lmu is taken
+// and let go here.
 func (p *portal) endChangedLinks(next *grant.Grant) ([]link.ID, error) {
 	keep := linkEntries(next)
 	var ended []link.ID
 	var gone []names.Name
 	var err error
 	p.lmu.Lock()
-	// A copy first, so that a grant that ends nothing costs no write.
-	if _, g := p.links.Clone().EndOthers(keep); len(g) > 0 {
-		err = p.change(func(s *link.Store) error {
-			ended, gone = s.EndOthers(keep)
-			return nil
-		})
+	ended, gone = p.links.EndOthers(keep)
+	if len(gone) > 0 {
+		p.forgetPagesLocked()
+		err = p.saveLinksLocked()
 	}
 	p.lmu.Unlock()
-	if err != nil {
-		return nil, err
-	}
 	for _, n := range gone {
 		p.log.Info("links ended: the name's entry changed", "name", n.String())
 	}
-	return ended, nil
+	return ended, err
 }
 
 // closeEnded closes at once what the sessions in ended had open, logs how

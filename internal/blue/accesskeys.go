@@ -235,31 +235,25 @@ func keyEntries(g *grant.Grant) map[string]key.Entry {
 	return out
 }
 
-// endChangedKeys ends, in one saved change, every key that the grant next
-// does not keep (keyEntries), as endChangedLinks ends links: if the change
-// cannot be saved nothing is ended, and the error is errKeysNotSaved. The
+// endChangedKeys ends every key that the grant next does not keep
+// (keyEntries), as endChangedLinks ends links: in force in memory at once,
+// then saved; if it cannot be saved the error is errKeysNotSaved, and
+// keysPass saves it later. A grant that ends nothing costs no write. The
 // caller holds judge; kmu is taken and let go here.
 func (p *portal) endChangedKeys(next *grant.Grant) error {
 	keep := keyEntries(next)
-	n := 0
 	var err error
 	p.kmu.Lock()
-	// A copy first, so that a grant that ends nothing costs no write.
-	if p.accessKeys.Clone().EndOthers(keep) > 0 {
-		err = p.keysChange(func(s *key.Store) error {
-			n = s.EndOthers(keep)
-			return nil
-		})
+	n := p.accessKeys.EndOthers(keep)
+	if n > 0 {
+		err = p.saveKeysLocked()
 	}
 	p.kmu.Unlock()
-	if err != nil {
-		return err
-	}
 	if n > 0 {
 		p.log.Info("keys ended: their name's entry changed", "keys", n)
 		p.nudgeReport()
 	}
-	return nil
+	return err
 }
 
 // endUnservedKeys is the same rule at start: every key that the grant last

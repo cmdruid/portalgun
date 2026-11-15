@@ -218,10 +218,13 @@ func TestReturningNameHasNoLinks(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Before phase B is built", item 9): when the endings a
-// grant makes cannot be saved, the grant is refused as one that could not
-// be recorded, the old grant stays in force, the links and sessions still
-// work, and the alarm is raised once.
+// Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
+// on 2026-11-14): when the endings a grant makes cannot be saved, the grant
+// is accepted all the same and is in force, nothing is refused, the links
+// and sessions it ends are ended at once in memory (the token and the
+// cookie no longer work, the session's WebSocket is closed), the links
+// alarm is raised once, and a second such grant raises it no more; once
+// saving works the periodic pass saves the endings.
 func TestGrantEndingsNotSaved(t *testing.T) {
 	var failing atomic.Bool
 	w := startLife(t, failingLinks(&failing))
@@ -235,35 +238,33 @@ func TestGrantEndingsNotSaved(t *testing.T) {
 	failing.Store(true)
 	raisedGen := entriesWith(w.entries, linkHost, func(e *grant.Entry) bool { e.Generation = 2; return true })
 	for range 2 {
-		w.serial++
-		w.sendEnvelope(grantFor(t, w.admin, w.keys.Portal, w.serial, raisedGen, nil))
+		w.sendAccepted(t, raisedGen, nil)
 	}
-	testutil.Eventually(t, within, "both grants refused", func() bool { return w.blue.Status().Refused == before.Refused+2 })
 	s := w.blue.Status()
-	if s.Grant != before.Grant || s.LastRefusal == nil || s.LastRefusal.Reason != "could not be recorded" {
-		t.Fatalf("after the refusal: grant %+v, last refusal %+v", s.Grant, s.LastRefusal)
+	if s.Refused != before.Refused || s.LastRefusal != nil {
+		t.Fatalf("after the grants: refused %d, last refusal %+v", s.Refused, s.LastRefusal)
 	}
-	if e, ok := lookupServed(w.blue.impl.inForce(), app); !ok || e.Generation != 1 {
-		t.Fatal("the old grant is not in force")
+	if e, ok := lookupServed(w.blue.impl.inForce(), app); !ok || e.Generation != 2 {
+		t.Fatal("the new grant is not in force")
 	}
-	if l, sess := w.linkLives(t, app, unused, cookie); !l || !sess {
-		t.Fatalf("after the refused grant: link usable %v, session live %v", l, sess)
+	if l, sess := w.linkLives(t, app, unused, cookie); l || sess {
+		t.Fatalf("after the grant: link usable %v, session live %v", l, sess)
 	}
-	if st := w.statusWith(t, linkHost, "/", cookie); st != http.StatusOK {
-		t.Fatalf("the session after the refused grant: %d", st)
+	if st := w.statusWith(t, linkHost, "/", cookie); st != http.StatusUnauthorized {
+		t.Fatalf("the session after the grant: %d", st)
 	}
-	wsEchoes(t, o.ws)
+	o.closed(t, w)
 	if n := raised(w.log, alarmLinks, linksUnsaved); n != 1 {
 		t.Fatalf("the links alarm raised %d times; want 1", n)
 	}
-
-	// Once saving works, the same change is accepted and ends them.
-	failing.Store(false)
-	w.sendAccepted(t, raisedGen, nil)
-	if l, sess := w.linkLives(t, app, unused, cookie); l || sess {
-		t.Fatalf("after the accepted grant: link usable %v, session live %v", l, sess)
+	// The grant itself was recorded: only the links were not saved.
+	if raised(w.log, alarmGrant, grantUnsaved) != 0 {
+		t.Fatal("a recorded grant alarmed as unsaved")
 	}
-	o.closed(t, w)
+
+	// Once saving works, the periodic pass saves the endings.
+	failing.Store(false)
+	testutil.Eventually(t, within, "the links saved again", func() bool { return logged(w.log, "links saved again") })
 }
 
 // Proves SPEC §6: the endings a grant makes are compared with the grant

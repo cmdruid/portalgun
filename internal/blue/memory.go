@@ -22,8 +22,10 @@ const (
 
 // grantFile and statementFile hold, in the state directory, the envelopes
 // of the grant and of the statement blue last accepted (SPEC §7), as red
-// sent them. Each is written before the acceptance takes effect, before the
-// memory file, and read once, at start (loadStored). An envelope holds its
+// sent them. Each is written before the memory file, and read once, at
+// start (loadStored). A statement's is written before its acceptance takes
+// effect; a grant that cannot be written is in force all the same, and is
+// written later (acceptGrant, grantPass). An envelope holds its
 // payload in base64 and a signature, which the limits leave room for.
 const (
 	grantFile          = "grant.envelope"

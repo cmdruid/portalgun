@@ -105,6 +105,14 @@ type portal struct {
 	// refusedOnDisk is the count of refusals in the memory file as last
 	// written. Guarded by wmu.
 	refusedOnDisk uint64
+	// unsaved is the grant in force while it is not recorded (SPEC §6,
+	// "Before phase B is built", item 9, as changed by the owner on
+	// 2026-11-14), or nil: mem holds it, as the grant blue acts on and
+	// reports, but every other write of the memory carries the grant
+	// recorded before it instead (persist), so that the memory file never
+	// names a grant the grant file may not hold. Set and cleared under wmu and mu both, so either is enough to
+	// read it.
+	unsaved *unsavedGrant
 
 	// conns is the current tunnel's registry of browser connections, or
 	// nil while there is no tunnel. Guarded by mu.
@@ -379,12 +387,13 @@ func (p *portal) run(ctx context.Context) error {
 
 	stop()
 	wg.Wait()
-	// The time floor as measured, the refusals not yet written, and the
-	// links with their sessions' last activity reach the disk once more as
-	// Run ends.
+	// The time floor as measured, the refusals not yet written, the links
+	// with their sessions' last activity, the keys and a grant in force not
+	// yet recorded reach the disk once more as Run ends.
 	p.finalWrite()
 	p.finalLinks()
 	p.finalKeys()
+	p.finalGrant()
 	// Last, the certificate source, when nothing is left to ask it.
 	p.mu.Lock()
 	p.certs = nil
@@ -565,8 +574,8 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	}
 }
 
-// applyGrant judges a grant's envelope and, if it is accepted and recorded,
-// puts it in force in one step, closes the connections of names it no
+// applyGrant judges a grant's envelope and, if it is accepted, recorded or
+// not (acceptGrant), puts it in force in one step, closes the connections of names it no
 // longer serves as they were served (the mappings it does not keep have
 // ended in acceptGrant), and tells certs which names to keep. A grant that
 // fails is ignored and the one in force stays.
