@@ -160,14 +160,15 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 
 // wildcardRecords are the three records of a wildcard "*.<label>.<zone>": its
 // address, the delegation of its challenge name to red, and the CAA record at
-// its label that allows the portal's own account and the one method.
+// its label that allows the wildcard's account (the portal's own unless
+// `blue wildcard-account` set another) and the one method.
 func wildcardRecords(n registry.Name, b registry.Blue) []string {
 	base := strings.TrimPrefix(n.Name, "*.")
 	_, zone, _ := strings.Cut(base, ".")
 	return []string{
 		n.Name + ". A/AAAA <the same address records as tunnel." + zone + ".>",
 		"_acme-challenge." + base + ". NS tunnel." + zone + ".",
-		caaLineFor(base, b.Pair, "dns-01"),
+		caaLineFor(base, b.WildcardPair(), "dns-01"),
 	}
 }
 
@@ -311,7 +312,7 @@ func (r *runner) checkWildcard(n registry.Name, b registry.Blue, red registry.Re
 	if why := r.checkDelegation(base, red); why != "" {
 		return why
 	}
-	return r.checkCAA(base, b, "dns-01")
+	return r.checkCAA(base, b.WildcardPair(), "dns-01")
 }
 
 // checkDelegation looks up the name servers of the challenge name under base
@@ -351,7 +352,7 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 	if err != nil {
 		return msgLookup, msgLookup
 	}
-	return r.checkCAA(base, b, "dns-01"), r.checkDelegation(base, red)
+	return r.checkCAA(base, b.WildcardPair(), "dns-01"), r.checkDelegation(base, red)
 }
 
 // listLine is a line of `name list`: the name, its portal, its mode, its port,

@@ -55,6 +55,9 @@ type requestFacts struct {
 	// Under is the account of the asking portal's wildcard if the request's
 	// name stands under it, else nil.
 	Under *grant.Account
+	// UnderOwnAuthority is whether that wildcard has an authority of its
+	// own, which holds door names only: a request is never one.
+	UnderOwnAuthority bool
 }
 
 // lapsed reports whether a request made at made has lapsed at now: it was
@@ -83,6 +86,9 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 		// name, with the wildcard's account and no account of its own.
 		if acct != *f.Under {
 			return reasonNotWildcards
+		}
+		if f.UnderOwnAuthority {
+			return strings.TrimPrefix(registry.CheckOwnAuthorityFixed(false).Error(), registry.ErrInvalid.Error()+": ")
 		}
 		if err := registry.CheckFixed(q.Name, q.Mode, q.Port); err != nil {
 			return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
@@ -138,6 +144,11 @@ func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool,
 	case err == nil && w.Blue == blue && w.Account != nil:
 		a := *w.Account
 		f.Under = &a
+		bl, err := r.reg.GetBlue(blue)
+		if err != nil {
+			return requestFacts{}, err
+		}
+		f.UnderOwnAuthority = bl.OwnAuthority()
 	case err != nil && !errors.Is(err, registry.ErrNotFound):
 		return requestFacts{}, err
 	}

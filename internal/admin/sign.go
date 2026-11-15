@@ -245,6 +245,9 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 			Serial: serials[0], Signed: now, Expires: expires,
 			Wildcard: wildcard, WildcardAccount: wildcardAccount, Entries: entries,
 		}
+		if wildcard != "" && b.OwnAuthority() {
+			g.WildcardIssuer = b.WildcardAccount
+		}
 		payload, err := g.Marshal()
 		if err != nil {
 			return r.fail("a grant cannot be written")

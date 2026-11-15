@@ -57,6 +57,7 @@ const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--res
   red upgrade <red> <login> --binary <path> [--ssh-config <file>] [--show]
   red show <red> | red list | red rm <red>
   blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
+  blue wildcard-account <blue> --account <line>
   name add <name> --blue <blue> --mode open|link|key|link,key --port <port>|--socket <name> [--account <account>:<number>] [<key options>]
   name add '*.<label>.<zone>' --blue <blue> --account <account>:<number> [--random <n> --ports <low>-<high>]
   name add <name>.<label>.<zone> --mode open|link|key|link,key --port <port>|--socket <name> [<key options>]
@@ -364,6 +365,8 @@ func parseCommand(args []string) parsed {
 			return parseBlueAdd(rest)
 		case "blue rm":
 			return parseOne(rest, cmdBlueRm)
+		case "blue wildcard-account":
+			return parseBlueWildcardAccount(rest)
 		case "blue list":
 			return parseNoArgs(rest, cmdBlueList)
 		case "name add":

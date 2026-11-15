@@ -413,7 +413,7 @@ func TestMigrationFromVersion5KeepsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "7" {
+	if v := schemaVersionOf(t, d); v != "8" {
 		t.Fatalf("version %s", v)
 	}
 	n, err := r.GetName("a.example.test")

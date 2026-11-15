@@ -311,9 +311,50 @@ func cmdBlueList(r *runner) int {
 		return r.regErr(err)
 	}
 	for _, b := range blues {
-		r.say("%s\t%s\t%s\t%s\t%s", b.Name, b.Red, b.Pair.PortalKey, b.Pair.Authority, b.Pair.Account)
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", b.Name, b.Red, b.Pair.PortalKey, b.Pair.Authority, b.Pair.Account)
+		if b.OwnAuthority() {
+			line += fmt.Sprintf("\twildcard %s %s", b.WildcardAuthority, b.WildcardAccount)
+		}
+		r.say("%s", line)
 	}
 	return exitOK
+}
+
+// parseBlueWildcardAccount reads `blue wildcard-account <blue> --account
+// <line>`: the line is the one `portal-blue wildcard-authority` printed.
+func parseBlueWildcardAccount(rest []string) parsed {
+	fs := newFlagSet("blue wildcard-account")
+	line := fs.String("account", "", "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 1 || *line == "" {
+		return usageErr("")
+	}
+	name, text := pos[0], *line
+	return parsed{act: func(r *runner) int {
+		w, err := pairing.ParseWildcardAccount(text)
+		switch {
+		case errors.Is(err, pairing.ErrFormat):
+			return r.fail("refused: the account line is in a format this program does not read")
+		case errors.Is(err, pairing.ErrInvalid):
+			return r.fail("refused: a field of the account line breaks its rule")
+		case err != nil:
+			return r.fail("refused: the account line is not in the accepted spelling")
+		}
+		b, err := r.reg.GetBlue(name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		if w.PortalKey != b.Pair.PortalKey {
+			return r.fail("refused: the account line is from another portal: its portal key is not this portal's")
+		}
+		if err := r.reg.SetWildcardAccount(b.Name, w.Authority, w.Account); err != nil {
+			return r.regErr(err)
+		}
+		r.logAction("blue wildcard-account " + b.Name)
+		r.say("blue %s: the wildcard is issued by %s under the account %s", b.Name, w.Authority, w.Account)
+		r.say("Next: add the wildcard with `portalgun name add '*.<label>.<zone>' --blue %s --account <account>:<number>`; its CAA record names this account. Under it only door names are allowed (`name add --door --blue %s ...`); static names keep the portal's first account.", b.Name, b.Name)
+		return exitOK
+	}}
 }
 
 // ---- names ----
@@ -531,7 +572,7 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 	if why := r.checkAddresses(nm, red, msgNoAddress, msgDiffer); why != "" {
 		return why
 	}
-	return r.checkCAA(nm, b, "tls-alpn-01")
+	return r.checkCAA(nm, b.Pair, "tls-alpn-01")
 }
 
 // checkAddresses looks up the address records of nm and of the red portal's
@@ -570,8 +611,8 @@ func (r *runner) checkAddresses(nm names.Name, red registry.Red, none, differ st
 
 // checkCAA looks up the CAA records of nm and returns the fixed text of the
 // first check that fails, or "" if there is exactly one and it is the record
-// that lets the portal's account obtain a certificate by method alone.
-func (r *runner) checkCAA(nm names.Name, b registry.Blue, method string) string {
+// that lets the account of pair p obtain a certificate by method alone.
+func (r *runner) checkCAA(nm names.Name, p pairing.Pair, method string) string {
 	recs, err := r.env.Resolver.CAA(r.ctx, nm)
 	switch {
 	case errors.Is(err, ErrNotValidated):
@@ -586,7 +627,7 @@ func (r *runner) checkCAA(nm names.Name, b registry.Blue, method string) string 
 		return msgNoCAA
 	case len(recs) > 1:
 		return msgManyCAA
-	case !caaMatchesMethod(recs[0], b.Pair.Authority, b.Pair.Account, method):
+	case !caaMatchesMethod(recs[0], p.Authority, p.Account, method):
 		return msgWrongCAA
 	}
 	return ""

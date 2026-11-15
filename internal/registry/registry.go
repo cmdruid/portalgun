@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 7
+const SchemaVersion = 8
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1, 2, 3, 4, 5 or 6 is
-// upgraded to version 7 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1, 2, 3, 4, 5, 6 or 7 is
+// upgraded to version 8 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -228,7 +228,7 @@ func initSchema(t *tx) error {
 		return ErrSchema
 	}
 	switch v {
-	case "1", "2", "3", "4", "5", "6":
+	case "1", "2", "3", "4", "5", "6", "7":
 		from, _ := strconv.Atoi(v)
 		return t.migrateFrom(from)
 	case strconv.Itoa(SchemaVersion):
@@ -237,9 +237,9 @@ func initSchema(t *tx) error {
 	return ErrSchema
 }
 
-// migrateFrom takes a file of version from, 1 to 6, to the current version.
+// migrateFrom takes a file of version from, 1 to 7, to the current version.
 func (t *tx) migrateFrom(from int) error {
-	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7}
+	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8}
 	for _, q := range steps[from-1:] {
 		if _, err := t.exec(q); err != nil {
 			return err
@@ -357,6 +357,15 @@ ALTER TABLE name ADD COLUMN key_max_ttl INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE name ADD COLUMN door INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE name ADD COLUMN key_generation INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE name_generation ADD COLUMN highest_key INTEGER NOT NULL DEFAULT 0;
+`
+
+// migrateV7toV8 takes a version-7 file to version 8: a blue portal's wildcard
+// may be issued by an authority of its own under an account of its own, each
+// recorded beside the portal's first pair. Both are empty until set, and an
+// empty one means the wildcard uses the portal's own authority and account.
+const migrateV7toV8 = `
+ALTER TABLE blue ADD COLUMN wildcard_authority TEXT NOT NULL DEFAULT '';
+ALTER TABLE blue ADD COLUMN wildcard_account TEXT NOT NULL DEFAULT '';
 `
 
 // Close closes the file.

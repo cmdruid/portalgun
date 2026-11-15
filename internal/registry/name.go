@@ -616,7 +616,7 @@ func (r *Registry) ActivateName(name string, at int64) error {
 		if _, err := t.exec(`DELETE FROM held_back WHERE name = ?`, name); err != nil {
 			return err
 		}
-		if err := t.openHolding(name, b.Name, b.Pair, at); err != nil {
+		if err := t.openHolding(name, b.Name, b.pairFor(n.Kind), at); err != nil {
 			return err
 		}
 		return t.setPending(b.Red)

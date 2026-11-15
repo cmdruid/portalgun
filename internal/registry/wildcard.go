@@ -291,6 +291,11 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 				return ErrHeldBack
 			}
 		}
+		if b.OwnAuthority() {
+			if err := CheckOwnAuthorityRandom(len(random), first, last); err != nil {
+				return err
+			}
+		}
 		acct := account
 		if err := t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Mode: grant.ModeOpen,
 			Dest: Dest{Kind: DestNone}, Account: &acct, State: StatePending, Added: at}); err != nil {
@@ -326,7 +331,8 @@ func (r *Registry) AddRandom(blue string, random []string, first, last int, at i
 		return err
 	}
 	return r.do(true, func(t *tx) error {
-		if _, err := t.blue(blue); err != nil {
+		b, err := t.blue(blue)
+		if err != nil {
 			return err
 		}
 		w, has, err := t.wildcardOf(blue)
@@ -335,6 +341,9 @@ func (r *Registry) AddRandom(blue string, random []string, first, last int, at i
 		}
 		if !has {
 			return invalid("the portal has no wildcard")
+		}
+		if b.OwnAuthority() {
+			return invalid(ownAuthorityRule)
 		}
 		return t.addRandom(w, random, first, last, at)
 	})
@@ -446,6 +455,13 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 				return err
 			}
 			return exists("this name is registered")
+		}
+		if b, err := t.blue(w.Blue); err != nil {
+			return err
+		} else if b.OwnAuthority() {
+			if err := CheckOwnAuthorityFixed(o.Door); err != nil {
+				return err
+			}
 		}
 		if err := t.checkRoomFor(w.Blue); err != nil {
 			return err

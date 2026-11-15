@@ -78,7 +78,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "7" {
+	if v := schemaVersionOf(t, d); v != "8" {
 		t.Fatalf("version %s", v)
 	}
 	red, err := r.GetRed("red1")
@@ -136,7 +136,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = r2.Close()
-	if v := schemaVersionOf(t, d2); v != "7" {
+	if v := schemaVersionOf(t, d2); v != "8" {
 		t.Fatalf("fresh version %s", v)
 	}
 }

@@ -23,6 +23,7 @@ The commands are:
 .B blue add \fIblue\fB \-\-red \fIred\fB \-\-pair \fIstring\fB
 .B blue rm \fIblue\fB
 .B blue list
+.B blue wildcard\-account \fIblue\fB \-\-account \fIline\fB
 .B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
 .B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\-\-account \fIaccount\fB:\fInumber\fB]"
 .B "         [\fIkey options\fB]"
@@ -249,6 +250,33 @@ backup of the admin directory is due, and pushes.
 .B blue list
 Prints one line for each blue, the fields separated by tabs: its name, red,
 portal key, certificate authority and account address.
+A blue whose wildcard has an authority of its own has a last field, the word
+.B wildcard
+and that authority and account address.
+.TP
+.B blue wildcard\-account \fIblue\fB \-\-account \fIline
+Records that the blue's wildcard is issued by a second certificate authority
+under a second account, from the line
+.B "portal\-blue wildcard\-authority"
+printed.
+It refuses a line that is not read, one whose portal key is not the blue's, an
+account address that is any blue's account already (first or wildcard's), and
+any change while the blue holds a wildcard: remove the wildcard first, set the
+account, then add the wildcard, so that its CAA record names the account from
+the start.
+Giving the same line again changes nothing.
+From then on the wildcard's CAA record, as
+.B name add
+prints it and
+.B name verify
+and
+.B check
+require it, names that authority and account, and the grant says so.
+Static names keep the blue's first account.
+Such a wildcard holds door names only: it takes no random names, and a fixed
+name under it must be made with
+.B name add \-\-door
+(a typed name and an approved request are refused).
 .SS Names
 .TP
 .B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
