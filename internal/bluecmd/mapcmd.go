@@ -143,3 +143,13 @@ func mapRefusalFor(err error) []byte {
 	}
 	return nil
 }
+
+// parsePort reads a port from 1 to 65535 written in digits only, without a
+// leading zero.
+func parsePort(s string) (int, bool) {
+	n, ok := parseCount(s)
+	if !ok || n > 65535 {
+		return 0, false
+	}
+	return int(n), true
+}

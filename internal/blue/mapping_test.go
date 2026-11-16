@@ -256,13 +256,13 @@ func FuzzDecodeMappings(f *testing.F) {
 	})
 }
 
-// mapWorld is a blue with the request tests' accounts and played
-// sockets (requestWorld), holding the wildcard hive whose account is svc: a
+// mapWorld is a blue with the mapping tests' accounts and played
+// sockets (ownerWorld), holding the wildcard hive whose account is svc: a
 // WebSocket service for the random names at port, the first of the block,
 // and another for the fixed names at fixedPort. svc listens on both. The
 // account file can be changed.
 type mapWorld struct {
-	*requestWorld
+	*ownerWorld
 	svc, fixedSvc *wsService
 	port          int
 	fixedPort     int
@@ -293,7 +293,7 @@ func (w *mapWorld) opts(more func(*fixtureOpts)) func(*fixtureOpts) {
 func startMaps(t *testing.T, more func(*fixtureOpts)) *mapWorld {
 	t.Helper()
 	w := &mapWorld{svc: newWSService(), fixedSvc: newWSService()}
-	pw := requestPasswd()
+	pw := ownerPasswd()
 	w.accounts.Store(&pw)
 	srv := httptest.NewServer(w.svc)
 	t.Cleanup(srv.Close)
@@ -309,7 +309,7 @@ func startMaps(t *testing.T, more func(*fixtureOpts)) *mapWorld {
 			break
 		}
 	}
-	w.requestWorld = startRequests(t, w.opts(more))
+	w.ownerWorld = startOwners(t, w.opts(more))
 	w.listen(w.port, ownerUID)
 	w.listen(w.fixedPort, ownerUID)
 	w.sendWild(wildGrant(w.port, w.fixedPort, randA, randB))
@@ -468,7 +468,7 @@ func TestMapWho(t *testing.T) {
 // the alarm is raised.
 func TestMapAccountMoved(t *testing.T) {
 	w := startMaps(t, nil)
-	moved := strings.Replace(requestPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
+	moved := strings.Replace(ownerPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
 	w.accounts.Store(&moved)
 	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != ErrMapNotAllowed {
 		t.Fatalf("map: %v", err)
@@ -537,17 +537,17 @@ func TestMappingSurvivesRestart(t *testing.T) {
 	s := newSameRed(t)
 	c := testutil.NewClock(time.Now())
 	w := &mapWorld{svc: newWSService(), fixedSvc: newWSService()}
-	pw := requestPasswd()
+	pw := ownerPasswd()
 	w.accounts.Store(&pw)
 	srv := httptest.NewServer(w.svc)
 	t.Cleanup(srv.Close)
 	w.port, w.fixedPort = servicePort(t, srv), 3000
-	rw := &requestWorld{sink: newSink(false)}
+	rw := &ownerWorld{sink: newSink(false)}
 	rw.socks.Store(&[]playedSocket{listening("127.0.0.1", w.port, ownerUID)})
-	cfg := func(o *fixtureOpts) { o.config = requestConfig(rw); w.opts(nil)(o) }
+	cfg := func(o *fixtureOpts) { o.config = ownerConfig(rw); w.opts(nil)(o) }
 	f := s.start(c, cfg)
 	rw.fixture = f
-	w.requestWorld = rw
+	w.ownerWorld = rw
 	w.sendWild(wildGrant(w.port, w.fixedPort, randA, randB))
 	w.waitServing(fixedOpen, fixedLink)
 	if err := f.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
@@ -571,17 +571,17 @@ func TestRestoredMappingAccountLookedFirst(t *testing.T) {
 	s := newSameRed(t)
 	c := testutil.NewClock(time.Now())
 	w := &mapWorld{svc: newWSService(), fixedSvc: newWSService()}
-	pw := requestPasswd()
+	pw := ownerPasswd()
 	w.accounts.Store(&pw)
 	srv := httptest.NewServer(w.svc)
 	t.Cleanup(srv.Close)
 	w.port, w.fixedPort = servicePort(t, srv), 3000
-	rw := &requestWorld{sink: newSink(false)}
+	rw := &ownerWorld{sink: newSink(false)}
 	rw.socks.Store(&[]playedSocket{listening("127.0.0.1", w.port, ownerUID)})
-	cfg := func(o *fixtureOpts) { o.config = requestConfig(rw); w.opts(nil)(o) }
+	cfg := func(o *fixtureOpts) { o.config = ownerConfig(rw); w.opts(nil)(o) }
 	f := s.start(c, cfg)
 	rw.fixture = f
-	w.requestWorld = rw
+	w.ownerWorld = rw
 	w.sendWild(wildGrant(w.port, w.fixedPort, randA, randB))
 	w.waitServing(fixedOpen, fixedLink)
 	if err := f.blue.Map(ownerUID, mustName(t, randA), w.port); err != nil {
@@ -590,7 +590,7 @@ func TestRestoredMappingAccountLookedFirst(t *testing.T) {
 	f.stop()
 
 	// While blue was down, svc's number passed to another name.
-	moved := strings.Replace(requestPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
+	moved := strings.Replace(ownerPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
 	w.accounts.Store(&moved)
 	g := s.start(c, cfg)
 	rw.fixture = g
@@ -889,7 +889,7 @@ func TestAccountsLook(t *testing.T) {
 		t.Fatalf("account file read again: %v, %v", w.mapped(), w.blue.Serving())
 	}
 	w.getOK(t, randA)
-	moved := strings.Replace(requestPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
+	moved := strings.Replace(ownerPasswd(), "svc:x:1001:", "svc2:x:1001:", 1)
 	w.accounts.Store(&moved)
 	p.accountsLook()
 	if len(w.mapped()) != 0 {

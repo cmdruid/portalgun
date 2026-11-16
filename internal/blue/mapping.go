@@ -13,7 +13,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/key"
 	"github.com/cmdruid/portalgun/internal/names"
-	pending "github.com/cmdruid/portalgun/internal/request"
 )
 
 // The random names of a wildcard and their mappings (SPEC §5, and §8
@@ -551,7 +550,7 @@ func decodeMappings(b []byte) ([]mapping, error) {
 		if err != nil || n.String() != r.Name || (i > 0 && r.Name <= doc.Mappings[i-1].Name) {
 			return nil, errMappingsFile
 		}
-		if r.Port < grant.MinBlockPort || r.Port > grant.MaxBlockPort || !pending.ValidAsker(r.Owner) {
+		if r.Port < grant.MinBlockPort || r.Port > grant.MaxBlockPort || !validOwner(r.Owner) {
 			return nil, errMappingsFile
 		}
 		out = append(out, mapping{name: n, port: r.Port, owner: r.Owner})
@@ -561,4 +560,10 @@ func decodeMappings(b []byte) ([]mapping, error) {
 		return nil, errMappingsFile
 	}
 	return out, nil
+}
+
+// validOwner reports whether a can be a mapping's owner: grant's rule of an
+// account, and a name that is neither "root" nor "nobody".
+func validOwner(a grant.Account) bool {
+	return grant.ValidAccount(a) == nil && a.Name != "root" && a.Name != "nobody"
 }

@@ -12,9 +12,6 @@ import (
 // spelling of each request is accepted.
 func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"names"}`))
-	f.Add([]byte(`{"request":"pending"}`))
-	f.Add([]byte(`{"request":"pending","name":"wiki.example.test"}`))
-	f.Add([]byte(`{"request": "pending"}`))
 	f.Add([]byte(`{"request": "names"}`))
 	f.Add([]byte(`{"request":"n` + `\` + `u0061mes"}`))
 	f.Add([]byte(`{}`))
@@ -32,13 +29,6 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"link-revoke","name":"wiki.example.test","id":"` + sampleID + `0"}`))
 	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test"}`))
 	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test","name":"a"}`))
-	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"link"}`))
-	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":65536,"mode":"open"}`))
-	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"static"}`))
-	f.Add([]byte(`{"request":"register","name":"wiki.example.test","mode":"link","port":8080}`))
-	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"link","uid":0}`))
-	f.Add([]byte(`{"request":"register-cancel","name":"wiki.example.test"}`))
-	f.Add([]byte(`{"request":"register-cancel","name":"wiki.example.test","port":1}`))
 	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":20001}`))
 	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":0}`))
 	f.Add([]byte(`{"request":"map","port":20001,"name":"abcdefghijkmnpq2.apps.example.test"}`))
@@ -57,20 +47,10 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"key-revoke","name":"wiki.example.test","id":"` + sampleID + `0"}`))
 	f.Add([]byte(`{"request":"key-revoke-all","name":"wiki.example.test"}`))
 	f.Add([]byte(`{"request":"key-revoke-all","name":"wiki.example.test","name":"a"}`))
-	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"key"}`))
-	for _, s := range registerSeeds {
-		f.Add([]byte(s))
-	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := ParseRequest(b)
 		if bytes.Equal(b, []byte(`{"request":"names"}`)) {
 			if err != nil || r.Kind != RequestNames {
-				t.Fatal("the accepted spelling was refused")
-			}
-			return
-		}
-		if bytes.Equal(b, []byte(`{"request":"pending"}`)) {
-			if err != nil || r.Kind != RequestPending {
 				t.Fatal("the accepted spelling was refused")
 			}
 			return
@@ -80,12 +60,8 @@ func FuzzParseRequest(f *testing.F) {
 		}
 		// Whatever is accepted is a request for a valid name, and is byte
 		// for byte what its constructor writes.
-		// Only a register or register-cancel request may have no name.
-		if !r.Name.IsZero() || (r.Kind != RequestRegister && r.Kind != RequestRegisterCancel) {
-			n, perr := names.Parse(r.Name.String())
-			if perr != nil || n != r.Name {
-				t.Fatalf("accepted %q with a name that is not valid", b)
-			}
+		if n, perr := names.Parse(r.Name.String()); perr != nil || n != r.Name {
+			t.Fatalf("accepted %q with a name that is not valid", b)
 		}
 		var again []byte
 		switch r.Kind {
@@ -100,22 +76,8 @@ func FuzzParseRequest(f *testing.F) {
 			again = LinkRevokeRequest(r.Name, r.ID)
 		case RequestLinkRevokeAll:
 			again = LinkRevokeAllRequest(r.Name)
-		case RequestRegister:
-			if !registerShapeOK(r.Name, int64(r.Port), r.Socket, r.Mode, r.Route) {
-				t.Fatalf("accepted %q with a port, socket, mode or route out of bounds", b)
-			}
-			again = RegisterRequestFor(r.Name, r.Port, r.Socket, r.Mode, r.Route)
-		case RequestRegisterCancel:
-			if (r.ID == "") == r.Name.IsZero() {
-				t.Fatalf("accepted %q with both or neither of a name and an id", b)
-			}
-			if r.ID != "" {
-				again = RegisterCancelByIDRequest(r.ID)
-			} else {
-				again = RegisterCancelRequest(r.Name)
-			}
 		case RequestMap:
-			if r.Port < 1 || r.Port > 65535 || r.Mode != "" {
+			if r.Port < 1 || r.Port > 65535 {
 				t.Fatalf("accepted %q with a port out of bounds", b)
 			}
 			again = MapRequest(r.Name, r.Port)

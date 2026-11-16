@@ -309,7 +309,6 @@ func overviewForNames() blue.Overview {
 		TunnelUp: true,
 		Grant:    &blue.GrantSummary{Serial: 3, Signed: 1_800_000_000, Expires: 1_802_592_000},
 		Self:     selfAcct,
-		Zone:     "example.test",
 		Names: []blue.NameState{
 			{Name: "a.example.test", Mode: grant.ModeOpen, Port: 8080, Served: true, HasOwner: true, OwnerUID: ownerAcct},
 			{Name: "b.example.test", Mode: grant.ModeKey, Socket: "api", Served: true, HasOwner: true, OwnerUID: ownerAcct},
@@ -333,8 +332,6 @@ func namesAs(t *testing.T, uid uint32) result {
 			switch r.Kind {
 			case control.RequestNames:
 				return answer(namesAnswer(overviewForNames(), c.UID).Marshal())
-			case control.RequestPending:
-				return answer(pendingAnswer(nil).Marshal())
 			}
 			return nil
 		},

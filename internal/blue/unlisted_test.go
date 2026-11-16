@@ -207,12 +207,11 @@ func TestUnlistedOwnerJudged(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase M"): a grant whose wildcard has no
 // account (format 2, an issuer of its own) gives nobody random names to map,
-// lets nobody ask for a chosen name under the wildcard, keeps no mapping,
+// keeps no mapping,
 // and still serves its unlisted portal as its own account's; blue accepts
 // it and answers without failing.
 func TestNilWildcardAccount(t *testing.T) {
 	g := doorGrant(nil, doorEntry(grant.ModeLink, 8080, &doorAcct))
-	tunnel := mustName(t, testTunnel)
 	pw := []byte(passwdSample)
 	for _, caller := range []uint32{wildAcct.UID, doorAcct.UID, 1100} {
 		if v := mayMap(g, caller, selfUID, pw); v != mapNotAllowed {
@@ -227,14 +226,6 @@ func TestNilWildcardAccount(t *testing.T) {
 	}
 	if mappingKept(g, mapping{name: mustName(t, randA), port: 20000, owner: grant.Account{Name: "hive", UID: 1100}}) {
 		t.Error("a mapping kept under a wildcard with no account")
-	}
-	for _, a := range []grant.Account{wildAcct, doorAcct, {Name: "hive", UID: 1100}} {
-		if requestable(mustName(t, "chosen."+hiveBase), tunnel, g, a) {
-			t.Errorf("%s may ask for a chosen name under a wildcard with no account", a.Name)
-		}
-	}
-	if !requestable(mustName(t, "app.example.test"), tunnel, g, doorAcct) {
-		t.Error("a name under the zone is no longer requestable")
 	}
 
 	f := startFixture(t, fixtureOpts{config: func(c *Config) {
@@ -251,9 +242,6 @@ func TestNilWildcardAccount(t *testing.T) {
 	}
 	if err := f.blue.Map(1100, mustName(t, randA), 20000); !errors.Is(err, ErrMapNotAllowed) {
 		t.Errorf("map: %v; want ErrMapNotAllowed", err)
-	}
-	if _, err := f.blue.Register(wildAcct.UID, mustName(t, "chosen."+hiveBase), 8080, grant.ModeOpen); !errors.Is(err, ErrRequestName) {
-		t.Errorf("a request for a chosen name: %v; want ErrRequestName", err)
 	}
 	if _, err := f.blue.Links(doorAcct.UID, mustName(t, doorFixed)); err != nil {
 		t.Errorf("the unlisted portal's own account: %v", err)

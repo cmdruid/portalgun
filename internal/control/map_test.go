@@ -24,7 +24,7 @@ func TestMapRequestSpelling(t *testing.T) {
 	}
 	// Proves SPEC §10: the map request in its one spelling is accepted, with its port.
 	r, err := ParseRequest([]byte(mapGood))
-	if err != nil || r.Kind != RequestMap || r.Name != n || r.Port != 20001 || r.Mode != "" || r.ID != "" {
+	if err != nil || r.Kind != RequestMap || r.Name != n || r.Port != 20001 || r.ID != "" {
 		t.Fatalf("parsed %+v, %v", r, err)
 	}
 	// Proves SPEC §10: the ends of the port's range are accepted; the block is the service's to judge.

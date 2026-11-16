@@ -132,8 +132,6 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 		return cmdLink(ctx, args[1:], stdin, stdout, stderr)
 	case "key":
 		return cmdKey(ctx, args[1:], stdin, stdout, stderr)
-	case "ask":
-		return cmdAsk(ctx, args[1:], stdout, stderr)
 	case "map":
 		return cmdMap(ctx, args[1:], stdout, stderr)
 	case "unmap":
@@ -475,8 +473,6 @@ func controlHandler(b *blue.Blue) control.Handler {
 		switch r.Kind {
 		case control.RequestNames:
 			return answer(namesAnswer(b.Overview(), c.UID).Marshal())
-		case control.RequestPending:
-			return answer(pendingAnswer(b.MyRequests(c.UID)).Marshal())
 		case control.RequestLinkNew:
 			return linkNewAnswer(b, c, r)
 		case control.RequestLinkList:
@@ -529,10 +525,6 @@ func controlHandler(b *blue.Blue) control.Handler {
 				return keyRefusalFor(err)
 			}
 			return answer(v.Marshal())
-		case control.RequestRegister:
-			return registerAnswer(b, c, r)
-		case control.RequestRegisterCancel:
-			return cancelAnswer(b, c, r)
 		case control.RequestMap:
 			return mapAnswer(b, c, r)
 		case control.RequestUnmap:
@@ -672,11 +664,9 @@ func refusal(reason string) []byte {
 }
 
 // namesAnswer is the names answer for the caller, an account number: the
-// names showsName admits, and nothing in place of the others; a name's
-// request identifier only as blue.NameState.RequestFor gives it to the
-// caller, never the field itself.
+// names showsName admits, and nothing in place of the others.
 func namesAnswer(o blue.Overview, caller uint32) *control.Names {
-	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}, Zone: o.Zone}
+	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}}
 	if o.TunnelUp {
 		n.Tunnel = control.TunnelUp
 	}
@@ -687,8 +677,7 @@ func namesAnswer(o blue.Overview, caller uint32) *control.Names {
 		if !showsName(caller, o.Self, s) {
 			continue
 		}
-		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone, Unlisted: s.Door,
-			Request: s.RequestFor(caller, o.Self)}
+		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone, Unlisted: s.Door}
 		if s.CertificateExpires > 0 {
 			e.Certificate, e.Expires = control.CertificateValid, s.CertificateExpires
 		}

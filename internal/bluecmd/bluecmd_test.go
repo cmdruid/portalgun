@@ -14,7 +14,6 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/control"
-	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -224,7 +223,6 @@ func stubNames() *control.Names {
 			{Name: "wiki.example.test", Mode: "link", Port: 8081, Certificate: control.CertificateNone},
 			{Name: "zdoorzdoorzdoorzdoorzdoorz.example.test", Mode: "link,key", Socket: "hidden", Certificate: control.CertificateNone, Unlisted: true},
 		},
-		Zone: "example.test",
 	}
 }
 
@@ -232,16 +230,13 @@ func stubNames() *control.Names {
 // service over its control socket and prints the tunnel's state, the grant
 // and each portal, with the column headed ACCESS and the access words
 // public and link+key, an unlisted portal marked as such, and nothing after
-// the table when the caller has no pending request (L-23).
+// the table (L-23).
 func TestPortalsPrintsTable(t *testing.T) {
 	path := sockPath(t)
 	s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
 		switch r.Kind {
 		case control.RequestNames:
 			b, _ := stubNames().Marshal()
-			return b
-		case control.RequestPending:
-			b, _ := (&control.Pending{Requests: []control.PendingInfo{}}).Marshal()
 			return b
 		}
 		return nil
@@ -255,9 +250,9 @@ func TestPortalsPrintsTable(t *testing.T) {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
 	flat := strings.Join(strings.Fields(r.stdout), " ")
-	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE KIND REQUEST",
+	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE KIND",
 		"app.example.test public 8080 yes valid until 2027-01-21T", "wiki.example.test link 8081 no none",
-		"link+key socket hidden no none unlisted -", "wiki.example.test link 8081 no none - -"} {
+		"link+key socket hidden no none unlisted", "wiki.example.test link 8081 no none -"} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("output lacks %q:\n%s", want, r.stdout)
 		}
@@ -268,89 +263,7 @@ func TestPortalsPrintsTable(t *testing.T) {
 		}
 	}
 	if strings.Contains(r.stdout, "requests") {
-		t.Fatalf("no request is pending, but output has a requests part:\n%s", r.stdout)
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): after the portals, `portals`
-// prints the caller's own pending requests, each with the first 8 digits of
-// its identifier, the name or `unlisted`, the destination, the access word,
-// the route or `-` and when it lapses; an older daemon's answer, with no
-// identifier, shows `-` there; one that does not understand the request
-// leaves the output as the table alone (C-5).
-func TestPortalsPendingRequests(t *testing.T) {
-	route := &grant.Route{Path: "/hook", Methods: []string{"GET", "POST"}, MaxBody: 5}
-	shaped, _ := (&control.Pending{Requests: []control.PendingInfo{
-		{Name: "", ID: "0123456789abcdef0123456789abcdef", Socket: "notes", Mode: control.ModeKey, Route: route, Expires: 1_800_604_800},
-		{Name: "a.example.test", ID: "fedcba9876543210fedcba9876543210", Port: 8080, Mode: control.ModeOpen, Expires: 1_800_604_801},
-	}}).Marshal()
-	two, _ := (&control.Pending{Requests: []control.PendingInfo{
-		{Name: "a.example.test", Port: 8080, Mode: control.ModeOpen, Expires: 1_800_604_800},
-		{Name: "b.a.example.test", Port: 8081, Mode: control.ModeLink, Expires: 1_800_604_801},
-	}}).Marshal()
-	older, _ := (&control.Refusal{Refused: control.ReasonNotUnderstood}).Marshal()
-	for _, c := range []struct {
-		what    string
-		pending []byte
-		want    []string
-		without string
-	}{
-		{"new-shaped", shaped, []string{"requests", "REQUEST PORTAL DESTINATION ACCESS ROUTE LAPSES",
-			"01234567 unlisted socket notes key GET,POST /hook 2027-01-22T", "fedcba98 a.example.test port 8080 public - 2027-01-22T"}, ""},
-		{"older daemon's pending", two, []string{"requests", "- a.example.test port 8080 public - 2027-01-22T", "- b.a.example.test port 8081 link - 2027-01-22T"}, ""},
-		{"older daemon", older, nil, "requests"},
-	} {
-		path := sockPath(t)
-		s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
-			if r.Kind == control.RequestPending {
-				return c.pending
-			}
-			b, _ := stubNames().Marshal()
-			return b
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := runMain(t, "portals", "--control", path)
-		s.Close()
-		if r.code != 0 {
-			t.Fatalf("%s: exit %d: %s", c.what, r.code, r.stderr)
-		}
-		flat := strings.Join(strings.Fields(r.stdout), " ")
-		for _, w := range c.want {
-			if !strings.Contains(flat, w) {
-				t.Errorf("%s: output lacks %q:\n%s", c.what, w, r.stdout)
-			}
-		}
-		if c.without != "" && strings.Contains(r.stdout, c.without) {
-			t.Errorf("%s: output holds %q:\n%s", c.what, c.without, r.stdout)
-		}
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): the portals table's last column,
-// REQUEST, shows the first 8 digits of the identifier of the request a
-// portal was granted from, and `-` when the answer has none (C-5).
-func TestPortalsShowsTheRequestOfAPortal(t *testing.T) {
-	n := stubNames()
-	n.Names[2].Request = "0123456789abcdef0123456789abcdef"
-	path := sockPath(t)
-	s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
-		if r.Kind == control.RequestPending {
-			b, _ := (&control.Pending{Requests: []control.PendingInfo{}}).Marshal()
-			return b
-		}
-		b, _ := n.Marshal()
-		return b
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	r := runMain(t, "portals", "--control", path)
-	flat := strings.Join(strings.Fields(r.stdout), " ")
-	if r.code != 0 || !strings.Contains(flat, "link+key socket hidden no none unlisted 01234567") || !strings.Contains(flat, "wiki.example.test link 8081 no none - -") || strings.Contains(r.stdout, "0123456789") {
-		t.Fatalf("exit %d:\n%s", r.code, r.stdout)
+		t.Fatalf("output has a requests part:\n%s", r.stdout)
 	}
 }
 

@@ -309,9 +309,9 @@ func TestGrantUnsavedRecordsNewest(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
-// on 2026-11-14): while a grant in force is not recorded, a mapping and a
-// request, which must be saved first, are still refused as not saved.
-func TestGrantUnsavedMapAndRegisterRefused(t *testing.T) {
+// on 2026-11-14): while a grant in force is not recorded, a mapping, which
+// must be saved first, is still refused as not saved.
+func TestGrantUnsavedMapRefused(t *testing.T) {
 	var fail atomic.Bool
 	w := startMaps(t, failingAll(&fail))
 	fail.Store(true)
@@ -323,16 +323,5 @@ func TestGrantUnsavedMapAndRegisterRefused(t *testing.T) {
 	}
 	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != ErrMapNotSaved {
 		t.Fatalf("map: %v", err)
-	}
-
-	var failR atomic.Bool
-	r := startRequests(t, failingAll(&failR))
-	r.listen(8080, ownerUID)
-	failR.Store(true)
-	r.sendGrant(static(linkHost, grant.ModeLink, 8080))
-	serial = r.serial
-	testutil.Eventually(t, within, "the grant in force", func() bool { return r.blue.Status().Grant.Serial == serial })
-	if _, err := r.blue.Register(ownerUID, mustName(t, "a.example.test"), 8080, grant.ModeLink); err != ErrRequestNotSaved {
-		t.Fatalf("register: %v", err)
 	}
 }

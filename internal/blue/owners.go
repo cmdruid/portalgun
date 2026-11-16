@@ -2,13 +2,14 @@ package blue
 
 import (
 	"context"
+	"errors"
 	"github.com/cmdruid/portalgun/internal/names"
 	"net/netip"
 	"time"
 )
 
 // Whose a destination is, as blue's other rules ask it (SPEC §8, "Proposed:
-// the owner is checked at every connection"): register and map ask the
+// the owner is checked at every connection"): map asks the
 // question every forwarded connection asks (ownedDialer), on a connection
 // opened for the purpose; the account file is looked at every
 // AccountsEvery for the mappings' accounts. Nothing is ended or held by
@@ -33,8 +34,13 @@ func (p *portal) checkDialer() ownedDialer {
 	return ownedDialer{dial: dial, peerOf: p.peerOf(), now: time.Now, after: machineAfter, connectWait: p.cfg.PortWait}
 }
 
-// portYours is the rule of who may ask for a name for a port, or map a
-// random name to it (SPEC §6, "A name's account"): blue connects to
+// ErrPortNotYours: the caller's socket did not take blue's connection to
+// 127.0.0.1 on the port (another account's did, or nothing did, or none
+// accepted it in time), or blue could not ask the kernel to know.
+var ErrPortNotYours = errors.New("blue: another account, or none, takes connections to 127.0.0.1 on that port")
+
+// portYours is the rule of who may map a random name to a port (SPEC §6,
+// "A name's account"): blue connects to
 // 127.0.0.1 on the port and the other end of that connection must be
 // accepted by asker's process (ownedDialer.open). The connection is closed
 // having carried nothing. It returns true, or false and the reason.

@@ -54,9 +54,6 @@ type Names struct {
 	// Names are the names of the grant in force, strictly ascending. Never
 	// nil in a valid answer; written as [] when empty.
 	Names []Name `json:"names"`
-	// Zone is the zone blue judges a request's name by: a valid name in its
-	// one spelling. Optional: left out by an older daemon (phase L, L-27).
-	Zone string `json:"zone,omitempty"`
 }
 
 // Grant identifies the grant in force. Times are seconds since 1970.
@@ -88,10 +85,6 @@ type Name struct {
 	// Unlisted is true for a name that is not listed to other accounts.
 	// Optional: left out when false, and by an older daemon (L-27).
 	Unlisted bool `json:"unlisted,omitempty"`
-	// Request is the identifier (32 lower-case hexadecimal digits) of the
-	// request this portal was granted from, shown only to its owner.
-	// Optional: left out when there is none, and by an older daemon.
-	Request string `json:"request,omitempty"`
 }
 
 // Validate checks n: Tunnel is up or down; a grant has a serial number of
@@ -100,18 +93,11 @@ type Name struct {
 // valid name in its one spelling, Mode is open, link, key or link,key,
 // at most one of Port (1 to 65535) and Socket (a label of lower-case
 // letters, digits and hyphens, at most 63 bytes, not starting or ending
-// with a hyphen) is set, a Zone that is present is a valid name in its one
-// spelling, and Certificate is valid with an expiry time after 0, or none
+// with a hyphen) is set, and Certificate is valid with an expiry time after 0, or none
 // without one.
 func (n *Names) Validate() error {
 	if n == nil || (n.Tunnel != TunnelUp && n.Tunnel != TunnelDown) || n.Names == nil {
 		return ErrAnswer
-	}
-	if n.Zone != "" {
-		z, err := names.Parse(n.Zone)
-		if err != nil || z.String() != n.Zone {
-			return ErrAnswer
-		}
 	}
 	if g := n.Grant; g != nil {
 		if g.Serial < 1 || g.Signed < 0 || g.Expires <= g.Signed {
@@ -137,9 +123,6 @@ func (n *Names) Validate() error {
 			return ErrAnswer
 		}
 		if e.Port < 0 || e.Port > 65535 || (e.Socket != "" && !socketLabel(e.Socket)) {
-			return ErrAnswer
-		}
-		if e.Request != "" && !hexID(e.Request) {
 			return ErrAnswer
 		}
 		switch e.Certificate {
@@ -289,19 +272,6 @@ const (
 	// ReasonPortNotYours: the socket that takes connections to
 	// 127.0.0.1 on the port is not the caller's.
 	ReasonPortNotYours = "port not yours"
-	// ReasonPortNotAllowed: the port is a privileged one.
-	ReasonPortNotAllowed = "port not allowed"
-	// ReasonNameNotAllowed: the name is not valid for this machine, is
-	// reserved, or is already served.
-	ReasonNameNotAllowed = "name not allowed"
-	// ReasonNameAskedFor: the name already has a pending request.
-	ReasonNameAskedFor = "name already asked for"
-	// ReasonTooManyRequests: the caller, or the machine, has as many pending
-	// requests as it may.
-	ReasonTooManyRequests = "too many requests"
-	// ReasonNoSuchRequest: the caller has no pending request for that
-	// name. Said alike whether there is none or it is another account's.
-	ReasonNoSuchRequest = "no such request"
 	// ReasonNotRandomName: the name is not a random name of the grant in
 	// force. Told only to the wildcard's account, root and the service's
 	// own account.
@@ -314,22 +284,6 @@ const (
 	ReasonNoSuchKey = "no such key"
 	// ReasonTooManyKeys: the name has its most keys.
 	ReasonTooManyKeys = "too many keys"
-	// ReasonUnlistedPublic: an unlisted portal may not have public access.
-	ReasonUnlistedPublic = "unlisted public"
-	// ReasonRouteNotAllowed: the route is missing, is given without key
-	// access, or is not valid.
-	ReasonRouteNotAllowed = "route not allowed"
-	// ReasonNoWildcard: an unlisted portal was asked for and the grant in
-	// force has no wildcard.
-	ReasonNoWildcard = "no wildcard"
-	// ReasonSocketNotAllowed: the socket's name is not valid.
-	ReasonSocketNotAllowed = "socket not allowed"
-	// ReasonSocketNotYours: the socket is not the caller's, or nothing of
-	// the caller's accepts connections on it.
-	ReasonSocketNotYours = "socket not yours"
-	// ReasonSocketNotNamed: the socket's name is not the caller's account
-	// name, or that name and a hyphen and more.
-	ReasonSocketNotNamed = "socket not named after your account"
 )
 
 // Refusal is the answer to a request that is refused.
@@ -342,12 +296,9 @@ func validReason(s string) bool {
 	case ReasonNotUnderstood, ReasonTooLarge, ReasonNotAdmitted, ReasonNoAnswer,
 		ReasonTooManyConns, ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved,
 		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink,
-		ReasonPortNotYours, ReasonPortNotAllowed, ReasonNameNotAllowed,
-		ReasonNameAskedFor, ReasonTooManyRequests, ReasonNoSuchRequest,
+		ReasonPortNotYours,
 		ReasonNotRandomName, ReasonPortOutsideBlock, ReasonPortOtherName,
-		ReasonNoSuchKey, ReasonTooManyKeys, ReasonUnlistedPublic,
-		ReasonRouteNotAllowed, ReasonNoWildcard, ReasonSocketNotAllowed,
-		ReasonSocketNotYours, ReasonSocketNotNamed:
+		ReasonNoSuchKey, ReasonTooManyKeys:
 		return true
 	}
 	return false
@@ -479,78 +430,6 @@ func ParseLinkRevoked(b []byte) (*LinkRevoked, error) {
 		return nil, ErrAnswer
 	}
 	return r, nil
-}
-
-// Registered is the answer to the register request: the request's
-// identifier.
-type Registered struct {
-	Registered string `json:"registered"`
-}
-
-// Validate checks r: the identifier is 32 lower-case hexadecimal digits.
-func (r *Registered) Validate() error {
-	if r == nil || !hexID(r.Registered) {
-		return ErrAnswer
-	}
-	return nil
-}
-
-// Marshal validates r and returns it in its one spelling.
-func (r *Registered) Marshal() ([]byte, error) {
-	if err := r.Validate(); err != nil {
-		return nil, err
-	}
-	return marshal(r)
-}
-
-// ParseRegistered reads a register answer, accepting it only if it is at
-// most MaxAnswer bytes, valid, and byte for byte what Marshal writes.
-func ParseRegistered(b []byte) (*Registered, error) {
-	r := new(Registered)
-	if err := parseStrict(b, r); err != nil {
-		return nil, err
-	}
-	again, err := r.Marshal()
-	if err != nil || !bytes.Equal(again, b) {
-		return nil, ErrAnswer
-	}
-	return r, nil
-}
-
-// Cancelled is the answer to the register-cancel request.
-type Cancelled struct {
-	// Cancelled is always true: a refusal is a different answer.
-	Cancelled bool `json:"cancelled"`
-}
-
-// Validate checks c: cancelled is true.
-func (c *Cancelled) Validate() error {
-	if c == nil || !c.Cancelled {
-		return ErrAnswer
-	}
-	return nil
-}
-
-// Marshal validates c and returns it in its one spelling.
-func (c *Cancelled) Marshal() ([]byte, error) {
-	if err := c.Validate(); err != nil {
-		return nil, err
-	}
-	return marshal(c)
-}
-
-// ParseCancelled reads a register-cancel answer, as ParseRegistered reads
-// a register answer.
-func ParseCancelled(b []byte) (*Cancelled, error) {
-	c := new(Cancelled)
-	if err := parseStrict(b, c); err != nil {
-		return nil, err
-	}
-	again, err := c.Marshal()
-	if err != nil || !bytes.Equal(again, b) {
-		return nil, ErrAnswer
-	}
-	return c, nil
 }
 
 // Mapped is the answer to the map request.
@@ -833,105 +712,4 @@ func parseStrict(b []byte, v any) error {
 		return ErrAnswer
 	}
 	return nil
-}
-
-// MaxPending is the most requests a pending answer holds: blue holds at
-// most sixteen in all.
-const MaxPending = 16
-
-// PendingInfo is one of the caller's pending requests in a pending answer.
-// Expires is when it lapses, in seconds since 1970.
-type PendingInfo struct {
-	// Name is the name asked for; empty for an unlisted portal (always
-	// written).
-	Name string `json:"name"`
-	// ID is the request's identifier, 32 lower-case hexadecimal digits.
-	// Optional: left out by an older daemon; required for an unlisted
-	// portal.
-	ID string `json:"id,omitempty"`
-	// Port is the service's port, 1 to 65535; left out, and 0, when the
-	// service is on a socket.
-	Port int `json:"port,omitempty"`
-	// Socket is the service's socket name; left out when it is on a port.
-	// Exactly one of Port and Socket is set.
-	Socket string `json:"socket,omitempty"`
-	// Mode is ModeOpen, ModeLink, ModeKey or ModeLinkKey.
-	Mode string `json:"mode"`
-	// Route is the route of a mode with key access; left out otherwise.
-	Route   *grant.Route `json:"route,omitempty"`
-	Expires int64        `json:"expires"`
-}
-
-// Pending is the answer to the pending request: the caller's own pending
-// requests, or all of them for root and blue's own account (L-24).
-type Pending struct {
-	// Requests are strictly ascending by (name, id); never nil in a valid
-	// answer, written as [] when empty; at most MaxPending.
-	Requests []PendingInfo `json:"requests"`
-}
-
-// Validate checks p: Requests is not nil and has at most MaxPending
-// entries, strictly ascending by (name, id) (an older daemon's answer,
-// ascending by name with no ids, is so); each name is empty or valid in its
-// one spelling, an id is empty or 32 lower-case hexadecimal digits, a name
-// that is empty comes with an id and a mode that is not open, exactly one
-// of port (1 to 65535) and socket (grant.ValidSocketName) is set, each mode
-// is one of the four, a route is present exactly when the mode has key
-// access and passes grant.CheckRoute, and each lapse time is after 0.
-func (p *Pending) Validate() error {
-	if p == nil || p.Requests == nil || len(p.Requests) > MaxPending {
-		return ErrAnswer
-	}
-	for i, q := range p.Requests {
-		if q.Name != "" {
-			n, err := names.Parse(q.Name)
-			if err != nil || n.String() != q.Name {
-				return ErrAnswer
-			}
-		}
-		if q.ID != "" && !hexID(q.ID) {
-			return ErrAnswer
-		}
-		if i > 0 {
-			b := p.Requests[i-1]
-			if q.Name < b.Name || (q.Name == b.Name && q.ID <= b.ID) {
-				return ErrAnswer
-			}
-		}
-		m := grant.Mode(q.Mode)
-		if !m.Known() || q.Expires <= 0 || (q.Name == "" && (q.ID == "" || m == grant.ModeOpen)) {
-			return ErrAnswer
-		}
-		if (q.Port != 0) == (q.Socket != "") ||
-			(q.Port != 0 && (q.Port < 1 || q.Port > 65535)) ||
-			(q.Socket != "" && !grant.ValidSocketName(q.Socket)) {
-			return ErrAnswer
-		}
-		if grant.CheckRoute(m, q.Route) != nil {
-			return ErrAnswer
-		}
-	}
-	return nil
-}
-
-// Marshal validates p and returns it in its one spelling.
-func (p *Pending) Marshal() ([]byte, error) {
-	if err := p.Validate(); err != nil {
-		return nil, err
-	}
-	return marshal(p)
-}
-
-// ParsePending reads a pending answer, accepting it only if it is at most
-// MaxAnswer bytes, valid, and byte for byte what Marshal writes.
-func ParsePending(b []byte) (*Pending, error) {
-	p := new(Pending)
-	if err := parseStrict(b, p); err != nil {
-		return nil, err
-	}
-	again, err := p.Marshal()
-	if err != nil || !bytes.Equal(again, b) {
-		return nil, ErrAnswer
-	}
-	return p, nil
 }

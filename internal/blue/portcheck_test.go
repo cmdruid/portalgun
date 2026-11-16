@@ -18,8 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -171,57 +169,6 @@ func TestOpeningQueueFull(t *testing.T) {
 	t.Logf("a full queue after %d connections: %v %q in %v", len(held), c != nil, why, time.Since(start))
 	if c != nil || (why != ownedReasonNoTaker && why != ownedReasonUnaccepted) {
 		t.Errorf("own number: %v, %q; want refused", c != nil, why)
-	}
-}
-
-// Proves SPEC §6 (review of phase B): blue makes its connection and asks
-// the kernel without the lock that the acceptance of grants and the making
-// of links take: a link is made while a request's connection is still being
-// made.
-func TestRegisterLeavesJudgeFree(t *testing.T) {
-	dialling, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	free := func() { once.Do(func() { close(release) }) }
-	var w *requestWorld
-	w = startRequests(t, func(o *fixtureOpts) {
-		base := o.config
-		o.config = func(c *Config) {
-			base(c)
-			c.DialPort = func(ctx context.Context, port int) (net.Conn, error) {
-				close(dialling)
-				<-release
-				return w.dial(ctx, port)
-			}
-		}
-	})
-	t.Cleanup(free)
-	w.listen(8080, ownerUID)
-	done := make(chan error, 1)
-	go func() {
-		_, err := w.blue.Register(ownerUID, mustName(t, "a.example.test"), 8080, grant.ModeLink)
-		done <- err
-	}()
-	<-dialling
-	made := make(chan error, 1)
-	go func() {
-		_, err := w.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions())
-		made <- err
-	}()
-	var linkErr error
-	testutil.Eventually(t, within, "a link made while the request's connection is made", func() bool {
-		select {
-		case linkErr = <-made:
-			return true
-		default:
-			return false
-		}
-	})
-	free()
-	if linkErr != nil {
-		t.Fatalf("the link: %v", linkErr)
-	}
-	if err := <-done; err != nil {
-		t.Fatalf("the request: %v", err)
 	}
 }
 

@@ -222,8 +222,8 @@ func TestSocketDirProtectedSymlinks(t *testing.T) {
 		if d := look(); d == nil || d.ok || d.reason != sockpath.ErrSymlinks.Error() {
 			t.Errorf("%s: %+v", tc.what, d)
 		}
-		// Proves SPEC §6 ("Proposed for phase M"): a socket is neither asked for nor served while the setting is not 1.
-		if ok, why := p.socketYours("svc", s.me); ok || why != sockReasonDir {
+		// Proves SPEC §6 ("Proposed for phase M"): a socket is not served while the setting is not 1.
+		if ok, why := socketYours(p, "svc", s.me); ok || why != sockReasonDir {
 			t.Errorf("%s: socketYours %v, %q", tc.what, ok, why)
 		}
 		if c, why := p.socketDialer(time.Now, machineAfter).open(context.Background(), "svc", s.me, true); c != nil || why != sockReasonDir {

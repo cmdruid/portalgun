@@ -39,7 +39,7 @@ func TestHelp(t *testing.T) {
 	if r.code != 0 || r.stdout != groupedUsage+"\n" || r.stderr != "" {
 		t.Fatalf("help: exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
-	for _, c := range []string{"setup", "wildcard-issuer", "run", "portals", "ask", "key", "link", "map", "unmap", "help"} {
+	for _, c := range []string{"setup", "wildcard-issuer", "run", "portals", "key", "link", "map", "unmap", "help"} {
 		r := runMain(t, "help", c)
 		if r.code != 0 || r.stdout != "usage: "+formsOf(c)+"\n" || r.stderr != "" || formsOf(c) == "" {
 			t.Errorf("help %s: exit %d, %q, %q", c, r.code, r.stdout, r.stderr)
@@ -68,7 +68,6 @@ func TestOldWordsAreRefused(t *testing.T) {
 	for _, args := range [][]string{
 		{"portals", "--socket", "x"},
 		{"run", "--socket", "x"},
-		{"ask", "--name", "a", "--to", "port:8080", "--access", "link", "--socket", "x"},
 		{"key", "new", "wiki.example.test", "--socket", "x"},
 		{"key", "list", "wiki.example.test", "--socket", "x"},
 		{"key", "revoke", "wiki.example.test", id, "--socket", "x"},
@@ -104,7 +103,6 @@ func TestUsageErrorShowsTheCommandsForms(t *testing.T) {
 		{[]string{"setup"}, "setup"},
 		{[]string{"wildcard-issuer"}, "wildcard-issuer"},
 		{[]string{"run", "extra"}, "run"},
-		{[]string{"ask"}, "ask"},
 	} {
 		r := runMain(t, c.args...)
 		if r.code != 2 || r.stdout != "" || r.stderr != "usage: "+formsOf(c.cmd)+"\n" {

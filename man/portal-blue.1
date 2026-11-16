@@ -14,12 +14,6 @@ portal\-blue \- the private machine's program for portalgun
 .B portal\-blue run [\-\-state \fIdir\fB] [\-\-control \fIpath\fB]
 .B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
 .B portal\-blue portals [\-\-control \fIpath\fB]
-.B portal\-blue ask \-\-to port:\fIn\fB|socket:\fIname\fB
-.B "           \-\-access public|link|key|link+key"
-.B "           [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
-.B "           [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB]"
-.B "           [\-\-max\-body \fIbytes\fB] [\-\-control \fIpath\fB]"
-.B portal\-blue ask \-\-cancel \fIid\fB [\-\-control \fIpath\fB]
 .B portal\-blue key new \fIportal\fB [\-\-ttl \fIduration\fB]
 .B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB]"
 .B "           [\-\-control \fIpath\fB]"
@@ -65,9 +59,7 @@ group
 .BR portal\-blue .
 Within that,
 .B portals
-and
-.B ask
-work for any caller admitted, and the
+works for any caller admitted, and the
 .B link
 and
 .B key
@@ -110,7 +102,7 @@ three groups, one line each, on standard error and exits with status 2:
 .B "set\-up, once"
 (setup and wildcard\-issuer),
 .B "every day"
-(portals, ask, key, link, map and unmap) and
+(portals, key, link, map and unmap) and
 .B upkeep
 (run).
 .B help
@@ -225,35 +217,6 @@ service's own account.
 It prints
 .B no portals
 when there are none.
-A further column, the last, is headed
-.BR REQUEST :
-for a portal that was granted from a request of its account it holds the
-first 8 digits of the request's identifier, so that an account can see which
-request became which portal; it holds
-.B \-
-for any other portal and for every portal of an older service.
-.IP
-After the table it prints the caller's own pending requests (see
-.BR ask ),
-one to a line: the first 8 digits of the identifier, the portal or
-.BR unlisted ,
-the destination
-.RB ( "port \fIn\fB" " or " "socket \fIname\fB" ),
-the access, the route
-.RI ( "METHODS path" ,
-or
-.B \-
-when there is none) and the time it lapses; root and
-the service's own account see every account's.
-It prints nothing there when there are none.
-.TP
-.B ask \-\-to port:\fIn\fB|socket:\fIname\fB \-\-access public|link|key|link+key
-Asks the admin for a portal.
-It is described under ASKING FOR A PORTAL.
-.TP
-.B ask \-\-cancel \fIid
-Withdraws a pending request of this account, by 8 or more digits of its
-identifier.
 .TP
 .B link new \fIportal
 Makes a link for a portal with
@@ -795,7 +758,7 @@ Blue looks at a socket's file and then connects to it, and the connection
 follows a link; the setting keeps blue from following a link another account
 puts in the file's place.
 While it is anything else, or cannot be read, the directory does not pass
-and no socket destination is served or can be asked for.
+and no socket destination is served.
 .PP
 .SS Unlisted portals
 An unlisted portal is not listed:
@@ -875,194 +838,6 @@ Register passkeys for your own name only.
 .IP \(bu 3
 A site that must not trust the others at all needs a registered domain of its
 own.
-.SH ASKING FOR A PORTAL
-An account on this machine can ask the admin for a portal for a service it
-runs.
-It takes three steps: the account asks, the admin approves, and the account
-makes a key or a link and uses it.
-.PP
-.nf
-.B portal\-blue ask \-\-name app \-\-to port:8080 \-\-access link
-.B portal\-blue ask \-\-to socket:notes \-\-access key \-\-route GET,POST:/hook
-.B portal\-blue ask \-\-cancel 0123abcd
-.fi
-.PP
-.B 1. Ask.
-.B \-\-to
-is
-.BI port: n
-or
-.BI socket: name
-and must be given, with
-.BR \-\-access ,
-which is
-.BR public ,
-.BR link ,
-.B key
-or
-.BR link+key .
-.B \-\-name
-is one label, and the portal is that label directly under this machine's
-zone, which the service tells the command: here
-.BR app.example.test .
-Two labels, such as
-.BR new.apps ,
-ask for a portal under the machine's wildcard, which only the wildcard's
-account may.
-More than two labels are refused.
-If the service does not tell its zone, it is an older version: restart it.
-.PP
-With no
-.B \-\-name
-the request is for an unlisted portal: the admin's approval makes a random
-name of 26 characters under the machine's wildcard, which only this account
-(and root and the service's own account) is told of.
-An unlisted portal is never public: its name is not a credential, so
-.B public
-is refused with it.
-The machine must have a wildcard; if it has none the service says so.
-.PP
-.B \-\-route
-is required exactly when the access has key
-.RB ( key
-or
-.BR link+key ),
-and refused otherwise.
-It is
-.IB METHODS : path
-where the text before the first colon is one or more of DELETE, GET, HEAD,
-OPTIONS, PATCH, POST and PUT joined by commas, and the rest is the one path
-the key may reach, beginning with a slash.
-.B \-\-max\-body
-is the largest request body, in bytes, from 0 to 16777216, and is allowed
-only with key access; it is one mebibyte (1048576) when not given.
-.PP
-Who may ask: any account that the control socket admits, except root, the
-.B nobody
-account and the account that portal\-blue itself runs as, and one that does
-not have exactly
-one entry in the machine's account file.
-Blue records who asked, by name and by number, from the kernel.
-.PP
-The port rule: blue refuses the request unless the asking account is the one
-accepting connections on the port.
-Blue connects to 127.0.0.1 on the port, as it does when it forwards, sends
-nothing, and asks the kernel about the other end of that one connection: it
-must be accepted by a process of the asking account.
-A socket listening on another address of the port is not judged: only the
-one that takes blue's own connection to 127.0.0.1 is.
-A port where nothing takes the connection within two seconds is refused.
-Until the service accepts the connection, the kernel does not say whose it
-is, so a service that does not accept it within a second is refused too.
-So an account can ask only for a service it is running, and cannot have a
-portal pointed at another account's service.
-The port must be from 1024 to 65535.
-.PP
-The socket rule: a socket asked for is named after the account that asks.
-Its name is exactly the account's name, or the account's name, a hyphen and
-more
-.RB ( notes ,
-.BR notes\-api ),
-and is not named, in the same way, after another account of the machine
-whose name is longer: with accounts
-.B www
-and
-.BR www\-data ,
-.B www
-may ask for
-.B www
-and
-.BR www\-x ,
-but not for
-.B www\-data
-or
-.BR www\-data\-x ,
-which are
-.BR www\-data 's.
-Only the account whose service is listening on that socket in the sockets
-directory, with the file its own and open to portal\-blue's group, can ask
-for a portal for it; blue asks the kernel which process accepts, and root's
-never counts.
-The admin's own
-.B open
-may name any valid socket; only a request has this rule.
-.PP
-The same rules hold for every request to a portal that has an account, for as
-long as it is served: see
-.BR "THE OWNER OF A PORT" .
-.PP
-The portal must be one label directly under this machine's zone, and not
-reserved, not the label of the machine's wildcard, not a name the machine
-already holds and not shaped like an unlisted portal's random name.
-The account of the machine's wildcard may also ask for a fixed portal under
-it, one label directly under the wildcard's label, such as
-.BR new.apps.example.test ;
-no other account may.
-Once approved it is served at once, under the wildcard's certificate.
-.PP
-Limits: one pending request for a portal, and one for a destination from an
-account; at most four pending requests for an account and sixteen in all.
-A request over a limit is refused and says which.
-A request lapses on blue after seven days unless it is approved or withdrawn
-first.
-.PP
-On success the command prints
-.BR "requested \fIportal\fB: \fIidentifier" ,
-or
-.B "requested an unlisted portal: \fIidentifier"
-on standard output.
-On standard error it says what comes next: that the admin sees the request
-with
-.B "portalgun requests"
-and approves it with
-.BR "portalgun approve \fImachine\fB/\fIfirst 8 digits" ,
-and that it lapses in seven days.
-Nothing is served until then.
-Blue sends the request to the admin host at once in its signed report.
-.B portals
-lists the caller's pending requests until then.
-.PP
-.B 2. The admin approves.
-On the admin host,
-.B "portalgun requests"
-shows the request and
-.B "portalgun approve"
-does what
-.B "portalgun open"
-would do with its values, the account included.
-When the grant that holds the portal with that account arrives, blue serves
-it and drops the request.
-The account then owns the portal, and
-.B portals
-shows the request's first 8 digits beside it.
-A request the admin does not want is left alone or dismissed, and lapses.
-.PP
-.B 3. Make a key or a link.
-For a
-.B link
-portal the account makes links with
-.BR "link new" .
-For a portal with key access it runs
-.BR "portal\-blue key new \fIsocket name\fB" ,
-naming the socket (or the port, or the portal), and the command prints the
-whole address, with the key and the route's path.
-How long a key may live is set by the admin when the request is approved,
-never by the account.
-.PP
-.B ask \-\-cancel
-withdraws a request, and prints
-.BR "request \fIdigits\fB withdrawn" .
-It takes 8 or more digits (up to 32), in lower-case hexadecimal, of the
-request's identifier, and looks for them among this account's own pending
-requests, as
-.B portals
-lists them.
-If exactly one request begins with those digits it is withdrawn.
-If none does, or more than one, the command says only that no single request
-matches.
-A request is not withdrawn by its name.
-An account can withdraw only its own requests; root and the account that
-portal\-blue itself runs as can withdraw anyone's.
 .SH A SECOND AUTHORITY FOR THE WILDCARD
 A machine has one certificate authority and one account there, chosen at
 .BR setup ,
@@ -1110,8 +885,7 @@ A random name is served only while it is mapped:
 .fi
 .PP
 Only the wildcard's account can map, and only to a port in the block on
-which its own service takes connections, by the port rule of
-.BR ask :
+which its own service takes connections:
 blue connects to 127.0.0.1 on the port and sends nothing, and the socket
 that takes the connection must be that account's.
 A port that another name of the machine leads to is refused.
@@ -1279,7 +1053,7 @@ and at the service's log.
 .TP
 .I /var/lib/portal\-blue
 The state directory: the keys, the certificates, the grant in force, the
-links and sessions, the pending requests and the mappings of random names.
+links and sessions and the mappings of random names.
 It belongs to the service's account alone, mode 0700.
 Links are kept as hashes, so reading it does not give a link.
 .TP

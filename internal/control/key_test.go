@@ -85,12 +85,6 @@ func TestKeyRequests(t *testing.T) {
 	if _, err := ParseRequest(append(KeyListRequest(n), bytes.Repeat([]byte(" "), MaxRequest)...)); err == nil {
 		t.Error("accepted an oversize key request")
 	}
-	// Proves SPEC §6 ("Proposed for phase K"), digest rules K-70: register stays open or link only.
-	for _, m := range []string{ModeKey, ModeLinkKey} {
-		if _, err := ParseRequest(RegisterRequest(n, 8080, m)); err == nil {
-			t.Errorf("register accepted mode %q", m)
-		}
-	}
 }
 
 func TestKeyMadeSpelling(t *testing.T) {

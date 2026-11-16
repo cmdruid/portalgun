@@ -138,9 +138,6 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 		p.log.Warn(logGrantUnsaved, "serial", g.Serial)
 		p.alarmCondition(alarmMemory, memoryUnsaved, true, p.clock.Elapsed())
 	}
-	// A request for a name the grant now serves has arrived (SPEC §6), under
-	// judge, so that none is made for it meanwhile.
-	p.dropGranted(g)
 	// Every mapping the new grant does not keep ends (SPEC §8): the random
 	// name, the wildcard or its account gone, or the port out of the block.
 	// The caller closes their connections (applyGrant, sweepConns).

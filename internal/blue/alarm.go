@@ -28,9 +28,6 @@ const (
 	// not be read at start ("keys unread": blue started with no keys) or a
 	// change to the keys could not be saved ("keys unsaved").
 	alarmKeys = "keys"
-	// alarmRequests is raised when the requests file could not be read at
-	// start ("requests unread"): blue started with no pending requests.
-	alarmRequests = "requests"
 	// alarmMappings is raised when the mappings file could not be read at
 	// start ("mappings unread"), or an ending of a mapping could not be
 	// saved ("mappings unsaved").
@@ -316,11 +313,6 @@ func (p *portal) alarmKeys(detail string) {
 	p.alarmEventAs(alarmKeys+" "+detail, alarmKeys, detail)
 }
 
-// alarmRequests raises the requests alarm with detail (requestsUnread).
-func (p *portal) alarmRequests(detail string) {
-	p.alarmEventAs(alarmRequests+" "+detail, alarmRequests, detail)
-}
-
 // alarmMappings raises the mappings alarm with detail (mappingsUnread,
 // mappingsUnsaved); each detail has its own rate.
 func (p *portal) alarmMappings(detail string) {
@@ -561,7 +553,6 @@ func (p *portal) checkAlarms() {
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)
 	p.alarmPokeLinks()
-	p.alarmPoke(alarmRequests + " " + requestsUnread)
 	p.alarmPokeKind(alarmMappings)
 	p.alarmPokeKind(alarmOwner)
 	p.alarmPokeKind(alarmKeys)

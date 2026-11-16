@@ -76,7 +76,7 @@ func resolveStub(t *testing.T, list []control.Name, answer func(control.Request)
 	path := sockPath(t)
 	var mu sync.Mutex
 	var got []control.Request
-	n, err := (&control.Names{Tunnel: control.TunnelUp, Names: list, Zone: "example.test"}).Marshal()
+	n, err := (&control.Names{Tunnel: control.TunnelUp, Names: list}).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}

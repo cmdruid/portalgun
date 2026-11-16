@@ -25,7 +25,6 @@ func stubPortals(t *testing.T) []byte {
 			{Name: "api.example.test", Mode: control.ModeKey, Port: 9090, Served: true, Certificate: control.CertificateNone},
 			{Name: "wiki.example.test", Mode: control.ModeLink, Port: 8080, Served: true, Certificate: control.CertificateNone},
 		},
-		Zone: "example.test",
 	}).Marshal()
 	if err != nil {
 		t.Fatal(err)

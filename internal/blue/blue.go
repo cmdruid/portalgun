@@ -111,8 +111,7 @@ type Config struct {
 	// no longer live, closes the connections of the sessions that ended so,
 	// and saves the links if they changed, a session's last activity
 	// included (SPEC §6: saved at least once a minute). They are saved once
-	// more when Run ends. The same pass removes the requests for names
-	// that have lapsed (seven days by blue's time). Zero means 15 seconds.
+	// more when Run ends. Zero means 15 seconds.
 	LinksEvery time.Duration
 	// AccountsEvery is how often blue reads the account file for the
 	// mappings' accounts (SPEC §8, "Proposed: the owner is checked at every
@@ -567,15 +566,6 @@ func New(cfg Config) (*Blue, error) {
 // saves the links if they changed, sessions' last activity included.
 // NewLink, Links, RevokeLink and RevokeLinks are the control socket's link
 // requests.
-//
-// Requests for names (SPEC §6, "A name's account"). Register and
-// CancelRequest are the control socket's register and register-cancel.
-// Pending requests are kept in the state directory, each saved before it
-// is made, and carried in every report; a report follows at once when one
-// is made, withdrawn, lapses (seven days by blue's time, found by the pass
-// every LinksEvery) or arrives (a grant accepted that serves its name). A
-// requests file that cannot be read at start raises the alarm ("requests
-// unread") and blue starts with none.
 //
 // Certificates. For each name it serves, blue obtains a certificate from the
 // Authority, with the given profile, answering the TLS-ALPN challenge through

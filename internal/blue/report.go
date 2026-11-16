@@ -34,7 +34,6 @@ type reportInput struct {
 	grant, statement *grant.Held
 	certs            []grant.Certificate // one for each certificate kept, in any order
 	links            []grant.LinkCount   // one for each link name served, in any order
-	requests         []grant.Request     // the pending requests, in any order
 	served           []grant.Served      // each name served, in any order
 	mapped           []grant.Mapped      // each mapping, in any order
 }
@@ -95,8 +94,6 @@ func makeReport(in reportInput) *grant.Report {
 	r.Links = append(r.Links, in.links...)
 	slices.SortFunc(r.Links, func(a, b grant.LinkCount) int { return strings.Compare(a.Name, b.Name) })
 	r.Links = slices.CompactFunc(r.Links, func(a, b grant.LinkCount) bool { return a.Name == b.Name })
-	r.Requests = append(r.Requests, in.requests...)
-	slices.SortFunc(r.Requests, func(a, b grant.Request) int { return strings.Compare(a.ID, b.ID) })
 	r.Served = append(r.Served, in.served...)
 	slices.SortFunc(r.Served, func(a, b grant.Served) int { return strings.Compare(a.Name, b.Name) })
 	r.Served = slices.CompactFunc(r.Served, func(a, b grant.Served) bool { return a.Name == b.Name })
@@ -194,9 +191,7 @@ func (p *portal) currentReport() *grant.Report {
 	// clock's precision, as the store judges them; lmu is taken after mu
 	// was let go.
 	links := p.linkCounts(g, p.timeNow())
-	// The pending requests, under rmu alone.
-	requests := p.requestList()
-	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links, requests: requests,
+	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links,
 		served: servedList(view{g: g, x: x}), mapped: mappedList(x)})
 }
 

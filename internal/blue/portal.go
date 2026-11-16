@@ -19,7 +19,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/key"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
-	pending "github.com/cmdruid/portalgun/internal/request"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
@@ -171,26 +170,6 @@ type portal struct {
 	// so that a save that would write the same is not made.
 	linksSaved [32]byte
 
-	// rmu guards requests, the pending requests for names, with
-	// requestsSaved and requestsFailing. In the order judge, wmu, mu, lmu,
-	// rmu it comes last, and it is a leaf: nothing else is taken while it
-	// is held (blue's time, the account file and the kernel's answers are
-	// read before it). Register takes it under judge, so that no name is
-	// asked for while a grant that may hold it is judged. The write of the
-	// requests file is done under it, so that one change is saved at a
-	// time and a request is made only once saved.
-	rmu      sync.Mutex
-	requests *pending.Store
-	// requestsSaved is the hash of the requests as last saved (or read at
-	// start); requestsFailing says the last save failed, so that a failure
-	// that keeps on is logged once.
-	requestsSaved   [32]byte
-	requestsFailing bool
-	// foreignSaid holds the identifiers of the pending requests that a
-	// grant put on another account's entry, as the log has said them
-	// (dropGranted), so that each is said once; only those still pending.
-	foreignSaid map[string]bool
-
 	// mmu guards mappingsSaved and the writes of the mappings file, and
 	// extra is replaced only under it. It is taken only under judge, so
 	// that what it changes is judged against a grant that does not change
@@ -320,7 +299,6 @@ func newPortal(cfg Config) (*portal, error) {
 	p.accessKeys = p.loadKeys()
 	p.keysSaved = encodedHash(p.accessKeys.Encode())
 	p.endUnservedKeys()
-	p.loadRequests()
 	p.loadMappings()
 	p.checkClock()
 	return p, nil

@@ -28,8 +28,6 @@ func (c Config) linksEvery() time.Duration {
 // linksLoop is the periodic pass over the links, for the whole of Run, every
 // LinksEvery until ctx ends (linksPass), with the keys' (keysPass), the
 // record of a grant or statement not yet recorded (recordPass) and the
-// requests'
-// (requestsPass).
 func (p *portal) linksLoop(ctx context.Context) {
 	t := time.NewTicker(p.cfg.linksEvery())
 	defer t.Stop()
@@ -44,7 +42,6 @@ func (p *portal) linksLoop(ctx context.Context) {
 		failing.note(p, p.linksPass())
 		keysFailing.note(p, p.keysPass())
 		p.recordPass()
-		p.requestsPass()
 	}
 }
 
