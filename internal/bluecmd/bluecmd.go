@@ -662,7 +662,9 @@ func refusal(reason string) []byte {
 }
 
 // namesAnswer is the names answer for the caller, an account number: the
-// names showsName admits, and nothing in place of the others.
+// names showsName admits, and nothing in place of the others; a name's
+// request identifier only as blue.NameState.RequestFor gives it to the
+// caller, never the field itself.
 func namesAnswer(o blue.Overview, caller uint32) *control.Names {
 	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}, Zone: o.Zone}
 	if o.TunnelUp {
@@ -675,7 +677,8 @@ func namesAnswer(o blue.Overview, caller uint32) *control.Names {
 		if !showsName(caller, o.Self, s) {
 			continue
 		}
-		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone, Unlisted: s.Door}
+		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone, Unlisted: s.Door,
+			Request: s.RequestFor(caller, o.Self)}
 		if s.CertificateExpires > 0 {
 			e.Certificate, e.Expires = control.CertificateValid, s.CertificateExpires
 		}

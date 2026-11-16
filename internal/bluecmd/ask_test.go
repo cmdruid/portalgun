@@ -468,6 +468,18 @@ func TestRequestRefusalFor(t *testing.T) {
 		{blue.ErrNoSuchRequest, control.ReasonNoSuchRequest},
 		// Proves SPEC §10: a mode blue does not know is a request not understood.
 		{blue.ErrRequestMode, control.ReasonNotUnderstood},
+		// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal asked for with public access is "unlisted public".
+		{blue.ErrRequestUnlistedPublic, control.ReasonUnlistedPublic},
+		// Proves SPEC §6 ("Proposed for phase M"): a route missing, unwanted or not valid is "route not allowed".
+		{blue.ErrRequestRoute, control.ReasonRouteNotAllowed},
+		// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal on a machine with no wildcard is "no wildcard".
+		{blue.ErrRequestNoWildcard, control.ReasonNoWildcard},
+		// Proves SPEC §6 ("Proposed for phase M"): a socket name that is not valid is "socket not allowed".
+		{blue.ErrRequestSocket, control.ReasonSocketNotAllowed},
+		// Proves SPEC §6 ("Proposed for phase M"): a socket not named after the asker's account is "socket not named after your account".
+		{blue.ErrSocketNotNamed, control.ReasonSocketNotNamed},
+		// Proves SPEC §6 ("Proposed for phase M"): a socket the asker's process does not serve is "socket not yours".
+		{blue.ErrSocketNotYours, control.ReasonSocketNotYours},
 	} {
 		got, err := control.ParseRefusal(requestRefusalFor(c.err))
 		if err != nil || got.Refused != c.want {

@@ -349,20 +349,32 @@ func answerFailed(out []byte, cancel bool, stderr io.Writer) int {
 	return fail(stderr, "the service's answer is not in the accepted form")
 }
 
-// registerAnswer asks blue for a name as the caller the kernel named, and
+// registerAnswer asks blue for a portal as the caller the kernel named, and
 // answers with the request's identifier or the refusal blue's error maps
-// to.
+// to. Every register request goes through blue's Ask, an old-shaped one (a
+// name, a port, open or link, no route) too: Ask judges it by Register's
+// rules in Register's order, and adds only phase M's rule that an account
+// has at most one pending request for each destination. So a request is
+// judged by one set of rules whichever portal-blue sent it.
 func registerAnswer(b *blue.Blue, c control.Caller, r control.Request) []byte {
-	id, err := b.Register(c.UID, r.Name, r.Port, grant.Mode(r.Mode))
+	id, err := b.Ask(c.UID, blue.AskSpec{Name: r.Name, Port: r.Port, Socket: r.Socket, Mode: grant.Mode(r.Mode), Route: r.Route})
 	if err != nil {
 		return requestRefusalFor(err)
 	}
 	return answer((&control.Registered{Registered: id}).Marshal())
 }
 
-// cancelAnswer withdraws a request as the caller the kernel named.
+// cancelAnswer withdraws a request as the caller the kernel named: by its
+// identifier when the request gives one, else by its name (as an older
+// portal-blue asks).
 func cancelAnswer(b *blue.Blue, c control.Caller, r control.Request) []byte {
-	if err := b.CancelRequest(c.UID, r.Name); err != nil {
+	var err error
+	if r.ID != "" {
+		err = b.CancelRequestByID(c.UID, r.ID)
+	} else {
+		err = b.CancelRequest(c.UID, r.Name)
+	}
+	if err != nil {
 		return requestRefusalFor(err)
 	}
 	return answer((&control.Cancelled{Cancelled: true}).Marshal())
@@ -390,6 +402,18 @@ func requestRefusalFor(err error) []byte {
 		return refusal(control.ReasonNotSaved)
 	case errors.Is(err, blue.ErrNoSuchRequest):
 		return refusal(control.ReasonNoSuchRequest)
+	case errors.Is(err, blue.ErrRequestUnlistedPublic):
+		return refusal(control.ReasonUnlistedPublic)
+	case errors.Is(err, blue.ErrRequestRoute):
+		return refusal(control.ReasonRouteNotAllowed)
+	case errors.Is(err, blue.ErrRequestNoWildcard):
+		return refusal(control.ReasonNoWildcard)
+	case errors.Is(err, blue.ErrRequestSocket):
+		return refusal(control.ReasonSocketNotAllowed)
+	case errors.Is(err, blue.ErrSocketNotNamed):
+		return refusal(control.ReasonSocketNotNamed)
+	case errors.Is(err, blue.ErrSocketNotYours):
+		return refusal(control.ReasonSocketNotYours)
 	}
 	return nil
 }

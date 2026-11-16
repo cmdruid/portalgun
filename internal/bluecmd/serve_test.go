@@ -29,6 +29,45 @@ func TestNamesAnswerCarriesZoneAndUnlisted(t *testing.T) {
 	}
 }
 
+// The names answer carries the request identifier of a portal granted from
+// a request only to the accounts RequestFor admits.
+func TestNamesAnswerRequestOnlyToItsOwner(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	o := blue.Overview{TunnelUp: true, Self: 900, Zone: "example.test", Names: []blue.NameState{
+		// A name every account sees, carrying an id as a hostile or mistaken
+		// grant could: the field is still shown only to its owner.
+		{Name: "a.example.test", Mode: grant.ModeLink, Port: 8080, HasOwner: true, OwnerUID: 1001, Request: id},
+		{Name: "b.example.test", Mode: grant.ModeKey, Socket: "alice-api", Door: true, HasOwner: true, OwnerUID: 1001, Request: id},
+	}}
+	for _, c := range []struct {
+		caller uint32
+		want   string
+		names  int
+	}{
+		// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal's request id is shown to its owner.
+		{1001, id, 2},
+		// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal's request id is shown to root.
+		{0, id, 2},
+		// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal's request id is shown to blue's own account.
+		{900, id, 2},
+		// Proves SPEC §6 ("Proposed for phase M"): another account is never shown a portal's request id.
+		{1002, "", 1},
+	} {
+		n := namesAnswer(o, c.caller)
+		if _, err := n.Marshal(); err != nil {
+			t.Fatal(err)
+		}
+		if len(n.Names) != c.names {
+			t.Fatalf("caller %d: %d names, want %d", c.caller, len(n.Names), c.names)
+		}
+		for _, e := range n.Names {
+			if e.Request != c.want {
+				t.Errorf("caller %d, %s: request %q, want %q", c.caller, e.Name, e.Request, c.want)
+			}
+		}
+	}
+}
+
 // Proves SPEC §9 ("Proposed for phase L"): the pending answer lists the
 // requests ascending by name, each lapsing a lapse after it was made, and
 // an empty list is [] (L-24).
