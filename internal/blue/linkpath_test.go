@@ -20,7 +20,6 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
-	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
@@ -89,21 +88,17 @@ func (s *linkService) last(t *testing.T) seenRequest {
 // as an open one, from one service.
 type linkWorld struct {
 	*fixture
-	svc      *linkService
-	accounts atomic.Pointer[string]
+	svc *linkService
 }
 
 func startLinks(t *testing.T, more func(*fixtureOpts)) *linkWorld {
 	t.Helper()
 	w := &linkWorld{svc: &linkService{}}
-	p := passwdSample
-	w.accounts.Store(&p)
 	srv := httptest.NewServer(w.svc)
 	t.Cleanup(srv.Close)
 	port := servicePort(t, srv)
 	o := fixtureOpts{config: func(c *Config) {
 		c.OwnUID = selfUID
-		c.AccountFile = func() ([]byte, error) { return []byte(*w.accounts.Load()), nil }
 		c.ReportSoon = 10 * time.Millisecond
 	}}
 	if more != nil {
@@ -117,13 +112,11 @@ func startLinks(t *testing.T, more func(*fixtureOpts)) *linkWorld {
 	return w
 }
 
-// newLink makes a link as blue's own account and returns it and its token.
-func (w *linkWorld) newLink(t *testing.T) (LinkMade, string) {
+// newLink makes a link of linkHost, as the admin does, lists it in a new
+// grant, and returns it and its token.
+func (w *linkWorld) newLink(t *testing.T) (linkMade, string) {
 	t.Helper()
-	m, err := w.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
+	m, _ := w.makeLink(t, linkHost, link.DefaultOptions())
 	prefix := "https://" + linkHost + link.Path + "?t="
 	if !strings.HasPrefix(m.URL, prefix) || len(m.URL) != len(prefix)+link.SecretLen {
 		t.Fatalf("link of the wrong form (%d bytes)", len(m.URL))
@@ -340,8 +333,8 @@ func TestLinkExchange(t *testing.T) {
 					t.Fatalf("log line repeats a secret or the request: %s", l)
 				}
 			}
-			if !logged(w.log, "link made", "link="+made.ID) || !logged(w.log, "session made", "link="+made.ID, "session="+session) {
-				t.Fatal("the link made and the session made are not logged by their identifiers")
+			if !logged(w.log, "session made", "link="+made.ID, "session="+session) {
+				t.Fatal("the session made is not logged by its identifiers")
 			}
 			if !logged(w.log, "request answered by blue", "status=403", "reason=spent") {
 				t.Fatal("the spent link's reason is not logged")
@@ -625,52 +618,9 @@ func TestLinkNoSessionClosesConnection(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: who may make a link, through blue itself: the name's
-// account, root and blue's own account; a bystander, and the owner's number
-// once the account file gives it to another name, are told only that they
-// may not; root learns when a name is not a link name.
-func TestNewLinkWho(t *testing.T) {
-	w := startLinks(t, nil)
-	app, www := mustName(t, linkHost), mustName(t, openHost)
-	for _, c := range []struct {
-		caller uint32
-		n      names.Name
-		want   error
-	}{
-		// Proves SPEC §6: the name's account may make its links.
-		{ownerUID, app, nil},
-		// Proves SPEC §6: root may make links for a link name.
-		{0, app, nil},
-		// Proves SPEC §6: blue's own account may make links for a link name.
-		{selfUID, app, nil},
-		// Proves SPEC §6: a bystander may not, and is told only that.
-		{1002, app, ErrLinkNotAllowed},
-		// Proves SPEC §6: a bystander asking about an open name is told only that it may not.
-		{1002, www, ErrLinkNotAllowed},
-		// Proves SPEC §6: root asking about an open name is told it is not a link name in force.
-		{0, www, ErrNotLinkName},
-		// Proves SPEC §6: blue's own account asking about an unknown name is told it is not a link name in force.
-		{selfUID, mustName(t, "nope.example.test"), ErrNotLinkName},
-		// Proves SPEC §6: an owner asking about an unknown name is told only that it may not.
-		{ownerUID, mustName(t, "nope.example.test"), ErrLinkNotAllowed},
-	} {
-		if _, err := w.blue.NewLink(c.caller, c.n, link.DefaultOptions()); !errors.Is(err, c.want) {
-			t.Errorf("caller %d, %s: %v; want %v", c.caller, c.n, err, c.want)
-		}
-	}
-	moved := "root:x:0:0::/:/bin/sh\nnewcomer:x:1001:1001::/:/bin/sh\n"
-	w.accounts.Store(&moved)
-	if _, err := w.blue.NewLink(ownerUID, app, link.DefaultOptions()); !errors.Is(err, ErrLinkNotAllowed) {
-		t.Fatalf("owner's number given to another: %v", err)
-	}
-	if !logged(w.log, "link refused", "name="+linkHost, "account=svc", "uid=1001") {
-		t.Fatal("the refusal of an account whose number moved is not logged")
-	}
-}
-
-// Proves SPEC §6 (Proposed, "when blue cannot save its state"): a link that
-// cannot be saved is not made, and a confirmation that cannot be saved
-// counts no use, makes no session, and is told to try later (503).
+// Proves SPEC §6 (Proposed, "when blue cannot save its state"): a
+// confirmation that cannot be saved counts no use, makes no session, and is
+// told to try later (503).
 func TestLinkNotSaved(t *testing.T) {
 	var failing atomic.Bool
 	w := startLinks(t, func(o *fixtureOpts) {
@@ -683,12 +633,6 @@ func TestLinkNotSaved(t *testing.T) {
 			}
 		}
 	})
-	app := mustName(t, linkHost)
-	failing.Store(true)
-	if _, err := w.blue.NewLink(selfUID, app, link.DefaultOptions()); !errors.Is(err, ErrLinkNotSaved) {
-		t.Fatalf("NewLink with a failing write: %v", err)
-	}
-	failing.Store(false)
 	made, token := w.newLink(t)
 	w.showPage(t, linkHost, token)
 	c := w.browser(linkHost, false)
@@ -708,25 +652,6 @@ func TestLinkNotSaved(t *testing.T) {
 	}
 	if resp, _ := send(t, c, "POST", "https://"+linkHost+link.Path, "t="+token, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("confirm: %d", resp.StatusCode)
-	}
-}
-
-// failingReader is a source of random bytes that has none.
-type failingReader struct{}
-
-func (failingReader) Read([]byte) (int, error) { return 0, errors.New("no entropy") }
-
-// Proves SPEC §6: without random bytes no link is made.
-func TestLinkNoRandom(t *testing.T) {
-	w := startLinks(t, func(o *fixtureOpts) {
-		prev := o.config
-		o.config = func(c *Config) { prev(c); c.Rand = failingReader{} }
-	})
-	if _, err := w.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions()); !errors.Is(err, ErrLinkNotSaved) {
-		t.Fatalf("NewLink without random bytes: %v", err)
-	}
-	if !logged(w.log, "link not made", "reason=no random bytes") {
-		t.Fatal("the true reason is not logged")
 	}
 }
 
@@ -801,19 +726,23 @@ func TestLinkExpiryClockSetBack(t *testing.T) {
 	}
 }
 
-// Proves SPEC §10: blue's report counts the live links and sessions of each
-// link name it serves, and no open name.
+// Proves SPEC §6 ("Proposed for phase N"): blue's report has a row for
+// each link the grant in force lists, with the uses its record holds and
+// its live sessions, and none for anything else; links_from is absent while
+// blue's record of links was never lost.
 func TestLinkReportCounts(t *testing.T) {
 	w := startLinks(t, nil)
-	_, token := w.newLink(t)
-	w.waitReport("one link, no session", func(r *grant.Report) bool {
-		return len(r.Links) == 1 && r.Links[0] == grant.LinkCount{Name: linkHost, Links: 1, Sessions: 0}
+	made, token := w.newLink(t)
+	w.waitReport("one link, no use, no session", func(r *grant.Report) bool {
+		return len(r.Links) == 1 && r.Links[0] == grant.LinkUse{ID: made.ID} && r.LinksFrom == 0
 	})
 	w.showPage(t, linkHost, token)
 	send(t, w.browser(linkHost, false), "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	w.waitReport("the link spent, one session", func(r *grant.Report) bool {
-		return len(r.Links) == 1 && r.Links[0] == grant.LinkCount{Name: linkHost, Links: 0, Sessions: 1}
+		return len(r.Links) == 1 && r.Links[0] == grant.LinkUse{ID: made.ID, Used: 1, Sessions: 1}
 	})
+	w.dropLink(linkHost, made.ID)
+	w.waitReport("no row for a link not listed", func(r *grant.Report) bool { return len(r.Links) == 0 })
 }
 
 // Proves SPEC §6 and §7: links and sessions outlive a restart of blue, and
@@ -833,11 +762,7 @@ func TestLinksSurviveRestart(t *testing.T) {
 	f := s.start(c, cfg)
 	f.sendGrant(e)
 	f.waitServing(linkHost)
-	made, err := f.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := made.URL[len(made.URL)-link.SecretLen:]
+	_, token := f.makeLink(t, linkHost, link.DefaultOptions())
 	for _, p := range []string{s.dir.Path(), filepath.Join(s.dir.Path(), linksFile)} {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -848,8 +773,8 @@ func TestLinksSurviveRestart(t *testing.T) {
 		}
 	}
 	saved, err := os.ReadFile(filepath.Join(s.dir.Path(), linksFile))
-	if err != nil || bytes.Contains(saved, []byte(token)) || !bytes.Contains(saved, []byte(made.ID)) {
-		t.Fatal("the links file holds the token, or not the link")
+	if err != nil || bytes.Contains(saved, []byte(token)) {
+		t.Fatal("the links file holds the token")
 	}
 	f.stop()
 
@@ -862,32 +787,5 @@ func TestLinksSurviveRestart(t *testing.T) {
 	resp, _ := send(t, (&linkWorld{fixture: g}).browser(linkHost, false), "POST", "https://"+linkHost+link.Path, "t="+token, nil)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("a link made before the restart: %d", resp.StatusCode)
-	}
-}
-
-// Proves SPEC §6: a links file that does not decode is logged, blue starts
-// with no links, and the file is left alone until a change is saved.
-func TestLinksFileNotValid(t *testing.T) {
-	s := newSameRed(t)
-	if err := s.dir.Write(linksFile, []byte("not a store")); err != nil {
-		t.Fatal(err)
-	}
-	f := s.start(testutil.NewClock(time.Now()), func(o *fixtureOpts) {
-		o.config = func(c *Config) { c.OwnUID = selfUID }
-	})
-	if f.log.count("the links file is not valid; starting with no links") != 1 {
-		t.Fatal("the file that does not decode is not logged")
-	}
-	if b, _ := os.ReadFile(filepath.Join(s.dir.Path(), linksFile)); string(b) != "not a store" {
-		t.Fatal("the file was changed before any link was made")
-	}
-	f.sendGrant(static(linkHost, grant.ModeLink, 8080))
-	f.waitServing(linkHost)
-	if _, err := f.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions()); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(s.dir.Path(), linksFile))
-	if _, err := link.Decode(b); err != nil {
-		t.Fatal("the file was not replaced by the first change")
 	}
 }

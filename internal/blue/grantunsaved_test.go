@@ -2,14 +2,12 @@ package blue
 
 import (
 	"bytes"
-	"errors"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/key"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
@@ -50,14 +48,16 @@ func recordedSerial(t *testing.T, p *portal) int64 {
 
 // Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
 // on 2026-11-14): with nothing in the state directory writable, a grant that
-// raises a link name's generation, removes a name and adds one takes effect
-// at once: the ended session's cookie no longer works and its WebSocket is
-// closed, the removed name is no longer served, the added name is served,
-// the report holds the new serial and no refusal, and "memory unsaved" is
-// raised and delivered; the memory file still records the old grant. A grant
-// with a lower serial than the unsaved one in force is refused. Making a
-// link and counting a link's use are still refused. Once saving works, the
-// next pass records the grant, the log says so and the alarm's cause clears.
+// no longer lists a link name's links, removes a name and adds one takes
+// effect at once: the ended session's cookie no longer works and its
+// WebSocket is closed, the removed name is no longer served, the added name
+// is served, the report holds the new serial and no refusal, and "memory
+// unsaved" is raised and delivered; the memory file still records the old
+// grant. A grant with a lower serial than the unsaved one in force is
+// refused. While the grant in force is not recorded, no link is confirmed
+// (SPEC §6, "Proposed for phase N", V-6), with the one page for a link that
+// cannot be used. Once saving works, the next pass records the grant, the
+// log says so, the alarm's cause clears, and the link is confirmed.
 func TestGrantUnsavedTakesEffect(t *testing.T) {
 	var fail atomic.Bool
 	w := startLife(t, failingAll(&fail))
@@ -76,8 +76,8 @@ func TestGrantUnsavedTakesEffect(t *testing.T) {
 	p := w.blue.impl
 
 	fail.Store(true)
-	next := entriesWith(w.entries, linkHostB, func(e *grant.Entry) bool { e.Generation = 2; return true })
-	next = entriesWith(next, openHost, func(*grant.Entry) bool { return false })
+	w.forgetLinks(linkHostB)
+	next := entriesWith(w.entries, openHost, func(*grant.Entry) bool { return false })
 	next = append(next, static(added, grant.ModeOpen, w.entries[2].Port))
 	w.sendAccepted(t, next, nil)
 
@@ -122,12 +122,17 @@ func TestGrantUnsavedTakesEffect(t *testing.T) {
 		t.Fatal("the lower serial displaced the grant in force")
 	}
 
-	// Proves SPEC §6 ("Before phase B is built", item 9, as changed by the
-	// owner on 2026-11-14): what must be saved first still does not happen.
-	if _, err := w.blue.NewLink(selfUID, mustName(t, linkHost), link.DefaultOptions()); !errors.Is(err, ErrLinkNotSaved) {
-		t.Fatalf("NewLink while nothing can be saved: %v", err)
+	// Proves SPEC §6 ("Proposed for phase N", V-6): while the grant in force
+	// is not recorded, no link is confirmed, so that a restart cannot bring
+	// back a use it spent.
+	rc := w.rawTo(t, linkHost)
+	rc.write(request("POST", linkHost, link.Path, "t="+keep))
+	if resp, body := rc.response("POST"); resp.StatusCode != http.StatusForbidden || body != wantUnusable || len(resp.Cookies()) != 0 {
+		t.Fatalf("a confirmation under an unsaved grant: %d %q", resp.StatusCode, body)
 	}
-	confirmTryLater(t, w, keep)
+	if !logged(w.log, "request answered by blue", "status=403", "reason=unsaved") {
+		t.Fatal("the reason, unsaved, is not logged")
+	}
 
 	// Proves SPEC §6 ("Before phase B is built", item 9, as changed by the
 	// owner on 2026-11-14): once saving works, the next pass records the
@@ -138,17 +143,22 @@ func TestGrantUnsavedTakesEffect(t *testing.T) {
 		t.Fatalf("the memory file records serial %d; want %d", got, w.serial)
 	}
 	testutil.Eventually(t, within, "the alarm's cause cleared", func() bool { return !memoryAlarmActive(p) })
+	w.showPage(t, linkHost, keep)
+	if c := w.confirm(t, linkHost, keep); c == "" {
+		t.Fatal("no session once the grant is recorded")
+	}
 }
 
 // Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
-// on 2026-11-14): with nothing writable, a grant that raises a key name's
-// generation refuses the old key at the edge at once (the service sees
-// nothing) and raises "memory unsaved"; no key can be made. If blue restarts
-// while saving still fails, it starts with what is on disk, the old grant
-// and the old key, which works again: that is the window the rule accepts,
-// until red delivers the newer grant again, which ends the key again. Once
-// saving works the next pass records the grant and the ending, and a
-// restart then starts with the new grant, the key still ended.
+// on 2026-11-14): with nothing writable, a grant that no longer lists a key
+// refuses it at the edge at once (the service sees nothing) and raises
+// "memory unsaved". If blue restarts while saving still fails, it starts
+// with what is on disk, the old grant and the old key, which works again:
+// that is the window the rule accepts (SPEC §6, "Proposed for phase N",
+// V-6: bounded by credentials_until), until red delivers the newer grant
+// again, which ends the key again. Once saving works the next pass records
+// the grant, and a restart then starts with the new grant, the key still
+// ended.
 func TestGrantUnsavedAcrossRestart(t *testing.T) {
 	var fail atomic.Bool
 	s := newSameRed(t)
@@ -161,9 +171,9 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 	w.startOn(s, c, opts)
 	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", grant.Account{Name: "svc", UID: ownerUID}, portRoute)
 	w.sendAccepted(t, []grant.Entry{base}, nil)
-	old := w.serial
 	k := w.newKey(t, keyPort, 0, "")
-	name := mustName(t, keyPort)
+	old := w.serial
+	w.forgetKeys(keyPort)
 	refused := func(what string) {
 		t.Helper()
 		before := w.portSvc.count()
@@ -175,18 +185,13 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 	}
 
 	fail.Store(true)
-	raisedGen := base
-	raisedGen.KeyGeneration = 2
-	newer := grantFor(t, w.admin, w.keys.Portal, old+1, []grant.Entry{raisedGen}, nil)
+	newer := grantFor(t, w.admin, w.keys.Portal, old+1, []grant.Entry{base}, nil)
 	w.serial = old + 1
 	w.sendEnvelope(newer)
 	testutil.Eventually(t, within, "the grant in force", func() bool { return w.blue.Status().Grant.Serial == old+1 })
 	refused("a key the unsaved grant ended")
 	if raised(w.log, alarmMemory, memoryUnsaved) != 1 {
 		t.Fatalf("not alarmed: %q", w.log.all())
-	}
-	if _, err := w.blue.NewKey(selfUID, name, 0, ""); !errors.Is(err, ErrKeyNotSaved) {
-		t.Fatalf("NewKey while nothing can be saved: %v", err)
 	}
 
 	// Blue stops while saving still fails: one more attempt, logged.
@@ -207,26 +212,16 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 	testutil.Eventually(t, within, "the newer grant in force again", func() bool { return w.blue.Status().Grant.Serial == old+1 })
 	refused("a key the newer grant, sent again, ended")
 
-	// Saving works again: the pass records the grant and the ending.
+	// Saving works again: the pass records the grant.
 	fail.Store(false)
 	testutil.Eventually(t, within, "the grant recorded", func() bool { return w.log.count(logRecorded) == 1 })
 	testutil.Eventually(t, within, "the alarm's cause cleared", func() bool { return !memoryAlarmActive(w.blue.impl) })
-	testutil.Eventually(t, within, "the keys saved", func() bool {
-		p := w.blue.impl
-		b, err := s.dir.Read(accessKeysFile, key.MaxState)
-		p.kmu.Lock()
-		defer p.kmu.Unlock()
-		return err == nil && bytes.Equal(b, p.accessKeys.Encode())
-	})
 	w.stop()
 	w.restart(t, s, c, keyPort, opts)
 	if g := w.blue.impl.inForce(); g == nil || g.Serial != old+1 {
 		t.Fatal("the restarted blue does not hold the grant recorded once saving worked")
 	}
 	refused("a key ended, after a restart")
-	if ks, err := w.blue.Keys(selfUID, name); err != nil || len(ks) != 0 {
-		t.Fatalf("keys after the restart: %v, %v", ks, err)
-	}
 }
 
 // Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner

@@ -125,9 +125,7 @@ func TestLinkKeyOutsideRouteIsNoKey(t *testing.T) {
 	w := startKeys(t)
 	live := w.newKey(t, linkKey, 0, "")
 	gone := w.newKey(t, linkKey, 0, "")
-	if _, err := w.blue.RevokeKey(selfUID, mustName(t, linkKey), gone.ID); err != nil {
-		t.Fatal(err)
-	}
+	w.dropKey(linkKey, gone.ID)
 	c := w.client(linkKey, true)
 	r1, b1 := get(t, c, "https://"+linkKey+"/"+live.Key+"/not-the-route", nil)
 	r2, b2 := get(t, c, "https://"+linkKey+"/"+gone.Key+"/not-the-route", nil)
@@ -170,9 +168,7 @@ func TestKeyNameOutsideRouteFixed404(t *testing.T) {
 	w := startKeys(t)
 	live := w.newKey(t, keySock, 0, "")
 	gone := w.newKey(t, keySock, 0, "")
-	if _, err := w.blue.RevokeKey(selfUID, mustName(t, keySock), gone.ID); err != nil {
-		t.Fatal(err)
-	}
+	w.dropKey(keySock, gone.ID)
 	before := w.sockSvc.count()
 	for _, k := range []string{live.Key, gone.Key} {
 		resp, body := w.rawAnswer(t, keySock, "GET /"+k+"/not-the-route HTTP/1.1\r\nHost: "+keySock+"\r\n\r\n", "GET")
@@ -197,9 +193,7 @@ func TestLinkKeyCrossSiteRequestNotAProgram(t *testing.T) {
 	w := startKeys(t)
 	k := w.newKey(t, linkKey, 0, "")
 	gone := w.newKey(t, linkKey, 0, "")
-	if _, err := w.blue.RevokeKey(selfUID, mustName(t, linkKey), gone.ID); err != nil {
-		t.Fatal(err)
-	}
+	w.dropKey(linkKey, gone.ID)
 	h := http.Header{
 		"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"iframe"},
 		"Origin": {"https://evil.example"}, "Cookie": {"svc=victim"},

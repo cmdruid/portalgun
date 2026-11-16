@@ -1,28 +1,21 @@
 package blue
 
 import (
-	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/link"
-	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 // The accounts of the unlisted-portal tests: wildAcct (W) is the wildcard's
 // account, doorAcct (X) another account that owns an unlisted portal under
-// the wildcard. passwdSample gives both their numbers.
+// the wildcard.
 var (
 	wildAcct = grant.Account{Name: "svc", UID: ownerUID}
 	doorAcct = grant.Account{Name: "other", UID: otherUID}
 )
-
-// missingDoor is a name of an unlisted portal's shape that no grant holds.
-const missingDoor = "zyxwvutsrqponmlkjihgfedcba." + hiveBase
 
 // doorEntry is an unlisted portal at doorFixed of mode (link, key or both)
 // to port, owned by account, or by the wildcard's account if account is nil.
@@ -59,105 +52,6 @@ func asFormat(wild *grant.Account) func(*grant.Grant) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal with an account
-// of its own (X) under a wildcard whose account is another (W) is managed
-// by X, root and blue's own account; W is refused its keys and links with
-// the very verdict a name that is not there gets; an unlisted portal with no
-// account of its own (format 1) is still the wildcard's account's.
-func TestUnlistedOwnerManages(t *testing.T) {
-	const self = 900
-	passwd := func() []byte { return []byte(passwdSample) }
-	own := doorGrant(&wildAcct, doorEntry(grant.ModeLinkKey, 8080, &doorAcct))
-	old := doorGrant(&wildAcct, doorEntry(grant.ModeLinkKey, 8080, nil))
-	if own.Format != 2 || old.Format != 1 {
-		t.Fatalf("formats %d and %d; want 2 and 1", own.Format, old.Format)
-	}
-	for _, way := range []struct {
-		what string
-		has  func(grant.Mode) bool
-	}{{"links", grant.Mode.HasLink}, {"keys", grant.Mode.HasKey}} {
-		for _, c := range []struct {
-			what   string
-			g      *grant.Grant
-			name   string
-			caller uint32
-			want   linkVerdict
-		}{
-			// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal's own account manages it.
-			{"its own account", own, doorFixed, doorAcct.UID, linkAllowed},
-			// Proves SPEC §6 ("Proposed for phase M"): the wildcard's account is refused another account's unlisted portal.
-			{"the wildcard's account", own, doorFixed, wildAcct.UID, linkNotAllowed},
-			// Proves SPEC §6 ("Proposed for phase M"): the wildcard's account gets the same verdict for a portal that is not there.
-			{"the wildcard's account, no such portal", own, missingDoor, wildAcct.UID, linkNotAllowed},
-			// Proves SPEC §6 ("Proposed for phase M"): root manages an unlisted portal of any account.
-			{"root", own, doorFixed, 0, linkAllowed},
-			// Proves SPEC §6 ("Proposed for phase M"): blue's own account manages an unlisted portal of any account.
-			{"blue's own account", own, doorFixed, self, linkAllowed},
-			// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal with no account of its own is the wildcard's account's.
-			{"format 1, the wildcard's account", old, doorFixed, wildAcct.UID, linkAllowed},
-			// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal with no account of its own is no other account's.
-			{"format 1, another account", old, doorFixed, doorAcct.UID, linkNotAllowed},
-		} {
-			v, _ := mayManageWay(c.g, time.Now().Unix(), mustName(t, c.name), c.caller, self, passwd, true, way.has)
-			if v != c.want {
-				t.Errorf("%s, %s: %v; want %v", way.what, c.what, v, c.want)
-			}
-		}
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): through blue itself, the
-// wildcard's account asking about another account's unlisted portal gets,
-// for every key and link request, the very error it gets for a
-// portal that is not there; the portal's own account and root are answered;
-// the overview names the portal's own account as its owner.
-func TestUnlistedRefusalsAlike(t *testing.T) {
-	f := startFixture(t, fixtureOpts{config: func(c *Config) {
-		c.OwnUID = selfUID
-		c.AccountFile = func() ([]byte, error) { return []byte(passwdSample), nil }
-	}})
-	f.sendAccepted(t, []grant.Entry{doorEntry(grant.ModeLinkKey, 8080, &doorAcct)}, asFormat(&wildAcct))
-	door, missing := mustName(t, doorFixed), mustName(t, missingDoor)
-	asks := []struct {
-		what string
-		do   func(caller uint32, n names.Name) error
-	}{
-		{"new key", func(c uint32, n names.Name) error { _, err := f.blue.NewKey(c, n, 0, ""); return err }},
-		{"keys", func(c uint32, n names.Name) error { _, err := f.blue.Keys(c, n); return err }},
-		{"revoke key", func(c uint32, n names.Name) error {
-			_, err := f.blue.RevokeKey(c, n, strings.Repeat("a", 32))
-			return err
-		}},
-		{"revoke keys", func(c uint32, n names.Name) error { _, err := f.blue.RevokeKeys(c, n); return err }},
-		{"new link", func(c uint32, n names.Name) error { _, err := f.blue.NewLink(c, n, link.DefaultOptions()); return err }},
-		{"links", func(c uint32, n names.Name) error { _, err := f.blue.Links(c, n); return err }},
-		{"revoke link", func(c uint32, n names.Name) error {
-			_, err := f.blue.RevokeLink(c, n, link.ID(strings.Repeat("a", 32)))
-			return err
-		}},
-		{"revoke links", func(c uint32, n names.Name) error { _, err := f.blue.RevokeLinks(c, n); return err }},
-	}
-	for _, a := range asks {
-		hidden, absent := a.do(wildAcct.UID, door), a.do(wildAcct.UID, missing)
-		if hidden == nil || absent == nil || hidden != absent || hidden.Error() != absent.Error() {
-			t.Errorf("%s: the wildcard's account was told %v about the hidden portal and %v about none", a.what, hidden, absent)
-		}
-	}
-	for _, caller := range []uint32{doorAcct.UID, 0, selfUID} {
-		if _, err := f.blue.Keys(caller, door); err != nil {
-			t.Errorf("keys as %d: %v", caller, err)
-		}
-		if _, err := f.blue.Links(caller, door); err != nil {
-			t.Errorf("links as %d: %v", caller, err)
-		}
-	}
-	o := f.blue.Overview()
-	i := slices.IndexFunc(o.Names, func(s NameState) bool { return s.Name == doorFixed })
-	if i < 0 || !o.Names[i].Door || !o.Names[i].HasOwner || o.Names[i].OwnerUID != doorAcct.UID {
-		t.Fatalf("the overview's unlisted portal: %+v", o.Names)
-	}
-}
-
 // Proves SPEC §6 ("Proposed for phase M"): the owner a connection to an
 // unlisted portal is judged by (view.lookup) and the owner the report shows
 // are the portal's own account when it has one, the wildcard's otherwise.
@@ -186,10 +80,7 @@ func TestUnlistedOwnerJudged(t *testing.T) {
 // account (format 2, an issuer of its own) still serves its unlisted portal
 // as its own account's; blue accepts it and answers without failing.
 func TestNilWildcardAccount(t *testing.T) {
-	f := startFixture(t, fixtureOpts{config: func(c *Config) {
-		c.OwnUID = selfUID
-		c.AccountFile = func() ([]byte, error) { return []byte(passwdSample), nil }
-	}})
+	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.OwnUID = selfUID }})
 	f.sendAccepted(t, []grant.Entry{doorEntry(grant.ModeLink, 8080, &doorAcct)}, asFormat(nil))
 	if in := f.blue.impl.inForce(); in == nil || in.Format != 2 || in.WildcardAccount != nil {
 		t.Fatalf("the grant in force: %+v", in)
@@ -197,9 +88,6 @@ func TestNilWildcardAccount(t *testing.T) {
 	o := f.blue.Overview()
 	if i := slices.IndexFunc(o.Names, func(s NameState) bool { return s.Name == doorFixed }); i < 0 || o.Names[i].OwnerUID != doorAcct.UID {
 		t.Fatalf("the overview: %+v", o.Names)
-	}
-	if _, err := f.blue.Links(doorAcct.UID, mustName(t, doorFixed)); err != nil {
-		t.Errorf("the unlisted portal's own account: %v", err)
 	}
 }
 
@@ -223,62 +111,5 @@ func TestFormat2GrantStored(t *testing.T) {
 	}
 	if e, ok := in.Lookup(mustName(t, doorFixed)); !ok || in.Owner(e) == nil || *in.Owner(e) != doorAcct {
 		t.Fatal("the stored grant lost the unlisted portal's own account")
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal's keys and
-// links live on when its grant moves from format 1 (the wildcard's account
-// A owns it) to format 2 with A as the portal's own account, and when the
-// wildcard's account then changes; they end, at once and at the edge, when
-// the portal's own account becomes another.
-func TestUnlistedKeepsKeysAndLinks(t *testing.T) {
-	s := newSameRed(t)
-	c := testutil.NewClock(time.Now())
-	w := newKeyWorld(t)
-	w.startOn(s, c, nil)
-	a := wildAcct // the port's service is a's (keyWorld.config)
-	send := func(wild, own *grant.Account) {
-		t.Helper()
-		w.sendAccepted(t, []grant.Entry{doorEntry(grant.ModeLinkKey, w.port, own)}, asFormat(wild))
-	}
-	send(&a, nil)
-	if w.blue.impl.inForce().Format != 1 {
-		t.Fatal("the first grant is not format 1")
-	}
-	k := w.newKey(t, doorFixed, 0, "")
-	m, err := w.blue.NewLink(selfUID, mustName(t, doorFixed), link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, tok, _ := strings.Cut(m.URL, "t=")
-	door := mustName(t, doorFixed)
-	lives := func(when string, want bool) {
-		t.Helper()
-		resp, body := w.keyStatus(t, doorFixed, k.Key, portRoute)
-		if ok := resp.StatusCode == http.StatusOK && body == "from the service"; ok != want {
-			t.Fatalf("%s: the key gets %d %q; want it to work: %v", when, resp.StatusCode, body, want)
-		}
-		if !want && (resp.StatusCode != http.StatusUnauthorized || body != wantNoSession) {
-			t.Fatalf("%s: %d %q; want the link name's 401", when, resp.StatusCode, body)
-		}
-		if l, _ := w.linkLives(t, door, tok, ""); l != want {
-			t.Fatalf("%s: the link lives: %v; want %v", when, l, want)
-		}
-	}
-	lives("format 1", true)
-	send(&a, &a)
-	if w.blue.impl.inForce().Format != 2 {
-		t.Fatal("the second grant is not format 2")
-	}
-	lives("format 2, the same account its own", true)
-	send(&grant.Account{Name: "hive", UID: 1100}, &a)
-	lives("format 2, another wildcard account", true)
-	if logged(w.log, "keys ended: their name's entry changed") || slices.ContainsFunc(w.log.all(), func(l string) bool { return strings.Contains(l, "links ended") }) {
-		t.Fatalf("something ended: %q", w.log.all())
-	}
-	send(&a, &doorAcct)
-	lives("another account its own", false)
-	if !logged(w.log, "keys ended: their name's entry changed", "keys=1") {
-		t.Fatalf("the keys' ending is not logged: %q", w.log.all())
 	}
 }

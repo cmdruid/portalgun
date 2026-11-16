@@ -1,7 +1,6 @@
 package blue
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,7 +12,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/key"
 	"github.com/cmdruid/portalgun/internal/link"
-	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 // In these tests k.example.test is a key name whose destination is the
@@ -97,13 +95,11 @@ func (w *keyWorld) config(c *Config) {
 	c.ReportSoon = 10 * time.Millisecond
 }
 
-// newKey makes a key for host as blue's own account.
-func (w *keyWorld) newKey(t *testing.T, host string, ttl time.Duration, payload string) KeyMade {
+// newKey makes a key for host, as the admin does, and lists it in a new
+// grant.
+func (w *keyWorld) newKey(t *testing.T, host string, ttl time.Duration, payload string) keyMade {
 	t.Helper()
-	m, err := w.blue.NewKey(selfUID, mustName(t, host), ttl, payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := w.makeKey(t, host, ttl, payload)
 	if len(m.Key) != key.SecretLen || !hex32.MatchString(m.ID) {
 		t.Fatalf("a key of the wrong form: %d characters, identifier %q", len(m.Key), m.ID)
 	}
@@ -213,9 +209,6 @@ func TestKeyRequestToSocket(t *testing.T) {
 					t.Fatalf("log line repeats the request: %s", l)
 				}
 			}
-			if !logged(w.log, "key made", "key="+made.ID) {
-				t.Fatal("the key made is not logged by its identifier")
-			}
 		})
 	}
 }
@@ -233,9 +226,7 @@ func TestKeyRefusals(t *testing.T) {
 	w := startKeys(t)
 	k := w.newKey(t, keySock, 0, "").Key
 	revoked := w.newKey(t, keySock, 0, "")
-	if _, err := w.blue.RevokeKey(selfUID, mustName(t, keySock), revoked.ID); err != nil {
-		t.Fatal(err)
-	}
+	w.dropKey(keySock, revoked.ID)
 	other := w.newKey(t, keyPort, 0, "").Key
 	line := func(target string) string {
 		return "GET " + target + " HTTP/1.1\r\nHost: " + keySock + "\r\n\r\n"
@@ -343,18 +334,9 @@ func TestKeyRefusals(t *testing.T) {
 // the rule of the socket's path alone decides; no alarm is raised.
 func TestKeySocketOwnerNotJudged(t *testing.T) {
 	w := startKeys(t)
-	name := mustName(t, keySock)
-	// A key made before the change ends with it: the grant is then in force.
-	w.newKey(t, keySock, 0, "")
 	w.sendGrant(w.entries(65000)...)
-	testutil.Eventually(t, within, "the keys of the changed entry ended", func() bool {
-		ks, err := w.blue.Keys(selfUID, name)
-		return err == nil && len(ks) == 0
-	})
-	m, err := w.blue.NewKey(selfUID, name, 0, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	w.waitAccepted()
+	m := w.newKey(t, keySock, 0, "")
 	resp, _ := w.rawAnswer(t, keySock, request("GET", keySock, "/"+m.Key+sockRoute, ""), "GET")
 	if resp.StatusCode != http.StatusOK || w.sockSvc.count() != 1 {
 		t.Fatalf("another account's entry: %d, %d requests", resp.StatusCode, w.sockSvc.count())
@@ -400,12 +382,7 @@ func TestKeyRequestToPort(t *testing.T) {
 // name gives.
 func TestLinkKeyName(t *testing.T) {
 	w := startKeys(t)
-	name := mustName(t, linkKey)
-	m, err := w.blue.NewLink(selfUID, name, link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := m.URL[len(m.URL)-link.SecretLen:]
+	m, token := w.makeLink(t, linkKey, link.DefaultOptions())
 	c := w.client(linkKey, false)
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if resp, _ := send(t, c, "GET", m.URL, "", nil); resp.StatusCode != http.StatusOK {
@@ -447,131 +424,6 @@ func TestLinkKeyName(t *testing.T) {
 	}
 	if w.portSvc.count() != before {
 		t.Fatal("the service was contacted with neither")
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-70, K-71, K-20] keys are made,
-// listed and revoked by the rule of links; a name that does not take keys
-// is told as such only to root and blue's own account; a life over the
-// name's longest and a payload not allowed are refused; a key revoked, or
-// every key of a name, ends at once.
-func TestKeyMethods(t *testing.T) {
-	w := startKeys(t)
-	me := uint32(selfUID)
-	sock, port := mustName(t, keySock), mustName(t, keyPort)
-	// Proves SPEC §6 ("Proposed for phase K"): a name without key is not a key name, said only to the privileged.
-	if _, err := w.blue.NewKey(me, mustName(t, "nothere.example.test"), 0, ""); !errors.Is(err, ErrNotKeyName) {
-		t.Errorf("an unknown name, as blue: %v", err)
-	}
-	if _, err := w.blue.NewKey(4242, sock, 0, ""); !errors.Is(err, ErrKeyNotAllowed) {
-		t.Errorf("another account: %v", err)
-	}
-	// svc (1001), the port names' account, may manage their keys, not the socket name's.
-	if _, err := w.blue.NewKey(ownerUID, port, 0, ""); err != nil {
-		t.Errorf("the name's account: %v", err)
-	}
-	if _, err := w.blue.NewKey(ownerUID, sock, 0, ""); !errors.Is(err, ErrKeyNotAllowed) {
-		t.Errorf("another name's account: %v", err)
-	}
-	for _, tc := range []struct {
-		ttl     time.Duration
-		payload string
-	}{{-time.Second, ""}, {time.Second / 2, ""}, {0, " lead"}, {0, "line\nbreak"}, {0, strings.Repeat("x", key.MaxPayload+1)}} {
-		if _, err := w.blue.NewKey(me, sock, tc.ttl, tc.payload); !errors.Is(err, ErrKeyOptions) {
-			t.Errorf("ttl %v payload of %d bytes: %v", tc.ttl, len(tc.payload), err)
-		}
-	}
-	a := w.newKey(t, keySock, 0, "a")
-	b := w.newKey(t, keySock, 0, "b")
-	ks, err := w.blue.Keys(me, sock)
-	if err != nil || len(ks) != 2 {
-		t.Fatalf("the list: %v, %v", ks, err)
-	}
-	if _, err := w.blue.RevokeKey(me, sock, "00000000000000000000000000000000"); !errors.Is(err, ErrNoSuchKey) {
-		t.Errorf("no such key: %v", err)
-	}
-	if _, err := w.blue.RevokeKey(me, port, a.ID); !errors.Is(err, ErrNoSuchKey) {
-		t.Errorf("another name's key revoked by this name: %v", err)
-	}
-	if _, err := w.blue.RevokeKey(me, sock, a.ID); err != nil {
-		t.Fatal(err)
-	}
-	resp, body := w.rawAnswer(t, keySock, request("GET", keySock, "/"+a.Key+sockRoute, ""), "GET")
-	wantKeyRefusal(t, "a revoked key", resp, body)
-	n, err := w.blue.RevokeKeys(me, sock)
-	if err != nil || n.Keys != 1 || !n.Saved {
-		t.Fatalf("revoke all: %+v, %v", n, err)
-	}
-	resp, body = w.rawAnswer(t, keySock, request("GET", keySock, "/"+b.Key+sockRoute, ""), "GET")
-	wantKeyRefusal(t, "every key revoked", resp, body)
-	if w.sockSvc.count() != 0 {
-		t.Fatal("a revoked key reached the service")
-	}
-
-	// Proves SPEC §6 ("Proposed for phase K"): [K-10, K-71] a key's life is at most the name's longest; without one asked, it is that.
-	g := w.entries(me)
-	g[0].KeyMaxTTL = 3600
-	w.sendGrant(g...)
-	testutil.Eventually(t, within, "the longest life in force", func() bool {
-		_, err := w.blue.NewKey(me, sock, 2*time.Hour, "")
-		return errors.Is(err, ErrKeyOptions)
-	})
-	m := w.newKey(t, keySock, 0, "")
-	if want := w.blue.impl.timeNow().Add(time.Hour); m.Expires.Sub(want).Abs() > 2*time.Second {
-		t.Fatalf("a key of the longest life expires at %v; want about %v", m.Expires, want)
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-6, K-7, K-19] a key lives
-// under the entry it was made under: its key generation, its account, its
-// mode and its destination's kind; a change of any of them is another entry
-// (the keys end); a change of the port, of the socket's name, of the route
-// or of the link generation is not.
-func TestKeyEntryOf(t *testing.T) {
-	acct := grant.Account{Name: "svc", UID: 1001}
-	base := keyedEntry("a.example.test", grant.ModeKey, 8080, "", acct, "/x")
-	g := &grant.Grant{Entries: []grant.Entry{base}}
-	want := key.Entry{Generation: 1, Account: "svc", UID: 1001, Mode: "key", Dest: key.DestPort}
-	if got := keyEntryOf(g, &g.Entries[0]); got != want {
-		t.Fatalf("%+v; want %+v", got, want)
-	}
-	for _, tc := range []struct {
-		what string
-		edit func(*grant.Entry)
-		same bool
-	}{
-		{"another port", func(e *grant.Entry) { e.Port = 9090 }, true},
-		{"another route", func(e *grant.Entry) { e.Route = &grant.Route{Path: "/y", Methods: []string{"PUT"}} }, true},
-		{"another longest life", func(e *grant.Entry) { e.KeyMaxTTL = 60 }, true},
-		{"another key generation", func(e *grant.Entry) { e.KeyGeneration = 2 }, false},
-		{"another account's number", func(e *grant.Entry) { e.Account = &grant.Account{Name: "svc", UID: 1002} }, false},
-		{"another account's name", func(e *grant.Entry) { e.Account = &grant.Account{Name: "svd", UID: 1001} }, false},
-		{"no account", func(e *grant.Entry) { e.Account = nil }, false},
-		{"both ways in", func(e *grant.Entry) { e.Mode, e.Generation = grant.ModeLinkKey, 1 }, false},
-		{"a socket", func(e *grant.Entry) { e.Port, e.Socket = 0, "/run/svc/svc.sock" }, false},
-	} {
-		e := base
-		tc.edit(&e)
-		if same := keyEntryOf(g, &e) == want; same != tc.same {
-			t.Errorf("%s: same entry %v; want %v", tc.what, same, tc.same)
-		}
-	}
-	// A socket's path does not count, only that it is a socket.
-	s1, s2 := base, base
-	s1.Port, s1.Socket = 0, "/run/one.sock"
-	s2.Port, s2.Socket = 0, "/run/two.sock"
-	if keyEntryOf(g, &s1) != keyEntryOf(g, &s2) {
-		t.Error("another socket's path is another entry")
-	}
-	// Only names that take keys are in the table of entries.
-	open := static("o.example.test", grant.ModeOpen, 8081)
-	lk := static("l.example.test", grant.ModeLink, 8082)
-	g = &grant.Grant{Entries: []grant.Entry{base, lk, open}}
-	if got := keyEntries(g); len(got) != 1 || got["a.example.test"] != want {
-		t.Errorf("the table: %+v", got)
-	}
-	if len(keyEntries(nil)) != 0 {
-		t.Error("no grant gives entries")
 	}
 }
 
@@ -617,39 +469,6 @@ func TestKeyRoute(t *testing.T) {
 	} {
 		if asksUpgrade(tc.h) != tc.want {
 			t.Errorf("%v: %v", tc.h, !tc.want)
-		}
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-70] keys are managed by the
-// one rule of links, over the names that take keys: a link name is no key
-// name, a key name is no link name, and a name with both is both.
-func TestMayManageWay(t *testing.T) {
-	acct := grant.Account{Name: "svc", UID: 1001}
-	g := &grant.Grant{Expires: 1 << 40, Entries: []grant.Entry{
-		keyedEntry("k.example.test", grant.ModeKey, 8080, "", acct, "/x"),
-		keyedEntry("lk.example.test", grant.ModeLinkKey, 8080, "", acct, "/x"),
-		func() grant.Entry { e := static("l.example.test", grant.ModeLink, 8080); e.Account = &acct; return e }(),
-	}}
-	passwd := func() []byte { return []byte("svc:x:1001:1001::/:/bin/sh\n") }
-	for _, tc := range []struct {
-		name      string
-		way       func(grant.Mode) bool
-		caller    uint32
-		want      linkVerdict
-		wantEntry bool
-	}{
-		{"k.example.test", grant.Mode.HasKey, 1001, linkAllowed, true},
-		{"lk.example.test", grant.Mode.HasKey, 1001, linkAllowed, true},
-		{"lk.example.test", grant.Mode.HasLink, 1001, linkAllowed, true},
-		{"l.example.test", grant.Mode.HasKey, 0, linkNotLinkName, false},
-		{"l.example.test", grant.Mode.HasKey, 1001, linkNotAllowed, false},
-		{"k.example.test", grant.Mode.HasLink, 0, linkNotLinkName, false},
-		{"k.example.test", grant.Mode.HasKey, 1002, linkNotAllowed, true},
-	} {
-		v, e := mayManageWay(g, 0, mustName(t, tc.name), tc.caller, 900, passwd, true, tc.way)
-		if v != tc.want || (e != nil) != tc.wantEntry {
-			t.Errorf("%s by %d: %v, entry %v", tc.name, tc.caller, v, e != nil)
 		}
 	}
 }

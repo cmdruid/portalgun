@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/netip"
 	"path"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -62,22 +61,6 @@ func FuzzOwnPath(f *testing.F) {
 		}
 		if p == link.Path && !own {
 			t.Fatal("the link's own path was not blue's")
-		}
-	})
-}
-
-// Proves SPEC §6: any account file is read without failing, and a name is
-// held only by an entry that names it with the number asked about.
-func FuzzAccountHolds(f *testing.F) {
-	f.Add([]byte(passwdSample), "svc", uint32(1001))
-	f.Add([]byte("svc:x:+1001\n:::\n"), "svc", uint32(1001))
-	f.Add([]byte(""), "", uint32(0))
-	f.Fuzz(func(t *testing.T, passwd []byte, name string, uid uint32) {
-		if !accountHolds(passwd, name, uid) {
-			return
-		}
-		if !strings.Contains(string(passwd), name+":") || !strings.Contains(string(passwd), strconv.FormatUint(uint64(uid), 10)) {
-			t.Fatal("held by a file that does not name it with its number")
 		}
 	})
 }

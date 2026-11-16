@@ -56,21 +56,6 @@ func (w *keyWorld) keyStatus(t *testing.T, host, key, path string) (*http.Respon
 	return w.rawAnswer(t, host, request("GET", host, "/"+key+path, ""), "GET")
 }
 
-// failingKeys is a write to the state directory that fails for the keys
-// file while fail is set.
-func failingKeys(fail *atomic.Bool) func(*fixtureOpts) {
-	return func(o *fixtureOpts) {
-		o.write = func(orig func(string, []byte) error) func(string, []byte) error {
-			return func(name string, data []byte) error {
-				if name == accessKeysFile && fail.Load() {
-					return errTestWrite
-				}
-				return orig(name, data)
-			}
-		}
-	}
-}
-
 // noKeyLogged fails the test if a line of blue's log holds any of secrets
 // (keys, and paths).
 func noKeyLogged(t *testing.T, r *recorder, secrets ...string) {
@@ -84,10 +69,11 @@ func noKeyLogged(t *testing.T, r *recorder, secrets ...string) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): [K-18, K-21, K-87] keys are kept
-// in blue's state: a key survives a restart of blue and still works there;
-// a revoked key is refused at the edge after a restart, the service not
-// contacted; the keys file holds no key, and blue's log no key and no path.
+// Proves SPEC §6 ("Proposed for phase N"): a key lives in the grant: it
+// works after a restart of blue, from the stored grant; a key the grant no
+// longer lists is refused at the edge after a restart, the service not
+// contacted; blue keeps no file of keys, nothing in its state directory
+// holds a key, and its log holds no key and no path.
 func TestKeysSurviveRestart(t *testing.T) {
 	s := newSameRed(t)
 	c := testutil.NewClock(time.Now())
@@ -96,15 +82,22 @@ func TestKeysSurviveRestart(t *testing.T) {
 	w.sendAccepted(t, w.entries(w.socks.me), nil)
 	kept := w.newKey(t, keyPort, 0, "kept")
 	gone := w.newKey(t, keyPort, 0, "gone")
-	if v, err := w.blue.RevokeKey(selfUID, mustName(t, keyPort), gone.ID); err != nil || !v.Saved || v.Keys != 1 {
-		t.Fatalf("revoke: %+v, %v", v, err)
+	w.dropKey(keyPort, gone.ID)
+	if _, err := os.Stat(filepath.Join(s.dir.Path(), accessKeysFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("blue keeps a file of keys: %v", err)
 	}
-	file, err := os.ReadFile(filepath.Join(s.dir.Path(), accessKeysFile))
+	err := filepath.WalkDir(s.dir.Path(), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err == nil && (strings.Contains(string(b), kept.Key) || strings.Contains(string(b), gone.Key)) {
+			t.Errorf("%s holds a key", filepath.Base(path))
+		}
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if strings.Contains(string(file), kept.Key) || !strings.Contains(string(file), kept.ID) || strings.Contains(string(file), gone.ID) {
-		t.Fatal("the keys file holds a key, or not the kept key's identifier, or the revoked key")
 	}
 	logs := w.log
 	w.restart(t, s, c, keyPort, nil)
@@ -121,21 +114,18 @@ func TestKeysSurviveRestart(t *testing.T) {
 	if got := w.portSvc.last(t); got.header.Get(headerKey) != kept.ID || got.header.Get(headerPayload) != "kept" {
 		t.Fatalf("the service was told %v", got.header)
 	}
-	ks, err := w.blue.Keys(selfUID, mustName(t, keyPort))
-	if err != nil || len(ks) != 1 || ks[0].ID != kept.ID {
-		t.Fatalf("the list after a restart: %v, %v", ks, err)
-	}
 	for _, r := range []*recorder{logs, w.log} {
 		noKeyLogged(t, r, kept.Key, gone.Key, portRoute, "/v1/")
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): [K-6, K-7, K-19] a new grant
-// that changes a key name's mode, its destination's kind, its key
-// generation or its account ends the keys made under the old entry: each is
-// refused at the edge at once and after a restart, the service never
-// contacted; a change of the port or of the route's path does not, and the
-// key works at the new route, at once and after a restart.
+// Proves SPEC §6 ("Proposed for phase N"): a key lives exactly while the
+// grant in force lists it under its name: a grant that no longer lists it
+// ends it at the edge at once and after a restart, the service never
+// contacted; a grant that still lists it under a changed entry (its mode,
+// its port, its route's path) keeps it, and it works at the new route, at
+// once and after a restart. (The admin ends a portal's keys when its
+// destination or access changes, by closing it.)
 func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 	type world struct {
 		*keyWorld
@@ -147,10 +137,11 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 		ends bool
 		path string // the route's path after the change
 	}{
-		{"the mode, key to link,key", func(_ *world, e *grant.Entry) { e.Mode, e.Generation = grant.ModeLinkKey, 1 }, true, portRoute},
-		{"the destination's kind, port to socket", func(_ *world, e *grant.Entry) { e.Port, e.Socket = 0, "/run/svc/svc.sock" }, true, portRoute},
-		{"the key generation", func(_ *world, e *grant.Entry) { e.KeyGeneration = 2 }, true, portRoute},
-		{"the account", func(_ *world, e *grant.Entry) { e.Account = &grant.Account{Name: "other", UID: otherUID} }, true, portRoute},
+		{"no longer listed", func(_ *world, e *grant.Entry) { e.Keys = []grant.Key{} }, true, portRoute},
+		{"no longer listed, the mode key to link,key", func(_ *world, e *grant.Entry) {
+			e.Mode, e.Generation, e.Keys = grant.ModeLinkKey, 1, []grant.Key{}
+		}, true, portRoute},
+		{"the mode, key to link,key", func(_ *world, e *grant.Entry) { e.Mode, e.Generation = grant.ModeLinkKey, 1 }, false, portRoute},
 		{"the port", func(w *world, e *grant.Entry) { e.Port = w.morePorts[0] }, false, portRoute},
 		{"the route's path", func(_ *world, e *grant.Entry) {
 			r := *e.Route
@@ -171,6 +162,11 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 			k := w.newKey(t, keyPort, 0, "")
 			next := base
 			tc.edit(w, &next)
+			if next.Keys != nil {
+				// The listing is the admin's: the key is taken out of it.
+				w.dropKey(keyPort, k.ID)
+				next.Keys = nil
+			}
 			w.sendAccepted(t, []grant.Entry{next}, nil)
 			check := func(when string) {
 				t.Helper()
@@ -203,166 +199,6 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 			noKeyLogged(t, w.log, k.Key, portRoute, "/v1/", "/v2/")
 		})
 	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-21, K-6] a keys file that does
-// not belong with the grant in force at start (its key made under key
-// generation 1, put back after a grant at generation 2 ended it) brings back
-// no key: blue ends it at start, and it is refused at the first request.
-func TestOlderKeysFileEndsKeys(t *testing.T) {
-	s := newSameRed(t)
-	c := testutil.NewClock(time.Now())
-	w := newKeyWorld(t)
-	w.startOn(s, c, nil)
-	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", grant.Account{Name: "svc", UID: ownerUID}, portRoute)
-	w.sendAccepted(t, []grant.Entry{base}, nil)
-	k := w.newKey(t, keyPort, 0, "")
-	path := filepath.Join(s.dir.Path(), accessKeysFile)
-	backup, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := base
-	next.KeyGeneration = 2
-	w.sendAccepted(t, []grant.Entry{next}, nil)
-	w.stop()
-	if err := os.WriteFile(path, backup, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	w.startOn(s, c, nil)
-	if ks, err := w.blue.Keys(selfUID, mustName(t, keyPort)); err != nil || len(ks) != 0 {
-		t.Fatalf("the keys at start: %v, %v", ks, err)
-	}
-	if !logged(w.log, "keys ended: the name does not take keys in the stored grant, or its entry differs", "keys=1") {
-		t.Fatalf("the ending at start is not logged: %q", w.log.all())
-	}
-	testutil.Eventually(t, within, "the stored grant served", func() bool { return w.servingIs(keyPort) })
-	resp, body := w.keyStatus(t, keyPort, k.Key, portRoute)
-	wantKeyRefusal(t, "the restored key", resp, body)
-	if w.portSvc.count() != 0 {
-		t.Fatal("the restored key reached the service")
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-21, K-88] a keys file that is
-// refused (here, not JSON) serves no key and raises the keys alarm, as an
-// unreadable links file raises the links alarm; link names and open names
-// are served all the same.
-func TestCorruptKeysFile(t *testing.T) {
-	s := newSameRed(t)
-	c := testutil.NewClock(time.Now())
-	w := newKeyWorld(t)
-	openSvc := &linkService{}
-	open := httptest.NewServer(openSvc)
-	t.Cleanup(open.Close)
-	const openName = "o.example.test"
-	w.startOn(s, c, nil)
-	w.sendAccepted(t, append(w.entries(w.socks.me), static(openName, grant.ModeOpen, servicePort(t, open))), nil)
-	k := w.newKey(t, keyPort, 0, "")
-	m, err := w.blue.NewLink(selfUID, mustName(t, linkKey), link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cookie := w.confirm(t, linkKey, m.URL[len(m.URL)-link.SecretLen:])
-	w.stop()
-	if err := os.WriteFile(filepath.Join(s.dir.Path(), accessKeysFile), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	w.restart(t, s, c, keyPort, nil)
-	if raised(w.log, alarmKeys, keysUnread) != 1 || !logged(w.log, "the keys file is not valid; starting with no keys") {
-		t.Fatalf("the alarm: %q", w.log.all())
-	}
-	resp, body := w.keyStatus(t, keyPort, k.Key, portRoute)
-	wantKeyRefusal(t, "a key of a refused file", resp, body)
-	if w.portSvc.count() != 0 {
-		t.Fatal("a key of a refused file reached the service")
-	}
-	// The link name: its session still works.
-	if st := w.statusWith(t, linkKey, "/page", cookie); st != http.StatusOK {
-		t.Fatalf("the session on the link name: %d", st)
-	}
-	if got := w.portSvc.last(t); got.header.Get(headerLink) != m.ID {
-		t.Fatalf("the session's request: %v", got.header)
-	}
-	// The open name.
-	if resp, body := get(t, w.client(openName, true), "https://"+openName+"/", nil); resp.StatusCode != http.StatusOK || body != "from the service" {
-		t.Fatalf("the open name: %d %q", resp.StatusCode, body)
-	}
-	// Proves SPEC §6 ("Proposed for phase K"): [K-21] a new key may still be made; it replaces the refused file.
-	k2 := w.newKey(t, keyPort, 0, "")
-	if resp, _ := w.keyStatus(t, keyPort, k2.Key, portRoute); resp.StatusCode != http.StatusOK {
-		t.Fatalf("a new key: %d", resp.StatusCode)
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-18, K-88] when the keys cannot
-// be saved: a key is not made (ErrKeyNotSaved) and none is held; a
-// revocation is in force at once, reported as not saved, logged and
-// alarmed, as a link's.
-func TestKeysNotSaved(t *testing.T) {
-	var fail atomic.Bool
-	s := newSameRed(t)
-	c := testutil.NewClock(time.Now())
-	w := newKeyWorld(t)
-	w.startOn(s, c, failingKeys(&fail))
-	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", grant.Account{Name: "svc", UID: ownerUID}, portRoute)
-	w.sendAccepted(t, []grant.Entry{base}, nil)
-	name := mustName(t, keyPort)
-
-	fail.Store(true)
-	if _, err := w.blue.NewKey(selfUID, name, 0, ""); !errors.Is(err, ErrKeyNotSaved) {
-		t.Fatalf("NewKey with a failing write: %v", err)
-	}
-	if ks, err := w.blue.Keys(selfUID, name); err != nil || len(ks) != 0 {
-		t.Fatalf("a key not saved is held: %v, %v", ks, err)
-	}
-	if !logged(w.log, "key not made", "reason=could not be saved") || raised(w.log, alarmKeys, keysUnsaved) != 1 {
-		t.Fatalf("not logged or alarmed: %q", w.log.all())
-	}
-
-	fail.Store(false)
-	k := w.newKey(t, keyPort, 0, "")
-	gone := w.newKey(t, keyPort, 0, "")
-
-	// A revocation that cannot be saved: in force at once, reported.
-	fail.Store(true)
-	v, err := w.blue.RevokeKey(selfUID, name, gone.ID)
-	if err != nil || v.Saved || v.Keys != 1 {
-		t.Fatalf("revoke with a failing write: %+v, %v", v, err)
-	}
-	if !logged(w.log, "keys change not saved; it is in force until blue restarts") {
-		t.Fatal("the revocation not saved is not logged")
-	}
-	before := w.portSvc.count()
-	resp, body := w.keyStatus(t, keyPort, gone.Key, portRoute)
-	wantKeyRefusal(t, "a key revoked though not saved", resp, body)
-	if w.portSvc.count() != before {
-		t.Fatal("a revoked key reached the service")
-	}
-	if resp, _ := w.keyStatus(t, keyPort, k.Key, portRoute); resp.StatusCode != http.StatusOK {
-		t.Fatalf("the key not revoked: %d", resp.StatusCode)
-	}
-
-	// Proves SPEC §6 ("Before phase B is built", item 9, as changed by the
-	// owner on 2026-11-14): a grant that ends the keys while they cannot be
-	// saved is accepted, and the key it ends is refused at the edge at once.
-	next := base
-	next.KeyGeneration = 2
-	w.sendAccepted(t, []grant.Entry{next}, nil)
-	if n := w.log.count("keys change not saved; it is in force until blue restarts"); n != 2 {
-		t.Fatalf("keys changes not saved logged %d times; want 2 (the revocation, the grant)", n)
-	}
-	before = w.portSvc.count()
-	resp, body = w.keyStatus(t, keyPort, k.Key, portRoute)
-	wantKeyRefusal(t, "a key the unsaved grant ended", resp, body)
-	if w.portSvc.count() != before {
-		t.Fatal("a key the grant ended reached the service")
-	}
-	all, err := w.blue.RevokeKeys(selfUID, name)
-	if err != nil || all.Keys != 0 {
-		t.Fatalf("revoke all after the grant: %+v, %v", all, err)
-	}
-	noKeyLogged(t, w.log, k.Key, gone.Key, portRoute, "/v1/")
 }
 
 // cleaningService is a service that answers with what only blue may send:
@@ -399,11 +235,8 @@ func TestLinkKeyCleaning(t *testing.T) {
 	w.fixture = startFixture(t, fixtureOpts{config: w.config})
 	both := keyedEntry(linkKey, grant.ModeLinkKey, w.morePorts[0], "", grant.Account{Name: "svc", UID: ownerUID}, sockRoute)
 	w.sendAccepted(t, []grant.Entry{both}, nil)
-	m, err := w.blue.NewLink(selfUID, mustName(t, linkKey), link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cookie := w.confirm(t, linkKey, m.URL[len(m.URL)-link.SecretLen:])
+	m, token := w.makeLink(t, linkKey, link.DefaultOptions())
+	cookie := w.confirm(t, linkKey, token)
 	k := w.newKey(t, linkKey, 0, "prog")
 	cookies := http.Header{"Cookie": {"own=1; " + link.CookieName + "=" + cookie + "; other=2"}}
 
@@ -578,9 +411,7 @@ func TestKeyRequestsLimit(t *testing.T) {
 	name := mustName(t, hold)
 	k := w.newKey(t, hold, 0, "")
 	revoked := w.newKey(t, hold, 0, "")
-	if _, err := w.blue.RevokeKey(selfUID, name, revoked.ID); err != nil {
-		t.Fatal(err)
-	}
+	w.dropKey(hold, revoked.ID)
 	other := w.newKey(t, keyPort, 0, "")
 	target := "https://" + hold + "/" + k.Key + route
 	p := w.blue.impl
@@ -740,49 +571,4 @@ func TestKeyRequestsLimit(t *testing.T) {
 	}
 	drain(out)
 	noKeyLogged(t, w.log, k.Key, revoked.Key, other.Key, route+" ", "/v1/", "hang", "cut")
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-72, K-76] the report carries,
-// for each name that takes keys, how many keys are live: a name that takes
-// keys alone with no link and no session; a name with both ways in its
-// links, sessions and keys together; keys revoked are not counted; and the
-// report validates.
-func TestReportCountsKeys(t *testing.T) {
-	w := startKeys(t)
-	me := uint32(selfUID)
-	w.newKey(t, keySock, 0, "")
-	gone := w.newKey(t, keySock, 0, "")
-	w.newKey(t, keySock, 0, "")
-	if _, err := w.blue.RevokeKey(me, mustName(t, keySock), gone.ID); err != nil {
-		t.Fatal(err)
-	}
-	w.newKey(t, keyPort, 0, "")
-	w.newKey(t, linkKey, 0, "")
-	if _, err := w.blue.NewLink(me, mustName(t, linkKey), link.DefaultOptions()); err != nil {
-		t.Fatal(err)
-	}
-	m, err := w.blue.NewLink(me, mustName(t, linkKey), link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.confirm(t, linkKey, m.URL[len(m.URL)-link.SecretLen:])
-	want := []grant.LinkCount{
-		{Name: keySock, Keys: 2},
-		{Name: keyPort, Keys: 1},
-		{Name: linkKey, Links: 1, Sessions: 1, Keys: 1},
-	}
-	slices.SortFunc(want, func(a, b grant.LinkCount) int { return strings.Compare(a.Name, b.Name) })
-	r := w.waitReport("the counts of keys", func(r *grant.Report) bool { return slices.Equal(r.Links, want) })
-	if err := r.Validate(); err != nil {
-		t.Fatalf("the report does not validate: %v", err)
-	}
-	// Revoking every key of the name with both ways in leaves its links.
-	if _, err := w.blue.RevokeKeys(me, mustName(t, linkKey)); err != nil {
-		t.Fatal(err)
-	}
-	want[slices.IndexFunc(want, func(l grant.LinkCount) bool { return l.Name == linkKey })].Keys = 0
-	r = w.waitReport("the keys revoked", func(r *grant.Report) bool { return slices.Equal(r.Links, want) })
-	if err := r.Validate(); err != nil {
-		t.Fatalf("the report does not validate: %v", err)
-	}
 }

@@ -34,6 +34,10 @@ func newUnit(t *testing.T) *unit {
 	t.Helper()
 	dir := newState(t)
 	keys, err := Init(dir)
+	if err == nil {
+		// As setup leaves it: an empty links file.
+		err = initLinks(dir)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

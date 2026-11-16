@@ -169,8 +169,18 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 	if edit != nil {
 		edit(&g)
 	}
-	// A format-2 grant may hold a wildcard with no account of its own.
-	if g.Wildcard != "" && g.WildcardAccount == nil && g.Format < 2 {
+	// Credentials are of format 2 and need credentials_until (SPEC §6,
+	// "Proposed for phase N"): a grant that lists any has them as the admin
+	// writes them, unless edit set its own.
+	if listsCreds(g.Entries) {
+		g.Format = max(g.Format, 2)
+		if g.CredentialsUntil == 0 {
+			g.CredentialsUntil = grant.CredentialsUntil(g.Signed, g.Expires)
+		}
+	}
+	// A format-2 grant may hold a wildcard with no account of its own, when
+	// it has an issuer of its own.
+	if g.Wildcard != "" && g.WildcardAccount == nil && (g.Format < 2 || g.WildcardIssuer == "") {
 		g.WildcardAccount = &grant.Account{Name: "hive", UID: 1100}
 	}
 	payload, err := g.Marshal()
@@ -479,6 +489,9 @@ type fixture struct {
 	done   chan error
 	serial int64
 	fake   *fakeCerts // blue's certificate source; nil with a real authority
+	// creds are the keys and links the test made, listed in every grant
+	// sendGrant sends.
+	creds fixtureCreds
 
 	// stmt is the statement red presents on the next tunnel.
 	stmt atomic.Pointer[[]byte]
@@ -564,7 +577,12 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	t.Helper()
 	dir := o.state
 	if dir == nil {
+		// A new state directory, as setup leaves it: an empty links file,
+		// and the keys below.
 		dir = newState(t)
+		if err := initLinks(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 	keys, err := Init(dir)
 	if err != nil {
@@ -868,11 +886,31 @@ func tcpPair() (client, server net.Conn, err error) {
 	return client, server, nil
 }
 
-// sendGrant signs a grant with entries and sends it down the tunnel.
+// sendGrant signs a grant with entries, and the credentials the fixture
+// lists for them (makeLink, makeKey), and sends it down the tunnel. A grant
+// that lists credentials is signed at blue's time, so that what a test made
+// by blue's time lies within its window.
 func (f *fixture) sendGrant(entries ...grant.Entry) {
 	f.t.Helper()
+	f.sendGrantWith(entries, nil)
+}
+
+// sendGrantWith is sendGrant with edit applied to the grant before it is
+// signed.
+func (f *fixture) sendGrantWith(entries []grant.Entry, edit func(*grant.Grant)) {
+	f.t.Helper()
 	f.serial++
-	f.sendEnvelope(grantFor(f.t, f.admin, f.keys.Portal, f.serial, entries, nil))
+	es := f.creds.withCreds(entries)
+	if listsCreds(es) {
+		now, more := f.blueTime().Unix(), edit
+		edit = func(g *grant.Grant) {
+			g.Signed, g.Expires = now, now+lifetime
+			if more != nil {
+				more(g)
+			}
+		}
+	}
+	f.sendEnvelope(grantFor(f.t, f.admin, f.keys.Portal, f.serial, es, edit))
 }
 
 func (f *fixture) sendEnvelope(env []byte) {

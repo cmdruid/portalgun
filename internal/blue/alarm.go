@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/names"
 )
 
 // The kinds of blue's alarm (SPEC §9, "Blue's alarm, exactly", and §5,
@@ -20,14 +19,10 @@ const (
 	alarmCertificate  = "certificate"
 	alarmDisplaced    = "displaced"
 	// alarmLinks is raised when the links file could not be read at start,
-	// a change to the links could not be saved, or a name's account no
-	// longer holds its number (SPEC §6, "Before phase B is built", items 3
-	// and 9).
+	// a change to the links could not be saved (SPEC §6, "Before phase B is
+	// built", item 9), or a confirmation found the record of spent uses
+	// full (SPEC §6, "Proposed for phase N").
 	alarmLinks = "links"
-	// alarmKeys is raised, as the links alarm is, when the keys file could
-	// not be read at start ("keys unread": blue started with no keys) or a
-	// change to the keys could not be saved ("keys unsaved").
-	alarmKeys = "keys"
 	// alarmMemory is raised while what blue acts on is not recorded
 	// ("memory unsaved"): the grant in force, or the statement held, that
 	// blue accepted but could not write, or record in its memory file, in
@@ -43,18 +38,11 @@ const (
 	memoryUnsaved = "unsaved" // the grant in force or the statement held is not recorded
 )
 
-// The details of the links alarm, the word after its kind. linksAccount is
-// followed by the name.
+// The details of the links alarm, the word after its kind.
 const (
 	linksUnread  = "unread"  // the links file could not be read at start; blue started with none
 	linksUnsaved = "unsaved" // a change to the links could not be saved
-	linksAccount = "account" // a name's account no longer holds its number
-)
-
-// The details of the keys alarm, the word after its kind.
-const (
-	keysUnread  = "unread"  // the keys file could not be read at start; blue started with none
-	keysUnsaved = "unsaved" // a change to the keys could not be saved
+	linksFull    = "full"    // a confirmation needed a record of spent uses, and there was no room
 )
 
 // The words that follow a kind on an alarm's line, where one applies. A
@@ -79,11 +67,11 @@ const (
 	// linksRoom is how many links alarms may wait: one for each of its
 	// details.
 	linksRoom = 3
-	keysRoom  = 2
 	// overdueAfter is how old, in seconds of blue's time, the grant last
 	// accepted (or with none ever, the state) may be before the alarm is
-	// raised.
-	overdueAfter = 8 * 24 * 3600
+	// raised: two days, well inside the seven its credentials are good for
+	// (SPEC §6, "Proposed for phase N", N-31).
+	overdueAfter = 2 * 24 * 3600
 	// certificateLeft is how much life, in seconds, a certificate in hand
 	// may have left before the alarm is raised.
 	certificateLeft = 2 * 24 * 3600
@@ -256,38 +244,14 @@ func (p *portal) alarmPokeKind(kind string) {
 }
 
 // alarmLinks raises the links alarm with detail (linksUnread, linksUnsaved,
-// linksAccount), and for linksAccount the name. Each detail, and for
-// linksAccount each name, has its own rate.
-func (p *portal) alarmLinks(detail string, name string) {
-	word := detail
-	if name != "" {
-		word += " " + name
+// linksFull), followed by word if it is not empty. Each detail has its own
+// rate. (The exchange, which is not changed in this version, gives an empty
+// word.)
+func (p *portal) alarmLinks(detail, word string) {
+	if word != "" {
+		detail += " " + word
 	}
-	p.alarmEventAs(alarmLinks+" "+word, alarmLinks, word)
-}
-
-// alarmKeys raises the keys alarm with detail (keysUnread, keysUnsaved);
-// each detail has its own rate.
-func (p *portal) alarmKeys(detail string) {
-	p.alarmEventAs(alarmKeys+" "+detail, alarmKeys, detail)
-}
-
-// alarmAccountMoved raises the links alarm for name, whose account no longer
-// holds its number, once until a new grant is accepted (SPEC §6, "Before
-// phase B is built", item 3): a caller asking again and again raises it
-// once.
-func (p *portal) alarmAccountMoved(name string) {
-	n, err := names.Parse(name)
-	if err != nil {
-		return
-	}
-	p.amu.Lock()
-	first := !p.accountAlarmed[n]
-	p.accountAlarmed[n] = true
-	p.amu.Unlock()
-	if first {
-		p.alarmLinks(linksAccount, n.String())
-	}
+	p.alarmEventAs(alarmLinks+" "+detail, alarmLinks, detail)
 }
 
 // alarmCertificates looks at the certificate alarm of every certificate:
@@ -369,8 +333,6 @@ func (q *alarmQueue) push(kind, line string) bool {
 		room = certificateRoom
 	case alarmLinks:
 		room = linksRoom
-	case alarmKeys:
-		room = keysRoom
 	}
 	q.mu.Lock()
 	if q.waiting[kind] >= room {
@@ -491,7 +453,6 @@ func (p *portal) checkAlarms() {
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)
 	p.alarmPokeLinks()
-	p.alarmPokeKind(alarmKeys)
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.

@@ -15,8 +15,9 @@ import (
 // A program's request (SPEC §6, "Proposed for phase K"): on a name that
 // takes keys, a request-target of "/", a live key of the name, the route's
 // path byte for byte and an optional query. The key is looked up by its
-// hash within the name; what the client sent is judged as it sent it
-// (r.RequestURI), never in its decoded form.
+// tagged hash among the keys the grant the request was routed by lists under
+// the name (usableKey, SPEC §6, "Proposed for phase N"); what the client
+// sent is judged as it sent it (r.RequestURI), never in its decoded form.
 
 // headerKey carries the key's identifier to the service (SPEC §6, K-29);
 // the payload goes in headerPayload, as a link's does.
@@ -43,33 +44,12 @@ const (
 )
 
 // keyRequest is a request that came with a live key of its name: the key,
-// and what of its request-target is forwarded: the route's path and the raw
-// query, as the client sent it.
+// as the grant lists it, and what of its request-target is forwarded: the
+// route's path and the raw query, as the client sent it.
 type keyRequest struct {
-	key      key.Key
+	key      grant.Key
 	path     string
 	rawQuery string
-}
-
-// keyEntryOf is the key.Entry of an entry e of g that takes keys: its key
-// generation, its account (grant.Grant.Owner: a static entry's own, an
-// unlisted portal's own when the grant gives it one, else the wildcard's
-// for a fixed name), its mode and its destination's kind. The account is
-// compared by name and number only, so an unlisted portal that was the
-// wildcard's account's and becomes the same account's own keeps its keys
-// (SPEC §6 ("Proposed for phase M")). A key
-// made under another lives no longer (SPEC §6, K-6: a change of the mode,
-// of the destination's kind or of the account ends the name's keys; K-7: a
-// change of the port, of the socket's name or of the route does not).
-func keyEntryOf(g *grant.Grant, e *grant.Entry) key.Entry {
-	x := key.Entry{Generation: e.KeyGeneration, Mode: string(e.Mode), Dest: key.DestPort}
-	if e.Socket != "" {
-		x.Dest = key.DestSocket
-	}
-	if a := g.Owner(e); a != nil {
-		x.Account, x.UID = a.Name, a.UID
-	}
-	return x
 }
 
 // keyRoute is the rule for a request that came with a live key (SPEC §6,
@@ -168,7 +148,7 @@ func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name,
 	if !ok {
 		return nil, false
 	}
-	k, ok := h.p.checkKey(name, hash, d.keys, h.p.timeNow())
+	k, ok := usableKey(d.keys, d.credsUntil, hash, h.p.timeNow().Unix())
 	if !ok {
 		return nil, false
 	}

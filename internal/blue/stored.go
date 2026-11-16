@@ -19,7 +19,7 @@ import (
 // memory holds what blue accepted last. It is taken up, and the memory with
 // it (serial number, hash, oldest format, the grant's signing time, the
 // floor raised to its signing time), rather than ignored: an ignored grant
-// would leave none in force and end every link and key at start, judged
+// would leave none in force and end every session at start, judged
 // against none. The same serial number with another hash, or a grant of a
 // format the memory retired, is never such a state, and is ignored.
 //
@@ -35,6 +35,7 @@ import (
 func (p *portal) loadStored() {
 	if g, ok := p.storedGrant(); ok {
 		p.accepted = g
+		p.creds.Store(indexOf(g))
 		if p.floor.Now(p.clock) < g.Expires {
 			p.grant.Store(g)
 		}

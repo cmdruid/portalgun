@@ -23,7 +23,6 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
-	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
@@ -42,19 +41,16 @@ const (
 // pass over the links every few milliseconds.
 type lifeWorld struct {
 	*fixture
-	svc      *wsService
-	drip     *dripService
-	accounts atomic.Pointer[string]
-	sink     *alarmSink
-	entries  []grant.Entry
+	svc     *wsService
+	drip    *dripService
+	sink    *alarmSink
+	entries []grant.Entry
 }
 
 func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 	t.Helper()
 	w := &lifeWorld{svc: newWSService(), sink: newSink(false)}
 	w.svc.held, w.svc.ended = make(chan struct{}, 64), make(chan struct{}, 64)
-	p := passwdSample
-	w.accounts.Store(&p)
 	w.drip = newDripService(w.svc)
 	srv := httptest.NewServer(w.drip)
 	t.Cleanup(srv.Close)
@@ -65,7 +61,6 @@ func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 	port, portB := servicePort(t, srv), servicePort(t, srvB)
 	o := fixtureOpts{config: func(c *Config) {
 		c.OwnUID = selfUID
-		c.AccountFile = func() ([]byte, error) { return []byte(*w.accounts.Load()), nil }
 		withAlarm(w.sink)(c)
 		c.ReportSoon = 10 * time.Millisecond
 		c.LinksEvery = 10 * time.Millisecond
@@ -90,17 +85,6 @@ func also(more func(*Config)) func(*fixtureOpts) {
 		prev := o.config
 		o.config = func(c *Config) { prev(c); more(c) }
 	}
-}
-
-// makeLink makes a link of host with o as blue's own account, and returns it
-// and its token.
-func (f *fixture) makeLink(t *testing.T, host string, o link.Options) (LinkMade, string) {
-	t.Helper()
-	m, err := f.blue.NewLink(selfUID, mustName(t, host), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return m, m.URL[len(m.URL)-link.SecretLen:]
 }
 
 // rawTo is a browser's HTTP/1.1 connection to host through red.
@@ -290,181 +274,6 @@ func (o opened) closed(t *testing.T, w *lifeWorld) {
 	t.Helper()
 	wsClosed(t, o.ws)
 	o.st.closed(t, w)
-}
-
-// Proves SPEC §6: one rule decides who may make, list and revoke a name's
-// links. The name's account, root and blue's own account may; a bystander
-// is told only that it may not, for every request and whatever identifier
-// it names (one that exists, one that does not, one of another name); the
-// owner of one name may not touch another's; and only a caller who may
-// manage a name learns that it has no such link.
-func TestLinkRequestsWho(t *testing.T) {
-	w := startLife(t, nil)
-	app, b, www, nope := mustName(t, linkHost), mustName(t, linkHostB), mustName(t, openHost), mustName(t, "nope.example.test")
-	ofA := func() link.ID { m, _ := w.makeLink(t, linkHost, link.DefaultOptions()); return link.ID(m.ID) }
-	ofB := func() link.ID { m, _ := w.makeLink(t, linkHostB, link.DefaultOptions()); return link.ID(m.ID) }
-	missing := func() link.ID { return link.ID(strings.Repeat("0", 32)) }
-	// target is a link of app that every refused request names; it must
-	// outlive them all.
-	target := ofA()
-	theTarget := func() link.ID { return target }
-
-	do := func(kind string, caller uint32, n names.Name, id link.ID) error {
-		switch kind {
-		case "new":
-			_, err := w.blue.NewLink(caller, n, link.DefaultOptions())
-			return err
-		case "list":
-			_, err := w.blue.Links(caller, n)
-			return err
-		case "revoke":
-			_, err := w.blue.RevokeLink(caller, n, id)
-			return err
-		case "revoke-all":
-			_, err := w.blue.RevokeLinks(caller, n)
-			return err
-		}
-		panic(kind)
-	}
-	all := []string{"new", "list", "revoke", "revoke-all"}
-	for _, c := range []struct {
-		what   string
-		caller uint32
-		n      names.Name
-		kinds  []string
-		id     func() link.ID
-		want   error
-	}{
-		// Proves SPEC §6: a bystander may not make, list or revoke a name's links, naming a link that exists.
-		{"bystander, a link of the name", bystander, app, all, theTarget, ErrLinkNotAllowed},
-		// Proves SPEC §6: a bystander naming a link that does not exist is told only that it may not.
-		{"bystander, no such link", bystander, app, []string{"revoke"}, missing, ErrLinkNotAllowed},
-		// Proves SPEC §6: a bystander naming a link of another name is told only that it may not.
-		{"bystander, a link of another name", bystander, app, []string{"revoke"}, ofB, ErrLinkNotAllowed},
-		// Proves SPEC §6: the owner of name A may not make, list or revoke name B's links.
-		{"owner of A on B", ownerUID, b, all, ofB, ErrLinkNotAllowed},
-		// Proves SPEC §6: the owner of name A asking for an identifier B lacks is told only that it may not.
-		{"owner of A on B, no such link", ownerUID, b, []string{"revoke"}, missing, ErrLinkNotAllowed},
-		// Proves SPEC §6: a bystander asking about an open name is told only that it may not.
-		{"bystander, open name", bystander, www, all, missing, ErrLinkNotAllowed},
-		// Proves SPEC §6: root asking about an open name is told it is not a link name in force.
-		{"root, open name", 0, www, all, missing, ErrNotLinkName},
-		// Proves SPEC §6: blue's own account asking about an unknown name is told it is not a link name in force.
-		{"blue's own, unknown name", selfUID, nope, all, missing, ErrNotLinkName},
-		// Proves SPEC §6: the name's account may make, list and revoke its links.
-		{"owner", ownerUID, app, all, ofA, nil},
-		// Proves SPEC §6: root may make, list and revoke a link name's links.
-		{"root", 0, app, all, ofA, nil},
-		// Proves SPEC §6: blue's own account may make, list and revoke a link name's links.
-		{"blue's own", selfUID, app, all, ofA, nil},
-		// Proves SPEC §6: the owner of B manages B's links.
-		{"owner of B", otherUID, b, all, ofB, nil},
-		// Proves SPEC §6: the name's account is told when the name has no link of that identifier.
-		{"owner, no such link", ownerUID, app, []string{"revoke"}, missing, ErrNoSuchLink},
-		// Proves SPEC §6: a link of another name is no link of this one, to its owner too.
-		{"owner, a link of another name", ownerUID, app, []string{"revoke"}, ofB, ErrNoSuchLink},
-	} {
-		for _, kind := range c.kinds {
-			if kind == "revoke-all" && c.want == nil {
-				// Keep the target: revoke-all is proved below.
-				continue
-			}
-			var id link.ID
-			if kind == "revoke" {
-				id = c.id()
-			}
-			if err := do(kind, c.caller, c.n, id); !errors.Is(err, c.want) {
-				t.Errorf("%s, %s: %v; want %v", c.what, kind, err, c.want)
-			}
-		}
-	}
-	l, err := w.blue.Links(selfUID, app)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kept := false
-	for _, k := range l.Links {
-		kept = kept || k.ID == target
-	}
-	if !kept {
-		t.Fatal("a refused revocation ended the link it named")
-	}
-	// Proves SPEC §6: the name's account may revoke all of its name's links, and those of another name stay.
-	if _, err := w.blue.RevokeLinks(ownerUID, app); err != nil {
-		t.Fatal(err)
-	}
-	if l, _ := w.blue.Links(selfUID, app); len(l.Links) != 0 {
-		t.Fatalf("%d links left after revoking all", len(l.Links))
-	}
-	if l, _ := w.blue.Links(selfUID, b); len(l.Links) == 0 {
-		t.Fatal("revoking all of A's links ended B's")
-	}
-}
-
-// Proves SPEC §6: a link's options beyond the limits are refused as
-// ErrLinkOptions and make nothing; a name's 257th live link is refused as
-// ErrLinksFull.
-func TestNewLinkOptions(t *testing.T) {
-	w := startLife(t, nil)
-	app := mustName(t, linkHost)
-	with := func(f func(*link.Options)) link.Options { o := link.DefaultOptions(); f(&o); return o }
-	for _, c := range []struct {
-		what string
-		o    link.Options
-	}{
-		// Proves SPEC §6: a lifetime of zero is refused.
-		{"no lifetime", with(func(o *link.Options) { o.TTL = 0 })},
-		// Proves SPEC §6: a lifetime beyond seven days is refused.
-		{"lifetime too long", with(func(o *link.Options) { o.TTL = link.MaxTTL + time.Second })},
-		// Proves SPEC §6: a lifetime that is not whole seconds is refused.
-		{"lifetime not whole seconds", with(func(o *link.Options) { o.TTL = time.Hour + time.Millisecond })},
-		// Proves SPEC §6: no uses is refused.
-		{"no uses", with(func(o *link.Options) { o.Uses = 0 })},
-		// Proves SPEC §6: more than ten uses is refused.
-		{"too many uses", with(func(o *link.Options) { o.Uses = 11 })},
-		// Proves SPEC §6: a session beyond seven days is refused.
-		{"session too long", with(func(o *link.Options) { o.Session = link.MaxSession + time.Second; o.Idle = time.Hour })},
-		// Proves SPEC §6: a session of zero is refused.
-		{"no session", with(func(o *link.Options) { o.Session = 0 })},
-		// Proves SPEC §6: an idle timeout longer than the session is refused.
-		{"idle beyond session", with(func(o *link.Options) { o.Idle = o.Session + time.Second })},
-		// Proves SPEC §6: an idle timeout of zero is refused.
-		{"no idle", with(func(o *link.Options) { o.Idle = 0 })},
-		// Proves SPEC §6: a payload over 1024 bytes is refused.
-		{"payload too long", with(func(o *link.Options) { o.Payload = strings.Repeat("a", link.MaxPayload+1) })},
-		// Proves SPEC §6: a payload with a byte that is not printable ASCII is refused.
-		{"payload not printable", with(func(o *link.Options) { o.Payload = "a\x1bb" })},
-		// Proves SPEC §6: a payload beginning with a space is refused.
-		{"payload leading space", with(func(o *link.Options) { o.Payload = " a" })},
-		// Proves SPEC §6: a payload ending with a space is refused.
-		{"payload trailing space", with(func(o *link.Options) { o.Payload = "a " })},
-	} {
-		if _, err := w.blue.NewLink(selfUID, app, c.o); !errors.Is(err, ErrLinkOptions) {
-			t.Errorf("%s: %v; want ErrLinkOptions", c.what, err)
-		}
-	}
-	if l, _ := w.blue.Links(selfUID, app); len(l.Links) != 0 {
-		t.Fatalf("refused options made %d links", len(l.Links))
-	}
-	// Proves SPEC §6: the payload is given back to the service byte for byte; at the limit it is allowed.
-	if _, err := w.blue.NewLink(selfUID, app, with(func(o *link.Options) { o.Payload = strings.Repeat("~", link.MaxPayload) })); err != nil {
-		t.Fatal(err)
-	}
-	for i := 1; i < link.MaxLinks; i++ {
-		if _, err := w.blue.NewLink(selfUID, app, link.DefaultOptions()); err != nil {
-			t.Fatalf("link %d: %v", i+1, err)
-		}
-	}
-	if _, err := w.blue.NewLink(selfUID, app, link.DefaultOptions()); !errors.Is(err, ErrLinksFull) {
-		t.Fatalf("the 257th live link: %v", err)
-	}
-	if l, _ := w.blue.Links(selfUID, app); len(l.Links) != link.MaxLinks {
-		t.Fatalf("%d links; want %d", len(l.Links), link.MaxLinks)
-	}
-	// Proves SPEC §6: the limit is per name.
-	if _, err := w.blue.NewLink(selfUID, mustName(t, linkHostB), link.DefaultOptions()); err != nil {
-		t.Fatalf("another name's link: %v", err)
-	}
 }
 
 // Proves SPEC §6: signing out is POST /.portalgun/logout: with a live
@@ -659,23 +468,16 @@ func TestConfirmTryLater(t *testing.T) {
 	// Proves SPEC §6: a confirmation on a name with 1024 live sessions is told to try later; nothing is ended to make room.
 	p := w.blue.impl
 	now := p.timeNow()
+	other, _ := link.TokenFromQuery("t=" + strings.Repeat("B", link.SecretLen))
+	// Sessions of the link itself, which the grant keeps, made through
+	// another token.
+	many := &link.Listed{ID: link.ID(made.ID), Since: 1, Expires: now.Add(time.Hour).Unix(), Uses: link.MaxSessions,
+		Session: link.DefaultSession, Idle: link.DefaultIdle, Place: link.Place{Mode: grant.ModeLink, Port: w.entries[0].Port}}
 	p.lmu.Lock()
-	full := link.Options{TTL: link.DefaultTTL, Uses: link.MaxUses, Session: link.DefaultSession, Idle: link.DefaultIdle}
-	for n := 0; n < link.MaxSessions; {
-		tok, _, err := p.links.NewLink(app, link.Entry{Generation: 1, Account: "svc", UID: ownerUID}, full, now, rand.Reader)
-		if err != nil {
+	for range link.MaxSessions {
+		if _, _, _, err := p.links.Confirm(app, other, many, link.Window{CredentialsUntil: now.Add(time.Hour).Unix()}, now, rand.Reader); err != nil {
 			p.lmu.Unlock()
 			t.Fatal(err)
-		}
-		for range link.MaxUses {
-			if n == link.MaxSessions {
-				break
-			}
-			if _, _, _, err := p.links.Confirm(app, tok, now, rand.Reader); err != nil {
-				p.lmu.Unlock()
-				t.Fatal(err)
-			}
-			n++
 		}
 	}
 	p.lmu.Unlock()
@@ -683,15 +485,15 @@ func TestConfirmTryLater(t *testing.T) {
 	if !logged(w.log, "link not confirmed", "reason=too many sessions") {
 		t.Fatal("the reason, too many sessions, is not logged")
 	}
-	if _, s := p.links.Counts(app, now); s != link.MaxSessions {
-		t.Fatalf("%d sessions; want %d", s, link.MaxSessions)
+	p.lmu.Lock()
+	live, used := p.links.Live(app, now), p.links.Used(tokenOf(t, token).Hash())
+	p.lmu.Unlock()
+	if live != link.MaxSessions {
+		t.Fatalf("%d sessions; want %d", live, link.MaxSessions)
 	}
 	// None of it counted the link's one use.
-	l, _ := w.blue.Links(selfUID, app)
-	for _, k := range l.Links {
-		if k.ID == link.ID(made.ID) && k.UsesLeft != 1 {
-			t.Fatalf("the link has %d uses left", k.UsesLeft)
-		}
+	if used != 0 {
+		t.Fatalf("the link has %d uses counted", used)
 	}
 	// Proves SPEC §6: a link that is not usable is still the 403 page, never the try-later one.
 	failing.Store(true)
@@ -769,9 +571,10 @@ func TestConfirmRace(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: revoking a link ends its sessions and closes at once
-// every connection they were using, an open WebSocket and a streamed answer
-// in flight; a session of another link of the same name is untouched.
+// Proves SPEC §6 ("Proposed for phase N"): a grant that no longer lists a
+// link ends its sessions and closes at once every connection they were
+// using, an open WebSocket and a streamed answer in flight; a session of
+// another link of the same name is untouched.
 func TestRevokeClosesConnections(t *testing.T) {
 	w := startLife(t, nil)
 	m1, tok1 := w.makeLink(t, linkHost, link.DefaultOptions())
@@ -779,10 +582,7 @@ func TestRevokeClosesConnections(t *testing.T) {
 	c1, c2 := w.confirm(t, linkHost, tok1), w.confirm(t, linkHost, tok2)
 	o := w.open(t, linkHost, c1)
 	other := w.openWSWith(t, linkHost, c2)
-	v, err := w.blue.RevokeLink(ownerUID, mustName(t, linkHost), link.ID(m1.ID))
-	if err != nil || v != (Revoked{Sessions: 1, Saved: true}) {
-		t.Fatalf("revoke: %+v %v", v, err)
-	}
+	w.dropLink(linkHost, m1.ID)
 	o.closed(t, w)
 	wsEchoes(t, other)
 	if s := w.statusWith(t, linkHost, "/", c1); s != http.StatusUnauthorized {
@@ -791,13 +591,14 @@ func TestRevokeClosesConnections(t *testing.T) {
 	if s := w.statusWith(t, linkHost, "/", c2); s != http.StatusOK {
 		t.Fatalf("another link's session: %d", s)
 	}
-	if !logged(w.log, "link revoked", "link="+m1.ID, "sessions=1", "saved=true") {
-		t.Fatal("the revocation is not logged")
+	if !logged(w.log, "sessions ended", "reason=the grant no longer keeps them", "sessions=1") {
+		t.Fatal("the ending is not logged")
 	}
 }
 
-// Proves SPEC §6: revoking all of a name's links ends every session of the
-// name and closes their connections at once; another name's stay.
+// Proves SPEC §6 ("Proposed for phase N"): a grant that lists none of a
+// name's links ends every session of the name and closes their connections
+// at once; another name's stay.
 func TestRevokeAllClosesConnections(t *testing.T) {
 	w := startLife(t, nil)
 	_, tok1 := w.makeLink(t, linkHost, link.DefaultOptions())
@@ -807,10 +608,7 @@ func TestRevokeAllClosesConnections(t *testing.T) {
 	o := w.open(t, linkHost, c1)
 	ws2 := w.openWSWith(t, linkHost, c2)
 	wsB := w.openWSWith(t, linkHostB, cB)
-	v, err := w.blue.RevokeLinks(selfUID, mustName(t, linkHost))
-	if err != nil || v != (Revoked{Sessions: 2, Saved: true}) {
-		t.Fatalf("revoke all: %+v %v", v, err)
-	}
+	w.dropLinks(linkHost)
 	o.closed(t, w)
 	wsClosed(t, ws2)
 	wsEchoes(t, wsB)
@@ -869,9 +667,8 @@ func TestReplacedSessionClosesConnections(t *testing.T) {
 	if s := w.statusWith(t, linkHost, "/", old); s != http.StatusUnauthorized {
 		t.Fatalf("the replaced session: %d", s)
 	}
-	l, _ := w.blue.Links(selfUID, mustName(t, linkHost))
-	if len(l.Sessions) != 1 {
-		t.Fatalf("%d sessions; want the new one alone", len(l.Sessions))
+	if n := w.liveSessions(t, linkHost); n != 1 {
+		t.Fatalf("%d sessions; want the new one alone", n)
 	}
 	if !logged(w.log, "session ended", "reason=replaced") {
 		t.Fatal("the replaced session's end is not logged")
@@ -940,18 +737,25 @@ func (w *lifeWorld) pass(t *testing.T) {
 	}
 }
 
-// liveSession returns the one session of host that blue lists as live at
-// its time, if there is exactly one.
-func (w *lifeWorld) liveSession(t *testing.T, host string) (link.Session, bool) {
+// liveSession returns the session of host whose cookie is cookie, if blue
+// holds it live at its time.
+func (w *lifeWorld) liveSession(t *testing.T, host, cookie string) (link.Session, bool) {
 	t.Helper()
-	l, err := w.blue.Links(selfUID, mustName(t, host))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(l.Sessions) != 1 {
-		return link.Session{}, false
-	}
-	return l.Sessions[0], true
+	p := w.blue.impl
+	now := p.timeNow()
+	p.lmu.Lock()
+	defer p.lmu.Unlock()
+	return p.links.Lookup(mustName(t, host), cookie, now)
+}
+
+// liveSessions is how many sessions of host blue holds live at its time.
+func (f *fixture) liveSessions(t *testing.T, host string) int {
+	t.Helper()
+	p := f.blue.impl
+	now := p.timeNow()
+	p.lmu.Lock()
+	defer p.lmu.Unlock()
+	return p.links.Live(mustName(t, host), now)
 }
 
 // nothingInFlight waits until blue holds no forwarded request of session id
@@ -1016,7 +820,7 @@ func TestOpenWebSocketIsActivity(t *testing.T) {
 	ws := w.openWSWith(t, linkHost, cookie)
 	w.clock.Advance(link.DefaultIdle + time.Minute)
 	w.pass(t)
-	s, ok := w.liveSession(t, linkHost)
+	s, ok := w.liveSession(t, linkHost, cookie)
 	if !ok {
 		t.Fatal("the session with a WebSocket open was ended as idle")
 	}
@@ -1037,7 +841,7 @@ func TestStreamInFlightIsActivity(t *testing.T) {
 	st := w.openDrip(t, linkHost, "a", cookie)
 	w.clock.Advance(link.DefaultIdle + time.Minute)
 	w.pass(t)
-	if _, ok := w.liveSession(t, linkHost); !ok {
+	if _, ok := w.liveSession(t, linkHost, cookie); !ok {
 		t.Fatal("the session with a streamed answer in flight was ended as idle")
 	}
 	st.flows(t)
@@ -1055,7 +859,7 @@ func TestStreamInFlightIsActivity(t *testing.T) {
 func TestIdleRunsFromTheEndOfWhatWasInFlight(t *testing.T) {
 	w, cookie := inFlightWorld(t)
 	ws := w.openWSWith(t, linkHost, cookie)
-	s, ok := w.liveSession(t, linkHost)
+	s, ok := w.liveSession(t, linkHost, cookie)
 	if !ok {
 		t.Fatal("no session")
 	}
@@ -1064,12 +868,12 @@ func TestIdleRunsFromTheEndOfWhatWasInFlight(t *testing.T) {
 	w.nothingInFlight(t, s.ID)
 	w.clock.Advance(90 * time.Minute)
 	w.pass(t)
-	if _, ok := w.liveSession(t, linkHost); !ok {
+	if _, ok := w.liveSession(t, linkHost, cookie); !ok {
 		t.Fatal("the session was ended as idle within the idle timeout of its WebSocket's close")
 	}
 	w.clock.Advance(link.DefaultIdle - 90*time.Minute + time.Minute)
 	w.pass(t)
-	if _, ok := w.liveSession(t, linkHost); ok {
+	if _, ok := w.liveSession(t, linkHost, cookie); ok {
 		t.Fatal("the session lives past the idle timeout with nothing in flight")
 	}
 	if !logged(w.log, "session ended", "session="+string(s.ID), "reason=expired or idle") {
@@ -1093,13 +897,13 @@ func TestLifetimeEndsASessionInUse(t *testing.T) {
 	for range 5 {
 		w.clock.Advance(35 * time.Minute)
 		w.pass(t)
-		if _, ok := w.liveSession(t, linkHost); !ok {
+		if _, ok := w.liveSession(t, linkHost, cookie); !ok {
 			t.Fatal("the session in use was ended before its lifetime's end")
 		}
 	}
 	w.clock.Advance(5 * time.Minute)
 	w.pass(t)
-	if _, ok := w.liveSession(t, linkHost); ok {
+	if _, ok := w.liveSession(t, linkHost, cookie); ok {
 		t.Fatal("the session lives past its lifetime")
 	}
 	op.closed(t, w)
@@ -1120,59 +924,6 @@ func failingLinks(failing *atomic.Bool) func(*fixtureOpts) {
 				return orig(name, data)
 			}
 		}
-	}
-}
-
-// Proves SPEC §6 ("Before phase B is built", item 9): when the links cannot
-// be saved, a revocation still ends the session at once and closes its
-// connections, the caller is told it was not saved, and the alarm is raised
-// once; a making change is not in force. Once saving works again, the
-// periodic pass saves what was ended.
-func TestRevokeNotSaved(t *testing.T) {
-	var failing atomic.Bool
-	w := startLife(t, failingLinks(&failing))
-	app := mustName(t, linkHost)
-	m1, tok1 := w.makeLink(t, linkHost, link.DefaultOptions())
-	m2, _ := w.makeLink(t, linkHost, link.DefaultOptions())
-	cookie := w.confirm(t, linkHost, tok1)
-	o := w.open(t, linkHost, cookie)
-
-	failing.Store(true)
-	v, err := w.blue.RevokeLink(selfUID, app, link.ID(m1.ID))
-	if err != nil || v != (Revoked{Sessions: 1, Saved: false}) {
-		t.Fatalf("revoke while saving fails: %+v %v", v, err)
-	}
-	o.closed(t, w)
-	if s := w.statusWith(t, linkHost, "/", cookie); s != http.StatusUnauthorized {
-		t.Fatalf("the revoked session: %d", s)
-	}
-	if raised(w.log, alarmLinks, linksUnsaved) != 1 {
-		t.Fatal("the alarm was not raised for a revocation not saved")
-	}
-	testutil.Eventually(t, within, "the alarm program told", func() bool { return w.sink.count("portal-blue alarm: links unsaved") == 1 })
-	// A second ending not saved, within the hour, raises nothing more.
-	if v, err := w.blue.RevokeLink(selfUID, app, link.ID(m2.ID)); err != nil || v.Saved {
-		t.Fatalf("second revoke: %+v %v", v, err)
-	}
-	// Proves SPEC §6: a link that cannot be saved is not made, and is not in force.
-	if _, err := w.blue.NewLink(selfUID, app, link.DefaultOptions()); !errors.Is(err, ErrLinkNotSaved) {
-		t.Fatalf("NewLink while saving fails: %v", err)
-	}
-	if l, _ := w.blue.Links(selfUID, app); len(l.Links) != 0 || len(l.Sessions) != 0 {
-		t.Fatalf("after failed saves: %d links, %d sessions", len(l.Links), len(l.Sessions))
-	}
-	if n := raised(w.log, alarmLinks, linksUnsaved); n != 1 {
-		t.Fatalf("the alarm raised %d times within the hour", n)
-	}
-	testutil.Eventually(t, within, "the periodic pass fails too", func() bool { return w.log.count("links not saved") >= 1 })
-	failing.Store(false)
-	testutil.Eventually(t, within, "the pass saves the endings", func() bool {
-		b, err := os.ReadFile(filepath.Join(w.blue.impl.cfg.State.Path(), linksFile))
-		return err == nil && !strings.Contains(string(b), m1.ID) && !strings.Contains(string(b), m2.ID)
-	})
-	testutil.Eventually(t, within, "the recovery logged", func() bool { return w.log.count("links saved again") == 1 })
-	if n := w.log.count("links not saved"); n != 1 {
-		t.Fatalf("a failing periodic save logged %d times", n)
 	}
 }
 
@@ -1204,9 +955,9 @@ func TestLinksSaveFailuresLogged(t *testing.T) {
 	}
 }
 
-// savedSessions reads the links file in dir and returns its sessions of
-// host live at now.
-func savedSessions(t *testing.T, dir string, host string, now time.Time) []link.Session {
+// savedSessions reads the links file in dir and returns the session of host
+// whose cookie is cookie, if it is live at now: none or one.
+func savedSessions(t *testing.T, dir, host, cookie string, now time.Time) []link.Session {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(dir, linksFile))
 	if err != nil {
@@ -1216,7 +967,10 @@ func savedSessions(t *testing.T, dir string, host string, now time.Time) []link.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.List(mustName(t, host), now).Sessions
+	if sess, ok := s.Lookup(mustName(t, host), cookie, now); ok {
+		return []link.Session{sess}
+	}
+	return nil
 }
 
 // Proves SPEC §6: a session's last activity is saved by the periodic pass,
@@ -1246,7 +1000,7 @@ func TestActivitySavedByThePass(t *testing.T) {
 		t.Fatalf("with the session: %d", st)
 	}
 	testutil.Eventually(t, within, "the activity saved", func() bool {
-		ss := savedSessions(t, s.dir.Path(), linkHost, touched)
+		ss := savedSessions(t, s.dir.Path(), linkHost, cookie, touched)
 		return len(ss) == 1 && ss[0].Last.Unix() == touched.Unix()
 	})
 	failing.Store(true)
@@ -1286,37 +1040,44 @@ func TestActivitySavedAtStop(t *testing.T) {
 	if st := f.statusWith(t, linkHost, "/", cookie); st != http.StatusOK {
 		t.Fatalf("with the session: %d", st)
 	}
-	if ss := savedSessions(t, s.dir.Path(), linkHost, c.Now()); len(ss) != 1 || ss[0].Last.Unix() != made.Unix() {
+	if ss := savedSessions(t, s.dir.Path(), linkHost, cookie, c.Now()); len(ss) != 1 || ss[0].Last.Unix() != made.Unix() {
 		t.Fatal("the activity was saved before the stop, by something else")
 	}
 	f.stop()
-	if ss := savedSessions(t, s.dir.Path(), linkHost, c.Now()); len(ss) != 1 || ss[0].Last.Unix() != c.Now().Unix() {
+	if ss := savedSessions(t, s.dir.Path(), linkHost, cookie, c.Now()); len(ss) != 1 || ss[0].Last.Unix() != c.Now().Unix() {
 		t.Fatal("a clean stop did not save the activity")
 	}
 }
 
-// Proves SPEC §6: links and sessions that are no longer live are removed
-// from the links file by the periodic pass.
+// Proves SPEC §6 ("Proposed for phase N"): sessions that are no longer
+// live, and records of spent uses whose link has expired by blue's time, are
+// removed from the links file by the periodic pass; until then the file
+// holds the record by the token's hash, and never the token.
 func TestPrunedGoneFromFile(t *testing.T) {
 	w := startLife(t, nil)
 	short := link.DefaultOptions()
 	short.TTL, short.Session, short.Idle = time.Minute, time.Minute, time.Minute
-	unused, _ := w.makeLink(t, linkHost, short)
 	used, token := w.makeLink(t, linkHost, short)
-	w.confirm(t, linkHost, token)
-	l, _ := w.blue.Links(selfUID, mustName(t, linkHost))
-	if len(l.Sessions) != 1 {
+	cookie := w.confirm(t, linkHost, token)
+	s, ok := w.liveSession(t, linkHost, cookie)
+	if !ok {
 		t.Fatal("no session")
 	}
-	sid := string(l.Sessions[0].ID)
+	sid, hash := string(s.ID), tokenOf(t, token).Hash().Text()
 	path := filepath.Join(w.blue.impl.cfg.State.Path(), linksFile)
-	if b, _ := os.ReadFile(path); !strings.Contains(string(b), unused.ID) || !strings.Contains(string(b), sid) {
-		t.Fatal("the file lacks the link or the session")
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), hash) || !strings.Contains(string(b), sid) || strings.Contains(string(b), token) {
+		t.Fatal("the file lacks the record or the session, or holds the token")
+	}
+	// The grant no longer lists the link: its record is kept all the same
+	// until the link's expiry.
+	w.dropLink(linkHost, used.ID)
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), hash) {
+		t.Fatal("the record went with the listing")
 	}
 	w.clock.Advance(2 * time.Minute)
-	testutil.Eventually(t, within, "the pruned links and session gone from the file", func() bool {
+	testutil.Eventually(t, within, "the pruned record and session gone from the file", func() bool {
 		b, err := os.ReadFile(path)
-		return err == nil && !strings.Contains(string(b), unused.ID) && !strings.Contains(string(b), used.ID) && !strings.Contains(string(b), sid)
+		return err == nil && !strings.Contains(string(b), hash) && !strings.Contains(string(b), sid)
 	})
 }
 
@@ -1390,65 +1151,6 @@ func TestAlarmLinksUnread(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Before phase B is built", item 3) and §9: a name's
-// account whose number has moved is refused every link request, as anyone
-// else is; the alarm "links account <name>" is raised once for the name,
-// however often it asks, until a new grant is accepted.
-func TestAlarmLinksAccount(t *testing.T) {
-	w := startLife(t, nil)
-	app := mustName(t, linkHost)
-	m, _ := w.makeLink(t, linkHost, link.DefaultOptions())
-	moved := "root:x:0:0::/:/bin/sh\nnewcomer:x:1001:1001::/:/bin/sh\nother:x:1002:1002::/:/bin/sh\n"
-	w.accounts.Store(&moved)
-	ask := func() {
-		t.Helper()
-		if _, err := w.blue.NewLink(ownerUID, app, link.DefaultOptions()); !errors.Is(err, ErrLinkNotAllowed) {
-			t.Fatalf("new: %v", err)
-		}
-		if _, err := w.blue.Links(ownerUID, app); !errors.Is(err, ErrLinkNotAllowed) {
-			t.Fatalf("list: %v", err)
-		}
-		if _, err := w.blue.RevokeLink(ownerUID, app, link.ID(m.ID)); !errors.Is(err, ErrLinkNotAllowed) {
-			t.Fatalf("revoke: %v", err)
-		}
-		if _, err := w.blue.RevokeLinks(ownerUID, app); !errors.Is(err, ErrLinkNotAllowed) {
-			t.Fatalf("revoke all: %v", err)
-		}
-	}
-	const detail = linksAccount + " " + linkHost
-	ask()
-	if n := raised(w.log, alarmLinks, detail); n != 1 {
-		t.Fatalf("raised %d times; want 1", n)
-	}
-	testutil.Eventually(t, within, "the alarm program told", func() bool { return w.sink.count("portal-blue alarm: links account app.example.test") == 1 })
-	// Hours later, still the same grant: not again.
-	w.clock.Advance(2 * time.Hour)
-	ask()
-	if n := raised(w.log, alarmLinks, detail); n != 1 {
-		t.Fatalf("raised %d times under one grant; want 1", n)
-	}
-	// A new grant: raised again when the account asks.
-	w.sendGrant(w.entries...)
-	testutil.Eventually(t, within, "the new grant accepted", func() bool {
-		g := w.blue.Overview().Grant
-		return g != nil && g.Serial == w.serial
-	})
-	ask()
-	if n := raised(w.log, alarmLinks, detail); n != 2 {
-		t.Fatalf("raised %d times after a new grant; want 2", n)
-	}
-	// The other name's owner, whose account holds, is not alarmed.
-	if _, err := w.blue.Links(otherUID, mustName(t, linkHostB)); err != nil {
-		t.Fatal(err)
-	}
-	if n := raised(w.log, alarmLinks, linksAccount+" "+linkHostB); n != 0 {
-		t.Fatal("an account that holds was alarmed")
-	}
-	if !logged(w.log, "link refused", "name="+linkHost, "account=svc", "uid=1001") {
-		t.Fatal("the refusal is not logged")
-	}
-}
-
 // Proves SPEC §6: a connection that carries the requests of more sessions
 // than a browser would is closed.
 func TestTooManySessionsOnOneConnection(t *testing.T) {
@@ -1470,50 +1172,6 @@ func TestTooManySessionsOnOneConnection(t *testing.T) {
 	rc.closed()
 	if !logged(w.log, "connection closed", "rule=too many sessions on one connection") {
 		t.Fatal("the closing is not logged")
-	}
-}
-
-// Proves SPEC §6: while a name's grant has expired, its account, root and
-// blue's own account can still list and revoke its links under the grant
-// last accepted, which a fresh grant with the same entry would bring back;
-// no link can be made until a grant is in force again.
-func TestManageLinksUnderExpiredGrant(t *testing.T) {
-	w := startLife(t, nil)
-	w.sendAccepted(t, w.entries, func(g *grant.Grant) { g.Expires = g.Signed + 3600 })
-	app := mustName(t, linkHost)
-	o := link.DefaultOptions()
-	o.TTL = link.MaxTTL
-	first, err := w.blue.NewLink(ownerUID, app, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := w.blue.NewLink(ownerUID, app, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.clock.Advance(2 * time.Hour)
-	testutil.Eventually(t, within, "the grant expired", func() bool { return w.blue.impl.inForce() == nil })
-	l, err := w.blue.Links(ownerUID, app)
-	if err != nil || len(l.Links) != 2 {
-		t.Fatalf("the owner's listing under an expired grant: %d links, %v", len(l.Links), err)
-	}
-	if _, err := w.blue.RevokeLink(ownerUID, app, link.ID(first.ID)); err != nil {
-		t.Fatalf("the owner's revocation under an expired grant: %v", err)
-	}
-	if _, err := w.blue.RevokeLinks(selfUID, app); err != nil {
-		t.Fatalf("blue's own revocation of all under an expired grant: %v", err)
-	}
-	if l, err := w.blue.Links(0, app); err != nil || len(l.Links) != 0 {
-		t.Fatalf("root's listing after the revocations: %d links (%s), %v", len(l.Links), second.ID, err)
-	}
-	if _, err := w.blue.RevokeLink(otherUID, app, link.ID(first.ID)); !errors.Is(err, ErrLinkNotAllowed) {
-		t.Fatalf("a bystander's revocation: %v", err)
-	}
-	if _, err := w.blue.NewLink(ownerUID, app, o); !errors.Is(err, ErrLinkNotAllowed) {
-		t.Fatalf("the owner made a link under an expired grant: %v", err)
-	}
-	if _, err := w.blue.NewLink(selfUID, app, o); !errors.Is(err, ErrNotLinkName) {
-		t.Fatalf("blue's own account made a link under an expired grant: %v", err)
 	}
 }
 

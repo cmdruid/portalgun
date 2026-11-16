@@ -348,14 +348,19 @@ func TestSignOutEndsAWaitingRequest(t *testing.T) {
 	waitOn(t, d.ended, "the service sees the waiting request end")
 }
 
-// sessionID is the identifier of the one session of linkHost.
-func (w *lifeWorld) sessionID(t *testing.T) link.ID {
+// sessionID is the identifier of the session of linkHost whose cookie is
+// cookie.
+func (w *lifeWorld) sessionID(t *testing.T, cookie string) link.ID {
 	t.Helper()
-	l, err := w.blue.Links(selfUID, mustName(t, linkHost))
-	if err != nil || len(l.Sessions) != 1 {
-		t.Fatalf("%d sessions, %v", len(l.Sessions), err)
+	p := w.blue.impl
+	now := p.timeNow()
+	p.lmu.Lock()
+	defer p.lmu.Unlock()
+	s, ok := p.links.Lookup(mustName(t, linkHost), cookie, now)
+	if !ok {
+		t.Fatal("no such session")
 	}
-	return l.Sessions[0].ID
+	return s.ID
 }
 
 // Proves SPEC §6: what a forwarded request does when its session ends, by
@@ -379,7 +384,7 @@ func TestCancelledForwards(t *testing.T) {
 				t.Fatalf("the stream did not begin: %v", err)
 			}
 			waitOn(t, d.held, "the service holds the stream")
-			w.blue.impl.cancelForwards([]link.ID{w.sessionID(t)})
+			w.blue.impl.cancelForwards([]link.ID{w.sessionID(t, cookie)})
 			b, err := io.ReadAll(resp.Body)
 			if err == nil || isTimeout(err) || string(b) != "first" {
 				t.Fatalf("the stream: %q %v", b, err)
@@ -393,7 +398,7 @@ func TestCancelledForwards(t *testing.T) {
 			rc := w.rawTo(t, linkHost)
 			rc.write(request("GET", linkHost, "/wait/w", "", cookie))
 			waitOn(t, d.held, "the service holds the request")
-			w.blue.impl.cancelForwards([]link.ID{w.sessionID(t)})
+			w.blue.impl.cancelForwards([]link.ID{w.sessionID(t, cookie)})
 			b, err := io.ReadAll(rc.br)
 			if (err != nil && isTimeout(err)) || len(b) != 0 {
 				t.Fatalf("the waiting request was answered (%d bytes) or not ended: %v", len(b), err)
@@ -418,7 +423,7 @@ func TestCancelledForwards(t *testing.T) {
 				t.Fatal(err)
 			}
 			wsEchoes(t, ws)
-			w.blue.impl.cancelForwards([]link.ID{w.sessionID(t)})
+			w.blue.impl.cancelForwards([]link.ID{w.sessionID(t, cookie)})
 			wsClosed(t, ws)
 			waitOn(t, d.ended, "the service's side of the WebSocket ends")
 		}},

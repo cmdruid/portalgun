@@ -105,33 +105,26 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	if cur := p.inForce(); next == held && cur != nil && cur.Serial == g.Serial {
 		return cur, false
 	}
-	// Every link and session not made under its name's link entry in the
-	// new grant ends (SPEC §6, "a change to the name ends its links"), and
-	// every key not made under its name's entry (SPEC §6, "Proposed for
-	// phase K"). The order matters (SPEC §6, "Before phase B is built",
-	// item 9): the endings first, each in force in memory at once and saved
-	// if it can be, under lmu, then kmu, alone, which come after judge and
-	// are let go before rememberGrant takes wmu and mu; only then is the
+	// Every session the new grant does not keep ends (SPEC §6, "Proposed
+	// for phase N": its link no longer listed under its name, or the name
+	// gone or leading elsewhere). The order matters (SPEC §6, "Before phase
+	// B is built", item 9): the endings first, in force in memory at once
+	// and saved if they can be, under lmu, alone, which comes after judge
+	// and is let go before rememberGrant takes wmu and mu; only then is the
 	// grant put in force, recorded or not; then what the ended sessions had
-	// open is closed, with no lock held but judge. So at no instant is a link
-	// or key the new grant ends usable under it. Until the grant is in force
-	// the old one is, with those links and keys already ended: that fails
-	// closed. No link or key is made meanwhile, since newLink and NewKey take
-	// judge. Endings not saved are saved by the periodic passes (linksPass,
-	// keysPass); a restart before then reads the grant recorded, whose
-	// endings at start (endUnservedLinks, endUnservedKeys) end them again if
-	// it is this one.
+	// open is closed, with no lock held but judge. So at no instant is a
+	// session the new grant ends usable under it. Keys need nothing: each
+	// request's key is looked up in the grant in force. Endings not saved
+	// are saved by the periodic pass (linksPass); a restart before then
+	// reads the grant recorded, whose endings at start (endUnservedLinks)
+	// end them again if it is this one.
 	ended, linksErr := p.endChangedLinks(g)
-	keysErr := p.endChangedKeys(g)
 	recordErr := p.rememberGrant(g, next, envelope)
+	p.forgetPages()
 	p.closeEnded(ended)
 	if linksErr != nil {
 		p.log.Warn("links change not saved; it is in force until blue restarts")
 		p.alarmLinks(linksUnsaved, "")
-	}
-	if keysErr != nil {
-		p.log.Warn("keys change not saved; it is in force until blue restarts")
-		p.alarmKeys(keysUnsaved)
 	}
 	p.log.Info("grant accepted", "serial", g.Serial)
 	if recordErr != nil {
@@ -203,13 +196,22 @@ func (p *portal) recordable(m memory) memory {
 // over) and the error is returned; if both succeeded, the grant is not
 // unsaved any more. The caller holds judge.
 func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []byte) error {
+	idx := indexOf(g)
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
 	p.mu.Lock()
 	m := p.recordable(p.mem)
 	floor := p.floor.Raise(g.Signed, p.clock)
+	linksFrom, linksLost := p.mem.LinksFrom, p.mem.LinksLost
 	p.mu.Unlock()
+	if linksLost {
+		// The record of spent uses was lost before any grant was recorded:
+		// every link this grant lists is refused (SPEC §6, "Proposed for
+		// phase N", N-30).
+		linksFrom, linksLost = max(linksFrom, g.Serial+1), false
+	}
 	m.Grant, m.GrantSigned = next, g.Signed
+	m.LinksFrom, m.LinksLost = linksFrom, linksLost
 	err := p.write(grantFile, envelope)
 	if err == nil {
 		err = p.persistAs(m, floor)
@@ -221,7 +223,9 @@ func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []b
 	}
 	p.unsaved = u
 	p.mem.Grant, p.mem.GrantSigned = next, g.Signed
+	p.mem.LinksFrom, p.mem.LinksLost = linksFrom, linksLost
 	p.floor = floor
+	p.creds.Store(idx)
 	p.grant.Store(g)
 	p.accepted = g
 	p.mu.Unlock()

@@ -82,7 +82,7 @@ func (b *Blue) Overview() Overview {
 }
 
 func (p *portal) overview() Overview {
-	o := Overview{TunnelUp: p.up.Load(), Names: []NameState{}, Self: p.selfUID()}
+	o := Overview{TunnelUp: p.up.Load(), Names: []NameState{}, Self: p.cfg.OwnUID}
 	v := p.currentView()
 	g := v.g
 	if g == nil {

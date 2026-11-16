@@ -16,7 +16,6 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/key"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -72,17 +71,19 @@ type portal struct {
 	// set only under mu, with the memory that records it.
 	stmt atomic.Pointer[grant.Statement]
 
+	// creds is the index of the credentials of the grant last taken up
+	// (indexOf), set with grant and accepted.
+	creds atomic.Pointer[credIndex]
+
 	// judge is held while a grant or statement is judged and recorded, so
 	// that one acceptance or refusal is recorded at a time. It is taken
-	// before mu. A link is made under it too (newLink), so that none is made
-	// between a grant's endings and its being put in force.
+	// before mu.
 	judge sync.Mutex
 	// accepted is the grant last accepted, whether or not it is in force by
 	// time; after a restart, the stored one whatever its expiry (loadStored).
-	// Its link entries are those the links and sessions must have been made
-	// under to live (linkEntries): checked at start, by the periodic pass
-	// and, for a new grant, against the new one. Set by newPortal, and then
-	// only under judge.
+	// It says which sessions live (link.Store.EndOthers): checked at start,
+	// by the periodic pass and, for a new grant, against the new one. Set by
+	// newPortal, and then only under judge.
 	accepted *grant.Grant
 
 	mu    sync.Mutex
@@ -149,8 +150,8 @@ type portal struct {
 	amu         sync.Mutex
 	alarmStates map[string]alarmEntry
 
-	// lmu guards links, every link and session of the machine, and
-	// linksSaved. It comes after the others in the order judge, wmu, mu,
+	// lmu guards links, the record of spent uses and every session of the
+	// machine, and linksSaved. It comes after the others in the order judge, wmu, mu,
 	// lmu (rmu, below, is never taken with it): while it
 	// is held none of the others is taken (blue's time is read before it
 	// is), nor a registry's lock (browserConns.mu, which is taken before mu,
@@ -164,8 +165,8 @@ type portal struct {
 	// pages holds, by the hash of a link's token, when blue last served
 	// the link's confirmation page, on the steady clock of the data path:
 	// a confirmation counts only ConfirmAfter after it (pageRead). It is
-	// kept in memory alone, and holds only links the store holds with a
-	// use left (forgetPagesLocked).
+	// kept in memory alone, and holds only links the grant last taken up
+	// lists with a use left (forgetPagesLocked).
 	pages map[link.Hash]time.Time
 	// linksSaved is the hash of the links as last saved (or read at start),
 	// so that a save that would write the same is not made.
@@ -178,30 +179,12 @@ type portal struct {
 	fmu      sync.Mutex
 	forwards map[link.ID]map[*forwardHold]struct{}
 
-	// accountAlarmed holds the names whose account's number has moved and
-	// for which the alarm was raised since the last grant accepted (SPEC §6,
-	// "Before phase B is built", item 3). Guarded by amu.
-	accountAlarmed map[names.Name]bool
-
 	// own is what the rule of a socket's path knows of blue: its own
 	// account and directories (sockpath.NewOwn), set once by newPortal.
 	own sockpath.Own
 	// sockets is what blue last found of each socket path, and the gate of
 	// its log lines of refused connections.
 	sockets socketState
-
-	// kmu guards accessKeys, every key of the machine for programs (SPEC
-	// §6, "Proposed for phase K"), and keysSaved. It is a leaf: nothing
-	// else is taken while it is held (blue's time is read before it). The
-	// one thing done under it besides the store's own work is the write of
-	// the keys file, so that one change is saved at a time and a key is
-	// made only once saved (keysChange). A key is made under judge, so that
-	// none is made between a grant's endings of keys and its being put in
-	// force.
-	kmu        sync.Mutex
-	accessKeys *key.Store
-	// keysSaved is the hash of the keys as last saved (or read at start).
-	keysSaved [32]byte
 
 	// keyBusy counts the requests by key in flight for each name (SPEC §6,
 	// K-38: at most MaxKeyRequests).
@@ -247,17 +230,15 @@ func newPortal(cfg Config) (*portal, error) {
 	p := &portal{
 		cfg: cfg, keys: keys, pub: pub, log: lg, clock: c, newCerts: newMagic,
 		mem: mem, floor: grant.FloorFrom(mem.Floor, c),
-		reportNudge:    make(chan struct{}, 1),
-		checkNudge:     make(chan struct{}, 1),
-		servedNudge:    make(chan struct{}, 1),
-		alarms:         newAlarmQueue(),
-		alarmStates:    make(map[string]alarmEntry),
-		accountAlarmed: make(map[names.Name]bool),
-		regs:           make(map[*browserConns]struct{}),
-		forwards:       make(map[link.ID]map[*forwardHold]struct{}),
-		pages:          make(map[link.Hash]time.Time),
-		accessKeys:     key.NewStore(),
-		own:            sockpath.NewOwn(cfg.OwnUID, cfg.State.Path()),
+		reportNudge: make(chan struct{}, 1),
+		checkNudge:  make(chan struct{}, 1),
+		servedNudge: make(chan struct{}, 1),
+		alarms:      newAlarmQueue(),
+		alarmStates: make(map[string]alarmEntry),
+		regs:        make(map[*browserConns]struct{}),
+		forwards:    make(map[link.ID]map[*forwardHold]struct{}),
+		pages:       make(map[link.Hash]time.Time),
+		own:         sockpath.NewOwn(cfg.OwnUID, cfg.State.Path()),
 	}
 	p.write = cfg.State.Write
 	p.refusedOnDisk = mem.Refused
@@ -273,14 +254,11 @@ func newPortal(cfg Config) (*portal, error) {
 		p.mem = next
 	}
 	p.loadStored()
-	p.links = p.loadLinks()
-	if data, err := p.links.Encode(); err == nil {
-		p.linksSaved = encodedHash(data)
+	if err := p.startLinks(); err != nil {
+		return nil, err
 	}
 	p.endUnservedLinks()
-	p.accessKeys = p.loadKeys()
-	p.keysSaved = encodedHash(p.accessKeys.Encode())
-	p.endUnservedKeys()
+	p.removeAccessKeys()
 	p.checkClock()
 	return p, nil
 }
@@ -354,11 +332,10 @@ func (p *portal) run(ctx context.Context) error {
 	stop()
 	wg.Wait()
 	// The time floor as measured, the refusals not yet written, the links
-	// with their sessions' last activity, the keys and a grant or statement
-	// not yet recorded reach the disk once more as Run ends.
+	// with their sessions' last activity, and a grant or statement not yet
+	// recorded reach the disk once more as Run ends.
 	p.finalWrite()
 	p.finalLinks()
-	p.finalKeys()
 	p.finalRecord()
 	// Last, the certificate source, when nothing is left to ask it.
 	p.mu.Lock()
@@ -553,11 +530,6 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 		// The grant in force again: there is nothing to do.
 		return true
 	}
-	// A new grant: a name's account whose number has moved is alarmed again
-	// if it still has.
-	p.amu.Lock()
-	clear(p.accountAlarmed)
-	p.amu.Unlock()
 	// Its socket paths are walked now, for the report it brings.
 	p.socketsPass()
 	p.sweepConns()

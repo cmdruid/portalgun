@@ -64,9 +64,8 @@ func TestStatementUnsavedHandshake(t *testing.T) {
 	if got := recordedStatement(t, p); got != held {
 		t.Fatalf("the memory file records statement %d; want the old %d", got, held)
 	}
-	raisedGen := base
-	raisedGen.KeyGeneration = 2
-	w.sendAccepted(t, []grant.Entry{raisedGen}, nil)
+	w.forgetKeys(keyPort)
+	w.sendAccepted(t, []grant.Entry{base}, nil)
 	pushed := w.serial
 	before := w.portSvc.count()
 	resp, body := w.keyStatus(t, keyPort, k.Key, portRoute)
@@ -105,7 +104,7 @@ func TestStatementUnsavedHandshake(t *testing.T) {
 	if raised(w.log, alarmMemory, memoryUnsaved) != 1 {
 		t.Fatalf("the restarted blue did not alarm: %q", w.log.all())
 	}
-	w.sendEnvelope(grantFor(t, w.admin, w.keys.Portal, pushed, []grant.Entry{raisedGen}, nil))
+	w.sendEnvelope(grantFor(t, w.admin, w.keys.Portal, pushed, []grant.Entry{base}, nil))
 	testutil.Eventually(t, within, "the grant in force again", func() bool { return w.blue.Status().Grant.Serial == pushed })
 
 	// Saving works again: both are recorded.

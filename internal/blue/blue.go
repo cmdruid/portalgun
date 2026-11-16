@@ -81,19 +81,13 @@ type Config struct {
 	// ReportSoon is how soon after a change blue reports it, and the least
 	// time between two reports. Zero means ten seconds.
 	ReportSoon time.Duration
-	// AccountFile returns the machine's account file, in the form of
-	// /etc/passwd, which says whether a number still belongs to a name's
-	// account (SPEC §6). Nil means /etc/passwd itself, read with a limit of
-	// 1 MiB.
-	AccountFile func() ([]byte, error)
-	// OwnUID is blue's own account number: it may make links for every
-	// link name, and no socket of its own is ever a destination (SPEC §6,
-	// "Proposed for phase N"). The command sets it from the process's
-	// effective account, and nothing else sets it: no flag, no environment
-	// variable, no file.
+	// OwnUID is blue's own account number: no socket of its own is ever a
+	// destination (SPEC §6, "Proposed for phase N"). The command sets it
+	// from the process's effective account, and nothing else sets it: no
+	// flag, no environment variable, no file.
 	OwnUID uint32
-	// Rand is the source of random bytes for links, sessions and their
-	// identifiers. Nil means crypto/rand.Reader.
+	// Rand is the source of random bytes for sessions, their cookies and
+	// their identifiers. Nil means crypto/rand.Reader.
 	Rand io.Reader
 	// AlarmEvery is how often blue looks at the alarm's conditions that
 	// depend on time passing. Zero means one minute.
@@ -109,11 +103,12 @@ type Config struct {
 	// written and logged at most once in each such interval, and when Run
 	// ends. Zero means five seconds.
 	RefusalWriteEvery time.Duration
-	// LinksEvery is how often blue removes the links and sessions that are
-	// no longer live, closes the connections of the sessions that ended so,
-	// and saves the links if they changed, a session's last activity
-	// included (SPEC §6: saved at least once a minute). They are saved once
-	// more when Run ends. Zero means 15 seconds.
+	// LinksEvery is how often blue removes the sessions that are no longer
+	// live and the records of spent uses whose link has expired, closes the
+	// connections of the sessions that ended so, and saves the links if
+	// they changed, a session's last activity included (SPEC §6: saved at
+	// least once a minute). They are saved once more when Run ends. Zero
+	// means 15 seconds.
 	LinksEvery time.Duration
 	// SocketsEvery is how often blue walks the path of every socket the
 	// grant in force leads to, without connecting, for the word it reports
@@ -439,14 +434,14 @@ func New(cfg Config) (*Blue, error) {
 // accepted) and the statement blue holds on file.
 //
 // The alarm. Blue raises its alarm when the grant it last accepted was
-// signed more than eight days ago by blue's time (or, having never accepted
+// signed more than two days ago by blue's time (or, having never accepted
 // one, the state was created that long ago); when it refuses a grant or a statement; when its
 // wall clock is behind the time floor; and when a served name's certificate
 // has less than two days left or three attempts in a row have failed. The
 // links kind is raised when the links file could not be read at start
 // ("links unread"), a change to the links could not be saved ("links
-// unsaved"), or a name's account no longer holds its number ("links account
-// <name>", once for the name until a new grant is accepted). The grant kind
+// unsaved"), or a confirmation found the record of spent uses full ("links
+// full"). The grant kind
 // ("memory unsaved") is raised while the grant in force or the statement held is not recorded. Each kind (for
 // certificates each name, for links each detail) is raised when its cause appears and
 // every 24 hours while it lasts, never twice within an hour; the conditions
@@ -470,8 +465,10 @@ func New(cfg Config) (*Blue, error) {
 // X-Portalgun-Key and X-Portalgun-Payload, without Referer, and its answer
 // carries Referrer-Policy: no-referrer. Any other request on a key name gets
 // one fixed 404 and reaches no service; on a name with both ways in it is
-// judged as on a link name. NewKey, Keys, RevokeKey and RevokeKeys are the
-// control socket's key requests; in this version keys are kept in memory.
+// judged as on a link name. A live key is one the grant in force lists under
+// the name, found by its tagged hash, whose expiry has not come by blue's
+// time, while blue's time is before the grant's credentials_until (SPEC §6,
+// "Proposed for phase N"). Blue makes no key and keeps nothing of keys.
 //
 // Sockets (SPEC §6, "Proposed for phase N"). A destination that is a socket
 // is named by its absolute path. Before every connection to one, blue walks
@@ -495,18 +492,30 @@ func New(cfg Config) (*Blue, error) {
 // X-Portalgun-Answer: session-required and closes the connection. POST
 // /.portalgun/logout ends the request's session and expires its cookie. A
 // confirmation in a browser that has a session of the name replaces it.
-// Links and sessions are kept in the state directory, by the hash of their
-// secrets alone. A link made or a use counted is saved before it takes
-// effect; one that cannot be saved does not happen (a confirmation is then
-// answered 503, as it is when the name has its 1024 live sessions or there
-// are no random bytes). An ending (a revocation, a sign-out, a session
-// replaced, expiry or idleness) takes effect at once, saved or not; one not
-// saved raises the alarm. Whenever a session ends, every browser connection
-// that carried a request of it is closed at once, WebSockets and streamed
-// answers included. Every LinksEvery blue removes what is no longer live and
-// saves the links if they changed, sessions' last activity included.
-// NewLink, Links, RevokeLink and RevokeLinks are the control socket's link
-// requests.
+//
+// The links of a name are those the grant in force lists under it (SPEC §6,
+// "Proposed for phase N"). A token is usable when the grant lists its
+// tagged hash under the name, the link was first listed at or after the
+// memory's links_from, its expiry and the grant's credentials_until have not
+// come by blue's time, its record of spent uses has a use left, and the
+// grant in force is recorded (package link, Check). Blue keeps, in the state
+// directory, the record of spent uses by the token's hash, until the link's
+// expiry whatever the grant says, and the sessions, by the hash of their
+// cookie alone. A use counted is saved before it takes effect; one that
+// cannot be saved does not happen (a confirmation is then answered 503, as
+// it is when the name has its 1024 live sessions or there are no random
+// bytes). A session is served only while the grant in force lists its link
+// under its name, the name leads where it did at confirmation, and blue's
+// time is before the grant's credentials_until; it is ended at once by a
+// grant accepted, or at start by the stored grant, that does not keep it. An
+// ending (a sign-out, a session replaced or not kept, expiry or idleness)
+// takes effect at once, saved or not; one not saved raises the alarm.
+// Whenever a session ends, every browser connection that carried a request
+// of it is closed at once, WebSockets and streamed answers included. Every
+// LinksEvery blue removes what is no longer live and saves the links if
+// they changed, sessions' last activity included. A links file that is
+// missing, of another version or not valid at start makes blue refuse every
+// link listed before the next grant (links_from).
 //
 // Certificates. For each name it serves, blue obtains a certificate from the
 // Authority, with the given profile, answering the TLS-ALPN challenge through

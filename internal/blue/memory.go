@@ -59,6 +59,14 @@ type memory struct {
 	// grant-overdue alarm is judged by. A file written before this field
 	// existed has none; it is taken from the stored grant at the next start.
 	GrantSigned int64 `json:"grant_signed,omitempty"`
+	// LinksFrom is the serial below which blue refuses links: its record of
+	// spent uses was lost after a grant of a lower serial listed them (SPEC
+	// §6, "Proposed for phase N", N-30). 0 for none. It only goes up.
+	LinksFrom int64 `json:"links_from,omitempty"`
+	// LinksLost says that the record of spent uses was lost before blue had
+	// recorded any grant: the first grant accepted sets LinksFrom past its
+	// own serial, and clears it.
+	LinksLost bool `json:"links_lost,omitempty"`
 }
 
 // readMemory reads the memory in dir. A missing file is an empty memory; a
@@ -89,7 +97,7 @@ func readMemory(dir *state.Dir) (memory, error) {
 
 // valid reports whether m holds only values blue itself could have written.
 func (m memory) valid() bool {
-	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.GrantSigned < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 {
+	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.GrantSigned < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 || m.LinksFrom < 0 {
 		return false
 	}
 	if (m.Grant.Serial == 0) != (m.Grant.Hash == "") || (m.Statement.Serial == 0) != (m.Statement.Hash == "") {

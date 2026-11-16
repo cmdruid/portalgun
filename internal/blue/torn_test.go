@@ -17,19 +17,15 @@ import (
 // ignored.
 func TestTornWriteTakesStoredFiles(t *testing.T) {
 	u := newUnit(t)
+	l, tok := mintLink(t, 10, u.clock.Now().Unix(), link.DefaultOptions())
 	linkMode := func(g *grant.Grant) {
 		g.Entries[0].Mode, g.Entries[0].Generation = grant.ModeLink, 1
+		g.Entries[0].Links = []grant.Link{l}
 	}
 	if !u.p.applyGrant(u.grantEnv(10, linkMode), nil) {
 		t.Fatal("serial 10 refused")
 	}
-	b := &Blue{impl: u.p}
 	app := mustName(t, "app.example.test")
-	m, err := b.NewLink(0, app, link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	tok := m.URL[len(m.URL)-link.SecretLen:]
 
 	// Grant 11, and a statement, in their files; the memory still records
 	// grant 10 and no statement.

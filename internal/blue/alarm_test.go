@@ -147,14 +147,14 @@ func TestAlarmConditionRules(t *testing.T) {
 		want                 bool
 		word                 string
 	}{
-		// Proves SPEC §9: a grant signed eight days ago is not yet overdue.
-		{"grant eight days", 1000, 1, 1000 + 8*d, false, overdueOld},
-		// Proves SPEC §9: a grant signed more than eight days ago is overdue.
-		{"grant older", 1000, 1, 1000 + 8*d + 1, true, overdueOld},
-		// Proves SPEC §9: with no grant, a state eight days old is not.
-		{"no grant eight days", 0, 1000, 1000 + 8*d, false, overdueNone},
-		// Proves SPEC §9: with no grant, an older state is overdue.
-		{"no grant older", 0, 1000, 1000 + 8*d + 1, true, overdueNone},
+		// Proves SPEC §6 ("Proposed for phase N", N-31): a grant signed two days ago is not yet overdue.
+		{"grant two days", 1000, 1, 1000 + 2*d, false, overdueOld},
+		// Proves SPEC §6 ("Proposed for phase N", N-31): a grant signed more than two days ago is overdue.
+		{"grant older", 1000, 1, 1000 + 2*d + 1, true, overdueOld},
+		// Proves SPEC §6 ("Proposed for phase N", N-31): with no grant, a state two days old is not.
+		{"no grant two days", 0, 1000, 1000 + 2*d, false, overdueNone},
+		// Proves SPEC §6 ("Proposed for phase N", N-31): with no grant, an older state is overdue.
+		{"no grant older", 0, 1000, 1000 + 2*d + 1, true, overdueNone},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, word := grantOverdue(c.signed, c.created, c.now)
@@ -190,7 +190,7 @@ func TestAlarmConditionRules(t *testing.T) {
 }
 
 // Proves SPEC §9 (proposed, "Blue's alarm, exactly"): with no grant, a state
-// more than eight days old raises grant-overdue, found by the periodic
+// more than two days old raises grant-overdue, found by the periodic
 // look, once; again after 24 hours; the line holds the kind and a fixed
 // word, and the alarm count in the report rises.
 func TestAlarmGrantOverdueNone(t *testing.T) {
@@ -201,7 +201,7 @@ func TestAlarmGrantOverdueNone(t *testing.T) {
 	if n := raised(f.log, alarmGrantOverdue, overdueNone); n != 0 {
 		t.Fatalf("raised %d times on a new state", n)
 	}
-	f.clock.Advance(8*day + time.Minute)
+	f.clock.Advance(2*day + time.Minute)
 	testutil.Eventually(t, within, "the alarm program told", func() bool { return sink.count("portal-blue alarm: grant-overdue none") == 1 })
 	p.checkAlarms()
 	f.clock.Advance(23 * time.Hour)
@@ -216,16 +216,16 @@ func TestAlarmGrantOverdueNone(t *testing.T) {
 }
 
 // Proves SPEC §9 (proposed, "Blue's alarm, exactly"): a grant in force
-// signed more than eight days ago raises grant-overdue.
+// signed more than two days ago raises grant-overdue.
 func TestAlarmGrantOverdueOld(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink)})
 	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
 	f.waitServing("app.example.test")
-	f.clock.Advance(8 * day)
+	f.clock.Advance(2 * day)
 	f.blue.impl.checkAlarms()
 	if n := raised(f.log, alarmGrantOverdue, overdueOld); n != 0 {
-		t.Fatalf("raised at eight days")
+		t.Fatalf("raised at two days")
 	}
 	f.clock.Advance(time.Minute)
 	testutil.Eventually(t, within, "grant-overdue raised", func() bool { return sink.count("portal-blue alarm: grant-overdue old") == 1 })

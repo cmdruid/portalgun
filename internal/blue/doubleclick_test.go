@@ -123,15 +123,15 @@ func TestConfirmOnlyAfterThePage(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: blue forgets when it served a link's page once the link
-// is revoked, ended with every link of its name, or spent, so that what it
-// remembers is bounded by the links that exist.
+// Proves SPEC §6 ("Proposed for phase N"): blue forgets when it served a
+// link's page once the grant no longer lists the link, lists none of its
+// name's, or the link is spent, so that what it remembers is bounded by the
+// links the grant lists.
 func TestPagesForgotten(t *testing.T) {
 	w := startLinks(t, realConfirmAfter)
 	clock := newSteady()
 	h := testHandler(w.fixture, clock.Now, nil)
 	p := w.blue.impl
-	app := mustName(t, linkHost)
 	remembered := func(token string) bool {
 		p.lmu.Lock()
 		defer p.lmu.Unlock()
@@ -149,18 +149,14 @@ func TestPagesForgotten(t *testing.T) {
 	// Revoked.
 	m, token := w.newLink(t)
 	shown(token)
-	if _, err := w.blue.RevokeLink(selfUID, app, link.ID(m.ID)); err != nil {
-		t.Fatal(err)
-	}
+	w.dropLink(linkHost, m.ID)
 	if remembered(token) {
 		t.Fatal("the page of a revoked link is remembered")
 	}
 	// Every link of the name revoked.
 	_, token = w.newLink(t)
 	shown(token)
-	if _, err := w.blue.RevokeLinks(selfUID, app); err != nil {
-		t.Fatal(err)
-	}
+	w.dropLinks(linkHost)
 	if remembered(token) {
 		t.Fatal("the page of a link revoked with all of its name's is remembered")
 	}

@@ -33,7 +33,7 @@ type reportInput struct {
 	// file, each nil if there is none.
 	grant, statement *grant.Held
 	certs            []grant.Certificate // one for each certificate kept, in any order
-	links            []grant.LinkCount   // one for each link name served, in any order
+	links            []grant.LinkUse     // one for each link the grant in force lists, in any order
 	served           []grant.Served      // each name served, in any order
 }
 
@@ -51,7 +51,8 @@ func makeReport(in reportInput) *grant.Report {
 		Time:         in.now,
 		StateCreated: in.mem.StateCreated,
 		Certificates: []grant.Certificate{},
-		Links:        []grant.LinkCount{},
+		Links:        []grant.LinkUse{},
+		LinksFrom:    in.mem.LinksFrom,
 		Requests:     []grant.Request{},
 		Served:       []grant.Served{},
 		Counts: grant.Counts{
@@ -90,8 +91,8 @@ func makeReport(in reportInput) *grant.Report {
 		return a.Name == b.Name && a.Wildcard == b.Wildcard
 	})
 	r.Links = append(r.Links, in.links...)
-	slices.SortFunc(r.Links, func(a, b grant.LinkCount) int { return strings.Compare(a.Name, b.Name) })
-	r.Links = slices.CompactFunc(r.Links, func(a, b grant.LinkCount) bool { return a.Name == b.Name })
+	slices.SortFunc(r.Links, func(a, b grant.LinkUse) int { return strings.Compare(a.ID, b.ID) })
+	r.Links = slices.CompactFunc(r.Links, func(a, b grant.LinkUse) bool { return a.ID == b.ID })
 	r.Served = append(r.Served, in.served...)
 	slices.SortFunc(r.Served, func(a, b grant.Served) int { return strings.Compare(a.Name, b.Name) })
 	r.Served = slices.CompactFunc(r.Served, func(a, b grant.Served) bool { return a.Name == b.Name })
@@ -175,12 +176,13 @@ func (p *portal) currentReport() *grant.Report {
 		}
 		cs = append(cs, c)
 	}
-	// The counts of links and sessions, by blue's time with the wall
-	// clock's precision, as the store judges them; lmu is taken after mu
+	// The uses and sessions of each link the grant in force lists, by
+	// blue's time with the wall clock's precision; lmu is taken after mu
 	// was let go.
-	links := p.linkCounts(g, p.timeNow())
+	v := view{g: g, idx: p.indexFor(g)}
+	links := p.linkUses(v.idx, p.timeNow())
 	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links,
-		served: servedList(view{g: g}, p.socketWordsOf)})
+		served: servedList(v, p.socketWordsOf)})
 }
 
 // maxReportedFailures is the most failures a report may carry.

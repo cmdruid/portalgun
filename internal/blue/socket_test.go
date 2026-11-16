@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,12 +22,10 @@ import (
 // /tmp, under ancestors that are all root's or this account's and writable
 // by neither group nor others: a socket in it passes the rule of a socket's
 // path (SPEC §6, "Proposed for phase N") for a blue whose own account is
-// another one (selfUID). The account file is played so that "pblue" is
-// this test's account, the owner of the sockets.
+// another one (selfUID).
 type testSockets struct {
-	dir    string
-	me     uint32
-	passwd string
+	dir string
+	me  uint32
 }
 
 func newTestSockets(t *testing.T) *testSockets {
@@ -44,11 +41,7 @@ func newTestSockets(t *testing.T) *testSockets {
 	if err := os.Chmod(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	s := &testSockets{dir: dir, me: me}
-	s.passwd = "root:x:0:0:root:/root:/bin/sh\n" +
-		"pblue:x:" + strconv.Itoa(int(me)) + ":" + strconv.Itoa(int(me)) + "::/:/bin/false\n" +
-		"svc:x:1001:1001::/home/svc:/bin/sh\n"
-	return s
+	return &testSockets{dir: dir, me: me}
 }
 
 // sockBase is a directory of this test's own, outside /tmp, whose every
@@ -125,11 +118,9 @@ func (s *testSockets) listen(t *testing.T, name string, perm os.FileMode) *net.U
 	return ln
 }
 
-// config makes blue another account than the sockets' owner and plays the
-// account files.
+// config makes blue another account than the sockets' owner.
 func (s *testSockets) config(c *Config) {
 	c.OwnUID = selfUID
-	c.AccountFile = func() ([]byte, error) { return []byte(s.passwd), nil }
 }
 
 // acceptOne accepts one connection on ln, in the background, and returns

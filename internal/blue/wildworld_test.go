@@ -1,7 +1,6 @@
 package blue
 
 import (
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -203,20 +202,15 @@ func TestUnheldNameUnderWildcardRefused(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: a fixed name of mode link is served, and its account,
-// for who may make its links, is the wildcard's: that account may make a
-// link and a bystander may not; the link signs a visitor in.
+// Proves SPEC §8: a fixed name of mode link is served, and a link the grant
+// lists under it signs a visitor in.
 func TestFixedLinkName(t *testing.T) {
 	w := startWild(t, nil)
-	n := mustName(t, fixedLink)
-	m, err := w.blue.NewLink(ownerUID, n, link.DefaultOptions())
-	if err != nil {
-		t.Fatalf("the wildcard's account: %v", err)
-	}
-	if _, err := w.blue.NewLink(otherUID, n, link.DefaultOptions()); !errors.Is(err, ErrLinkNotAllowed) {
-		t.Fatalf("a bystander: %v", err)
-	}
-	tok := m.URL[len(m.URL)-link.SecretLen:]
+	l, tok := mintLink(t, w.serial+1, w.blueTime().Unix(), link.DefaultOptions())
+	g := wildGrant(w.fixedPort)
+	g.Entries[1].Links = []grant.Link{l}
+	w.sendWild(g)
+	w.waitAccepted()
 	w.showPage(t, fixedLink, tok)
 	cookie := w.confirm(t, fixedLink, tok)
 	if code := w.statusWith(t, fixedLink, "/", cookie); code != http.StatusOK {

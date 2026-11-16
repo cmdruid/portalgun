@@ -26,13 +26,12 @@ func (c Config) linksEvery() time.Duration {
 }
 
 // linksLoop is the periodic pass over the links, for the whole of Run, every
-// LinksEvery until ctx ends (linksPass), with the keys' (keysPass), the
-// record of a grant or statement not yet recorded (recordPass) and the
+// LinksEvery until ctx ends (linksPass), with the record of a grant or
+// statement not yet recorded (recordPass).
 func (p *portal) linksLoop(ctx context.Context) {
 	t := time.NewTicker(p.cfg.linksEvery())
 	defer t.Stop()
 	var failing linksSaveFailures
-	keysFailing := linksSaveFailures{keys: true}
 	for {
 		select {
 		case <-ctx.Done():
@@ -40,19 +39,19 @@ func (p *portal) linksLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		failing.note(p, p.linksPass())
-		keysFailing.note(p, p.keysPass())
 		p.recordPass()
 	}
 }
 
-// linksPass removes the links and sessions that are no longer live at blue's
-// time (link.Store.Prune), and those not made under their name's entry in
-// the grant last accepted (linkEntries), closes at once every connection
-// that carried a request of a session it ended, and saves the store if it
-// differs from what was last saved: a prune, or a session's activity
-// (SPEC §6: last activity is saved at least once a minute). It returns the
-// save's error. It holds judge, so that the grant last accepted does not
-// change under it.
+// linksPass removes the sessions that are no longer live at blue's time and
+// the records of spent uses whose link has expired by it (link.Store.Prune,
+// with the expiries the grant last accepted lists), and the sessions that
+// grant does not keep (link.Store.EndOthers), closes at once every
+// connection that carried a request of a session it ended, and saves the
+// store if it differs from what was last saved: a prune, or a session's
+// activity (SPEC §6: last activity is saved at least once a minute). It
+// returns the save's error. It holds judge, so that the grant last accepted
+// does not change under it.
 //
 // Before it judges, it sets the last activity of every session with a
 // request in flight to now (the owner's decision of 2026-11-12: an open
@@ -75,23 +74,24 @@ func (p *portal) linksLoop(ctx context.Context) {
 func (p *portal) linksPass() error {
 	p.judge.Lock()
 	defer p.judge.Unlock()
-	keep := linkEntries(p.accepted)
+	x := p.indexFor(p.accepted)
+	listed := x.listedExpiries()
 	now := p.timeNow()
 	busy := p.sessionsInFlight()
 	p.lmu.Lock()
 	for _, id := range busy {
 		p.links.Touch(id, now)
 	}
-	ended := p.links.Prune(now)
-	other, gone := p.links.EndOthers(keep)
+	ended := p.links.Prune(now, listed)
+	other := p.links.EndOthers(x.served)
 	p.forgetPagesLocked()
 	err := p.saveLinksLocked()
 	p.lmu.Unlock()
 	for _, id := range ended {
 		p.log.Info("session ended", "session", string(id), "reason", "expired or idle")
 	}
-	for _, n := range gone {
-		p.log.Info("links ended: the name's entry changed", "name", n.String())
+	if len(other) > 0 {
+		p.log.Info("sessions ended", "reason", "the grant no longer keeps them", "sessions", len(other))
 	}
 	ended = append(ended, other...)
 	if len(ended) > 0 {
@@ -104,36 +104,26 @@ func (p *portal) linksPass() error {
 // failing on every pass: it is logged once, and then again only after a save
 // has succeeded or linksFailLogEvery has passed (measured time). Each
 // failure raises the alarm, whose own rule keeps it from being raised more
-// than once an hour. With keys set it is the same for the keys' pass
-// (keysPass), with the keys' lines and alarm.
+// than once an hour.
 type linksSaveFailures struct {
-	keys    bool
 	failing bool
 	logged  time.Duration
 }
 
 func (f *linksSaveFailures) note(p *portal, err error) {
-	what := "links"
-	if f.keys {
-		what = "keys"
-	}
 	if err == nil {
 		if f.failing {
-			p.log.Info(what + " saved again")
+			p.log.Info("links saved again")
 		}
 		f.failing = false
 		return
 	}
 	now := p.clock.Elapsed()
 	if !f.failing || now-f.logged >= linksFailLogEvery {
-		p.log.Warn(what+" not saved", "reason", "could not be saved")
+		p.log.Warn("links not saved", "reason", "could not be saved")
 		f.logged = now
 	}
 	f.failing = true
-	if f.keys {
-		p.alarmKeys(keysUnsaved)
-		return
-	}
 	p.alarmLinks(linksUnsaved, "")
 }
 

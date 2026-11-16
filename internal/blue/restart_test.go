@@ -31,6 +31,10 @@ func newSameRed(t *testing.T) *sameRed {
 	t.Helper()
 	s := &sameRed{t: t, dir: newState(t), admin: newAdmin(t), red: newRedID(t)}
 	keys, err := Init(s.dir)
+	if err == nil {
+		// As setup leaves it: an empty links file.
+		err = initLinks(s.dir)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

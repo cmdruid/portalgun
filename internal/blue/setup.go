@@ -19,6 +19,7 @@ import (
 	"github.com/mholt/acmez/v3/acme"
 
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -257,6 +258,9 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 	if err != nil {
 		return nil, err
 	}
+	if err := initLinks(dir); err != nil {
+		return nil, err
+	}
 	accountKey, err := initAccountKey(dir)
 	if err != nil {
 		return nil, err
@@ -291,6 +295,22 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 		return nil, err
 	}
 	return pair, nil
+}
+
+// initLinks writes an empty links file of the version this program writes,
+// if there is none (SPEC §6, "Proposed for phase N", N-30): a machine set up
+// starts with a record of spent uses that no grant has listed links into,
+// so the first grant's links are not refused as lost. A file already there
+// is left as it is.
+func initLinks(dir *state.Dir) error {
+	if _, err := dir.Read(linksFile, link.MaxState); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	data, err := link.NewStore().Encode()
+	if err != nil {
+		return err
+	}
+	return dir.WriteOnce(linksFile, data)
 }
 
 // WildcardOptions says how SetupWildcard opens the second certificate
