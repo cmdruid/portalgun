@@ -135,6 +135,82 @@ func TestAskRefusalOrder(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6 ("Proposed for phase M"): [R-10] a socket an account asks
+// for is named after it, "<account>" or "<account>-<more>", and not after
+// an account of the account file whose name is longer than the asker's.
+func TestSocketNamedFor(t *testing.T) {
+	accounts := []string{"root", "www", "www-data", "notes", "notes-api-v2"}
+	for _, tc := range []struct {
+		asker, socket string
+		ok            bool
+	}{
+		// Proves SPEC §6 ("Proposed for phase M"): [R-10] the account's own name, or it, "-" and more, may be asked for.
+		{"www", "www", true},
+		{"www", "www-x", true},
+		{"www-data", "www-data", true},
+		{"www-data", "www-data-x", true},
+		{"notes", "notes-api", true},
+		{"notes", "notes-api-v", true},
+		// Proves SPEC §6 ("Proposed for phase M"): a socket named after a longer account's name is refused to the shorter account.
+		{"www", "www-data", false},
+		{"www", "www-data-x", false},
+		{"notes", "notes-api-v2", false},
+		{"notes", "notes-api-v2-x", false},
+		// Proves SPEC §6 ("Proposed for phase M"): [R-10] a socket not named after the asker is refused.
+		{"www-data", "www", false},
+		{"www-data", "www-x", false},
+		{"www", "wwwx", false},
+		{"www", "notes", false},
+		{"www", "", false},
+		{"", "www", false},
+	} {
+		if got := socketNamedFor(tc.asker, tc.socket, accounts); got != tc.ok {
+			t.Errorf("%q asking for %q: %v; want %v", tc.asker, tc.socket, got, tc.ok)
+		}
+	}
+	// Proves SPEC §6 ("Proposed for phase M"): the names judged are every entry's of the account file.
+	got := accountNames([]byte("root:x:0:0::/:/bin/sh\n\nwww-data:x:33:33::/:/bin/false\n:x:1:1\nbroken\nwww:x:1001:1001::/:/bin/sh"))
+	if want := []string{"root", "www-data", "www"}; !slices.Equal(got, want) {
+		t.Errorf("accountNames: %q; want %q", got, want)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): blue applies socketNamedFor with
+// the machine's account file, before the ownership check: svc may not ask
+// for svc-data while an account svc-data exists, and svc-data may.
+func TestAskSocketOfLongerAccount(t *testing.T) {
+	const dataUID = 1003
+	w := startRequests(t, func(o *fixtureOpts) {
+		inner := o.config
+		o.config = func(c *Config) {
+			inner(c)
+			c.AccountFile = func() ([]byte, error) {
+				return []byte(requestPasswd() + "svc-data:x:1003:1003::/:/bin/sh\n"), nil
+			}
+		}
+	})
+	named := mustName(t, "a.example.test")
+	for _, tc := range []struct {
+		what   string
+		caller uint32
+		socket string
+		want   error
+	}{
+		// Proves SPEC §6 ("Proposed for phase M"): a socket named after a longer account is refused with the naming refusal, before ownership.
+		{"svc for svc-data", ownerUID, "svc-data", ErrSocketNotNamed},
+		{"svc for svc-data-x", ownerUID, "svc-data-x", ErrSocketNotNamed},
+		// Proves SPEC §6 ("Proposed for phase M"): the asker's own names pass the naming rule (and here fail ownership: nothing serves them).
+		{"svc for svc-api", ownerUID, "svc-api", ErrSocketNotYours},
+		{"svc-data for svc-data", dataUID, "svc-data", ErrSocketNotYours},
+		{"svc-data for svc-data-x", dataUID, "svc-data-x", ErrSocketNotYours},
+	} {
+		id, err := w.blue.Ask(tc.caller, AskSpec{Name: named, Socket: tc.socket, Mode: grant.ModeLink})
+		if err != tc.want || id != "" {
+			t.Errorf("%s: %q, %v; want %v", tc.what, id, err, tc.want)
+		}
+	}
+}
+
 // Proves SPEC §6 ("Proposed for phase M"): [R-13] the wildcard's account
 // asking for a chosen name of an unlisted portal's shape is told the same,
 // and the log says the same, whether or not the grant holds that portal; a

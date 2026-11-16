@@ -104,11 +104,14 @@ func (b *Blue) CancelRequest(caller uint32, name names.Name) error {
 // a name: not root, nobody or blue's own account, and named by exactly one
 // entry of the account file (accountNamed) with a name that can be a
 // name's account.
-func (p *portal) asker(uid uint32) (grant.Account, bool) {
+//
+// passwd is the account file as the caller read it (accountFile): nil, when
+// it could not be read, holds no account.
+func (p *portal) asker(passwd []byte, uid uint32) (grant.Account, bool) {
 	if uid == 0 || uid == 65534 || uid == p.selfUID() {
 		return grant.Account{}, false
 	}
-	name, ok := accountNamed(p.accountFile(), uid)
+	name, ok := accountNamed(passwd, uid)
 	if !ok {
 		return grant.Account{}, false
 	}

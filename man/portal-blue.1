@@ -962,7 +962,23 @@ The socket rule: a socket asked for is named after the account that asks.
 Its name is exactly the account's name, or the account's name, a hyphen and
 more
 .RB ( notes ,
-.BR notes\-api ).
+.BR notes\-api ),
+and is not named, in the same way, after another account of the machine
+whose name is longer: with accounts
+.B www
+and
+.BR www\-data ,
+.B www
+may ask for
+.B www
+and
+.BR www\-x ,
+but not for
+.B www\-data
+or
+.BR www\-data\-x ,
+which are
+.BR www\-data 's.
 Only the account whose service is listening on that socket in the sockets
 directory, with the file its own and open to portal\-blue's group, can ask
 for a portal for it; blue asks the kernel which process accepts, and root's

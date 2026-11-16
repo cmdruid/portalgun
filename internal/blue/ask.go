@@ -3,6 +3,7 @@ package blue
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -26,7 +27,8 @@ var (
 	// with it.
 	ErrRequestSocket = errors.New("blue: that socket cannot be asked for")
 	// ErrSocketNotNamed: the socket is not named after the asker's account
-	// (grant.SocketNamedAfter).
+	// (grant.SocketNamedAfter), or is named after a longer account's name
+	// as well (socketNamedFor).
 	ErrSocketNotNamed = errors.New("blue: the socket is not named after your account")
 	// ErrSocketNotYours: the asker's process does not serve the socket, or
 	// blue could not tell (socketYours).
@@ -63,7 +65,8 @@ type AskSpec struct {
 //     (ErrRequestNoWildcard);
 //  6. a port outside 1024 to 65535 (ErrRequestPort), or a socket name that
 //     is not valid or given with a port (ErrRequestSocket);
-//  7. a socket not named after the caller's account (grant.SocketNamedAfter;
+//  7. a socket not named after the caller's account, or named after a
+//     longer account's name of the account file as well (socketNamedFor;
 //     ErrSocketNotNamed), judged before any connection is made;
 //  8. a destination the caller does not serve: a port as Register judges it
 //     (portYours; ErrPortNotYours), a socket by socketYours
@@ -118,7 +121,11 @@ func (p *portal) ask(caller uint32, spec AskSpec, legacy bool) (string, error) {
 	// links take judge too, and need not wait for them. What judge protects,
 	// the grant's names and its wildcard, is looked at under it, before the
 	// destination so that the refusals keep their order, and again after it.
-	acct, ok := p.asker(caller)
+	// The account file is read once: the asker and the other accounts'
+	// names (socketNamedFor) are judged from the same reading. A file that
+	// cannot be read holds no account, and the asker is refused.
+	passwd := p.accountFile()
+	acct, ok := p.asker(passwd, caller)
 	nameRefusal := func() (string, error, bool) {
 		p.judge.Lock()
 		defer p.judge.Unlock()
@@ -151,7 +158,7 @@ func (p *portal) ask(caller uint32, spec AskSpec, legacy bool) (string, error) {
 		return refuse(askReasonSocket, ErrRequestSocket)
 	case !onSocket && (spec.Port < pending.MinPort || spec.Port > pending.MaxPort):
 		return refuse("port not allowed", ErrRequestPort)
-	case onSocket && !grant.SocketNamedAfter(spec.Socket, acct.Name):
+	case onSocket && !socketNamedFor(acct.Name, spec.Socket, accountNames(passwd)):
 		return refuse(askReasonSocketNamed, ErrSocketNotNamed)
 	}
 	if onSocket {
@@ -194,6 +201,38 @@ func (p *portal) ask(caller uint32, spec AskSpec, legacy bool) (string, error) {
 		"account", q.Account.Name, "uid", q.Account.UID)
 	p.nudgeReport()
 	return q.ID, nil
+}
+
+// socketNamedFor is the rule of the socket an account may ask for (SPEC
+// §6, "Proposed for phase M", R-10): named after the asker
+// (grant.SocketNamedAfter: the asker's name, or it, "-" and more), and not
+// named after any account of accounts whose name is longer than the
+// asker's. Account names may hold "-", so without the second part account
+// www could ask for www-data, the natural socket of an account www-data,
+// and serve it first; www-data could then never have a portal on its own
+// name. It is a pure function.
+func socketNamedFor(asker, socket string, accounts []string) bool {
+	if !grant.SocketNamedAfter(socket, asker) {
+		return false
+	}
+	for _, n := range accounts {
+		if len(n) > len(asker) && grant.SocketNamedAfter(socket, n) {
+			return false
+		}
+	}
+	return true
+}
+
+// accountNames returns the name of every entry of the account file passwd:
+// the first field of each line that has one.
+func accountNames(passwd []byte) []string {
+	var out []string
+	for line := range strings.SplitSeq(string(passwd), "\n") {
+		if name, _, ok := strings.Cut(line, ":"); ok && name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // askStoreRefusal is the reason and error of a refusal by the request store.
