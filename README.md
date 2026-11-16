@@ -4,10 +4,10 @@
 subdomain, and hand someone a link that lets their browser in.**
 
 portalgun is three small programs. `portalgun` runs on a machine you trust
-and decides which names exist, where they lead and who may pass.
+and decides which portals exist, where they lead and who may pass.
 `portal-red` runs on a rented public host and routes encrypted connections
 by name, without being able to read them. `portal-blue` runs beside each private
-service, dials out, and answers for the names it was granted.
+service, dials out, and answers for the portals it was granted.
 
 > **Status: two phases built, not yet for production.** What works today,
 > tested end to end on loopback and on real machines against a certificate
@@ -19,10 +19,10 @@ service, dials out, and answers for the names it was granted.
 > - magic links on such a name: the account that owns a service makes, lists
 >   and revokes links, a browser confirms one and gets a session, and the
 >   service is told which link each request came by;
-> - an account on the private machine asking for a name, and the admin
+> - an account on the private machine asking for a portal (`portal-blue ask`), and the admin
 >   approving it.
 >
-> Not built yet: names under a wildcard, the commands for rebuilding a host
+> Not built yet: portals under a wildcard, the commands for rebuilding a host
 > and rotating keys, the load tests, and the review of the whole that comes
 > before any production certificate. The design and every decision are in
 > [docs/SPEC.md](docs/SPEC.md); the order of work and where it stands are in
@@ -52,12 +52,12 @@ browser ══TLS══▶ portal-red ◀══outbound, 443══ portal-blue �
 
 | Piece | Where | Job |
 |---|---|---|
-| `portalgun` | a machine you trust | Machines, names, access modes, who owns each name, the audit record |
+| `portalgun` | a machine you trust | Gateways, machines, portals, their access (`public`, `link`, `key`, `link+key`), who owns each portal, the audit record |
 | `portal-red` | a rented public host | Reads the name a connection asks for and pipes the encrypted bytes to the right private machine |
-| `portal-blue` | each private machine | Dials out, ends TLS, holds the certificates, applies the access mode, makes magic links for the services that own a name, forwards to a local port |
+| `portal-blue` | each private machine | Dials out, ends TLS, holds the certificates, applies the access, makes magic links for the services that own a portal, forwards to a local port |
 
 Neither end of the tunnel can administer anything: a compromised public host
-or private machine cannot create names or enrol machines, and the admin machine
+or private machine cannot create portals or enrol machines, and the admin machine
 never accepts a connection from either. The public host never sees traffic
 in the clear and holds no key that could read it.
 

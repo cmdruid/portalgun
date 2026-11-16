@@ -26,7 +26,7 @@ is always given with its number (§6). Draft 12 holds what building magic
 links settled and what its reviews changed, confirmed by the owner (§6,
 from "Before phase B is built" on), and with it three changes to decided
 text: blue asks a service to close each connection after its answer
-(§11), `portal-blue register` must be told the mode, and the admin no
+(§11), `portal-blue ask` must be told the access, and the admin no
 longer refuses blue's own account as a name's account (§6). Draft 13
 adds what the owner decided for the first consumer (§6, "Protected
 names, keys and sockets"): a second way in for programs, a key; a Unix
@@ -138,8 +138,8 @@ Connections, and who starts them:
   back: the grants red holds, each blue's signed reports with red's own
   note of when it was last connected, and the event log. It cannot be used
   for a shell. Red holds no credential for the admin host and cannot start a
-  conversation with it. (Preparing a public host, `red init`, uses the
-  operator's ordinary login to that host, once.) `red init` records the
+  conversation with it. (Preparing a public host, `gateway add`, uses the
+  operator's ordinary login to that host, once.) `gateway add` records the
   host's SSH key; every later push requires that same key, and a rebuild
   replaces it deliberately.
 - **Blue → red**, outbound TLS on 443, to red's tunnel name
@@ -242,7 +242,7 @@ clock once ran ahead, a confirmed override resets it and the serial number
 to the present.
 
 **Decided: after a restore.** When the admin directory has been restored
-from a backup, `portalgun reconcile <red>` must run before any push. It
+from a backup, `portalgun reconcile <gateway>` must run before any push. It
 reads back the grants red holds, keeps only those that carry the admin's own
 valid signature, raises its serial numbers above theirs, and lists every
 difference in both directions: what those grants contain that the restored
@@ -263,7 +263,7 @@ of a restore: they exist only on the private machines.
 
 ### Red's tunnel key
 
-**Decided.** `red init` makes red's tunnel key on the public host, and the
+**Decided.** `gateway add` makes red's tunnel key on the public host, and the
 admin signs a **tunnel statement** for it: the tunnel address, the key, a
 serial number, and the times of signing and expiry. The statement has the same
 lifetime as a grant and is re-signed in the same weekly push, in the same
@@ -301,16 +301,16 @@ file, so the two cannot drift apart.
 leaves the private machine, and nothing secret is ever carried between
 machines.
 
-1. On the admin host, `portalgun red show <red>` prints that red's
+1. On the admin host, `portalgun gateway show <gateway>` prints that red's
    **invite**: its tunnel address and the admin's public key. Neither is
    secret, and the invite is the same for every blue of that red.
-2. On the private machine, `portal-blue init <invite>` generates the
+2. On the private machine, `portal-blue setup <invite>` generates the
    blue's key and its certificate key, and opens its account with the
    certificate authority, which means accepting that authority's subscriber
    agreement (an explicit flag). It prints one **pairing string**: the
    blue's public key, the certificate key's fingerprint, the account's
    address and the formats it supports (§10). None of it is secret.
-3. On the admin host, `portalgun blue add <blue> --red <red> --pair
+3. On the admin host, `portalgun machine add <machine> --gateway <gateway> --pair
    <string>` records the blue, signs its grant, which is empty until
    a name is granted, and pushes to that red. Pairing needs no DNS
    record; those come with each name or wildcard granted (§5).
@@ -844,7 +844,7 @@ that runs the locked account's command on a pipe and a stand-in resolver.
 **Tested:** an operator's commands alone, in the order of "Pairing" above,
 published a service at a static name on a certificate blue obtained
 under the account its pairing string named; the name was refused while
-its CAA record was missing and activated once the record `name add` had
+its CAA record was missing and activated once the record `open` had
 printed was found; a public host that could not be reached left the
 change pending, and `push` sent it later; removing the name ended it at
 red. The locked account's command refused every command line but `push`.
@@ -999,19 +999,19 @@ building them found:
   of ended attempts.
 
 **The real machines (2026-11-12).** The admin run from an ordinary
-account with a file key; a public host (Debian 13) prepared by `red init`
+account with a file key; a public host (Debian 13) prepared by `gateway add`
 over the operator's login; a blue on the confined machine (Debian 12)
 under an account of its own; a zone that is really signed; and the
-certificate authority's staging service. **Tested:** `red init` copied
+certificate authority's staging service. **Tested:** `gateway add` copied
 `portal-red`, made the two accounts, the unit and the firewall table,
 recorded the host's SSH key, and its first push went through the locked
 account and was accepted; the fingerprint it recorded was the one the
 host itself showed. From outside: the locked account answered any other
 command with a refusal; port 80 redirected a name in the zone and
 answered 400 to a foreign one; a connection for a name nobody holds was
-closed with nothing sent. `portal-blue init` opened an account with the
+closed with nothing sent. `portal-blue setup` opened an account with the
 staging service; the blue was paired, its tunnel came up and it took
-its grant. `name verify` refused the name until its own address record
+its grant. `verify` refused the name until its own address record
 existed, then activated it; eight seconds after the grant blue held a
 certificate (160 hours, the short-lived profile), and a request over the
 internet reached the test service over HTTP/2 with the visitor's address
@@ -1036,7 +1036,7 @@ blue, so this costs seconds, not minutes.) What it found:
   only hides the lack of one.
 - **A resolver's servers disagree for a while after a change.** For half
   an hour some answered with the record and some with an earlier "none",
-  which they had been asked for too early, as §5 warns. `name verify`
+  which they had been asked for too early, as §5 warns. `verify`
   passed on a later try; `check` may report a record as wrong, then
   right, until they agree.
 - **The public host's own firewall limits new SSH connections**, here to
@@ -1086,7 +1086,7 @@ could be, and each fix begun from a test that failed without it:
   `check` did not notice a blue that served nothing; two blues could
   be registered with one certificate key or account; the resolver's
   answers were taken without asking whether it had validated them, and a
-  truncated answer was taken whole; `red init` run again kept the tunnel
+  truncated answer was taken whole; `gateway add` run again kept the tunnel
   key, against §12; red waited without limit on a blue that stopped
   answering, and forgot which statement it held if its stored file would
   not load; the push credential alone could fill red's spool; a
@@ -1211,7 +1211,7 @@ connection during the handshake, as red does for a name nobody holds.
 - Every request therefore reaches the service from the loopback address,
   with the visitor's address only in a header. A service that gives local
   callers extra trust (an admin page, a debug console, "no password from
-  localhost") gives it to the whole internet once published. `name add` and
+  localhost") gives it to the whole internet once published. `open` and
   `map` say so when they run.
 - A chosen name is a deliberate, privileged decision, because a name can
   mislead (`login.<zone>`).
@@ -1229,8 +1229,8 @@ connection during the handshake, as red does for a name nobody holds.
   the count: a hostile red could acknowledge a removal and keep it from
   blue, which would go on renewing for as long as its CAA record stood.
 - Moving a static name or a wildcard to another machine on purpose
-  (`portalgun name move`, which changes both machines' grants in one push
-  and prints the CAA record to replace) is the exception. The old holder's
+  (a command to move a portal, not built, which would change both
+  machines' grants in one push and print the CAA record to replace) is the exception. The old holder's
   certificate is then a known exposure until it expires (§8).
 - **Residual risk: local users.** An access mode stands between the
   internet and the service, not between the service and other users of the
@@ -1378,7 +1378,7 @@ this short.
 
 **Decided.**
 
-- A blue has one long-lived certificate key, made at `init`, used for
+- A blue has one long-lived certificate key, made at `setup`, used for
   every certificate it obtains. Its fingerprint is registered at pairing, so
   the admin knows which public key a genuine certificate for that blue's
   names must carry (§8).
@@ -1399,7 +1399,7 @@ this short.
 - A name whose certificate has expired is not served. There is no fallback
   certificate.
 - Each name's certificate state (valid until, last attempt, last error) is
-  shown by `portal-blue names`, reported up the tunnel, shown by `portalgun
+  shown by `portal-blue portals`, reported up the tunnel, shown by `portalgun
   status` and covered by `portalgun check`.
 
 **Renewal spike (2026-11-12).** certmagic 0.25.6 against the test
@@ -1504,14 +1504,14 @@ that is different for every certificate. **Decided:** red answers it.
   - a CAA record on `<label>.<zone>` that allows only the blue's own
     certificate-authority account to issue there.
 
-  `portalgun name add` prints all three. `portalgun name verify` looks them
+  `portalgun open` prints all three. `portalgun verify` looks them
   up, asks a public resolver over HTTPS for the challenge name, and does not activate the
   grant until everything answers and the CAA records at the name are
   exactly the ones expected, with no other account beside them. That last question reaches red's
   responder only by following the delegation, so it tests the delegation,
   the firewall and the responder together, and it works from an admin host
   whose network does not let DNS queries out directly. Nothing is looked up
-  before the operator runs `name verify`: a resolver asked too early
+  before the operator runs `verify`: a resolver asked too early
   may keep answering "no such name" for as long as the zone allows, which
   can be an hour. If a lookup fails it says so, says how long that can
   last, and can be run again.
@@ -1531,7 +1531,7 @@ that is different for every certificate. **Decided:** red answers it.
   change it.
 - Red's DNS responder runs whenever red is given an address for it
   (**decided by the owner, 2026-11-14**, replacing "only while some blue
-  holds a wildcard": `name verify` reaches the responder before a
+  holds a wildcard": `verify` reaches the responder before a
   wildcard is in any grant, as the paragraph above requires, and on the
   real machines it could not; §8, "The responder before a wildcard is
   granted"). It is
@@ -1613,8 +1613,8 @@ account can have links made only by those two.
   are not supported in this version.
 
 The admin can set it directly, always with its number, which `id` shows
-on the private machine: `portalgun name add … --account sheepdog:997`, or
-`portalgun name set <name> --account sheepdog:997`. (**Decided
+on the private machine: `portalgun open … --account sheepdog:997`, or
+by closing the portal and opening it again with `--account` (changing a portal in place is not built). (**Decided
 2026-11-12**, replacing a rule that let the admin give the name alone and
 had blue bind the number when it first accepted the entry: see "Before
 phase B is built".)
@@ -1622,7 +1622,7 @@ phase B is built".)
 Or the account can ask, and the admin approve:
 
 1. **Asking.** On the private machine, as the account:
-   `portal-blue register <name> --port <port> --mode <open|link>`. Blue records
+   `portal-blue ask --name <label> --to port:<n> --access <public|link>`. Blue records
    who asked, name and number, from the kernel, and holds the request as
    pending. Nothing is served. **Blue refuses the request unless the
    asking account is the one listening on that port**, which the kernel
@@ -1631,9 +1631,9 @@ Or the account can ask, and the admin approve:
    service.
 2. **Travelling.** The request is part of blue's signed report (§4), which
    blue sends at once. Red relays it and cannot alter or invent one.
-3. **Approving.** On the admin host, `portalgun request list` shows what
-   each machine is asking for: the name, the port, the mode and the
-   account. `portalgun request approve <blue> <id>` does what `name add`
+3. **Approving.** On the admin host, `portalgun requests` shows what
+   each machine is asking for: the name, the port, the access and the
+   account. `portalgun approve <machine>/<id>` does what `open`
    would do with those values, the account included. It refuses a name
    that already exists, and a request that the machine's newest report no
    longer holds. For a static name it prints the DNS records, and the
@@ -1644,12 +1644,12 @@ Or the account can ask, and the admin approve:
    request.
 
 - A request the admin does not want is left alone, or hidden with
-  `portalgun request dismiss`. It lapses on blue after seven days; the
-  account can withdraw it sooner (`portal-blue register --cancel <name>`).
+  `portalgun dismiss`. It lapses on blue after seven days; the
+  account can withdraw it sooner (`portal-blue ask --cancel <name>`).
 - A request's identifier is 128 random bits and is never used twice.
 - A request is text from another machine. The admin host checks it as
   strictly as a name typed there, and shows it as it shows all such text
-  (§8). Approving one is as deliberate a decision as `name add`: a name can
+  (§8). Approving one is as deliberate a decision as `open`: a name can
   mislead.
 - Blue holds at most four pending requests for an account and sixteen in
   all.
@@ -1674,9 +1674,9 @@ Or the account can ask, and the admin approve:
   interpret it: a service puts there whatever tells it who the visitor is
   or what they may do, and reads it with its own software. It is not in
   the link, so the visitor never sees it and cannot change it.
-- `portal-blue link list <name>` shows a name's links and their sessions;
-  `portal-blue link revoke <name> <id>` ends a link and its sessions at
-  once, and `--all` every one of the name's. An account that asks about a
+- `portal-blue link list <portal>` shows a portal's links and their sessions;
+  `portal-blue link revoke <portal> <id>` ends a link and its sessions at
+  once, and `--all` every one of the portal's. An account that asks about a
   link of a name it does not own is told only that it may not.
 - A name has at most 256 live links and 1024 live sessions.
 - A link's and a session's identifiers are each 128 random bits, never
@@ -1708,7 +1708,7 @@ Or the account can ask, and the admin approve:
   nothing by time, so links made while a grant was on its way do not
   survive it, whatever either clock says. A name that returns starts with
   no links. The generation number is a counter in the name's entry that
-  the admin raises with `portalgun link revoke --all <name>`, which so
+  the admin raises with `portalgun revoke <portal> --links`, which so
   ends every link and session of a name at the next push. A hostile red
   can hold that push back for as long as it can hold back any grant (§4).
 
@@ -1936,9 +1936,9 @@ button from a script on the page.
    own account, and the members of blue's own group, `portal-blue`. The
    socket's own mode keeps everyone else out, and whoever administers the
    machine decides who is in the group. Each request is then judged by its
-   own rule: `names` and `register` for any caller admitted, the `link`
+   own rule: `portals` and `ask` for any caller admitted, the `link`
    commands for the name's account. Not every local account, as the spike
-   ran: `names` shows every name and port, and from phase C `map` lets a
+   ran: `portals` shows every name and port, and from phase C `map` lets a
    caller publish a port. Because the group is blue's own, blue keeps
    everything else it owns closed to it: its state directory and every
    file in it belong to its account alone, so that membership opens the
@@ -1955,7 +1955,7 @@ button from a script on the page.
 3. **Decided (2026-11-12): accounts blue cannot name.** A caller whose number has no
    entry in the machine's account file (an account served from a
    directory, or one the service manager makes for the moment) may ask for
-   `names` and nothing else. When a name's granted account fails the check
+   `portals` and nothing else. When a name's granted account fails the check
    of "A name's account" (its number is gone, or now carries another
    name), blue refuses the caller as it refuses any other account, writes
    that to its log, and raises its alarm once for that name until a new
@@ -1996,7 +1996,7 @@ button from a script on the page.
    is answered with a page saying to try later (`503`), and the link's use
    is not counted. Nothing is ended to make room. Links that are spent or
    expired, and sessions that have ended, do not count and are removed. A
-   `register` over either of its limits is refused and says which.
+   `ask` over either of its limits is refused and says which.
 9. **Decided (2026-11-12): when blue cannot save its state.** Nothing that must be
    saved first happens: no link is made, no use is counted and so no
    session begins, no request is recorded. Ending is different: a
@@ -2029,8 +2029,8 @@ button from a script on the page.
    up: blue writes such a file only after accepting what it holds, so a
    write cut short between the two no longer leaves blue with no grant
    and every link and key ended.
-10. **Decided (2026-11-12): `register`.** `--mode` must be given, `open` or `link`, as
-    for `name add`. The asker passes the check of the port when the
+10. **Decided (2026-11-12): `ask`.** `--access` must be given, `public` or `link`, as
+    for `open` (the grant's own words for them are `open` and `link`). The asker passes the check of the port when the
     socket that takes blue's own connection to `127.0.0.1` on that port is
     the asker's ("The reviews of phase B"). **Decided by the owner
     (2026-11-14):** only that socket is judged. The second condition this
@@ -2146,11 +2146,11 @@ did the following. Proposed, built and tested, then confirmed by the owner (2026
   and `session <id> link <link id> made <time> expires <time> last <time>`.
   A session whose link is spent is still listed, under that link's
   identifier, and `link revoke` with that identifier still ends it.
-- **`portal-blue link revoke <name> <id>|--all`** prints `revoked; <n>
+- **`portal-blue link revoke <portal> <id>|--all`** prints `revoked; <n>
   sessions ended`. If the change is in force but could not be saved it
   says so and exits 1, since a restart would bring the link back.
-- **`portalgun link revoke --all <name>`** raises the name's generation
-  and pushes at once, as `name rm` does; it refuses an `open` name. The
+- **`portalgun revoke <portal> --links`** raises the name's generation
+  and pushes at once, as `close` does; it refuses a `public` portal. The
   registry's file format changed for the memory of each name's highest
   generation (it is at version 5 by the end of phase B), and an older
   file is brought forward when first opened: a build from before then
@@ -2204,11 +2204,11 @@ destination `empty`, and Firefox marks the forwarded request
 
 Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and tested, then confirmed by the owner (2026-11-12).
 
-- **`portalgun request list [<red>]`** takes each machine's newest report
+- **`portalgun requests [<gateway>]`** takes each machine's newest report
   as `status` does, and prints a line for each pending request that was
-  not dismissed, the fields separated by tabs: the machine, the request's
-  identifier, the name, the port, the mode, the account as
-  `<name>:<number>`, and `made <time>`. A request that `name add` would
+  not dismissed, the fields separated by tabs: the machine and the first
+  eight hex digits of the request's identifier as `<machine>/<id>`, the name, the port, the access, the account as
+  `<name>:<number>`, and `made <time>`. A request that `open` would
   refuse is followed by `not valid:` and the reason, in the registry's own
   fixed words, or `the name exists`. If the public host cannot be reached
   it lists from the newest report it holds, says so on standard error and
@@ -2217,14 +2217,14 @@ Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and tested, 
   outside is (printable ASCII, cut to 200 characters) but stand without
   the word `reported` and its brackets, which would break the columns:
   every column of the list is a report's.
-- **`request approve <blue> <id>`** runs the very code of `name add` with
+- **`approve <machine>/<id>`** runs the very code of `open` with
   the request's values and prints what it prints. It refuses a machine
   that is not registered, a machine with no valid report, a request the
   newest report does not hold, and a request that is not valid, each in
   fixed words; and, since the reviews, anything but a request it listed,
   from a report read at that moment ("The reviews of phase B"). The
   recorded action says which request was approved.
-- **`request dismiss <blue> <id>`** hides a request the newest report
+- **`dismiss <machine>/<id>`** hides a request the newest report
   holds. A request that was listed before it was dismissed can still be
   approved by its identifier. Dismissals are kept in the registry and go
   when the machine is removed.
@@ -2269,13 +2269,15 @@ the build did the following. Proposed, built and tested, then confirmed by the o
 - **A new kind of alarm, `requests unread`:** the requests file could not
   be read when blue started, and blue started with none.
 - **The control socket's requests** are `register` with the name, the
-  port and the mode, and `register-cancel` with the name. Words of
+  port and the mode, and `register-cancel` with the name (the wire words
+  stay; the commands that send them are `portal-blue ask` and
+  `ask --cancel`). Words of
   refusal: "port not yours", "port not allowed", "name not allowed",
   "name already asked for", "too many requests", "no such request".
-- **`portal-blue register <name> --port <port> --mode <open|link>`**
+- **`portal-blue ask --name <label> --to port:<n> --access <public|link>`**
   prints `requested <name>: <id>` and, on standard error, that the admin
   must approve it and that it lapses in seven days.
-  **`portal-blue register --cancel <name>`** prints `request for <name>
+  **`portal-blue ask --cancel <label>`** prints `request for <name>
   withdrawn`. When the port is not the asker's, the command says in full
   what the rule is: only the account whose service listens on that port,
   alone, can ask for a name for it.
@@ -2327,24 +2329,24 @@ rules is below. Proposed, built and tested, then confirmed by the owner (2026-11
 - *A restored registry signed a generation a second time.* The registry
   gave each new generation as one more than the highest it remembered, so
   a registry restored from an older copy gave again a number it had given
-  after that copy was made, and `link revoke --all` then ended nothing.
+  after that copy was made, and `revoke --links` then ended nothing.
   **Now a new generation is the time of the change, in seconds, or one
   more than the highest remembered if that is larger** (replacing "starts
   one above" in point 4 of "Before phase B is built").
-- *`request approve` acted on any report it held, however old,* and said
+- *`approve` acted on any report it held, however old,* and said
   nothing when the public host could not be read: a request withdrawn
   long before could still be approved. And a blue could send a known
   identifier again with another port and account, which `approve` took
-  without showing either. **Now `request approve` goes on only from the
+  without showing either. **Now `approve` goes on only from the
   machine's newest report, read from the public host at that moment and no
   more than an hour old, for a request made less than seven days ago that
-  `request list` has shown.** It prints what it approves first. The
-  registry remembers what `request list` showed (its file format is now
+  `requests` has shown.** It prints what it approves first. The
+  registry remembers what `requests` showed (its file format is now
   version 5); a request whose identifier was seen before with other
   content is marked not valid and cannot be approved or dismissed. A
   request dismissed without ever being listed can therefore not be
   approved.
-- *`register` could pass for another account's port.* The kernel's table
+- *`ask` could pass for another account's port.* The kernel's table
   of sockets is read in several steps, and a socket closed between two of
   them makes the kernel skip the row after it, which can be the real
   owner's listener; the table then shows only the asker's sockets. Shown
@@ -2362,7 +2364,7 @@ rules is below. Proposed, built and tested, then confirmed by the owner (2026-11
 - *Smaller:* every answer blue gives by itself on a `link` name now
   carries `Cache-Control: no-store`, the `502`, `504`, `408`, `400` and
   `405` among them; a service's `1xx` answers and its trailers get the
-  same removals as its answer; `request list` marks a name that is held
+  same removals as its answer; `requests` marks a name that is held
   back; a grant drops the request for every name it holds, of any kind;
   `link list` and `link revoke` work under the grant blue last accepted
   even when it has expired, while `link new` needs one in force; `link
@@ -2447,7 +2449,7 @@ service under the owner.
   gave the cookie; the service received the link's identifier and
   payload, no forged header, and not blue's cookie.
 - *Ending.* The owner's revocation ended the session and the link.
-  `portalgun link revoke --all` on the admin host ended the name's links
+  `portalgun revoke <portal> --links` on the admin host ended the name's links
   in the jail.
 - *An account's number given to another.* The owner's account was removed
   and its number given to an account of another name, which was refused;
@@ -2495,14 +2497,15 @@ name; `login` (§14) will be a third.
 | `login` (later) | a named person | an identity provider's sign-in |
 
 - **The admin declares a name's ways in,** in its entry in the grant:
-  `--mode open`, `--mode link`, `--mode key`, or `--mode link,key`. One is
+  `--access public`, `--access link`, `--access key`, or `--access link+key`
+  (the grant's own words are `open` and `link,key`). One is
   the rule; both is a deliberate choice. An account on the private machine
   cannot add one.
 - **One name, one destination:** a port on `127.0.0.1` or a Unix socket,
   never both.
 - **A change to a name's ways in or its destination's kind is a change to
   its entry,** and ends its links and its keys.
-- **`open` is the dangerous one.** Blue checks nothing there; the service's
+- **`public` (`open` in the grant) is the dangerous one.** Blue checks nothing there; the service's
   own sign-in faces everyone.
 
 **A key.** The machine counterpart of a link, on the same footing: made,
@@ -2598,10 +2601,10 @@ private machine's kernel where it concerns the kernel.
   the largest body, up to 16 MiB. The path is at most 256 bytes and in
   plainest form. A route that is a beginning of paths, several routes and
   upgrades are later.
-- **It may carry the longest life of a key.** `key new` without `--ttl`
+- **It may carry the longest life of a key.** `portal-blue key new` without `--ttl`
   then makes a key of that life; with none set, one that lives until
   revoked.
-- **An account is required unless the mode is `open`** (§8). The admin
+- **An account is required unless the access is `public`** (§8). The admin
   refuses to sign a grant whose registry holds a protected name without
   one, and says which.
 - **An open name never shares a destination with a protected name,** and
@@ -2767,33 +2770,33 @@ the code stands, and the text is this:
   - *Socket activation is served only when the service itself accepts*
     (`Accept=no`); the socket's group must be a local group.
 
-*A door name.*
+*An unlisted portal (once called a door name).*
 
-- **`name add --door`** makes a fixed name under the blue's wildcard
+- **`open` with no `--name`** makes a fixed name under the blue's wildcard
   whose label is 26 random characters, and prints it once more than the
-  listing does. The entry is marked as a door, and blue shows it in
-  `names` only to its account and to root.
+  listing does. The entry is marked as unlisted, and blue shows it in
+  `portals` only to its account and to root.
 
 *The consumer's certificate.* **Decided by the owner (2026-11-14):** the
 wildcard's certificate may come from another authority than the blue's
-other names, so that the consumer's door, alone under a wildcard of its
+other names, so that the consumer's unlisted portal, alone under a wildcard of its
 own account, has a production certificate while every other name stays
 on staging.
 
 **Proposed, as built (2026-11-14),** from a design made first:
 
 - **A second account, opened on the private machine.** `portal-blue
-  wildcard-authority --production --agree-tos` opens an account at a
+  wildcard-issuer --production --agree-tos` opens an account at a
   second authority with a key of its own, written once beside the first,
   and prints one line for the admin. `--agree-tos` there is the consent
   to that authority's subscriber agreement. Nothing of the first
   authority changes: its account, its key, its certificates, the pairing.
   A second account at the first authority is refused.
-- **The admin decides.** `portalgun blue wildcard-account <blue>
-  --account <line>` records the account, before the wildcard is added;
+- **The admin decides.** `portalgun machine issuer-account <machine>
+  <line>` records the account, before the wildcard is added;
   the line must carry that blue's key, and the account must be no
   blue's already. The wildcard's CAA record then names the second
-  authority and account, and `name verify` requires it; a static name's
+  authority and account, and `verify` requires it; a static name's
   record names the first, as before. The grant carries the account the
   wildcard is issued under.
 - **Blue obeys the grant.** It asks the second authority for the
@@ -2862,7 +2865,7 @@ the older text is to be brought into line.
    destination is a port on `127.0.0.1` or a Unix socket. Its owner is the
    account whose service takes connections there, which blue learns from
    the kernel and never from the caller. Whatever attaches a name to a
-   destination (`register`, `map`, a link, a key) is refused to any other
+   destination (`ask`, `map`, a link, a key) is refused to any other
    account. Several names may lead to one destination only when they have
    the same owner.
 3. **One name, one destination, and its ways in declared by the admin.**
@@ -2882,12 +2885,12 @@ the older text is to be brought into line.
 
 - **`map` and `unmap` are the port's owner's.** Only the account whose
   service takes connections on a port in the block can map a random name
-  to it, checked as `register` checks a port (§6). Root and blue's own
+  to it, checked as `ask` checks a port (§6). Root and blue's own
   account may unmap anything.
 - **The admin sees mappings:** blue's report carries them.
-- **An account may ask (`register`) for a fixed name under its blue's
+- **An account may ask (`ask`) for a fixed name under its blue's
   wildcard.** Once approved it is served at once, with no DNS work.
-- **A door name's secret is its first label,** under an ordinary
+- **An unlisted portal's secret is its first label,** under an ordinary
   wildcard: `<random>.<label>.<zone>`. The wildcard's own label is public.
 
 **What an audit of the unbuilt parts found (2026-11-13).** An independent
@@ -2907,9 +2910,9 @@ phases C and K follow these.
 - §5 has blue close names never provisioned under a wildcard "as red
   does". Red holds the grant and sees the name, so red refuses them
   itself, and deeper names too (rule 5).
-- A door name is not a secret in the sense of rule 6: red matches it, the
+- An unlisted portal is not a secret in the sense of rule 6: red matches it, the
   grant and the registry hold it, and red's log may show it. It is an
-  **unlisted name**. `portal-blue names` shows it only to its account and
+  **unlisted name**. `portal-blue portals` shows it only to its account and
   to root.
 - The report (§10) gains each served name's destination and its owner's
   number, the mappings with their owners, and how many keys are live for
@@ -2920,15 +2923,15 @@ phases C and K follow these.
 
 - **The owner is checked at every connection to a destination, not only
   when a name is attached** (rule 2): for a port, by finding blue's own
-  connection in the kernel's table as `register` does; for a socket, by
+  connection in the kernel's table as `ask` does; for a socket, by
   asking the kernel who is at the other end. A service that is down
   cannot have its traffic taken by whoever binds its port. This brings
   forward what §6 left as "later".
 - **Keys follow links in everything that keeps a revocation true:** a
   generation for each protected entry, never used twice; each key records
   the entry it was made under; a keys file whose keys lack the record is
-  refused whole; `portalgun key revoke --all <name>` beside the one for
-  links; `key new --payload-file`.
+  refused whole; `portalgun revoke <portal> --keys` beside the one for
+  links; `portal-blue key new --payload-file`.
 - **A narrow route compares the path as text.** A path that is not
   already in its plainest form (a `.` or `..` segment, `//`, an escaped
   `/`, `.` or `%`, a backslash, an absolute form, `*`) is refused, and
@@ -2948,8 +2951,8 @@ phases C and K follow these.
   name and list of random names,** not only `link` names.
 - **A hostile public host can hold back a grant that ends keys,** for as
   long as it can for links.
-- **`red upgrade` is run only against a host not suspected,** under the
-  login rules of `red init`. A new binary gives a compromised host
+- **`gateway upgrade` is run only against a host not suspected,** under the
+  login rules of `gateway add`. A new binary gives a compromised host
   nothing, and the hash it prints proves nothing.
 
 *Decided by the owner (2026-11-13), where the rules did not.*
@@ -2962,7 +2965,7 @@ phases C and K follow these.
   certificate. (A blue holds at most one wildcard, §5: so on a machine
   with several services' accounts, one has the wildcard and the others
   have names of their own.)
-- **A key may expire:** `key new --ttl`, up to a longest lifetime the
+- **A key may expire:** `portal-blue key new --ttl`, up to a longest lifetime the
   admin sets for the name. Without `--ttl` it lives until revoked.
 - **An account is required** for a protected name and for a wildcard. A
   plain `open` name of its own may still have none.
@@ -3017,12 +3020,12 @@ message.* Confirmed by the owner (2026-11-14).
   accounturi=<account>; validationmethods=dns-01"`. With no `issuewild`
   record beside it, it governs the wildcard and every name under the
   label. **Its delegation** is `_acme-challenge.<label>.<zone>. NS
-  tunnel.<zone>.`, and `name verify` requires exactly that name server and
+  tunnel.<zone>.`, and `verify` requires exactly that name server and
   no other.
 - **A fixed name is active when its wildcard is,** and pending with it.
 - **A fixed name under a wildcard may be `open` or `link`** in this
   phase; `key` comes with phase K.
-- **`name rm` takes a random name in full,** and a wildcard as
+- **`close` takes a random name in full,** and a wildcard as
   `'*.<label>.<zone>'`, which removes everything under it and holds the
   label back.
 - **The responder's limits:** twenty answers a second for each source
@@ -3071,10 +3074,10 @@ points above are silent. Confirmed by the owner (2026-11-14).
   written before `map` answers. One that cannot be written refuses the
   `map`; one that cannot be read at start serves no random name and
   raises `mappings unread`.
-- **`register` under a wildcard.** The wildcard's account, and no other,
+- **`ask` under a wildcard.** The wildcard's account, and no other,
   may ask for one label directly under the wildcard's label, not reserved
-  and not held. Every other rule of `register` is unchanged.
-- **A wildcard's probe.** `name verify` asks for
+  and not held. Every other rule of `ask` is unchanged.
+- **A wildcard's probe.** `verify` asks for
   `probe.<label>.<zone>`, a name that is never provisioned, so that a
   wildcard address record cannot stand in for the delegation.
 - **Where the responder listens.** `portal-red run --listen-dns
@@ -3087,9 +3090,9 @@ points above are silent. Confirmed by the owner (2026-11-14).
   record, so that a validator that checks the delegation is satisfied;
   such an answer is never longer than its question by more than the one
   record. A refusal is never longer than its question.
-- **`red upgrade` refuses a host whose units or firewall rules are not
+- **`gateway upgrade` refuses a host whose units or firewall rules are not
   those this version needs.** A host prepared before the responder
-  existed is prepared again with `red init`.
+  existed is prepared again with `gateway add`.
 
 *Proposed: a wildcard's life over time (plan step C6, 2026-11-14).* Confirmed by the owner (2026-11-14).
 
@@ -3115,7 +3118,7 @@ points above are silent. Confirmed by the owner (2026-11-14).
 
 *The responder before a wildcard is granted.* **Decided by the owner
 (2026-11-14),** after the real machines showed that a wildcard could never
-be verified: `name verify` asks a public resolver for the challenge
+be verified: `verify` asks a public resolver for the challenge
 name's name servers, a question only red can answer, and red answered
 only for wildcards already in a grant.
 
@@ -3132,7 +3135,7 @@ only for wildcards already in a grant.
   refused, and every limit stands; no answer is larger than its question
   by more than the one record, whatever the label.
 - **Proposed, then confirmed by the owner (2026-11-14): the challenge
-  name's name servers are taken without the resolver's vouching.** Found on the real machines next: `name verify`
+  name's name servers are taken without the resolver's vouching.** Found on the real machines next: `verify`
   required every answer to be validated, and this one cannot be. The
   name is delegated to red by an unsigned delegation, so its answer is in
   no signed zone. Every other lookup (the address, the CAA record, the
@@ -3156,7 +3159,7 @@ Found on the real machines: `map` was refused about one time in five.
 - **No owner means not known yet, never another account.** Blue reads the
   tables again after a pause of 50 ms, at most twenty times and within
   the port's wait, with its connection held open. If no owner shows,
-  `register` and `map` are refused; in the pass the name is held, and a
+  `ask` and `map` are refused; in the pass the name is held, and a
   mapping is not ended. Only a row of another account, not root, ends a
   mapping or marks a name taken. Root is never an asker and never a
   name's account, so a service of root's is refused or held for good.
@@ -3274,7 +3277,7 @@ owner is checked at every connection", is built now and not in phase K.
   no longer end another's mapping by holding its port for a moment. A
   mapping still ends when its account's name or number changes in the
   account file, or the grant takes its port away.
-- **`register` and `map` ask the same question** of a connection opened
+- **`ask` and `map` ask the same question** of a connection opened
   for the purpose, and refuse as before.
 - **The pass over owners goes,** with its deadline, its workers, its
   order of slow ports, the reading of tables as a stream and the bound on
@@ -3301,8 +3304,8 @@ none.
 
 - **A grant holds at most 40 static and fixed names.** Random names are
   not counted: they keep their own limit of 256. A grant with more is not
-  valid, for the admin, red and blue alike; the admin refuses `name add`
-  and `request approve` for a machine that already holds 40, before
+  valid, for the admin, red and blue alike; the admin refuses `open`
+  and `approve` for a machine that already holds 40, before
   anything is saved or signed.
 - *Why 40.* The number is measured, by a test that builds the largest
   report a valid grant allows: every name 253 bytes, every field at its
@@ -3324,13 +3327,13 @@ them the wildcard's, tried to end, take or blind another account's names.
   name: the table is now read as a stream. After a restart a restored
   mapping was served for up to one pass before it was judged: the check
   now runs first.
-- *Decided by the owner (2026-11-14).* `register` and `map` required
+- *Decided by the owner (2026-11-14).* `ask` and `map` required
   that every socket listening on the port, on any address, be the
   asker's. Blue connects to `127.0.0.1` only, so a listener on another
   address never receives a name's traffic; but any account could bind one
   and so end another account's mapping, or hold its request back. The
   condition is dropped: only the socket that takes blue's own connection
-  is judged, at `register`, at `map` and in the pass. The kernel does not
+  is judged, at `ask`, at `map` and in the pass. The kernel does not
   let another account take that connection while the owner's listener
   stands: it refuses a second bind of the address, and shares a port only
   between sockets of one account. An account that wants a stricter
@@ -3373,7 +3376,7 @@ their own for one of the names and then stand between browser and blue.
   issue, and only by the one challenge method that grant uses: TLS-ALPN
   for a static name, DNS for a wildcard. (No wildcard certificate can be
   had under a static name's record, since those need DNS validation.)
-  `portalgun name add` prints the
+  `portalgun open` prints the
   records and does not activate the grant until they are published and
   are the only CAA records at that name.
   Nothing can be skipped: without its record a name is covered by the
@@ -3411,7 +3414,7 @@ their own for one of the names and then stand between browser and blue.
 
 Recovery: rebuild the public host from the registry, on a fresh
 installation or a new host, never on the system that was compromised.
-`red init` records the new host's SSH key, which the operator checks
+`gateway add` records the new host's SSH key, which the operator checks
 against the provider's console, and logs in with a key used for nothing
 else and no agent forwarding. The tunnel key is replaced by the rebuild
 and the old one expires with its statement. If `certs` has found a
@@ -3424,7 +3427,7 @@ that certificate expires.
 **Decided: the zone must be DNSSEC-signed.** The CAA records bind only if
 the certificate authority sees the true answers; without signing, a
 network attacker between the authority and the DNS host could hide them.
-`red init` refuses an unsigned zone unless told to proceed knowingly, and
+`gateway add` refuses an unsigned zone unless told to proceed knowingly, and
 `check` fails if the signing later disappears.
 
 **The registrar account and the DNS host are a root of trust.** Whoever
@@ -3466,12 +3469,12 @@ and is marked as such, because the reader may be a terminal or an agent.
 The commands that the notify and alarm settings name live in configuration
 only root can write, and receive their data on standard input, never as
 part of a command line. An agent on the admin host should be allowed, by
-`sudo` rules, only the subcommands its work needs; `red init`, `blue add`,
+`sudo` rules, only the subcommands its work needs; `gateway add`, `machine add`,
 `reconcile` and the clock override are for the operator.
 With the signing keys in the admin host's TPM (§12), a copy of the admin
 directory holds nothing that signs. It still holds the registry and the
 SSH key for red, so backups are encrypted, and a copy that may have leaked
-means running `red init` again. Where the keys are in files, a copy is as
+means running `gateway add` again. Where the keys are in files, a copy is as
 powerful as the admin host for as long as those keys are in use.
 
 **portalgun's code faces the internet.** Red parses one handshake message
@@ -3533,44 +3536,63 @@ limits only.
 
 ## 9. Commands (sketch)
 
+**Proposed for phase L (2026-11-15), built.** The commands below are the
+operator's surface as the owner approved it on 2026-11-15 (part A of
+`docs/proposals/cli.md`). They change what the operator types and reads
+and nothing the programs decide, except one new refusal (L-14). The old
+command words are gone, with no aliases. The words are: a **gateway** (what
+was called a red) and a **machine** (a blue) are what `portalgun`
+registers; a **portal** is any published name; an **unlisted portal** is
+what was called a door; a **named portal** is a static name; the
+**access** of a portal (what was its mode) is `public`, `link`, `key` or
+`link+key`. In grants, the registry and control messages the values stay
+`open` and `link,key`: only parsing and printing translate. "Account"
+alone is always a local Unix account.
+
 On the admin host, through `sudo`:
 
 ```
-portalgun red init <red> <ssh-destination> --zone <zone>   prepare or rebuild a public host; prints the zone's two DNS records
-portalgun red upgrade <red>                                install a newer portal-red
-portalgun red show <red>                                   print its invite
-portalgun red list|rm
-portalgun blue add <blue> --red <red> --pair <string>
-portalgun blue rm|list
-portalgun name add <name> --blue <blue> --mode <mode> --port <port> [--account <account>:<number>]
-                                                           a static name: prints its two DNS records; the name is pending
-portalgun name add '*.<label>' --blue <blue> [--random N --ports RANGE]
-                                                           a wildcard: prints its three DNS records; pending
-portalgun name add <name>.<label> --mode <mode> --port <port> [--account <account>:<number>]
-                                                           a fixed name under a wildcard already granted: no DNS, active at once
-portalgun name verify <name>                               look up a pending name's records; activate it if they are right
-portalgun name set <name> [--mode <mode>] [--port <port>] [--ports RANGE] [--account <account>:<number>]
-portalgun name move <name> --to <blue>
-portalgun name rm <name>                                   also removes one random name
-portalgun name list
-portalgun request list                                     what accounts on the private machines are asking for
-portalgun request approve <blue> <id>                      as `name add` with the request's values and account
-portalgun request dismiss <blue> <id>                      stop showing it
-portalgun link revoke --all <name>                         end every link and session of a name
-portalgun push [<red>]                                     sign and send grants and tunnel statements
-portalgun push --reset-clock                               after the clock ran ahead: confirm, then reset the signing time and serial number
-portalgun check                                            fail loudly if anything needs attention
-portalgun status                                           what each machine last reported, and when red last saw it
-portalgun events [<red>]                                   pull and show red's account
-portalgun certs [<red>]                                    compare issued certificates with the registry
-portalgun reconcile <red>                                  after a restore: read back what red holds
+portalgun gateway add <gateway> <login> --zone <zone> [--push-host <host>] [--binary <path>] [--ssh-config <file>] [--wait <duration>] [--show]
+                                                     prepare or rebuild a public host; prints the zone's two DNS records
+portalgun gateway add <gateway> <ssh-destination> --zone <zone> --by-hand | --prepared <tunnel key>
+portalgun gateway upgrade <gateway> <login> (--binary <path> | --show) [--ssh-config <file>]
+                                                     install a newer portal-red
+portalgun gateway show <gateway>                     print its invite
+portalgun gateway list | gateway rm <gateway>
+portalgun machine add <machine> --gateway <gateway> --pair <string>
+portalgun machine list | machine rm <machine>
+portalgun machine issuer-account <machine> <line>    record the second account for a wildcard certificate
+portalgun machine wildcard <machine> --label <label> --account <name>:<number> [--random <n> [--ports <low>-<high>]]
+                                                     a wildcard: prints its three DNS records; pending
+portalgun open --on <machine> --to port:<n>|socket:<name> --access public|link|key|link+key
+        [--name <label>[.<wildcard label>]] [--account <name>:<number>]
+        [--route <METHOD>[,<METHOD>...]:<path>] [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]
+                                                     publish a portal; a named portal prints its two DNS records and is pending
+portalgun verify <portal>                            look up a pending portal's records; activate it if they are right
+portalgun close <portal>                             also removes one random name
+portalgun list
+portalgun revoke <portal> --keys | --links | --all   end every key, every link and session, or both
+portalgun requests [<gateway>]                       what accounts on the private machines are asking for
+portalgun approve <machine>/<id> [--yes]             as `open` with the request's values and account
+portalgun dismiss <machine>/<id>                     stop showing it
+portalgun push [<gateway>]                           sign and send grants and tunnel statements
+portalgun push --reset-clock                         after the clock ran ahead: confirm, then reset the signing time and serial number
+portalgun push --take-over [<gateway>]
+portalgun check [--notify <program>]                 fail loudly if anything needs attention
+portalgun status [<gateway>]                         what each machine last reported, and when the gateway last saw it
+portalgun help [<command>]
 ```
 
-`red init` prints the zone's two records (the tunnel's address and the CAA
+Still a sketch, not built: `portalgun events [<gateway>]` (pull and show the
+gateway's account), `portalgun certs [<gateway>]` (compare issued
+certificates with the registry) and `portalgun reconcile <gateway>` (after a
+restore, read back what the gateway holds).
+
+`gateway add` prints the zone's two records (the tunnel's address and the CAA
 record that forbids all issuance), checks that the zone is signed, and
 waits until the records answer. A static name or a wildcard is recorded as
-pending when it is added, and is in no grant until `name verify` has found
-its records right; adding more random names to a wildcard is `name add`
+pending when it is added, and is in no grant until `verify` has found
+its records right; adding more random names to a wildcard is `machine wildcard`
 with `--random` again.
 
 Commands that change the registry sign and push before they return. A push
@@ -3595,22 +3617,163 @@ event log.
 On a private machine:
 
 ```
-portal-blue init <invite> --agree-tos                      make the keys and a certificate account; print the pairing string
-portal-blue run                                            the service: dial red and serve
-portal-blue names                                          tunnel state, names, ports, certificate state
-portal-blue map <random-name> <port>                       serve a random name from a port in the machine's block
-portal-blue unmap <random-name>                            stop serving it
-portal-blue register <name> --port <port> --mode <mode>    ask the admin for a name, owned by the calling account
-portal-blue register --cancel <name>                       withdraw the request
-portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload …]
-portal-blue link list <name>
-portal-blue link revoke <name> <id>|--all
+portal-blue setup <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]
+                                                     make the keys and a certificate account; print the pairing string
+portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [...]
+                                                     open the second account for a wildcard certificate
+portal-blue run [--state <dir>] [--control <path>] [--dial <host:port>] [--alarm <program>]
+                                                     the service: dial the gateway and serve
+portal-blue portals [--control <path>]               tunnel state, portals, ports, certificate state, and your pending requests
+portal-blue ask --name <label>[.<wildcard label>] --to port:<n> --access public|link [--control <path>]
+                                                     ask the admin for a portal, owned by the calling account
+portal-blue ask --cancel <label>[.<wildcard label>]  withdraw the request
+portal-blue key new <portal> [--ttl <duration>] [--payload <text> | --payload-file <path>]
+portal-blue key list <portal>
+portal-blue key revoke <portal> <id>|--all
+portal-blue link new <portal> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload ...]
+portal-blue link list <portal>
+portal-blue link revoke <portal> <id>|--all
+portal-blue map <random-name> <port>                 serve a random name from a port in the machine's block
+portal-blue unmap <random-name>                      stop serving it
+portal-blue help [<command>]
 ```
 
-`init` and `run` belong to the account the service runs as. The others
-talk to the running service over its control socket. `names`, `map`,
-`unmap` and `register` work for anyone that socket admits; the `link`
-commands work for the name's account (§6).
+`setup`, `wildcard-issuer` and `run` belong to the account the service
+runs as. The others talk to the running service over its control socket,
+which every command names with `--control`. `portals`, `map`, `unmap` and
+`ask` work for anyone that socket admits; the `key` and `link` commands
+work for the portal's account (§6).
+
+**The rules of phase L (2026-11-15), as built.** Each is proved by a test
+that carries its rule as `// Proves SPEC §9 ("Proposed for phase L"): ...`.
+
+- **L-1, usage.** With no command, an unknown command, or `help`, the
+  usage shows the commands in three groups headed `set-up, once`, `every
+  day` and `upkeep`, one line each, without flags. `help <command>`, and a
+  command's own usage error, shows that command's full forms. The man
+  page's synopsis lists the full forms, and a test compares the two.
+- **L-2, wildcards and the issuer account.** `machine wildcard` builds the
+  name `*.<label>.<zone>` from the zone of the machine's gateway and adds
+  the wildcard as adding a wildcard always did, with the same rules for
+  `--random` and `--ports` (`--random` alone where that is valid).
+  `machine issuer-account` records the machine's second account, the line
+  being a plain argument.
+- **L-3, naming a portal.** `open` without `--name` makes an unlisted
+  portal. `--name <label>` makes `<label>.<zone>`; `--name <label>.<wildcard
+  label>` makes `<label>.<wildcard label>.<zone>` under the machine's
+  wildcard. The zone is the zone of the machine's gateway. A name with more
+  than two labels, or one that holds the zone, is refused in fixed words.
+  `--account` is refused for an unlisted portal and for a name under a
+  wildcard, which take the wildcard's account; a wildcard label that is not
+  the machine's wildcard gets the refusal for a name under no wildcard.
+- **L-4, the machine.** `--on` is always required. For a name under a
+  wildcard it must be the wildcard's machine, else a fixed refusal.
+- **L-5, the destination.** `--to port:<n>` and `--to socket:<name>` name
+  the destination. Anything else after `--to` is refused in fixed words.
+- **L-6, the route.** `--route <METHODS>:<path>`: the text before the first
+  `:` is the comma-separated methods, the rest the path. Both are required
+  when `--route` is given. Which access needs a route is as in §6.
+- **L-7, the access words.** `--access` takes `public`, `link`, `key` and
+  `link+key` and nothing else (`open` and `link,key` are refused as
+  unknown). Every listing prints these words.
+- **L-8, naming a portal afterwards.** `close` and `revoke` take the
+  portal's full name, exactly, as `list` prints it. `verify` takes a full
+  name or a prefix of one that matches exactly one of the names it can act
+  on (named portals directly under a zone, and wildcards by their
+  `*.<label>.<zone>` form); an exact full name wins over any prefix. No
+  match and more than one match are two fixed refusals that do not repeat
+  the input.
+- **L-9, ending credentials.** `revoke <portal> --keys` ends every key,
+  `--links` every link and session, `--all` both, in that order. Exactly one
+  of the three flags is given.
+- **L-10, the requests list.** `requests` prints each request's first
+  column as `<machine>/<first 8 hex digits of the identifier>`; the other
+  columns are as before, with the access word translated.
+- **L-11, naming a request.** In `approve <machine>/<id>` and `dismiss
+  <machine>/<id>`, `<id>` is the full identifier or a prefix of at least 8
+  hex digits that matches exactly one request of that machine in the report
+  the command uses (`approve` reads at that moment; `dismiss` uses the
+  stored one when the gateway cannot be read). Requests already dismissed
+  count as candidates. Shorter, not hex, no match and more than one match
+  are fixed refusals. Only a request already listed can be approved.
+- **L-12, approving.** After every check that can refuse the request has
+  passed and before signing, `approve` prints, each on its own line and
+  each value from the report cleaned as all such text is: the machine; the
+  identifier in full and when the request was made; the account as `<name>
+  (<number>)`; what it leads to; the portal's name; the access. It then
+  prints `Sign and publish? [y/N] ` and reads one line from standard input,
+  through a size limit. Only `y` or `yes` (any case, surrounding space
+  ignored) goes on; anything else, or end of input, prints `not approved`,
+  exits 1 and changes nothing. `--yes` skips the question and not the lines.
+- **L-13, next steps.** After a command that leaves something to do, the
+  last lines of standard output say what, as a command that can be pasted
+  (`Next: ...`; on the private machine `Next, on <machine> as <account>:
+  ...`): after `machine issuer-account`, `machine wildcard`; after `machine
+  wildcard`, `verify '*.<label>.<zone>'`; after `open --name` of a portal
+  that needs DNS, the records and `verify <name>`; after `open` of a portal
+  with key or link access already active, `portal-blue key new <name>` or
+  `portal-blue link new <name>`; after `gateway add`, three lines (the invite
+  is shown by `gateway show`; `portal-blue setup <invite> --agree-tos` on the
+  private machine prints a pairing string; then `machine add`); after `open`
+  of a portal under a wildcard that is not yet active, `verify` of the
+  wildcard. Where there is no account to name, or it is root, the line
+  leaves out `as <account>`. `approve` prints what `open` would print for the
+  same portal.
+- **L-14, the one new refusal.** An unlisted portal with `--access public`
+  is refused in fixed words: an unlisted name is not a credential.
+- **L-15, nothing else changes.** What each command does, checks, refuses
+  and records is as before; `--max-body` keeps its default.
+- **L-16, listing and help.** `list` prints the word `unlisted` where it
+  printed `door`. `help` and `help <command>` print to standard output and
+  exit 0; a usage error prints to standard error and exits 2.
+- **L-20, the control socket.** `--control` names blue's control socket on
+  every command that talks to it. Usage is grouped and `help <command>` works
+  as in L-1.
+- **L-21, asking.** `ask --name` takes one label (`<label>.<zone>` is asked
+  for) or two (`<label>.<wildcard label>.<zone>`, a name under the wildcard,
+  which the wildcard's account may ask for). The zone comes from blue's
+  answer to `portals` (L-27); when that answer has none (an older daemon),
+  `ask` refuses in fixed words that say to restart `portal-blue`. `ask
+  --cancel` takes the same one or two labels. `--to socket:...` and `--access
+  key` or `link+key` are refused with the fixed text that they are not asked
+  for this way yet (`ask the admin to open it`).
+- **L-22, naming a portal on the machine.** `<portal>` in the `key` and
+  `link` commands is a full name; or a prefix of exactly one name; or the
+  name of the socket (for example `sheepdog`) or the port (`8080`) that
+  exactly one name leads to. The command resolves it only against the names
+  blue's answer to `portals` gives that caller. An exact full name wins;
+  otherwise the three short forms together must select exactly one name.
+  Every miss, none or more than one, is one fixed refusal that does not repeat
+  the input and does not say which. `key revoke <portal> --all` and `link
+  revoke <portal> --all` take a full name only. When a short form was used,
+  the command prints the full name it resolved to on standard error before
+  acting.
+- **L-23, `portals`.** It prints the portals with the column headed `ACCESS`
+  and the access words, an unlisted portal marked as such, and after them the
+  caller's own pending requests (name, destination, access, when it lapses),
+  or nothing when there are none.
+- **L-24, the caller's requests.** For L-23 blue's control socket has a way
+  to list the caller's own pending requests, never another account's (root
+  and blue's own account see all, as they may withdraw all). It follows the
+  rules of the control messages: a size limit, validation, a fuzz test, and
+  errors that never repeat input.
+- **L-25, the key's address.** `key new` prints, alone on the first line of
+  standard output, the whole address `https://<name>/<key><route path>`. The
+  answer to a key request carries the route's path as an optional field, held
+  to the plain-path rule; when it is absent (an older daemon) `key new` prints
+  the key alone, so a key just made is never lost. Standard error keeps the
+  identifier and expiry line and the warning about logs, saying that the
+  address is the credential. `link new` prints the whole link.
+- **L-26, nothing else changes** in blue, including every refusal blue gives.
+- **L-27, the zone and unlisted marks.** Blue's answer to `portals` carries
+  two optional fields: the zone (the one blue already uses to judge a
+  request's name), and for each name whether it is unlisted. Both are
+  validated and fuzzed, and absent from an older daemon's answer without
+  error.
+
+Left out of this phase: a command that shows one portal (`show <portal>`),
+changing a portal in place (to change one, close it and open it again),
+`ask` for sockets and keys, and an account on an unlisted portal.
 
 On a public host, `portal-red` runs as a service and has no commands an
 operator needs: everything it knows arrives by push.
@@ -3634,7 +3797,7 @@ the programs built on them had been shown working.
   gives none.
 - **Decided: a static name's two records.** Its address records are those of
   `tunnel.<zone>`. Its CAA record is `0 issue "<authority>;
-  accounturi=<account>; validationmethods=tls-alpn-01"`. `name verify`
+  accounturi=<account>; validationmethods=tls-alpn-01"`. `verify`
   asks the resolver for the address records of the name and of
   `tunnel.<zone>`, and for the name's CAA records. The name is activated
   only if it has at least one address record, has exactly the tunnel's,
@@ -3642,7 +3805,7 @@ the programs built on them had been shown working.
 - **Decided: the resolver** is a public one asked over HTTPS, as for a wildcard.
   Which one is a setting, `--resolver <address>`, with Quad9's as the
   default.
-- **`portal-blue init`** takes the authority's directory address
+- **`portal-blue setup`** takes the authority's directory address
   (`--authority`, production by default, `--staging` for the staging
   service) and keeps it, with the invite, in its state, written once.
   Run again on a directory that already has keys, it prints the same
@@ -3653,8 +3816,8 @@ the programs built on them had been shown working.
   admin's public key, and prints the tunnel key's public half; `run`, the
   service; and `receive`, the one command the locked account is locked
   to.
-- **Decided: until `red init` prepares a host itself (plan step 9)**,
-  the host is prepared by hand. `portalgun red init <red>
+- **Decided: until `gateway add` prepares a host itself (plan step 9)**,
+  the host is prepared by hand. `portalgun gateway add <gateway>
   <ssh-destination> --zone <zone>` records nothing and prints the
   `portal-red init` command to run on the host, with the admin's public
   key in it; the same command again with `--prepared <tunnel key>`, the
@@ -3685,7 +3848,7 @@ the programs built on them had been shown working.
 - **Decided: confirming `push --reset-clock`.** It shows the newest signing time on
   record and the clock's time, and goes on only when the word `reset` is
   typed on standard input.
-- **Decided: `portal-blue names` before phase B.** The control socket
+- **Decided: `portal-blue portals` before phase B.** The control socket
   carries this one request, and is open to blue's own account only until
   phase B decides who else may call. An answer on the control socket may
   be up to 256 kB; a request stays at 4 KiB (§10).
@@ -3741,14 +3904,14 @@ owner.
     row have failed.
 
   And from DNS, through the resolver: an active name's address or CAA
-  records are not the ones `name add` printed; a zone's CAA records are
+  records are not the ones `open` printed; a zone's CAA records are
   not the single record that forbids all issuance; a zone's name servers
   or DS records are not the ones recorded; or any of these could not be
   looked up. `check` prints one line for each finding, gives them to the
   notify command on standard input, and exits with status 1; with
   nothing to say it exits with 0.
 - **What is recorded for DNS.** A zone's name servers and DS records are
-  recorded when its public host is recorded (`red init … --prepared`),
+  recorded when its public host is recorded (`gateway add … --prepared`),
   and a host is not recorded while its zone has no DS record: a zone that
   is not signed is refused. (This moves the check that the zone is signed
   from plan step 9 to here.)
@@ -3809,8 +3972,8 @@ owner.
   directory that no agent can write to, and `portalgun` is installed at a
   root-owned path that the `sudo` rule names. A `portalgun` that an agent
   could alter would run as root with the TPM's keys.
-- The binaries are copied from there. `portalgun red init`, and later
-  `red upgrade`, copies `portal-red` over the operator's own login. The
+- The binaries are copied from there. `portalgun gateway add`, and later
+  `gateway upgrade`, copies `portal-red` over the operator's own login. The
   operator carries `portal-blue` to a private machine together with the
   invite. `portalgun` prints each binary's hash and each program prints its
   own, so the two can be compared.
@@ -3933,7 +4096,7 @@ owner.
     whose answer was lost on the way back), the admin sends the push
     again naming that one. If it is not, the admin stops and says that
     the registry and the public host disagree, as after a restore.
-  - `portalgun push --take-over [<red>]` pushes without naming anything,
+  - `portalgun push --take-over [<gateway>]` pushes without naming anything,
     after showing what it means and being answered with the words `take
     over` typed in. It is for the operator who has settled by hand what
     `reconcile` will later settle with them.
@@ -3985,7 +4148,7 @@ owner.
   - *The resolver must vouch for what it answers* (§9): the admin asks it
     to validate and refuses an answer it did not validate, or a truncated
     one.
-  - *`red init` again makes a new tunnel key* (§12 said so), and red then
+  - *`gateway add` again makes a new tunnel key* (§12 said so), and red then
     forgets the file it held, which was for the old key.
   - *Red* (§10, §11): an open of a stream to a blue, and a send of a
     grant to it, each have ten seconds; a blue that does not take them
@@ -4193,7 +4356,7 @@ address, kept a blue that had lost its tunnel from coming back (§4,
   fast enough can push a real blue out of the 64 before it finishes;
   the blue keeps trying. And nothing here limits how fast one address
   may open connections, which is left to the public host's firewall
-  (`red init`, plan step 9).
+  (`gateway add`, plan step 9).
 
 
 A source is one IPv4 address or one IPv6 /64. On a `link` name, blue closes
@@ -4214,15 +4377,15 @@ minutes of skew on a grant's signing time.
 | Key | Made by | Kept | Used for |
 |---|---|---|---|
 | Grant key | `portalgun`, at first use | admin host, usable only through its TPM | Signing grants and tunnel statements. Its public half is in every invite |
-| SSH key for red | `red init` | admin host | Pushing to and pulling from the locked account |
-| Tunnel key | `red init` | public host | Proving to blues that this is the red the admin set up. Valid only with an unexpired tunnel statement |
-| Blue key | `portal-blue init` | private machine | Proving to red which blue this is |
-| Certificate key | `portal-blue init` | private machine | Every certificate the blue obtains. Its fingerprint is registered at pairing |
-| Certificate account key | `portal-blue init` | private machine | The blue's account with the certificate authority |
+| SSH key for red | `gateway add` | admin host | Pushing to and pulling from the locked account |
+| Tunnel key | `gateway add` | public host | Proving to blues that this is the red the admin set up. Valid only with an unexpired tunnel statement |
+| Blue key | `portal-blue setup` | private machine | Proving to red which blue this is |
+| Certificate key | `portal-blue setup` | private machine | Every certificate the blue obtains. Its fingerprint is registered at pairing |
+| Certificate account key | `portal-blue setup` | private machine | The blue's account with the certificate authority |
 
 - The admin directory is the unit of backup: archive it and encrypt the
   archive.
-- **The SSH key and the tunnel key** are replaced by running `red init`
+- **The SSH key and the tunnel key** are replaced by running `gateway add`
   again.
 - **The grant key** has no rollover. Replacing it, after loss or a suspected
   leak, means a new invite and pairing every blue again. (Draft 5
@@ -4339,13 +4502,13 @@ in `portal-blue`.
 1. Spikes for the data path, the certificate library, real browsers and
    certificate logs. Done.
 2. The thinnest working whole, for one static name on one fixed port:
-   - `portalgun`: the registry; a minimal `red init` (the locked account,
-     the tunnel key, the recorded host key); `red show`; `blue add`; `name
-     add` for a static name; signing with serial numbers and expiry;
+   - `portalgun`: the registry; a minimal `gateway add` (the locked account,
+     the tunnel key, the recorded host key); `gateway show`; `machine add`; `open`
+     for a named portal; signing with serial numbers and expiry;
      `push`; `status`; `check`, reading blue's signed reports.
    - `portal-red`: routing by name; the tunnel handshake; pushed grants and
      tunnel statement; the status record.
-   - `portal-blue`: `init`, `run` and `names`; certificates for static
+   - `portal-blue`: `setup`, `run` and `portals`; certificates for static
      names and their renewal; the `open` mode; the rules for names and that
      the handshake's name decides; the time floor, signed reports and its
      own alarm.
@@ -4363,8 +4526,8 @@ in `portal-blue`.
 4. Wildcards: the wildcard certificate and red's DNS responder; fixed
    names and random names with their port block; `map` over the control
    socket. The spike on the real domain is done (§4).
-5. `red init` on a fresh Debian host and rebuild from the registry;
-   `certs`; `reconcile`; `name move`, `name set`.
+5. `gateway add` on a fresh Debian host and rebuild from the registry;
+   `certs`; `reconcile`; moving a portal and changing one in place.
 6. Tests of a tunnel dropping during a request and of many simultaneous
    connections; the full threat model; then an independent security review
    of the whole. **Decided:** nothing is published on a certificate from
