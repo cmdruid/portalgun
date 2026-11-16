@@ -72,7 +72,30 @@ var (
 	ErrSpecialBits  = errors.New("the socket has a set-user-ID, set-group-ID or sticky bit")
 	ErrGroupMembers = errors.New("the socket group has a member other than blue's account")
 	ErrAccountFiles = errors.New("the account files cannot be read as expected")
+	ErrSymlinks     = errors.New("the kernel does not protect symlinks in sticky directories (fs.protected_symlinks is not 1)")
 )
+
+// ProtectedSymlinksPath is the kernel's setting that keeps a process from
+// following a link, in a sticky directory that others may write, whose
+// owner is neither the process's nor the directory's.
+const ProtectedSymlinksPath = "/proc/sys/fs/protected_symlinks"
+
+// CheckProtectedSymlinks judges the kernel's setting fs.protected_symlinks,
+// as read from ProtectedSymlinksPath (b; ok false if it could not be read).
+// Blue looks at a socket's file and then connects to its path, and the
+// connection follows a link: an account that owns a socket could put a
+// link in its place between the two. The directory of sockets is sticky and
+// open to all, so with the setting at 1 the kernel refuses to follow such a
+// link. Anything but the value 1, with or without a final newline, refuses.
+func CheckProtectedSymlinks(b []byte, ok bool) error {
+	if !ok {
+		return ErrSymlinks
+	}
+	if s := string(b); s != "1" && s != "1\n" {
+		return ErrSymlinks
+	}
+	return nil
+}
 
 // ValidName reports whether s may name a socket:
 // ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$

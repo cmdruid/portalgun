@@ -102,6 +102,17 @@ group whose only member is `portal-blue`, and that is nobody's primary
 group), mode 3733. `findmnt -n -o FSTYPE /run/portal-blue-sockets` says
 `tmpfs`.
 
+The kernel must protect links in sticky directories: `fs.protected_symlinks`
+must be 1 (`sysctl fs.protected_symlinks`; it is the default of most
+distributions, and `/etc/sysctl.d/` keeps it so). Blue looks at a socket's
+file and then connects to its path, and the connection follows a link; with
+the setting at 1 the kernel refuses to follow a link that another account put
+in the file's place in this sticky, world-writable directory. Blue reads
+`/proc/sys/fs/protected_symlinks` with the account files; while it is not 1,
+or cannot be read, the directory does not pass, with the reason "the kernel
+does not protect symlinks in sticky directories (fs.protected_symlinks is not
+1)", and no socket destination is served or can be asked for.
+
 If an account fills it, no new socket can be created until root removes the
 junk: as root, `ls -la /run/portal-blue-sockets`, then remove what is not a
 service's socket. `/run` itself is not touched. Blue raises an alarm when it

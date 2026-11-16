@@ -91,6 +91,35 @@ func TestCheckDir(t *testing.T) {
 	}
 }
 
+func TestCheckProtectedSymlinks(t *testing.T) {
+	rows := []struct {
+		name string
+		b    string
+		ok   bool
+		want error
+	}{
+		// Proves SPEC §6 ("Proposed for phase M"): the directory of sockets is used only while fs.protected_symlinks is 1.
+		{"1", "1\n", true, nil},
+		{"1 without newline", "1", true, nil},
+		// Proves SPEC §6 ("Proposed for phase M"): fs.protected_symlinks at 0 refuses the directory of sockets.
+		{"0", "0\n", true, ErrSymlinks},
+		// Proves SPEC §6 ("Proposed for phase M"): a setting that cannot be read refuses the directory of sockets.
+		{"missing", "", false, ErrSymlinks},
+		{"empty", "", true, ErrSymlinks},
+		// Proves SPEC §6 ("Proposed for phase M"): a setting that is not exactly 1 refuses the directory of sockets.
+		{"2", "2\n", true, ErrSymlinks},
+		{"garbage", "yes please\n", true, ErrSymlinks},
+		{"11", "11\n", true, ErrSymlinks},
+		{"spaces", " 1\n", true, ErrSymlinks},
+		{"two lines", "1\n1\n", true, ErrSymlinks},
+	}
+	for _, r := range rows {
+		if err := CheckProtectedSymlinks([]byte(r.b), r.ok); err != r.want {
+			t.Errorf("%s: %v", r.name, err)
+		}
+	}
+}
+
 func TestCheckFile(t *testing.T) {
 	good := Facts{Type: Socket, UID: 1001, GID: G, Perm: 0o660}
 	with := func(f func(*Facts)) Facts { d := good; f(&d); return d }

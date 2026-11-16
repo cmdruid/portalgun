@@ -265,6 +265,13 @@ type Config struct {
 	// is read, with AccountFile, at start, when a grant brings a socket
 	// entry while the directory has not passed, and every AccountsEvery.
 	GroupFile func() ([]byte, error)
+	// ProtectedSymlinks returns the kernel's setting fs.protected_symlinks,
+	// in the form of /proc/sys/fs/protected_symlinks, which must be 1 for
+	// the directory of sockets to pass: a connection to a socket follows a
+	// link, and the setting keeps another account's link in the sticky
+	// directory from being followed. Nil means that file itself. It is read
+	// with GroupFile.
+	ProtectedSymlinks func() ([]byte, error)
 	// UnixPeerOf answers the kernel's question about the Unix socket whose
 	// inode is ino: its state, the inode of its peer and its owner's
 	// number. Nil means this machine's kernel, asked by netlink

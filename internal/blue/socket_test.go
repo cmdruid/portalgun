@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func newTestSockets(t *testing.T) *testSockets {
 	s.group = "root:x:0:\n" +
 		"pblue-sock:x:" + strconv.Itoa(int(f.GID)) + ":\n" +
 		"pblue:x:" + strconv.Itoa(int(other)) + ":\n"
-	if d := socketDirOf(f, nil, []byte(s.passwd), true, []byte(s.group), true, me); !d.ok {
+	if d := socketDirOf(f, nil, []byte(s.passwd), true, []byte(s.group), true, []byte("1\n"), true, me); !d.ok {
 		t.Fatalf("the test's directory of sockets does not pass: %s", d.reason)
 	}
 	return s
@@ -82,6 +83,7 @@ func (s *testSockets) config(c *Config) {
 	c.UID = func() uint32 { return s.me }
 	c.AccountFile = func() ([]byte, error) { return []byte(s.passwd), nil }
 	c.GroupFile = func() ([]byte, error) { return []byte(s.group), nil }
+	c.ProtectedSymlinks = func() ([]byte, error) { return []byte("1\n"), nil }
 	c.SocketDir = s.dir
 }
 
@@ -152,11 +154,88 @@ func TestSocketDirOf(t *testing.T) {
 		{"another member", dir, nil, passwd, "pblue-sock:x:950:svc\n", true, true, false, sockpath.ErrGroupMembers.Error(), 0},
 		{"another's own group", dir, nil, passwd + "eve:x:1002:950::/:/bin/sh\n", group, true, true, false, sockpath.ErrGroupMembers.Error(), 0},
 	} {
-		got := socketDirOf(tc.dir, tc.lerr, []byte(tc.passwd), tc.pok, []byte(tc.group), tc.gok, self)
+		got := socketDirOf(tc.dir, tc.lerr, []byte(tc.passwd), tc.pok, []byte(tc.group), tc.gok, []byte("1\n"), true, self)
 		want := socketDir{ok: tc.ok, gid: tc.gidWhenPassing, reason: tc.reason}
 		if got != want {
 			t.Errorf("%s: %+v; want %+v", tc.what, got, want)
 		}
+	}
+	unprotected := sockpath.ErrSymlinks.Error()
+	for _, tc := range []struct {
+		what   string
+		b      string
+		ok     bool
+		reason string
+	}{
+		// Proves SPEC §6 ("Proposed for phase M"): the directory of sockets passes with fs.protected_symlinks at 1.
+		{"1", "1\n", true, ""},
+		// Proves SPEC §6 ("Proposed for phase M"): the directory of sockets fails while fs.protected_symlinks is 0, cannot be read, or is anything but 1.
+		{"0", "0\n", true, unprotected},
+		{"missing", "", false, unprotected},
+		{"garbage", "on\n", true, unprotected},
+	} {
+		got := socketDirOf(dir, nil, []byte(passwd), true, []byte(group), true, []byte(tc.b), tc.ok, self)
+		want := socketDir{reason: tc.reason}
+		if tc.reason == "" {
+			want = socketDir{ok: true, gid: gid}
+		}
+		if got != want {
+			t.Errorf("protected_symlinks %s: %+v; want %+v", tc.what, got, want)
+		}
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): blue reads fs.protected_symlinks
+// through Config.ProtectedSymlinks at each look at the directory of
+// sockets; while it is not 1 the directory does not pass, with the fixed
+// reason, and no socket is connected to, served or asked for; once it is 1
+// the directory passes again.
+func TestSocketDirProtectedSymlinks(t *testing.T) {
+	s := newTestSockets(t)
+	type answer struct {
+		b   []byte
+		err error
+	}
+	var now atomic.Pointer[answer]
+	now.Store(&answer{b: []byte("0\n")})
+	f := startFixture(t, fixtureOpts{config: func(c *Config) {
+		s.config(c)
+		c.AccountsEvery = time.Hour
+		c.ProtectedSymlinks = func() ([]byte, error) { a := now.Load(); return a.b, a.err }
+	}})
+	p := f.blue.impl
+	look := func() *socketDir {
+		passwd, ok := p.readAccounts()
+		p.socketsLook(passwd, ok)
+		return p.sockDir.Load()
+	}
+	ln := s.listen(t, "svc", 0o660)
+	for _, tc := range []struct {
+		what string
+		a    answer
+	}{
+		{"0", answer{b: []byte("0\n")}},
+		{"missing", answer{err: os.ErrNotExist}},
+		{"garbage", answer{b: []byte("\x00\xff")}},
+	} {
+		now.Store(&tc.a)
+		if d := look(); d == nil || d.ok || d.reason != sockpath.ErrSymlinks.Error() {
+			t.Errorf("%s: %+v", tc.what, d)
+		}
+		// Proves SPEC §6 ("Proposed for phase M"): a socket is neither asked for nor served while the setting is not 1.
+		if ok, why := p.socketYours("svc", s.me); ok || why != sockReasonDir {
+			t.Errorf("%s: socketYours %v, %q", tc.what, ok, why)
+		}
+		if c, why := p.socketDialer(time.Now, machineAfter).open(context.Background(), "svc", s.me, true); c != nil || why != sockReasonDir {
+			t.Errorf("%s: open %v, %q", tc.what, c != nil, why)
+		}
+	}
+	if !firstConnection(t, s, ln, "svc") {
+		t.Error("blue connected to a socket while the directory did not pass")
+	}
+	now.Store(&answer{b: []byte("1\n")})
+	if d := look(); d == nil || !d.ok {
+		t.Errorf("at 1: %+v", d)
 	}
 }
 

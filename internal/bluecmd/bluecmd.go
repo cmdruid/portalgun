@@ -92,6 +92,10 @@ type Options struct {
 	SocketDir  string
 	GroupFile  func() ([]byte, error)
 	UnixPeerOf func(ino uint32, limit time.Duration) (blue.UnixSocket, error)
+	// ProtectedSymlinks is blue's Config field of the same name: the
+	// kernel's fs.protected_symlinks, which must be 1 for the directory of
+	// sockets to pass. Nil means the machine's.
+	ProtectedSymlinks func() ([]byte, error)
 	// SocketUIDs is blue's Config field of the same name: a test's way to
 	// play a second account's socket with one real account. Nil means the
 	// numbers as the machine reports them.
@@ -390,6 +394,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		SocketDir:         opts.SocketDir,
 		GroupFile:         opts.GroupFile,
 		UnixPeerOf:        opts.UnixPeerOf,
+		ProtectedSymlinks: opts.ProtectedSymlinks,
 		SocketUIDs:        opts.SocketUIDs,
 		DialPort:          opts.DialPort,
 		// A test's, to confirm a link without waiting a real second.

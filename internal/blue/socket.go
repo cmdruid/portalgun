@@ -68,9 +68,13 @@ type socketDir struct {
 // sockpath.CheckDir as blue's (self) with the directory's group; the
 // account file (passwd) and the group file must have been read; blue's
 // account must have a name (accountNamed); and the group must have no
-// member but blue's account (sockpath.CheckGroup). It returns the
-// directory's group with ok, or a fixed reason. It is a pure function.
-func socketDirOf(dir sockpath.Facts, lstatErr error, passwd []byte, passwdOK bool, group []byte, groupOK bool, self uint32) socketDir {
+// member but blue's account (sockpath.CheckGroup); and the kernel's
+// fs.protected_symlinks (symlinks, symlinksOK false if it could not be
+// read) must be 1 (sockpath.CheckProtectedSymlinks, SPEC §6, "Proposed for
+// phase M"), since a connection to a socket follows a link put in the
+// file's place after it was looked at. It returns the directory's group
+// with ok, or a fixed reason. It is a pure function.
+func socketDirOf(dir sockpath.Facts, lstatErr error, passwd []byte, passwdOK bool, group []byte, groupOK bool, symlinks []byte, symlinksOK bool, self uint32) socketDir {
 	switch {
 	case lstatErr != nil:
 		return socketDir{reason: "the directory of sockets cannot be looked at"}
@@ -86,6 +90,9 @@ func socketDirOf(dir sockpath.Facts, lstatErr error, passwd []byte, passwdOK boo
 		return socketDir{reason: "blue's account cannot be named"}
 	}
 	if err := sockpath.CheckGroup(passwd, group, dir.GID, name, self); err != nil {
+		return socketDir{reason: err.Error()}
+	}
+	if err := sockpath.CheckProtectedSymlinks(symlinks, symlinksOK); err != nil {
 		return socketDir{reason: err.Error()}
 	}
 	return socketDir{ok: true, gid: dir.GID}
@@ -136,6 +143,35 @@ func readGroupFile() ([]byte, error) {
 	return b, nil
 }
 
+// maxProtectedSymlinks is the most blue reads of the kernel's setting: a
+// digit and a newline, with room to spare.
+const maxProtectedSymlinks = 64
+
+// readProtectedSymlinks reads the kernel's fs.protected_symlinks from
+// sockpath.ProtectedSymlinksPath, with a small limit.
+func readProtectedSymlinks() ([]byte, error) {
+	f, err := os.Open(sockpath.ProtectedSymlinksPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxProtectedSymlinks))
+}
+
+// protectedSymlinks reads the kernel's fs.protected_symlinks, by
+// Config.ProtectedSymlinks or from the kernel, and says whether it could.
+func (p *portal) protectedSymlinks() ([]byte, bool) {
+	read := p.cfg.ProtectedSymlinks
+	if read == nil {
+		read = readProtectedSymlinks
+	}
+	b, err := read()
+	if err != nil {
+		return nil, false
+	}
+	return b, true
+}
+
 // readGroups reads the group file, by Config.GroupFile or from /etc/group,
 // and says whether it could.
 func (p *portal) readGroups() ([]byte, bool) {
@@ -172,7 +208,8 @@ func hasSocket(g *grant.Grant) bool {
 func (p *portal) socketsLook(passwd []byte, passwdOK bool) {
 	facts, lerr := sockpath.Lstat(p.cfg.socketsDir())
 	group, groupOK := p.readGroups()
-	next := socketDirOf(facts, lerr, passwd, passwdOK, group, groupOK, p.selfUID())
+	symlinks, symlinksOK := p.protectedSymlinks()
+	next := socketDirOf(facts, lerr, passwd, passwdOK, group, groupOK, symlinks, symlinksOK, p.selfUID())
 	p.sockDir.Store(&next)
 	p.judge.Lock()
 	said := p.sockSaid

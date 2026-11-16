@@ -785,6 +785,17 @@ account that fills it does not fill the machine's
 .BR /run .
 Blue raises an alarm when it holds files that are not the sockets of granted
 names.
+.IP \(bu 3
+The kernel must protect links in sticky directories:
+.B fs.protected_symlinks
+must be 1
+.RB ( "sysctl fs.protected_symlinks" ,
+the default of most distributions).
+Blue looks at a socket's file and then connects to it, and the connection
+follows a link; the setting keeps blue from following a link another account
+puts in the file's place.
+While it is anything else, or cannot be read, the directory does not pass
+and no socket destination is served or can be asked for.
 .PP
 .SS Unlisted portals
 An unlisted portal is not listed:
