@@ -124,7 +124,7 @@ fi
 cat <<NEXT
 
 Not started. Next, with the invite from the admin host:
-  sudo -u $ACCOUNT $BIN init <invite> --agree-tos --state $STATE
-Take the pairing string it prints to the admin host (portalgun blue add), then:
+  sudo -u $ACCOUNT $BIN setup <invite> --agree-tos --state $STATE
+Take the pairing string it prints to the admin host (portalgun machine add), then:
   systemctl enable --now portal-blue
 NEXT

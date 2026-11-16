@@ -18,7 +18,7 @@ Wants=run-portal\x2dblue\x2dsockets.mount
 Type=simple
 User=portal-blue
 Group=portal-blue
-ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue --socket /run/portal-blue/control.sock
+ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue --control /run/portal-blue/control.sock
 Restart=always
 RestartSec=2
 
