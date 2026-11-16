@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,6 +24,26 @@ import (
 func (f *fixture) sendRefused() {
 	f.t.Helper()
 	f.sendEnvelope(grantFor(f.t, f.admin, f.redID.Public(), f.serial+100, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, nil))
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): blue's tunnel hello offers the grant formats it reads, [1,2].
+func TestHelloOffersFormats(t *testing.T) {
+	f := startFixture(t, fixtureOpts{noTunnel: true})
+	var r *tunnel.Red
+	select {
+	case r = <-f.tunnels:
+	case <-time.After(within):
+		t.Fatal("red: no tunnel")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	m, err := r.Receive(ctx)
+	if err != nil || m.Type != tunnel.TypeHello {
+		t.Fatalf("hello: %v", err)
+	}
+	if !slices.Equal(m.Formats, []int{1, 2}) {
+		t.Fatalf("the hello offers %v; want [1 2]", m.Formats)
+	}
 }
 
 // Proves SPEC §4 ("blue signs its reports", with this version's SendTimeout): a report that red does not take in time ends the tunnel, with one fixed log line, and blue connects again by its ordinary rule.
@@ -85,7 +106,8 @@ func TestReportWhenTunnelUp(t *testing.T) {
 	if r.PortalKey != f.keys.Portal.String() {
 		t.Fatal("the report names another key")
 	}
-	if r.Format != grant.Format {
+	// Proves SPEC §6 ("Proposed for phase M"): blue's report carries the newest format blue reads, 2.
+	if r.Format != 2 {
 		t.Fatalf("format %d", r.Format)
 	}
 	if r.Time != p.blueNow() {

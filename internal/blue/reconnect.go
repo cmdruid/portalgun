@@ -5,7 +5,6 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
@@ -158,7 +157,7 @@ func (p *portal) attempt(ctx context.Context, certs certSource, tunnels chan *tu
 		_ = conn.Close()
 		return attemptEnd{}
 	}
-	tb, err := tunnel.Dial(ctx, conn, p.cfg.TunnelName.String(), id, []int{grant.Format}, p.verifyStatement, p.cfg.Tunnel)
+	tb, err := tunnel.Dial(ctx, conn, p.cfg.TunnelName.String(), id, readFormats(), p.verifyStatement, p.cfg.Tunnel)
 	if err != nil {
 		if ctx.Err() == nil {
 			p.log.Warn("tunnel not set up")

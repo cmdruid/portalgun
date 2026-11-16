@@ -702,12 +702,20 @@ func hasAccountRecord(dir *state.Dir) (bool, error) {
 	}
 }
 
-// makePair is the pairing string's content for these keys and account.
-func makePair(pub Keys, caa, account string) (*pairing.Pair, error) {
+// readFormats are the grant formats blue reads, ascending, from
+// grant.OldestFormat to grant.NewestFormat: what its pairing string and its
+// tunnel hello state.
+func readFormats() []int {
 	var formats []int
-	for f := grant.OldestFormat; f <= grant.Format; f++ {
+	for f := grant.OldestFormat; f <= grant.NewestFormat; f++ {
 		formats = append(formats, f)
 	}
+	return formats
+}
+
+// makePair is the pairing string's content for these keys and account.
+func makePair(pub Keys, caa, account string) (*pairing.Pair, error) {
+	formats := readFormats()
 	p := &pairing.Pair{
 		Format:         pairing.Format,
 		PortalKey:      pub.Portal.String(),

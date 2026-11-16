@@ -173,6 +173,54 @@ func TestNewAnswerReasons(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6 ("Proposed for phase M"): red reads formats 1 and 2 and says
+// so in every answer; a pushed file of format 2 holding a grant of format 2 is
+// accepted with nothing left out; a grant of format 3, and a file of format
+// 3, are refused as today.
+func TestAnswerReadsFormat2(t *testing.T) {
+	if got := SupportedFormats(); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("SupportedFormats %v; want [1 2]", got)
+	}
+	w := newWorld(t)
+	good := w.statement(w.admin, w.redPub)
+	as := func(f string) func([]byte) []byte {
+		return func(p []byte) []byte { return bytes.Replace(p, []byte(`{"format":1,`), []byte(`{"format":`+f+`,`), 1) }
+	}
+	g2 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "a.example.test", as("2"))
+	g3 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "b.example.test", as("3"))
+	file2 := as("2")(w.file(good, g2))
+	if bytes.Equal(file2, w.file(good, g2)) {
+		t.Fatal("the file's format was not changed")
+	}
+	for _, c := range []struct {
+		what string
+		file []byte
+		want []LeftOut
+	}{
+		{"format-2 grant in a format-1 file", w.file(good, g2), []LeftOut{}},
+		{"format-2 grant in a format-2 file", file2, []LeftOut{}},
+		{"format-3 grant", w.file(good, g2, g3), []LeftOut{{1, GrantForm}}},
+	} {
+		a := w.answer(c.file)
+		if a.Result != Accepted || len(a.LeftOut) != len(c.want) || (len(c.want) > 0 && a.LeftOut[0] != c.want[0]) {
+			t.Errorf("%s: %+v; want accepted, left out %v", c.what, a, c.want)
+		}
+		if len(a.Formats) != 2 || a.Formats[0] != 1 || a.Formats[1] != 2 {
+			t.Errorf("%s: formats %v", c.what, a.Formats)
+		}
+		b, err := a.Marshal()
+		if err != nil {
+			t.Fatalf("%s: Marshal: %v", c.what, err)
+		}
+		if back, err := ParseAnswer(b); err != nil || back.Validate() != nil {
+			t.Errorf("%s: the answer does not read back: %v", c.what, err)
+		}
+	}
+	if a := w.answer(as("3")(w.file(good, g2))); a.Result != Refused || a.Reason != ReasonFormat {
+		t.Errorf("a file of format 3: %+v; want refused for format", a)
+	}
+}
+
 // Proves SPEC §9: errors that the table does not name become "other" for a
 // grant and "spelling" for a file; the state and busy reasons are red's own.
 func TestNewAnswerUnmapped(t *testing.T) {
