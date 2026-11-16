@@ -182,3 +182,25 @@ func (r *runner) askFormats(red registry.Red, expect string) ([]int, bool) {
 	}
 	return a.Formats, true
 }
+
+// warnRollback prints, on standard error, one fixed line for each machine
+// of red whose grant needs format 2: a portal-red put back to a version
+// that reads format 1 alone would leave that grant out and close the
+// machine's tunnel. Only a registry failure is an error.
+func (r *runner) warnRollback(redName string) error {
+	blues, err := r.reg.ListBlues(redName)
+	if err != nil {
+		return err
+	}
+	for _, b := range blues {
+		act, err := r.reg.ActiveNames(b.Name)
+		if err != nil {
+			return err
+		}
+		if needsFormat2(act) {
+			r.warn("portalgun: machine " + b.Name + " has a grant in format 2: " +
+				"an older portal-red cannot read it, and installing one closes that machine's tunnel")
+		}
+	}
+	return nil
+}

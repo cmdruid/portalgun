@@ -824,6 +824,11 @@ for that.
 If a grant still needs a format that the machine or the gateway does not
 read (a program put back to an older version), the whole push is refused and
 nothing is signed, so the gateway keeps the file it has.
+.B gateway upgrade
+warns, before it goes on, of each machine whose grant is in format 2:
+an older
+.B portal\-red
+cannot read it, and installing one closes that machine's tunnel.
 .SS Requests
 .TP
 .B requests [\fIgateway\fB]

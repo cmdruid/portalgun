@@ -1,10 +1,16 @@
 package admin
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/push"
@@ -631,5 +637,39 @@ func TestPushAskedGatewayLeavesOut(t *testing.T) {
 	w.lastGrant("b2")
 	if got := w.must(0, "list").out; got != list {
 		t.Fatalf("the names changed:\n%s\n%s", list, got)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): `gateway upgrade` warns, on standard error and before it goes on, of each machine of the gateway whose grant needs format 2, which an older portal-red cannot read; with no such grant it says nothing of it.
+func TestRedUpgradeWarnsOfFormat2(t *testing.T) {
+	warning := "portalgun: machine b1 has a grant in format 2: an older portal-red cannot read it, and installing one closes that machine's tunnel\n"
+	for _, need := range []bool{false, true} {
+		w := newFmtWorld(t, false)
+		if need {
+			w.openOther()
+		}
+		// A host that `gateway add` prepared, whose sessions cannot run.
+		w.replaceHost(pushAccount + "@" + testPushHost)
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(w.dir, knownHostsFile), knownHosts(nil, testPushHost, k), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(t.TempDir(), "portal-red")
+		if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		w.ssh = filepath.Join(t.TempDir(), "no-ssh")
+		r := w.run("gateway", "upgrade", "r1", testLogin, "--binary", bin)
+		if r.code != exitFail || strings.Contains(r.err, warning) != need ||
+			need && !strings.HasPrefix(r.err, warning) {
+			t.Fatalf("need %v: exit %d\n%s", need, r.code, r.all())
+		}
 	}
 }

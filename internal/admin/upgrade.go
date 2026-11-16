@@ -230,6 +230,12 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	if err != nil {
 		return r.fail(err.Error())
 	}
+	// A grant that needs format 2 is left out by an older portal-red: say
+	// so before anything is copied (the binary's version is not known here,
+	// and a newer one is fine).
+	if err := r.warnRollback(red.Name); err != nil {
+		return r.regErr(err)
+	}
 	r.say("the host's SSH key must be the one recorded for %s: %s", host, ssh.FingerprintSHA256(hostKey))
 
 	// 2. The binary, over the operator's login.
