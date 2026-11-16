@@ -184,7 +184,7 @@ func validationAccounts(log string, ids ...string) map[string][]string {
 }
 
 // expiries returns when the certificates in hand for the static name and
-// the wildcard expire, as `portal-blue names` would show them.
+// the wildcard expire, as `portal-blue portals` would show them.
 func expiries(o blue.Overview, static string) (staticExp, wildExp int64) {
 	for _, n := range o.Names {
 		if n.Name == static {

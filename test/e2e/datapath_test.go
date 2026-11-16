@@ -320,7 +320,7 @@ func TestWebSocketEndToEnd(t *testing.T) {
 		}
 		var got string
 		err := websocket.Message.Receive(ws, &got)
-		// Proves SPEC §11: a WebSocket upgrade over HTTP/1.1 passes through both portals and messages go both ways.
+		// Proves SPEC §11: a WebSocket upgrade over HTTP/1.1 passes through both red and blue and messages go both ways.
 		if err != nil || got != "echo:"+m {
 			t.Fatalf("sent %q, got %q, %v", m, got, err)
 		}

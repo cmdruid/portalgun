@@ -182,7 +182,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 	listen := fmt.Sprintf("127.0.0.1:%d", tlsPort)
 
 	// The public host, prepared by hand: the admin says what to run there.
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	code, out := portalRed("init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState)
 	if code != 0 {
@@ -215,7 +215,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 
 	// Proves SPEC §9: a change is kept and reported as pending when red cannot be reached, and `push` sends it later.
 	far.down = true
-	out = must(3, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	out = must(3, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
 	if !strings.Contains(out, "pending") {
 		t.Fatalf("an unreachable red was not reported as pending:\n%s", out)
 	}
@@ -226,29 +226,29 @@ func TestCommandsEndToEnd(t *testing.T) {
 	}
 
 	// Pairing (SPEC §4): the invite goes to the private machine, the pairing string comes back.
-	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	invite := strings.TrimSpace(must(0, "gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out = portalBlue("init", invite, "--agree-tos", "--state", blueState,
+	code, out = portalBlue("setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, out)
+		t.Fatalf("portal-blue setup: exit %d: %s", code, out)
 	}
 	pair := strings.TrimSpace(out)
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", pair)
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", pair)
 
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
 	// A static name: pending until its records are found.
-	out = must(0, "name", "add", cmdName, "--blue", "private", "--mode", "open", "--port", port)
+	out = must(0, "open", "--name", "cmd", "--on", "private", "--to", "port:"+port, "--access", "public")
 	var caaValue string
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, cmdName+". CAA 0 issue ") {
@@ -256,15 +256,15 @@ func TestCommandsEndToEnd(t *testing.T) {
 		}
 	}
 	if caaValue == "" {
-		t.Fatalf("name add printed no CAA record:\n%s", out)
+		t.Fatalf("open printed no CAA record:\n%s", out)
 	}
 	// Proves SPEC §8: a name is not activated until its CAA record is published.
-	if code, out := portalgun("name", "verify", cmdName); code != 1 {
-		t.Fatalf("name verify without records: exit %d:\n%s", code, out)
+	if code, out := portalgun("verify", cmdName); code != 1 {
+		t.Fatalf("verify without records: exit %d:\n%s", code, out)
 	}
-	// Proves SPEC §9: the record `name add` prints is the record `name verify` requires.
+	// Proves SPEC §9: the record `open` prints is the record `verify` requires.
 	dns.publish(cmdName, caaValue)
-	must(0, "name", "verify", cmdName)
+	must(0, "verify", cmdName)
 
 	// The name is served: through red, on a certificate blue obtained.
 	w := &world{t: t}
@@ -286,12 +286,12 @@ func TestCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("the service answered %q", body)
 	}
 
-	// Proves SPEC §9: `portal-blue names` shows the tunnel, the name, its port and its certificate.
-	code, out = portalBlue("names", "--socket", socket)
+	// Proves SPEC §9: `portal-blue portals` shows the tunnel, the name, its port and its certificate.
+	code, out = portalBlue("portals", "--control", socket)
 	if code != 0 || !strings.Contains(out, cmdName) || !strings.Contains(out, port) || !strings.Contains(out, "up") {
-		t.Fatalf("portal-blue names: exit %d:\n%s", code, out)
+		t.Fatalf("portal-blue portals: exit %d:\n%s", code, out)
 	}
-	if out := must(0, "name", "list"); !strings.Contains(out, cmdName) || !strings.Contains(out, "active") {
+	if out := must(0, "list"); !strings.Contains(out, cmdName) || !strings.Contains(out, "active") {
 		t.Fatalf("name list:\n%s", out)
 	}
 
@@ -339,9 +339,9 @@ func TestCommandsEndToEnd(t *testing.T) {
 	must(0, "check")
 
 	// Proves SPEC §10: when a grant removes a name, red refuses new connections for it.
-	out = must(0, "name", "rm", cmdName)
+	out = must(0, "close", cmdName)
 	if !strings.Contains(out, "backup") {
-		t.Errorf("name rm did not say a new backup is due:\n%s", out)
+		t.Errorf("close did not say a new backup is due:\n%s", out)
 	}
 	testutil.Eventually(t, 20*time.Second, "the removed name to stop being served", func() bool {
 		client.CloseIdleConnections()

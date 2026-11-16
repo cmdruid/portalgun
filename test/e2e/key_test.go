@@ -77,7 +77,7 @@ func (s *keyService) last(t *testing.T) keyHeard {
 
 // Proves SPEC §6 ("Proposed for phase K"): a name of mode key on a Unix
 // socket, end to end, by commands alone. The admin adds a wildcard and a
-// door with a route; the name's account makes a key; the key opens the route
+// unlisted portal with a route; the name's account makes a key; the key opens the route
 // to the service on the socket and nothing else, every other request gets
 // the one fixed refusal and the service hears nothing of it; revoking one
 // key, and every key, ends them.
@@ -118,7 +118,7 @@ func TestKeyEndToEnd(t *testing.T) {
 		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n"
 	group := "root:x:0:\nsock:x:" + strconv.Itoa(int(facts.GID)) + ":\nsvc:x:" + strconv.Itoa(other) + ":\n"
 
-	// The service, on the socket the door names.
+	// The service, on the socket the unlisted portal names.
 	const socketName = "keyed"
 	svc := &keyService{}
 	ln, err := hello.ListenSocket(filepath.Join(sockDir, socketName+".sock"))
@@ -188,7 +188,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	httpAddr := "127.0.0.1:" + strconv.Itoa(httpPort)
 	t.Cleanup(resolver.ForwardTXT("_acme-challenge.keys.example.test", dnsAddr))
 
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var redOut, redErr bytes.Buffer
 	if code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
@@ -209,28 +209,28 @@ func TestKeyEndToEnd(t *testing.T) {
 			"--listen-http", httpAddr, "--listen-dns", dnsAddr},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
-	must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
-	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	invite := strings.TrimSpace(must(0, "gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "init", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, errs)
+		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(pair))
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pair))
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
 	// The wildcard, with its records published as the operator does.
-	out = must(0, "name", "add", "*.keys.example.test", "--blue", "private", "--account", "svc:"+strconv.Itoa(me))
+	out = must(0, "machine", "wildcard", "private", "--label", "keys", "--account", "svc:"+strconv.Itoa(me))
 	const caaPrefix = "keys.example.test. CAA 0 issue "
 	caa := ""
 	for _, line := range strings.Split(out, "\n") {
@@ -239,18 +239,18 @@ func TestKeyEndToEnd(t *testing.T) {
 		}
 	}
 	if caa == "" {
-		t.Fatalf("name add printed no CAA record for the wildcard:\n%s", out)
+		t.Fatalf("open printed no CAA record for the wildcard:\n%s", out)
 	}
 	dns.publish("keys.example.test", caa)
-	must(0, "name", "verify", "*.keys.example.test")
+	must(0, "verify", "*.keys.example.test")
 
-	// Proves SPEC §6 ("Proposed for phase K"): a door is made with --door, the admin makes its label and prints its name on a line of its own.
-	out = must(0, "name", "add", "--door", "--blue", "private", "--mode", "key", "--socket", socketName,
-		"--route", "/api/v1/call", "--methods", "GET,POST", "--max-body", "1024")
+	// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal is made by `open` with no --name, the admin makes its label and prints its name on a line of its own.
+	out = must(0, "open", "--on", "private", "--to", "socket:"+socketName, "--access", "key",
+		"--route", "GET,POST:/api/v1/call", "--max-body", "1024")
 	doorRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.keys\.example\.test)$`)
 	dm := doorRE.FindStringSubmatch(out)
 	if dm == nil {
-		t.Fatalf("name add --door printed no door name on a line of its own:\n%s", out)
+		t.Fatalf("open with no --name printed no unlisted name on a line of its own:\n%s", out)
 	}
 	door := dm[1]
 
@@ -295,12 +295,12 @@ func TestKeyEndToEnd(t *testing.T) {
 		return resp.StatusCode == http.StatusNotFound
 	})
 
-	// Proves SPEC §6 ("Proposed for phase K"): the name's account makes a key with `key new`: the key is the one line on standard output, its identifier on standard error.
-	keyRE := regexp.MustCompile(`^([A-Za-z0-9_-]{43})\n$`)
+	// Proves SPEC §6 ("Proposed for phase K"): the name's account makes a key with `key new`: the whole address, key included, is the one line on standard output, its identifier on standard error.
+	keyRE := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`)
 	idRE := regexp.MustCompile(`key ([0-9a-f]{32}), expires `)
 	newKey := func(payload string) (key, id string) {
 		t.Helper()
-		code, kout, kerr := portalBlue(int64(me), "key", "new", door, "--payload", payload, "--socket", socket)
+		code, kout, kerr := portalBlue(int64(me), "key", "new", door, "--payload", payload, "--control", socket)
 		km, im := keyRE.FindStringSubmatch(kout), idRE.FindStringSubmatch(kerr)
 		if code != 0 || km == nil || im == nil {
 			t.Fatalf("key new: exit %d, stdout %q, stderr %q", code, kout, kerr)
@@ -309,7 +309,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	}
 	key, keyID := newKey("tenant-7")
 	// Proves SPEC §6 ("Proposed for phase K"): `key list` shows the key by its identifier and never its text.
-	code, lout, lerr := portalBlue(int64(me), "key", "list", door, "--socket", socket)
+	code, lout, lerr := portalBlue(int64(me), "key", "list", door, "--control", socket)
 	if code != 0 || strings.Count(lout, "\n") != 1 || !strings.Contains(lout, keyID) || strings.Contains(lout, key) || strings.Contains(lerr, key) {
 		t.Fatalf("key list: exit %d, %q, %q", code, lout, lerr)
 	}
@@ -416,13 +416,13 @@ func TestKeyEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Proves SPEC §6 ("Proposed for phase K"): `portal-blue names` shows the door to its account with its socket and mode.
-	code, nout, nerr := portalBlue(int64(me), "names", "--socket", socket)
-	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+`\s+key\s+socket `+socketName+`\s`).MatchString(nout) {
+	// Proves SPEC §6 ("Proposed for phase K"): `portal-blue portals` shows the unlisted portal to its account with its socket and access.
+	code, nout, nerr := portalBlue(int64(me), "portals", "--control", socket)
+	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+` \(unlisted\)\s+key\s+socket `+socketName+`\s`).MatchString(nout) {
 		t.Fatalf("portal-blue names as the name's account: exit %d, %q, %q", code, nout, nerr)
 	}
-	// Proves SPEC §6 ("Proposed for phase K"): door names are left out of the list for other accounts.
-	if code, nout, _ = portalBlue(bystanderUID, "names", "--socket", socket); code != 0 || strings.Contains(nout, door) {
+	// Proves SPEC §6 ("Proposed for phase K"): unlisted portals are left out of the list for other accounts.
+	if code, nout, _ = portalBlue(bystanderUID, "portals", "--control", socket); code != 0 || strings.Contains(nout, door) {
 		t.Fatalf("portal-blue names as another account: exit %d, %q", code, nout)
 	}
 
@@ -440,8 +440,8 @@ func TestKeyEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Proves SPEC §6 ("Proposed for phase K"): `key revoke <name> <id>` ends that key at once.
-	if code, rout, rerr := portalBlue(int64(me), "key", "revoke", door, keyID, "--socket", socket); code != 0 || rout != "revoked 1 key\n" {
+	// Proves SPEC §6 ("Proposed for phase K"): `key revoke <portal> <id>` ends that key at once.
+	if code, rout, rerr := portalBlue(int64(me), "key", "revoke", door, keyID, "--control", socket); code != 0 || rout != "revoked 1 key\n" {
 		t.Fatalf("key revoke: exit %d, %q, %q", code, rout, rerr)
 	}
 	before = svc.count()
@@ -449,12 +449,12 @@ func TestKeyEndToEnd(t *testing.T) {
 		t.Fatalf("a revoked key: %d, the service heard %d", resp.StatusCode, svc.count()-before)
 	}
 
-	// Proves SPEC §6 ("Proposed for phase K"): [K-22] `portalgun key revoke --all` on the admin, pushed, ends every key of the name.
+	// Proves SPEC §6 ("Proposed for phase K"): [K-22] `portalgun revoke --keys` on the admin, pushed, ends every key of the name.
 	key2, _ := newKey("second")
 	if resp, _ := get("GET", "https://"+door+"/"+key2+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("the second key: %d", resp.StatusCode)
 	}
-	must(0, "key", "revoke", "--all", door)
+	must(0, "revoke", door, "--keys")
 	before = svc.count()
 	testutil.Eventually(t, 60*time.Second, "blue to end the second key by the new grant", func() bool {
 		resp, _ := get("GET", "https://"+door+"/"+key2+"/api/v1/call", nil, "")
@@ -463,7 +463,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	if svc.count() != before {
 		t.Fatal("the service heard a request with an ended key")
 	}
-	if code, lout, lerr := portalBlue(int64(me), "key", "list", door, "--socket", socket); code != 0 || strings.TrimSpace(lout) != "" {
+	if code, lout, lerr := portalBlue(int64(me), "key", "list", door, "--control", socket); code != 0 || strings.TrimSpace(lout) != "" {
 		t.Fatalf("key list after revoke --all: exit %d, %q, %q", code, lout, lerr)
 	}
 	// Proves AGENTS.md rule 2: blue's log holds neither key.

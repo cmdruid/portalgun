@@ -72,7 +72,7 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 		t.Helper()
 		playing.Store(svcUID)
 		var out, errs bytes.Buffer
-		if code := bluecmd.MainOptions(context.Background(), bluecmd.Options{}, append(args, "--socket", socket), strings.NewReader(""), &out, &errs); code != 0 {
+		if code := bluecmd.MainOptions(context.Background(), bluecmd.Options{}, append(args, "--control", socket), strings.NewReader(""), &out, &errs); code != 0 {
 			t.Fatalf("portal-blue %v: exit %d: %s %s", args, code, out.String(), errs.String())
 		}
 	}
@@ -100,7 +100,7 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 		}
 		return out
 	}
-	out := must("red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must("gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey, err := signed.ParsePublicKey(signed.ECDSAP256, field(t, out, "--admin-key"))
 	if err != nil {
 		t.Fatal(err)
@@ -118,13 +118,13 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.Transport = &statusOnly{pushDirect: pushDirect{red: w.red, clock: w.clock}, pusher: &pushDirect{red: pushRed, clock: w.clock}}
-	must("red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
+	must("gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
 	pair, err := (&pairing.Pair{Format: pairing.Format, PortalKey: w.keys.Portal.String(), CertificateKey: w.keys.CertificateKeyFingerprint,
 		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1", Formats: []int{1}}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	must("blue", "add", "private", "--red", "red1", "--pair", pair)
+	must("machine", "add", "private", "--gateway", "red1", "--pair", pair)
 
 	hasLine := func(out, kind, name string) string {
 		for _, l := range strings.Split(out, "\n") {
@@ -143,7 +143,7 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 		})
 		return out
 	}
-	// Proves SPEC §8: the admin sees which names a portal serves and from where, and which are mapped.
+	// Proves SPEC §8: the admin sees which names a machine serves and from where, and which are mapped.
 	wantServes := "machine private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort) + ", owner " + strconv.Itoa(svcUID)
 	statusWait("status to show the fixed name served", func(o string) bool { return strings.Contains(o, wantServes) })
 

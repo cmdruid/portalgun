@@ -155,7 +155,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	listen := "127.0.0.1:" + strconv.Itoa(tlsPort)
 
 	// The public host and the pairing, as an operator runs them.
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var redOut, redErr bytes.Buffer
 	if code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
@@ -175,23 +175,23 @@ func TestLinkEndToEnd(t *testing.T) {
 		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
-	must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
-	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	invite := strings.TrimSpace(must(0, "gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "init", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, errs)
+		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(pair))
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pair))
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -199,7 +199,8 @@ func TestLinkEndToEnd(t *testing.T) {
 	// service; each is verified, which pushes it.
 	addName := func(name, port string, args ...string) {
 		t.Helper()
-		out := must(0, append([]string{"name", "add", name, "--blue", "private", "--port", port}, args...)...)
+		label, _, _ := strings.Cut(name, ".")
+		out := must(0, append([]string{"open", "--name", label, "--on", "private", "--to", "port:" + port}, args...)...)
 		prefix := name + ". CAA 0 issue "
 		value := ""
 		for _, line := range strings.Split(out, "\n") {
@@ -208,13 +209,13 @@ func TestLinkEndToEnd(t *testing.T) {
 			}
 		}
 		if value == "" {
-			t.Fatalf("name add printed no CAA record:\n%s", out)
+			t.Fatalf("open printed no CAA record:\n%s", out)
 		}
 		dns.publish(name, value)
-		must(0, "name", "verify", name)
+		must(0, "verify", name)
 	}
-	addName(linkName, port, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
-	addName(linkOpenName, openPort, "--mode", "open")
+	addName(linkName, port, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+	addName(linkOpenName, openPort, "--access", "public")
 
 	w := &world{t: t}
 	browser := w.browser()
@@ -262,7 +263,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	served(linkOpenName, http.StatusOK)
 
 	// Proves SPEC §6: the name's account makes a link with `portal-blue link new`, which prints the link alone.
-	code, linkOut, linkErr := portalBlue(svcUID, "link", "new", linkName, "--socket", socket)
+	code, linkOut, linkErr := portalBlue(svcUID, "link", "new", linkName, "--control", socket)
 	m := linkPattern.FindStringSubmatch(linkOut)
 	if code != 0 || m == nil {
 		t.Fatalf("link new as the name's account: exit %d, stdout %q, stderr %q", code, linkOut, linkErr)
@@ -412,18 +413,18 @@ func TestLinkEndToEnd(t *testing.T) {
 	}
 
 	// Proves SPEC §6: a bystander account is told only that it may not manage links for the name.
-	code, linkOut, linkErr = portalBlue(bystanderUID, "link", "new", linkName, "--socket", socket)
-	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that name\n" {
+	code, linkOut, linkErr = portalBlue(bystanderUID, "link", "new", linkName, "--control", socket)
+	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that portal\n" {
 		t.Fatalf("link new as a bystander: exit %d, %q %q", code, linkOut, linkErr)
 	}
 	// Proves SPEC §6: root may make a link for any link name.
-	if code, linkOut, linkErr = portalBlue(0, "link", "new", linkName, "--socket", socket); code != 0 || !linkPattern.MatchString(linkOut) {
+	if code, linkOut, linkErr = portalBlue(0, "link", "new", linkName, "--control", socket); code != 0 || !linkPattern.MatchString(linkOut) {
 		t.Fatalf("link new as root: exit %d, %q %q", code, linkOut, linkErr)
 	}
 	// Proves SPEC §6: the owner's number is refused once the account file gives it to another name.
 	setAccounts("root:x:0:0:root:/root:/bin/sh\nnewcomer:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/n:/bin/sh\n")
-	code, linkOut, linkErr = portalBlue(svcUID, "link", "new", linkName, "--socket", socket)
-	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that name\n" {
+	code, linkOut, linkErr = portalBlue(svcUID, "link", "new", linkName, "--control", socket)
+	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that portal\n" {
 		t.Fatalf("link new by a number that changed hands: exit %d, %q %q", code, linkOut, linkErr)
 	}
 

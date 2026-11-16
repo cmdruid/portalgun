@@ -93,7 +93,7 @@ func startEndWorld(t *testing.T) *endWorld {
 	port := strconv.Itoa(service.Listener.Addr().(*net.TCPAddr).Port)
 	listen := "127.0.0.1:" + strconv.Itoa(tlsPort)
 
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var redOut, redErr bytes.Buffer
 	if code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
@@ -113,23 +113,23 @@ func startEndWorld(t *testing.T) *endWorld {
 		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
-	must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
-	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	invite := strings.TrimSpace(must(0, "gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "init", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, errs)
+		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(pair))
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pair))
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -139,7 +139,7 @@ func startEndWorld(t *testing.T) *endWorld {
 	t.Cleanup(browser.CloseIdleConnections)
 	addName := func() {
 		t.Helper()
-		out := must(0, "name", "add", lifeName, "--blue", "private", "--port", port, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+		out := must(0, "open", "--name", "life", "--on", "private", "--to", "port:"+port, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
 		prefix, value := lifeName+". CAA 0 issue ", ""
 		for _, line := range strings.Split(out, "\n") {
 			if strings.HasPrefix(line, prefix) {
@@ -147,10 +147,10 @@ func startEndWorld(t *testing.T) *endWorld {
 			}
 		}
 		if value == "" {
-			t.Fatalf("name add printed no CAA record:\n%s", out)
+			t.Fatalf("open printed no CAA record:\n%s", out)
 		}
 		dns.publish(lifeName, value)
-		must(0, "name", "verify", lifeName)
+		must(0, "verify", lifeName)
 	}
 	addName()
 	l := &lifeWorld{t: t, w: w, svc: svc, socket: socket, browser: browser, blue: portalBlue}
@@ -200,16 +200,16 @@ func (l *lifeWorld) dead(what, token, cookie string) {
 }
 
 // Proves SPEC §6 ("a change to the name ends its links"), end to end by the
-// real commands: `portalgun link revoke --all <name>` pushes a raised
+// real commands: `portalgun revoke <name> --links` pushes a raised
 // generation, after which the session's WebSocket ends, its cookie gets
 // 401, the link's token gets the page for a link that cannot be used,
 // `portal-blue link list` shows nothing, and a link made afterwards works.
-// Then `portalgun name rm` and `name add` again with the same values, and
+// Then `portalgun close` and `open` again with the same values, and
 // verified: the links and sessions made before are dead after the push.
 func TestLinkEndByGrantEndToEnd(t *testing.T) {
 	e := startEndWorld(t)
 
-	// a. `link revoke --all` on the admin host.
+	// a. `revoke --links` on the admin host.
 	unused, _ := e.newLink()
 	token, _ := e.newLink()
 	cookie, _, _ := e.confirm(e.client(), token)
@@ -217,11 +217,11 @@ func TestLinkEndByGrantEndToEnd(t *testing.T) {
 		t.Fatal("the confirmation was refused")
 	}
 	ws := e.openWSAs(cookie)
-	e.portalgun(0, "link", "revoke", "--all", lifeName)
-	// Proves SPEC §6: the admin's `link revoke --all` ends the name's open WebSocket once its push arrives.
-	readEnds(t, ws, 60*time.Second, "the WebSocket after `portalgun link revoke --all`")
+	e.portalgun(0, "revoke", lifeName, "--links")
+	// Proves SPEC §6: the admin's `revoke --links` ends the name's open WebSocket once its push arrives.
+	readEnds(t, ws, 60*time.Second, "the WebSocket after `portalgun revoke --links`")
 	// Proves SPEC §6: after it, the session's cookie gets 401 and the link's token the page for a link that cannot be used.
-	e.dead("link revoke --all", unused, cookie)
+	e.dead("revoke --links", unused, cookie)
 	// Proves SPEC §6 and §9: `portal-blue link list` then shows nothing.
 	if lines := e.list(); len(lines) != 0 {
 		t.Fatalf("link list after the admin's revocation: %q", lines)
@@ -238,11 +238,11 @@ func TestLinkEndByGrantEndToEnd(t *testing.T) {
 
 	// b. The name removed and added again with the same values.
 	unusedB, _ := e.newLink()
-	e.portalgun(0, "name", "rm", lifeName)
+	e.portalgun(0, "close", lifeName)
 	e.addName()
 	e.waitServed()
 	// Proves SPEC §6: a name removed and added again with the same values starts with no links: the old link and session are dead.
-	e.dead("name rm and add", unusedB, fresh)
+	e.dead("close and open", unusedB, fresh)
 	if lines := e.list(); len(lines) != 0 {
 		t.Fatalf("link list after the name returned: %q", lines)
 	}

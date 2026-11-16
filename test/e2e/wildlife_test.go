@@ -425,7 +425,7 @@ func TestWildcardAlarmAndCheckEndToEnd(t *testing.T) {
 		}
 		return out
 	}
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey, err := signed.ParsePublicKey(signed.ECDSAP256, field(t, out, "--admin-key"))
 	if err != nil {
 		t.Fatal(err)
@@ -445,13 +445,13 @@ func TestWildcardAlarmAndCheckEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.Transport = &statusOnly{pushDirect: pushDirect{red: w.red, clock: w.clock}, pusher: &pushDirect{red: pushRed, clock: w.clock}}
-	must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
+	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
 	pair, err := (&pairing.Pair{Format: pairing.Format, PortalKey: w.keys.Portal.String(), CertificateKey: w.keys.CertificateKeyFingerprint,
 		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1", Formats: []int{1}}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", pair)
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", pair)
 	// check runs once blue's report to red holds a wildcard certificate that
 	// ready accepts.
 	wildCert := w.wildCert
