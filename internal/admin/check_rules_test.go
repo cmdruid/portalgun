@@ -64,10 +64,10 @@ func TestUnvouchedAnswers(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
 	f.addBlue("b1")
-	f.must(0, "name", "add", "app.example.test", "--blue", "b1", "--mode", "open", "--port", "80")
+	f.must(0, "open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "app")
 	f.res.publish("app.example.test")
 	f.res.caaErr["app.example.test"] = ErrNotValidated
-	r := f.run("name", "verify", "app.example.test")
+	r := f.run("verify", "app.example.test")
 	if r.code != exitFail || !strings.Contains(r.err, "stays pending: "+msgUnvouched) {
 		t.Fatalf("name verify: exit %d %q", r.code, r.err)
 	}
@@ -77,7 +77,7 @@ func TestUnvouchedAnswers(t *testing.T) {
 	h := startRed(t, key, g.clk)
 	g.tr.inner = h
 	g.res.dsErr = ErrNotValidated
-	r = g.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
+	r = g.run("gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
 	if r.code != exitFail || !strings.Contains(r.err, msgUnvouched) {
 		t.Fatalf("red init: exit %d %q", r.code, r.err)
 	}

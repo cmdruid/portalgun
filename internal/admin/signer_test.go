@@ -16,7 +16,7 @@ func TestSignerFlag(t *testing.T) {
 	// Env.Signer is checked too, when a signature is needed.
 	f := newFixture(t)
 	f.signer = "Bogus_Kind"
-	r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--by-hand")
+	r := f.run("gateway", "add", "r1", testDest, "--zone", testZone, "--by-hand")
 	if r.code != 1 || r.err != "portalgun: "+errSignerFlag.Error()+"\n" {
 		t.Fatalf("%d %q", r.code, r.all())
 	}

@@ -17,7 +17,7 @@ import (
 
 func reqID(n int) string {
 	const hex = "0123456789abcdef"
-	return strings.Repeat("0", 31) + string(hex[n])
+	return string(hex[n]) + strings.Repeat("0", 31)
 }
 
 func req(n int, name string, mode grant.Mode, port int, acct string, uid uint32) grant.Request {
@@ -106,20 +106,20 @@ func TestJudgeRequestHeldBack(t *testing.T) {
 // Proves SPEC §5 and §6: request list marks a request for a name held back from the asking machine, and request approve refuses it with the same reason and changes nothing, while the machine that held the name may still be given it.
 func TestRequestHeldBackName(t *testing.T) {
 	w := newWorld(t)
-	w.must(0, "name", "rm", "app.example.test")
+	w.must(0, "close", "app.example.test")
 	other := req(1, "app.example.test", grant.ModeOpen, 8080, "svc", 1001) // asked by b2
 	own := req(2, "app.example.test", grant.ModeOpen, 8080, "svc", 1001)   // asked by b1, which held it
 	w.clk.Advance(time.Minute)
 	w.refresh("b2", func(rp *grant.Report) { rp.Requests = []grant.Request{other} })
 	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{own} })
-	got := lines(w.must(0, "request", "list").out)
+	got := lines(w.must(0, "requests").out)
 	slices.Sort(got)
 	want := []string{requestLine("b1", own, ""), requestLine("b2", other, "name is held back")}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	w.refusedUnchanged("portalgun: refused: the request is not valid: name is held back\n", "b2", reqID(1))
-	if r := w.must(0, "request", "approve", "b1", reqID(2)); !strings.Contains(r.out, "Add these two records:") {
+	if r := w.must(0, "approve", "b1/"+reqID(2), "--yes"); !strings.Contains(r.out, "Add these two records:") {
 		t.Fatalf("%q", r.out)
 	}
 }
@@ -154,8 +154,8 @@ func TestRequestLineDisplayRule(t *testing.T) {
 	}
 	long := q
 	long.Name = strings.Repeat("n", 300)
-	if f := strings.Split(requestLine("b1", long, ""), "\t"); len(f[2]) != 200 {
-		t.Fatalf("name field %d", len(f[2]))
+	if f := strings.Split(requestLine("b1", long, ""), "\t"); len(f[1]) != 200 {
+		t.Fatalf("name field %d", len(f[1]))
 	}
 }
 
@@ -189,38 +189,38 @@ func TestRequestList(t *testing.T) {
 	made := func(i int) string { return "made " + rfc3339(reqs[i].Made) }
 	scope := "a name is exactly one label directly under its gateway's zone"
 	want := []string{
-		"b1\t" + reqID(1) + "\topen1.example.test\t8080\topen\tsvc:1001\t" + made(0),
-		"b1\t" + reqID(2) + "\tlink1.example.test\t8081\tlink\tweb:1002\t" + made(1),
-		"b1\t" + reqID(3) + "\tother.example.org\t8082\topen\tsvc:1001\t" + made(2) + "\tnot valid: " + scope,
-		"b1\t" + reqID(4) + "\ta.b.example.test\t8083\topen\tsvc:1001\t" + made(3) + "\tnot valid: " + scope,
-		"b1\t" + reqID(5) + "\ttunnel.example.test\t8084\topen\tsvc:1001\t" + made(4) + "\tnot valid: a reserved label cannot be a name",
-		"b1\t" + reqID(6) + "\tapp.example.test\t8085\topen\tweb:1002\t" + made(5) + "\tnot valid: the name exists",
-		"b1\t" + reqID(7) + "\troot1.example.test\t8086\topen\troot:1003\t" + made(6) + "\tnot valid: " + acctReason,
+		"b1/" + reqID(1)[:8] + "\topen1.example.test\t8080\tpublic\tsvc:1001\t" + made(0),
+		"b1/" + reqID(2)[:8] + "\tlink1.example.test\t8081\tlink\tweb:1002\t" + made(1),
+		"b1/" + reqID(3)[:8] + "\tother.example.org\t8082\tpublic\tsvc:1001\t" + made(2) + "\tnot valid: " + scope,
+		"b1/" + reqID(4)[:8] + "\ta.b.example.test\t8083\tpublic\tsvc:1001\t" + made(3) + "\tnot valid: " + scope,
+		"b1/" + reqID(5)[:8] + "\ttunnel.example.test\t8084\tpublic\tsvc:1001\t" + made(4) + "\tnot valid: a reserved label cannot be a name",
+		"b1/" + reqID(6)[:8] + "\tapp.example.test\t8085\tpublic\tweb:1002\t" + made(5) + "\tnot valid: the name exists",
+		"b1/" + reqID(7)[:8] + "\troot1.example.test\t8086\tpublic\troot:1003\t" + made(6) + "\tnot valid: " + acctReason,
 	}
-	r := w.must(0, "request", "list")
+	r := w.must(0, "requests")
 	if got := lines(r.out); !slices.Equal(got, want) {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if r.err != "" {
 		t.Fatalf("stderr %q", r.err)
 	}
-	if r2 := w.must(0, "request", "list", "r1"); r2.out != r.out {
+	if r2 := w.must(0, "requests", "r1"); r2.out != r.out {
 		t.Fatalf("list r1: %q", r2.out)
 	}
 	// Dismissing hides it, and a new report that still holds it does not bring it back.
-	if d := w.must(0, "request", "dismiss", "b1", reqID(1)); d.out != "request "+reqID(1)+" dismissed\n" {
+	if d := w.must(0, "dismiss", "b1/"+reqID(1)); d.out != "request "+reqID(1)+" dismissed\n" {
 		t.Fatalf("%q", d.out)
 	}
 	w.again(func(r *grant.Report) { r.Requests = slices.Clone(reqs) })
-	got := lines(w.must(0, "request", "list").out)
+	got := lines(w.must(0, "requests").out)
 	if !slices.Equal(got, want[1:]) {
 		t.Fatalf("after dismissing:\n%s", strings.Join(got, "\n"))
 	}
 	// Dismissing twice is not an error.
-	w.must(0, "request", "dismiss", "b1", reqID(1))
+	w.must(0, "dismiss", "b1/"+reqID(1))
 	// Proves SPEC §9: a machine whose newest report holds no requests shows nothing and exits 0.
 	w.again(nil)
-	if r := w.must(0, "request", "list"); r.out != "" || r.err != "" {
+	if r := w.must(0, "requests"); r.out != "" || r.err != "" {
 		t.Fatalf("%q %q", r.out, r.err)
 	}
 }
@@ -228,15 +228,15 @@ func TestRequestList(t *testing.T) {
 // Proves SPEC §9: request list shows the stored newest report when the public host cannot be reached, says so on the standard error and exits 1, as status does.
 func TestRequestListHostUnreachable(t *testing.T) {
 	w, reqs := requestWorld(t)
-	w.must(0, "request", "list")
+	w.must(0, "requests")
 	w.statusErr = errors.New("unreachable")
-	r := w.must(1, "request", "list")
-	if len(lines(r.out)) != len(reqs) || !strings.Contains(r.err, "red r1: could not be read back") {
+	r := w.must(1, "requests")
+	if len(lines(r.out)) != len(reqs) || !strings.Contains(r.err, "gateway r1: could not be read back") {
 		t.Fatalf("%q %q", r.out, r.err)
 	}
 	w.statusErr, w.raw = nil, []byte("garbage")
-	r = w.must(1, "request", "list")
-	if len(lines(r.out)) != len(reqs) || !strings.Contains(r.err, "red r1: gave no usable status") {
+	r = w.must(1, "requests")
+	if len(lines(r.out)) != len(reqs) || !strings.Contains(r.err, "gateway r1: gave no usable status") {
 		t.Fatalf("%q %q", r.out, r.err)
 	}
 }
@@ -259,19 +259,17 @@ func TestRequestApprove(t *testing.T) {
 			if row.mode == grant.ModeLink {
 				gen = uint64(w.nowUnix())
 			}
-			w.must(0, "request", "list")
-			got := w.must(0, "request", "approve", "b1", reqID(row.id))
+			w.must(0, "requests")
+			got := w.must(0, "approve", "b1/"+reqID(row.id), "--yes")
 			// The same values by name add, in a second fixture whose machine b1 is paired alike.
 			w2 := newWorld(t)
-			want := w2.must(0, "name", "add", row.name, "--blue", "b1", "--mode", string(q.Mode),
-				"--port", itoa(int64(q.Port)), "--account", row.acct)
-			approving := "approving " + row.name + ", port " + itoa(int64(q.Port)) + ", mode " + string(row.mode) +
-				", account " + row.acct + ", asked " + rfc3339(q.Made) + "\n"
+			want := w2.must(0, "open", "--on", "b1", "--to", "port:"+itoa(int64(q.Port)), "--access", accessWord(q.Mode), "--name", strings.TrimSuffix(row.name, ".example.test"), "--account", row.acct)
+			approving := strings.Join(approvalLines("b1", q), "\n") + "\n"
 			if got.out != approving+want.out || got.err != "" {
 				t.Fatalf("approve printed %q (stderr %q), name add %q", got.out, got.err, want.out)
 			}
 			rowOf := func(w *world) string {
-				for _, l := range lines(w.must(0, "name", "list").out) {
+				for _, l := range lines(w.must(0, "list").out) {
 					if strings.HasPrefix(l, row.name+"\t") {
 						return l
 					}
@@ -295,7 +293,7 @@ func TestRequestApprove(t *testing.T) {
 				b, _ := r.GetBlue("b1")
 				w.res.caa[row.name] = []CAARecord{{Tag: "issue", Value: testAuthority + "; accounturi=" + b.Pair.Account + "; validationmethods=tls-alpn-01"}}
 			})
-			w.must(0, "name", "verify", row.name)
+			w.must(0, "verify", row.name)
 			var found bool
 			for _, g := range w.red.open(w.adminKey).Grants {
 				for _, e := range g.Grant.Entries {
@@ -313,7 +311,7 @@ func TestRequestApprove(t *testing.T) {
 				t.Fatal("no entry in the pushed grant")
 			}
 			// Approving the same request again is refused: the name exists.
-			r := w.must(1, "request", "approve", "b1", reqID(row.id))
+			r := w.must(1, "approve", "b1/"+reqID(row.id), "--yes")
 			if r.out != "" || r.err != "portalgun: refused: the request is not valid: the name exists\n" {
 				t.Fatalf("%q %q", r.out, r.err)
 			}
@@ -324,31 +322,31 @@ func TestRequestApprove(t *testing.T) {
 // Proves SPEC §9: request approve refuses, with a fixed sentence and exit 1, a request that is not valid, one the newest report does not hold and a machine that is not registered, and changes nothing.
 func TestRequestApproveRefusals(t *testing.T) {
 	w, _ := requestWorld(t)
-	w.must(0, "request", "list")
-	before := w.must(0, "name", "list").out
+	w.must(0, "requests")
+	before := w.must(0, "list").out
 	for _, row := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"b1", reqID(3)}, "refused: the request is not valid: a name is exactly one label directly under its gateway's zone"},
-		{[]string{"b1", reqID(4)}, "refused: the request is not valid: a name is exactly one label directly under its gateway's zone"},
-		{[]string{"b1", reqID(5)}, "refused: the request is not valid: a reserved label cannot be a name"},
-		{[]string{"b1", reqID(6)}, "refused: the request is not valid: the name exists"},
-		{[]string{"b1", reqID(7)}, "refused: the request is not valid: " + acctReason},
-		{[]string{"b1", reqID(15)}, "refused: the machine's newest report holds no such request"},
-		{[]string{"nosuch", reqID(1)}, "refused: that machine is not registered"},
+		{[]string{"b1/" + reqID(3)}, "refused: the request is not valid: a name is exactly one label directly under its gateway's zone"},
+		{[]string{"b1/" + reqID(4)}, "refused: the request is not valid: a name is exactly one label directly under its gateway's zone"},
+		{[]string{"b1/" + reqID(5)}, "refused: the request is not valid: a reserved label cannot be a name"},
+		{[]string{"b1/" + reqID(6)}, "refused: the request is not valid: the name exists"},
+		{[]string{"b1/" + reqID(7)}, "refused: the request is not valid: " + acctReason},
+		{[]string{"b1/" + reqID(15)}, "refused: the machine's newest report holds no such request"},
+		{[]string{"nosuch/" + reqID(1)}, "refused: that machine is not registered"},
 	} {
-		r := w.must(1, append([]string{"request", "approve"}, row.args...)...)
+		r := w.must(1, append([]string{"approve", "--yes"}, row.args...)...)
 		if r.out != "" || r.err != "portalgun: "+row.want+"\n" {
 			t.Errorf("%v: %q %q", row.args, r.out, r.err)
 		}
 	}
 	// A request the newest report no longer holds is refused.
 	w.again(func(r *grant.Report) { r.Requests = []grant.Request{} })
-	if r := w.must(1, "request", "approve", "b1", reqID(1)); !strings.Contains(r.err, "holds no such request") {
+	if r := w.must(1, "approve", "b1/"+reqID(1), "--yes"); !strings.Contains(r.err, "holds no such request") {
 		t.Fatalf("%q", r.err)
 	}
-	if after := w.must(0, "name", "list").out; after != before {
+	if after := w.must(0, "list").out; after != before {
 		t.Fatalf("names changed:\n%s\nto\n%s", before, after)
 	}
 }
@@ -382,16 +380,20 @@ func TestRequestUnverifiedReports(t *testing.T) {
 			w := newWorld(t)
 			w.refresh("b1", hold)
 			w.entries["b1"].report = row.make(t, w)
-			if r := w.must(0, "request", "list"); r.out != "" {
+			if r := w.must(0, "requests"); r.out != "" {
 				t.Fatalf("list showed %q", r.out)
 			}
 			for _, verb := range []string{"approve", "dismiss"} {
-				r := w.must(1, "request", verb, "b1", reqID(1))
+				args := []string{verb, "b1/" + reqID(1)}
+				if verb == "approve" {
+					args = append(args, "--yes")
+				}
+				r := w.must(1, args...)
 				if r.out != "" || r.err != "portalgun: refused: the machine has no valid report\n" {
 					t.Fatalf("%s: %q %q", verb, r.out, r.err)
 				}
 			}
-			if l := w.must(0, "name", "list").out; strings.Contains(l, "open1") {
+			if l := w.must(0, "list").out; strings.Contains(l, "open1") {
 				t.Fatalf("a name was made: %q", l)
 			}
 		})
@@ -401,22 +403,22 @@ func TestRequestUnverifiedReports(t *testing.T) {
 // Proves SPEC §9: a dismissed request that request list showed can still be approved by its identifier, and dismissing one the newest report does not hold is refused.
 func TestRequestDismissThenApprove(t *testing.T) {
 	w, _ := requestWorld(t)
-	w.must(0, "request", "list")
-	w.must(0, "request", "dismiss", "b1", reqID(1))
-	if l := w.must(0, "request", "list").out; strings.Contains(l, reqID(1)) {
+	w.must(0, "requests")
+	w.must(0, "dismiss", "b1/"+reqID(1))
+	if l := w.must(0, "requests").out; strings.Contains(l, "b1/"+reqID(1)[:8]) {
 		t.Fatalf("still shown: %q", l)
 	}
-	if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.Contains(r.out, "Add these two records:") {
+	if r := w.must(0, "approve", "b1/"+reqID(1), "--yes"); !strings.Contains(r.out, "Add these two records:") {
 		t.Fatalf("%q", r.out)
 	}
-	if r := w.must(1, "request", "dismiss", "b1", reqID(14)); r.err != "portalgun: refused: the machine's newest report holds no such request\n" {
+	if r := w.must(1, "dismiss", "b1/"+reqID(14)); r.err != "portalgun: refused: the machine's newest report holds no such request\n" {
 		t.Fatalf("%q", r.err)
 	}
-	if r := w.must(1, "request", "dismiss", "nosuch", reqID(1)); r.err != "portalgun: refused: that machine is not registered\n" {
+	if r := w.must(1, "dismiss", "nosuch/"+reqID(1)); r.err != "portalgun: refused: that machine is not registered\n" {
 		t.Fatalf("%q", r.err)
 	}
 	// Proves SPEC §9: removing a machine removes its dismissals.
-	w.must(0, "blue", "rm", "b1")
+	w.must(0, "machine", "rm", "b1")
 	w.withReg(func(r *registry.Registry) {
 		if _, err := r.DismissedRequests("b1"); err == nil {
 			t.Fatal("b1 still known")
@@ -424,26 +426,34 @@ func TestRequestDismissThenApprove(t *testing.T) {
 	})
 }
 
-// Proves SPEC §9: the request commands are refused as usage errors when they lack a verb or an argument, or take an identifier that is not 32 lower-case hex digits.
+// Proves SPEC §9: the request commands are refused as usage errors when they lack an argument, or take an identifier that is not at least 8 lower-case hex digits, at most 32.
+// Proves SPEC §9 ("Proposed for phase L"): a request is <machine>/<id>; shorter than 8, not hex and too long are refused with fixed texts, and the old words `request ...` are unknown (L-11).
 func TestRequestUsage(t *testing.T) {
 	w := newWorld(t)
 	for _, args := range [][]string{
 		{"request"},
 		{"request", "frob"},
-		{"request", "list", "a", "b"},
+		{"requests", "a", "b"},
 		{"request", "approve"},
 		{"request", "approve", "b1"},
-		{"request", "approve", "b1", reqID(1), "x"},
-		{"request", "approve", "b1", strings.ToUpper(strings.Repeat("a", 32))},
-		{"request", "approve", "b1", strings.Repeat("a", 31)},
-		{"request", "dismiss", "b1", "zz" + strings.Repeat("a", 30)},
-		{"request", "dismiss", "b1"},
+		{"approve", "b1/" + reqID(1), "x", "--yes"},
+		{"approve", "b1/" + strings.ToUpper(strings.Repeat("a", 32)), "--yes"},
+		{"approve", "b1/" + strings.Repeat("a", 7), "--yes"},
+		{"approve", "b1", "--yes"},
+		{"approve", "b1/", "--yes"},
+		{"approve", "/" + reqID(1), "--yes"},
+		{"approve", "b1/" + strings.Repeat("a", 33), "--yes"},
+		{"dismiss", "b1/" + strings.Repeat("a", 7)},
+		{"request", "list"},
+		{"dismiss", "b1/" + "zz" + strings.Repeat("a", 30)},
+		{"request", "dismiss", "b1", reqID(1)},
+		{"request", "approve", "b1", reqID(1)},
 	} {
 		if r := w.run(args...); r.code != 2 || r.out != "" {
 			t.Errorf("%v: exit %d, %q", args, r.code, r.out)
 		}
 	}
-	if r := w.run("request", "list", "nosuch"); r.code != 1 {
+	if r := w.run("requests", "nosuch"); r.code != 1 {
 		t.Errorf("list nosuch: %d", r.code)
 	}
 }
@@ -459,12 +469,12 @@ const (
 // standard output, exactly want on standard error and no name added.
 func (w *world) refusedUnchanged(want string, blue, id string) {
 	w.t.Helper()
-	before := w.must(0, "name", "list").out
-	r := w.run("request", "approve", blue, id)
+	before := w.must(0, "list").out
+	r := w.run("approve", blue+"/"+id, "--yes")
 	if r.code != 1 || r.out != "" || r.err != want {
 		w.t.Fatalf("approve: exit %d, %q, %q; want %q", r.code, r.out, r.err, want)
 	}
-	if after := w.must(0, "name", "list").out; after != before {
+	if after := w.must(0, "list").out; after != before {
 		w.t.Fatalf("names changed:\n%s\nto\n%s", before, after)
 	}
 }
@@ -472,7 +482,7 @@ func (w *world) refusedUnchanged(want string, blue, id string) {
 // Proves SPEC §6: request approve refuses, and changes nothing, when the public host cannot be read back at that moment, however old the stored report, rather than approve from the report it holds.
 func TestRequestApproveHostUnreadable(t *testing.T) {
 	w, _ := requestWorld(t)
-	w.must(0, "request", "list")
+	w.must(0, "requests")
 	w.clk.Advance(40 * day)
 	w.statusErr = errors.New("unreachable")
 	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
@@ -491,7 +501,7 @@ func TestRequestApproveWithdrawnReport(t *testing.T) {
 	// The reviewer's case: the admin never saw the withdrawal.
 	w, _ := requestWorld(t)
 	old := w.entries["b1"].report
-	w.must(0, "request", "list")
+	w.must(0, "requests")
 	w.clk.Advance(time.Hour)
 	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{} })
 	w.entries["b1"].report = old
@@ -501,10 +511,10 @@ func TestRequestApproveWithdrawnReport(t *testing.T) {
 	// The admin saw the withdrawal; red then relays the report from before it.
 	w, _ = requestWorld(t)
 	old = w.entries["b1"].report
-	w.must(0, "request", "list")
+	w.must(0, "requests")
 	w.clk.Advance(time.Minute)
 	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{} })
-	w.must(0, "request", "list")
+	w.must(0, "requests")
 	w.entries["b1"].report = old
 	w.refusedUnchanged(wantNotNewest, "b1", reqID(2))
 	// Proves SPEC §6: a relayed report dated ahead of the admin's clock is not the newest either.
@@ -527,13 +537,13 @@ func TestRequestApproveReportAge(t *testing.T) {
 	} {
 		t.Run(row.age.String(), func(t *testing.T) {
 			w, _ := requestWorld(t)
-			w.must(0, "request", "list")
+			w.must(0, "requests")
 			w.clk.Advance(row.age)
 			if row.want != "" {
 				w.refusedUnchanged(row.want, "b1", reqID(1))
 				return
 			}
-			if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.Contains(r.out, "Add these two records:") {
+			if r := w.must(0, "approve", "b1/"+reqID(1), "--yes"); !strings.Contains(r.out, "Add these two records:") {
 				t.Fatalf("%q", r.out)
 			}
 		})
@@ -554,7 +564,7 @@ func TestRequestApproveLapse(t *testing.T) {
 			q := req(1, "open1.example.test", grant.ModeOpen, 8080, "svc", 1001)
 			q.Made = w.nowUnix() - int64(row.age/time.Second)
 			w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{q} })
-			l := w.must(0, "request", "list").out
+			l := w.must(0, "requests").out
 			if lapsed := strings.HasSuffix(l, "\tnot valid: the request has lapsed\n"); lapsed != (row.want != "") {
 				t.Fatalf("list: %q", l)
 			}
@@ -562,7 +572,7 @@ func TestRequestApproveLapse(t *testing.T) {
 				w.refusedUnchanged(row.want, "b1", reqID(1))
 				return
 			}
-			if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.Contains(r.out, "Add these two records:") {
+			if r := w.must(0, "approve", "b1/"+reqID(1), "--yes"); !strings.Contains(r.out, "Add these two records:") {
 				t.Fatalf("%q", r.out)
 			}
 		})
@@ -572,14 +582,14 @@ func TestRequestApproveLapse(t *testing.T) {
 // Proves SPEC §6: request dismiss works from the stored report when the public host cannot be read back, and says so on standard error with exit 1, as request list does.
 func TestRequestDismissHostUnreadable(t *testing.T) {
 	w, _ := requestWorld(t)
-	w.must(0, "request", "list")
+	w.must(0, "requests")
 	w.statusErr = errors.New("unreachable")
-	r := w.run("request", "dismiss", "b1", reqID(1))
-	if r.code != 1 || r.out != "request "+reqID(1)+" dismissed\n" || r.err != "red r1: could not be read back\n" {
+	r := w.run("dismiss", "b1/"+reqID(1))
+	if r.code != 1 || r.out != "request "+reqID(1)+" dismissed\n" || r.err != "gateway r1: could not be read back\n" {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	w.statusErr = nil
-	if l := w.must(0, "request", "list").out; strings.Contains(l, reqID(1)) {
+	if l := w.must(0, "requests").out; strings.Contains(l, "b1/"+reqID(1)[:8]) {
 		t.Fatalf("still shown: %q", l)
 	}
 }
@@ -635,23 +645,23 @@ func TestApproveRefusal(t *testing.T) {
 const (
 	reasonReusedText = "the identifier was used before for another request"
 	wantReused       = "portalgun: refused: the request is not valid: " + reasonReusedText + "\n"
-	wantListFirst    = "portalgun: refused: run request list first; a request is approved as it was listed\n"
+	wantListFirst    = "portalgun: refused: run `portalgun requests` first; a request is approved as it was listed\n"
 )
 
 // Proves SPEC §6: when the machine's next report carries an identifier request list showed with other content (another port and account), request list marks it, and request approve and request dismiss refuse it and change nothing.
 func TestRequestIDReusedAfterList(t *testing.T) {
 	w, reqs := requestWorld(t)
-	w.must(0, "request", "list")
+	w.must(0, "requests")
 	changed := reqs[0]
 	changed.Port, changed.Account.UID, changed.Mode = 5432, 1002, grant.ModeOpen
 	w.again(func(rp *grant.Report) { rp.Requests = []grant.Request{changed} })
 	w.refusedUnchanged(wantReused, "b1", reqID(1))
-	r := w.run("request", "dismiss", "b1", reqID(1))
+	r := w.run("dismiss", "b1/"+reqID(1))
 	if r.code != 1 || r.out != "" || r.err != wantReused {
 		t.Fatalf("dismiss: %d %q %q", r.code, r.out, r.err)
 	}
 	want := requestLine("b1", changed, reasonReusedText)
-	if got := lines(w.must(0, "request", "list").out); !slices.Equal(got, []string{want}) {
+	if got := lines(w.must(0, "requests").out); !slices.Equal(got, []string{want}) {
 		t.Fatalf("list: %q", got)
 	}
 	// Still refused once listed: the first content seen is the one kept.
@@ -661,16 +671,16 @@ func TestRequestIDReusedAfterList(t *testing.T) {
 // Proves SPEC §6: an identifier the admin dismissed, carried again for another name, is shown marked by request list (not hidden by the dismissal of the earlier content), and request approve and request dismiss refuse it.
 func TestRequestIDReusedAfterDismiss(t *testing.T) {
 	w, reqs := requestWorld(t)
-	w.must(0, "request", "dismiss", "b1", reqID(1))
+	w.must(0, "dismiss", "b1/"+reqID(1))
 	changed := reqs[0]
 	changed.Name = "admin.example.test"
 	w.again(func(rp *grant.Report) { rp.Requests = []grant.Request{changed} })
 	want := requestLine("b1", changed, reasonReusedText)
-	if got := lines(w.must(0, "request", "list").out); !slices.Equal(got, []string{want}) {
+	if got := lines(w.must(0, "requests").out); !slices.Equal(got, []string{want}) {
 		t.Fatalf("list: %q", got)
 	}
 	w.refusedUnchanged(wantReused, "b1", reqID(1))
-	if r := w.run("request", "dismiss", "b1", reqID(1)); r.code != 1 || r.err != wantReused {
+	if r := w.run("dismiss", "b1/"+reqID(1)); r.code != 1 || r.err != wantReused {
 		t.Fatalf("dismiss: %d %q %q", r.code, r.out, r.err)
 	}
 }
@@ -680,10 +690,10 @@ func TestRequestApproveNeedsList(t *testing.T) {
 	w, _ := requestWorld(t)
 	w.refusedUnchanged(wantListFirst, "b1", reqID(1))
 	// A dismissal is not a listing.
-	w.must(0, "request", "dismiss", "b1", reqID(2))
+	w.must(0, "dismiss", "b1/"+reqID(2))
 	w.refusedUnchanged(wantListFirst, "b1", reqID(2))
-	w.must(0, "request", "list")
-	if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.HasPrefix(r.out, "approving open1.example.test, port 8080, mode open, account svc:1001, asked ") {
+	w.must(0, "requests")
+	if r := w.must(0, "approve", "b1/"+reqID(1), "--yes"); !strings.HasPrefix(r.out, "machine: b1\nrequest: "+reqID(1)+", made ") {
 		t.Fatalf("%q", r.out)
 	}
 }
@@ -691,25 +701,40 @@ func TestRequestApproveNeedsList(t *testing.T) {
 // Proves SPEC §6: a dismissed request listed again with the same content stays hidden.
 func TestRequestDismissedStaysHidden(t *testing.T) {
 	w, reqs := requestWorld(t)
-	w.must(0, "request", "list")
-	w.must(0, "request", "dismiss", "b1", reqID(1))
+	w.must(0, "requests")
+	w.must(0, "dismiss", "b1/"+reqID(1))
 	w.again(func(rp *grant.Report) { rp.Requests = slices.Clone(reqs) })
-	l := w.must(0, "request", "list").out
-	if strings.Contains(l, reqID(1)) || len(lines(l)) != len(reqs)-1 {
+	l := w.must(0, "requests").out
+	if strings.Contains(l, "b1/"+reqID(1)[:8]) || len(lines(l)) != len(reqs)-1 {
 		t.Fatalf("%q", l)
 	}
 }
 
-// Proves SPEC §8: the line request approve prints first shows every field of the request through the display rule.
-func TestApprovingLineDisplayRule(t *testing.T) {
+// Proves SPEC §8: the lines approve prints show every field of the request through the display rule.
+// Proves SPEC §9 ("Proposed for phase L"): approve prints the machine, the identifier in full and when the request was made, the account as <name> (<number>), what it leads to, the portal's name and the access, each on its own line, each value from the report cleaned.
+func TestApprovalLinesDisplayRule(t *testing.T) {
 	q := req(1, "a\x1b[31m.example.test", grant.Mode("li\x07nk"), 8080, "sv\x00c", 1001)
-	line := approvingLine(q)
-	for i := 0; i < len(line); i++ {
-		if line[i] < 0x20 || line[i] > 0x7e {
-			t.Fatalf("%q", line)
+	got := approvalLines("b1", q)
+	if len(got) != 6 {
+		t.Fatalf("%q", got)
+	}
+	for _, line := range got {
+		for i := 0; i < len(line); i++ {
+			if line[i] < 0x20 || line[i] > 0x7e {
+				t.Fatalf("%q", line)
+			}
 		}
 	}
-	if !strings.HasPrefix(line, "approving ") || !strings.Contains(line, ", port 8080, mode ") || !strings.HasSuffix(line, ":1001, asked "+rfc3339(q.Made)) {
-		t.Fatalf("%q", line)
+	want := []string{"machine: b1", "request: " + q.ID + ", made " + rfc3339(q.Made), "account: svc (1001)", "leads to: port 8080", "portal: a.example.test", "access: link"}
+	for i, w := range want {
+		if i == 4 || i == 5 {
+			continue
+		}
+		if got[i] != w {
+			t.Errorf("line %d: %q, want %q", i, got[i], w)
+		}
+	}
+	if !strings.HasPrefix(got[4], "portal: a") || !strings.HasPrefix(got[5], "access: li") {
+		t.Fatalf("%q", got)
 	}
 }

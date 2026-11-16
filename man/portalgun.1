@@ -1,62 +1,69 @@
-.TH PORTALGUN 1 "2026-11-12" "portalgun" "User Commands"
+.TH PORTALGUN 1 "2026-11-15" "portalgun" "User Commands"
 .nh
 .SH NAME
 portalgun \- the admin program of portalgun
 .SH SYNOPSIS
 .nf
-.B portalgun [\-\-dir \fIdirectory\fB] [\-\-ssh \fIprogram\fB] [\-\-resolver \fIhttps\-URL\fB]
+.B portalgun [\-\-dir \fIdirectory\fB] [\-\-ssh \fIprogram\fB]
+.B "           [\-\-resolver \fIhttps\-URL\fB]"
 .B "           [\-\-resolver\-roots \fIPEM\-file\fB] [\-\-signer file|tpm]"
 .B "           [\-\-tpm \fIdevice\fB] \fIcommand\fB"
 .fi
 .PP
-The commands are:
+The commands are, in three groups: set\-up, once; every day; and upkeep.
+.PP
+Set\-up, once:
 .PP
 .nf
-.B red init \fIred login\fB \-\-zone \fIzone\fB [\-\-push\-host \fIhost\fB] [\-\-binary \fIpath\fB]
-.B "         [\-\-ssh\-config \fIfile\fB] [\-\-wait \fIduration\fB] [\-\-show]"
-.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-by\-hand
-.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-prepared \fItunnel\-key\fB
-.B red upgrade \fIred login\fB \-\-binary \fIpath\fB [\-\-ssh\-config \fIfile\fB] [\-\-show]
-.B red show \fIred\fB
-.B red list
-.B red rm \fIred\fB
-.B blue add \fIblue\fB \-\-red \fIred\fB \-\-pair \fIstring\fB
-.B blue rm \fIblue\fB
-.B blue list
-.B blue wildcard\-account \fIblue\fB \-\-account \fIline\fB
-.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
-.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\-\-account \fIaccount\fB:\fInumber\fB]"
-.B "         [\fIkey options\fB]"
-.B name add \(aq*.\fIlabel\fB.\fIzone\fB\(aq \-\-blue \fIblue\fB
-.B "         \-\-account \fIaccount\fB:\fInumber\fB"
-.B "         [\-\-random \fIn\fB \-\-ports \fIlow\fB\-\fIhigh\fB]"
-.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link|key|link,key
-.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
-.B name add \-\-door \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
-.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
-.B name verify \fIname\fB
-.B name rm \fIname\fB
-.B name list
-.B link revoke \-\-all \fIname\fB
-.B key revoke \-\-all \fIname\fB
-.B push [\fIred\fB]
-.B push \-\-reset\-clock
-.B push \-\-take\-over [\fIred\fB]
-.B request list [\fIred\fB]
-.B request approve \fIblue id\fB
-.B request dismiss \fIblue id\fB
-.B status [\fIred\fB]
-.B check [\-\-notify \fIprogram\fB]
+.B gateway add \fIgateway login\fB \-\-zone \fIzone\fB
+.B "         [\-\-push\-host \fIhost\fB] [\-\-binary \fIpath\fB]"
+.B "         [\-\-ssh\-config \fIfile\fB]"
+.B "         [\-\-wait \fIduration\fB] [\-\-show]"
+.B gateway add \fIgateway ssh\-destination\fB \-\-zone \fIzone\fB \-\-by\-hand
+.B gateway add \fIgateway ssh\-destination\fB \-\-zone \fIzone\fB \e
+.B "         \-\-prepared \fItunnel\-key\fB"
+.B gateway upgrade \fIgateway login\fB
+.B "         (\-\-binary \fIpath\fB | \-\-show) [\-\-ssh\-config \fIfile\fB]"
+.B gateway show \fIgateway\fB
+.B gateway list
+.B gateway rm \fIgateway\fB
+.B machine add \fImachine\fB \-\-gateway \fIgateway\fB \-\-pair \fIstring\fB
+.B machine list
+.B machine rm \fImachine\fB
+.B machine issuer\-account \fImachine line\fB
+.B machine wildcard \fImachine\fB \-\-label \fIlabel\fB
+.B "         \-\-account \fIname\fB:\fInumber\fB"
+.B "         [\-\-random \fIn\fB [\-\-ports \fIlow\fB\-\fIhigh\fB]]"
 .fi
 .PP
-The
-.I key options
-belong to a mode that has
-.BR key :
+Every day:
 .PP
 .nf
-.B \-\-route \fIpath\fB \-\-methods \fIGET,POST,...\fB [\-\-max\-body \fIbytes\fB]
+.B open \-\-on \fImachine\fB \-\-to port:\fIn\fB|socket:\fIname\fB
+.B "         \-\-access public|link|key|link+key"
+.B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
+.B "         [\-\-account \fIname\fB:\fInumber\fB]"
+.B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB]"
+.B "         [\-\-max\-body \fIbytes\fB]"
 .B "         [\-\-key\-max\-ttl \fIduration\fB|\fIdays\fBd]"
+.B close \fIportal\fB
+.B list
+.B verify \fIportal\fB
+.B revoke \fIportal\fB \-\-keys | \-\-links | \-\-all
+.B requests [\fIgateway\fB]
+.B approve \fImachine\fB/\fIid\fB [\-\-yes]
+.B dismiss \fImachine\fB/\fIid\fB
+.fi
+.PP
+Upkeep:
+.PP
+.nf
+.B status [\fIgateway\fB]
+.B check [\-\-notify \fIprogram\fB]
+.B push [\fIgateway\fB]
+.B push \-\-reset\-clock
+.B push \-\-take\-over [\fIgateway\fB]
+.B help [\fIcommand\fB]
 .fi
 .SH DESCRIPTION
 .B portalgun
@@ -64,17 +71,24 @@ is the admin program of portalgun, which publishes services on private
 machines at public names.
 It runs on the admin host, as root, usually through
 .BR sudo .
-It is the only place where anything is decided: which public hosts (red) and
-private machines (blue) exist, which names each blue holds, the access mode
-of each name, and the account that owns it.
-It signs what it decides and pushes it to red over SSH.
+It is the only place where anything is decided: which public hosts (gateways)
+and private machines exist, which portals each machine holds, the access
+of each portal, and the account that owns it.
+It signs what it decides and pushes it to the gateway over SSH.
 It listens on nothing.
-Red and blue cannot alter or invent what it signs.
+A gateway and a machine cannot alter or invent what it signs.
+.PP
+A portal is a name at which a service is published.
+A named portal is
+.IR label.zone ;
+a portal under a wildcard is
+.IR label.wildcard\-label.zone ;
+an unlisted portal is a name under a wildcard whose label the admin draws.
 .PP
 Its state, the registry and the keys, lives in one directory.
 A run takes a lock on that directory, so two runs never overlap.
 Commands that change the registry sign and push before they return.
-If red cannot be reached or refuses the file, the change is kept, the
+If the gateway cannot be reached or refuses the file, the change is kept, the
 command says it is pending and exits with status 3, and
 .B portalgun push
 sends it later.
@@ -82,6 +96,13 @@ sends it later.
 Everything that came from another machine, such as a report or a request,
 is printed cut and cleaned, and an error line never repeats what the
 operator typed.
+.PP
+With no command, an unknown command, or
+.BR help ,
+the usage shows the commands in three groups, one line each.
+.B help
+.I command
+shows that command's full forms; so does a usage error of that command.
 .SH OPTIONS
 These come before the command.
 .TP
@@ -97,7 +118,7 @@ The default is
 .TP
 .BI \-\-resolver " https\-URL"
 The public DNS resolver, asked over HTTPS, for the lookups of
-.B name verify
+.B verify
 and
 .BR check .
 The default is
@@ -115,9 +136,9 @@ The TPM's device, or a software TPM's socket.
 The default is
 .IR /dev/tpmrm0 .
 .SH COMMANDS
-.SS Public hosts
+.SS Gateways
 .TP
-.B red init \fIred login\fB \-\-zone \fIzone\fB [options]
+.B gateway add \fIgateway login\fB \-\-zone \fIzone\fB [options]
 Prepares a public host over the operator's own login to it, and records it.
 It checks that the zone is signed and records its name servers and DS
 records, copies
@@ -131,15 +152,15 @@ The firewall limits how fast one source may open connections to ports 53,
 80 and 443, and keeps UDP to and from port 53 out of connection tracking,
 unlimited: red limits it itself.
 Red answers DNS for wildcards on port 53 of one address only, which
-.B red init
+.B gateway add
 does not choose: it prints the line
 .BI PORTAL_RED_DNS= address :53
 for the operator to put in
 .I /etc/portal\-red/dns.conf
 on the host, which neither
-.B red init
+.B gateway add
 nor
-.B red upgrade
+.B gateway upgrade
 writes.
 If the host's
 .B ufw
@@ -163,34 +184,44 @@ With
 .B \-\-show
 it prints what it would run on the host, touches nothing, and needs neither
 the admin directory nor the host.
+When it is done it says what comes next: the invite is shown by
+.BR "gateway show" ;
+on the private machine
+.B portal\-blue setup
+.I invite
+.B \-\-agree\-tos
+prints a pairing string; then
+.B machine add
+adds the machine.
 .TP
-.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-by\-hand
+.B gateway add \fIgateway ssh\-destination\fB \-\-zone \fIzone\fB \-\-by\-hand
 Records nothing.
 It prints the
 .B portal\-red init
 command to run on a host prepared by hand, with the admin's public key in
 it.
 .TP
-.B red init \fIred ssh\-destination\fB \-\-zone \fIzone\fB \-\-prepared \fItunnel\-key
+.B gateway add \fIgateway destination\fB \-\-zone \fIzone\fB \-\-prepared \fIkey
 Records the host prepared by hand, with the tunnel key that
 .B portal\-red init
 printed, and pushes.
 It refuses a zone that is not signed.
+It then says what comes next, as the first form does.
 .B \-\-by\-hand
 and
 .B \-\-prepared
 cannot be combined with each other or with the options of the first form.
 .TP
-.B red upgrade \fIred login\fB \-\-binary \fIpath\fB [\-\-ssh\-config \fIfile\fB] [\-\-show]
+.B gateway upgrade \fIgateway login\fB (\-\-binary \fIpath\fB | \-\-show)
 Puts a new
 .B portal\-red
 on a public host that
-.B red init
+.B gateway add
 prepared, over the operator's own login to it, and changes nothing else:
 not the tunnel key, the SSH key of the locked account, the accounts, the
-units, the firewall or red's state.
+units, the firewall or the gateway's state.
 Both sessions are held to the host's SSH key that
-.B red init
+.B gateway add
 recorded, whatever the login's host is called; a host that shows another
 key is refused before anything is copied.
 On the host the binary is checked against the SHA\-256 computed here, the
@@ -204,142 +235,98 @@ The machines reconnect by themselves.
 If the new binary does not answer, the old one is put back and restarted,
 and the command fails.
 If the host's units or firewall rules are not the ones this version of
-.B red init
+.B gateway add
 installs, it names each that differs, changes nothing, and fails:
-.B red init
+.B gateway add
 must be run again, which also replaces the tunnel key and the SSH key.
 The login must be able to run
 .B sudo \-n
 without a password, as for
-.BR red init .
+.BR "gateway add" .
 With
 .B \-\-show
 it prints what it would run on the host and the files it would compare,
 touches nothing, and needs neither the admin directory nor the host.
 .TP
-.B red show \fIred
-Prints the invite for a blue to start from: one line of text, which
-.B portal\-blue init
+.B gateway show \fIgateway
+Prints the invite for a machine to start from: one line of text, which
+.B "portal\-blue setup"
 takes.
 .TP
-.B red list
-Prints one line for each red, the fields separated by tabs: its name, zone,
-destination,
+.B gateway list
+Prints one line for each gateway, the fields separated by tabs: its name,
+zone, destination,
 .B current
 or
 .BR pending ,
 and the outcome and time of its last push.
 .TP
-.B red rm \fIred
-Removes a red.
-It refuses while blues are still recorded under it.
-.SS Private machines
+.B gateway rm \fIgateway
+Removes a gateway.
+It refuses while machines are still recorded under it.
+.SS Machines
 .TP
-.B blue add \fIblue\fB \-\-red \fIred\fB \-\-pair \fIstring
-Adds a private machine under a red, from the pairing string that
-.B "portal\-blue init"
+.B machine add \fImachine\fB \-\-gateway \fIgateway\fB \-\-pair \fIstring
+Adds a private machine under a gateway, from the pairing string that
+.B "portal\-blue setup"
 printed, and pushes.
 It refuses a pairing string in a format it does not read, one with a bad
 field, and a name that already exists.
 .TP
-.B blue rm \fIblue
-Removes the machine and its names.
-For each active name it prints the CAA record to remove from DNS, says a new
-backup of the admin directory is due, and pushes.
+.B machine rm \fImachine
+Removes the machine and its portals.
+For each active named portal it prints the CAA record to remove from DNS,
+says a new backup of the admin directory is due, and pushes.
 .TP
-.B blue list
-Prints one line for each blue, the fields separated by tabs: its name, red,
-key, certificate authority and account address.
-A blue whose wildcard has an authority of its own has a last field, the word
+.B machine list
+Prints one line for each machine, the fields separated by tabs: its name,
+gateway, key, certificate authority and account address.
+A machine whose wildcard has an authority of its own has a last field, the
+word
 .B wildcard
-and that authority and account address.
+and that authority and account address (the issuer account).
 .TP
-.B blue wildcard\-account \fIblue\fB \-\-account \fIline
-Records that the blue's wildcard is issued by a second certificate authority
-under a second account, from the line
-.B "portal\-blue wildcard\-authority"
-printed.
-It refuses a line that is not read, one whose key is not the blue's, an
-account address that is any blue's account already (first or wildcard's), and
-any change while the blue holds a wildcard: remove the wildcard first, set the
-account, then add the wildcard, so that its CAA record names the account from
-the start.
+.B machine issuer\-account \fImachine line
+Records that the machine's wildcard is issued by a second certificate
+authority under a second account, the issuer account, from the line
+.B "portal\-blue wildcard\-issuer"
+printed, given as one argument.
+It refuses a line that is not read, one whose key is not the machine's, an
+account address that is any machine's account already (first or issuer's),
+and any change while the machine holds a wildcard: remove the wildcard
+first, set the account, then add the wildcard, so that its CAA record names
+the account from the start.
 Giving the same line again changes nothing.
 From then on the wildcard's CAA record, as
-.B name add
+.B machine wildcard
 prints it and
-.B name verify
+.B verify
 and
 .B check
 require it, names that authority and account, and the grant says so.
-Static names keep the blue's first account.
-Such a wildcard holds door names only: it takes no random names, and a fixed
-name under it must be made with
-.B name add \-\-door
+Named portals keep the machine's first account.
+Such a wildcard holds unlisted portals only: it takes no random names, and a
+portal under it must be made with
+.B open
+and no
+.B \-\-name
 (a typed name and an approved request are refused).
-.SS Names
+It ends by printing the command
+.B machine wildcard
+to run next.
 .TP
-.B name add \fIname\fB \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
-.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\-\-account \fIaccount\fB:\fInumber\fB]"
-.B "         [\fIkey options\fB]"
-Grants a static name to a blue.
-It records the name as pending and prints the two DNS records to add: the
-same address records as
-.BR tunnel.\fIzone\fB ,
-and a CAA record that lets only that blue's certificate account obtain a
-certificate.
-The name is in no grant until
-.B name verify
-finds the records right.
-The mode says who gets in; see
-.BR Modes .
-For an
-.B open
-name it warns that a service that trusts local callers is exposed to the
-whole internet.
-For a
-.B link
-name it says who makes links: the account if one is given, otherwise only
-root.
-For a name with
-.B key
-it says who makes keys and prints the address a client uses,
-.BI https:// name / key route\fR,
-with a reminder to keep it out of logs.
-A name leads to exactly one of
-.B \-\-port
-and
-.BR \-\-socket ;
-see
-.BR Destinations .
-.B \-\-account
-names the account on the private machine that owns the service, always with
-its number, which
-.B id
-shows there, as in
-.BR sheepdog:997 .
-A name that is not
-.B open
-needs one.
-It refuses root, the
-.B nobody
-account, a name that already exists, a name held back, and any value that
-breaks a rule of names; the refusal says which rule and never repeats the
-input.
-A name is one label directly under the red's zone.
-.TP
-.B name add \(aq*.\fIlabel\fB.\fIzone\fB\(aq \-\-blue \fIblue\fB
-.B "         \-\-account \fIaccount\fB:\fInumber\fB"
-.B "         [\-\-random \fIn\fB \-\-ports \fIlow\fB\-\fIhigh\fB]"
-Grants a blue a wildcard: every name one label under
+.B machine wildcard \fImachine\fB \-\-label \fIlabel\fB \-\-account \fIaccount
+Grants a machine a wildcard
+.IR *.label.zone :
+every name one label under
 .IR label.zone ,
-served with one certificate.
-A blue has at most one wildcard.
-The label is one word directly under the red's zone, not reserved, and never
-the word of a static name, whichever came first.
+served with one certificate, the zone being that of the machine's gateway.
+A machine has at most one wildcard.
+The label is one word directly under the gateway's zone, not reserved, and
+never the word of a named portal, whichever came first.
 .B \-\-account
-is required: the one account on the private machine that owns every name
-under the wildcard, as for a name.
+is required: the one account on the private machine that owns every portal
+under the wildcard, as for a portal.
 The wildcard is recorded as pending, and three records are printed to add:
 the address records of the wildcard, equal to
 .BR tunnel.\fIzone\fB ;
@@ -350,76 +337,223 @@ to
 which is how the certificate authority's challenge reaches the public host;
 and a CAA record at
 .IR label.zone
-that lets only that blue's certificate account obtain a certificate, and only
-by the DNS challenge.
+that lets only that machine's certificate account obtain a certificate, and
+only by the DNS challenge.
 Nothing under the wildcard is in a grant until
-.B name verify
+.B verify
 finds the three records right.
+The last line printed is the command
+.B verify
+to run next.
 .B \-\-random
 makes
 .I n
 random names under the wildcard, at most 256 in all, each a label of
 sixteen letters and digits made from random bytes.
-They are always open, and the private machine maps each to a port of the one
-block given by
+They are always public, and the private machine maps each to a port of the
+one block given by
 .BR \-\-ports ,
 from 1024 to 65535 and at most 1024 ports.
-The block holds no port that another name of the blue leads to, and no later
-name of the blue may take a port inside it.
+The block holds no port that another portal of the machine leads to, and no
+later portal of the machine may take a port inside it.
 Run again on a wildcard with
 .BR \-\-random ,
-the same
-.B \-\-blue
-and
+the same machine, label and
 .BR \-\-account ,
 it adds names to the block it has (the block, if given again, must be the
 same) and prints the new names, one a line.
+.SS Portals
 .TP
-.B name add \fIname\fB.\fIlabel\fB.\fIzone\fB \-\-mode open|link|key|link,key
-.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
-Adds a fixed name under a wildcard that is registered.
-It takes neither
-.B \-\-blue
-nor
-.BR \-\-account :
-the wildcard decides both, and giving either is refused.
-The port is not inside the wildcard's block, and not the port of another
-name of the blue with another owner.
-An
-.B open
-fixed name is refused on a port or socket that a protected name of the blue
-leads to.
-A fixed name needs no DNS records: it is active when its wildcard is, and
-pending with it.
-The output says which.
-A name with
-.B link
+.B open \-\-on \fImachine\fB \-\-to \fIdestination\fB \-\-access \fIaccess\fB
+Opens a portal of a machine.
+.B \-\-on
+is always required, and names the machine.
+.B \-\-to
+is
+.BI port: n
 or
+.BI socket: name\fR;
+see
+.BR Destinations .
+.B \-\-access
+is one of
+.BR public ,
+.BR link ,
 .B key
-has links or keys as a static one does; its account is the wildcard's.
-.TP
-.B name add \-\-door \-\-blue \fIblue\fB \-\-mode open|link|key|link,key
-.B "         \-\-port \fIport\fB|\-\-socket \fIname\fB [\fIkey options\fB]"
-Adds a door name: a fixed name under the blue's wildcard, whose label the
-admin draws itself, 26 random letters and digits, so none is typed.
-It takes neither a name nor
+and
+.BR link+key ;
+see
+.BR Access .
+.B \-\-account
+names the account on the private machine that owns the service, always with
+its number, which
+.B id
+shows there, as in
+.BR sheepdog:997 .
+A portal whose access is not
+.B public
+needs one.
+The option
+.B \-\-route
+.IR METHODS : path
+goes with an access that has
+.BR key :
+the text before the first colon is the comma\-separated methods, the rest the
+path, and both are required; the other key options are
+.B \-\-max\-body
+and
+.BR \-\-key\-max\-ttl .
+.IP
+With
+.BI \-\-name " label"
+it makes a named portal,
+.IR label.zone ,
+the zone being that of the machine's gateway.
+It records the portal as pending and prints the two DNS records to add: the
+same address records as
+.BR tunnel.\fIzone\fB ,
+and a CAA record that lets only that machine's certificate account obtain a
+certificate.
+The portal is in no grant until
+.B verify
+finds the records right, and the last line printed is the command
+.B verify
+to run.
+For a
+.B public
+portal it warns that a service that trusts local callers is exposed to the
+whole internet.
+For a
+.B link
+portal it says who makes links: the account if one is given, otherwise only
+root.
+For a portal with
+.B key
+it says who makes keys and prints the address a client uses,
+.BI https:// name / key route\fR,
+with a reminder to keep it out of logs.
+It refuses root, the
+.B nobody
+account, a name that already exists, a name held back, and any value that
+breaks a rule of names; the refusal says which rule and never repeats the
+input.
+A name is one label directly under the gateway's zone.
+.IP
+With
+.BI \-\-name " label.wildcard\-label"
+it opens a portal under the machine's wildcard,
+.IR label.wildcard\-label.zone .
+It takes no
+.BR \-\-account :
+the wildcard decides it, and giving one is refused.
+The machine named must be the wildcard's.
+The port is not inside the wildcard's block, and not the port of another
+portal of the machine with another owner.
+A
+.B public
+portal is refused on a port or socket that a protected portal of the machine
+leads to.
+Such a portal needs no DNS records: it is active when its wildcard is, and
+pending with it.
+The output says which; when it is pending, the last line is the command
+.B verify
+to run for the wildcard.
+.IP
+Without
+.BR \-\-name ,
+it makes an unlisted portal: a name under the machine's wildcard whose label
+the admin draws itself, 26 random letters and digits, so none is typed.
+It takes neither
+.B \-\-name
+nor
 .BR \-\-account ,
-and the blue must have a wildcard.
+and the machine must have a wildcard.
+An unlisted portal is never
+.BR public :
+an unlisted name is not a credential, and the combination is refused.
 It prints the whole name on a line of its own, to copy, and then what
-.B name add
-prints for a fixed name.
+.B open
+prints for a portal under a wildcard.
 See
-.BR "Door names" .
+.BR "Unlisted portals" .
+.IP
+When the portal is already active and has key or link access, the last
+lines name the next step, on the private machine and as its account:
+.B portal\-blue key new
+or
+.B portal\-blue link new
+with the portal's name.
 .TP
-.B name verify \fIname
-Looks up a pending name's records through the resolver and activates it if
+.B close \fIportal
+Closes a portal, given by its full name exactly as
+.B list
+prints it.
+For an active named portal it prints the CAA record to remove from DNS and
+pushes.
+A random name is removed in full, and a portal under a wildcard by its name;
+neither has a record of its own.
+Closing a wildcard, quoted as
+.BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
+removes it and everything under it, prints its three records to remove, and
+holds the label back as a named portal is held back: it can be added again
+only to the machine that held it, until
+.B check
+and the certificates allow it.
+.TP
+.B list
+Prints one line for each portal, the fields separated by tabs: the name, its
+machine, access, destination, account as
+.IR account : number
+or
+.BR \- ,
+and state.
+The access is one of the four words of
+.BR Access .
+The destination is
+.BI "port " N
+or
+.BI "socket " name
+for a named portal or one under a wildcard.
+A wildcard has access
+.BR \- ,
+shows its port block as
+.IR low \-\fIhigh
+or
+.B \-
+if it has none, and its account.
+A random name is
+.BR public ,
+and shows its wildcard's port block.
+A portal under a wildcard or a random name shows its wildcard's account,
+which owns it.
+An unlisted portal has the word
+.B unlisted
+as a seventh field.
+A named portal that is not
+.B public
+and has no account shows, in place of the account,
+.B \-
+followed by
+.BR "(needs an account: close and open again with \-\-account)" ;
+no grant is signed until it is fixed.
+.TP
+.B verify \fIportal
+Looks up a pending portal's records through the resolver and activates it if
 they are exactly right: at least one address record, equal to the tunnel's,
 and exactly one CAA record, the one that was printed.
 Then it pushes.
-If they are not right it prints which check failed, leaves the name pending
+If they are not right it prints which check failed, leaves the portal pending
 and exits with status 1.
 A resolver asked before the records existed may go on saying that the name
 does not exist for as long as the zone allows, which can be an hour.
+The argument is a full name, or a prefix of the name of exactly one portal
+that
+.B verify
+can act on: the named portals directly under a zone, and wildcards by their
+.BI *. label . zone
+form.
+A full name wins over a prefix of another.
+No match, and more than one, are refused with fixed texts.
 For a wildcard, quoted as
 .BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
 it checks three things in this order: a probe name,
@@ -432,71 +566,21 @@ and no other, found as a delegation of that name, which the wildcard's
 address record answering for it does not count as; and the CAA records at
 .I label.zone
 are exactly the one printed.
-When all pass, the wildcard and every name under it become active.
-A name under a wildcard is not verified on its own.
-.TP
-.B name rm \fIname
-Removes a name.
-For an active name it prints the CAA record to remove from DNS and pushes.
-A random name is removed in full, and a fixed name by its name; neither has a
-record of its own.
-Removing a wildcard, quoted as
-.BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
-removes it and everything under it, prints its three records to remove, and
-holds the label back as a static name is held back: it can be added again
-only to the blue that held it, until
-.B check
-and the certificates allow it.
-.TP
-.B name list
-Prints one line for each name, the fields separated by tabs: the name, its
-blue, mode, destination, account as
-.IR account : number
-or
-.BR \- ,
-and state.
-The mode is one of the four texts of
-.BR Modes .
-The destination is
-.BI "port " N
-or
-.BI "socket " name
-for a static or fixed name.
-A wildcard has mode
-.BR \- ,
-shows its port block as
-.IR low \-\fIhigh
-or
-.B \-
-if it has none, and its account.
-A fixed name shows its own mode and destination.
-A random name is
-.BR open ,
-and shows its wildcard's port block.
-A fixed or random name shows its wildcard's account, which owns it.
-A door name has the word
-.B door
-as a seventh field.
-A static name that is not
-.B open
-and has no account shows, in place of the account,
-.B \-
-followed by
-.BR "(needs an account: remove and add again with \-\-account)" ;
-no grant is signed until it is fixed.
-.SS Modes
-A name has one of four modes, which say what the machine checks before a
+When all pass, the wildcard and every portal under it become active.
+A portal under a wildcard is not verified on its own.
+.SS Access
+A portal has one of four accesses, which say what the machine checks before a
 request reaches the service:
 .TP
-.B open
+.B public
 Nothing.
-Anyone on the internet reaches the service, and the service's own sign-in
+Anyone on the internet reaches the service, and the service's own sign\-in
 faces everyone.
-This is the dangerous mode: a service that trusts callers on the private
+This is the dangerous access: a service that trusts callers on the private
 machine, because it takes them for local, is exposed to everyone.
-An
-.B open
-name may have no account.
+A
+.B public
+portal may have no account.
 .TP
 .B link
 Only a browser with a session from a magic link.
@@ -504,34 +588,35 @@ Only a browser with a session from a magic link.
 .B key
 Only a program that carries a key.
 .TP
-.B link,key
+.B link+key
 Both ways in.
-A request whose first path segment is a live key of the name is a program's
+A request whose first path segment is a live key of the portal is a program's
 and is judged by the rules of keys; any other request is judged by the rules
 of links.
 .PP
-A name that is not
-.B open
+A portal that is not
+.B public
 is protected, and needs an account: the account on the private machine that
 owns the service, and that makes its links and keys.
-Only the admin sets or changes a mode.
-Changing a name's mode, or its destination between a port and a socket,
+Only the admin sets or changes an access.
+Changing a portal's access, or its destination between a port and a socket,
 ends its links and keys; changing its port, its socket's name or its route
 does not.
 .PP
-A key is made on the private machine by the name's account, with
+A key is made on the private machine by the portal's account, with
 .BR "portal\-blue key new" ,
 and shown once; the machine keeps only a hash.
 A client carries it as the first segment of the path:
 .BI https:// name / key route\fR.
-The machine looks the key up among the keys of that name, removes it from the
-path, and tells the service the key's identifier, in a header, never the key.
+The machine looks the key up among the keys of that portal, removes it from
+the path, and tells the service the key's identifier, in a header, never the
+key.
 It removes the
 .B Referer
 header and asks that none be sent on.
-A name has at most 64 live keys.
+A portal has at most 64 live keys.
 .B \-\-key\-max\-ttl
-sets the longest life any key of the name may be given; without it a key
+sets the longest life any key of the portal may be given; without it a key
 lives until revoked.
 It is a duration such as
 .B 90m
@@ -540,18 +625,15 @@ or
 or whole days such as
 .BR 90d .
 .PP
-A name with
+A portal with
 .B key
 has a narrow route, which
 .B \-\-route
-and
-.B \-\-methods
-require.
+requires.
 The route is one path, compared whole, as text, and must be in its plainest
 form.
 Nothing else of the service is reachable.
-.B \-\-methods
-is a comma\-separated list from
+The methods before the colon are a comma\-separated list from
 .BR DELETE ,
 .BR GET ,
 .BR HEAD ,
@@ -565,89 +647,102 @@ is the largest body in bytes, at most 16 MiB; the default is one MiB.
 A request must declare the length of its body, or it is refused; a body
 longer than the largest is refused before it is read.
 .PP
-Port 80 does not redirect a name that takes keys, since the key would then
+Port 80 does not redirect a portal that takes keys, since the key would then
 travel in the clear: it gives a fixed refusal.
 A key in an address is easily kept by a log or a client's settings.
 Keep the address out of logs and of client configuration that others can
 read.
 .PP
-The admin refuses what would let a protected name's traffic be taken or
-mixed: an
-.B open
-name on a port or socket that a protected name leads to, and two names with
-different accounts on one destination.
-It also refuses to sign a grant while the registry holds a protected name
-that has no account, and names which: such a name, kept from an earlier
+The admin refuses what would let a protected portal's traffic be taken or
+mixed: a
+.B public
+portal on a port or socket that a protected portal leads to, and two portals
+with different accounts on one destination.
+It also refuses to sign a grant while the registry holds a protected portal
+that has no account, and names which: such a portal, kept from an earlier
 version, is removed with
-.B name rm
-and added again with
+.B close
+and opened again with
 .BR \-\-account .
 .SS Destinations
-A name leads to a port on 127.0.0.1 of the private machine, given with
-.BR \-\-port ,
+A portal leads to a port on 127.0.0.1 of the private machine, given with
+.BI \-\-to " port:" n\fR,
 or to a Unix socket, given with
-.B \-\-socket
+.BI \-\-to " socket:" name
 as a name.
-A name leads to one of them, never both.
+A portal leads to one of them, never both, and anything else after
+.B \-\-to
+is refused.
 The socket's name is one label of lower\-case letters, digits and hyphens, at
 most 63 bytes.
 It stands for the file
 .IB name .sock
-in blue's directory of sockets on the private machine, by default
+in the machine's directory of sockets on the private machine, by default
 .IR /run/portal\-blue\-sockets .
-The service creates the file there, with mode 0660; only the name's account
-and blue can open it.
+The service creates the file there, with mode 0660; only the portal's account
+and portal\-blue can open it.
 A random name leads only to a port.
 The socket's name is public on the private machine, where every account can
-read the kernel's list of sockets; do not reuse a door name's label for it.
+read the kernel's list of sockets; do not reuse an unlisted portal's label for
+it.
 .PP
 A socket is safer than a port.
-Any account on the private machine can connect to a port, and so pass blue
-by, going straight to the service; blue checks at every connection that a
-socket belongs to the name's account, and no other account can open it.
-.SS Door names
-A door name is a fixed name under the wildcard whose label the admin draws:
+Any account on the private machine can connect to a port, and so pass
+portal\-blue by, going straight to the service; portal\-blue checks at every
+connection that a socket belongs to the portal's account, and no other
+account can open it.
+.SS Unlisted portals
+An unlisted portal is a name under the wildcard whose label the admin draws:
 26 random letters and digits, made by
-.B name add \-\-door
+.B open
+without
+.B \-\-name
 and printed once, on a line of its own.
 It is unlisted, not secret.
 It travels in the clear, in the TLS handshake and in DNS, and the public host
 sees and may log it.
-What it does is keep strangers' traffic off the private machine: red refuses
-every name that is not granted, and nobody guesses the label.
-The key is the lock; the door name only hides the door.
+What it does is keep strangers' traffic off the private machine: the gateway
+refuses every name that is not granted, and nobody guesses the label.
+The link or the key is the lock; the unlisted name only hides the door.
 The wildcard's certificate keeps the name out of the public logs of
 certificates, which a certificate for the name itself would not.
 .SS Links and keys
 .TP
-.B link revoke \-\-all \fIname
-Ends every link and every session of a
-.B link
-name, by raising the name's generation number and pushing at once.
-They end when the machine receives the grant.
+.B revoke \fIportal\fB \-\-keys | \-\-links | \-\-all
+Ends the keys, the links, or both, of a portal given by its full name,
+exactly as
+.B list
+prints it.
+Exactly one of the three options is given.
+.B \-\-links
+ends every link and every session of a portal with
+.BR link ,
+by raising the portal's generation number and pushing at once.
+It refuses a portal that has no
+.BR link .
+It does not end the portal's keys.
 A single link is ended on the private machine, by
 .BR "portal\-blue link revoke" .
-It refuses a name that has no
-.BR link .
-It does not end the name's keys.
-.TP
-.B key revoke \-\-all \fIname
-Ends every key of a name that has
+.B \-\-keys
+ends every key of a portal that has
 .BR key ,
-by raising the name's key generation, separate from its link generation, and
-pushing at once.
-They end when the machine receives the grant.
-It does not end the name's links.
+by raising the portal's key generation, separate from its link generation,
+and pushing at once.
+It refuses a portal that has no
+.BR key .
+It does not end the portal's links.
 A single key is ended on the private machine, by
 .BR "portal\-blue key revoke" .
-It refuses a name that has no
-.BR key .
+.B \-\-all
+does both, the keys first, for the ways in the portal has, and pushes once;
+it refuses a portal that has neither.
+They end when the machine receives the grant.
 .SS Pushing
 .TP
-.B push [\fIred\fB]
-Signs and sends the grants and tunnel statement to one red, or to each.
-It reports each red's verdict: accepted, with any machine that red left out
-and why, or pending with the cause.
+.B push [\fIgateway\fB]
+Signs and sends the grants and tunnel statement to one gateway, or to each.
+It reports each gateway's verdict: accepted, with any machine that the
+gateway left out and why, or pending with the cause.
 .TP
 .B push \-\-reset\-clock
 For when the clock ran ahead.
@@ -658,7 +753,7 @@ is typed on standard input.
 Then it sets the signing time and serial number to the clock's time and
 pushes.
 .TP
-.B push \-\-take\-over [\fIred\fB]
+.B push \-\-take\-over [\fIgateway\fB]
 Pushes so that the public host holds what the registry says, whatever it
 holds now.
 It says what that means and goes on only when the words
@@ -667,73 +762,97 @@ are typed on standard input.
 Otherwise it signs and sends nothing and exits with status 1.
 .SS Requests
 .TP
-.B request list [\fIred\fB]
+.B requests [\fIgateway\fB]
 Reads back each machine's newest report and prints one line for each pending
 request for a name that has not been dismissed.
-The fields are separated by tabs: the machine, the request's identifier, the
-name, the port, the mode, the account as
+The fields are separated by tabs: the machine and the first eight hex digits
+of the request's identifier, as
+.IR machine / id ,
+the name, the port, the access, the account as
 .IR account : number
 and
 .B made
 followed by the time.
 A request that
-.B name add
+.B open
 would refuse is followed by
 .B not valid:
 and the reason: the name exists or is held back, the request has lapsed
 (it was made seven days ago or more), or its identifier was used before for
 another request.
-Anything it has to say about a red or a report goes to standard error.
-If red cannot be reached it lists from the newest report it holds, says so
-and exits with status 1.
+Anything it has to say about a gateway or a report goes to standard error.
+If the gateway cannot be reached it lists from the newest report it holds,
+says so and exits with status 1.
 .TP
-.B request approve \fIblue id
+.B approve \fImachine\fB/\fIid\fB [\-\-yes]
 Approves a request exactly as
-.B request list
+.B requests
 showed it.
-A request for a name under the blue's wildcard is approved only if the
+The identifier is the full one, or a prefix of at least eight hex digits that
+starts exactly one request of that machine; a shorter one, one that is not
+hex, none and more than one are refused.
+A request for a name under the machine's wildcard is approved only if the
 asking account is the wildcard's account; it then does what
-.B name add
-does for a fixed name, and the name is active at once if the wildcard is.
-It first prints one line with what it approves, the name, the port, the
-mode, the account and its number, and then does what
-.B name add
-does with those values and prints what it prints.
-It goes on only from the machine's newest report, read from red at that
-moment and no more than an hour old.
-It refuses a machine that is not registered, a red that cannot be read back
-just then, a report that is not the machine's newest or is more than an hour
-old, a request the report does not hold, a request that
-.B request list
+.B open
+does for a portal under a wildcard, and the portal is active at once if the
+wildcard is.
+It goes on only from the machine's newest report, read from the gateway at
+that moment and no more than an hour old.
+It refuses a machine that is not registered, a gateway that cannot be read
+back just then, a report that is not the machine's newest or is more than an
+hour old, a request the report does not hold, a request that
+.B requests
 has not shown, one whose identifier was used before for another request,
 one that has lapsed, and one that is not valid.
-A request's identifier is 32 lower-case hexadecimal digits.
+After all of these checks have passed, and before it signs, it prints on
+lines of their own the machine; the identifier in full and when the request
+was made; the account as
+.IR name " (" number )
+what it leads to; the portal's name; and the access.
+Then it prints
+.B "Sign and publish? [y/N]"
+and reads one line from standard input.
+Only
+.B y
+or
+.BR yes ,
+in any case and with surrounding space ignored, goes on; anything else, and
+the end of input, print
+.B not approved
+and exit with status 1, with nothing changed.
+.B \-\-yes
+skips the question, not the lines.
+It then does what
+.B open
+does with the request's values and prints what it prints, including the next
+steps.
 .TP
-.B request dismiss \fIblue id
-Hides a request that the newest report holds.
+.B dismiss \fImachine\fB/\fIid
+Hides a request that the newest report holds, the identifier given as for
+.BR approve .
 A request that was listed before it was dismissed can still be approved by
 its identifier.
-If red cannot be read back it works from the newest report it holds, says so
-and exits with status 1.
+If the gateway cannot be read back it works from the newest report it holds,
+says so and exits with status 1.
 .SS Watching
 .TP
-.B status [\fIred\fB]
-Reads back from red what each machine last reported and prints it: whether
-red says the machine is connected and when it last was, the newest report's
-times, which grant and tunnel statement the machine holds and whether the
-registry issued them, the counts of refusals, displacements and alarms,
-each certificate's expiry, each name the machine serves with its destination,
-written
+.B status [\fIgateway\fB]
+Reads back from the gateway what each machine last reported and prints it:
+whether the gateway says the machine is connected and when it last was, the
+newest report's times, which grant and tunnel statement the machine holds and
+whether the registry issued them, the counts of refusals, displacements and
+alarms, each certificate's expiry, each portal the machine serves with its
+destination, written
 .BI "port " N
 or
 .BI "socket " name\fR,
-and its owner's number, how many links and sessions each name has, and, for a
-name with
+and its owner's number, how many links and sessions each portal has, and, for
+a portal with
 .BR key ,
 how many keys, and each random name it has mapped with its port and
 its owner.
-Red's own words are marked as red's word.
-It exits with status 1 if a red cannot be read back.
+The gateway's own words are marked as its word.
+It exits with status 1 if a gateway cannot be read back.
 .TP
 .B check [\-\-notify \fIprogram\fB]
 Prints one line for each thing that needs attention, or
@@ -742,7 +861,7 @@ and exits with status 0.
 It looks at pushes that are pending or refused, grants past half their life,
 reports that are missing, old or not the machine's, machines that have been
 disconnected for more than three days, certificates near their end, and the
-DNS records of the zone and of each active name.
+DNS records of the zone and of each active portal.
 For an active wildcard these are the CAA records at its label and the
 delegation of its challenge name, whose name servers must be exactly
 .BR tunnel.\fIzone\fB ,
@@ -754,6 +873,10 @@ The program must be an absolute path to an executable file owned by root or
 the account that runs it and writable by nobody else; it is run with no
 arguments and an empty environment, and is stopped after 30 seconds.
 If it cannot be used, nothing is checked and the status is 2.
+.TP
+.B help [\fIcommand\fB]
+Prints the usage, grouped, or the full forms of the command named, on
+standard output, and exits with status 0.
 .SH FILES
 .TP
 .I /var/lib/portalgun

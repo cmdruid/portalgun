@@ -194,7 +194,7 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		}
 		for _, n := range held {
 			if n.Kind == registry.KindStatic && n.Mode.Protected() && n.Account == nil {
-				return r.fail("name " + n.Name + ": " + strings.TrimPrefix(msgNoAccountSign, "refused: "))
+				return r.fail("portal " + n.Name + ": " + strings.TrimPrefix(msgNoAccountSign, "refused: "))
 			}
 		}
 	}
@@ -314,9 +314,9 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		return r.regErr(err)
 	}
 	if v.Outcome == registry.OutcomeAccepted {
-		r.say("red %s: accepted", red.Name)
+		r.say("gateway %s: accepted", red.Name)
 		for _, l := range lefts {
-			r.say("red %s: machine %s was left out by red: %s", red.Name, l.Blue, l.Reason)
+			r.say("gateway %s: machine %s was left out by red: %s", red.Name, l.Blue, l.Reason)
 		}
 		return exitOK
 	}
@@ -325,7 +325,7 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		registry.OutcomeUnreachable: "red could not be reached",
 		registry.OutcomeNoAnswer:    "red gave no usable answer",
 	}[v.Outcome]
-	r.say("red %s: pending (%s)", red.Name, cause)
+	r.say("gateway %s: pending (%s)", red.Name, cause)
 	if v.Outcome == registry.OutcomeRefused && v.Detail == push.ReasonHeldDiffers {
 		ours, err := r.issuedHere(redName, v.Reply.Held)
 		if err != nil {
@@ -425,11 +425,11 @@ func (r *runner) issuedHere(redName, hash string) (bool, error) {
 func (r *runner) explainHeldDiffers(redName, held string, ours bool) {
 	switch {
 	case held == "":
-		r.say("red %s: the public host holds no statement, where this registry expected the one it last pushed there", redName)
+		r.say("gateway %s: the public host holds no statement, where this registry expected the one it last pushed there", redName)
 	case ours:
-		r.say("red %s: the public host holds a statement this registry signed, but not the one it last pushed there", redName)
+		r.say("gateway %s: the public host holds a statement this registry signed, but not the one it last pushed there", redName)
 	default:
-		r.say("red %s: the public host holds a statement this registry did not sign", redName)
+		r.say("gateway %s: the public host holds a statement this registry did not sign", redName)
 	}
 	r.say("this is what a registry restored from a backup looks like, or a public host that was set up again by other means")
 	r.say("settle by hand what differs; then `portalgun push --take-over %s` pushes regardless", redName)

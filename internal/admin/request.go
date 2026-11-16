@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"bufio"
 	"errors"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,14 +17,19 @@ const (
 	msgNoPortal    = "refused: that machine is not registered"
 	msgNoReport    = "refused: the machine has no valid report"
 	msgNoRequest   = "refused: the machine's newest report holds no such request"
-	msgBadID       = "a request's identifier is 32 lower-case hex digits"
+	msgBadRef      = "a request is given as <machine>/<id>"
+	msgShortID     = "a request's identifier is given by at least its first 8 hex digits"
+	msgBadID       = "a request's identifier is lower-case hex digits, at most 32"
+	msgManyRequest = "refused: the identifier given starts more than one request of the machine; give more of it"
+	msgNotApproved = "not approved"
+	msgQuestion    = "Sign and publish? [y/N] "
 	msgNameExists  = "the name exists"
 	msgReqNotValid = "refused: the request is not valid: "
 	msgNotReadNow  = "refused: the public host could not be read back just now; a request is approved only from a report read at that moment"
 	msgNotNewest   = "refused: the machine's report read just now is not its newest; a request is approved only from its newest report"
 	msgReportOld   = "refused: the machine's report is more than an hour old"
 	msgLapsed      = "refused: the request has lapsed; the account must ask again"
-	msgListFirst   = "refused: run request list first; a request is approved as it was listed"
+	msgListFirst   = "refused: run `portalgun requests` first; a request is approved as it was listed"
 	reasonLapsed   = "the request has lapsed"
 	reasonReused   = "the identifier was used before for another request"
 	// reasonNotWildcards: a name under the machine's wildcard may be asked
@@ -67,7 +74,7 @@ func lapsed(made, now int64) bool { return made <= now-requestLapse }
 // judgeRequest is the admin's judgement of a request: "" if it could be
 // approved as it stands, else the fixed reason it could not. A request whose
 // identifier was used before for other content cannot, nor one that has
-// lapsed; then it applies the rules `name add` applies to what an operator
+// lapsed; then it applies the rules `open` applies to what an operator
 // types, by the registry's own check of a name's values and place, then
 // whether the name exists already, and then whether it is held back from the
 // asking machine, in the registry's own words. It is pure: it looks at no
@@ -82,7 +89,7 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 	acct := q.Account
 	if f.Under != nil {
 		// A name under the machine's wildcard: only the wildcard's account
-		// may ask for it, and it is then added as `name add` adds a fixed
+		// may ask for it, and it is then added as `open` adds a fixed
 		// name, with the wildcard's account and no account of its own.
 		if acct != *f.Under {
 			return reasonNotWildcards
@@ -176,11 +183,20 @@ func approveRefusal(state readState, p portalRead, now int64) string {
 	return ""
 }
 
-// requestLine is one line of `request list`: every field that came from a
+// idPrefix is the first 8 hex digits of a request's identifier, which
+// `requests` prints after the machine's name.
+func idPrefix(id string) string {
+	if len(id) < 8 {
+		return id
+	}
+	return id[:8]
+}
+
+// requestLine is one line of `requests`: every field that came from a
 // report goes through the display rule.
 func requestLine(blue string, q grant.Request, reason string) string {
 	line := strings.Join([]string{
-		blue, q.ID, shown(q.Name), strconv.Itoa(q.Port), shown(string(q.Mode)),
+		blue + "/" + idPrefix(q.ID), shown(q.Name), strconv.Itoa(q.Port), shown(accessWord(q.Mode)),
 		shown(q.Account.Name) + ":" + strconv.FormatUint(uint64(q.Account.UID), 10),
 		"made " + rfc3339(q.Made),
 	}, "\t")
@@ -190,54 +206,116 @@ func requestLine(blue string, q grant.Request, reason string) string {
 	return line
 }
 
-// approvingLine is the line `request approve` prints before it changes
-// anything: what it approves. Every field that came from a report goes
+// approvalLines are the lines `approve` prints before it asks: what it would
+// sign, each on its own line. Every field that came from a report goes
 // through the display rule.
-func approvingLine(q grant.Request) string {
-	return "approving " + shown(q.Name) + ", port " + strconv.Itoa(q.Port) + ", mode " + shown(string(q.Mode)) +
-		", account " + shown(q.Account.Name) + ":" + strconv.FormatUint(uint64(q.Account.UID), 10) +
-		", asked " + rfc3339(q.Made)
+func approvalLines(blue string, q grant.Request) []string {
+	return []string{
+		"machine: " + blue,
+		"request: " + shown(q.ID) + ", made " + rfc3339(q.Made),
+		"account: " + shown(q.Account.Name) + " (" + strconv.FormatUint(uint64(q.Account.UID), 10) + ")",
+		"leads to: port " + strconv.Itoa(q.Port),
+		"portal: " + shown(q.Name),
+		"access: " + shown(accessWord(q.Mode)),
+	}
 }
 
-func parseRequest(rest []string) parsed {
-	if len(rest) == 0 {
-		return usageErr("")
+// splitRequestRef reads `<machine>/<id>`: the machine, and the identifier or
+// its prefix of at least 8 lower-case hex digits. It returns the fixed text of
+// what is wrong, or "".
+func splitRequestRef(ref string) (blue, id, why string) {
+	blue, id, found := strings.Cut(ref, "/")
+	switch {
+	case !found || blue == "" || id == "":
+		return "", "", msgBadRef
+	case !lowerHex(id) || len(id) > 32:
+		return "", "", msgBadID
+	case len(id) < 8:
+		return "", "", msgShortID
 	}
-	sub, rest := rest[0], rest[1:]
-	pos, ok := parseMixed(newFlagSet("request "+sub), rest)
-	if !ok {
-		return usageErr("")
-	}
-	switch sub {
-	case "list":
-		if len(pos) > 1 {
-			return usageErr("")
-		}
-		return parsed{act: func(r *runner) int { return r.cmdRequestList(pos) }}
-	case "approve", "dismiss":
-		if len(pos) != 2 {
-			return usageErr("")
-		}
-		if !registry.ValidRequestID(pos[1]) {
-			return usageErr(msgBadID)
-		}
-		blue, id := pos[0], pos[1]
-		if sub == "approve" {
-			return parsed{act: func(r *runner) int { return r.cmdRequestApprove(blue, id) }}
-		}
-		return parsed{act: func(r *runner) int { return r.cmdRequestDismiss(blue, id) }}
-	}
-	return usageErr("")
+	return blue, id, ""
 }
 
-// cmdRequestList shows, for each machine, the pending requests of its newest
+func lowerHex(s string) bool {
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// matchRequest finds the request whose identifier id starts, among ids: the
+// index, or the fixed refusal for none and for more than one.
+func matchRequest(id string, ids []string) (int, string) {
+	at := -1
+	for i, c := range ids {
+		if strings.HasPrefix(c, id) {
+			if at >= 0 {
+				return -1, msgManyRequest
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		return -1, msgNoRequest
+	}
+	return at, ""
+}
+
+// isYes reads the answer to the question of `approve`: y or yes, in any
+// case, with the space around it ignored.
+func isYes(line string) bool {
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true
+	}
+	return false
+}
+
+func parseRequests(rest []string) parsed {
+	pos, ok := parseMixed(newFlagSet("requests"), rest)
+	if !ok || len(pos) > 1 {
+		return usageErr("")
+	}
+	return parsed{act: func(r *runner) int { return r.cmdRequests(pos) }}
+}
+
+func parseApprove(rest []string) parsed {
+	fs := newFlagSet("approve")
+	yes := fs.Bool("yes", false, "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 1 {
+		return usageErr("")
+	}
+	blue, id, why := splitRequestRef(pos[0])
+	if why != "" {
+		return usageErr(why)
+	}
+	skip := *yes
+	return parsed{act: func(r *runner) int { return r.cmdApprove(blue, id, skip) }}
+}
+
+func parseDismiss(rest []string) parsed {
+	pos, ok := parseMixed(newFlagSet("dismiss"), rest)
+	if !ok || len(pos) != 1 {
+		return usageErr("")
+	}
+	blue, id, why := splitRequestRef(pos[0])
+	if why != "" {
+		return usageErr(why)
+	}
+	return parsed{act: func(r *runner) int { return r.cmdDismiss(blue, id) }}
+}
+
+// cmdRequests shows, for each machine, the pending requests of its newest
 // valid report that the admin has not dismissed. The reports are read back as
 // `status` reads them. What `status` says on its standard output about a red
 // machine that cannot be read back (exit status 1), about a machine with no
 // report, and about something red relayed that is not the machine's report, is
 // said here on the standard error, so that standard output holds only
 // requests; the exit status is `status`'s.
-func (r *runner) cmdRequestList(pos []string) int {
+func (r *runner) cmdRequests(pos []string) int {
 	var reds []registry.Red
 	if len(pos) == 1 {
 		red, err := r.reg.GetRed(pos[0])
@@ -262,7 +340,7 @@ func (r *runner) cmdRequestList(pos []string) int {
 		}
 		for _, p := range rr.portals {
 			if p.relayBad {
-				r.warn("machine " + p.blue.Name + ": red relayed something that is not this machine's report")
+				r.warn("machine " + p.blue.Name + ": the gateway relayed something that is not this machine's report")
 			}
 			if p.report == nil {
 				r.warn("machine " + p.blue.Name + ": no report")
@@ -299,15 +377,15 @@ func (r *runner) cmdRequestList(pos []string) int {
 
 func (r *runner) warn(text string) { r.env.Stderr.Write([]byte(text + "\n")) }
 
-// warnRead says on standard error, as `request list` does, that the public
+// warnRead says on standard error, as `requests` does, that the public
 // host could not be read back, and reports whether it said so.
 func (r *runner) warnRead(rr redRead) bool {
 	switch rr.state {
 	case readFailed:
-		r.warn("red " + rr.red.Name + ": could not be read back")
+		r.warn("gateway " + rr.red.Name + ": could not be read back")
 		return true
 	case readUnusable:
-		r.warn("red " + rr.red.Name + ": gave no usable status")
+		r.warn("gateway " + rr.red.Name + ": gave no usable status")
 		return true
 	}
 	return false
@@ -327,10 +405,10 @@ func (r *runner) nameExists(name string) (bool, error) {
 
 // requestOf reads the public host back, as `status` does, and finds the
 // request with identifier id in the newest valid report of blue blue.
-// With fresh (for `request approve`) that report must be the one red relayed
+// With fresh (for `approve`) that report must be the one red relayed
 // in this very reading, accepted as the newest and no more than an hour old
 // (approveRefusal); without, the stored report will do, and a public host
-// that could not be read back is said on standard error, as `request list`
+// that could not be read back is said on standard error, as `requests`
 // says it, with exit status 1. It returns the request, the red and
 // that exit status, or the exit status of the refusal it printed and ok
 // false.
@@ -364,17 +442,23 @@ func (r *runner) requestOf(blue, id string, fresh bool) (q grant.Request, red re
 				return q, red, r.fail(why), false
 			}
 		}
+		var ids []string
 		for _, q := range p.report.Requests {
-			if q.ID == id {
-				return q, red, code, true
-			}
+			ids = append(ids, q.ID)
 		}
+		i, why := matchRequest(id, ids)
+		if why != "" {
+			return q, red, r.fail(why), false
+		}
+		return p.report.Requests[i], red, code, true
 	}
 	return q, red, r.fail(msgNoRequest), false
 }
 
-// cmdRequestApprove does what `name add` does with the request's values.
-func (r *runner) cmdRequestApprove(blue, id string) int {
+// cmdApprove does what `open` does with the request's values. After every
+// check that can refuse the request has passed it says what it would sign and,
+// unless skip (--yes), asks; only y or yes goes on.
+func (r *runner) cmdApprove(blue, id string, skip bool) int {
 	q, red, code, ok := r.requestOf(blue, id, true)
 	if !ok {
 		return code
@@ -400,7 +484,17 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 	if reason := judgeRequest(q, f); reason != "" {
 		return r.fail(msgReqNotValid + reason)
 	}
-	r.say("%s", approvingLine(q))
+	for _, line := range approvalLines(blue, q) {
+		r.say("%s", line)
+	}
+	if !skip {
+		io.WriteString(r.env.Stdout, msgQuestion)
+		if !isYes(r.readAnswer()) {
+			io.WriteString(r.env.Stdout, "\n")
+			r.warn(msgNotApproved)
+			return exitFail
+		}
+	}
 	if f.Under != nil {
 		return r.addFixed(q.Name, registry.NameOptions{Mode: q.Mode, Port: q.Port}, " by approval of request "+q.ID)
 	}
@@ -408,10 +502,20 @@ func (r *runner) cmdRequestApprove(blue, id string) int {
 	return r.addName(q.Name, blue, registry.NameOptions{Mode: q.Mode, Port: q.Port, Account: &acct}, " by approval of request "+q.ID)
 }
 
-// cmdRequestDismiss stops a request being shown. Dismissing twice is not an
+// readAnswer reads one line of standard input, through a size limit; "" at
+// the end of input or when there is no input.
+func (r *runner) readAnswer() string {
+	if r.env.Stdin == nil {
+		return ""
+	}
+	line, _ := bufio.NewReader(io.LimitReader(r.env.Stdin, 256)).ReadString('\n')
+	return line
+}
+
+// cmdDismiss stops a request being shown. Dismissing twice is not an
 // error. It works from the stored report when the public host cannot be read
 // back, and then says so and exits 1.
-func (r *runner) cmdRequestDismiss(blue, id string) int {
+func (r *runner) cmdDismiss(blue, id string) int {
 	q, _, code, ok := r.requestOf(blue, id, false)
 	if !ok {
 		return code
@@ -421,10 +525,10 @@ func (r *runner) cmdRequestDismiss(blue, id string) int {
 	} else if m == registry.RequestOther {
 		return r.fail(msgReqNotValid + reasonReused)
 	}
-	if err := r.reg.DismissRequest(blue, id, r.now()); err != nil {
+	if err := r.reg.DismissRequest(blue, q.ID, r.now()); err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("request dismiss " + blue + " " + id)
-	r.say("request %s dismissed", id)
+	r.logAction("request dismiss " + blue + " " + q.ID)
+	r.say("request %s dismissed", q.ID)
 	return code
 }

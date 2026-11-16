@@ -51,26 +51,6 @@ const (
 // lockFile is the file in the admin directory that a run holds locked.
 const lockFile = "lock"
 
-const usageText = `usage: portalgun [--dir <directory>] [--ssh <program>] [--resolver <https URL>] [--resolver-roots <PEM file>] [--signer file|tpm] [--tpm <device>] <command>
-  red init <red> <login> --zone <zone> [--push-host <host>] [--binary <path>] [--ssh-config <file>] [--wait <duration>] [--show]
-  red init <red> <ssh-destination> --zone <zone> --by-hand | --prepared <tunnel key>
-  red upgrade <red> <login> --binary <path> [--ssh-config <file>] [--show]
-  red show <red> | red list | red rm <red>
-  blue add <blue> --red <red> --pair <string> | blue rm <blue> | blue list
-  blue wildcard-account <blue> --account <line>
-  name add <name> --blue <blue> --mode open|link|key|link,key --port <port>|--socket <name> [--account <account>:<number>] [<key options>]
-  name add '*.<label>.<zone>' --blue <blue> --account <account>:<number> [--random <n> --ports <low>-<high>]
-  name add <name>.<label>.<zone> --mode open|link|key|link,key --port <port>|--socket <name> [<key options>]
-  name add --door --blue <blue> --mode open|link|key|link,key --port <port>|--socket <name> [<key options>]
-    <key options> (a mode that has key): --route <path> --methods <GET,POST,...> [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]
-  name verify <name> | name rm <name> | name list
-  link revoke --all <name> | key revoke --all <name>
-  push [<red>] | push --reset-clock | push --take-over [<red>]
-  request list [<red>] | request approve <blue> <id> | request dismiss <blue> <id>
-  status [<red>]
-  check [--notify <program>]
-`
-
 // Env is everything a run depends on, so that a test can supply it.
 type Env struct {
 	// Dir is the admin directory.
@@ -112,7 +92,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	signer := fs.String("signer", "", "")
 	tpm := fs.String("tpm", DefaultTPM, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() == 0 {
-		io.WriteString(stderr, usageText)
+		io.WriteString(stderr, groupedUsage())
 		return exitUsage
 	}
 	if !validSignerFlag(*signer) {
@@ -180,6 +160,11 @@ type parsed struct {
 	// local is true for an action that runs without the admin directory:
 	// it reads and changes nothing there.
 	local bool
+	// out is text for standard output with status 0 (`help`).
+	out string
+	// cmd names the command whose forms a usage error shows (L-1); empty
+	// shows the grouped usage.
+	cmd []string
 }
 
 func usageErr(msg string) parsed { return parsed{msg: msg} }
@@ -282,8 +267,16 @@ func (r *runner) logAction(text string) {
 func Run(ctx context.Context, env Env, args []string) int {
 	p := parseCommand(args)
 	if p.act == nil {
+		if p.out != "" {
+			io.WriteString(env.Stdout, p.out)
+			return exitOK
+		}
 		if p.msg == "" {
-			io.WriteString(env.Stderr, usageText)
+			if f := formsOf(p.cmd); f != "" {
+				io.WriteString(env.Stderr, f)
+			} else {
+				io.WriteString(env.Stderr, groupedUsage())
+			}
 		} else {
 			fmt.Fprintln(env.Stderr, "portalgun: "+p.msg)
 		}
@@ -319,65 +312,91 @@ func Run(ctx context.Context, env Env, args []string) int {
 	return r.finish(p.act(r))
 }
 
-// parseCommand reads the command word and the arguments after it.
+// parseCommand reads the command word and the arguments after it. A usage
+// error of a known command carries its words, so that its full forms are shown.
 func parseCommand(args []string) parsed {
 	if len(args) == 0 {
 		return usageErr("")
 	}
+	cmd := args[:1]
 	rest := args[1:]
+	var p parsed
 	switch args[0] {
+	case "help":
+		return parseHelp(rest)
 	case "push":
-		return parsePush(rest)
+		p = parsePush(rest)
 	case "status":
-		return parseStatus(rest)
+		p = parseStatus(rest)
 	case "check":
-		return parseCheck(rest)
-	case "link":
-		if len(rest) == 0 || rest[0] != "revoke" {
-			return usageErr("")
-		}
-		return parseLinkRevoke(rest[1:])
-	case "key":
-		if len(rest) == 0 || rest[0] != "revoke" {
-			return usageErr("")
-		}
-		return parseKeyRevoke(rest[1:])
-	case "request":
-		return parseRequest(rest)
-	case "red", "blue", "name":
+		p = parseCheck(rest)
+	case "verify":
+		p = parseOne(rest, cmdVerify)
+	case "close":
+		p = parseOne(rest, cmdClose)
+	case "list":
+		p = parseNoArgs(rest, cmdList)
+	case "open":
+		p = parseOpen(rest)
+	case "revoke":
+		p = parseRevoke(rest)
+	case "requests":
+		p = parseRequests(rest)
+	case "approve":
+		p = parseApprove(rest)
+	case "dismiss":
+		p = parseDismiss(rest)
+	case "gateway", "machine":
 		if len(rest) == 0 {
-			return usageErr("")
+			return parsed{cmd: cmd}
 		}
-		sub := args[0] + " " + rest[0]
-		rest = rest[1:]
+		cmd = args[:2]
+		sub, rest := args[0]+" "+rest[0], rest[1:]
 		switch sub {
-		case "red init":
-			return parseRedInit(rest)
-		case "red upgrade":
-			return parseRedUpgrade(rest)
-		case "red show":
-			return parseRedShow(rest)
-		case "red list":
-			return parseNoArgs(rest, cmdRedList)
-		case "red rm":
-			return parseOne(rest, cmdRedRm)
-		case "blue add":
-			return parseBlueAdd(rest)
-		case "blue rm":
-			return parseOne(rest, cmdBlueRm)
-		case "blue wildcard-account":
-			return parseBlueWildcardAccount(rest)
-		case "blue list":
-			return parseNoArgs(rest, cmdBlueList)
-		case "name add":
-			return parseNameAdd(rest)
-		case "name verify":
-			return parseOne(rest, cmdNameVerify)
-		case "name rm":
-			return parseOne(rest, cmdNameRm)
-		case "name list":
-			return parseNoArgs(rest, cmdNameList)
+		case "gateway add":
+			p = parseGatewayAdd(rest)
+		case "gateway upgrade":
+			p = parseGatewayUpgrade(rest)
+		case "gateway show":
+			p = parseGatewayShow(rest)
+		case "gateway list":
+			p = parseNoArgs(rest, cmdGatewayList)
+		case "gateway rm":
+			p = parseOne(rest, cmdGatewayRm)
+		case "machine add":
+			p = parseMachineAdd(rest)
+		case "machine rm":
+			p = parseOne(rest, cmdMachineRm)
+		case "machine list":
+			p = parseNoArgs(rest, cmdMachineList)
+		case "machine issuer-account":
+			p = parseIssuerAccount(rest)
+		case "machine wildcard":
+			p = parseMachineWildcard(rest)
+		default:
+			return parsed{cmd: args[:1]}
 		}
+	default:
+		return usageErr("")
+	}
+	if p.act == nil && p.msg == "" {
+		p.cmd = cmd
+	}
+	return p
+}
+
+// parseHelp reads `help [<command>]`: the grouped usage, or the full forms of
+// the command named, on standard output with status 0 (L-16). Words that name
+// no command are a usage error.
+func parseHelp(rest []string) parsed {
+	if len(rest) == 0 {
+		return parsed{out: groupedUsage()}
+	}
+	if len(rest) > 2 {
+		return usageErr("")
+	}
+	if f := formsOf(rest); f != "" {
+		return parsed{out: f}
 	}
 	return usageErr("")
 }

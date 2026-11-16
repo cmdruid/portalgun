@@ -162,7 +162,7 @@ func upgradeFailure(code int) string {
 	case setupConflict:
 		return "red's state on the host belongs to another zone or admin key" + unchanged
 	case upgradeNotPrepared:
-		return "refused: the host was not prepared by `red init`" + unchanged
+		return "refused: the host was not prepared by `gateway add`" + unchanged
 	case upgradeState:
 		return "the new portal-red could not read red's state on the host" + unchanged
 	case upgradeRolledBack:
@@ -180,14 +180,14 @@ type redUpgradeArgs struct {
 
 // upgradeTarget finds what `red upgrade` needs of a recorded red: the red,
 // the host its locked account is on, and the SSH key recorded for that
-// host. A red without them was not prepared by `red init`. A status other
+// host. A red without them was not prepared by `gateway add`. A status other
 // than exitOK is a refusal, already printed.
 func (r *runner) upgradeTarget(name string) (registry.Red, string, ssh.PublicKey, int) {
 	red, err := r.reg.GetRed(name)
 	if err != nil {
 		return registry.Red{}, "", nil, r.regErr(err)
 	}
-	const notPrepared = "refused: this gateway's host was not prepared by `red init`: its push destination or its recorded SSH key is missing; nothing was changed"
+	const notPrepared = "refused: this gateway's host was not prepared by `gateway add`: its push destination or its recorded SSH key is missing; nothing was changed"
 	h, ok := strings.CutPrefix(red.Destination, pushAccount+"@")
 	host, _, valid := parsePushHost(h)
 	if !ok || !valid || host != h {
@@ -260,7 +260,7 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 		for _, p := range paths {
 			r.say("differs from what this version installs: %s", p)
 		}
-		return r.fail("refused: the host's units or firewall rules are not the ones this version needs; `red init` must be run again, which also replaces the tunnel key and the SSH key; nothing was changed")
+		return r.fail("refused: the host's units or firewall rules are not the ones this version needs; `gateway add` must be run again, which also replaces the tunnel key and the SSH key; nothing was changed")
 	default:
 		return r.failHost(upgradeFailure(st.code), st)
 	}
@@ -275,7 +275,7 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	r.say("the new portal-red's SHA-256 is %s", s.sha256)
 	r.say("the service was restarted and answered through the locked account %d ms after the restart was asked for; it was down for at most that long", ans.downMs)
 	if ans.tunnelKey.String() != red.TunnelKey {
-		return r.fail("red's state on the host holds a tunnel key other than the one the registry records; the new portal-red is in place; the machines will not take this red until `red init` is run again")
+		return r.fail("red's state on the host holds a tunnel key other than the one the registry records; the new portal-red is in place; the machines will not take this red until `gateway add` is run again")
 	}
 	r.say("red's state holds the tunnel key the registry records; the machines reconnect by themselves")
 	return exitOK
