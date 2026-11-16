@@ -215,7 +215,11 @@ func (s *Store) add(asker grant.Account, spec Spec, oneDest bool, now time.Time,
 		}
 		if q.Account.UID == asker.UID {
 			mine++
-			if oneDest && (want.Port != 0 && q.Port == want.Port) || (want.Socket != "" && q.Socket == want.Socket) {
+			// No test can tell this grouping from the one without the outer
+			// parentheses through the exported API: only Add passes oneDest
+			// false, and Add never makes a request for a socket, so the
+			// socket clause is false there either way.
+			if oneDest && ((want.Port != 0 && q.Port == want.Port) || (want.Socket != "" && q.Socket == want.Socket)) {
 				return grant.Request{}, ErrNameAsked
 			}
 		}
