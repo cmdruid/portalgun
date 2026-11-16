@@ -488,7 +488,7 @@ func TestRequestUnderWildcard(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	r := w.must(0, "approve", "b1/"+reqID(1), "--yes")
-	if !strings.HasPrefix(r.out, strings.Join(approvalLines("b1", own), "\n")+"\n") ||
+	if !strings.HasPrefix(r.out, strings.Join(approvalLines("b1", own, 0), "\n")+"\n") ||
 		!strings.Contains(r.out, "The portal is active at once: its wildcard *.apps.example.test is active") ||
 		!strings.Contains(r.out, "gateway r1: accepted") {
 		t.Fatalf("%q", r.out)

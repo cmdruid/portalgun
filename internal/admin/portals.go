@@ -215,7 +215,7 @@ func parseOpen(rest []string) parsed {
 	}
 	machine := *on
 	if unlisted {
-		return parsed{act: func(r *runner) int { return r.addUnlisted(machine, o) }}
+		return parsed{act: func(r *runner) int { return r.addUnlisted(machine, o, "") }}
 	}
 	return parsed{act: func(r *runner) int { return r.openNamed(label, wildLabel, machine, o) }}
 }
@@ -340,7 +340,7 @@ func (r *runner) sayNextAccess(n registry.Name, machine string, owner *grant.Acc
 // format that the machine and its gateway read (R-2).
 func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 	if w, err := r.reg.WildcardFor(name); err == nil {
-		row := registry.Name{Name: name, Blue: w.Blue, Kind: registry.KindFixed, Mode: o.Mode, Door: o.Door, Account: o.Account}
+		row := registry.Name{Name: name, Blue: w.Blue, Kind: registry.KindFixed, Mode: o.Mode, Door: o.Door, Account: o.Account, RequestID: o.RequestID}
 		why, err := r.refuseNewNeed(w.Blue, row)
 		if err != nil {
 			return r.regErr(err)
@@ -366,6 +366,10 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 	}
 	r.logAction("open " + n.Name + " on " + b.Name + via)
 	if n.Door {
+		if n.RequestID != "" {
+			// Made by `approve` from an unlisted request (C-6).
+			r.say("opened %s", n.Name)
+		}
 		// On a line of its own, to copy.
 		r.say("%s", n.Name)
 	}
@@ -395,8 +399,10 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 // machine's wildcard, marked unlisted (K-54, K-55). The full name is printed
 // on a line of its own. The portal is of the account o names, or with none
 // named of the wildcard's account; a wildcard with no account leaves no
-// account to take (B-6).
-func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
+// account to take (B-6). `approve` makes an unlisted portal from a request
+// here too, with the request's account and identifier in o, and via after
+// the action it records.
+func (r *runner) addUnlisted(blueName string, o registry.NameOptions, via string) int {
 	w, err := r.reg.GetWildcard(blueName)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
@@ -432,7 +438,7 @@ func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 		return r.fail(msgNoRandomName)
 	}
 	o.Door = true
-	return r.addFixed(name, o, "")
+	return r.addFixed(name, o, via)
 }
 
 // cmdVerify is `verify`: the argument is a full name, or a prefix of exactly

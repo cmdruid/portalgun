@@ -386,7 +386,8 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 // random entry with its names and the wildcard's port block. A static name
 // carries its account. A fixed name carries none, except an unlisted portal
 // when own is set: a grant of format 2 carries every unlisted portal's own
-// account (B-1, B-2); in one of format 1 each is its wildcard's. Only active
+// account (B-1, B-2), and the request an unlisted portal was made from, if
+// any (R-3); in one of format 1 each is its wildcard's. Only active
 // names are in a grant, and the wildcard is one of them only once verified.
 func grantEntries(act []registry.Name, own bool) (entries []grant.Entry, wildcard string, account *grant.Account) {
 	entries = make([]grant.Entry, 0, len(act))
@@ -416,6 +417,9 @@ func grantEntries(act []registry.Name, own bool) (entries []grant.Entry, wildcar
 			if n.Account != nil && (n.Kind == registry.KindStatic || own && n.Door) {
 				a := *n.Account
 				e.Account = &a
+			}
+			if own && n.Door {
+				e.Request = n.RequestID
 			}
 			entries = append(entries, e)
 		}
