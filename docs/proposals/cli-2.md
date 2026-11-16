@@ -301,3 +301,39 @@ and their verified state are kept; accounts and requests are dropped).
   is tied to one name.
 - **Built after the cut**, as a small addition on the cleaned base, not as
   part of the deletion.
+
+## Changes after the second review (2026-11-16) — these override the text above
+
+- **Keys in the grant are sound.** Each key is listed with a random
+  identifier, the hash of the key under a tag of its own, an optional
+  expiry and its payload. Hashes and identifiers are unique across a
+  grant. Blue keeps nothing of its own for keys.
+- **Links need more than the sketch said.** A link that was used up must
+  stay used up while the grant still lists it, also after blue restarts or
+  loses its links file. So: blue keeps a record of each link's uses, by the
+  token's hash, until the link's own expiry; each link in the grant says
+  which grant first listed it; when blue's record of links is missing while
+  it knows links existed, it refuses every link older than that moment; a
+  machine paired again ends all its links. A link's fields never change: a
+  change is a new link. A link stays listed until its sessions can no
+  longer exist, and removing it ends them; ending all links of a portal is
+  removing them all (the generation number goes).
+- **Sizes.** The sketch's limits do not fit: with a 256-byte payload,
+  sixteen keys and sixteen links on each of forty portals would be about
+  900,000 bytes against 256,000. Either a pool of credentials for the whole
+  machine (about 190 with payloads of 256 bytes, about 300 with 128), with
+  a cap for each portal, measured by the admin before it signs; or small
+  fixed numbers for each portal.
+- **Ending a key without the gateway's help** is what is lost. Proposed:
+  the grant says until when its keys, links and sessions are good, a short
+  time after it was signed; public portals keep the grant's ordinary life.
+  A gateway that withholds grants then keeps an ended key alive for that
+  short time at most. The cost: the admin host must sign and push on a
+  timer more often than that time, or key and link portals stop. `check`
+  fails when a machine has not taken up the newest grant an hour after a
+  push. The last resort stays stopping blue.
+- **The wildcard portal** (built after the cut): the gateway pipes exactly
+  one label under a wildcard portal's label; its per-name limits count the
+  label as one name; a key is good for every name under the label; the
+  rule for an issuer of its own becomes "a label under its own issuer
+  holds unlisted portals only, or exactly one wildcard portal".
