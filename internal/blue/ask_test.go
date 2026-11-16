@@ -221,7 +221,14 @@ func TestAskDoorShapeSameAnswer(t *testing.T) {
 	answer := func(n string) (string, error) {
 		before := len(w.log.all())
 		_, err := w.blue.Ask(ownerUID, AskSpec{Name: mustName(t, n), Port: 8080, Mode: grant.ModeLink})
-		l := w.log.all()[before:]
+		// Other work of blue (a report being sent) may log in the same
+		// moment: only the refusal's own lines are compared.
+		var l []string
+		for _, line := range w.log.all()[before:] {
+			if strings.Contains(line, "request refused") {
+				l = append(l, line)
+			}
+		}
 		if len(l) != 1 {
 			t.Fatalf("%s: logged %q", n, l)
 		}
