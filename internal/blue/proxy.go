@@ -43,9 +43,9 @@ const (
 	ruleBadAnswer   = "service answer refused"
 	ruleServiceWait = "service did not answer in time"
 	ruleBusy        = "too many requests in flight"
-	// ruleOwner: the connection to a socket was refused by the look at its
-	// file (socketDialer; the log gives the reason).
-	ruleOwner = "connection not accepted by the name's account"
+	// ruleSocket: the connection to a socket was refused by the walk of
+	// its path or could not be made (socketDialer; the log gives the word).
+	ruleSocket = "socket refused"
 )
 
 var (
@@ -62,11 +62,12 @@ var (
 	errBodyEnded = errors.New("blue: request body read after the request ended")
 )
 
-// ownerRefusal is the dial's error for a connection to a socket that the
-// rule refused (socketDialer): reason is one of its fixed words.
-type ownerRefusal struct{ reason string }
+// socketRefusal is the dial's error for a connection to a socket that was
+// refused or could not be made (socketDialer): word is one of grant's fixed
+// words.
+type socketRefusal struct{ word string }
 
-func (e *ownerRefusal) Error() string { return "blue: the connection is not the name's account's" }
+func (e *socketRefusal) Error() string { return "blue: the socket refused" }
 
 // handler applies the request rules and forwards what passes.
 type handler struct {
@@ -122,7 +123,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	// The owner is the one the request was routed by (view.lookup): the
 	// dialer judges the connection by it, never by the grant read again.
-	t := target{port: d.port, socket: d.socket, name: name, websocket: up == upgradeWebSocket, owner: d.owner, owned: d.owned}
+	t := target{port: d.port, socket: d.socket, name: name, websocket: up == upgradeWebSocket}
 	// A link name's own paths and its sessions (SPEC §6). An open name's
 	// traffic is untouched: there /.portalgun/ is a path like any other.
 	// A connection given up to a WebSocket has been closed by the proxy
@@ -423,9 +424,9 @@ type forwarder struct {
 	// sockets opens and judges each connection to a socket (socketDialer).
 	// Its zero value refuses every one.
 	sockets socketDialer
-	// ownerRefused, if set, is told of each request refused by that
-	// judgement, after it is answered (machine.ownerRefused: the alarms).
-	ownerRefused func(name names.Name, reason string)
+	// socketRefused, if set, is told of each request whose socket refused,
+	// after it is answered (portal.socketRefused: the gated log line).
+	socketRefused func(name names.Name, word string)
 }
 
 // target is where a request that passed the rules goes.
@@ -435,10 +436,6 @@ type target struct {
 	socket    string
 	name      names.Name
 	websocket bool
-	// owner is the account whose service alone may accept the request's
-	// connection, if owned (dest.owner).
-	owner uint32
-	owned bool
 	// session is the live session a request on a link name came with, or
 	// nil on an open name.
 	session *link.Session
@@ -490,42 +487,33 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 		// The address handed in is ignored: blue dials the literal
 		// loopback address and the entry's port, never a name.
 		//
-		// A socket's file is judged here, inside the dial, and a connection
-		// is opened within its own limit (two seconds; the transport does
-		// not cancel a dial when the request goes, so the request's context
-		// cannot be relied on). The transport writes nothing on a
-		// connection before its dial returns, and upstream is plain
-		// HTTP/1.1, with no preface. That this judges every request rests
-		// on DisableKeepAlives below: a connection is dialled for one
+		// A socket's path is walked and judged here, inside the dial, and a
+		// connection is opened within its own limit (two seconds; the
+		// transport does not cancel a dial when the request goes, so the
+		// request's context cannot be relied on). The transport writes
+		// nothing on a connection before its dial returns, and upstream is
+		// plain HTTP/1.1, with no preface. That this judges every request
+		// rests on DisableKeepAlives below: a connection is dialled for one
 		// request and never handed to another, and the transport retries a
 		// request only on a reused connection, which there never is
 		// (TestForwarderKeepsNoConnection).
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var c net.Conn
-			var why string
 			if ex := exchangeFrom(ctx); ex != nil && ex.socket != "" {
-				// A socket's file is judged first (socketDialer.open).
-				c, why = f.sockets.open(ctx, ex.socket, ex.owner, ex.owned)
-				if why == sockReasonMissing {
-					why = reasonNoTaker
-				}
-			} else {
-				port, ok := portFrom(ctx)
-				if !ok {
-					return nil, errNoPort
-				}
-				c = f.dialPort(ctx, port)
+				// The socket's path is walked first (socketDialer.open).
+				c, word := f.sockets.open(ctx, ex.socket)
 				if c == nil {
-					why = reasonNoTaker
+					return nil, &socketRefusal{word: word}
 				}
-			}
-			switch {
-			case c != nil:
 				return c, nil
-			case why == reasonNoTaker:
-				return nil, errUnreachable
 			}
-			return nil, &ownerRefusal{reason: why}
+			port, ok := portFrom(ctx)
+			if !ok {
+				return nil, errNoPort
+			}
+			if c := f.dialPort(ctx, port); c != nil {
+				return c, nil
+			}
+			return nil, errUnreachable
 		},
 		// Pass bodies through as the service sent them.
 		DisableCompression: true,
@@ -760,13 +748,12 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 		panic(http.ErrAbortHandler)
 	case r.Context().Err() != nil:
 		// The client has gone: there is nobody to answer.
-	case errors.As(err, new(*ownerRefusal)):
-		var ref *ownerRefusal
+	case errors.As(err, new(*socketRefusal)):
+		var ref *socketRefusal
 		errors.As(err, &ref)
-		f.log.Warn("request refused: its socket was not the name's account's", "name", ex.name.String(), "reason", ref.reason)
-		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleOwner)
-		if f.ownerRefused != nil {
-			f.ownerRefused(ex.name, ref.reason)
+		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleSocket)
+		if f.socketRefused != nil {
+			f.socketRefused(ex.name, ref.word)
 		}
 	case isServiceWait(err):
 		f.refuse(w, r, ex.name, http.StatusGatewayTimeout, bodyGatewayTimeout, ruleServiceWait)
@@ -835,10 +822,6 @@ func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target, own 
 	}()
 	f.proxy.ServeHTTP(w, out)
 }
-
-// reasonNoTaker is the reason of a connection that nothing took: a fixed
-// word.
-const reasonNoTaker = "nothing takes connections on the port"
 
 // defaultConnectWait is how long the opening of a connection to a service
 // may take when nothing else is given.

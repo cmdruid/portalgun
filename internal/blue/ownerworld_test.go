@@ -61,7 +61,7 @@ type ownerWorld struct {
 
 func ownerConfig(w *ownerWorld) func(*Config) {
 	return func(c *Config) {
-		c.UID = func() uint32 { return selfUID }
+		c.OwnUID = selfUID
 		c.AccountFile = func() ([]byte, error) { return []byte(ownerPasswd()), nil }
 		withAlarm(w.sink)(c)
 		c.ReportSoon = 10 * time.Millisecond

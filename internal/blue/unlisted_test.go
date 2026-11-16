@@ -113,7 +113,7 @@ func TestUnlistedOwnerManages(t *testing.T) {
 // the overview names the portal's own account as its owner.
 func TestUnlistedRefusalsAlike(t *testing.T) {
 	f := startFixture(t, fixtureOpts{config: func(c *Config) {
-		c.UID = func() uint32 { return selfUID }
+		c.OwnUID = selfUID
 		c.AccountFile = func() ([]byte, error) { return []byte(passwdSample), nil }
 	}})
 	f.sendAccepted(t, []grant.Entry{doorEntry(grant.ModeLinkKey, 8080, &doorAcct)}, asFormat(&wildAcct))
@@ -187,7 +187,7 @@ func TestUnlistedOwnerJudged(t *testing.T) {
 // as its own account's; blue accepts it and answers without failing.
 func TestNilWildcardAccount(t *testing.T) {
 	f := startFixture(t, fixtureOpts{config: func(c *Config) {
-		c.UID = func() uint32 { return selfUID }
+		c.OwnUID = selfUID
 		c.AccountFile = func() ([]byte, error) { return []byte(passwdSample), nil }
 	}})
 	f.sendAccepted(t, []grant.Entry{doorEntry(grant.ModeLink, 8080, &doorAcct)}, asFormat(nil))
@@ -246,7 +246,7 @@ func TestUnlistedKeepsKeysAndLinks(t *testing.T) {
 		t.Fatal("the first grant is not format 1")
 	}
 	k := w.newKey(t, doorFixed, 0, "")
-	m, err := w.blue.NewLink(w.socks.me, mustName(t, doorFixed), link.DefaultOptions())
+	m, err := w.blue.NewLink(selfUID, mustName(t, doorFixed), link.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}

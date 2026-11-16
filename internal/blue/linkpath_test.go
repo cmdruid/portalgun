@@ -102,7 +102,7 @@ func startLinks(t *testing.T, more func(*fixtureOpts)) *linkWorld {
 	t.Cleanup(srv.Close)
 	port := servicePort(t, srv)
 	o := fixtureOpts{config: func(c *Config) {
-		c.UID = func() uint32 { return selfUID }
+		c.OwnUID = selfUID
 		c.AccountFile = func() ([]byte, error) { return []byte(*w.accounts.Load()), nil }
 		c.ReportSoon = 10 * time.Millisecond
 	}}
@@ -826,7 +826,7 @@ func TestLinksSurviveRestart(t *testing.T) {
 	srv := httptest.NewServer(svc)
 	t.Cleanup(srv.Close)
 	cfg := func(o *fixtureOpts) {
-		o.config = func(c *Config) { c.UID = func() uint32 { return selfUID } }
+		o.config = func(c *Config) { c.OwnUID = selfUID }
 	}
 	port := servicePort(t, srv)
 	e := static(linkHost, grant.ModeLink, port)
@@ -873,7 +873,7 @@ func TestLinksFileNotValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := s.start(testutil.NewClock(time.Now()), func(o *fixtureOpts) {
-		o.config = func(c *Config) { c.UID = func() uint32 { return selfUID } }
+		o.config = func(c *Config) { c.OwnUID = selfUID }
 	})
 	if f.log.count("the links file is not valid; starting with no links") != 1 {
 		t.Fatal("the file that does not decode is not logged")

@@ -185,7 +185,7 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 	if raised(w.log, alarmMemory, memoryUnsaved) != 1 {
 		t.Fatalf("not alarmed: %q", w.log.all())
 	}
-	if _, err := w.blue.NewKey(w.socks.me, name, 0, ""); !errors.Is(err, ErrKeyNotSaved) {
+	if _, err := w.blue.NewKey(selfUID, name, 0, ""); !errors.Is(err, ErrKeyNotSaved) {
 		t.Fatalf("NewKey while nothing can be saved: %v", err)
 	}
 
@@ -224,7 +224,7 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 		t.Fatal("the restarted blue does not hold the grant recorded once saving worked")
 	}
 	refused("a key ended, after a restart")
-	if ks, err := w.blue.Keys(w.socks.me, name); err != nil || len(ks) != 0 {
+	if ks, err := w.blue.Keys(selfUID, name); err != nil || len(ks) != 0 {
 		t.Fatalf("keys after the restart: %v, %v", ks, err)
 	}
 }

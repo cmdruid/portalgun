@@ -224,8 +224,16 @@ type keyAdmission struct {
 	names map[names.Name]*keySlots
 	// noKey keeps, for each name, what the refusals of requests without a
 	// live key keep to be logged at most once every busyLogEvery
-	// (noKeyRefused): at most maxNoKeyNames names at once.
-	noKey map[names.Name]*logEvery
+	// (noKeyRefused).
+	noKey nameLogGate
+}
+
+// nameLogGate is the per-name log gate: it keeps, for each name, what its
+// refusals of one kind keep to be logged at most once every busyLogEvery,
+// for at most maxNoKeyNames names at once. Its zero value is ready.
+type nameLogGate struct {
+	mu    sync.Mutex
+	names map[names.Name]*logEvery
 }
 
 // logEvery is when a name's refusals were last logged, and how many since.
@@ -242,27 +250,33 @@ type logEvery struct {
 const maxNoKeyNames = 1024
 
 // noKeyRefused says whether a refusal of a request on name without a live
-// key is to be logged at now: the first of a name, and then one every
-// busyLogEvery, with how many were not logged before it.
+// key is to be logged at now (nameLogGate.due).
 func (a *keyAdmission) noKeyRefused(name names.Name, now time.Time) (bool, uint64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.noKey[name]
+	return a.noKey.due(name, now)
+}
+
+// due says whether a refusal of name is to be logged at now: the first of a
+// name, and then one every busyLogEvery, with how many were not logged
+// before it.
+func (g *nameLogGate) due(name names.Name, now time.Time) (bool, uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.names[name]
 	if s == nil {
-		if a.noKey == nil {
-			a.noKey = map[names.Name]*logEvery{}
+		if g.names == nil {
+			g.names = map[names.Name]*logEvery{}
 		}
-		if len(a.noKey) >= maxNoKeyNames {
-			for n, o := range a.noKey {
+		if len(g.names) >= maxNoKeyNames {
+			for n, o := range g.names {
 				if o.unlogged == 0 && now.Sub(o.logged) >= busyLogEvery {
-					delete(a.noKey, n)
+					delete(g.names, n)
 				}
 			}
 		}
-		if len(a.noKey) >= maxNoKeyNames {
+		if len(g.names) >= maxNoKeyNames {
 			return false, 0
 		}
-		a.noKey[name] = &logEvery{logged: now}
+		g.names[name] = &logEvery{logged: now}
 		return true, 0
 	}
 	if now.Sub(s.logged) >= busyLogEvery {

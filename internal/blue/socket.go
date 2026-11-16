@@ -2,302 +2,209 @@ package blue
 
 import (
 	"context"
-	"errors"
-	"io"
-	"io/fs"
 	"net"
-	"os"
-	"syscall"
+	"sync"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/sockpath"
 )
 
-// A Unix socket as a destination (SPEC §6, "Proposed for phase K"): the
-// admin names a socket, one label, that stands for <name>.sock in blue's
-// directory of sockets. The directory is judged with the account files
-// (socketDirOf) when blue starts, when a grant first brings a socket entry,
-// and with the account file's look every AccountsEvery; while it does not
-// pass, every request to a socket destination is refused and "owner unknown"
-// is raised (standing rule 8: a check that cannot be made refuses). Every
-// connection to a socket is judged before a byte is sent on it
-// (socketDialer.open): the file, then the kernel's word on who accepted.
+// A Unix socket as a destination (SPEC §6, "Proposed for phase N"): the
+// admin names a socket by its absolute path. Every connection to it is made
+// only after its path is walked and judged (sockpath.Open), and to the file
+// the walk opened, through /proc/self/fd (sockpath.Opened.Connect), never
+// by its path. Every SocketsEvery, and at each grant accepted, every socket
+// path of the grant in force is walked without connecting, for the word the
+// report carries (socketsPass). Nothing raises an alarm: a refusal is
+// answered 502 and logged with its word, at most once every busyLogEvery
+// for a name.
 
-// The group file (SPEC §6: the socket group has no member but blue's
-// account).
-const groupFilePath = "/etc/group"
+// defaultSocketsEvery is SocketsEvery's default.
+const defaultSocketsEvery = time.Minute
 
-// The reasons a connection to a socket is refused, for the log; fixed
-// words, never a path or a name.
-const (
-	// sockReasonDir: the directory of sockets did not pass at its last
-	// look, or has not been looked at. Raises "owner unknown".
-	sockReasonDir = "the directory of sockets cannot be used"
-	// sockReasonNoOwner: the name has no account, and a socket's owner
-	// must be named.
-	sockReasonNoOwner = "the name has no account to own its socket"
-	// sockReasonMissing: no file of the socket's name; refused as a port
-	// that nothing takes connections on.
-	sockReasonMissing = "no such socket"
-	// sockReasonUnread: the file cannot be looked at. Raises "owner
-	// unknown".
-	sockReasonUnread       = "the socket cannot be looked at"
-	sockReasonNotSocket    = "the file is not a socket"
-	sockReasonNotYours     = "socket is not the name's account's"
-	sockReasonGroup        = "socket is not in the directory's group"
-	sockReasonOpenToOthers = "socket open to others"
-	sockReasonSpecialBits  = "socket has a set-id or sticky bit"
-	sockReasonClosedToBlue = "socket closed to blue"
-)
-
-// socketDir is what blue knows of its directory of sockets at its last
-// look: whether it passed, the directory's group, which every socket in it
-// must have, and, if it did not pass, a fixed reason. Once published it is
-// never changed.
-type socketDir struct {
-	ok     bool
-	gid    uint32
-	reason string
+// socketsEvery is Config.SocketsEvery, with its default.
+func (c Config) socketsEvery() time.Duration {
+	return orDefault(c.SocketsEvery, defaultSocketsEvery)
 }
 
-// socketDirOf is the rule for the directory of sockets and the account
-// files (SPEC §6, "Proposed for phase K"): the directory's own facts (dir,
-// read with lstat; lstatErr if they could not be read) must pass
-// sockpath.CheckDir as blue's (self) with the directory's group; the
-// account file (passwd) and the group file must have been read; blue's
-// account must have a name (accountNamed); and the group must have no
-// member but blue's account (sockpath.CheckGroup); and the kernel's
-// fs.protected_symlinks (symlinks, symlinksOK false if it could not be
-// read) must be 1 (sockpath.CheckProtectedSymlinks, SPEC §6, "Proposed for
-// phase M"), since a connection to a socket follows a link put in the
-// file's place after it was looked at. It returns the directory's group
-// with ok, or a fixed reason. It is a pure function.
-func socketDirOf(dir sockpath.Facts, lstatErr error, passwd []byte, passwdOK bool, group []byte, groupOK bool, symlinks []byte, symlinksOK bool, self uint32) socketDir {
-	switch {
-	case lstatErr != nil:
-		return socketDir{reason: "the directory of sockets cannot be looked at"}
-	case !passwdOK || !groupOK:
-		return socketDir{reason: "the account files cannot be read"}
-	}
-	if err := sockpath.CheckDir(dir, self, dir.GID); err != nil {
-		// sockpath's refusals are fixed sentences that name nothing.
-		return socketDir{reason: err.Error()}
-	}
-	name, ok := accountNamed(passwd, self)
-	if !ok {
-		return socketDir{reason: "blue's account cannot be named"}
-	}
-	if err := sockpath.CheckGroup(passwd, group, dir.GID, name, self); err != nil {
-		return socketDir{reason: err.Error()}
-	}
-	if err := sockpath.CheckProtectedSymlinks(symlinks, symlinksOK); err != nil {
-		return socketDir{reason: err.Error()}
-	}
-	return socketDir{ok: true, gid: dir.GID}
+// socketWords is what blue last found of the way to one socket: the word
+// of the last walk of its path, and of the last connection to it since blue
+// started ("" if there was none). Words are grant's fixed words.
+type socketWords struct {
+	path, connect string
 }
 
-// socketFileReason is the reason for a refusal of sockpath.CheckFile: one
-// of the fixed words above.
-func socketFileReason(err error) string {
-	switch {
-	case errors.Is(err, sockpath.ErrNotSocket):
-		return sockReasonNotSocket
-	case errors.Is(err, sockpath.ErrOwner):
-		return sockReasonNotYours
-	case errors.Is(err, sockpath.ErrGroup):
-		return sockReasonGroup
-	case errors.Is(err, sockpath.ErrOpenToOthers):
-		return sockReasonOpenToOthers
-	case errors.Is(err, sockpath.ErrSpecialBits):
-		return sockReasonSpecialBits
-	case errors.Is(err, sockpath.ErrClosedToBlue):
-		return sockReasonClosedToBlue
-	}
-	return sockReasonNotSocket
+// socketState is what blue knows of the sockets the grant in force leads
+// to, by path, and the per-name gate of its log lines of refusals.
+type socketState struct {
+	mu sync.Mutex
+	// words holds each socket path of the grant in force; a path the
+	// grant no longer has is forgotten at the next pass.
+	words map[string]socketWords
+	// said is the path word the log last gave for each name.
+	said map[string]string
+	// refusals gates the log line of each refused connection, by name.
+	refusals nameLogGate
 }
 
-// socketsDir is Config.SocketDir, with its default.
-func (c Config) socketsDir() string {
-	if c.SocketDir == "" {
-		return sockpath.DefaultDir
-	}
-	return c.SocketDir
+// socketWordsOf is what blue last found of the socket at path.
+func (p *portal) socketWordsOf(path string) socketWords {
+	s := &p.sockets
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.words[path]
 }
 
-// readGroupFile reads /etc/group as readAccountFile reads /etc/passwd.
-func readGroupFile() ([]byte, error) {
-	f, err := os.OpenFile(groupFilePath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, err
+// recordConnect records word as the last connection's to the socket at
+// path, and, if word is a walk's, as its path's too: the walk at the
+// connection saw it so. A change is reported soon.
+func (p *portal) recordConnect(path, word string) {
+	s := &p.sockets
+	s.mu.Lock()
+	if s.words == nil {
+		s.words = map[string]socketWords{}
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxAccountFile+1))
-	if err != nil {
-		return nil, err
+	was := s.words[path]
+	w := was
+	w.connect = word
+	if grant.PathWord(word) {
+		w.path = word
 	}
-	if len(b) > maxAccountFile {
-		return nil, errors.New("blue: the group file is too large")
+	s.words[path] = w
+	s.mu.Unlock()
+	if w != was {
+		p.nudgeReport()
 	}
-	return b, nil
 }
 
-// maxProtectedSymlinks is the most blue reads of the kernel's setting: a
-// digit and a newline, with room to spare.
-const maxProtectedSymlinks = 64
-
-// readProtectedSymlinks reads the kernel's fs.protected_symlinks from
-// sockpath.ProtectedSymlinksPath, with a small limit.
-func readProtectedSymlinks() ([]byte, error) {
-	f, err := os.Open(sockpath.ProtectedSymlinksPath)
-	if err != nil {
-		return nil, err
+// socketsLoop runs socketsPass every SocketsEvery until ctx ends. Run runs
+// one pass before it serves, and starts this loop after.
+func (p *portal) socketsLoop(ctx context.Context) {
+	t := time.NewTicker(p.cfg.socketsEvery())
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		p.socketsPass()
 	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, maxProtectedSymlinks))
 }
 
-// protectedSymlinks reads the kernel's fs.protected_symlinks, by
-// Config.ProtectedSymlinks or from the kernel, and says whether it could.
-func (p *portal) protectedSymlinks() ([]byte, bool) {
-	read := p.cfg.ProtectedSymlinks
-	if read == nil {
-		read = readProtectedSymlinks
-	}
-	b, err := read()
-	if err != nil {
-		return nil, false
-	}
-	return b, true
-}
-
-// readGroups reads the group file, by Config.GroupFile or from /etc/group,
-// and says whether it could.
-func (p *portal) readGroups() ([]byte, bool) {
-	read := p.cfg.GroupFile
-	if read == nil {
-		read = readGroupFile
-	}
-	b, err := read()
-	if err != nil {
-		return nil, false
-	}
-	return b, true
-}
-
-// hasSocket reports whether g has an entry whose destination is a socket.
-func hasSocket(g *grant.Grant) bool {
-	if g == nil {
-		return false
-	}
-	for i := range g.Entries {
-		if g.Entries[i].Socket != "" {
-			return true
+// socketsPass walks the path of every socket the grant in force leads to,
+// without connecting (sockpath.Open, then Close), and records its word;
+// paths the grant no longer has are forgotten. A name whose path word
+// changed is logged with the new word: its name and the word, never the
+// path.
+func (p *portal) socketsPass() {
+	g := p.inForce()
+	byPath := map[string][]string{}
+	for _, n := range servedNames(g) {
+		if e, ok := lookupServed(g, n); ok && e.Socket != "" {
+			byPath[e.Socket] = append(byPath[e.Socket], n.String())
 		}
 	}
-	return false
+	found := make(map[string]string, len(byPath))
+	for path := range byPath {
+		o, w := sockpath.Open(path, p.own)
+		if o != nil {
+			o.Close()
+		}
+		found[path] = w
+	}
+	s := &p.sockets
+	s.mu.Lock()
+	next := make(map[string]socketWords, len(found))
+	changed := len(found) != len(s.words)
+	for path, w := range found {
+		next[path] = socketWords{path: w, connect: s.words[path].connect}
+		changed = changed || s.words[path].path != w
+	}
+	s.words = next
+	said := make(map[string]string)
+	type change struct{ name, word string }
+	var changes []change
+	for path, ns := range byPath {
+		for _, n := range ns {
+			if s.said[n] != found[path] {
+				changes = append(changes, change{n, found[path]})
+			}
+			said[n] = found[path]
+		}
+	}
+	s.said = said
+	s.mu.Unlock()
+	if changed {
+		p.nudgeReport()
+	}
+	for _, c := range changes {
+		if c.word == grant.WordOK {
+			p.log.Info("socket path passes", "name", c.name)
+			continue
+		}
+		p.log.Warn("socket path refused", "name", c.name, "word", c.word)
+	}
 }
 
-// socketsLook looks at the directory of sockets and the account files
-// (socketDirOf), with passwd the account file as just read, and publishes
-// what it found. What it found is logged, by its fixed reason, when it
-// differs from what the log last said and the grant last accepted has a
-// socket entry: a machine that has no socket destination is not told about
-// a directory it does not use.
-func (p *portal) socketsLook(passwd []byte, passwdOK bool) {
-	facts, lerr := sockpath.Lstat(p.cfg.socketsDir())
-	group, groupOK := p.readGroups()
-	symlinks, symlinksOK := p.protectedSymlinks()
-	next := socketDirOf(facts, lerr, passwd, passwdOK, group, groupOK, symlinks, symlinksOK, p.selfUID())
-	p.sockDir.Store(&next)
-	p.judge.Lock()
-	said := p.sockSaid
-	tell := hasSocket(p.accepted) && (said == nil || *said != next)
-	if tell {
-		p.sockSaid = &next
+// socketRefused logs a connection to name's socket refused with word, at
+// most once every busyLogEvery for the name, with how many were not logged
+// before it.
+func (p *portal) socketRefused(name names.Name, word string) {
+	if due, unlogged := p.sockets.refusals.due(name, time.Now()); due {
+		p.log.Warn("socket refused", "name", name.String(), "word", word, "not_logged", unlogged)
 	}
-	p.judge.Unlock()
-	if !tell {
-		return
-	}
-	if next.ok {
-		p.log.Info("the directory of sockets passes; socket destinations are served")
-		return
-	}
-	p.log.Warn("the directory of sockets does not pass; no socket destination is served", "reason", next.reason)
 }
 
-// socketDialer opens connections to the sockets of blue's directory, and
-// judges each before it is returned. Its pieces are given by its caller: the
-// directory and what blue knows of it, the look at a file, and the opening
-// of a connection.
+// socketDialer opens connections to sockets, each only after its path
+// passed the rule, and records the word of each attempt.
 type socketDialer struct {
-	path        string
-	dir         func() *socketDir
-	lstat       func(path string) (sockpath.Facts, error)
-	dial        func(ctx context.Context, path string) (net.Conn, error)
+	// own is what the rule knows of blue; nil refuses every connection.
+	own *sockpath.Own
+	// connectWait is how long a connection may take to open; zero means
+	// defaultConnectWait.
 	connectWait time.Duration
+	// record, if set, is told of each attempt's word, by path.
+	record func(path, word string)
 }
 
 // open is the rule of a connection to a socket (SPEC §6, "Proposed for
-// phase K"), at every connection and before a byte is sent: the directory
-// passed at its last look (sockReasonDir); the name has an owner
-// (sockReasonNoOwner); the file of the socket's name, looked at without
-// following a link, is a socket of the owner's, in the directory's group,
-// open to its group and closed to others (sockpath.CheckFile); and the
-// connection opens within the dialer's connectWait. It returns the
-// connection with nothing sent on it, or nil and the reason.
-func (s socketDialer) open(ctx context.Context, name string, owner uint32, owned bool) (net.Conn, string) {
-	var d *socketDir
-	if s.dir != nil {
-		d = s.dir()
+// phase N", N-25 and N-26), at every connection and before a byte is sent:
+// the walk of path passes (sockpath.Open), and the file it opened takes
+// the connection through /proc/self/fd within connectWait
+// (sockpath.Opened.Connect). Every descriptor of the walk is closed before
+// it returns. It returns the connection with nothing sent on it and
+// grant.WordOK, or nil and the word.
+func (s socketDialer) open(ctx context.Context, path string) (net.Conn, string) {
+	c, word := s.connect(ctx, path)
+	if s.record != nil {
+		s.record(path, word)
 	}
-	if d == nil || !d.ok {
-		return nil, sockReasonDir
+	return c, word
+}
+
+func (s socketDialer) connect(ctx context.Context, path string) (net.Conn, string) {
+	if s.own == nil {
+		return nil, grant.WordFailed
 	}
-	if !owned {
-		return nil, sockReasonNoOwner
+	o, word := sockpath.Open(path, *s.own)
+	if o == nil {
+		return nil, word
 	}
-	path, ok := sockpath.File(s.path, name)
-	if !ok {
-		return nil, sockReasonDir
-	}
-	f, err := s.lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, sockReasonMissing
-	case err != nil:
-		return nil, sockReasonUnread
-	}
-	if err := sockpath.CheckFile(f, owner, d.gid); err != nil {
-		return nil, socketFileReason(err)
-	}
+	defer o.Close()
 	wait := s.connectWait
 	if wait <= 0 {
 		wait = defaultConnectWait
 	}
 	dctx, cancel := context.WithTimeout(ctx, wait)
-	c, err := s.dial(dctx, path)
-	cancel()
-	if err != nil {
-		return nil, reasonNoTaker
-	}
-	return c, ""
+	defer cancel()
+	return o.Connect(dctx)
 }
 
-// dialUnix connects to the socket at path, as the forwarder does.
-func dialUnix(ctx context.Context, path string) (net.Conn, error) {
-	var d net.Dialer
-	return d.DialContext(ctx, "unix", path)
-}
-
-// socketDialer is the forwarder's socketDialer: the configured directory
-// and what blue last found of it, a real lstat and a real connection.
+// socketDialer is the forwarder's socketDialer: blue's own facts, and the
+// record of each attempt.
 func (p *portal) socketDialer() socketDialer {
-	return socketDialer{
-		path:  p.cfg.socketsDir(),
-		dir:   p.sockDir.Load,
-		lstat: sockpath.Lstat,
-		dial:  dialUnix,
-	}
+	return socketDialer{own: &p.own, record: p.recordConnect}
 }

@@ -96,7 +96,7 @@ func TestKeysSurviveRestart(t *testing.T) {
 	w.sendAccepted(t, w.entries(w.socks.me), nil)
 	kept := w.newKey(t, keyPort, 0, "kept")
 	gone := w.newKey(t, keyPort, 0, "gone")
-	if v, err := w.blue.RevokeKey(w.socks.me, mustName(t, keyPort), gone.ID); err != nil || !v.Saved || v.Keys != 1 {
+	if v, err := w.blue.RevokeKey(selfUID, mustName(t, keyPort), gone.ID); err != nil || !v.Saved || v.Keys != 1 {
 		t.Fatalf("revoke: %+v, %v", v, err)
 	}
 	file, err := os.ReadFile(filepath.Join(s.dir.Path(), accessKeysFile))
@@ -121,7 +121,7 @@ func TestKeysSurviveRestart(t *testing.T) {
 	if got := w.portSvc.last(t); got.header.Get(headerKey) != kept.ID || got.header.Get(headerPayload) != "kept" {
 		t.Fatalf("the service was told %v", got.header)
 	}
-	ks, err := w.blue.Keys(w.socks.me, mustName(t, keyPort))
+	ks, err := w.blue.Keys(selfUID, mustName(t, keyPort))
 	if err != nil || len(ks) != 1 || ks[0].ID != kept.ID {
 		t.Fatalf("the list after a restart: %v, %v", ks, err)
 	}
@@ -148,7 +148,7 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 		path string // the route's path after the change
 	}{
 		{"the mode, key to link,key", func(_ *world, e *grant.Entry) { e.Mode, e.Generation = grant.ModeLinkKey, 1 }, true, portRoute},
-		{"the destination's kind, port to socket", func(_ *world, e *grant.Entry) { e.Port, e.Socket = 0, "svc" }, true, portRoute},
+		{"the destination's kind, port to socket", func(_ *world, e *grant.Entry) { e.Port, e.Socket = 0, "/run/svc/svc.sock" }, true, portRoute},
 		{"the key generation", func(_ *world, e *grant.Entry) { e.KeyGeneration = 2 }, true, portRoute},
 		{"the account", func(_ *world, e *grant.Entry) { e.Account = &grant.Account{Name: "other", UID: otherUID} }, true, portRoute},
 		{"the port", func(w *world, e *grant.Entry) { e.Port = w.morePorts[0] }, false, portRoute},
@@ -230,7 +230,7 @@ func TestOlderKeysFileEndsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.startOn(s, c, nil)
-	if ks, err := w.blue.Keys(w.socks.me, mustName(t, keyPort)); err != nil || len(ks) != 0 {
+	if ks, err := w.blue.Keys(selfUID, mustName(t, keyPort)); err != nil || len(ks) != 0 {
 		t.Fatalf("the keys at start: %v, %v", ks, err)
 	}
 	if !logged(w.log, "keys ended: the name does not take keys in the stored grant, or its entry differs", "keys=1") {
@@ -259,7 +259,7 @@ func TestCorruptKeysFile(t *testing.T) {
 	w.startOn(s, c, nil)
 	w.sendAccepted(t, append(w.entries(w.socks.me), static(openName, grant.ModeOpen, servicePort(t, open))), nil)
 	k := w.newKey(t, keyPort, 0, "")
-	m, err := w.blue.NewLink(w.socks.me, mustName(t, linkKey), link.DefaultOptions())
+	m, err := w.blue.NewLink(selfUID, mustName(t, linkKey), link.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,10 +310,10 @@ func TestKeysNotSaved(t *testing.T) {
 	name := mustName(t, keyPort)
 
 	fail.Store(true)
-	if _, err := w.blue.NewKey(w.socks.me, name, 0, ""); !errors.Is(err, ErrKeyNotSaved) {
+	if _, err := w.blue.NewKey(selfUID, name, 0, ""); !errors.Is(err, ErrKeyNotSaved) {
 		t.Fatalf("NewKey with a failing write: %v", err)
 	}
-	if ks, err := w.blue.Keys(w.socks.me, name); err != nil || len(ks) != 0 {
+	if ks, err := w.blue.Keys(selfUID, name); err != nil || len(ks) != 0 {
 		t.Fatalf("a key not saved is held: %v, %v", ks, err)
 	}
 	if !logged(w.log, "key not made", "reason=could not be saved") || raised(w.log, alarmKeys, keysUnsaved) != 1 {
@@ -326,7 +326,7 @@ func TestKeysNotSaved(t *testing.T) {
 
 	// A revocation that cannot be saved: in force at once, reported.
 	fail.Store(true)
-	v, err := w.blue.RevokeKey(w.socks.me, name, gone.ID)
+	v, err := w.blue.RevokeKey(selfUID, name, gone.ID)
 	if err != nil || v.Saved || v.Keys != 1 {
 		t.Fatalf("revoke with a failing write: %+v, %v", v, err)
 	}
@@ -358,7 +358,7 @@ func TestKeysNotSaved(t *testing.T) {
 	if w.portSvc.count() != before {
 		t.Fatal("a key the grant ended reached the service")
 	}
-	all, err := w.blue.RevokeKeys(w.socks.me, name)
+	all, err := w.blue.RevokeKeys(selfUID, name)
 	if err != nil || all.Keys != 0 {
 		t.Fatalf("revoke all after the grant: %+v, %v", all, err)
 	}
@@ -399,7 +399,7 @@ func TestLinkKeyCleaning(t *testing.T) {
 	w.fixture = startFixture(t, fixtureOpts{config: w.config})
 	both := keyedEntry(linkKey, grant.ModeLinkKey, w.morePorts[0], "", grant.Account{Name: "svc", UID: ownerUID}, sockRoute)
 	w.sendAccepted(t, []grant.Entry{both}, nil)
-	m, err := w.blue.NewLink(w.socks.me, mustName(t, linkKey), link.DefaultOptions())
+	m, err := w.blue.NewLink(selfUID, mustName(t, linkKey), link.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -578,7 +578,7 @@ func TestKeyRequestsLimit(t *testing.T) {
 	name := mustName(t, hold)
 	k := w.newKey(t, hold, 0, "")
 	revoked := w.newKey(t, hold, 0, "")
-	if _, err := w.blue.RevokeKey(w.socks.me, name, revoked.ID); err != nil {
+	if _, err := w.blue.RevokeKey(selfUID, name, revoked.ID); err != nil {
 		t.Fatal(err)
 	}
 	other := w.newKey(t, keyPort, 0, "")
@@ -749,7 +749,7 @@ func TestKeyRequestsLimit(t *testing.T) {
 // report validates.
 func TestReportCountsKeys(t *testing.T) {
 	w := startKeys(t)
-	me := w.socks.me
+	me := uint32(selfUID)
 	w.newKey(t, keySock, 0, "")
 	gone := w.newKey(t, keySock, 0, "")
 	w.newKey(t, keySock, 0, "")

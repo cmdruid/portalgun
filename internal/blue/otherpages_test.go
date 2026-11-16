@@ -405,7 +405,7 @@ func startRules(t *testing.T) (*fixture, *ruleService) {
 	svc := &ruleService{}
 	srv := httptest.NewServer(svc)
 	t.Cleanup(srv.Close)
-	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.UID = func() uint32 { return selfUID } }})
+	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.OwnUID = selfUID }})
 	port := servicePort(t, srv)
 	f.sendGrant(static(linkHost, grant.ModeLink, port), static(openHost, grant.ModeOpen, port))
 	f.waitServing(linkHost, openHost)

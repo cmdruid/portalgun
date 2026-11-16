@@ -295,7 +295,7 @@ func TestGrantEndsLinksAcrossRestart(t *testing.T) {
 	ws := newWSService()
 	svc := httptest.NewServer(ws)
 	t.Cleanup(svc.Close)
-	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.UID = func() uint32 { return selfUID } } }
+	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.OwnUID = selfUID } }
 	e := static(linkHost, grant.ModeLink, servicePort(t, svc))
 	f := s.start(c, cfg)
 	f.sendGrant(e)
@@ -328,7 +328,7 @@ func TestGrantEndsLinksAcrossRestart(t *testing.T) {
 func TestStartEndsLinksTheGrantDoesNotServe(t *testing.T) {
 	s := newSameRed(t)
 	c := testutil.NewClock(time.Now())
-	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.UID = func() uint32 { return selfUID } } }
+	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.OwnUID = selfUID } }
 	f := s.start(c, cfg)
 	f.sendGrant(static(linkHost, grant.ModeLink, 8080))
 	f.waitServing(linkHost)

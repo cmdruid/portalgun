@@ -52,7 +52,7 @@ func hintsService() http.Handler {
 func TestInformationalAndTrailersOfALinkName(t *testing.T) {
 	svc := httptest.NewServer(hintsService())
 	t.Cleanup(svc.Close)
-	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.UID = func() uint32 { return selfUID } }})
+	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.OwnUID = selfUID }})
 	port := servicePort(t, svc)
 	f.sendGrant(static(linkHost, grant.ModeLink, port), static(openHost, grant.ModeOpen, port))
 	f.waitServing(linkHost, openHost)

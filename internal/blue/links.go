@@ -297,12 +297,9 @@ func (p *portal) readAccounts() ([]byte, bool) {
 	return b, true
 }
 
-// selfUID is blue's own account number.
+// selfUID is blue's own account number (Config.OwnUID).
 func (p *portal) selfUID() uint32 {
-	if p.cfg.UID != nil {
-		return p.cfg.UID()
-	}
-	return uint32(os.Geteuid())
+	return p.cfg.OwnUID
 }
 
 // random is the source of random bytes for tokens, cookies and

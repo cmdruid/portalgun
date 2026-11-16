@@ -60,8 +60,8 @@ func TestNoKeyRefusedBounded(t *testing.T) {
 	if due, _ := a.noKeyRefused(name(maxNoKeyNames), t0.Add(time.Second)); !due {
 		t.Fatal("a new name was not logged once the quiet names made room")
 	}
-	if len(a.noKey) != 2 {
-		t.Fatalf("%d names kept; want the one with refusals unlogged and the new one", len(a.noKey))
+	if len(a.noKey.names) != 2 {
+		t.Fatalf("%d names kept; want the one with refusals unlogged and the new one", len(a.noKey.names))
 	}
 	if due, unlogged := a.noKeyRefused(name(0), t0.Add(time.Second)); !due || unlogged != 1 {
 		t.Fatalf("the kept name: %v %d", due, unlogged)

@@ -99,12 +99,11 @@ func makeReport(in reportInput) *grant.Report {
 }
 
 // servedList lists the names blue serves at v (view.lookup): the static and
-// fixed names of its grant, each with its destination and its owner's number:
-// the account the grant says owns the entry (grant.Grant.Owner). A
-// name whose port another account holds is still listed as its owner's:
-// its connections are refused one by one (ownedDialer), and the admin's
-// sign of it is the alarm "owner taken <name>". It is nil for no grant.
-func servedList(v view) []grant.Served {
+// fixed names of its grant, each with its destination, its owner's number
+// (the account the grant says owns the entry, grant.Grant.Owner) and, for a
+// socket, the words of words: the last walk of its path and the last
+// connection to it (socketWords). It is nil for no grant.
+func servedList(v view, words func(socket string) socketWords) []grant.Served {
 	if v.g == nil {
 		return nil
 	}
@@ -114,13 +113,25 @@ func servedList(v view) []grant.Served {
 		if !ok {
 			continue
 		}
-		to := grant.Destination{Kind: grant.DestPort, Port: d.port}
+		s := grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}, Owner: ownerOf(d)}
 		if d.socket != "" {
-			to = grant.Destination{Kind: grant.DestSocket, Socket: d.socket}
+			s.To = grant.Destination{Kind: grant.DestSocket, Socket: d.socket}
+			w := words(d.socket)
+			s.Path, s.Connect = w.path, w.connect
 		}
-		out = append(out, grant.Served{Name: n.String(), To: to, Owner: ownerOf(d)})
+		out = append(out, s)
 	}
 	return out
+}
+
+// ownerOf is the owner of a served name, for the report: the one its
+// destination carries (view.lookup).
+func ownerOf(d dest) *uint32 {
+	if !d.owned {
+		return nil
+	}
+	uid := d.owner
+	return &uid
 }
 
 // currentReport takes the machine's state as it now stands and makes a
@@ -169,7 +180,7 @@ func (p *portal) currentReport() *grant.Report {
 	// was let go.
 	links := p.linkCounts(g, p.timeNow())
 	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links,
-		served: servedList(view{g: g})})
+		served: servedList(view{g: g}, p.socketWordsOf)})
 }
 
 // maxReportedFailures is the most failures a report may carry.

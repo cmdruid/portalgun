@@ -1,359 +1,604 @@
 package sockpath
 
 import (
+	"context"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/cmdruid/portalgun/internal/grant"
 )
 
-const G = 2000
+// The pure rule's facts: a path of three components under "/", each
+// directory root's or the socket owner's, none writable by others.
+const (
+	blueUID  = 900
+	svcUID   = 1001
+	thirdUID = 1002
+)
 
-func TestValidName(t *testing.T) {
-	rows := []struct {
-		s  string
-		ok bool
-	}{
-		// Proves SPEC §6 ("Proposed for phase K"): a socket name is one label of lower-case letters, digits and hyphens.
-		{"web", true}, {"a", true}, {"a-b", true}, {"0x", true},
-		{strings.Repeat("a", 63), true},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket name is at most 63 bytes.
-		{strings.Repeat("a", 64), false},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket name does not begin or end with a hyphen, and is not empty.
-		{"", false}, {"-a", false}, {"a-", false}, {"-", false},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket name has no upper case, dot, slash or other byte.
-		{"A", false}, {"a.b", false}, {"a/b", false}, {"../x", false}, {"a_b", false}, {"é", false}, {"a\x00", false},
-	}
-	for _, r := range rows {
-		if got := ValidName(r.s); got != r.ok {
-			t.Errorf("ValidName(%q) = %v", r.s, got)
-		}
+var stateID = FileID{Dev: 1, Ino: 77}
+
+func ownForJudge() Own {
+	return Own{UID: blueUID, Dirs: []string{"/var/lib/portal-blue", RuntimeDir}, IDs: []FileID{stateID}}
+}
+
+func dir(uid, perm uint32, ino uint64) Step {
+	return Step{Type: Dir, UID: uid, Perm: perm, ID: FileID{Dev: 1, Ino: ino}}
+}
+
+// passing is what the walk of /run/svc/svc.sock finds when it passes.
+func passing() []Step {
+	return []Step{
+		dir(0, 0o755, 2),      // "/"
+		dir(0, 0o755, 3),      // run
+		dir(svcUID, 0o750, 4), // svc
+		{Type: Socket, UID: svcUID, Perm: 0o660, ID: FileID{Dev: 1, Ino: 5}}, // svc.sock
 	}
 }
 
-func TestFile(t *testing.T) {
-	long := "/" + strings.Repeat("d", 90)
-	rows := []struct {
-		dir, name, want string
-	}{
-		// Proves SPEC §6 ("Proposed for phase K"): a name stands for <name>.sock in the directory of sockets.
-		{DefaultDir, "web", DefaultDir + "/web.sock"},
-		{"/a/b", "x1", "/a/b/x1.sock"},
-		// Proves SPEC §6 ("Proposed for phase K"): an invalid name has no file.
-		{DefaultDir, "Web", ""}, {DefaultDir, "", ""},
-		// Proves SPEC §6 ("Proposed for phase K"): the directory is absolute and plain.
-		{"run/x", "web", ""}, {"", "web", ""}, {"/", "web", ""}, {"/a//b", "web", ""}, {"/a/", "web", ""},
-		{"/a/./b", "web", ""}, {"/a/../b", "web", ""}, {"/a b", "web", ""}, {"/a\x7f", "web", ""}, {"/é", "web", ""},
-		// Proves SPEC §6 ("Proposed for phase K"): a path longer than 107 bytes is refused.
-		{long, "web", long + "/web.sock"},
-		{long + "dddddddddd", "web", ""},
-	}
-	for _, r := range rows {
-		got, ok := File(r.dir, r.name)
-		if got != r.want || ok != (r.want != "") {
-			t.Errorf("File(%q,%q) = %q, %v", r.dir, r.name, got, ok)
-		}
-	}
-	if p, ok := File("/"+strings.Repeat("d", 107-len("//web.sock")), "web"); !ok || len(p) != 107 {
-		t.Errorf("107 bytes exactly should pass: %d %v", len(p), ok)
-	}
-}
+const sockPath = "/run/svc/svc.sock"
 
-func TestCheckDir(t *testing.T) {
-	good := Facts{Type: Dir, UID: 900, GID: G, Perm: 0o3733}
-	with := func(f func(*Facts)) Facts { d := good; f(&d); return d }
-	rows := []struct {
-		name string
-		d    Facts
-		want error
-	}{
-		// Proves SPEC §6 ("Proposed for phase K"): the directory of sockets passes when owned by blue, in the socket group, mode 3733.
-		{"good", good, nil},
-		// Proves SPEC §6 ("Proposed for phase K"): the directory is a directory, not a link.
-		{"symlink", with(func(d *Facts) { d.Type = Symlink }), ErrDirNotDir},
-		{"regular", with(func(d *Facts) { d.Type = Regular }), ErrDirNotDir},
-		// Proves SPEC §6 ("Proposed for phase K"): the directory belongs to blue's account.
-		{"owner", with(func(d *Facts) { d.UID = 901 }), ErrDirOwner},
-		// Proves SPEC §6 ("Proposed for phase K"): the directory is in the socket group.
-		{"group", with(func(d *Facts) { d.GID = G + 1 }), ErrDirGroup},
-		// Proves SPEC §6 ("Proposed for phase K"): the directory's mode is exactly 3733.
-		{"1777", with(func(d *Facts) { d.Perm = 0o1777 }), ErrDirMode},
-		{"0733", with(func(d *Facts) { d.Perm = 0o0733 }), ErrDirMode},
-		{"3777", with(func(d *Facts) { d.Perm = 0o3777 }), ErrDirMode},
-		{"3730", with(func(d *Facts) { d.Perm = 0o3730 }), ErrDirMode},
-	}
-	for _, r := range rows {
-		if err := CheckDir(r.d, 900, G); err != r.want {
-			t.Errorf("%s: %v", r.name, err)
-		}
-	}
-}
-
-func TestCheckProtectedSymlinks(t *testing.T) {
-	rows := []struct {
-		name string
-		b    string
-		ok   bool
-		want error
-	}{
-		// Proves SPEC §6 ("Proposed for phase M"): the directory of sockets is used only while fs.protected_symlinks is 1.
-		{"1", "1\n", true, nil},
-		{"1 without newline", "1", true, nil},
-		// Proves SPEC §6 ("Proposed for phase M"): fs.protected_symlinks at 0 refuses the directory of sockets.
-		{"0", "0\n", true, ErrSymlinks},
-		// Proves SPEC §6 ("Proposed for phase M"): a setting that cannot be read refuses the directory of sockets.
-		{"missing", "", false, ErrSymlinks},
-		{"empty", "", true, ErrSymlinks},
-		// Proves SPEC §6 ("Proposed for phase M"): a setting that is not exactly 1 refuses the directory of sockets.
-		{"2", "2\n", true, ErrSymlinks},
-		{"garbage", "yes please\n", true, ErrSymlinks},
-		{"11", "11\n", true, ErrSymlinks},
-		{"spaces", " 1\n", true, ErrSymlinks},
-		{"two lines", "1\n1\n", true, ErrSymlinks},
-	}
-	for _, r := range rows {
-		if err := CheckProtectedSymlinks([]byte(r.b), r.ok); err != r.want {
-			t.Errorf("%s: %v", r.name, err)
-		}
-	}
-}
-
-func TestCheckFile(t *testing.T) {
-	good := Facts{Type: Socket, UID: 1001, GID: G, Perm: 0o660}
-	with := func(f func(*Facts)) Facts { d := good; f(&d); return d }
+// Proves SPEC §6 ("Proposed for phase N"): the rule of a socket's path, one
+// row for each word it gives (N-25).
+func TestJudge(t *testing.T) {
+	with := func(f func(s []Step) []Step) []Step { return f(passing()) }
 	rows := []struct {
 		name  string
-		f     Facts
-		owner uint32
-		want  error
+		path  string
+		steps []Step
+		want  string
 	}{
-		// Proves SPEC §6 ("Proposed for phase K"): a socket of the name's account, in the socket group, mode 0660, passes.
-		{"good", good, 1001, nil},
-		// Proves SPEC §6 ("Proposed for phase K"): the file is a socket, not a link or anything else.
-		{"symlink", with(func(f *Facts) { f.Type = Symlink }), 1001, ErrNotSocket},
-		{"regular", with(func(f *Facts) { f.Type = Regular }), 1001, ErrNotSocket},
-		{"dir", with(func(f *Facts) { f.Type = Dir }), 1001, ErrNotSocket},
-		{"other", with(func(f *Facts) { f.Type = Other }), 1001, ErrNotSocket},
-		// Proves SPEC §6 ("Proposed for phase K"): the socket belongs to the name's account.
-		{"other account", good, 1002, ErrOwner},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket of root or of nobody is refused.
-		{"root", with(func(f *Facts) { f.UID = 0 }), 0, ErrOwner},
-		{"nobody", with(func(f *Facts) { f.UID = 65534 }), 65534, ErrOwner},
-		// Proves SPEC §6 ("Proposed for phase K"): the socket's group is the directory's.
-		{"group", with(func(f *Facts) { f.GID = G + 1 }), 1001, ErrGroup},
-		// Proves SPEC §6 ("Proposed for phase K"): no permission for others.
-		{"0666", with(func(f *Facts) { f.Perm = 0o666 }), 1001, ErrOpenToOthers},
-		{"0661", with(func(f *Facts) { f.Perm = 0o661 }), 1001, ErrOpenToOthers},
-		{"0664", with(func(f *Facts) { f.Perm = 0o664 }), 1001, ErrOpenToOthers},
-		// Proves SPEC §6 ("Proposed for phase K"): the group can read and write, else blue cannot open it.
-		{"0600", with(func(f *Facts) { f.Perm = 0o600 }), 1001, ErrClosedToBlue},
-		{"0640", with(func(f *Facts) { f.Perm = 0o640 }), 1001, ErrClosedToBlue},
-		{"0620", with(func(f *Facts) { f.Perm = 0o620 }), 1001, ErrClosedToBlue},
-		// Proves SPEC §6 ("Proposed for phase K"): no set-user-ID, set-group-ID or sticky bit.
-		{"setgid", with(func(f *Facts) { f.Perm = 0o2660 }), 1001, ErrSpecialBits},
-		{"setuid", with(func(f *Facts) { f.Perm = 0o4660 }), 1001, ErrSpecialBits},
-		{"sticky", with(func(f *Facts) { f.Perm = 0o1660 }), 1001, ErrSpecialBits},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket whose directories are root's or its owner's, none writable by others, owned by neither root nor blue, passes.
+		{"passes", sockPath, passing(), grant.WordOK},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory owned by root alone, or by the socket's owner alone, passes.
+		{"directories all root's", sockPath, with(func(s []Step) []Step { s[2].UID = 0; return s }), grant.WordOK},
+
+		// Proves SPEC §6 ("Proposed for phase N"): a path that is not plain is refused before any walk: relative.
+		{"relative", "run/svc/svc.sock", passing(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path with ".." is refused.
+		{"dot dot", "/run/../svc.sock", passing(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path with a trailing "/" is refused.
+		{"trailing slash", "/run/svc/", passing(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path of more than 256 bytes is refused.
+		{"over-long", "/" + strings.Repeat("a/", 127) + "ab", passing(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path with a NUL is refused.
+		{"NUL", "/run/svc/s\x00.sock", passing(), grant.WordFailed},
+
+		// Proves SPEC §6 ("Proposed for phase N"): a socket under blue's state directory is refused.
+		{"under state", "/var/lib/portal-blue/x.sock", passing(), grant.WordOwnDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): blue's state directory itself is refused.
+		{"state itself", "/var/lib/portal-blue", passing(), grant.WordOwnDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket under /run/portal-blue is refused.
+		{"under runtime", "/run/portal-blue/control.sock", passing(), grant.WordOwnDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory of blue's by identity (a bind mount or another name of it) is refused.
+		{"state by identity", sockPath, with(func(s []Step) []Step { s[2].ID = stateID; return s }), grant.WordOwnDirectory},
+
+		// Proves SPEC §6 ("Proposed for phase N"): a component that does not exist is missing.
+		{"missing", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Errno: unix.ENOENT}}, grant.WordMissing},
+		// Proves SPEC §6 ("Proposed for phase N"): a component blue may not search for is not reachable.
+		{"not reachable", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Errno: unix.EACCES}}, grant.WordNotReachable},
+		// Proves SPEC §6 ("Proposed for phase N"): any other error of a step is failed.
+		{"other error", sockPath, []Step{dir(0, 0o755, 2), {Errno: unix.EIO}}, grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): an ELOOP is taken for a symbolic link.
+		{"eloop", sockPath, []Step{dir(0, 0o755, 2), {Errno: unix.ELOOP}}, grant.WordSymlink},
+		// Proves SPEC §6 ("Proposed for phase N"): an ENOTDIR is not a directory.
+		{"enotdir", sockPath, []Step{dir(0, 0o755, 2), {Errno: unix.ENOTDIR}}, grant.WordNotDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): a symbolic link as a middle component is refused.
+		{"link in the middle", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Type: Symlink, UID: svcUID}}, grant.WordSymlink},
+		// Proves SPEC §6 ("Proposed for phase N"): a symbolic link as the first component is refused.
+		{"link first", sockPath, []Step{dir(0, 0o755, 2), {Type: Symlink}}, grant.WordSymlink},
+		// Proves SPEC §6 ("Proposed for phase N"): a symbolic link as the last component is refused.
+		{"link last", sockPath, with(func(s []Step) []Step { s[3].Type = Symlink; return s }), grant.WordSymlink},
+		// Proves SPEC §6 ("Proposed for phase N"): an inner component that is not a directory is refused.
+		{"inner not a directory", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Type: Other, UID: svcUID}}, grant.WordNotDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): the last component a regular file, a FIFO or anything else is not a socket.
+		{"last not a socket", sockPath, with(func(s []Step) []Step { s[3].Type = Other; return s }), grant.WordNotSocket},
+		// Proves SPEC §6 ("Proposed for phase N"): the last component a directory is not a socket.
+		{"last a directory", sockPath, with(func(s []Step) []Step { s[3].Type = Dir; return s }), grant.WordNotSocket},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket owned by root is refused.
+		{"owned by root", sockPath, with(func(s []Step) []Step { s[3].UID = 0; return s }), grant.WordOwnedByRoot},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket owned by blue's own account is refused.
+		{"owned by blue", sockPath, with(func(s []Step) []Step { s[2].UID, s[3].UID = blueUID, blueUID; return s }), grant.WordOwnedByBlue},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory owned by a third account is refused.
+		{"directory of a third account", sockPath, with(func(s []Step) []Step { s[2].UID = thirdUID; return s }), grant.WordDirectoryOwner},
+		// Proves SPEC §6 ("Proposed for phase N"): "/" owned by another than root or the socket's owner is refused.
+		{"root directory of another", sockPath, with(func(s []Step) []Step { s[0].UID = thirdUID; return s }), grant.WordDirectoryOwner},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory writable by its group is refused.
+		{"directory writable by group", sockPath, with(func(s []Step) []Step { s[2].Perm = 0o770; return s }), grant.WordDirectoryWritable},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory writable by others is refused.
+		{"directory writable by others", sockPath, with(func(s []Step) []Step { s[1].Perm = 0o757; return s }), grant.WordDirectoryWritable},
+		// Proves SPEC §6 ("Proposed for phase N"): a sticky world-writable directory (/tmp's kind) is refused.
+		{"sticky world-writable", sockPath, with(func(s []Step) []Step { s[1].Perm = 0o1777; return s }), grant.WordDirectoryWritable},
+
+		// Proves SPEC §6 ("Proposed for phase N"): facts that do not cover the path, with no step failing, are failed.
+		{"no steps", sockPath, nil, grant.WordFailed},
+		{"too few steps", sockPath, passing()[:3], grant.WordFailed},
+		{"too many steps", sockPath, append(passing(), dir(0, 0o755, 9)), grant.WordFailed},
 	}
-	for _, r := range rows {
-		if err := CheckFile(r.f, r.owner, G); err != r.want {
-			t.Errorf("%s: %v", r.name, err)
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			if got := Judge(row.path, ownForJudge(), row.steps); got != row.want {
+				t.Fatalf("Judge = %q, want %q", got, row.want)
+			}
+		})
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): a directory beside blue's own
+// whose name merely begins with its name is not blue's.
+func TestJudgeOwnDirectoryByPrefixOnly(t *testing.T) {
+	steps := []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), dir(svcUID, 0o750, 4), {Type: Socket, UID: svcUID}}
+	if got := Judge("/run/portal-blue-x/s.sock", ownForJudge(), steps); got != grant.WordOK {
+		t.Fatalf("Judge = %q", got)
+	}
+}
+
+// ---- the walk, against real directories ----
+
+// base is a directory of this test's own, outside /tmp, whose every
+// ancestor is root's or this account's and writable by neither group nor
+// others, so that a socket in it can pass the rule with blue as another
+// account. The test is skipped, with the reason, where there is none.
+func base(t *testing.T) string {
+	t.Helper()
+	me := uint32(os.Geteuid())
+	if me == 0 {
+		t.Skip("running as root: every socket this test makes is root's, which the rule refuses")
+	}
+	var cands []string
+	if wd, err := os.Getwd(); err == nil {
+		for d := wd; d != "/"; d = filepath.Dir(d) {
+			if _, err := os.Stat(filepath.Join(d, "go.mod")); err == nil {
+				cands = append(cands, d)
+				break
+			}
 		}
 	}
-}
-
-const (
-	passwdGood = "root:x:0:0:root:/root:/bin/sh\nblue:x:900:900::/var/lib/blue:/usr/sbin/nologin\nsvc:x:1001:1001::/home/svc:/bin/sh\n"
-	groupGood  = "root:x:0:\nsockets:x:2000:\nsvc:x:1001:\n"
-)
-
-func TestCheckGroup(t *testing.T) {
-	rows := []struct {
-		name, passwd, group string
-		want                error
-	}{
-		// Proves SPEC §6 ("Proposed for phase K"): a socket group with no member passes.
-		{"empty", passwdGood, groupGood, nil},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket group whose only member is blue's account passes.
-		{"blue member", passwdGood, "sockets:x:2000:blue\n", nil},
-		{"no final newline", strings.TrimSuffix(passwdGood, "\n"), "\n\nsockets:x:2000:blue", nil},
-		// Proves SPEC §6 ("Proposed for phase K"): a second member is refused.
-		{"second member", passwdGood, "sockets:x:2000:blue,svc\n", ErrGroupMembers},
-		{"other member", passwdGood, "sockets:x:2000:svc\n", ErrGroupMembers},
-		// Proves SPEC §6 ("Proposed for phase K"): an account with the socket group as primary group is refused.
-		{"primary", passwdGood + "evil:x:1002:2000::/h:/bin/sh\n", groupGood, ErrGroupMembers},
-		// Proves SPEC §6 ("Proposed for phase K"): exactly one group entry has the number.
-		{"two entries", passwdGood, groupGood + "dup:x:2000:\n", ErrAccountFiles},
-		{"no entry", passwdGood, "root:x:0:\n", ErrAccountFiles},
-		// Proves SPEC §6 ("Proposed for phase K"): blue's name has blue's number, once, and the number is not shared.
-		{"name other number", strings.Replace(passwdGood, ":900:", ":901:", 1), groupGood, ErrAccountFiles},
-		{"two names", passwdGood + "blue:x:900:900::/h:/bin/sh\n", groupGood, ErrAccountFiles},
-		{"shared number", passwdGood + "twin:x:900:900::/h:/bin/sh\n", groupGood, ErrAccountFiles},
-		{"no blue", "root:x:0:0:root:/root:/bin/sh\n", groupGood, ErrAccountFiles},
-		// Proves SPEC §6 ("Proposed for phase K"): when in doubt, refuse (K-88): malformed lines.
-		{"passwd short line", passwdGood + "junk\n", groupGood, ErrAccountFiles},
-		{"passwd bad number", passwdGood + "x:x:abc:1::/h:/s\n", groupGood, ErrAccountFiles},
-		{"passwd big number", passwdGood + "x:x:4294967296:1::/h:/s\n", groupGood, ErrAccountFiles},
-		{"passwd sign", passwdGood + "x:x:+5:1::/h:/s\n", groupGood, ErrAccountFiles},
-		{"group short line", passwdGood, groupGood + "junk\n", ErrAccountFiles},
-		{"group bad number", passwdGood, groupGood + "x:x:-1:\n", ErrAccountFiles},
-		{"group extra field", passwdGood, groupGood + "x:x:5::\n", ErrAccountFiles},
-		// Proves SPEC §6 ("Proposed for phase K"): an account file over 1 MiB is refused.
-		{"passwd too big", passwdGood + strings.Repeat("\n", MaxAccountFile), groupGood, ErrAccountFiles},
-		{"group too big", passwdGood, groupGood + strings.Repeat("\n", MaxAccountFile), ErrAccountFiles},
+	if h, err := os.UserHomeDir(); err == nil {
+		cands = append(cands, h)
 	}
-	for _, r := range rows {
-		if err := CheckGroup([]byte(r.passwd), []byte(r.group), G, "blue", 900); err != r.want {
-			t.Errorf("%s: %v", r.name, err)
+	if c, err := os.UserCacheDir(); err == nil {
+		cands = append(cands, c)
+	}
+	for _, c := range cands {
+		if c == "/tmp" || strings.HasPrefix(c, "/tmp/") || !ancestorsPass(c, me) {
+			continue
 		}
+		d, err := os.MkdirTemp(c, ".pgsock")
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { os.RemoveAll(d) })
+		return d
 	}
-	if err := CheckGroup([]byte(passwdGood), []byte(groupGood), G, "", 900); err != ErrAccountFiles {
-		t.Errorf("empty blue name: %v", err)
+	t.Skip("no directory outside /tmp (the module's, the home or the cache directory) has ancestors that are all root's or this account's and writable by neither group nor others")
+	return ""
+}
+
+// ancestorsPass reports whether d and every directory above it is root's
+// or me's, not a link, and writable by neither group nor others.
+func ancestorsPass(d string, me uint32) bool {
+	for {
+		var st unix.Stat_t
+		if unix.Lstat(d, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR ||
+			(st.Uid != 0 && st.Uid != me) || st.Mode&0o022 != 0 {
+			return false
+		}
+		if d == "/" {
+			return true
+		}
+		d = filepath.Dir(d)
 	}
 }
 
-func TestErrorsNameNothing(t *testing.T) {
-	// Proves SPEC §6 ("Proposed for phase K"): an error never repeats the input.
-	err := CheckGroup([]byte("secretname:x:1:1::/h:/s\n"), []byte("g:x:2000:secretname\n"), G, "blue", 900)
-	if err == nil || strings.Contains(err.Error(), "secretname") {
-		t.Errorf("%v", err)
-	}
-}
+// own is the rule's Own for the walk tests: blue is another account than
+// this test's, with no directory of its own on the way.
+func own() Own { return Own{UID: uint32(os.Geteuid()) + 1} }
 
-func TestLstat(t *testing.T) {
-	// Proves SPEC §6 ("Proposed for phase K"): the facts come from lstat and never follow a link.
-	dir := t.TempDir()
-	sock := filepath.Join(dir, "s.sock")
-	l, err := net.Listen("unix", sock)
+// listen makes a socket at path and returns its listener.
+func listen(t *testing.T, path string) *net.UnixListener {
+	t.Helper()
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	link := filepath.Join(dir, "link.sock")
-	reg := filepath.Join(dir, "reg")
-	sub := filepath.Join(dir, "sub")
-	if err := os.Symlink(sock, link); err != nil {
+	t.Cleanup(func() { ln.Close() })
+	return ln
+}
+
+// serviceDir makes dir/svc of mode 0750 and returns it.
+func serviceDir(t *testing.T, base string) string {
+	t.Helper()
+	d := filepath.Join(base, "svc")
+	if err := os.Mkdir(d, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(reg, nil, 0o600); err != nil {
+	if err := os.Chmod(d, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(sub, 0o700); err != nil {
+	return d
+}
+
+// openFDs is how many descriptors the process has open.
+func openFDs(t *testing.T) int {
+	t.Helper()
+	es, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("/proc/self/fd cannot be read here")
+	}
+	return len(es)
+}
+
+// accepted accepts one connection on ln, in the background, and returns
+// what it read from it until it was closed.
+func accepted(ln *net.UnixListener) <-chan string {
+	got := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got <- "<none>"
+			return
+		}
+		defer c.Close()
+		b, _ := io.ReadAll(c)
+		got <- string(b)
+	}()
+	return got
+}
+
+// nextIsMine reports whether the next connection ln accepts is one this
+// test makes now, to path: none was made before it (it would be queued
+// first).
+func nextIsMine(t *testing.T, ln *net.UnixListener, path string) bool {
+	t.Helper()
+	got := accepted(ln)
+	c, err := net.Dial("unix", path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for path, mode := range map[string]os.FileMode{sock: 0o660, reg: 0o640, sub: 0o750} {
-		if err := os.Chmod(path, mode); err != nil {
+	if _, err := c.Write([]byte("mine")); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	return <-got == "mine"
+}
+
+// connect opens path and connects to what it opened, closing the walk.
+func connect(path string, o Own) (net.Conn, string) {
+	op, w := Open(path, o)
+	if op == nil {
+		return nil, w
+	}
+	defer op.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return op.Connect(ctx)
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): a socket in a directory of its
+// owner's, under ancestors that pass, owned by another account than blue's,
+// passes; the connection reaches it, nothing is written on it, and every
+// descriptor of the walk is closed.
+func TestOpenPasses(t *testing.T) {
+	sock := filepath.Join(serviceDir(t, base(t)), "s.sock")
+	ln := listen(t, sock)
+	before := openFDs(t)
+	got := accepted(ln)
+	c, w := connect(sock, own())
+	if c == nil || w != grant.WordOK {
+		t.Fatalf("refused: %q", w)
+	}
+	c.Close()
+	if b := <-got; b != "" {
+		t.Fatalf("something was written: %q", b)
+	}
+	if n := openFDs(t); n != before {
+		t.Fatalf("%d descriptors open after, %d before", n, before)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): the walk opens "/" and one
+// descriptor for each component, and stops at the first that is not a
+// directory.
+func TestWalkSteps(t *testing.T) {
+	d := serviceDir(t, base(t))
+	sock := filepath.Join(d, "s.sock")
+	listen(t, sock)
+	steps, fds := walk(sock)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if want := strings.Count(sock, "/") + 1; len(steps) != want || len(fds) != want {
+		t.Fatalf("%d steps and %d descriptors, want %d", len(steps), len(fds), want)
+	}
+	if steps[len(steps)-1].Type != Socket || steps[len(steps)-1].UID != uint32(os.Geteuid()) {
+		t.Fatalf("last step %+v", steps[len(steps)-1])
+	}
+	// A regular file in the middle ends the walk at it.
+	f := filepath.Join(d, "file")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	steps, fds = walk(f + "/beyond")
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if want := strings.Count(f, "/") + 1; len(steps) != want || steps[len(steps)-1].Type != Other {
+		t.Fatalf("%d steps, want %d ending at the file", len(steps), want)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): each refusal of the walk on real
+// files gives its word, connects to nothing, and leaves no descriptor open.
+func TestOpenRefusals(t *testing.T) {
+	b := base(t)
+	d := serviceDir(t, b)
+	sock := filepath.Join(d, "s.sock")
+	ln := listen(t, sock)
+	me := uint32(os.Geteuid())
+
+	mk := func(name string, perm os.FileMode) string {
+		p := filepath.Join(b, name)
+		if err := os.Mkdir(p, perm); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.Chmod(p, perm); err != nil {
+			t.Fatal(err)
+		}
+		return p
 	}
+	groupW := mk("groupw", 0o770)
+	listen(t, filepath.Join(groupW, "s.sock"))
+	otherW := mk("otherw", 0o757)
+	listen(t, filepath.Join(otherW, "s.sock"))
+	sticky := mk("sticky", os.ModeSticky|0o777)
+	listen(t, filepath.Join(sticky, "s.sock"))
+	closed := mk("closed", 0o750)
+	listen(t, filepath.Join(closed, "s.sock"))
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(closed, 0o700) })
+
+	if err := os.Symlink(sock, filepath.Join(d, "last-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(d, filepath.Join(b, "middle-link")); err != nil {
+		t.Fatal(err)
+	}
+	regular := filepath.Join(d, "regular")
+	if err := os.WriteFile(regular, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(d, "adir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(filepath.Join(d, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	rows := []struct {
-		path string
-		typ  FileType
-		perm uint32 // 0 when not checked
-	}{{sock, Socket, 0o660}, {link, Symlink, 0}, {reg, Regular, 0o640}, {sub, Dir, 0o750}}
-	for _, r := range rows {
-		f, err := Lstat(r.path)
-		if err != nil {
+		name, path string
+		own        Own
+		want       string
+	}{
+		// Proves SPEC §6 ("Proposed for phase N"): a symbolic link as the last component is refused, not followed.
+		{"link last", filepath.Join(d, "last-link"), own(), grant.WordSymlink},
+		// Proves SPEC §6 ("Proposed for phase N"): a symbolic link as a middle component is refused, not followed.
+		{"link in the middle", filepath.Join(b, "middle-link", "s.sock"), own(), grant.WordSymlink},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory writable by its group is refused.
+		{"group-writable", filepath.Join(groupW, "s.sock"), own(), grant.WordDirectoryWritable},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory writable by others is refused.
+		{"other-writable", filepath.Join(otherW, "s.sock"), own(), grant.WordDirectoryWritable},
+		// Proves SPEC §6 ("Proposed for phase N"): a sticky world-writable directory is refused.
+		{"sticky world-writable", filepath.Join(sticky, "s.sock"), own(), grant.WordDirectoryWritable},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory blue may not search is not reachable.
+		{"not searchable", filepath.Join(closed, "s.sock"), own(), grant.WordNotReachable},
+		// Proves SPEC §6 ("Proposed for phase N"): a regular file is not a socket.
+		{"regular file", regular, own(), grant.WordNotSocket},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory is not a socket.
+		{"directory", filepath.Join(d, "adir"), own(), grant.WordNotSocket},
+		// Proves SPEC §6 ("Proposed for phase N"): a FIFO is not a socket.
+		{"fifo", filepath.Join(d, "fifo"), own(), grant.WordNotSocket},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket owned by blue's own account is refused.
+		{"owned by blue", sock, Own{UID: me}, grant.WordOwnedByBlue},
+		// Proves SPEC §6 ("Proposed for phase N"): a path that does not exist is missing.
+		{"missing", filepath.Join(d, "none.sock"), own(), grant.WordMissing},
+		// Proves SPEC §6 ("Proposed for phase N"): an inner component that is a file is not a directory.
+		{"file in the middle", regular + "/s.sock", own(), grant.WordNotDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket under blue's state directory is refused before any walk.
+		{"under state", sock, Own{UID: me + 1, Dirs: []string{b}}, grant.WordOwnDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): a directory of blue's is refused by its identity, whatever path leads to it (a bind mount needs root; here the path differs from every one blue knows by name).
+		{"state by identity", sock, Own{UID: me + 1, Dirs: []string{"/elsewhere"}, IDs: []FileID{idOf(t, d)}}, grant.WordOwnDirectory},
+		// Proves SPEC §6 ("Proposed for phase N"): a relative path is refused.
+		{"relative", "svc/s.sock", own(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path with ".." is refused.
+		{"dot dot", d + "/../svc/s.sock", own(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path with a trailing "/" is refused.
+		{"trailing slash", d + "/", own(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path over 256 bytes is refused.
+		{"over-long", "/" + strings.Repeat("a/", 127) + "ab", own(), grant.WordFailed},
+		// Proves SPEC §6 ("Proposed for phase N"): a path with a NUL is refused.
+		{"NUL", sock + "\x00", own(), grant.WordFailed},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			before := openFDs(t)
+			c, w := connect(row.path, row.own)
+			if c != nil {
+				c.Close()
+				t.Fatalf("connected")
+			}
+			if w != row.want {
+				t.Fatalf("word %q, want %q", w, row.want)
+			}
+			if n := openFDs(t); n != before {
+				t.Fatalf("%d descriptors open after, %d before", n, before)
+			}
+		})
+	}
+	// Proves SPEC §6 ("Proposed for phase N"): no refusal reached the socket: the next connection it takes is this test's.
+	if !nextIsMine(t, ln, sock) {
+		t.Fatal("a refused walk connected to the socket")
+	}
+}
+
+func idOf(t *testing.T, p string) FileID {
+	t.Helper()
+	var st unix.Stat_t
+	if err := unix.Stat(p, &st); err != nil {
+		t.Fatal(err)
+	}
+	return FileID{Dev: st.Dev, Ino: st.Ino}
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): a socket file with nothing
+// listening on it gives "nothing listening".
+func TestConnectNothingListening(t *testing.T) {
+	sock := filepath.Join(serviceDir(t, base(t)), "s.sock")
+	ln := listen(t, sock)
+	ln.SetUnlinkOnClose(false)
+	ln.Close()
+	if c, w := connect(sock, own()); c != nil || w != grant.WordNothingListening {
+		t.Fatalf("%v %q", c != nil, w)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): a socket replaced by another
+// between the walk and the connection: the connection reaches the file the
+// walk opened, never the new one.
+func TestConnectReachesTheFileJudged(t *testing.T) {
+	sock := filepath.Join(serviceDir(t, base(t)), "s.sock")
+	first := listen(t, sock)
+	first.SetUnlinkOnClose(false)
+	op, w := Open(sock, own())
+	if op == nil {
+		t.Fatalf("refused: %q", w)
+	}
+	defer op.Close()
+	if err := os.Remove(sock); err != nil {
+		t.Fatal(err)
+	}
+	second := listen(t, sock)
+	gotFirst := accepted(first)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, w := op.Connect(ctx)
+	if c == nil {
+		// Neither is acceptable too; the second never is (checked below).
+		t.Logf("no connection: %q", w)
+	} else {
+		if _, err := c.Write([]byte("blue")); err != nil {
 			t.Fatal(err)
 		}
-		if f.Type != r.typ || (r.perm != 0 && f.Perm != r.perm) {
-			t.Errorf("%s: %+v", filepath.Base(r.path), f)
-		}
-		if f.UID != uint32(os.Getuid()) {
-			t.Errorf("%s: owner %d", filepath.Base(r.path), f.UID)
+		c.Close()
+		if b := <-gotFirst; b != "blue" {
+			t.Fatalf("the first socket received %q", b)
 		}
 	}
-	if _, err := Lstat(filepath.Join(dir, "absent")); err == nil {
-		t.Error("absent file")
+	if !nextIsMine(t, second, sock) {
+		t.Fatal("the connection reached the socket bound after the walk")
 	}
 }
 
-func FuzzFile(f *testing.F) {
-	f.Add("/run/x", "web")
-	f.Add("/a/../b", "a-b")
-	f.Fuzz(func(t *testing.T, dir, name string) {
-		path, ok := File(dir, name)
-		if !ok {
-			if path != "" {
-				t.Fatal("path with !ok")
-			}
-			return
-		}
-		if len(path) > 107 || !ValidName(name) || path != dir+"/"+name+".sock" || !strings.HasPrefix(dir, "/") {
-			t.Fatalf("bad accept %q", path)
-		}
-		for _, seg := range strings.Split(dir[1:], "/") {
-			if seg == "" || seg == "." || seg == ".." {
-				t.Fatalf("bad segment in %q", dir)
-			}
-		}
-	})
+// Proves SPEC §6 ("Proposed for phase N"): the socket's last component
+// replaced by a symbolic link after the walk: the connection reaches the
+// file the walk opened, not the link's target, and a new walk refuses the
+// link.
+func TestConnectDoesNotFollowALinkPutAfter(t *testing.T) {
+	d := serviceDir(t, base(t))
+	sock := filepath.Join(d, "s.sock")
+	judged := listen(t, sock)
+	judged.SetUnlinkOnClose(false)
+	elsewhere := listen(t, filepath.Join(d, "other.sock"))
+	op, w := Open(sock, own())
+	if op == nil {
+		t.Fatalf("refused: %q", w)
+	}
+	defer op.Close()
+	if err := os.Remove(sock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(d, "other.sock"), sock); err != nil {
+		t.Fatal(err)
+	}
+	got := accepted(judged)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, w := op.Connect(ctx)
+	if c == nil {
+		t.Fatalf("no connection to the file judged: %q", w)
+	}
+	if _, err := c.Write([]byte("blue")); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if b := <-got; b != "blue" {
+		t.Fatalf("the judged socket received %q", b)
+	}
+	if !nextIsMine(t, elsewhere, filepath.Join(d, "other.sock")) {
+		t.Fatal("the connection followed the link")
+	}
+	if c, w := connect(sock, own()); c != nil || w != grant.WordSymlink {
+		t.Fatalf("a new walk: %v %q", c != nil, w)
+	}
 }
 
-func FuzzCheckGroup(f *testing.F) {
-	f.Add([]byte(passwdGood), []byte(groupGood))
-	f.Add([]byte(passwdGood), []byte("sockets:x:2000:blue\n"))
-	f.Add([]byte("blue:x:900:2000::/h:/s"), []byte("g:x:2000:"))
-	f.Fuzz(func(t *testing.T, passwd, group []byte) {
-		err := CheckGroup(passwd, group, G, "blue", 900)
-		if err != nil {
-			if err != ErrGroupMembers && err != ErrAccountFiles {
-				t.Fatalf("unexpected error %v", err)
-			}
-			return
-		}
-		// A simple re-check of the stated conditions.
-		gEntries, nameN, uidN := 0, 0, 0
-		for _, l := range strings.Split(string(group), "\n") {
-			if l == "" {
-				continue
-			}
-			fs := strings.Split(l, ":")
-			if len(fs) != 4 {
-				t.Fatalf("accepted group line with %d fields", len(fs))
-			}
-			if isNum(fs[2], 2000) {
-				gEntries++
-				if fs[3] != "" && fs[3] != "blue" {
-					t.Fatal("accepted a member")
-				}
-			}
-		}
-		if gEntries != 1 {
-			t.Fatalf("group entries %d", gEntries)
-		}
-		for _, l := range strings.Split(string(passwd), "\n") {
-			if l == "" {
-				continue
-			}
-			fs := strings.Split(l, ":")
-			if len(fs) != 7 {
-				t.Fatalf("accepted passwd line with %d fields", len(fs))
-			}
-			if isNum(fs[3], 2000) {
-				t.Fatal("accepted a primary-group account")
-			}
-			if fs[0] == "blue" {
-				nameN++
-				if !isNum(fs[2], 900) {
-					t.Fatal("blue with another number")
-				}
-			}
-			if isNum(fs[2], 900) {
-				uidN++
-			}
-		}
-		if nameN != 1 || uidN != 1 {
-			t.Fatalf("name %d uid %d", nameN, uidN)
-		}
-		if len(passwd) > MaxAccountFile || len(group) > MaxAccountFile {
-			t.Fatal("accepted too big")
-		}
-	})
+// Proves SPEC §6 ("Proposed for phase N"): when /proc/self/fd cannot be
+// used, the connection fails with "failed", ProcUsable says so, and nothing
+// is connected to by path.
+func TestConnectWithoutProc(t *testing.T) {
+	sock := filepath.Join(serviceDir(t, base(t)), "s.sock")
+	ln := listen(t, sock)
+	if !ProcUsable() {
+		t.Skip("/proc/self/fd is not usable on this machine")
+	}
+	was := procFD
+	procFD = "/nonexistent/fd/"
+	t.Cleanup(func() { procFD = was })
+	if ProcUsable() {
+		t.Fatal("ProcUsable with no /proc/self/fd")
+	}
+	if c, w := connect(sock, own()); c != nil || w != grant.WordFailed {
+		t.Fatalf("%v %q", c != nil, w)
+	}
+	if !nextIsMine(t, ln, sock) {
+		t.Fatal("blue connected by path")
+	}
 }
 
-func isNum(s string, n uint64) bool {
-	v, err := strconv.ParseUint(s, 10, 32)
-	return err == nil && v == n
+// Proves SPEC §6 ("Proposed for phase N"): a socket blue may not write is
+// "not reachable" at the connection.
+func TestConnectNotWritable(t *testing.T) {
+	sock := filepath.Join(serviceDir(t, base(t)), "s.sock")
+	listen(t, sock)
+	if err := os.Chmod(sock, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if c, w := connect(sock, own()); c != nil || w != grant.WordNotReachable {
+		t.Fatalf("%v %q", c != nil, w)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): Own holds blue's state directory
+// and /run/portal-blue by path, and the state directory by identity.
+func TestNewOwn(t *testing.T) {
+	st := t.TempDir()
+	o := NewOwn(4321, st)
+	if o.UID != 4321 || len(o.Dirs) != 2 || o.Dirs[0] != st || o.Dirs[1] != RuntimeDir {
+		t.Fatalf("%+v", o)
+	}
+	if len(o.IDs) == 0 || o.IDs[0] != idOf(t, st) {
+		t.Fatalf("no identity of the state directory: %+v", o.IDs)
+	}
+	if o := NewOwn(1, "relative"); len(o.Dirs) != 1 || o.Dirs[0] != RuntimeDir {
+		t.Fatalf("%+v", o)
+	}
 }

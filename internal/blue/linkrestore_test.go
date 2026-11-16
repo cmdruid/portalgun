@@ -32,7 +32,7 @@ func restoredLinks(t *testing.T, first, next grant.Entry) (*fixture, string, str
 	port := servicePort(t, svc)
 	first.Port, next.Port = port, port
 	cfg := func(o *fixtureOpts) {
-		o.config = func(c *Config) { c.UID = func() uint32 { return selfUID } }
+		o.config = func(c *Config) { c.OwnUID = selfUID }
 	}
 	f := s.start(c, cfg)
 	f.sendAccepted(t, []grant.Entry{first}, nil)
@@ -107,7 +107,7 @@ func TestLinksFileWithoutEntries(t *testing.T) {
 	c := testutil.NewClock(time.Now())
 	svc := httptest.NewServer(newWSService())
 	t.Cleanup(svc.Close)
-	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.UID = func() uint32 { return selfUID } } }
+	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.OwnUID = selfUID } }
 	f := s.start(c, cfg)
 	f.sendGrant(static(linkHost, grant.ModeLink, servicePort(t, svc)))
 	f.waitServing(linkHost)

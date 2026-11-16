@@ -86,9 +86,12 @@ type Config struct {
 	// account (SPEC §6). Nil means /etc/passwd itself, read with a limit of
 	// 1 MiB.
 	AccountFile func() ([]byte, error)
-	// UID returns blue's own account number, which may make links for
-	// every link name. Nil means the process's effective account.
-	UID func() uint32
+	// OwnUID is blue's own account number: it may make links for every
+	// link name, and no socket of its own is ever a destination (SPEC §6,
+	// "Proposed for phase N"). The command sets it from the process's
+	// effective account, and nothing else sets it: no flag, no environment
+	// variable, no file.
+	OwnUID uint32
 	// Rand is the source of random bytes for links, sessions and their
 	// identifiers. Nil means crypto/rand.Reader.
 	Rand io.Reader
@@ -112,11 +115,11 @@ type Config struct {
 	// included (SPEC §6: saved at least once a minute). They are saved once
 	// more when Run ends. Zero means 15 seconds.
 	LinksEvery time.Duration
-	// AccountsEvery is how often blue reads the account file for the
-	// directory of sockets (SPEC §8, "Proposed: the owner is checked at every
-	// connection"). It is read once before blue serves. Zero means 15
-	// seconds, the links' pass's own default.
-	AccountsEvery time.Duration
+	// SocketsEvery is how often blue walks the path of every socket the
+	// grant in force leads to, without connecting, for the word it reports
+	// (SPEC §6, "Proposed for phase N"). It walks them once before it
+	// serves, and at each grant accepted. Zero means one minute.
+	SocketsEvery time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
 	// the value given; a negative value is treated as zero.
@@ -227,26 +230,6 @@ type Config struct {
 	// by its ordinary rule. Zero means 10 seconds.
 	SendTimeout time.Duration
 
-	// Sockets (SPEC §6, "Proposed for phase K"): a name's destination may be
-	// a Unix socket, <name>.sock in blue's directory of sockets. Before blue
-	// sends anything on a connection to one, it looks at the file.
-
-	// SocketDir is the directory of sockets. Empty means
-	// /run/portal-blue-sockets (sockpath.DefaultDir).
-	SocketDir string
-	// GroupFile returns the machine's group file, in the form of
-	// /etc/group, which must give the directory's group no member but blue's
-	// account. Nil means /etc/group itself, read with a limit of 1 MiB. It
-	// is read, with AccountFile, at start, when a grant brings a socket
-	// entry while the directory has not passed, and every AccountsEvery.
-	GroupFile func() ([]byte, error)
-	// ProtectedSymlinks returns the kernel's setting fs.protected_symlinks,
-	// in the form of /proc/sys/fs/protected_symlinks, which must be 1 for
-	// the directory of sockets to pass: a connection to a socket follows a
-	// link, and the setting keeps another account's link in the sticky
-	// directory from being followed. Nil means that file itself. It is read
-	// with GroupFile.
-	ProtectedSymlinks func() ([]byte, error)
 	// ConfirmAfter is how long after blue last served a link's
 	// confirmation page a confirmation of it counts. One that comes sooner,
 	// or for a link whose page blue has not served since it started, is
@@ -490,13 +473,16 @@ func New(cfg Config) (*Blue, error) {
 // judged as on a link name. NewKey, Keys, RevokeKey and RevokeKeys are the
 // control socket's key requests; in this version keys are kept in memory.
 //
-// Sockets. A destination that is a socket is <name>.sock in SocketDir. The
-// directory and the account files are judged at start, when a grant brings
-// a socket entry while they have not passed, and every AccountsEvery; while
-// they do not pass every request to a socket is refused with 502 and "owner
-// unknown" is raised. Each connection to a socket is made only once its file
-// is a socket of the name's account, in the directory's group, closed to
-// others, and is used as it is.
+// Sockets (SPEC §6, "Proposed for phase N"). A destination that is a socket
+// is named by its absolute path. Before every connection to one, blue walks
+// the path from "/" with O_PATH and O_NOFOLLOW (sockpath.Open): no
+// component a link, every directory owned by root or by the socket's owner
+// and writable by neither group nor others, none of them blue's own, and
+// the last a socket owned by neither root nor blue's own account. It then
+// connects to the file it opened, through /proc/self/fd, and to nothing
+// else. A refusal is answered 502 and logged with its fixed word. Every
+// SocketsEvery, and at each grant accepted, blue walks every socket path
+// without connecting, for the word it reports.
 //
 // Link names (SPEC §6). On a static link name every path under
 // /.portalgun/ is blue's own and never reaches the service: GET or HEAD of

@@ -20,6 +20,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/sockpath"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
@@ -182,13 +183,12 @@ type portal struct {
 	// "Before phase B is built", item 3). Guarded by amu.
 	accountAlarmed map[names.Name]bool
 
-	// sockDir is what blue found of its directory of sockets at its last
-	// look (socketsLook), or nil before the first. Never changed once
-	// stored.
-	sockDir atomic.Pointer[socketDir]
-	// sockSaid is what the log last said of the directory of sockets, or
-	// nil. Guarded by judge.
-	sockSaid *socketDir
+	// own is what the rule of a socket's path knows of blue: its own
+	// account and directories (sockpath.NewOwn), set once by newPortal.
+	own sockpath.Own
+	// sockets is what blue last found of each socket path, and the gate of
+	// its log lines of refused connections.
+	sockets socketState
 
 	// kmu guards accessKeys, every key of the machine for programs (SPEC
 	// §6, "Proposed for phase K"), and keysSaved. It is a leaf: nothing
@@ -257,6 +257,7 @@ func newPortal(cfg Config) (*portal, error) {
 		forwards:       make(map[link.ID]map[*forwardHold]struct{}),
 		pages:          make(map[link.Hash]time.Time),
 		accessKeys:     key.NewStore(),
+		own:            sockpath.NewOwn(cfg.OwnUID, cfg.State.Path()),
 	}
 	p.write = cfg.State.Write
 	p.refusedOnDisk = mem.Refused
@@ -328,9 +329,13 @@ func (p *portal) run(ctx context.Context) error {
 		certs.set(servedSubjects(g))
 	}
 
-	// The account file is looked at once before anything is served, so
-	// that the directory of sockets is judged before a request is.
-	p.accountsLook()
+	// Every socket path is walked once before anything is served, so that
+	// the report has its word from the start. Without /proc/self/fd no
+	// socket can be connected to (blue never connects by path): said once.
+	if !sockpath.ProcUsable() {
+		p.log.Warn("/proc/self/fd cannot be used; no socket destination can be served")
+	}
+	p.socketsPass()
 
 	actx, stop := context.WithCancel(ctx)
 	// tunnels hands each tunnel that comes up to the reporting goroutine.
@@ -342,7 +347,7 @@ func (p *portal) run(ctx context.Context) error {
 	wg.Go(func() { p.servedLoop(actx) })
 	wg.Go(func() { p.persistLoop(actx) })
 	wg.Go(func() { p.linksLoop(actx) })
-	wg.Go(func() { p.accountsLoop(actx) })
+	wg.Go(func() { p.socketsLoop(actx) })
 
 	p.reconnect(ctx, certs, tunnels)
 
@@ -414,7 +419,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	// on the machine's clock; so they are measured on it too, not on
 	// Config.Clock, which only blue's rules about grants read.
 	fwd := newForwarder(p.log, lim, time.Now, machineAfter)
-	fwd.ownerRefused = p.ownerRefused
+	fwd.socketRefused = p.socketRefused
 	fwd.sockets = p.socketDialer()
 	h := &handler{p: p, fwd: fwd, conns: reg}
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
@@ -553,13 +558,8 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	p.amu.Lock()
 	clear(p.accountAlarmed)
 	p.amu.Unlock()
-	// A grant that brings a socket entry while the directory of sockets has
-	// not passed (it may have been made since the last look) has it looked
-	// at now, rather than at the next look.
-	if d := p.sockDir.Load(); hasSocket(g) && (d == nil || !d.ok) {
-		passwd, ok := p.readAccounts()
-		p.socketsLook(passwd, ok)
-	}
+	// Its socket paths are walked now, for the report it brings.
+	p.socketsPass()
 	p.sweepConns()
 	p.nudgeServed()
 	if certs != nil {

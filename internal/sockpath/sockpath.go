@@ -1,45 +1,45 @@
-// Package sockpath decides whether blue may use a Unix socket as the
-// destination of a name (SPEC §6, "Proposed for phase K").
+// Package sockpath decides whether blue may use a Unix socket, named by its
+// absolute path, as the destination of a portal, and connects to the very
+// file it judged (SPEC §6, "Proposed for phase N").
 //
-// Blue's installation makes one directory of sockets: owned by blue's
-// account, its group a group with no member but blue's account, with the
-// set-group-ID and sticky bits (mode 3733), so any account can make a file
-// in it and none but blue can list it. A service makes <name>.sock there
-// and sets its mode to 0660; the file takes the directory's group.
+// The threat is other local accounts. A socket is judged by a walk of its
+// path from "/": each component is opened with O_PATH and O_NOFOLLOW,
+// relative to the one before, and looked at with fstat on the descriptor
+// opened. No path is ever resolved a second time: the connection is made
+// through /proc/self/fd/<n> of the socket's own descriptor, so it reaches
+// the inode that was judged even if the path is changed in between, and
+// never anything else. A path is never connected to by its name.
 //
-// The threat is other local accounts: they can make files in the directory,
-// so anything found there is untrusted until judged. Every rule here is a
-// pure function over facts; the only code that touches the machine is
-// Lstat. Whose process accepted the connection is asked of the kernel
-// separately, after connecting; that is not this package's job.
+// The rule is a pure function (Judge) over the facts the walk collects;
+// the only code that touches the machine is walk, Open and Connect.
 //
-// A name is one label and the directory is absolute, so a socket in the
-// abstract namespace cannot be named with this API at all.
-//
-// Errors are fixed sentences; they never contain a path, a name or the
-// contents of a file.
+// Each refusal is one of grant's fixed words; none repeats the path.
 package sockpath
 
 import (
+	"context"
 	"errors"
+	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cmdruid/portalgun/internal/grant"
 )
 
-// DefaultDir is the directory of sockets on the private machine.
-const DefaultDir = "/run/portal-blue-sockets"
+// RuntimeDir is blue's runtime directory on the private machine. A socket
+// may not be under it.
+const RuntimeDir = "/run/portal-blue"
 
-// MaxAccountFile is the most bytes of a passwd or group file CheckGroup reads.
-const MaxAccountFile = 1 << 20
+// procFD is where the process's open descriptors are reached by number. It
+// is a variable only so that a test of this package can make it unusable;
+// nothing outside the package can change it.
+var procFD = "/proc/self/fd/"
 
-const maxPathLen = 107 // the kernel's limit for a socket path
-
-// DirMode is the permission bits of the directory of sockets.
-const DirMode = 0o3733
-
-// FileType is what kind of file lstat found.
+// FileType is what kind of file fstat found.
 type FileType int
 
 // The kinds of file.
@@ -48,228 +48,287 @@ const (
 	Socket
 	Dir
 	Symlink
-	Regular
 )
 
-// Facts is what lstat says about one file (never following a link).
-type Facts struct {
-	Type     FileType
-	UID, GID uint32
-	Perm     uint32 // the 12 permission bits, including set-ID and sticky
+// FileID is a file's device and inode numbers.
+type FileID struct {
+	Dev, Ino uint64
 }
 
-// The refusals.
-var (
-	ErrDirNotDir    = errors.New("the directory of sockets is not a directory")
-	ErrDirOwner     = errors.New("the directory of sockets is not blue's")
-	ErrDirGroup     = errors.New("the directory of sockets is not in the socket group")
-	ErrDirMode      = errors.New("the directory of sockets does not have mode 3733")
-	ErrNotSocket    = errors.New("the file is not a socket")
-	ErrOwner        = errors.New("the socket does not belong to the name's account")
-	ErrGroup        = errors.New("the socket is not in the socket group")
-	ErrOpenToOthers = errors.New("the socket is open to others")
-	ErrClosedToBlue = errors.New("the socket is closed to its group")
-	ErrSpecialBits  = errors.New("the socket has a set-user-ID, set-group-ID or sticky bit")
-	ErrGroupMembers = errors.New("the socket group has a member other than blue's account")
-	ErrAccountFiles = errors.New("the account files cannot be read as expected")
-	ErrSymlinks     = errors.New("the kernel does not protect symlinks in sticky directories (fs.protected_symlinks is not 1)")
-)
-
-// ProtectedSymlinksPath is the kernel's setting that keeps a process from
-// following a link, in a sticky directory that others may write, whose
-// owner is neither the process's nor the directory's.
-const ProtectedSymlinksPath = "/proc/sys/fs/protected_symlinks"
-
-// CheckProtectedSymlinks judges the kernel's setting fs.protected_symlinks,
-// as read from ProtectedSymlinksPath (b; ok false if it could not be read).
-// Blue looks at a socket's file and then connects to its path, and the
-// connection follows a link: an account that owns a socket could put a
-// link in its place between the two. The directory of sockets is sticky and
-// open to all, so with the setting at 1 the kernel refuses to follow such a
-// link. Anything but the value 1, with or without a final newline, refuses.
-func CheckProtectedSymlinks(b []byte, ok bool) error {
-	if !ok {
-		return ErrSymlinks
-	}
-	if s := string(b); s != "1" && s != "1\n" {
-		return ErrSymlinks
-	}
-	return nil
+// Step is what the walk found of one component of a path, "/" first: the
+// error of its open or fstat (0 if there was none), and else what fstat
+// said of the descriptor opened.
+type Step struct {
+	Errno unix.Errno
+	Type  FileType
+	UID   uint32
+	Perm  uint32 // the 12 permission bits
+	ID    FileID
 }
 
-// ValidName reports whether s may name a socket:
-// ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
-func ValidName(s string) bool {
-	if s == "" || len(s) > 63 {
-		return false
+// Own is what blue knows of itself for the rule: its own uid, its own
+// directories (absolute, plain: no socket may be at or under one), and their
+// file identities (no directory on the way may be one, whatever path leads
+// to it: a bind mount or another name of the same directory).
+type Own struct {
+	UID  uint32
+	Dirs []string
+	IDs  []FileID
+}
+
+// NewOwn makes blue's Own: uid, and its state directory (an absolute path)
+// with RuntimeDir. Each directory that can be looked at, now, gives its
+// identity; one that cannot is still refused by its path.
+func NewOwn(uid uint32, state string) Own {
+	o := Own{UID: uid}
+	if filepath.IsAbs(state) {
+		o.Dirs = append(o.Dirs, filepath.Clean(state))
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		alnum := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
-		if !alnum && (c != '-' || i == 0 || i == len(s)-1) {
-			return false
+	o.Dirs = append(o.Dirs, RuntimeDir)
+	for _, d := range o.Dirs {
+		var st unix.Stat_t
+		if err := unix.Stat(d, &st); err == nil {
+			o.IDs = append(o.IDs, FileID{Dev: st.Dev, Ino: st.Ino})
 		}
 	}
-	return true
+	return o
 }
 
-// File returns the socket's path, dir + "/" + name + ".sock". ok is false
-// for an invalid name, a dir that is not absolute and plain (begins with
-// "/", no empty, "." or ".." segment, bytes 0x21 to 0x7E only), or a result
-// longer than 107 bytes.
-func File(dir, name string) (path string, ok bool) {
-	if !ValidName(name) || !plainDir(dir) {
-		return "", false
+// under reports whether path is dir or below it.
+func under(path, dir string) bool {
+	if dir == "/" {
+		return true
 	}
-	path = dir + "/" + name + ".sock"
-	if len(path) > maxPathLen {
-		return "", false
-	}
-	return path, true
+	return path == dir || strings.HasPrefix(path, dir+"/")
 }
 
-func plainDir(dir string) bool {
-	if len(dir) < 2 || dir[0] != '/' {
-		return false // "/" alone would leave an empty segment after the join
+// judgePath is the part of the rule that needs no walk: the path is plain
+// (grant.ValidSocketPath; anything else is grant.WordFailed, since no valid
+// grant carries it) and not at or under one of blue's own directories.
+func judgePath(path string, own Own) string {
+	if !grant.ValidSocketPath(path) {
+		return grant.WordFailed
 	}
-	for i := 0; i < len(dir); i++ {
-		if dir[i] < 0x21 || dir[i] > 0x7e {
-			return false
+	for _, d := range own.Dirs {
+		if under(path, d) {
+			return grant.WordOwnDirectory
 		}
 	}
-	for seg := range strings.SplitSeq(dir[1:], "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-	}
-	return true
+	return ""
 }
 
-// CheckDir judges the directory of sockets: a directory (not a link),
-// owned by blueUID, in group sockGID, with permission bits exactly 3733.
-func CheckDir(d Facts, blueUID, sockGID uint32) error {
+// errnoWord is the word of an open or fstat that failed.
+func errnoWord(e unix.Errno) string {
+	switch e {
+	case unix.ENOENT:
+		return grant.WordMissing
+	case unix.EACCES:
+		return grant.WordNotReachable
+	case unix.ELOOP:
+		return grant.WordSymlink
+	case unix.ENOTDIR:
+		return grant.WordNotDirectory
+	}
+	return grant.WordFailed
+}
+
+// Judge is the rule of a socket's path (SPEC §6, "Proposed for phase N",
+// N-25), over steps, what the walk of path found: one Step for "/" and one
+// for each component after it, in order, ending early at the first that
+// failed or was not a directory. In this order:
+//
+//  1. path not plain (grant.ValidSocketPath), or at or under one of blue's
+//     own directories: WordFailed, WordOwnDirectory;
+//  2. each step from "/": an error by errnoWord (ENOENT missing, EACCES not
+//     reachable, ELOOP symbolic link, ENOTDIR not a directory, any other
+//     failed); a symbolic link; a component before the last that is not a
+//     directory; a directory that is one of blue's own (by identity);
+//  3. the last component: not a socket; owned by root; owned by blue's own
+//     uid;
+//  4. every directory from "/" down: owned by neither root nor the
+//     socket's owner (directory owner); writable by group or others
+//     (directory writable; an ACL's mask shows in the group bits and is
+//     refused alike);
+//  5. otherwise WordOK.
+//
+// Steps that do not cover the path, with no step failing, are WordFailed.
+func Judge(path string, own Own, steps []Step) string {
+	if w := judgePath(path, own); w != "" {
+		return w
+	}
+	comps := strings.Split(path[1:], "/")
+	if len(steps) == 0 || len(steps) > len(comps)+1 {
+		return grant.WordFailed
+	}
+	for i, s := range steps {
+		if s.Errno != 0 {
+			return errnoWord(s.Errno)
+		}
+		if s.Type == Symlink {
+			return grant.WordSymlink
+		}
+		if i < len(comps) && s.Type != Dir {
+			return grant.WordNotDirectory
+		}
+		if s.Type == Dir {
+			for _, id := range own.IDs {
+				if s.ID == id {
+					return grant.WordOwnDirectory
+				}
+			}
+		}
+	}
+	if len(steps) != len(comps)+1 {
+		return grant.WordFailed
+	}
+	last := steps[len(steps)-1]
 	switch {
-	case d.Type != Dir:
-		return ErrDirNotDir
-	case d.UID != blueUID:
-		return ErrDirOwner
-	case d.GID != sockGID:
-		return ErrDirGroup
-	case d.Perm != DirMode:
-		return ErrDirMode
+	case last.Type != Socket:
+		return grant.WordNotSocket
+	case last.UID == 0:
+		return grant.WordOwnedByRoot
+	case last.UID == own.UID:
+		return grant.WordOwnedByBlue
 	}
-	return nil
+	for _, d := range steps[:len(steps)-1] {
+		if d.UID != 0 && d.UID != last.UID {
+			return grant.WordDirectoryOwner
+		}
+	}
+	for _, d := range steps[:len(steps)-1] {
+		if d.Perm&0o022 != 0 {
+			return grant.WordDirectoryWritable
+		}
+	}
+	return grant.WordOK
 }
 
-// CheckFile judges a socket file found in the directory, at every
-// connection.
-func CheckFile(f Facts, owner, sockGID uint32) error {
-	switch {
-	case f.Type != Socket:
-		return ErrNotSocket
-	case f.UID != owner || owner == 0 || owner == 65534:
-		return ErrOwner
-	case f.GID != sockGID:
-		return ErrGroup
-	case f.Perm&0o007 != 0:
-		return ErrOpenToOthers
-	case f.Perm&0o7000 != 0:
-		return ErrSpecialBits
-	case f.Perm&0o060 != 0o060:
-		return ErrClosedToBlue
+// errnoOf is err's errno, or EIO if it carries none.
+func errnoOf(err error) unix.Errno {
+	var e unix.Errno
+	if errors.As(err, &e) {
+		return e
 	}
-	return nil
+	return unix.EIO
 }
 
-// CheckGroup judges, from the contents of the account files, that group
-// sockGID has no member but blue's account.
-func CheckGroup(passwd, group []byte, sockGID uint32, blueName string, blueUID uint32) error {
-	if blueName == "" || len(passwd) > MaxAccountFile || len(group) > MaxAccountFile {
-		return ErrAccountFiles
-	}
-	entries := 0
-	for line := range strings.SplitSeq(string(group), "\n") {
-		if line == "" {
-			continue
-		}
-		f := strings.Split(line, ":")
-		if len(f) != 4 {
-			return ErrAccountFiles
-		}
-		n, ok := number(f[2])
-		if !ok {
-			return ErrAccountFiles
-		}
-		if n != sockGID {
-			continue
-		}
-		entries++
-		if f[3] != "" && f[3] != blueName {
-			return ErrGroupMembers
-		}
-	}
-	named, numbered, match := 0, 0, false
-	for line := range strings.SplitSeq(string(passwd), "\n") {
-		if line == "" {
-			continue
-		}
-		f := strings.Split(line, ":")
-		if len(f) != 7 {
-			return ErrAccountFiles
-		}
-		uid, ok1 := number(f[2])
-		gid, ok2 := number(f[3])
-		if !ok1 || !ok2 {
-			return ErrAccountFiles
-		}
-		if gid == sockGID {
-			return ErrGroupMembers
-		}
-		if f[0] == blueName {
-			named++
-			match = uid == blueUID
-		}
-		if uid == blueUID {
-			numbered++
-		}
-	}
-	if entries != 1 || named != 1 || numbered != 1 || !match {
-		return ErrAccountFiles
-	}
-	return nil
-}
-
-// number reads s as decimal digits alone, fitting 32 bits.
-func number(s string) (uint32, bool) {
-	if s == "" || len(s) > 10 {
-		return 0, false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
-	}
-	v, err := strconv.ParseUint(s, 10, 32)
-	return uint32(v), err == nil
-}
-
-// Lstat gathers Facts for path with lstat, never following a link.
-func Lstat(path string) (Facts, error) {
+// stepOf looks at fd with fstat.
+func stepOf(fd int) Step {
 	var st unix.Stat_t
-	if err := unix.Lstat(path, &st); err != nil {
-		return Facts{}, err
+	if err := unix.Fstat(fd, &st); err != nil {
+		return Step{Errno: errnoOf(err)}
 	}
-	f := Facts{UID: st.Uid, GID: st.Gid}
+	s := Step{UID: st.Uid, Perm: st.Mode & 0o7777, ID: FileID{Dev: st.Dev, Ino: st.Ino}}
 	switch st.Mode & unix.S_IFMT {
 	case unix.S_IFSOCK:
-		f.Type = Socket
+		s.Type = Socket
 	case unix.S_IFDIR:
-		f.Type = Dir
+		s.Type = Dir
 	case unix.S_IFLNK:
-		f.Type = Symlink
-	case unix.S_IFREG:
-		f.Type = Regular
+		s.Type = Symlink
 	}
-	f.Perm = uint32(st.Mode & 0o7777)
-	return f, nil
+	return s
+}
+
+// walk opens "/" and then each component of path (a plain absolute path)
+// relative to the one before, with O_PATH|O_NOFOLLOW, and looks at each
+// descriptor with fstat. It stops after the first step that failed or is
+// not a directory. It returns the steps and every descriptor it opened, in
+// order, which the caller closes.
+func walk(path string) ([]Step, []int) {
+	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return []Step{{Errno: errnoOf(err)}}, nil
+	}
+	fds := []int{fd}
+	steps := []Step{stepOf(fd)}
+	for c := range strings.SplitSeq(path[1:], "/") {
+		if s := steps[len(steps)-1]; s.Errno != 0 || s.Type != Dir {
+			break
+		}
+		next, err := unix.Openat(fds[len(fds)-1], c, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			steps = append(steps, Step{Errno: errnoOf(err)})
+			break
+		}
+		fds = append(fds, next)
+		steps = append(steps, stepOf(next))
+	}
+	return steps, fds
+}
+
+// Opened is a socket file whose path passed the rule, held open by its
+// O_PATH descriptor, with the descriptors of the directories above it.
+type Opened struct {
+	fds []int
+}
+
+// Open walks path and judges it (Judge). If it passes it returns the socket
+// file, held open, and WordOK; the caller connects to it with Connect and
+// then closes it. Otherwise it returns nil and the refusal's word, with
+// every descriptor closed. Nothing is resolved by name after the walk.
+func Open(path string, own Own) (*Opened, string) {
+	if w := judgePath(path, own); w != "" {
+		return nil, w
+	}
+	steps, fds := walk(path)
+	o := &Opened{fds: fds}
+	if w := Judge(path, own, steps); w != grant.WordOK {
+		o.Close()
+		return nil, w
+	}
+	return o, grant.WordOK
+}
+
+// Close closes every descriptor of the walk. It may be called more than
+// once.
+func (o *Opened) Close() {
+	for _, fd := range o.fds {
+		_ = unix.Close(fd)
+	}
+	o.fds = nil
+}
+
+// Connect opens a stream connection to the socket file that was judged,
+// through /proc/self/fd/<n> of its own descriptor and by no other way,
+// within ctx. It returns the connection and WordOK, or nil and the word:
+// nothing listening (ECONNREFUSED), not reachable (EACCES: blue may not
+// write the socket), timed out (ctx ended), failed (anything else,
+// /proc/self/fd not usable among it). Connect does not close o.
+func (o *Opened) Connect(ctx context.Context) (net.Conn, string) {
+	if len(o.fds) == 0 {
+		return nil, grant.WordFailed
+	}
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", procFD+strconv.Itoa(o.fds[len(o.fds)-1]))
+	if err == nil {
+		return c, grant.WordOK
+	}
+	var ne net.Error
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return nil, grant.WordNothingListening
+	case errors.Is(err, syscall.EACCES):
+		return nil, grant.WordNotReachable
+	case ctx.Err() != nil, errors.As(err, &ne) && ne.Timeout():
+		return nil, grant.WordTimedOut
+	}
+	return nil, grant.WordFailed
+}
+
+// ProcUsable reports whether the process's descriptors can be reached by
+// number (procFD): a descriptor of "/" opened with O_PATH is the same file
+// through it. Without that no socket can be connected to; blue says so once
+// when it starts.
+func ProcUsable() bool {
+	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(fd)
+	var a, b unix.Stat_t
+	if unix.Fstat(fd, &a) != nil || unix.Stat(procFD+strconv.Itoa(fd), &b) != nil {
+		return false
+	}
+	return a.Dev == b.Dev && a.Ino == b.Ino
 }

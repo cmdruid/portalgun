@@ -28,11 +28,6 @@ const (
 	// not be read at start ("keys unread": blue started with no keys) or a
 	// change to the keys could not be saved ("keys unsaved").
 	alarmKeys = "keys"
-	// alarmOwner is raised when the socket file of a served name is another
-	// account's ("owner taken <name>"), and when the directory of sockets
-	// cannot be judged or a file looked at ("owner unknown"). Nothing is
-	// ended or held by it: each such connection is refused.
-	alarmOwner = "owner"
 	// alarmMemory is raised while what blue acts on is not recorded
 	// ("memory unsaved"): the grant in force, or the statement held, that
 	// blue accepted but could not write, or record in its memory file, in
@@ -62,13 +57,6 @@ const (
 	keysUnsaved = "unsaved" // a change to the keys could not be saved
 )
 
-// The details of the owner alarm, the word after its kind. ownerWordTaken is
-// followed by the name.
-const (
-	ownerWordTaken   = "taken"   // the socket file of a name is another account's
-	ownerWordUnknown = "unknown" // the directory of sockets or a socket file cannot be judged
-)
-
 // The words that follow a kind on an alarm's line, where one applies. A
 // certificate's alarm is followed by its name instead.
 const (
@@ -91,8 +79,6 @@ const (
 	// linksRoom is how many links alarms may wait: one for each of its
 	// details.
 	linksRoom = 3
-	// ownerRoom is how many owner alarms may wait: one for each detail.
-	ownerRoom = 2
 	keysRoom  = 2
 	// overdueAfter is how old, in seconds of blue's time, the grant last
 	// accepted (or with none ever, the state) may be before the alarm is
@@ -286,17 +272,6 @@ func (p *portal) alarmKeys(detail string) {
 	p.alarmEventAs(alarmKeys+" "+detail, alarmKeys, detail)
 }
 
-// alarmOwnerOf raises the owner alarm with detail (ownerWordTaken, ownerWordUnknown),
-// and for ownerWordTaken the name; each detail, and for ownerTaken each name,
-// has its own rate.
-func (p *portal) alarmOwnerOf(detail string, name string) {
-	word := detail
-	if name != "" {
-		word += " " + name
-	}
-	p.alarmEventAs(alarmOwner+" "+word, alarmOwner, word)
-}
-
 // alarmAccountMoved raises the links alarm for name, whose account no longer
 // holds its number, once until a new grant is accepted (SPEC §6, "Before
 // phase B is built", item 3): a caller asking again and again raises it
@@ -394,8 +369,6 @@ func (q *alarmQueue) push(kind, line string) bool {
 		room = certificateRoom
 	case alarmLinks:
 		room = linksRoom
-	case alarmOwner:
-		room = ownerRoom
 	case alarmKeys:
 		room = keysRoom
 	}
@@ -518,7 +491,6 @@ func (p *portal) checkAlarms() {
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)
 	p.alarmPokeLinks()
-	p.alarmPokeKind(alarmOwner)
 	p.alarmPokeKind(alarmKeys)
 
 	if certs == nil {

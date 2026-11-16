@@ -17,8 +17,8 @@ import (
 )
 
 // In these tests k.example.test is a key name whose destination is the
-// socket "svc" in a directory of sockets the test made, owned by this
-// test's account (which is blue's own too: "pblue"); kp.example.test a key
+// socket "svc" in a directory the test made (testSockets), owned by this
+// test's account ("pblue", not blue's own); kp.example.test a key
 // name on a port, and lk.example.test a name with both ways in, on the same
 // port, both owned by svc (1001).
 const (
@@ -60,7 +60,7 @@ func keyedEntry(name string, mode grant.Mode, port int, socket string, account g
 func (w *keyWorld) entries(sockOwner uint32) []grant.Entry {
 	svc := grant.Account{Name: "svc", UID: ownerUID}
 	return []grant.Entry{
-		keyedEntry(keySock, grant.ModeKey, 0, "svc", grant.Account{Name: "pblue", UID: sockOwner}, sockRoute),
+		keyedEntry(keySock, grant.ModeKey, 0, w.socks.path("svc"), grant.Account{Name: "pblue", UID: sockOwner}, sockRoute),
 		keyedEntry(keyPort, grant.ModeKey, w.port, "", svc, portRoute),
 		keyedEntry(linkKey, grant.ModeLinkKey, w.port, "", svc, sockRoute),
 	}
@@ -100,7 +100,7 @@ func (w *keyWorld) config(c *Config) {
 // newKey makes a key for host as blue's own account.
 func (w *keyWorld) newKey(t *testing.T, host string, ttl time.Duration, payload string) KeyMade {
 	t.Helper()
-	m, err := w.blue.NewKey(w.socks.me, mustName(t, host), ttl, payload)
+	m, err := w.blue.NewKey(selfUID, mustName(t, host), ttl, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestKeyRefusals(t *testing.T) {
 	w := startKeys(t)
 	k := w.newKey(t, keySock, 0, "").Key
 	revoked := w.newKey(t, keySock, 0, "")
-	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, keySock), revoked.ID); err != nil {
+	if _, err := w.blue.RevokeKey(selfUID, mustName(t, keySock), revoked.ID); err != nil {
 		t.Fatal(err)
 	}
 	other := w.newKey(t, keyPort, 0, "").Key
@@ -337,48 +337,32 @@ func TestKeyRefusals(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): [K-47, K-50, K-85] the owner of
-// a socket is checked at every connection: with the entry's account set to
-// another account than the one whose socket it is, every request is refused
-// with blue's 502, the service never contacted, and "owner taken <name>"
-// raised; the account changed ends the name's keys; with the right account
-// it is served.
-func TestKeySocketOwner(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase N"): the grant's account of a socket
+// portal no longer has to own the socket: with the entry's account another
+// than the socket file's owner, a request with a live key is served, since
+// the rule of the socket's path alone decides; no alarm is raised.
+func TestKeySocketOwnerNotJudged(t *testing.T) {
 	w := startKeys(t)
 	name := mustName(t, keySock)
+	// A key made before the change ends with it: the grant is then in force.
 	w.newKey(t, keySock, 0, "")
 	w.sendGrant(w.entries(65000)...)
 	testutil.Eventually(t, within, "the keys of the changed entry ended", func() bool {
-		ks, err := w.blue.Keys(w.socks.me, name)
+		ks, err := w.blue.Keys(selfUID, name)
 		return err == nil && len(ks) == 0
 	})
-	k := w.newKey(t, keySock, 0, "").Key
-	for range 2 {
-		resp, body := w.rawAnswer(t, keySock, request("GET", keySock, "/"+k+sockRoute, ""), "GET")
-		if resp.StatusCode != http.StatusBadGateway || body != bodyBadGateway {
-			t.Fatalf("another account's socket: %d %q", resp.StatusCode, body)
-		}
+	m, err := w.blue.NewKey(selfUID, name, 0, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if w.sockSvc.count() != 0 {
-		t.Fatal("the service was contacted for another account")
-	}
-	if !logged(w.log, "its socket was not the name's account's", "name="+keySock, sockReasonNotYours) {
-		t.Fatalf("the reason is not logged: %q", w.log.all())
-	}
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+keySock) != 1 {
-		t.Fatalf("the alarm: %q", w.log.all())
-	}
-
-	// The right account again: served.
-	w.sendGrant(w.entries(w.socks.me)...)
-	testutil.Eventually(t, within, "the keys of the other account ended", func() bool {
-		ks, err := w.blue.Keys(w.socks.me, name)
-		return err == nil && len(ks) == 0
-	})
-	k = w.newKey(t, keySock, 0, "").Key
-	resp, _ := w.rawAnswer(t, keySock, request("GET", keySock, "/"+k+sockRoute, ""), "GET")
+	resp, _ := w.rawAnswer(t, keySock, request("GET", keySock, "/"+m.Key+sockRoute, ""), "GET")
 	if resp.StatusCode != http.StatusOK || w.sockSvc.count() != 1 {
-		t.Fatalf("the owner's socket: %d, %d requests", resp.StatusCode, w.sockSvc.count())
+		t.Fatalf("another account's entry: %d, %d requests", resp.StatusCode, w.sockSvc.count())
+	}
+	for _, l := range w.log.all() {
+		if strings.Contains(l, "alarm raised") || strings.Contains(l, "socket refused") {
+			t.Fatalf("%q", l)
+		}
 	}
 }
 
@@ -417,7 +401,7 @@ func TestKeyRequestToPort(t *testing.T) {
 func TestLinkKeyName(t *testing.T) {
 	w := startKeys(t)
 	name := mustName(t, linkKey)
-	m, err := w.blue.NewLink(w.socks.me, name, link.DefaultOptions())
+	m, err := w.blue.NewLink(selfUID, name, link.DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +457,7 @@ func TestLinkKeyName(t *testing.T) {
 // every key of a name, ends at once.
 func TestKeyMethods(t *testing.T) {
 	w := startKeys(t)
-	me := w.socks.me
+	me := uint32(selfUID)
 	sock, port := mustName(t, keySock), mustName(t, keyPort)
 	// Proves SPEC §6 ("Proposed for phase K"): a name without key is not a key name, said only to the privileged.
 	if _, err := w.blue.NewKey(me, mustName(t, "nothere.example.test"), 0, ""); !errors.Is(err, ErrNotKeyName) {
@@ -564,7 +548,7 @@ func TestKeyEntryOf(t *testing.T) {
 		{"another account's name", func(e *grant.Entry) { e.Account = &grant.Account{Name: "svd", UID: 1001} }, false},
 		{"no account", func(e *grant.Entry) { e.Account = nil }, false},
 		{"both ways in", func(e *grant.Entry) { e.Mode, e.Generation = grant.ModeLinkKey, 1 }, false},
-		{"a socket", func(e *grant.Entry) { e.Port, e.Socket = 0, "svc" }, false},
+		{"a socket", func(e *grant.Entry) { e.Port, e.Socket = 0, "/run/svc/svc.sock" }, false},
 	} {
 		e := base
 		tc.edit(&e)
@@ -572,12 +556,12 @@ func TestKeyEntryOf(t *testing.T) {
 			t.Errorf("%s: same entry %v; want %v", tc.what, same, tc.same)
 		}
 	}
-	// A socket's name does not count, only that it is a socket.
+	// A socket's path does not count, only that it is a socket.
 	s1, s2 := base, base
-	s1.Port, s1.Socket = 0, "one"
-	s2.Port, s2.Socket = 0, "two"
+	s1.Port, s1.Socket = 0, "/run/one.sock"
+	s2.Port, s2.Socket = 0, "/run/two.sock"
 	if keyEntryOf(g, &s1) != keyEntryOf(g, &s2) {
-		t.Error("another socket's name is another entry")
+		t.Error("another socket's path is another entry")
 	}
 	// Only names that take keys are in the table of entries.
 	open := static("o.example.test", grant.ModeOpen, 8081)

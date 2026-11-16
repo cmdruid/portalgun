@@ -419,9 +419,17 @@ func TestMakeReportServed(t *testing.T) {
 			{Kind: grant.KindStatic, Name: "app.example.test", Mode: grant.ModeLink, Port: 3000, Generation: 1},
 			fixedEntry("grafana.hive.example.test", 3002),
 			{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3003, Generation: 1},
+			{Kind: grant.KindStatic, Name: "sock.example.test", Mode: grant.ModeOpen, Socket: "/run/s/s.sock"},
 		},
 	}
-	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(g))})
+	// Proves SPEC §6 ("Proposed for phase N"): a socket is listed by its path, with the words of its last walk and last connection.
+	words := func(path string) socketWords {
+		if path != "/run/s/s.sock" {
+			t.Fatalf("words asked for another path")
+		}
+		return socketWords{path: grant.WordDirectoryWritable, connect: grant.WordDirectoryWritable}
+	}
+	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(g), words)})
 	if _, err := r.Marshal(); err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
@@ -429,6 +437,8 @@ func TestMakeReportServed(t *testing.T) {
 	want := []grant.Served{
 		{Name: "app.example.test", To: grant.Destination{Kind: "port", Port: 3000}},
 		{Name: "grafana.hive.example.test", To: grant.Destination{Kind: "port", Port: 3002}, Owner: u(1002)},
+		{Name: "sock.example.test", To: grant.Destination{Kind: "socket", Socket: "/run/s/s.sock"},
+			Path: grant.WordDirectoryWritable, Connect: grant.WordDirectoryWritable},
 		{Name: "web.example.test", To: grant.Destination{Kind: "port", Port: 3001}, Owner: u(1000)},
 		{Name: "wiki.hive.example.test", To: grant.Destination{Kind: "port", Port: 3003}, Owner: u(1002)},
 	}
@@ -438,12 +448,12 @@ func TestMakeReportServed(t *testing.T) {
 	for i := range want {
 		got := r.Served[i]
 		if got.Name != want[i].Name || got.To != want[i].To || (got.Owner == nil) != (want[i].Owner == nil) ||
-			got.Owner != nil && *got.Owner != *want[i].Owner {
+			got.Owner != nil && *got.Owner != *want[i].Owner || got.Path != want[i].Path || got.Connect != want[i].Connect {
 			t.Fatalf("served[%d] = %+v; want %+v", i, got, want[i])
 		}
 	}
 	// No grant in force: the list is present and empty.
-	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(nil))})
+	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(nil), nil)})
 	if _, err := none.Marshal(); err != nil || none.Served == nil || len(none.Served) != 0 {
 		t.Fatalf("empty report: %v %+v", err, none.Served)
 	}

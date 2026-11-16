@@ -64,7 +64,7 @@ func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 	t.Cleanup(srvB.Close)
 	port, portB := servicePort(t, srv), servicePort(t, srvB)
 	o := fixtureOpts{config: func(c *Config) {
-		c.UID = func() uint32 { return selfUID }
+		c.OwnUID = selfUID
 		c.AccountFile = func() ([]byte, error) { return []byte(*w.accounts.Load()), nil }
 		withAlarm(w.sink)(c)
 		c.ReportSoon = 10 * time.Millisecond
@@ -1230,7 +1230,7 @@ func TestActivitySavedByThePass(t *testing.T) {
 	cfg := func(o *fixtureOpts) {
 		failingLinks(&failing)(o)
 		o.config = func(c *Config) {
-			c.UID = func() uint32 { return selfUID }
+			c.OwnUID = selfUID
 			c.LinksEvery = 10 * time.Millisecond
 		}
 	}
@@ -1272,7 +1272,7 @@ func TestActivitySavedAtStop(t *testing.T) {
 	t.Cleanup(svc.Close)
 	cfg := func(o *fixtureOpts) {
 		o.config = func(c *Config) {
-			c.UID = func() uint32 { return selfUID }
+			c.OwnUID = selfUID
 			c.LinksEvery = time.Hour
 		}
 	}
@@ -1331,7 +1331,7 @@ func TestSessionsSurviveRestart(t *testing.T) {
 	t.Cleanup(svc.Close)
 	cfg := func(o *fixtureOpts) {
 		o.config = func(c *Config) {
-			c.UID = func() uint32 { return selfUID }
+			c.OwnUID = selfUID
 			c.LinksEvery = time.Hour
 		}
 	}

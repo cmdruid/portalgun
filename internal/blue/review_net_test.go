@@ -125,7 +125,7 @@ func TestLinkKeyOutsideRouteIsNoKey(t *testing.T) {
 	w := startKeys(t)
 	live := w.newKey(t, linkKey, 0, "")
 	gone := w.newKey(t, linkKey, 0, "")
-	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, linkKey), gone.ID); err != nil {
+	if _, err := w.blue.RevokeKey(selfUID, mustName(t, linkKey), gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	c := w.client(linkKey, true)
@@ -170,7 +170,7 @@ func TestKeyNameOutsideRouteFixed404(t *testing.T) {
 	w := startKeys(t)
 	live := w.newKey(t, keySock, 0, "")
 	gone := w.newKey(t, keySock, 0, "")
-	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, keySock), gone.ID); err != nil {
+	if _, err := w.blue.RevokeKey(selfUID, mustName(t, keySock), gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	before := w.sockSvc.count()
@@ -197,7 +197,7 @@ func TestLinkKeyCrossSiteRequestNotAProgram(t *testing.T) {
 	w := startKeys(t)
 	k := w.newKey(t, linkKey, 0, "")
 	gone := w.newKey(t, linkKey, 0, "")
-	if _, err := w.blue.RevokeKey(w.socks.me, mustName(t, linkKey), gone.ID); err != nil {
+	if _, err := w.blue.RevokeKey(selfUID, mustName(t, linkKey), gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	h := http.Header{
