@@ -149,7 +149,7 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 		if err := r.reg.AddRandom(blueName, fresh, first, last, r.now()); err != nil {
 			return r.regErr(err)
 		}
-	} else if err := r.reg.AddWildcard(name, blueName, *acct, fresh, first, last, r.now()); err != nil {
+	} else if err := r.reg.AddWildcard(name, blueName, acct, fresh, first, last, r.now()); err != nil {
 		return r.regErr(err)
 	}
 	n, err := r.reg.GetName(name)

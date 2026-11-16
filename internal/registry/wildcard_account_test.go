@@ -64,7 +64,7 @@ func TestMigrationFromVersion7HasNoWildcardAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "8" {
+	if v := schemaVersionOf(t, d); v != "9" {
 		t.Fatalf("version %s", v)
 	}
 	b, err := r.GetBlue("blue1")
@@ -117,7 +117,7 @@ func TestSetWildcardAccount(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	// While a wildcard is held: the same values are a no-op, others refused, and removing the wildcard frees it.
-	if err := r.AddWildcard(wName, "blue1", wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.SetWildcardAccount("blue1", wcAuthority, wcAccount2); err != nil {
@@ -165,13 +165,13 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	rnd := randomLabel(t, names.RandomNameLen) + ".apps.example.test"
-	if err := r.AddWildcard(wName, "blue1", wAcct, []string{rnd}, 5000, 5009, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, []string{rnd}, 5000, 5009, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("random at creation: %v", err)
 	}
 	if _, err := r.GetName(wName); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a refused wildcard was saved: %v", err)
 	}
-	if err := r.AddWildcard(wName, "blue1", wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddRandom("blue1", []string{rnd}, 5000, 5009, 11); !errors.Is(err, ErrInvalid) {
@@ -181,7 +181,7 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 		t.Fatalf("typed fixed: %v", err)
 	}
 	door := randomLabel(t, names.DoorNameLen) + ".apps.example.test"
-	if err := r.AddFixedWith(door, NameOptions{Mode: grant.ModeOpen, Port: 8081, Door: true}, 13); err != nil {
+	if err := r.AddFixedWith(door, NameOptions{Mode: grant.ModeOpen, Port: 8081, Door: true, Account: &wAcct}, 13); err != nil {
 		t.Fatalf("door: %v", err)
 	}
 	// Activation records the wildcard's account in the history, a static name's the first.
@@ -200,7 +200,7 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 		}
 	}
 	// A machine without a wildcard account takes random and typed fixed names as before.
-	if err := r.AddWildcard("*.other.example.test", "blue2", wAcct, []string{randomLabel(t, names.RandomNameLen) + ".other.example.test"}, 6000, 6009, 10); err != nil {
+	if err := r.AddWildcard("*.other.example.test", "blue2", &wAcct, []string{randomLabel(t, names.RandomNameLen) + ".other.example.test"}, 6000, 6009, 10); err != nil {
 		t.Fatalf("no wildcard account: %v", err)
 	}
 	if err := r.AddFixed("www.other.example.test", grant.ModeOpen, 8080, 12); err != nil {

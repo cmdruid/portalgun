@@ -159,7 +159,7 @@ func (t *tx) portOutsideBlock(blue string, port int) error {
 
 // destFree applies the rules of one destination among the names of blue
 // machine blue, for a new static or fixed name of kind newKind, with options o
-// and owner owner (a fixed name's owner is its wildcard's account): another
+// and owner owner (a fixed name's owner is its own account if it has one, else its wildcard's): another
 // name that leads to the same port or socket must have the same owner (SPEC §8,
 // "Several names may lead to one destination only when they have the same
 // owner"; two static names are free to share one when either has no account),
@@ -185,10 +185,10 @@ func (t *tx) destFree(blue string, o NameOptions, owner *grant.Account, newKind 
 			}
 			var other *grant.Account
 			switch {
-			case Kind(kind) == KindFixed:
-				other = w.Account
 			case an.Valid:
 				other = &grant.Account{Name: an.String, UID: uint32(au.Int64)}
+			case Kind(kind) == KindFixed:
+				other = w.Account
 			}
 			if err := CheckSharedDest(newKind, o.Mode, owner, Kind(kind), grant.Mode(mode), other); err != nil {
 				return err
@@ -230,17 +230,20 @@ func CheckSharedDest(kindA Kind, modeA grant.Mode, accA *grant.Account, kindB Ki
 // is registered, the machine has one, or the label is a name's; ErrHeldBack
 // if the wildcard, or the label as a static name, was held by another machine
 // and has not been released.
-func (r *Registry) AddWildcard(name, blue string, account grant.Account, random []string, first, last int, at int64) error {
+func (r *Registry) AddWildcard(name, blue string, account *grant.Account, random []string, first, last int, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
 	}
-	if !validAccount(account) {
+	if account != nil && !validAccount(*account) {
 		return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
 	}
 	return r.do(true, func(t *tx) error {
 		b, err := t.blue(blue)
 		if err != nil {
 			return err
+		}
+		if account == nil && !b.OwnAuthority() {
+			return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
 		}
 		red, err := t.red(b.Red)
 		if err != nil {
@@ -296,9 +299,13 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 				return err
 			}
 		}
-		acct := account
+		var acct *grant.Account
+		if account != nil {
+			a := *account
+			acct = &a
+		}
 		if err := t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Mode: grant.ModeOpen,
-			Dest: Dest{Kind: DestNone}, Account: &acct, State: StatePending, Added: at}); err != nil {
+			Dest: Dest{Kind: DestNone}, Account: acct, State: StatePending, Added: at}); err != nil {
 			return err
 		}
 		if len(random) == 0 {
@@ -422,8 +429,9 @@ func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) er
 
 // AddFixedWith registers a fixed name, "<label>.<wildcard label>.<zone>",
 // under the registered wildcard it stands under, as pending at time at, or
-// active if the wildcard is. It belongs to the wildcard's machine and account,
-// and has none of its own. Its generations are given as AddNameWith gives
+// active if the wildcard is. It belongs to the wildcard's machine. A chosen
+// name takes the wildcard's account and has none of its own; an unlisted
+// portal (o.Door) has an account of its own, o.Account. Its generations are given as AddNameWith gives
 // them.
 //
 // Refused: ErrInvalid for a name that is not valid and canonical, options
@@ -469,10 +477,14 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 		if err := t.portOutsideBlock(w.Blue, o.Port); err != nil {
 			return err
 		}
-		if err := t.destFree(w.Blue, o, w.Account, KindFixed); err != nil {
+		owner := w.Account
+		if o.Account != nil {
+			owner = o.Account
+		}
+		if err := t.destFree(w.Blue, o, owner, KindFixed); err != nil {
 			return err
 		}
-		if err := t.insertOptions(name, w.Blue, KindFixed, o, nil, w.State, at); err != nil {
+		if err := t.insertOptions(name, w.Blue, KindFixed, o, o.Account, w.State, at); err != nil {
 			return err
 		}
 		if w.State == StateActive {

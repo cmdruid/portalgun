@@ -31,7 +31,7 @@ func TestCheckNamesHeld(t *testing.T) {
 // refuse a name beyond grant.MaxNames for the machine, and save nothing.
 func TestAddRefusedAtMaxNames(t *testing.T) {
 	r := wildReg(t)
-	if err := r.AddWildcard(wName, "blue1", wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < grant.MaxNames; i++ {

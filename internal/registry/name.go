@@ -214,7 +214,7 @@ func canonicalRoute(r grant.Route) (grant.Route, bool) {
 // which need no zone and no other name (SPEC §6, "Proposed for phase K"): the
 // mode is one of the four; exactly one of a port (1 to 65535) and a socket
 // (grant.ValidSocketName); an account, if given, is valid; a static name that
-// is not open has an account, and a fixed name has none of its own; a route
+// is not open has an account, and a chosen fixed name has none of its own while an unlisted one has its own; a route
 // (plain path, methods, body to grant.MaxRouteBody) exactly when the mode has
 // key; a longest life of a key (0 to grant.MaxKeyTTL) only then; a door only
 // on a fixed name. kind is KindStatic or KindFixed. It returns nil or
@@ -237,8 +237,10 @@ func CheckOptions(kind Kind, o NameOptions) error {
 		return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")
 	}
 	switch {
-	case kind == KindFixed && o.Account != nil:
+	case kind == KindFixed && o.Account != nil && !o.Door:
 		return invalid("a fixed name takes its wildcard's account and has none of its own")
+	case kind == KindFixed && o.Account == nil && o.Door:
+		return invalid("an unlisted portal has an account of its own")
 	case kind == KindStatic && o.Mode.Protected() && o.Account == nil:
 		return invalid("a name that is not open must have an account")
 	}

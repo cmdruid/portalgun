@@ -55,7 +55,7 @@ func TestCheckOptions(t *testing.T) {
 		{"ttl too long", KindStatic, NameOptions{Mode: grant.ModeKey, Port: 80, Account: other, Route: kRoute, KeyMaxTTL: grant.MaxKeyTTL + 1}, false},
 		// Proves SPEC §6 ("Proposed for phase K") K-54: a door is a fixed name.
 		{"door static", KindStatic, NameOptions{Mode: grant.ModeOpen, Port: 80, Door: true}, false},
-		{"door fixed", KindFixed, NameOptions{Mode: grant.ModeOpen, Port: 80, Door: true}, true},
+		{"door fixed", KindFixed, NameOptions{Mode: grant.ModeOpen, Port: 80, Door: true, Account: other}, true},
 	}
 	for _, row := range rows {
 		t.Run(row.proof, func(t *testing.T) {
@@ -160,7 +160,7 @@ func TestAddKeyName(t *testing.T) {
 
 func TestAddKeyNameRefusals(t *testing.T) {
 	r := wildReg(t)
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 5000, 5009, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 5000, 5009, 10); err != nil {
 		t.Fatal(err)
 	}
 	other := &grant.Account{Name: "other", UID: 1002}
@@ -200,14 +200,14 @@ func TestAddKeyNameRefusals(t *testing.T) {
 		t.Fatalf("fixed protected on open: %v", err)
 	}
 	// Proves SPEC §6 ("Proposed for phase K") K-54: a door is a fixed name with a label of 26 random characters.
-	if err := fix("notadoorlabel", NameOptions{Mode: grant.ModeOpen, Port: 9200, Door: true}); !errors.Is(err, ErrInvalid) {
+	if err := fix("notadoorlabel", NameOptions{Mode: grant.ModeOpen, Port: 9200, Door: true, Account: &wAcct}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("door label: %v", err)
 	}
 	door := "abcdefghijklmnopqrstuvwxyz"
-	if err := fix(door, NameOptions{Mode: grant.ModeKey, Port: 9201, Route: kRoute, Door: true}); err != nil {
+	if err := fix(door, NameOptions{Mode: grant.ModeKey, Port: 9201, Route: kRoute, Door: true, Account: &wAcct}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := r.GetName(door + ".apps.example.test"); err != nil || !n.Door || n.Account != nil || n.KeyGeneration == 0 {
+	if n, err := r.GetName(door + ".apps.example.test"); err != nil || !n.Door || n.Account == nil || *n.Account != wAcct || n.KeyGeneration == 0 {
 		t.Fatalf("%+v %v", n, err)
 	}
 }
@@ -252,7 +252,7 @@ func TestMigrationFromVersion6KeepsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "8" {
+	if v := schemaVersionOf(t, d); v != "9" {
 		t.Fatalf("version %s", v)
 	}
 	for _, c := range []struct {

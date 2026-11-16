@@ -47,7 +47,7 @@ func TestAddWildcardRules(t *testing.T) {
 	addBlue(t, r, "blue2", "red1")
 	bad := func(want error, name, blue string, acct grant.Account) {
 		t.Helper()
-		if err := r.AddWildcard(name, blue, acct, nil, 0, 0, 10); !errors.Is(err, want) {
+		if err := r.AddWildcard(name, blue, &acct, nil, 0, 0, 10); !errors.Is(err, want) {
 			t.Fatalf("%q %q: got %v, want %v", name, blue, err, want)
 		}
 	}
@@ -61,7 +61,7 @@ func TestAddWildcardRules(t *testing.T) {
 	bad(ErrInvalid, wName, "blue1", grant.Account{})
 	bad(ErrInvalid, wName, "blue1", grant.Account{Name: "root", UID: 0})
 	bad(ErrNotFound, wName, "nobody-here", wAcct)
-	if err := r.AddWildcard(wName, "blue1", wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
 		t.Fatal(err)
 	}
 	w, err := r.GetName(wName)
@@ -119,7 +119,7 @@ func TestCheckBlock(t *testing.T) {
 
 func TestAddRandomRules(t *testing.T) {
 	r := wildReg(t)
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 2), 5000, 5009, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 2), 5000, 5009, 10); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := r.GetName(wName)
@@ -170,14 +170,14 @@ func TestAddRandomRules(t *testing.T) {
 func TestFirstRandomNeedsABlock(t *testing.T) {
 	r := wildReg(t)
 	// Proves SPEC §8: the first random names come with a port block.
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 0, 0, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 0, 0, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("%v", err)
 	}
 	// The refused call leaves nothing behind: all or nothing.
 	if _, err := r.GetName(wName); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("%v", err)
 	}
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 3000, 2000, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 3000, 2000, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -188,10 +188,10 @@ func TestPortBlockAndPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Proves SPEC §8: a block holds no port that another entry of the same machine leads to.
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 5000, 5009, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 5000, 5009, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("%v", err)
 	}
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 5010, 5019, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 5010, 5019, 10); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §8: no later name of the machine may take a port inside the block.
@@ -231,7 +231,7 @@ func TestAddFixedRules(t *testing.T) {
 	}
 	// Proves SPEC §8: a fixed name stands under a wildcard that is registered.
 	bad("x.apps.example.test", grant.ModeOpen, 8080, ErrInvalid)
-	if err := r.AddWildcard(wName, "blue1", wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddFixed("x.apps.example.test", grant.ModeLink, 8080, 10); err != nil {
@@ -273,7 +273,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	r := wildReg(t)
 	b2p := addBlue(t, r, "blue2", "red1")
 	_ = b2p
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 2), 5000, 5009, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 2), 5000, 5009, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddFixed("x.apps.example.test", grant.ModeOpen, 8080, 10); err != nil {
@@ -337,7 +337,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 		t.Fatalf("%v %v", ok, err)
 	}
 	// Proves SPEC §8: a held wildcard can be added again only to the machine that held it.
-	if err := r.AddWildcard(wName, "blue2", wAcct, nil, 0, 0, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddWildcard(wName, "blue2", &wAcct, nil, 0, 0, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatalf("%v", err)
 	}
 	if err := r.AddName("apps.example.test", "blue2", grant.ModeOpen, 80, nil, 31); !errors.Is(err, ErrHeldBack) {
@@ -346,7 +346,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if held, err := r.HeldBackFor(wName, "blue1"); err != nil || held {
 		t.Fatalf("%v %v", held, err)
 	}
-	if err := r.AddWildcard(wName, "blue1", wAcct, nil, 0, 0, 32); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 32); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(wName, 33); err != nil {
@@ -355,7 +355,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if err := r.Release(wName, 34); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddWildcard(wName, "blue2", wAcct, nil, 0, 0, 35); err != nil {
+	if err := r.AddWildcard(wName, "blue2", &wAcct, nil, 0, 0, 35); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -363,7 +363,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 func TestPendingWildcardRemovalLeavesNoHold(t *testing.T) {
 	r := wildReg(t)
 	addBlue(t, r, "blue2", "red1")
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 5000, 5009, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 5000, 5009, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(wName, 11); err != nil {
@@ -372,7 +372,7 @@ func TestPendingWildcardRemovalLeavesNoHold(t *testing.T) {
 	if ok, _ := r.HeldBack(wName); ok {
 		t.Fatal("a wildcard that was only pending is not held back")
 	}
-	if err := r.AddWildcard(wName, "blue2", wAcct, nil, 0, 0, 12); err != nil {
+	if err := r.AddWildcard(wName, "blue2", &wAcct, nil, 0, 0, 12); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -413,7 +413,7 @@ func TestMigrationFromVersion5KeepsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "8" {
+	if v := schemaVersionOf(t, d); v != "9" {
 		t.Fatalf("version %s", v)
 	}
 	n, err := r.GetName("a.example.test")
@@ -421,7 +421,7 @@ func TestMigrationFromVersion5KeepsNames(t *testing.T) {
 		n.Generation != 3 || n.State != StateActive || n.Account == nil || n.Account.UID != 1001 || n.BlockFirst != 0 {
 		t.Fatalf("%+v %v", n, err)
 	}
-	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 5000, 5009, 200); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 5000, 5009, 200); err != nil {
 		t.Fatal(err)
 	}
 }

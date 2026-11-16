@@ -340,6 +340,10 @@ func (r *runner) sayNextAccess(n registry.Name, machine string, owner *grant.Acc
 // wildcard: the wildcard decides the machine and the account. The portal is
 // active at once if its wildcard is, and pending with it if not.
 func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
+	if w, err := r.reg.WildcardFor(name); o.Door && o.Account == nil && err == nil && w.Account != nil {
+		a := *w.Account // schema 9: an unlisted portal has its own account; until `open` takes one, the wildcard's
+		o.Account = &a
+	}
 	if err := r.reg.AddFixedWith(name, o, r.now()); err != nil {
 		return r.regErr(err)
 	}
