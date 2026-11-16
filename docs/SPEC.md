@@ -2815,11 +2815,12 @@ on staging.
 
 ### An unlisted portal's own account, and asking for one
 
-**Proposed for phase M (2026-11-15), built.** The owner approved the two
-changes in outline with `docs/proposals/cli.md` ("Both", 2026-11-15) and
-decided the rule for a socket's name ("Yes", 2026-11-15). The rest of
-this section is what the build had to settle; it stands as Proposed until
-the owner confirms it. "Unlisted portal" is what the older text of this
+**Proposed for phase M (2026-11-15), built, then confirmed by the owner
+(2026-11-16).** The owner approved the two changes in outline with
+`docs/proposals/cli.md` ("Both", 2026-11-15), decided the rule for a
+socket's name ("Yes", 2026-11-15), and confirmed the rest of this
+section, which is what the build had to settle, once it was built and
+installed. "Unlisted portal" is what the older text of this
 document calls a door name.
 
 **Why.** Until now every name under a wildcard belonged to the wildcard's
