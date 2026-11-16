@@ -52,13 +52,15 @@ func grantReason(reason string) string {
 }
 
 // judge decides what a push came to. file is what was sent, reply and perr
-// are what the transport returned, grants is the number of grants in file,
-// and stmt the hash of its statement. A transport error is unreachable. A
-// reply that is not an answer, is about another file, is in a format this
-// program does not read, accepts the file while stating formats that leave
-// out the file's own, accepts it while saying red holds another statement
-// than the file's, or names a grant that is not in the file is no answer.
-func judge(file, reply []byte, perr error, grants int, stmt string) verdict {
+// are what the transport returned, formats holds the format each grant in
+// file was written in, in the file's order, and stmt the hash of its
+// statement. A transport error is unreachable. A reply that is not an
+// answer, is about another file, is in a format this program does not read,
+// accepts the file while stating formats that leave out the format the file
+// was written in, accepts it while saying red holds another statement than
+// the file's, names a grant that is not in the file, or passes on a grant
+// written in a format it says it does not read, is no answer.
+func judge(file, reply []byte, perr error, formats []int, stmt string) verdict {
 	if perr != nil {
 		return verdict{Outcome: registry.OutcomeUnreachable, Detail: "unreachable"}
 	}
@@ -72,12 +74,21 @@ func judge(file, reply []byte, perr error, grants int, stmt string) verdict {
 		return verdict{Outcome: registry.OutcomeRefused, Detail: fileReason(a.Reason), Reply: a}
 	case push.Accepted:
 		// Red cannot have accepted a file in a format it says it does not
-		// read: the answer contradicts itself.
+		// read, nor passed on a grant in one: the answer contradicts itself.
+		// The file is written in grant.Format whatever its grants are, so an
+		// old gateway's answer ([1]) to a file of format-1 grants is good.
 		if !hasFormat(a.Formats, grant.Format) || a.Held != stmt {
 			return noAnswer
 		}
+		left := make([]bool, len(formats))
 		for _, l := range a.LeftOut {
-			if l.Index < 0 || l.Index >= grants {
+			if l.Index < 0 || l.Index >= len(formats) {
+				return noAnswer
+			}
+			left[l.Index] = true
+		}
+		for i, f := range formats {
+			if !left[i] && !hasFormat(a.Formats, f) {
 				return noAnswer
 			}
 		}
@@ -166,28 +177,39 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		}
 		expect = expectOf(last)
 	}
+	blues, err := r.reg.ListBlues(redName)
+	if err != nil {
+		return r.regErr(err)
+	}
+	// Each grant's format, decided before anything is signed (R-2): a grant
+	// that needs a format its machine or the gateway does not read stops the
+	// whole push, so that the gateway keeps the file it has and no machine
+	// is dropped from it. Format 1 is never stopped: the gateway's formats
+	// are its word, and a gateway that cannot read the file refuses it,
+	// which is a refused push that `check` reports.
+	actives := make([][]registry.Name, len(blues))
+	formats := make([]int, len(blues))
+	for i, b := range blues {
+		act, err := r.reg.ActiveNames(b.Name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		f, why, err := r.formatFor(b, act)
+		if err != nil {
+			return r.regErr(err)
+		}
+		if why != "" {
+			return r.fail(why + "; nothing was signed")
+		}
+		actives[i], formats[i] = act, f
+	}
 	signer, err := r.loadSigner()
 	if err != nil {
 		return r.fail(err.Error())
 	}
-	// The formats red stated are not checked here: they are its word, and
-	// this program writes one format only. A red that cannot read the file
-	// refuses it, which is a refused push that `check` reports.
-	allBlues, err := r.reg.ListBlues(redName)
-	if err != nil {
-		return r.regErr(err)
-	}
-	var blues []registry.Blue
-	for _, b := range allBlues {
-		if !hasFormat(b.Pair.Formats, grant.Format) {
-			r.say("machine %s does not read the grant format this program writes; its grant was not signed", b.Name)
-			continue
-		}
-		blues = append(blues, b)
-	}
 	// A name that is not open and has no account of its own may not be in
 	// a grant (K-14): a registry migrated from an older schema may hold one.
-	for _, b := range allBlues {
+	for _, b := range blues {
 		held, err := r.reg.ListNames(b.Name)
 		if err != nil {
 			return r.regErr(err)
@@ -233,14 +255,10 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	}
 	envs := make([][]byte, 0, len(blues))
 	pushed := make([]registry.PushedGrant, 0, len(blues))
-	for _, b := range blues {
-		act, err := r.reg.ActiveNames(b.Name)
-		if err != nil {
-			return r.regErr(err)
-		}
-		entries, wildcard, wildcardAccount := grantEntries(act)
+	for i, b := range blues {
+		entries, wildcard, wildcardAccount := grantEntries(actives[i], formats[i] == grant.NewestFormat)
 		g := grant.Grant{
-			Format: grant.Format, OldestFormat: grant.OldestFormat,
+			Format: formats[i], OldestFormat: grant.OldestFormat,
 			Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
 			Serial: serials[0], Signed: now, Expires: expires,
 			Wildcard: wildcard, WildcardAccount: wildcardAccount, Entries: entries,
@@ -248,7 +266,14 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		if wildcard != "" && b.OwnAuthority() {
 			g.WildcardIssuer = b.WildcardAccount
 		}
-		payload, err := g.Marshal()
+		// Written in the lowest format that carries it, which must be the
+		// one decided above: a grant whose unlisted portals all have their
+		// wildcard's account, under a wildcard with one, is the format-1
+		// grant of before, byte for byte.
+		if g.LowestFormat() != formats[i] {
+			return r.fail("a grant cannot be written")
+		}
+		payload, err := g.MarshalAs(g.LowestFormat())
 		if err != nil {
 			return r.fail("a grant cannot be written")
 		}
@@ -286,12 +311,12 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 
 	stmtHash := grant.Hash(stmtPayload)
 	reply, perr := r.env.Transport.Push(r.ctx, red.Destination, expect, file)
-	v := judge(file, reply, perr, len(blues), stmtHash)
+	v := judge(file, reply, perr, formats, stmtHash)
 	if again, ok, err := r.heldIsOurs(redName, expect, v); err != nil {
 		return r.regErr(err)
 	} else if ok {
 		reply, perr = r.env.Transport.Push(r.ctx, red.Destination, again, file)
-		v = judge(file, reply, perr, len(blues), stmtHash)
+		v = judge(file, reply, perr, formats, stmtHash)
 	}
 
 	var acc *registry.Accepted
@@ -339,12 +364,13 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 
 // grantEntries turns a machine's active names into the entries of its grant,
 // and returns the wildcard's label and account too: static and fixed names
-// in ascending order (a fixed name has no account of its own, and its
-// generation as a link name has), then, if there are any active random names,
-// the one random entry with its names and the wildcard's port block. Only
-// active names are in a grant, and the wildcard is one of them only once
-// verified.
-func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string, account *grant.Account) {
+// in ascending order, then, if there are any active random names, the one
+// random entry with its names and the wildcard's port block. A static name
+// carries its account. A fixed name carries none, except an unlisted portal
+// when own is set: a grant of format 2 carries every unlisted portal's own
+// account (B-1, B-2); in one of format 1 each is its wildcard's. Only active
+// names are in a grant, and the wildcard is one of them only once verified.
+func grantEntries(act []registry.Name, own bool) (entries []grant.Entry, wildcard string, account *grant.Account) {
 	entries = make([]grant.Entry, 0, len(act))
 	var random []string
 	var first, last int
@@ -369,7 +395,7 @@ func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string, 
 			if n.Route != nil {
 				e.Route = &grant.Route{Path: n.Route.Path, Methods: slices.Clone(n.Route.Methods), MaxBody: n.Route.MaxBody}
 			}
-			if n.Account != nil && n.Kind == registry.KindStatic {
+			if n.Account != nil && (n.Kind == registry.KindStatic || own && n.Door) {
 				a := *n.Account
 				e.Account = &a
 			}

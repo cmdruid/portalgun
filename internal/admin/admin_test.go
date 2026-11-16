@@ -327,17 +327,17 @@ func TestJudge(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			if got := judge(file, row.reply, row.err, 2, stmt).Outcome; got != row.want {
+			if got := judge(file, row.reply, row.err, []int{1, 1}, stmt).Outcome; got != row.want {
 				t.Fatalf("got %s want %s", got, row.want)
 			}
 		})
 	}
-	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, 2, stmt); v.Detail != "busy" {
+	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, []int{1, 1}, stmt); v.Detail != "busy" {
 		t.Fatalf("detail %q", v.Detail)
 	}
 	// Proves SPEC §10: the admin shows red's words for a file that is expired, dated ahead, older, too long-lived, or that names another statement than red holds.
 	for _, word := range []string{push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime, push.ReasonHeldDiffers} {
-		if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, word }), nil, 2, stmt); v.Detail != word || v.Outcome != registry.OutcomeRefused {
+		if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, word }), nil, []int{1, 1}, stmt); v.Detail != word || v.Outcome != registry.OutcomeRefused {
 			t.Errorf("%s: outcome %s, detail %q", word, v.Outcome, v.Detail)
 		}
 	}

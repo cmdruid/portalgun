@@ -559,7 +559,7 @@ func TestGrantEntries(t *testing.T) {
 		{Name: "aaaaaaaaaaaaaaaa.apps.example.test", Kind: registry.KindRandom},
 		{Name: "aaa.apps.example.test", Kind: registry.KindFixed, Mode: grant.ModeOpen, Port: 82},
 	}
-	entries, label, wa := grantEntries(act)
+	entries, label, wa := grantEntries(act, false)
 	if label != "apps" || wa == nil || *wa != *acct || wa == acct {
 		t.Fatalf("%q %+v", label, wa)
 	}
@@ -570,7 +570,7 @@ func TestGrantEntries(t *testing.T) {
 		entries[0].Account != nil || entries[1].Account != nil || entries[1].Generation != 4 || entries[2].Account == nil {
 		t.Fatalf("%+v", entries)
 	}
-	if e, l, a := grantEntries(nil); len(e) != 0 || e == nil || l != "" || a != nil {
+	if e, l, a := grantEntries(nil, false); len(e) != 0 || e == nil || l != "" || a != nil {
 		t.Fatalf("%+v %q %v", e, l, a)
 	}
 }
