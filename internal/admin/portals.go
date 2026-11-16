@@ -89,6 +89,9 @@ func parseRoute(s string) (methods []string, path string, ok bool) {
 // splitName reads `--name`: one label, or two (the second the wildcard's).
 func splitName(name string) (label, wildcard string, ok bool) {
 	parts := strings.Split(name, ".")
+	if slices.Contains(parts, "") {
+		return "", "", false
+	}
 	switch len(parts) {
 	case 1:
 		return parts[0], "", true

@@ -126,7 +126,8 @@ func TestOpenNameIsBuiltFromTheZone(t *testing.T) {
 	if !strings.Contains(r.out, "shop.example.test. A/AAAA") {
 		t.Fatalf("%q", r.out)
 	}
-	for _, name := range []string{"shop.example.test", "a.b.c", "shop.example.test.example.test"} {
+	// Proves SPEC §9 ("Proposed for phase L"): a --name with an empty label is refused in the fixed words.
+	for _, name := range []string{"shop.example.test", "a.b.c", "shop.example.test.example.test", "wiki.", ".apps", "."} {
 		r := f.run("open", "--on", "b1", "--to", "port:8081", "--access", "public", "--name", name)
 		if r.code != exitUsage || r.err != "portalgun: "+msgNameShape+"\n" {
 			t.Errorf("%s: %d %q", name, r.code, r.err)
