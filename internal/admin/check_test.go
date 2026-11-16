@@ -393,7 +393,7 @@ func TestCheckDNS(t *testing.T) {
 		// Proves SPEC §9: a changed CAA record at an active name.
 		{"name CAA", func(w *world) {
 			w.res.caa["app.example.test"] = []CAARecord{{Tag: "issue", Value: "evil.example.test"}}
-		}, "name app.example.test: " + msgWrongCAA},
+		}, "portal app.example.test: " + msgWrongCAA},
 		// Proves SPEC §9: a zone's CAA record that allows an authority.
 		{"zone CAA", func(w *world) {
 			w.res.caa[testZone] = []CAARecord{{Tag: "issue", Value: testAuthority}}
@@ -409,7 +409,7 @@ func TestCheckDNS(t *testing.T) {
 			"zone example.test: the DS records could not be looked up"},
 		// Proves SPEC §9: a failed lookup at an active name.
 		{"name lookup failed", func(w *world) { w.res.caaErr["app.example.test"] = ErrLookup },
-			"name app.example.test: " + msgLookup},
+			"portal app.example.test: " + msgLookup},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

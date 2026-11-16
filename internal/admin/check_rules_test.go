@@ -48,7 +48,7 @@ func TestCheckNothingServed(t *testing.T) {
 	w.clk.Advance(2 * time.Hour)
 	w.refresh("b1", func(r *grant.Report) { r.Certificates = []grant.Certificate{} })
 	w.refresh("b2", nil)
-	w.wantCheck("name app.example.test: its machine reports no certificate for it")
+	w.wantCheck("portal app.example.test: its machine reports no certificate for it")
 }
 
 // Proves SPEC §9: a resolver that does not vouch for its answer is named as such by check, verify and gateway add.
@@ -58,7 +58,7 @@ func TestUnvouchedAnswers(t *testing.T) {
 	w.res.caaErr["app.example.test"] = ErrNotValidated
 	w.wantCheck(
 		"zone example.test: "+msgUnvouched,
-		"name app.example.test: "+msgUnvouched,
+		"portal app.example.test: "+msgUnvouched,
 	)
 
 	f := newFixture(t)

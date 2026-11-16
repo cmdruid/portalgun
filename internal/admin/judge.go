@@ -341,10 +341,10 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	}
 	for _, n := range b.Names {
 		if n.Failure != "" {
-			out = append(out, "name "+n.Name+": "+n.Failure)
+			out = append(out, "portal "+n.Name+": "+n.Failure)
 		}
 		if !n.Wildcard && servesNothing(now, rep, n) {
-			out = append(out, "name "+n.Name+": its machine reports no certificate for it")
+			out = append(out, "portal "+n.Name+": its machine reports no certificate for it")
 		}
 	}
 	return out

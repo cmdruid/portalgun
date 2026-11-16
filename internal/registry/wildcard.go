@@ -57,7 +57,7 @@ func CheckFixedWith(name string, o NameOptions) error {
 	if o.Door {
 		label, _, _ := strings.Cut(name, ".")
 		if !names.IsRandomLabel(label, names.DoorNameLen) {
-			return invalid("a door's label is 26 random characters")
+			return invalid("an unlisted portal's label is 26 random characters")
 		}
 	}
 	return nil

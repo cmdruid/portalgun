@@ -13,7 +13,7 @@ const (
 	wildAuthority = "ca2.example.test"
 	wildAcct1     = "https://ca2.example.test/acct/901"
 	wildAcct2     = "https://ca2.example.test/acct/902"
-	ownAuthRule   = "a wildcard with an authority of its own holds door names only"
+	ownAuthRule   = "a wildcard with an issuer of its own holds unlisted portals only"
 )
 
 // accountLine is the line `portal-blue wildcard-issuer` prints, for blue

@@ -257,7 +257,7 @@ func CheckOptions(kind Kind, o NameOptions) error {
 		return invalid("a key's longest life is 0 to ten years")
 	}
 	if o.Door && kind != KindFixed {
-		return invalid("only a fixed name can be a door")
+		return invalid("only a named portal can be unlisted")
 	}
 	return nil
 }

@@ -522,21 +522,21 @@ func TestCheckWildcardDNS(t *testing.T) {
 		{"healthy", func(w *world) {}, nil},
 		{"changed CAA", func(w *world) {
 			w.res.caa["apps."+testZone] = []CAARecord{{Tag: "issue", Value: "evil.example.test"}}
-		}, []string{"name " + wildName + ": " + msgWrongCAA}},
+		}, []string{"portal " + wildName + ": " + msgWrongCAA}},
 		{"another account beside", func(w *world) {
 			w.res.caa["apps."+testZone] = append(w.res.caa["apps."+testZone], wildcardCAA("https://ca.example.test/acct/99"))
-		}, []string{"name " + wildName + ": " + msgManyCAA}},
+		}, []string{"portal " + wildName + ": " + msgManyCAA}},
 		{"changed name server", func(w *world) {
 			w.res.challenge["apps."+testZone] = []string{"ns1.example.test"}
-		}, []string{"name " + wildName + ": " + msgWrongDelegation}},
+		}, []string{"portal " + wildName + ": " + msgWrongDelegation}},
 		{"delegation gone", func(w *world) { delete(w.res.challenge, "apps."+testZone) },
-			[]string{"name " + wildName + ": " + msgNoDelegation}},
+			[]string{"portal " + wildName + ": " + msgNoDelegation}},
 		{"both", func(w *world) {
 			w.res.caa["apps."+testZone] = nil
 			w.res.challenge["apps."+testZone] = []string{"ns1.example.test", "tunnel." + testZone}
-		}, []string{"name " + wildName + ": " + msgNoCAA, "name " + wildName + ": " + msgWrongDelegation}},
+		}, []string{"portal " + wildName + ": " + msgNoCAA, "portal " + wildName + ": " + msgWrongDelegation}},
 		{"lookup failed", func(w *world) { w.res.challengeErr["apps."+testZone] = ErrLookup },
-			[]string{"name " + wildName + ": " + msgLookup}},
+			[]string{"portal " + wildName + ": " + msgLookup}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

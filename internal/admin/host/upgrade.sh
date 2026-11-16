@@ -115,7 +115,7 @@ main() {
 	# The new binary, checked, and able to read red's state as it is.
 	take_binary "$tmp" "$sum"
 	if ! read_tunnel_key /usr/local/bin/portal-red.new "$zone" "$admin_key"; then
-		echo "portal-red upgrade: the new portal-red could not read red's state; nothing was changed" >&2
+		echo "portal-red upgrade: the new portal-red could not read the gateway's state; nothing was changed" >&2
 		exit 21
 	fi
 

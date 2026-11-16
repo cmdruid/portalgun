@@ -230,7 +230,7 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 
 // ownAuthorityRule is the one sentence that refuses every name but a door
 // under a wildcard that has an authority of its own.
-const ownAuthorityRule = "a wildcard with an authority of its own holds door names only"
+const ownAuthorityRule = "a wildcard with an issuer of its own holds unlisted portals only"
 
 // CheckOwnAuthorityRandom is the rule for random names under a wildcard that
 // has an authority of its own: it takes none, and no port block, which only

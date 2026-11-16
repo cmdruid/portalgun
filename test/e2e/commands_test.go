@@ -329,10 +329,10 @@ func TestCommandsEndToEnd(t *testing.T) {
 	}
 	dns.publish(cmdName, "ca.example.test")
 	out = must(1, "check", "--notify", notify)
-	if !strings.Contains(out, "name "+cmdName) {
+	if !strings.Contains(out, "portal "+cmdName) {
 		t.Fatalf("check did not name the changed record:\n%s", out)
 	}
-	if told, err := os.ReadFile(notified); err != nil || !strings.Contains(string(told), "name "+cmdName) {
+	if told, err := os.ReadFile(notified); err != nil || !strings.Contains(string(told), "portal "+cmdName) {
 		t.Fatalf("the notify command was not given the finding: %q, %v", told, err)
 	}
 	dns.publish(cmdName, caaValue)

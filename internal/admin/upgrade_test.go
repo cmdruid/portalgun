@@ -380,7 +380,7 @@ func TestRedUpgradeReplacesOnlyTheBinary(t *testing.T) {
 		t.Fatal("the admin directory's SSH key, known hosts or red changed")
 	}
 	if len(u.rec.dests) != pushes {
-		t.Fatal("red upgrade pushed")
+		t.Fatal("gateway upgrade pushed")
 	}
 	for _, want := range []string{
 		"the old portal-red's SHA-256 was " + sum256(u.old) + "\n",

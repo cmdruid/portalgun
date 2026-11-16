@@ -186,7 +186,7 @@ type runner struct {
 }
 
 // vouchWatch passes lookups to a Resolver and remembers whether any answer
-// came back unvouched, so that every command that looks names up (red init
+// came back unvouched, so that every command that looks names up (gateway add
 // among them) can name the cause, whatever line of its own it printed.
 type vouchWatch struct {
 	inner Resolver

@@ -172,7 +172,7 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"link with key_max_ttl", func(g *Grant) { g.Entries[0].KeyMaxTTL = 5 }, false, ruleKeyTTL},
 		// Proves SPEC §6 ("Proposed for phase K"): a door is on a fixed entry only.
 		{"door on static", func(g *Grant) { at(g).Door = true }, false, ruleDoor},
-		// Proves SPEC §6 ("Proposed for phase K"): a door's label is 26 random characters.
+		// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal's label is 26 random characters.
 		{"door on short label", func(g *Grant) { g.Entries[0].Door = true }, false, ruleDoor},
 		// Proves SPEC §6 ("Proposed for phase K"): a random entry has none of the key or socket fields.
 		{"random with socket", func(g *Grant) { last(g).Socket = "s" }, false, ruleRandomExtra},

@@ -261,7 +261,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	// Step 4.
 	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard a typed named portal is refused with the unlisted-only sentence.
 	out = must(1, "open", "--name", "typed.second", "--on", "private", "--to", "port:"+strconv.Itoa(doorPort), "--access", "link")
-	if !strings.Contains(out, "a wildcard with an authority of its own holds door names only") {
+	if !strings.Contains(out, "a wildcard with an issuer of its own holds unlisted portals only") {
 		t.Errorf("typed name refusal: %q", out)
 	}
 }

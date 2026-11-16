@@ -254,20 +254,20 @@ func TestJudgeFindings(t *testing.T) {
 		{"two failures", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].Failures = 2 }, nil},
 		// Proves SPEC §9: an active name whose records are not the ones printed is a finding that says which check failed.
 		{"name records", func(f *checkFacts) { f.Reds[0].Blues[0].Names[0].Failure = msgWrongCAA },
-			[]string{"name app.example.test: " + msgWrongCAA}},
+			[]string{"portal app.example.test: " + msgWrongCAA}},
 		// Proves SPEC §9: an active name for which the machine's report lists no certificate is a finding.
 		{"nothing served", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates = nil },
-			[]string{"name app.example.test: its machine reports no certificate for it"}},
+			[]string{"portal app.example.test: its machine reports no certificate for it"}},
 		// Proves SPEC §9: a certificate for another name does not serve this one.
 		{"another name's certificate", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].Name = "other.example.test" },
-			[]string{"name app.example.test: its machine reports no certificate for it"}},
+			[]string{"portal app.example.test: its machine reports no certificate for it"}},
 		// Proves SPEC §9: a certificate that has expired serves nothing.
 		{"expired certificate", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].NotAfter = jNow - 1 },
 			[]string{"machine b1: the certificate for app.example.test has less than two days left",
-				"name app.example.test: its machine reports no certificate for it"}},
+				"portal app.example.test: its machine reports no certificate for it"}},
 		// Proves SPEC §9: a certificate with no expiry yet (none obtained) serves nothing.
 		{"certificate not obtained", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].NotAfter = 0 },
-			[]string{"name app.example.test: its machine reports no certificate for it"}},
+			[]string{"portal app.example.test: its machine reports no certificate for it"}},
 		// Proves SPEC §9: a name active for an hour or less is not yet held to having a certificate.
 		{"active for an hour", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Names[0].Active = jNow - 3600
@@ -277,7 +277,7 @@ func TestJudgeFindings(t *testing.T) {
 		{"active for longer than an hour", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Names[0].Active = jNow - 3601 - 3601
 			f.Reds[0].Blues[0].Report.Certificates = nil
-		}, []string{"name app.example.test: its machine reports no certificate for it"}},
+		}, []string{"portal app.example.test: its machine reports no certificate for it"}},
 		// Proves SPEC §9: a report made within an hour of the name becoming active cannot know the name, and is not held against it.
 		{"report from soon after", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Names[0].Active = jNow - 2*3600
@@ -289,7 +289,7 @@ func TestJudgeFindings(t *testing.T) {
 			f.Reds[0].Blues[0].Names[0].Active = jNow - 2*3600
 			f.Reds[0].Blues[0].Report.Time = jNow - 3600 + 1
 			f.Reds[0].Blues[0].Report.Certificates = nil
-		}, []string{"name app.example.test: its machine reports no certificate for it"}},
+		}, []string{"portal app.example.test: its machine reports no certificate for it"}},
 		// Proves SPEC §9: with no report there is nothing to judge a name's certificate by.
 		{"no report", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Report = nil

@@ -29,7 +29,7 @@ import (
 
 // What `gateway add` installs on a public host, and the script that installs
 // it (SPEC §9, "accounts and confinement"), which runs after the functions
-// it shares with `red upgrade`'s script (hostScript). The texts are
+// it shares with `gateway upgrade`'s script (hostScript). The texts are
 // constant: what varies reaches a script as arguments that this program has
 // held to a strict alphabet.
 var (

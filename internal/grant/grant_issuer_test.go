@@ -72,15 +72,15 @@ func TestGrantIssuerRefusals(t *testing.T) {
 		{"issuer semicolon", func(g *Grant) { g.WildcardIssuer = "https://acme.example.test/a;b" }, false, ruleIssuerForm},
 		// Proves SPEC §6 ("The consumer's certificate"): a wildcard issuer is an account address (too long).
 		{"issuer too long", func(g *Grant) { g.WildcardIssuer = "https://" + strings.Repeat("a", 501) }, false, ruleIssuerForm},
-		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds door names only (no random entry).
+		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds unlisted portals only (no random entry).
 		{"issuer with random entry", func(g *Grant) {
 			g.Entries = append(g.Entries, Entry{Kind: KindRandom, Names: []string{rname1 + ".w.example.test"}, FirstPort: 20000, LastPort: 20010})
 		}, false, ruleIssuerDoorsOnly},
-		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds door names only (a fixed name that is not a door).
+		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds unlisted portals only (a fixed name that is not a door).
 		{"issuer with plain fixed entry", func(g *Grant) {
 			g.Entries[0] = Entry{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeOpen, Port: 8082}
 		}, false, ruleIssuerDoorsOnly},
-		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds door names only (a door-shaped name without the door flag).
+		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds unlisted portals only (a door-shaped name without the door flag).
 		{"issuer with door name not flagged", func(g *Grant) { g.Entries[2].Door = false }, false, ruleIssuerDoorsOnly},
 	}
 	for _, r := range rows {

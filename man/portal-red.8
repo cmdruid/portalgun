@@ -45,7 +45,7 @@ With
 .B \-\-new\-key
 it replaces the tunnel key of a state directory that already has one.
 Normally
-.B portalgun red init
+.B portalgun gateway add
 runs this command on the public host, and the operator does not.
 .TP
 .B run
@@ -140,16 +140,16 @@ The operator writes it on the host and restarts the service.
 Without the file red answers no DNS, and wildcards get no certificates.
 Port 53 must be open over UDP and TCP in the host's firewall.
 The firewall that
-.B portalgun red init
+.B portalgun gateway add
 installs keeps UDP to and from port 53 out of connection tracking and does
 not limit it; a rule set of the host's own that accepts packets by their
 connection state must accept untracked ones on UDP port 53, or accept the
 port by number.
 A host prepared before the responder existed, or before its UDP was left
 untracked, lacks the unit or the firewall rules for it: its operator runs
-.B portalgun red init
+.B portalgun gateway add
 again, because
-.B portalgun red upgrade
+.B portalgun gateway upgrade
 refuses such a host.
 If the address cannot be bound when red starts (it is in use for a
 moment), red logs so once and tries again while it runs, and logs when the

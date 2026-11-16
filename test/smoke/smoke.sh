@@ -288,7 +288,7 @@ printf '%s %s\n%s %s\n' "$ZONE" ";" "$NAME" "ca.example.test" >"$RECORDS"
 code=0
 portalgun check --notify "$NOTIFY" >/dev/null || code=$?
 [ "$code" -eq 1 ]
-grep -q "name $NAME" "$NOTIFIED"
+grep -q "portal $NAME" "$NOTIFIED"
 cp "$RECORDS.good" "$RECORDS"
 portalgun check >/dev/null
 ok "a changed CAA record fails check and reaches the notify program; restored, check passes"
