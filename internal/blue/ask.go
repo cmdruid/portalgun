@@ -280,13 +280,23 @@ func askStoreRefusal(err error) (string, error) {
 // which is closed. It returns true, or false and the precise reason, for
 // blue's own log; the asker is told only ErrSocketNotYours. The caller holds
 // no lock.
+//
+// The wait is measured on blue's clock (Config.Clock), by its measured
+// time, which a clock set does not move: the wall time would let a clock
+// set during the wait lengthen or end it.
 func (p *portal) socketYours(name string, asker uint32) (bool, string) {
-	c, why := p.socketDialer(time.Now, machineAfter).open(context.Background(), name, asker, true)
+	c, why := p.socketDialer(p.measuredNow, machineAfter).open(context.Background(), name, asker, true)
 	if c == nil {
 		return false, why
 	}
 	c.Close()
 	return true, ""
+}
+
+// measuredNow is blue's clock's measured time (Config.Clock's Elapsed) as a
+// time: fit only to measure how long passed between two of its readings.
+func (p *portal) measuredNow() time.Time {
+	return time.Unix(0, 0).Add(p.clock.Elapsed())
 }
 
 func (p *portal) cancelRequestByID(caller uint32, id string) error {
