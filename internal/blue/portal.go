@@ -186,6 +186,10 @@ type portal struct {
 	// that keeps on is logged once.
 	requestsSaved   [32]byte
 	requestsFailing bool
+	// foreignSaid holds the identifiers of the pending requests that a
+	// grant put on another account's entry, as the log has said them
+	// (dropGranted), so that each is said once; only those still pending.
+	foreignSaid map[string]bool
 
 	// mmu guards mappingsSaved and the writes of the mappings file, and
 	// extra is replaced only under it. It is taken only under judge, so

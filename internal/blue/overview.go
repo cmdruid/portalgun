@@ -63,6 +63,22 @@ type NameState struct {
 	// number, from the grant.
 	HasOwner bool
 	OwnerUID uint32
+	// Request is the identifier of the request the entry was granted from
+	// (grant.Entry.Request: an unlisted portal's), or empty. It is shown
+	// only as RequestFor says.
+	Request string
+}
+
+// RequestFor is the identifier of the request s was granted from, as the
+// account numbered caller may see it, self being blue's own account: to
+// root, to self and to the entry's owner, the same accounts that see an
+// unlisted portal at all; empty to every other account, and when there is
+// none. It is a pure function.
+func (s NameState) RequestFor(caller, self uint32) string {
+	if caller == 0 || caller == self || (s.HasOwner && s.OwnerUID == caller) {
+		return s.Request
+	}
+	return ""
 }
 
 // WildcardState is the state of the wildcard's certificate. Times are
@@ -99,7 +115,7 @@ func (p *portal) overview() Overview {
 	certs := p.certs
 	p.mu.Unlock()
 	add := func(name string, e *grant.Entry, mode grant.Mode, port int, served bool) {
-		ns := NameState{Name: name, Mode: mode, Port: port, Served: served, Socket: e.Socket, Door: e.Door}
+		ns := NameState{Name: name, Mode: mode, Port: port, Served: served, Socket: e.Socket, Door: e.Door, Request: e.Request}
 		if a := g.Owner(e); a != nil {
 			ns.HasOwner, ns.OwnerUID = true, a.UID
 		}

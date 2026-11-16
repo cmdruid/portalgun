@@ -3,6 +3,7 @@ package blue
 import (
 	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -21,8 +22,9 @@ var (
 	// nobody account, blue's own account, or an account whose number has
 	// not exactly one entry in the account file.
 	ErrRequestNotAllowed = errors.New("blue: this account may not ask for a name")
-	// ErrRequestMode: the mode is neither open nor link.
-	ErrRequestMode = errors.New("blue: the mode is not open or link")
+	// ErrRequestMode: the mode is none of the four, or, for Register,
+	// neither open nor link.
+	ErrRequestMode = errors.New("blue: the mode cannot be asked for")
 	// ErrRequestName: the name is not one label directly under the zone,
 	// is reserved, or is already the grant's.
 	ErrRequestName = errors.New("blue: that name cannot be asked for on this machine")
@@ -67,7 +69,8 @@ const (
 //     label, or that the grant last accepted holds (ErrRequestName); a
 //     caller that is the wildcard's account of that grant may also ask for
 //     a fixed name, one label directly under the wildcard's label, not
-//     reserved and not held (requestable);
+//     reserved and not held (requestable); a name whose first label has an
+//     unlisted portal's shape is refused alike, held or not;
 //   - a port below 1024 (ErrRequestPort);
 //   - a caller that is not the one accepting on the port: blue connects to
 //     127.0.0.1 on the port, and the socket at the other end of that
@@ -116,7 +119,10 @@ func (p *portal) asker(uid uint32) (grant.Account, bool) {
 	return a, true
 }
 
-// requestable reports whether asker may ask for name on this machine: one
+// requestable reports whether asker may ask for name on this machine: not
+// a name whose first label has an unlisted portal's shape (grant.DoorShaped:
+// refused alike whether or not the grant holds it, so that nobody learns
+// whether such a portal exists, and a chosen name never looks unlisted); one
 // label directly under the zone of the tunnel's name, not reserved, not the
 // wildcard label of g, and not a name g holds; or, if asker is g's
 // wildcard's account by name and number (SPEC §8: only that account may
@@ -125,6 +131,9 @@ func (p *portal) asker(uid uint32) (grant.Account, bool) {
 // Nothing deeper, and nothing under another label. g is the grant last
 // accepted, or nil.
 func requestable(name names.Name, tunnel names.Name, g *grant.Grant, asker grant.Account) bool {
+	if grant.DoorShaped(name.String()) {
+		return false
+	}
 	labels := tunnel.Labels()
 	if len(labels) < 2 || labels[0] != "tunnel" {
 		return false
@@ -199,70 +208,7 @@ func visibleRequests(all []grant.Request, caller, self uint32) []grant.Request {
 }
 
 func (p *portal) register(caller uint32, name names.Name, port int, mode grant.Mode) (string, error) {
-	refuse := func(reason string, err error) (string, error) {
-		p.log.Warn("request refused", "uid", caller, "name", name.String(), "port", port, "reason", reason)
-		return "", err
-	}
-	// The account file and the port are read, and the connection made,
-	// with no lock held: the acceptance of grants and the making of links
-	// take judge too, and need not wait for them. What judge protects, the
-	// grant's names, is looked at under it, before the port so that the
-	// refusals keep their order, and again after it.
-	acct, ok := p.asker(caller)
-	nameFree := func() bool {
-		p.judge.Lock()
-		defer p.judge.Unlock()
-		return requestable(name, p.cfg.TunnelName, p.accepted, acct)
-	}
-	if !ok {
-		return refuse("not allowed", ErrRequestNotAllowed)
-	}
-	if mode != grant.ModeOpen && mode != grant.ModeLink {
-		return refuse("mode not allowed", ErrRequestMode)
-	}
-	if !nameFree() {
-		return refuse("name not allowed", ErrRequestName)
-	}
-	if port < pending.MinPort || port > pending.MaxPort {
-		return refuse("port not allowed", ErrRequestPort)
-	}
-	if ok, reason := p.portYours(port, caller); !ok {
-		return refuse(reason, ErrPortNotYours)
-	}
-	p.judge.Lock()
-	defer p.judge.Unlock()
-	if !requestable(name, p.cfg.TunnelName, p.accepted, acct) {
-		return refuse("name not allowed", ErrRequestName)
-	}
-	now := p.timeNow()
-	p.rmu.Lock()
-	next := p.requests.Clone()
-	q, err := next.Add(acct, name, port, mode, now, p.random())
-	if err == nil {
-		err = p.saveRequestsLocked(next)
-	}
-	if err == nil {
-		p.requests = next
-	}
-	p.rmu.Unlock()
-	switch {
-	case err == nil:
-	case errors.Is(err, pending.ErrNameAsked):
-		return refuse("name already asked for", ErrNameAskedFor)
-	case errors.Is(err, pending.ErrAccountFull), errors.Is(err, pending.ErrFull):
-		return refuse("too many requests", ErrTooManyRequests)
-	case errors.Is(err, pending.ErrRandom):
-		return refuse("no random bytes", ErrRequestNotSaved)
-	case errors.Is(err, errRequestsNotSaved):
-		return refuse("could not be saved", ErrRequestNotSaved)
-	default:
-		// The asker and the mode were checked above; nothing else is left.
-		return refuse("not allowed", ErrRequestNotAllowed)
-	}
-	p.log.Info("request made", "request", q.ID, "name", q.Name, "port", q.Port, "mode", string(q.Mode),
-		"account", q.Account.Name, "uid", q.Account.UID)
-	p.nudgeReport()
-	return q.ID, nil
+	return p.ask(caller, AskSpec{Name: name, Port: port, Mode: mode}, true)
 }
 
 func (p *portal) cancelRequest(caller uint32, name names.Name) error {
@@ -379,13 +325,51 @@ func heldNames(g *grant.Grant) []names.Name {
 	return out
 }
 
-// dropGranted removes the requests for every name g holds (heldNames),
-// whoever's account its entry names: they have arrived, or can no longer
-// be asked for. The caller holds judge.
+// dropGranted removes the requests that g answers: those for every name g
+// holds (heldNames), whoever's account its entry names, which have arrived
+// or can no longer be asked for; and those whose identifier is on an entry
+// of g owned by the account that asked (request.Store.DropGranted). A
+// request whose identifier is on an entry another account owns is kept and
+// logged, once while it stays pending, with its identifier alone: the admin
+// approved it for another account than the asker's, which blue does not
+// take as the asker's answer. The caller holds judge.
 func (p *portal) dropGranted(g *grant.Grant) {
 	held := heldNames(g)
-	for _, q := range p.endRequests(func(s *pending.Store) []grant.Request { return s.Drop(held) }) {
-		p.log.Info("request dropped: the grant holds the name", "request", q.ID, "name", q.Name)
+	var byID, foreign []grant.Request
+	for _, q := range p.endRequests(func(s *pending.Store) []grant.Request {
+		byName := s.Drop(held)
+		byID, foreign = s.DropGranted(g)
+		return append(byName, byID...)
+	}) {
+		if q.Name != "" && !slices.ContainsFunc(byID, func(r grant.Request) bool { return r.ID == q.ID }) {
+			p.log.Info("request dropped: the grant holds the name", "request", q.ID, "name", q.Name)
+			continue
+		}
+		p.log.Info("request dropped: the grant holds its portal", "request", q.ID)
+	}
+	p.rmu.Lock()
+	var tell []string
+	still := map[string]bool{}
+	for _, q := range p.requests.List() {
+		still[q.ID] = true
+	}
+	for id := range p.foreignSaid {
+		if !still[id] {
+			delete(p.foreignSaid, id)
+		}
+	}
+	for _, q := range foreign {
+		if !p.foreignSaid[q.ID] {
+			if p.foreignSaid == nil {
+				p.foreignSaid = map[string]bool{}
+			}
+			p.foreignSaid[q.ID] = true
+			tell = append(tell, q.ID)
+		}
+	}
+	p.rmu.Unlock()
+	for _, id := range tell {
+		p.log.Warn("request kept: the grant holds its identifier on another account's portal", "request", id)
 	}
 }
 
