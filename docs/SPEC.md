@@ -10,7 +10,7 @@ Caddy and frp, with TLS ending on the public host. This draft replaces that
 data path with portalgun's own programs and moves TLS to the private side.
 Draft 7 added what a security review of draft 6 found, and the experiments
 run against those findings (§4, "Security review"). Draft 8 settles what a
-portal may be granted: static names, one wildcard, or both, each with DNS
+machine may be granted: static names, one wildcard, or both, each with DNS
 records of its own. Draft 9 adds what a final audit found: a security
 review of the changes since draft 7, and a pass for contradictions left by
 earlier edits. Draft 10 changes how sites and visitors are handled. A
@@ -32,6 +32,12 @@ adds what the owner decided for the first consumer (§6, "Protected
 names, keys and sockets"): a second way in for programs, a key; a Unix
 socket as a destination; a door name; and one production certificate
 ahead of the review of the whole.
+
+Words. *Red* is the program on the public host, which the commands call a
+**gateway**; *blue* is the program on a private machine, which the commands
+call a **machine**. A **portal** is one public name that leads to one service
+on a machine: the commands' word for what this document mostly calls a name.
+Until 2026-11-15 this document used "portal" for a red or a blue.
 
 ## 1. Goals
 
@@ -70,7 +76,7 @@ Both must be usable by a local admin agent through a CLI, as well as by hand.
 - DNS is edited by hand, and rarely: two records when the zone is set up
   (`tunnel.<zone>` to the public host, and a CAA record that forbids
   certificates for the zone), two when a static name is granted and three
-  when a wildcard is granted (§5). Pairing a portal needs none.
+  when a wildcard is granted (§5). Pairing a machine needs none.
   Nothing at run time needs DNS access.
 - Light: each role is one program and one state directory, with no other
   software to install beside it.
@@ -82,7 +88,7 @@ Both must be usable by a local admin agent through a CLI, as well as by hand.
 ## 3. Non-goals
 
 - A VPN, mesh or overlay network.
-- A general-purpose web server or tunnel. The portals do what this document
+- A general-purpose web server or tunnel. Red and blue do what this document
   describes and nothing else.
 - An identity provider. Where real login is wanted, portalgun integrates one
   (§14) rather than becoming one.
@@ -114,9 +120,9 @@ Both must be usable by a local admin agent through a CLI, as well as by hand.
 
 | Program | Runs on | Job |
 |---|---|---|
-| `portalgun` | admin host | The only place anything is decided: portals, names, their access modes, and the account that owns each. Signs its decisions. Source of truth and audit record |
-| `portal-red` | public host | Accepts tunnels from blue portals it has been told about. For each incoming TLS connection, reads the requested server name and pipes the untouched bytes to the blue portal granted that name, or drops the connection. Relays grants down and signed reports up. Where a portal holds a wildcard, answers the certificate authority's DNS challenge for it |
-| `portal-blue` | each private machine | Dials its red portal. Ends TLS for its granted names, obtains their certificates, applies each name's access mode, and proxies to a local port |
+| `portalgun` | admin host | The only place anything is decided: machines, names, their access modes, and the account that owns each. Signs its decisions. Source of truth and audit record |
+| `portal-red` | public host | Accepts tunnels from blues it has been told about. For each incoming TLS connection, reads the requested server name and pipes the untouched bytes to the blue granted that name, or drops the connection. Relays grants down and signed reports up. Where a machine holds a wildcard, answers the certificate authority's DNS challenge for it |
+| `portal-blue` | each private machine | Dials its red. Ends TLS for its granted names, obtains their certificates, applies each name's access mode, and proxies to a local port |
 
 One Go module, three programs, so that no admin code is installed on a
 public host or a private machine. They are built on the Go standard
@@ -129,7 +135,7 @@ Connections, and who starts them:
 - **Admin → red**, over SSH with a key that exists only on the admin host.
   The key opens a dedicated account on the public host that is locked to one
   command, which accepts a pushed file and returns what the admin reads
-  back: the grants red holds, each portal's signed reports with red's own
+  back: the grants red holds, each blue's signed reports with red's own
   note of when it was last connected, and the event log. It cannot be used
   for a shell. Red holds no credential for the admin host and cannot start a
   conversation with it. (Preparing a public host, `red init`, uses the
@@ -137,11 +143,10 @@ Connections, and who starts them:
   host's SSH key; every later push requires that same key, and a rebuild
   replaces it deliberately.
 - **Blue → red**, outbound TLS on 443, to red's tunnel name
-  (`tunnel.<zone>`). This one connection carries everything for that blue
-  portal: many browser connections at once, and messages from red. Red
+  (`tunnel.<zone>`). This one connection carries everything for that blue: many browser connections at once, and messages from red. Red
   proves itself with a key the admin has signed; no certificate authority
   vouches for the tunnel.
-- **Admin → blue: no connection.** What the admin decides for a blue portal
+- **Admin → blue: no connection.** What the admin decides for a blue
   travels as a signed grant (below), pushed to red and handed down the
   tunnel. Blue trusts the signature, not red.
 - **Data path:** browser → red → blue → service. Never through the admin
@@ -149,14 +154,13 @@ Connections, and who starts them:
 
 ### Signed grants
 
-**Decided.** For each blue portal the admin produces one **grant**: the blue
-portal's name and public key, the names it may serve with the access mode
+**Decided.** For each blue the admin produces one **grant**: the blue's name and public key, the names it may serve with the access mode
 and port reservation of each and the local account that owns it, a
 serial number, and the times of signing and expiry. The admin signs it with a key that never leaves the admin host.
 
-- Red receives the grants for its own blue portals and uses them for two
+- Red receives the grants for its own blues and uses them for two
   things only: whom to accept a tunnel from, and which names lead to whom.
-- Red hands each blue portal its grant when the tunnel comes up and when
+- Red hands each blue its grant when the tunnel comes up and when
   the grant changes. Blue checks the signature against the admin's public
   key, which it was given at pairing. It refuses a grant that does not
   name its own key, has expired, is signed more than two minutes in the
@@ -186,10 +190,10 @@ settings. No request ever waits on the admin host; it only has to run once
 within the lifetime, so it can be down for about three weeks before anything
 is affected.
 
-- When its grant expires, a blue portal stops serving its names.
+- When its grant expires, a blue stops serving its names.
 - Expiry must not arrive unannounced. An hourly timer runs
   `portalgun check` (§9), which fails loudly when a push did not go
-  through or a portal holds a grant past half its life. If the admin host
+  through or a blue holds a grant past half its life. If the admin host
   itself is off, nothing on it can raise the alarm; the three-week margin is
   the protection.
 - **Decided.** `portal-blue` raises an alarm of its own when no new grant
@@ -199,7 +203,7 @@ is affected.
   one, a command to run, so a private machine can raise the alarm without
   red's help.
 - **Decided: blue signs its reports.** A report is a snapshot of the whole
-  of a portal's state, signed with its portal key: its clock; when its
+  of a machine's state, signed with its blue key: its clock; when its
   state was created; the serial number and the hash of the grant and of
   the tunnel statement it holds; each certificate's state; the last grant
   or statement it refused, and why; for each `link` name, how many links
@@ -211,16 +215,16 @@ is affected.
     an old one as new, because the report carries blue's own time.
   - Because every report is the whole state and the counts only rise, red
     gains nothing by dropping some and relaying others.
-  - `check` fails when a portal's newest report is more than a day old,
+  - `check` fails when a machine's newest report is more than a day old,
     when its counts have risen since `check` last looked, or when the
     hashes in it are not those of the grant and statement the admin last
-    signed for that portal. A grant the registry never issued is caught
+    signed for that machine. A grant the registry never issued is caught
     this way whatever its serial number.
 
   (In draft 6 red wrote the status record itself, so a hostile red could
   report that all was well while withholding a grant.)
-- A hostile red portal can therefore hold back a name removal or a mode
-  change for at most 30 days, and can feed a blue portal that has lost its
+- A hostile red can therefore hold back a name removal or a mode
+  change for at most 30 days, and can feed a blue that has lost its
   state only a grant that is still within its lifetime. That bound covers
   the admin's ending of a name's links too (§6); a revocation made on the
   private machine does not pass through red at all.
@@ -242,17 +246,17 @@ from a backup, `portalgun reconcile <red>` must run before any push. It
 reads back the grants red holds, keeps only those that carry the admin's own
 valid signature, raises its serial numbers above theirs, and lists every
 difference in both directions: what those grants contain that the restored
-registry lacks (portals and names made after the backup), and
-what the registry contains that they lack or state differently (a portal
+registry lacks (machines and names made after the backup), and
+what the registry contains that they lack or state differently (a machine
 or name removed after the backup, an access mode tightened, a port
 changed). The operator settles each one, and nothing is pushed until all
 are settled. Red cannot forge any of this. It can return only grants the
 admin once signed, or fewer of them; nothing unsigned is used, and nothing
 is changed in the registry without the operator. Because red can return
 fewer, and a rebuilt red returns none, `reconcile` also shows the backup's
-age and asks the operator to confirm every portal and every `link` name
+age and asks the operator to confirm every machine and every `link` name
 the registry would bring back. A removal is what a restore undoes most
-quietly, so every command that removes a portal or a name, or tightens a
+quietly, so every command that removes a machine or a name, or tightens a
 mode, says that a new backup is due. `reconcile` also checks that the
 tunnel key red holds is the one the registry expects. Links are not part
 of a restore: they exist only on the private machines.
@@ -265,7 +269,7 @@ serial number, and the times of signing and expiry. The statement has the same
 lifetime as a grant and is re-signed in the same weekly push, in the same
 file, so the two cannot drift apart.
 
-- Red presents the statement when a blue portal connects, and proves it
+- Red presents the statement when a blue connects, and proves it
   holds the key. Blue checks the admin's signature and that the address is
   the one in its invite, and then applies every rule it applies to a
   grant: expiry, signing time, longest lifetime, and a serial number that
@@ -273,12 +277,12 @@ file, so the two cannot drift apart.
   of its clock; the same serial number must mean the very same statement.
   Statement serial numbers are made by the same rule as grants'. (Draft 8
   checked a statement only for expiry and a lower serial number, so one
-  statement signed with a far-off serial number would have bound a portal
+  statement signed with a far-off serial number would have bound a blue
   to an impostor's key for good.)
-- A rebuilt red portal gets a new key and a statement with a higher serial
+- A rebuilt red gets a new key and a statement with a higher serial
   number.
-  Once a blue portal has seen it, the old key is refused; in any case the
-  old key dies with its statement, within 30 days. No blue portal has to
+  Once a blue has seen it, the old key is refused; in any case the
+  old key dies with its statement, within 30 days. No blue has to
   pair again, and red needs no certificate from a certificate authority.
 - If the admin host stays off past the lifetime, the statement and the
   grants expire together: the same cliff and the same alarm, not a second
@@ -286,56 +290,56 @@ file, so the two cannot drift apart.
 - Someone impersonating red with a stolen, unexpired key gains only what red
   itself has: the power to delay grants and to see names and addresses.
   Never content, and never a grant of their own making. They also need a
-  place on the path between a blue portal and the tunnel address. A shorter
+  place on the path between a blue and the tunnel address. A shorter
   statement lifetime would shorten this, at the cost of the three-week
   margin for the admin host; blue's own alarm covers it instead.
 
 
 ### Pairing
 
-**Decided.** A blue portal generates its own key. The private key never
+**Decided.** A blue generates its own key. The private key never
 leaves the private machine, and nothing secret is ever carried between
 machines.
 
-1. On the admin host, `portalgun red show <red>` prints that red portal's
+1. On the admin host, `portalgun red show <red>` prints that red's
    **invite**: its tunnel address and the admin's public key. Neither is
-   secret, and the invite is the same for every blue portal of that red.
+   secret, and the invite is the same for every blue of that red.
 2. On the private machine, `portal-blue init <invite>` generates the
-   portal's key and its certificate key, and opens its account with the
+   blue's key and its certificate key, and opens its account with the
    certificate authority, which means accepting that authority's subscriber
    agreement (an explicit flag). It prints one **pairing string**: the
-   portal's public key, the certificate key's fingerprint, the account's
+   blue's public key, the certificate key's fingerprint, the account's
    address and the formats it supports (§10). None of it is secret.
 3. On the admin host, `portalgun blue add <blue> --red <red> --pair
-   <string>` records the blue portal, signs its grant, which is empty until
-   a name is granted, and pushes to that red portal. Pairing needs no DNS
+   <string>` records the blue, signs its grant, which is empty until
+   a name is granted, and pushes to that red. Pairing needs no DNS
    record; those come with each name or wildcard granted (§5).
 4. `portal-blue run` dials the tunnel address. It knows it has reached the
-   right red portal because red presents a key the admin has signed, which
+   right red because red presents a key the admin has signed, which
    blue checks with the admin's public key from the invite. Blue proves
    possession of its own key in the same handshake; red accepts it because
    that key is in a grant. Blue then receives its grant and starts
    serving.
 
 What is carried must arrive intact, not stay secret: a substituted admin key
-would let someone else sign grants for that blue portal, and a substituted
-pairing string would enrol someone else's portal. The operator carries both
+would let someone else sign grants for that blue, and a substituted
+pairing string would enrol someone else's machine. The operator carries both
 over access they already trust.
 
-A blue portal is paired with exactly one red portal. Replacing its key is
-pairing again; the old key stops working at the push. Removing a blue portal
+A blue is paired with exactly one red. Replacing its key is
+pairing again; the old key stops working at the push. Removing a blue
 ends its names at the push.
 
-### More than one portal
+### More than one red or blue
 
-- **Many blue portals:** the normal case, one for each private machine. A
-  machine runs exactly one blue portal, under an account made for it. None
+- **Many blues:** the normal case, one for each private machine. A
+  machine runs exactly one blue, under an account made for it. None
   can serve another's names.
-- **Many red portals:** each with its own zone. A name lies in exactly one
-  zone, so it belongs to exactly one red portal, and each red portal
+- **Many reds:** each with its own zone. A name lies in exactly one
+  zone, so it belongs to exactly one red, and each red
   receives only its own grants.
-- A private machine reachable through two red portals would need two blue
-  portals, and is not supported.
+- A private machine reachable through two reds would need two blues, and is
+  not supported.
 
 ### Administration on the admin host
 
@@ -372,13 +376,13 @@ VPN:
   had its connection dropped by red.
 
 **Certificate library (2026-11-11).** certmagic 0.25.6 against a local test
-certificate authority (Pebble), standing in for a blue portal:
+certificate authority (Pebble), standing in for a blue:
 
 - It answered TLS-ALPN-01 through a listener the spike owned, and bound
   nothing itself, when its solver was pointed at that listener's address.
 - It obtained a wildcard certificate by DNS-01 through a solver of ours that
   only hands the value on, with no propagation check of its own. An issuer
-  uses either DNS-01 or the other methods, so a portal with a wildcard needs
+  uses either DNS-01 or the other methods, so a blue with a wildcard needs
   two issuers; both used one account.
 - Every certificate carried one fixed key, supplied by the spike, and kept
   it across a forced renewal.
@@ -389,7 +393,7 @@ certificate authority (Pebble), standing in for a blue portal:
 - The DNS answers in the spike came from miekg/dns 1.1.73.
 
 **Real browsers (2026-11-11).** Headless Chromium 151 and Firefox 159 through
-the fourth spike's portals: page load, a 200 kB POST and a streamed response
+the fourth spike's programs: page load, a 200 kB POST and a streamed response
 over HTTP/2, and a WebSocket. The WebSocket failed at first, in both. Cause:
 the multiplexer (hashicorp/yamux 0.1.2) reports a missed deadline as a
 timeout that is not temporary; Go's TLS treats a non-temporary read error
@@ -406,7 +410,7 @@ The two certificates for one name issued by different spikes showed
 different keys, which is the signal `portalgun certs` relies on. crt.sh
 returned nothing for the same names.
 
-**Wildcard path, local run (2026-11-11).** A second rough pair of portals,
+**Wildcard path, local run (2026-11-11).** A second rough pair of programs,
 against the local test certificate authority, ahead of the run on the real
 domain:
 
@@ -414,10 +418,10 @@ domain:
   the other's public key against a fingerprint it had been given. Red held
   no certificate from any authority.
 - Blue obtained a wildcard certificate by sending the challenge value up the
-  tunnel; red accepted it only for a wildcard that portal held, acknowledged
+  tunnel; red accepted it only for a wildcard that blue held, acknowledged
   it, and answered the authority's DNS queries with it from a responder built
   on miekg/dns. The per-name certificate came by TLS-ALPN-01 through the same
-  tunnel. Both certificates carried the portal's one certificate key.
+  tunnel. Both certificates carried the blue's one certificate key.
 - Chromium 151 and Firefox 159 both sent requests for a second and third
   name under the wildcard down a connection they had opened for the first.
   When blue answered such a request with 421, both retried on a new
@@ -431,7 +435,7 @@ domain:
   their own resolvers. A check of red's responder therefore cannot be a
   direct query from the admin host.
 
-**Real domain (2026-11-11).** The same pair of portals on the real zone,
+**Real domain (2026-11-11).** The same pair of programs on the real zone,
 against the certificate authority's staging service, with six records
 entered at the registrar in the layout of that draft: a wildcard address
 and a CAA record for the zone, the tunnel's address, and the three records
@@ -447,8 +451,8 @@ of a wildcard. The zone is DNSSEC-signed.
 - Both certificates were issued within ten seconds of the tunnel coming up:
   the wildcard through red's responder, with the value sent up the tunnel,
   and a per-name certificate by TLS-ALPN-01 through the tunnel. Both carried
-  the portal's one certificate key. Red held nothing but its tunnel key.
-- A second account, using the portal's own key, tunnel and names, was
+  the blue's one certificate key. Red held nothing but its tunnel key.
+- A second account, using the blue's own key, tunnel and names, was
   refused both certificates, each time with the authority's CAA error naming
   the record that stopped it.
 - A request on a wildcard connection naming a host from another grant entry
@@ -459,15 +463,15 @@ of a wildcard. The zone is DNSSEC-signed.
   about them before the records existed and may keep that answer for the
   zone's negative-answer time, an hour at this registrar. The authoritative
   servers were correct throughout.
-- A portal stopped in the middle of an order left its challenge value being
-  served by red. Red must not rely on the portal to withdraw a value.
+- A blue stopped in the middle of an order left its challenge value being
+  served by red. Red must not rely on the blue to withdraw a value.
 - The public host limits how often SSH connections may be opened, and a
   burst of separate connections from the test script was refused. The admin
   program must do each push over one connection.
 
 **Security review (2026-11-11).** Three independent reviewers read draft 6,
 each from one attacker's position: a hostile public host; web and local
-attackers; and stolen keys, removed portals and recovery. Their findings
+attackers; and stolen keys, removed machines and recovery. Their findings
 are written into this draft where they apply. Those an experiment could
 settle were tested:
 
@@ -489,7 +493,7 @@ settle were tested:
   CAA records in place, the certificate library obtained a per-name and a
   wildcard certificate valid for 160 hours by naming the authority's
   short-lived profile.
-- *CAA records nearest the name govern.* The portal's account, allowed at
+- *CAA records nearest the name govern.* The blue's account, allowed at
   the zone for TLS-ALPN, was refused a per-name certificate under the
   wildcard label, whose own record allows it DNS validation only.
 - *Upgrades other than WebSocket.* An attempt to switch a proxied
@@ -567,13 +571,13 @@ found is in this draft. The security findings that changed the design:
   label is now held back whole, a label and a static name can never
   coincide, and a name is activated only when its CAA records are exactly
   the expected ones (§5).
-- A compromised portal can ask the authority for an ordinary 90-day
+- A compromised blue can ask the authority for an ordinary 90-day
   certificate, which no DNS record forbids. `certs` now treats any
   certificate valid for more than eight days as an alarm, and the time a
   name is held back runs from its old CAA record being gone, not from a
   removal that red merely acknowledged (§5, §8).
-- Red could relay a portal's routine reports and drop the ones that told
-  of trouble. A report is now the portal's whole state with running
+- Red could relay a blue's routine reports and drop the ones that told
+  of trouble. A report is now the blue's whole state with running
   counts, so nothing is lost by dropping some (§4).
 
 **Planted cookies (2026-11-11).** A stand-in `link` name whose service
@@ -744,7 +748,7 @@ specification for contradictions. The exchange and the rule on other
 pages' requests held. Found, and now corrected in §6:
 
 - *A session was not tied to its name.* A cookie from one `link` name
-  worked on another on the same portal, carrying the first one's link and
+  worked on another on the same blue, carrying the first one's link and
   payload. Confirmed in the stand-in, and refused after the correction.
 - *Headers spelled with underscores.* `X-Portalgun_Payload` passed a
   strip that looked for `X-Portalgun-`, and a service of the kind that
@@ -806,7 +810,7 @@ loopback, against the test authority: a statement and a grant signed with
 a key in a file, red loading the pushed file and routing by name, blue
 checking both signatures, obtaining a short-lived certificate through the
 tunnel and forwarding a request to a service. The request arrived over
-HTTP/2 on a certificate carrying the portal's certificate key; a name
+HTTP/2 on a certificate carrying the blue's certificate key; a name
 nobody holds was refused; a request whose host differed from the
 handshake's name got 421. What building blue found about the certificate
 library:
@@ -827,7 +831,7 @@ library:
 - Some of its calls ask for an email address on standard input when none
   is set. Blue uses only those that never do.
 - It keeps some state for the whole process whatever it is given: the
-  challenges in progress, its renewal jobs, its retry delays. Two portals
+  challenges in progress, its renewal jobs, its retry delays. Two blues
   in one process must not serve the same name.
 - It keeps a copy of the certificate key beside each certificate.
 - It renews when a third of a certificate's life remains, or when the
@@ -848,9 +852,9 @@ What building them found, to be weighed at the reviews (plan step 10):
 
 - Red accepts any pushed file the admin signed, however old. Someone
   holding the SSH key but not the signing key could put back an earlier
-  file, and with it a portal or a name removed since, until that file's
+  file, and with it a machine or a name removed since, until that file's
   grants expire. Blue's own rule against a lower serial number does not
-  cover a portal that was removed. (Settled 2026-11-12: §10, "What red
+  cover a machine that was removed. (Settled 2026-11-12: §10, "What red
   accepts".)
 - The locked account's command waits without limit for the file on its
   standard input; only its wait for the answer is bounded.
@@ -858,17 +862,17 @@ What building them found, to be weighed at the reviews (plan step 10):
   memory for the whole process, and looks blue's account up with the
   authority at its first order in each run.
 - `portalgun` exits with success when red accepted the file but left a
-  grant out; it names the portal and red's reason.
+  grant out; it names the blue and red's reason.
 
 **Reports and `check` (2026-11-12).** The programs as above, with blue
-sending signed reports, red keeping the newest for each portal and
+sending signed reports, red keeping the newest for each blue and
 handing them back through the locked account, and the admin judging
 them. **Tested**, each making `check` fail on a system it had just found
-healthy: a grant red withheld (the portal still reporting the older one
+healthy: a grant red withheld (the blue still reporting the older one
 eleven minutes after the newer was signed; not at nine); a report with a
-byte changed, one signed by another key, and one portal's report handed
+byte changed, one signed by another key, and one blue's report handed
 over as another's; an older report handed over after a newer one had been
-seen; a portal with no report for a day; a portal holding a grant with
+seen; a blue with no report for a day; a blue holding a grant with
 the right serial number and a hash the registry never issued; a changed
 CAA record at a name and at the zone, changed name servers, a missing DS
 record, a lookup that failed; counts that rose, reported once; new state;
@@ -879,7 +883,7 @@ standard input. Blue's alarm was raised once by each cause, again after a
 day, and not twice in an hour under a stream of bad grants. What building
 them found:
 
-- A connected portal ignored the statement red sends on after each push,
+- A connected blue ignored the statement red sends on after each push,
   and so reported holding an old one for as long as it stayed connected.
   The end-to-end test caught it; blue now judges a statement on the open
   tunnel as it judges the one in the handshake.
@@ -890,11 +894,11 @@ them found:
   the new expiry reaches the admin with the next report by the clock, up
   to five minutes later.
 - "Has not taken its newest grant" is judged by the report's own time,
-  which is blue's clock. A portal whose clock runs slow by more than the
+  which is blue's clock. A blue whose clock runs slow by more than the
   ten minutes allowed would be found at fault; its clock is the fault.
-- Red's status document lists at most 4096 portals, and nothing yet
+- Red's status document lists at most 4096 blues, and nothing yet
   limits how many grants a pushed file may hold.
-- Red's note of when a portal was last connected is as old as its last
+- Red's note of when a blue was last connected is as old as its last
   write if red is stopped without warning; the note is red's word only.
 - What blue remembers of alarms already raised, other than their count,
   is lost when it restarts, so a restart can repeat an alarm within the
@@ -919,9 +923,9 @@ passed for a name whose ordinary connections were full; port 80 gave the
 same redirect for a granted and an ungranted name and never a `Location`
 outside the name asked for. What building them found:
 
-- **A full house keeps a portal out.** A tunnel counts toward the total
+- **A full house keeps a blue out.** A tunnel counts toward the total
   and its source until it is up, so when the total is full, or a
-  portal's own address has its hundred, the portal cannot reconnect. An
+  blue's own address has its hundred, the blue cannot reconnect. An
   attacker with many addresses can also fill a name's connections or its
   eight challenge places, and nothing limits how fast connections are
   opened, only how many are open. The first version does not stop an
@@ -950,19 +954,19 @@ outside the name asked for. What building them found:
 **Life over time (2026-11-12).** The programs as above, through tunnels
 that end, weeks that pass, and certificates that run out. **Tested**,
 with the real admin, red and blue together: six weekly pushes each
-accepted by a running portal, serial numbers only rising; sixteen days
+accepted by a running blue, serial numbers only rising; sixteen days
 without a push found by `check` as a grant past half its life; at
 thirty-one days nothing served, and service back at the next push; a push
 with the admin's clock set back refused. Red stopped and started again:
 blue kept running, came back, and served on the certificate it already
-had. Two copies of one portal displaced each other, each counted it, the
+had. Two copies of one blue displaced each other, each counted it, the
 alarm was raised, and red's count rose; a red that said "displaced" every
-time cost a portal its longest delay and never stopped it. A name removed
+time cost a blue its longest delay and never stopped it. A name removed
 by a grant, and a grant that expired, each closed an open WebSocket at
 blue within a second, and red refused the name after. Against the test
 authority with a 45-second certificate, blue held a new certificate well
 before the old one ran out, served it, and reported it. With a full
-house and a full waiting room at red, a real portal connected. What
+house and a full waiting room at red, a real blue connected. What
 building them found:
 
 - The library renews a certificate it holds on a schedule of its own
@@ -996,7 +1000,7 @@ building them found:
 
 **The real machines (2026-11-12).** The admin run from an ordinary
 account with a file key; a public host (Debian 13) prepared by `red init`
-over the operator's login; a portal on the confined machine (Debian 12)
+over the operator's login; a blue on the confined machine (Debian 12)
 under an account of its own; a zone that is really signed; and the
 certificate authority's staging service. **Tested:** `red init` copied
 `portal-red`, made the two accounts, the unit and the firewall table,
@@ -1006,12 +1010,12 @@ host itself showed. From outside: the locked account answered any other
 command with a refusal; port 80 redirected a name in the zone and
 answered 400 to a foreign one; a connection for a name nobody holds was
 closed with nothing sent. `portal-blue init` opened an account with the
-staging service; the portal was paired, its tunnel came up and it took
+staging service; the blue was paired, its tunnel came up and it took
 its grant. `name verify` refused the name until its own address record
 existed, then activated it; eight seconds after the grant blue held a
 certificate (160 hours, the short-lived profile), and a request over the
 internet reached the test service over HTTP/2 with the visitor's address
-and `https` beside it. `status` and `check` read the portal's signed
+and `https` beside it. `status` and `check` read the blue's signed
 report back through the locked account. The units scored 1.9 and 1.7 on
 the service manager's own measure of exposure. The smoke script for real
 machines passed. The TPM signer's test, run as root by the owner against
@@ -1019,7 +1023,7 @@ the admin host's own TPM, passed: keys made in it signed in the one
 accepted form and nothing was left in it. (The same tests that take under
 two seconds against a software TPM took 72 against the real one: each
 signature derives the storage key afresh. A push signs once for each
-portal, so this costs seconds, not minutes.) What it found:
+blue, so this costs seconds, not minutes.) What it found:
 
 - **The resolver wanted HTTP/2.** The client that asks the resolver spoke
   HTTP/1.1, which the test's stand-in accepted and the real resolver
@@ -1075,15 +1079,15 @@ could be, and each fix begun from a test that failed without it:
 - *One address could take all eight of a name's challenge places* and
   keep its certificate from renewing.
 - *A registry restored from a backup pushes like any other*, since
-  `reconcile` is not built: removed portals and names come back.
+  `reconcile` is not built: removed machines and names come back.
 - Smaller ones: pushes signed in the same second could be mixed; serial
-  numbers ran ahead of the clock by one for each portal in each push; a
+  numbers ran ahead of the clock by one for each blue in each push; a
   report dated ahead of the admin's clock froze `check` on that report;
-  `check` did not notice a portal that served nothing; two portals could
+  `check` did not notice a blue that served nothing; two blues could
   be registered with one certificate key or account; the resolver's
   answers were taken without asking whether it had validated them, and a
   truncated answer was taken whole; `red init` run again kept the tunnel
-  key, against §12; red waited without limit on a portal that stopped
+  key, against §12; red waited without limit on a blue that stopped
   answering, and forgot which statement it held if its stored file would
   not load; the push credential alone could fill red's spool; a
   connection could escape being closed if its grant changed during its
@@ -1111,9 +1115,9 @@ of the exact cause beside them. A failing test is reproduced before it is
 explained. What the fixes changed in the rules is below
 (§10, "What the reviews changed"). Recorded and not changed, because the
 means are not built yet or the limits of this design already admit them:
-a hostile red together with a copy of a portal's state cannot be told
-from the real portal by anyone but that portal's own operator; replacing
-a portal's keys does not hold its names back, and a 90-day certificate
+a hostile red together with a copy of a blue's state cannot be told
+from the real blue by anyone but that blue's own operator; replacing
+a blue's keys does not hold its names back, and a 90-day certificate
 taken with the copied account is found only by `certs`; red can make
 blue hold a bounded amount of memory for each tunnel before its
 statement is checked; a leaked file signing key has no command for its
@@ -1138,7 +1142,7 @@ forged by red. Each is now a required case of the automated test (§13).
 their findings carry over: within a minute of a name's first certificate,
 unrelated internet clients were requesting it (certificate transparency
 logs publish it), so a name is public the moment it has a certificate; and
-a portal that connects before the other end is ready must retry, not exit.
+a blue that connects before the other end is ready must retry, not exit.
 
 **Spike, still to run:** signed grants handed down the tunnel; red proving
 itself with an admin-signed key; behaviour when the tunnel drops during a
@@ -1154,19 +1158,19 @@ a run of failed validations makes the authority pause an account.
 **Decided.** Names are granted by the admin. Nothing on the public host or a
 private machine can obtain a name of its choosing.
 
-**Decided: a blue portal may be granted a list of static names, one
+**Decided: a blue may be granted a list of static names, one
 wildcard, or both.** Each static name and each wildcard has DNS records of
 its own, added once when it is granted, which point it at the public host
-and tell the certificate authority that only this portal's account may
+and tell the certificate authority that only this blue's account may
 obtain its certificate (§8). So each grant is one visit to the DNS
-provider, and no portal can obtain a certificate for what another holds.
+provider, and no blue can obtain a certificate for what another holds.
 
 | Granted | Example | DNS records, once | Certificate | Leads to |
 |---|---|---|---|---|
 | Static name | `sheepdog.<zone>` | Two: its address, and a CAA record | Its own, obtained through the tunnel | One port, fixed by the admin |
 | Wildcard | `*.hive.<zone>` | Three: the wildcard's address, a CAA record, and a delegation (below) | One wildcard certificate, obtained through red's DNS responder | See the next table |
 
-Every name under a portal's wildcard is covered by its records and its
+Every name under a blue's wildcard is covered by its records and its
 certificate, so none of these needs a visit to the DNS provider or a
 certificate request:
 
@@ -1181,14 +1185,14 @@ mapped random names are served. For anything else blue closes the
 connection during the handshake, as red does for a name nobody holds.
 (Draft 8 let a wildcard send every other name to one port.)
 
-- A portal holds at most one wildcard. A portal without one has no random
+- A machine holds at most one wildcard. A machine without one has no random
   names.
 - Several random names may be mapped to one port, so a platform that
   routes by `Host` can sit behind as many of them as it has been given.
-- The admin refuses a reservation that overlaps another on the same portal,
+- The admin refuses a reservation that overlaps another on the same machine,
   and a name that overlaps one already granted, such as a static name
-  inside another portal's wildcard. A machine runs one portal only, so the
-  reservations of two portals never meet on one machine; if two portals
+  inside another machine's wildcard. A machine runs one blue only, so the
+  reservations of two blues never meet on one machine; if two blues
   shared a machine, one could map a random name onto the other's protected
   port.
 - A static name and a fixed name are served as soon as they are granted,
@@ -1216,7 +1220,7 @@ connection during the handshake, as red does for a name nobody holds.
   served. A wildcard's label and a static name can never be the same word,
   whichever came first, so no name ever has two sets of CAA records
   bearing on it. `tunnel` is reserved.
-- **Held back.** A static name or a wildcard taken from a portal, or left
+- **Held back.** A static name or a wildcard taken from a machine, or left
   by a removed one, is not granted again, and for a wildcard nothing under
   its label is granted to anyone else, until both of these hold: `check`
   has seen that its old CAA record is gone from DNS; and after that, every
@@ -1224,8 +1228,8 @@ connection during the handshake, as red does for a name nobody holds.
   lifetime and a day have passed. The removal reaching red does not start
   the count: a hostile red could acknowledge a removal and keep it from
   blue, which would go on renewing for as long as its CAA record stood.
-- Moving a static name or a wildcard to another portal on purpose
-  (`portalgun name move`, which changes both portals' grants in one push
+- Moving a static name or a wildcard to another machine on purpose
+  (`portalgun name move`, which changes both machines' grants in one push
   and prints the CAA record to replace) is the exception. The old holder's
   certificate is then a known exposure until it expires (§8).
 - **Residual risk: local users.** An access mode stands between the
@@ -1327,7 +1331,7 @@ headers with a parser of its own; a site's author would have had a dozen
 conventions to follow; and service workers would have had to be refused
 by default. What the tests showed is the reason for the advice below.
 
-**What a site behind a portal should do.** For whoever writes one, person
+**What a site behind a name should do.** For whoever writes one, person
 or agent:
 
 1. **Do not build a sign-in.** Make the name `link` (later `login`). Blue
@@ -1374,9 +1378,9 @@ this short.
 
 **Decided.**
 
-- A blue portal has one long-lived certificate key, made at `init`, used for
+- A blue has one long-lived certificate key, made at `init`, used for
   every certificate it obtains. Its fingerprint is registered at pairing, so
-  the admin knows which public key a genuine certificate for that portal's
+  the admin knows which public key a genuine certificate for that blue's
   names must carry (§8).
 - A certificate is requested when a static name or a wildcard is granted,
   never because a visitor arrived, and no outsider can cause a request.
@@ -1442,13 +1446,13 @@ Proposed, built and tested, then confirmed by the owner.
 - Blue's delay before reconnecting starts at one second and doubles to
   sixty; each wait is a random time between half the delay and all of
   it. A tunnel that stayed up a minute puts the delay back to one second.
-- When a second tunnel arrives from a portal's key, red sends the first
+- When a second tunnel arrives from a blue's key, red sends the first
   one a message saying it is displaced, and closes it. Blue counts the
   displacement and waits the longest delay before it tries again.
 - "Several times in a row" is three displacements with no tunnel lasting
   ten minutes between them. Blue then raises its alarm and keeps to the
   longest delay until a tunnel has lasted ten minutes. It never stops
-  trying: a red that says "displaced" every time costs a portal a minute
+  trying: a red that says "displaced" every time costs a blue a minute
   between attempts and no more.
 - When a name stops being served, because a grant removed it or the
   grant expired, blue closes the connections open for it, a WebSocket
@@ -1459,11 +1463,11 @@ for its short-lived profile: certificates valid for about a week, renewed
 every few days.
 
 - Why: a certificate outlives everything else in this design. A removed or
-  compromised portal, or a public host that obtained one while a CAA record
+  compromised blue, or a public host that obtained one while a CAA record
   was missing, keeps a certificate that browsers accept until it expires,
   and revocation does not reliably reach browsers. With ordinary
   certificates that is 90 days. With short-lived ones it is a week, and the
-  time a removed portal's names are held back shrinks to match.
+  time a removed blue's names are held back shrinks to match.
 - Cost: blue must reach the authority every few days. If it cannot for
   about four days (the authority is down, or the tunnel is, since the
   challenge arrives through it), its names go dark until it can. While the
@@ -1497,7 +1501,7 @@ that is different for every certificate. **Decided:** red answers it.
   - `*.<label>.<zone>` to the public host;
   - a delegation that sends queries for the one challenge name,
     `_acme-challenge.<label>.<zone>`, to the public host;
-  - a CAA record on `<label>.<zone>` that allows only the blue portal's own
+  - a CAA record on `<label>.<zone>` that allows only the blue's own
     certificate-authority account to issue there.
 
   `portalgun name add` prints all three. `portalgun name verify` looks them
@@ -1513,11 +1517,11 @@ that is different for every certificate. **Decided:** red answers it.
   last, and can be run again.
 - At each issuance and renewal, blue receives the challenge value from the
   certificate authority and sends it up the tunnel. Red accepts it only
-  from the blue portal that holds that wildcard, confirms it is being
+  from the blue that holds that wildcard, confirms it is being
   served, and answers the authority's query with it. Blue asks the
   authority to validate only after that confirmation, and sends the value
   again if the tunnel reconnects while an order is pending. Red stops
-  serving a value when blue withdraws it, when that portal's tunnel closes,
+  serving a value when blue withdraws it, when that blue's tunnel closes,
   or after ten minutes, whichever comes first. Nobody does
   anything by hand, and no DNS credential exists anywhere.
 - The CAA record is what makes this safe, and is therefore required. Red
@@ -1526,7 +1530,7 @@ that is different for every certificate. **Decided:** red answers it.
   record names, and the record sits at the registrar where red cannot
   change it.
 - Red's DNS responder runs whenever red is given an address for it
-  (**decided by the owner, 2026-11-14**, replacing "only while some portal
+  (**decided by the owner, 2026-11-14**, replacing "only while some blue
   holds a wildcard": `name verify` reaches the responder before a
   wildcard is in any grant, as the paragraph above requires, and on the
   real machines it could not; §8, "The responder before a wildcard is
@@ -1544,16 +1548,16 @@ that is different for every certificate. **Decided:** red answers it.
 through the delegation to red, and refused an account the CAA record does
 not name.
 
-**Decided.** Red does not limit how many certificates a portal requests,
-and the weekly allowance is not something a portal can use up. A wildcard
-portal can obtain certificates only for the wildcard and the bare label:
+**Decided.** Red does not limit how many certificates a blue requests,
+and the weekly allowance is not something a blue can use up. A blue with a
+wildcard can obtain certificates only for the wildcard and the bare label:
 its CAA record allows DNS validation only, and red answers for exactly one
 challenge name per wildcard, `_acme-challenge.<label>.<zone>`, never for
 names beneath it. A static name's holder can obtain certificates only for
 that name. The authority counts repeats of one certificate separately
 from new ones. (Draft 4 had red count certificate challenges; review
 showed that anonymous clients could exhaust such a count. Drafts 5 to 8
-warned that a wildcard portal could exhaust the allowance name by name;
+warned that a blue with a wildcard could exhaust the allowance name by name;
 the CAA records of draft 8 closed that.)
 
 Nothing under a delegated challenge name can itself be given a
@@ -1628,10 +1632,10 @@ Or the account can ask, and the admin approve:
 2. **Travelling.** The request is part of blue's signed report (§4), which
    blue sends at once. Red relays it and cannot alter or invent one.
 3. **Approving.** On the admin host, `portalgun request list` shows what
-   each portal is asking for: the name, the port, the mode and the
+   each machine is asking for: the name, the port, the mode and the
    account. `portalgun request approve <blue> <id>` does what `name add`
    would do with those values, the account included. It refuses a name
-   that already exists, and a request that the portal's newest report no
+   that already exists, and a request that the machine's newest report no
    longer holds. For a static name it prints the DNS records, and the
    name is pending until they are verified (§5); a fixed name under a
    wildcard is active at once.
@@ -2200,9 +2204,9 @@ destination `empty`, and Firefox marks the forwarded request
 
 Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and tested, then confirmed by the owner (2026-11-12).
 
-- **`portalgun request list [<red>]`** takes each portal's newest report
+- **`portalgun request list [<red>]`** takes each machine's newest report
   as `status` does, and prints a line for each pending request that was
-  not dismissed, the fields separated by tabs: the portal, the request's
+  not dismissed, the fields separated by tabs: the machine, the request's
   identifier, the name, the port, the mode, the account as
   `<name>:<number>`, and `made <time>`. A request that `name add` would
   refuse is followed by `not valid:` and the reason, in the registry's own
@@ -2214,8 +2218,8 @@ Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and tested, 
   the word `reported` and its brackets, which would break the columns:
   every column of the list is a report's.
 - **`request approve <blue> <id>`** runs the very code of `name add` with
-  the request's values and prints what it prints. It refuses a portal
-  that is not registered, a portal with no valid report, a request the
+  the request's values and prints what it prints. It refuses a machine
+  that is not registered, a machine with no valid report, a request the
   newest report does not hold, and a request that is not valid, each in
   fixed words; and, since the reviews, anything but a request it listed,
   from a report read at that moment ("The reviews of phase B"). The
@@ -2223,9 +2227,9 @@ Step B6 of the plan (2026-11-12), the admin's half. Proposed, built and tested, 
 - **`request dismiss <blue> <id>`** hides a request the newest report
   holds. A request that was listed before it was dismissed can still be
   approved by its identifier. Dismissals are kept in the registry and go
-  when the portal is removed.
+  when the machine is removed.
 - **Blue's own account as a name's account.** The admin does not know
-  which account a portal runs under, so it cannot refuse it, and no
+  which account a blue runs under, so it cannot refuse it, and no
   longer claims to ("A name's account"). Blue refuses a request from its
   own account.
 
@@ -2239,7 +2243,7 @@ the build did the following. Proposed, built and tested, then confirmed by the o
   one entry in the account file, under a name that appears there once.
   Root, `nobody`, blue's own account and a caller the file does not name
   are all told the one thing, that this account may not ask.
-- **Which names.** One label directly under the zone of the portal's own
+- **Which names.** One label directly under the zone of the blue's own
   tunnel, not a reserved label, not a name or wildcard label that the
   grant blue last accepted already holds, and not a name with a request
   pending, whoever made it: one request for a name at a time.
@@ -2280,7 +2284,7 @@ the build did the following. Proposed, built and tested, then confirmed by the o
 
 Step B9 of the plan (2026-11-12): an independent code review, and three
 security reviews, from the web, from the private machine, and from a
-hostile public host and a hostile portal. Each finding acted on was first
+hostile public host and a hostile blue. Each finding acted on was first
 shown by a test that failed, and then fixed. What they changed in the
 rules is below. Proposed, built and tested, then confirmed by the owner (2026-11-12). Where a point above says otherwise, this is the newer.
 
@@ -2329,10 +2333,10 @@ rules is below. Proposed, built and tested, then confirmed by the owner (2026-11
   one above" in point 4 of "Before phase B is built").
 - *`request approve` acted on any report it held, however old,* and said
   nothing when the public host could not be read: a request withdrawn
-  long before could still be approved. And a portal could send a known
+  long before could still be approved. And a blue could send a known
   identifier again with another port and account, which `approve` took
   without showing either. **Now `request approve` goes on only from the
-  portal's newest report, read from the public host at that moment and no
+  machine's newest report, read from the public host at that moment and no
   more than an hour old, for a request made less than seven days ago that
   `request list` has shown.** It prints what it approves first. The
   registry remembers what `request list` showed (its file format is now
@@ -2380,7 +2384,7 @@ rules is below. Proposed, built and tested, then confirmed by the owner (2026-11
   must never send that header for cookies: it would clear every name.
 - A withheld grant keeps a name's links alive until the grant blue holds
   expires, up to thirty days, and its account can make new ones
-  meanwhile. `check` shows it: the portal has not taken its newest grant,
+  meanwhile. `check` shows it: the blue has not taken its newest grant,
   or its report is old.
 - Members of the group that may open the control socket are trusted not
   to squat: four accounts can fill the sixteen pending requests, an
@@ -2393,7 +2397,7 @@ rules is below. Proposed, built and tested, then confirmed by the owner (2026-11
   work until they end by themselves.
 - For the load test of phase E: each confirmation saves the whole links
   file under the lock that every session look-up takes; a few clients
-  can hold the portal's thousand requests in flight from an `open` name.
+  can hold the blue's thousand requests in flight from an `open` name.
 
 **Decided by the owner (2026-11-12),** on the reviews' open points.
 
@@ -2528,7 +2532,7 @@ the admin's generation and by a change to the entry.
   under the rules for links. The service is told which way each request
   came, by `X-Portalgun-Key` or by `X-Portalgun-Link` and
   `X-Portalgun-Session`, never both.
-- **A limit for each name** on requests in flight, beside the portal's
+- **A limit for each name** on requests in flight, beside the blue's
   own.
 
 **Binding the service's own token to the way in.** A service with tokens
@@ -2630,7 +2634,7 @@ private machine's kernel where it concerns the kernel.
   413 and the limit below, which a holder of a live key alone can reach.
 - **At most 250 requests at once for one name by key,** counted after the
   key is checked, so that requests without a key take none of them;
-  over it, 503. The portal's own limit stands above it. Names without
+  over it, 503. The blue's own limit stands above it. Names without
   `key` are not limited by this.
 - **At most 64 live keys for a name;** a payload of at most 1024 bytes.
 
@@ -2646,7 +2650,7 @@ private machine's kernel where it concerns the kernel.
 that passes the key's check, and four faults beside it, each fixed from
 a test that failed first.
 
-- **A request holds a place in the portal's limit only while it is being
+- **A request holds a place in the blue's limit only while it is being
   forwarded.** An answer blue writes itself holds none, and is given two
   seconds to be taken, not thirty. A client that would not read blue's
   refusals held every place, and every name answered 503, with no key.
@@ -2765,13 +2769,13 @@ the code stands, and the text is this:
 
 *A door name.*
 
-- **`name add --door`** makes a fixed name under the portal's wildcard
+- **`name add --door`** makes a fixed name under the blue's wildcard
   whose label is 26 random characters, and prints it once more than the
   listing does. The entry is marked as a door, and blue shows it in
   `names` only to its account and to root.
 
 *The consumer's certificate.* **Decided by the owner (2026-11-14):** the
-wildcard's certificate may come from another authority than the portal's
+wildcard's certificate may come from another authority than the blue's
 other names, so that the consumer's door, alone under a wildcard of its
 own account, has a production certificate while every other name stays
 on staging.
@@ -2787,8 +2791,8 @@ on staging.
   A second account at the first authority is refused.
 - **The admin decides.** `portalgun blue wildcard-account <blue>
   --account <line>` records the account, before the wildcard is added;
-  the line must carry that portal's key, and the account must be no
-  portal's already. The wildcard's CAA record then names the second
+  the line must carry that blue's key, and the account must be no
+  blue's already. The wildcard's CAA record then names the second
   authority and account, and `name verify` requires it; a static name's
   record names the first, as before. The grant carries the account the
   wildcard is issued under.
@@ -2808,11 +2812,11 @@ on staging.
 
 ## 7. What each machine holds
 
-| | Admin host | Red portal | Blue portal |
+| | Admin host | Red | Blue |
 |---|---|---|---|
-| Registry of portals, names and grants | authoritative | signed grants for its own blue portals | its own signed grant |
+| Registry of blues, names and grants | authoritative | signed grants for its own blues | its own signed grant |
 | Key that signs grants | yes | public halves only | public halves only |
-| Blue portal keys | public keys, each certificate key's fingerprint, and each certificate account's address | public keys | its own private keys |
+| Blue keys | public keys, each certificate key's fingerprint, and each certificate account's address | public keys | its own private keys |
 | TLS keys and certificates for service names | none | none | its own names' |
 | Tunnel key | signs red's | its own, with the admin's signature | none |
 | Sessions, link use counts, name-to-port map | none | none | yes |
@@ -2831,12 +2835,12 @@ use a state directory that others can read or write.)
 - **Admin:** the registry; the grant key and SSH key; red's
   recorded SSH host key. This directory is the unit of backup.
 - **Red:** the pushed file and the last good one before it; the tunnel key;
-  a small status record per blue portal (when it was last connected, and
+  a small status record per blue (when it was last connected, and
   its latest signed report);
   an event log with a size cap, rotated. Challenge values are held in memory
   only. A rebuild loses the event log and the status records, which refill
-  as portals reconnect.
-- **Blue:** its keys (portal key, certificate key, certificate account),
+  as blues reconnect.
+- **Blue:** its keys (blue key, certificate key, certificate account),
   written once; its certificates; and its changing state (port map,
   links, sessions, pending requests, the time that state was created,
   the time floor, and the grant and tunnel statement it last accepted). Losing the keys means pairing
@@ -2862,10 +2866,10 @@ the older text is to be brought into line.
    account. Several names may lead to one destination only when they have
    the same owner.
 3. **One name, one destination, and its ways in declared by the admin.**
-4. **The admin can see everything a portal does with what it was
+4. **The admin can see everything a blue does with what it was
    granted:** which names it serves and from where, which are mapped, how
    many links, keys and sessions are live, and what its accounts are
-   asking for. What a portal reports is signed, so the public host cannot
+   asking for. What a blue reports is signed, so the public host cannot
    alter it.
 5. **Red refuses whatever it is able to see is not granted.** It sees a
    name and an address, never a path or a header.
@@ -2881,7 +2885,7 @@ the older text is to be brought into line.
   to it, checked as `register` checks a port (§6). Root and blue's own
   account may unmap anything.
 - **The admin sees mappings:** blue's report carries them.
-- **An account may ask (`register`) for a fixed name under its portal's
+- **An account may ask (`register`) for a fixed name under its blue's
   wildcard.** Once approved it is served at once, with no DNS work.
 - **A door name's secret is its first label,** under an ordinary
   wildcard: `<random>.<label>.<zone>`. The wildcard's own label is public.
@@ -2955,7 +2959,7 @@ phases C and K follow these.
   Only that account maps its random names, and only that account may ask
   for a fixed name under it; a fixed name under a wildcard takes no
   account of its own. No two accounts ever share the names under one
-  certificate. (A portal holds at most one wildcard, §5: so on a machine
+  certificate. (A blue holds at most one wildcard, §5: so on a machine
   with several services' accounts, one has the wildcard and the others
   have names of their own.)
 - **A key may expire:** `key new --ttl`, up to a longest lifetime the
@@ -2976,11 +2980,11 @@ message.* Confirmed by the owner (2026-11-14).
 
 - **Three messages on the tunnel's control stream,** beside those of §10.
   Blue to red, `challenge`: one value, 43 characters of the base64url
-  alphabet, for the portal's one wildcard; blue names no label, since red
+  alphabet, for the blue's one wildcard; blue names no label, since red
   takes it from the grant. Red to blue, `challenge-served`: the same
   value, once the responder answers with it. Blue to red,
   `challenge-withdraw`: the same value.
-- **Red accepts a value only from a portal whose grant in force holds a
+- **Red accepts a value only from a blue whose grant in force holds a
   wildcard,** and holds at most four for a wildcard at once, so that a
   renewal and an order under way can overlap; a fifth is refused. A value
   not in that form closes the tunnel, as any message that does not parse.
@@ -3007,7 +3011,7 @@ message.* Confirmed by the owner (2026-11-14).
   and one generator serves random names and door names, whose label is
   twenty-six such characters). At most 256 random names for a wildcard.
 - **A port block** is a range within 1024 to 65535 of at most 1024 ports,
-  holding no port that another entry of the same portal leads to.
+  holding no port that another entry of the same blue leads to.
 - **A wildcard's CAA record** is the static name's with the other
   challenge: `<label>.<zone>. CAA 0 issue "<authority>;
   accounturi=<account>; validationmethods=dns-01"`. With no `issuewild`
@@ -3124,7 +3128,7 @@ only for wildcards already in a grant.
   only where the registrar's zone delegates the name, which the owner
   alone can do.
 - **Challenge values are as before:** served only for a wildcard that a
-  connected portal holds, by that portal's offering. Every other name is
+  connected blue holds, by that blue's offering. Every other name is
   refused, and every limit stands; no answer is larger than its question
   by more than the one record, whatever the label.
 - **Proposed, then confirmed by the owner (2026-11-14): the challenge
@@ -3290,7 +3294,7 @@ owner is checked at every connection", is built now and not in phase K.
   none of its traffic. The admin sees the alarm, not the account's
   number in the report.
 
-*The most names a portal holds.* **Decided by the owner (2026-11-14),**
+*The most names a machine holds.* **Decided by the owner (2026-11-14),**
 after the review of phase C found that a grant as large as a grant may be
 made a report five times larger than a report may be, so that blue sent
 none.
@@ -3298,7 +3302,7 @@ none.
 - **A grant holds at most 40 static and fixed names.** Random names are
   not counted: they keep their own limit of 256. A grant with more is not
   valid, for the admin, red and blue alike; the admin refuses `name add`
-  and `request approve` for a portal that already holds 40, before
+  and `request approve` for a machine that already holds 40, before
   anything is saved or signed.
 - *Why 40.* The number is measured, by a test that builds the largest
   report a valid grant allows: every name 253 bytes, every field at its
@@ -3346,11 +3350,11 @@ narrower than "strangers' bytes never reach the private machine": they
 do not reach **this service**. The key is what stops everyone else.
 What keeps the public host from obtaining a wildcard's certificate
 itself, now that it answers the challenge, is one thing: the CAA record
-on the label naming the portal's account, which red cannot change, under
+on the label naming the blue's account, which red cannot change, under
 a signed zone.
 
 The threat this design is built against is **takeover of administration**:
-an attacker gaining the power to create names, enrol portals or decide
+an attacker gaining the power to create names, enrol machines or decide
 who owns a name. The second is **the public host reading or altering traffic**.
 
 **If the public host is compromised**, the attacker can disrupt service,
@@ -3365,7 +3369,7 @@ their own for one of the names and then stand between browser and blue.
 - *Prevention.* From the day the zone is set up, a CAA record at the zone
   forbids every certificate authority, and it stays for good. Each static
   name and each wildcard then has a CAA record of its own, added when it is
-  granted, that allows only its portal's certificate-authority account to
+  granted, that allows only its blue's certificate-authority account to
   issue, and only by the one challenge method that grant uses: TLS-ALPN
   for a static name, DNS for a wildcard. (No wildcard certificate can be
   had under a static name's record, since those need DNS validation.)
@@ -3375,30 +3379,30 @@ their own for one of the names and then stand between browser and blue.
   Nothing can be skipped: without its record a name is covered by the
   zone's, and no certificate is issued for it at all.
 - The certificate authority uses the CAA records nearest a name and ignores
-  those above. So only the portal that holds a name can obtain its
+  those above. So only the blue that holds a name can obtain its
   certificate. A compromised red cannot: it has no listed account, and the
-  records sit at the registrar where it cannot change them. Another portal
+  records sit at the registrar where it cannot change them. Another blue
   cannot either, with or without red's help: its account is listed for its
-  own names only. (In draft 6 every portal's account was listed at the
-  zone, so red together with any one compromised portal could have obtained
+  own names only. (In draft 6 every blue's account was listed at the
+  zone, so red together with any one compromised blue could have obtained
   a certificate for any name.) **Tested** (§4): an account was refused a
   certificate under a wildcard whose record did not name it, and an
   account allowed at the zone was refused a per-name certificate under a
   wildcard whose own record allowed it another method only.
-- Every command that changes who holds a name (pairing a portal again,
+- Every command that changes who holds a name (pairing a machine again,
   removing one, moving a name or a wildcard) prints the record to add,
   replace or remove, and `check` compares what is published with the
-  registry, so a removed portal's account left in DNS is an alarm.
+  registry, so a removed machine's account left in DNS is an alarm.
 - *Detection.* Every certificate is published in transparency logs with its
   public key. `portalgun certs`, run hourly, fetches those issued for
   anything in the zone and raises the alarm for any whose public key is not
-  the registered certificate key of the portal that held that name at the
+  the registered certificate key of the blue that held that name at the
   time, including names nobody holds and the tunnel name. The registry
   keeps the history of who held each name for this. Red has no part in the
   comparison and cannot forge a match. `certs` also raises the alarm for
   any certificate in the zone valid for more than eight days, whatever its
   key: the authority lets an account choose an ordinary 90-day certificate,
-  the CAA records cannot forbid that, and a compromised portal that took
+  the CAA records cannot forbid that, and a compromised blue that took
   one would keep it long after being removed. A log service that answers with an
   error, or with nothing for a zone known to have certificates, counts as a
   failure, not as "nothing found". Detection is after the fact: a
@@ -3411,7 +3415,7 @@ installation or a new host, never on the system that was compromised.
 against the provider's console, and logs in with a key used for nothing
 else and no agent forwarding. The tunnel key is replaced by the rebuild
 and the old one expires with its statement. If `certs` has found a
-certificate it cannot account for, the portal that holds the name asks
+certificate it cannot account for, the blue that holds the name asks
 the authority to revoke it (**Spike:** that the authority accepts this
 from an account that controls the name but did not obtain the
 certificate), and the name is treated as readable by the attacker until
@@ -3430,17 +3434,16 @@ that. The account needs a registrar lock and two-factor login; `check`
 compares the zone's name servers, DNSSEC key record and CAA records with
 what was recorded at setup; and `certs` would show the certificates.
 
-**If a private machine is compromised**, the attacker has that blue
-portal's key and its names' certificates. They can serve those names with
+**If a private machine is compromised**, the attacker has that blue's key and its names' certificates. They can serve those names with
 anything, ignore those names' access modes, and request certificates for
 its names, including ordinary 90-day ones (see *Detection* above). They
-cannot serve another portal's names, obtain a
-name of their choosing, make a link for another portal's names, or reach
-the admin host. Recovery: remove the portal on the admin host and take its account
+cannot serve another blue's names, obtain a
+name of their choosing, make a link for another blue's names, or reach
+the admin host. Recovery: remove the machine on the admin host and take its account
 out of DNS; its names are held back while its certificates can still be
-valid (§5). A copy of a blue portal's state directory, such as a machine
-image or a backup, is a working second portal: keys are left out of such
-copies, and a portal that keeps being displaced is paired again.
+valid (§5). A copy of a blue's state directory, such as a machine
+image or a backup, is a working second blue: keys are left out of such
+copies, and a blue that keeps being displaced is paired again.
 
 **Links are made on the private machine** (§6), by the account that the
 grant says owns the name. A process running as that account can let an
@@ -3485,7 +3488,7 @@ Further rules:
 - A name's access mode is in force before its certificate is requested,
   because the name becomes public at that moment. An obscure name is no
   protection.
-- Refusals are uniform: for a name with no grant, a name whose portal is
+- Refusals are uniform: for a name with no grant, a name whose blue is
   offline and a name that does not exist, red closes the connection the
   same way.
 - Port 80 on the public host answers only with a redirect to HTTPS. Port 53
@@ -3557,7 +3560,7 @@ portalgun link revoke --all <name>                         end every link and se
 portalgun push [<red>]                                     sign and send grants and tunnel statements
 portalgun push --reset-clock                               after the clock ran ahead: confirm, then reset the signing time and serial number
 portalgun check                                            fail loudly if anything needs attention
-portalgun status                                           what each portal last reported, and when red last saw it
+portalgun status                                           what each machine last reported, and when red last saw it
 portalgun events [<red>]                                   pull and show red's account
 portalgun certs [<red>]                                    compare issued certificates with the registry
 portalgun reconcile <red>                                  after a restore: read back what red holds
@@ -3573,21 +3576,20 @@ with `--random` again.
 Commands that change the registry sign and push before they return. A push
 waits for red's verdict on the file and reports it. If the public host
 cannot be reached or refuses the file, the change is kept, the command says
-it is pending, and `portalgun push` sends it later. With several red
-portals, a push reports each one's result separately.
+it is pending, and `portalgun push` sends it later. With several reds, a push reports each one's result separately.
 
 Two timers. A weekly one runs `portalgun push`, which re-signs everything.
 An hourly one runs `portalgun check` and `portalgun certs`. `check` exits with
 an error, and runs a command the operator has configured for the purpose,
-when: a push is pending or was refused; a portal holds a grant past half its
-life, or refused one; a portal's newest signed report is more than a day
-old; a portal has been disconnected for more than three
+when: a push is pending or was refused; a blue holds a grant past half its
+life, or refused one; a blue's newest signed report is more than a day
+old; a blue has been disconnected for more than three
 days, keeps being displaced by a second copy of itself, has lost its state,
 or has a clock that is off; a certificate has less than two days left or
 keeps failing to renew; the published CAA records, name servers or DNSSEC
 key record differ from the registry; or `certs` finds a certificate it cannot account for or cannot
 get an answer. The notification is whatever that configured command does.
-`check` reads the signed reports that red relays for each portal, not the
+`check` reads the signed reports that red relays for each blue, not the
 event log.
 
 On a private machine:
@@ -3596,7 +3598,7 @@ On a private machine:
 portal-blue init <invite> --agree-tos                      make the keys and a certificate account; print the pairing string
 portal-blue run                                            the service: dial red and serve
 portal-blue names                                          tunnel state, names, ports, certificate state
-portal-blue map <random-name> <port>                       serve a random name from a port in the portal's block
+portal-blue map <random-name> <port>                       serve a random name from a port in the machine's block
 portal-blue unmap <random-name>                            stop serving it
 portal-blue register <name> --port <port> --mode <mode>    ask the admin for a name, owned by the calling account
 portal-blue register --cancel <name>                       withdraw the request
@@ -3623,10 +3625,10 @@ the programs built on them had been shown working.
   fixed word, a full stop, and the base64url of a JSON object in its one
   accepted spelling (§10). The invite is `portalgun-invite.` and then the
   format, the tunnel address and the admin's public key. The pairing
-  string is `portalgun-pair.` and then the format, the portal's public
+  string is `portalgun-pair.` and then the format, the blue's public
   key, the certificate key's fingerprint, the certificate authority's own
   name for itself in CAA records, the account's address, and the formats
-  the portal supports. Each is at most 2 kB, and a program that reads one
+  the blue supports. Each is at most 2 kB, and a program that reads one
   refuses any other spelling. Blue takes the authority's name from the
   authority's directory, or from `--caa-identity` where the directory
   gives none.
@@ -3678,7 +3680,7 @@ the programs built on them had been shown working.
   out, by its place in the file, with a reason from a fixed list; and
   the hash of the statement red holds once it has dealt with the push.
   No answer in time counts as no answer, and the change stays pending. The
-  admin believes the answer only as far as it believes red: what a portal
+  admin believes the answer only as far as it believes red: what a blue
   really holds is known from its signed reports (§4).
 - **Decided: confirming `push --reset-clock`.** It shows the newest signing time on
   record and the clock's time, and goes on only when the word `reset` is
@@ -3702,24 +3704,24 @@ owner.
 
 - **Reading back.** The locked account's second word is `status`. It
   returns one JSON object in its one accepted spelling, at most 16 MB:
-  red's clock, and for each portal in red's file its key, whether it is
+  red's clock, and for each blue in red's file its key, whether it is
   connected, when it was last connected, how many times a second tunnel
   has displaced it since red started, and its newest report as blue
   signed it.
-- **Red's status record** is written when a portal's tunnel comes up,
+- **Red's status record** is written when a blue's tunnel comes up,
   when it ends, and when a report arrives, but for reports at most once a
-  minute for each portal. The record of a portal no longer in red's file
+  minute for each blue. The record of a machine no longer in red's file
   is removed.
 - **When blue reports.** Every five minutes, and within ten seconds of a
   change in what a report holds, never more often than once in ten
   seconds.
 - **What the admin believes.** A report counts only if it carries the
-  signature of the key the registry holds for that portal and names that
-  key. The admin keeps the newest report it has seen for each portal, by
+  signature of the key the registry holds for that blue and names that
+  key. The admin keeps the newest report it has seen for each blue, by
   the report's own time. Red's own words (connected, last connected,
   displaced) can raise an alarm and can never quiet one.
 - **What `check` fails on**, beyond a push that is pending or was
-  refused. For each portal:
+  refused. For each blue:
   - red relayed something as its report that is not its report, or a
     report older than one the admin has already seen;
   - it has no report and was paired more than a day ago, or its newest
@@ -3728,7 +3730,7 @@ owner.
   - the grant or the statement it holds is not one the registry issued
     for it; or it is one the registry issued but not the newest, and the
     report was made more than ten minutes after the newest was signed
-    (a report made sooner is not held against it, since a portal needs a
+    (a report made sooner is not held against it, since a blue needs a
     moment to take a new grant);
   - the grant it holds is past half its life;
   - its counts of refusals, displacements or alarms, or red's count of
@@ -3824,26 +3826,26 @@ owner.
 - Everything is JSON. A signed object travels as an envelope holding the
   exact payload bytes and a signature over a fixed prefix followed by
   those bytes. What the admin signs is signed with ECDSA on the P-256 curve
-  with SHA-256, the algorithm a TPM offers (§12); a blue portal signs its
+  with SHA-256, the algorithm a TPM offers (§12); a blue signs its
   reports with Ed25519. The prefix differs for a grant, a tunnel statement
-  and a blue portal's report, so one can never be accepted as another.
+  and a blue's report, so one can never be accepted as another.
 - **Format versions.** Every payload carries a format version, and the
   tunnel carries its own in the protocol name. ("Version" in this document
   means a format; the number that orders grants is the serial number.) Each
-  program accepts the current format and the one before it. A blue portal
+  program accepts the current format and the one before it. A blue
   states the formats it supports in its pairing string and again whenever
   it connects; red states its own when it answers a push. `portalgun` signs
-  each grant in a format that both red and that portal accept. The three
+  each grant in a format that both red and that blue accept. The three
   programs can therefore be upgraded one at a time, in any order, one step
-  at a time. Each grant also names the oldest format its portal may accept,
-  so red cannot push a portal back to a format the admin has retired.
-- **Grant:** format version; the blue portal's name and public key; red's
+  at a time. Each grant also names the oldest format its blue may accept,
+  so red cannot push a blue back to a format the admin has retired.
+- **Grant:** format version; the blue's name and public key; red's
   tunnel address; serial number; times of signing and expiry; entries
   (a static name, a fixed name under the wildcard, or the list of random
   names with their port block; each with its access mode and port, the name and number of the account
   that owns it if it has one, and for a `link` entry its generation
   number); the oldest format the
-  portal may accept. A grant has a maximum size (§11).
+  blue may accept. A grant has a maximum size (§11).
 - **Tunnel statement:** format version; tunnel address; red's tunnel public
   key; serial number; times of signing and expiry.
 - **Link:** not a format. A link's token is 32 random bytes in base64url;
@@ -3854,12 +3856,12 @@ owner.
   never from a field inside it.
 - **Decided (2026-11-12), where the lists above were silent.** Settled
   when the formats were first written as code:
-  - A grant also carries its portal's wildcard label, if it has one. The
+  - A grant also carries its blue's wildcard label, if it has one. The
     zone is not a field: the tunnel address is `tunnel.<zone>`, and every
     name in a grant must lie under that zone in the way its kind requires.
     A list of random names carries a port block and no port for each name;
     they are always `open`.
-  - Red's tunnel key and a blue portal's key are Ed25519. Public keys are
+  - Red's tunnel key and a blue's key are Ed25519. Public keys are
     written in one form only: for the admin's key the uncompressed point.
   - An ECDSA signature is written as its two numbers at fixed length, with
     the second in the lower half of its range, which is its one canonical
@@ -3884,7 +3886,7 @@ owner.
 - **Decided (2026-11-12): what red accepts.** Red at first checked a
   pushed file's signatures and form and nothing about time or order, so
   inside a grant's thirty days someone holding the SSH key, without the
-  signing key, could put back an earlier file, and with it a portal the
+  signing key, could put back an earlier file, and with it a blue the
   admin had removed, which still held its last grant (§4, "The first
   commands"). The owner chose that red apply to a file what blue applies
   to a grant:
@@ -3901,14 +3903,14 @@ owner.
 
   What remains: a red that has been rebuilt holds nothing to compare
   with, and accepts any file still within its thirty days. A grant can
-  still be dropped from a file, which cuts that portal off and which
+  still be dropped from a file, which cuts that blue off and which
   `check` reports; closing that needs the statement to list its grants,
   a change of format left for the review of phase E. After `push
   --reset-clock` the admin may wait up to two minutes before red accepts
   a file again, as with blue. These rules are applied to what arrives
   through the locked account; red's clock now has to be right, as §11
   already says of all three.
-  **Tested (2026-11-12):** a first push held portals A and B and a second
+  **Tested (2026-11-12):** a first push held machines A and B and a second
   removed B; the second push's statement beside the first push's grants
   was accepted with B's grant left out, and B's tunnel was refused; the
   first push sent again whole was refused as older, and still was after
@@ -3920,7 +3922,7 @@ owner.
 - **Decided (2026-11-12): a push says what it replaces.** Until
   `reconcile` exists (§4, "after a restore"), nothing kept a registry
   restored from a backup, or a new one pointed at a red already in use,
-  from pushing: the serial numbers still rise, so red and every portal
+  from pushing: the serial numbers still rise, so red and every blue
   would take it, and what had been removed since the backup would come
   back. The owner chose this guard:
   - With each push the admin names the statement it believes red holds:
@@ -3975,18 +3977,18 @@ owner.
     for grants signed with the statement relies on.
   - *Red's stated formats are advice* (§10): they never stop the admin
     signing. A file red cannot read is a refused push like any other.
-  - *`check`* (§9) also fails for an active name whose portal reports no
+  - *`check`* (§9) also fails for an active name whose blue reports no
     certificate for it an hour after it became active; and a report dated
     more than two minutes ahead is reported and not kept.
-  - *Two portals may not share a certificate key or an account* (§4,
+  - *Two blues may not share a certificate key or an account* (§4,
     "Pairing").
   - *The resolver must vouch for what it answers* (§9): the admin asks it
     to validate and refuses an answer it did not validate, or a truncated
     one.
   - *`red init` again makes a new tunnel key* (§12 said so), and red then
     forgets the file it held, which was for the old key.
-  - *Red* (§10, §11): an open of a stream to a portal, and a send of a
-    grant to it, each have ten seconds; a portal that does not take them
+  - *Red* (§10, §11): an open of a stream to a blue, and a send of a
+    grant to it, each have ten seconds; a blue that does not take them
     loses that connection or its tunnel. If red's stored file will not
     load when it starts, red still holds the statement it can read from
     it, or from the one before. The locked account serves one request at
@@ -3995,14 +3997,14 @@ owner.
     challenge places, and when either is full the oldest is closed for
     the new one. (Three, not two: the test authority validates from three
     places at one address.) Red's status record is written under one
-    budget of once a minute for each portal, whatever the reason: a
-    portal that comes and goes cannot make red write faster.
+    budget of once a minute for each blue, whatever the reason: a
+    blue that comes and goes cannot make red write faster.
   - *Blue's limits* (§11), new: 100 streams on one HTTP/2 connection; an
     answer that cannot move 4 kB toward the visitor in 30 seconds is
     ended, which is not a limit on how long an answer may take; a silent
     HTTP/2 connection is asked for a sign of life after the idle limit
     and closed if none comes in 15 seconds; 1000 requests in flight in
-    one portal, and a fixed 503 beyond; a challenge handshake has five
+    one blue, and a fixed 503 beyond; a challenge handshake has five
     seconds, not fifteen. With these, the most blue can be made to hold
     is reckoned at 870 MB, under its 1 GB limit.
   - *A name blue does not serve is closed with nothing sent* (§8), as red
@@ -4010,19 +4012,18 @@ owner.
   - *The notify and alarm programs* (§9): the path may hold no symbolic
     link, and every directory above the program must be one nobody else
     can write.
-- **Report:** format version; the portal's public key; the fields of §4.
+- **Report:** format version; the blue's public key; the fields of §4.
   A pending request in it holds an identifier, the name asked for, the
   port, the mode, the account's name and number, and the time it was
   made.
 - **Blue's control socket:** a Unix socket. One request and one answer
   for each connection, each a single JSON object: a request of at most
   4 KiB, an answer of at most 256 kB (2026-11-12; one limit of 4 KiB for
-  both would not hold the names of a portal with many). A
+  both would not hold the names of a machine with many). A
   caller that has not finished in five seconds is dropped, and at most
   sixteen are served at once. Blue takes the caller's account from the
   kernel and nothing about identity from the message.
-- **File pushed to red:** the tunnel statement and the grants of its blue
-  portals. Red checks the file's form, the statement's signature and that
+- **File pushed to red:** the tunnel statement and the grants of its blues. Red checks the file's form, the statement's signature and that
   the statement names red's own key, and refuses the whole file otherwise,
   carrying on with what it had. It also refuses a file that is expired,
   dated ahead, or older than the one it holds, and leaves out a grant
@@ -4035,7 +4036,7 @@ owner.
   and protocol name, which is how red tells a tunnel from a browser. Both
   sides present a self-made certificate whose only purpose is to carry a
   key and prove possession of it in the TLS 1.3 handshake: red's carries its
-  tunnel key, blue's carries its portal key. No certificate authority is
+  tunnel key, blue's carries its blue key. No certificate authority is
   involved and names in these certificates are ignored.
   - Red looks up blue's key in the grants and closes the connection if it
     is not there.
@@ -4049,7 +4050,7 @@ owner.
 - **Inside the tunnel,** multiplexed streams. One control stream: red sends
   the grant and statement on connect and whenever they change; blue sends
   the formats it supports and its signed reports (the whole-state
-  snapshot of §4), which red relays and cannot alter. A blue portal holding a
+  snapshot of §4), which red relays and cannot alter. A blue holding a
   wildcard grant also sends the current challenge value for its label; red
   confirms when it is being served, and forgets it when told to or after
   ten minutes. Each browser connection is one stream that starts with one
@@ -4062,7 +4063,7 @@ owner.
   because TLS and HTTP above it depend on that (§4, "Real browsers").
 - **A dead tunnel is cleaned up at once:** when red declares a tunnel dead
   it closes every stream on it and every browser connection attached, and
-  refuses new connections for those names until the portal is back.
+  refuses new connections for those names until the blue is back.
 - Blue removes the forwarding headers the browser sent (`Forwarded`,
   `X-Forwarded-*`, `X-Real-IP`) before setting its own, and does its header
   changes in the proxy library's hook that runs after hop-by-hop headers
@@ -4077,10 +4078,10 @@ owner.
   does to a request.
 - Blue reconnects with a delay growing from 1 s to 60 s, randomised. A
   second tunnel from the same key replaces the first; red records it, and
-  the displaced portal waits the longest delay before retrying. A portal
+  the displaced blue waits the longest delay before retrying. A blue
   displaced several times in a row keeps to the longest delay and raises
   its alarm. It never stops for good: only red tells it that it was
-  displaced, and a hostile red must not be able to switch a portal off. When a grant removes a name, red
+  displaced, and a hostile red must not be able to switch a blue off. When a grant removes a name, red
   refuses new connections for it and closes existing ones.
 
 ## 11. Limits
@@ -4092,7 +4093,7 @@ spike.
 |---|---|
 | Red: time to receive the TLS hello | 10 s |
 | Red: connections in total / per source | 2000 / 100 |
-| Red: open connections per blue portal / per name / per name from one source | 1000 / 200 / 20 |
+| Red: open connections per blue / per name / per name from one source | 1000 / 200 / 20 |
 | Blue: TLS handshake / request headers | 15 s / 15 s |
 | Blue: request header size | 64 kB |
 | Blue: idle keep-alive connection | 2 min |
@@ -4121,7 +4122,7 @@ the owner.
   day it was written.
 - **Challenge handshakes** are those whose hello offers the challenge
   protocol alone. Eight at a time are passed for each name, and they do
-  not count toward the name's, the name-and-source's or the portal's
+  not count toward the name's, the name-and-source's or the blue's
   limit; the total and the source's count still hold.
 - **Red's connections to browsers** use TCP keep-alive: probes after a
   minute of silence, every fifteen seconds, and the connection is ended
@@ -4165,14 +4166,14 @@ the owner.
   browser opens a WebSocket on a connection of its own.
 - **TLS toward browsers** is version 1.2 or later.
 
-**Decided (2026-11-12): a full house.** As first built, a blue portal's
+**Decided (2026-11-12): a full house.** As first built, a blue's
 own tunnel counted toward red's total and its source's count until it was
-up, so a full house, or a hundred connections from the portal's own
-address, kept a portal that had lost its tunnel from coming back (§4,
+up, so a full house, or a hundred connections from the blue's own
+address, kept a blue that had lost its tunnel from coming back (§4,
 "The data path's rules"). The owner chose this instead:
 
 - A connection is **waiting** until its hello has been read. It then
-  becomes a browser's connection, a challenge handshake, or a portal's
+  becomes a browser's connection, a challenge handshake, or a blue's
   tunnel in its handshake; a tunnel that is up counts nowhere.
 - The **total** (2000) counts waiting connections and browsers'
   connections together. Browsers' connections may fill it only up to a
@@ -4182,15 +4183,15 @@ address, kept a portal that had lost its tunnel from coming back (§4,
   beyond that its own longest-waiting connection is closed for the new
   one.
 - A source's hundred counts its browsers' connections, from when the
-  hello is read, not its waiting ones. A portal that shares an address
+  hello is read, not its waiting ones. A blue that shares an address
   with a hundred visitors can still be heard.
 - **Tunnel handshakes** have a count of their own, outside the total and
   the source's hundred: 64 at once, four from one source. When either is
   full, the one longest in its handshake is closed for the new one: a real
-  portal is through in a moment, and one that stalls is the oldest.
+  blue is through in a moment, and one that stalls is the oldest.
 - What remains: someone with many addresses who sends tunnel hellos
-  fast enough can push a real portal out of the 64 before it finishes;
-  the portal keeps trying. And nothing here limits how fast one address
+  fast enough can push a real blue out of the 64 before it finishes;
+  the blue keeps trying. And nothing here limits how fast one address
   may open connections, which is left to the public host's firewall
   (`red init`, plan step 9).
 
@@ -4214,27 +4215,27 @@ minutes of skew on a grant's signing time.
 |---|---|---|---|
 | Grant key | `portalgun`, at first use | admin host, usable only through its TPM | Signing grants and tunnel statements. Its public half is in every invite |
 | SSH key for red | `red init` | admin host | Pushing to and pulling from the locked account |
-| Tunnel key | `red init` | public host | Proving to blue portals that this is the red portal the admin set up. Valid only with an unexpired tunnel statement |
-| Blue portal key | `portal-blue init` | private machine | Proving to red which blue portal this is |
-| Certificate key | `portal-blue init` | private machine | Every certificate the portal obtains. Its fingerprint is registered at pairing |
-| Certificate account key | `portal-blue init` | private machine | The portal's account with the certificate authority |
+| Tunnel key | `red init` | public host | Proving to blues that this is the red the admin set up. Valid only with an unexpired tunnel statement |
+| Blue key | `portal-blue init` | private machine | Proving to red which blue this is |
+| Certificate key | `portal-blue init` | private machine | Every certificate the blue obtains. Its fingerprint is registered at pairing |
+| Certificate account key | `portal-blue init` | private machine | The blue's account with the certificate authority |
 
 - The admin directory is the unit of backup: archive it and encrypt the
   archive.
 - **The SSH key and the tunnel key** are replaced by running `red init`
   again.
 - **The grant key** has no rollover. Replacing it, after loss or a suspected
-  leak, means a new invite and pairing every blue portal again. (Draft 5
+  leak, means a new invite and pairing every blue again. (Draft 5
   had a rollover announced through grants. Review showed that it could not
   work as described, and that it would let anyone holding a leaked key
   announce a key of their own and lock the operator out for good.)
-- Replacing a blue portal's keys is pairing again, which also changes its
+- Replacing a blue's keys is pairing again, which also changes its
   certificate account and therefore the CAA record of each name and
   wildcard it holds (§8).
 - Where the grant key is in a file, anyone holding a copy of it can sign
-  grants until every blue portal has been paired again, and nothing
+  grants until every blue has been paired again, and nothing
   shortens that. The recovery for a suspected leak is exactly that: a new
-  key and every portal paired again.
+  key and every blue paired again.
 
 **Decided: the grant key is made by the admin host's TPM** where it has
 one, and can be used only through it.
@@ -4253,19 +4254,19 @@ one, and can be used only through it.
   that. What it changes is that such grants are found: blue reports the
   hash of what it holds, and `check` fails on any the registry did not
   issue (§4). The recovery is then the one for a leaked key: a new key and
-  every blue portal paired again.
+  every blue paired again.
 - `portalgun` records in the registry which kind of key it signs with, and
   refuses to sign if that changes. It never makes a new key because the
   old one failed to load.
 - It cannot be backed up. A replaced processor or mainboard, or a firmware
   update that resets the TPM, loses it, and the recovery is the one already
-  defined for a lost key: a new invite, and every blue portal paired again.
+  defined for a lost key: a new invite, and every blue paired again.
   A backup of the admin directory then restores the registry but not the
   power to sign.
 - TPMs sign with ECDSA on the P-256 curve and generally not with Ed25519.
   Everything the admin signs (grants and tunnel statements) therefore
   uses ECDSA P-256, whether the key is in a TPM or, on a machine
-  without one and in the automated tests, in a file. Blue portals' own
+  without one and in the automated tests, in a file. Blues' own
   keys and reports stay Ed25519.
 - **Tested** (§4): the admin host's TPM made a P-256 key and signed with it
   in about a tenth of a second, and ordinary software verified the
@@ -4293,7 +4294,7 @@ one, and can be used only through it.
   request whose names carry control characters, capitals, a port, a
   trailing dot and non-ASCII letters; an upgrade that is not a WebSocket;
   a forged `X-Portalgun-Link` and forwarding headers; a report altered or
-  replayed by red; a restore that would bring back a removed portal. And for
+  replayed by red; a restore that would bring back a removed machine. And for
   `link` names: each case of the rule on requests that other pages cause,
   with `Origin: null` and an `Origin` carrying a port; every answer blue
   gives by itself, with its header; `X-Portalgun-` headers sent by a
