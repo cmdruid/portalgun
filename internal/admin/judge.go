@@ -133,7 +133,7 @@ func shown(s string) string {
 func judgeFindings(in checkFacts) []string {
 	var out []string
 	for _, red := range in.Reds {
-		subject := "red " + red.Name
+		subject := "gateway " + red.Name
 		add := func(s, text string) { out = append(out, s+": "+text) }
 		switch red.Read {
 		case readFailed:
@@ -223,13 +223,13 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	rep := b.Report
 
 	if b.RelayBad {
-		add("red relayed something that is not this machine's report")
+		add("the gateway relayed something that is not this machine's report")
 	}
 	if b.RelayOld {
-		add("red relayed a report older than one already seen")
+		add("the gateway relayed a report older than one already seen")
 	}
 	if red.Read == readOK && b.ExpectedInRed && !b.Entry {
-		add("red's status has no entry for this machine, though its grant was accepted")
+		add("the gateway's status has no entry for this machine, though its grant was accepted")
 	}
 	if rep == nil {
 		if b.Added == 0 || now-b.Added > pairedGrace {
@@ -307,18 +307,18 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	}
 	if red.Read == readOK && b.Entry {
 		if b.Displaced > 0 && uint64(b.Displaced) > b.Memory.RedDisplaced {
-			add("red says second tunnels have displaced it more often since the last check")
+			add("the gateway says second tunnels have displaced it more often since the last check")
 		}
 		if !b.Connected {
 			long := b.LastConnected > 0 && now-b.LastConnected > disconnectedFor
 			never := b.LastConnected == 0 && (b.Added == 0 || now-b.Added > disconnectedFor)
 			if long || never {
-				add("red says it has been disconnected for more than three days")
+				add("the gateway says it has been disconnected for more than three days")
 			}
 		}
 	}
 	if b.LeftOutNow {
-		add("red left its grant out of the last accepted push, " + outside(b.LeftOut))
+		add("the gateway left its grant out of the last accepted push, " + outside(b.LeftOut))
 	}
 	if rep != nil {
 		for _, c := range rep.Certificates {

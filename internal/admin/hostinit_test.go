@@ -223,7 +223,7 @@ func (f *hostFixture) nothingRecorded() {
 	}
 }
 
-// Proves SPEC §4: red init prepares the host over the operator's login, records the host's SSH key in known_hosts as the one line for the push host, keeps the SSH key the admin pushes with, records the red with the locked account as its destination, pushes, and prints the zone's two records.
+// Proves SPEC §4: gateway add prepares the host over the operator's login, records the host's SSH key in known_hosts as the one line for the push host, keeps the SSH key the admin pushes with, records the red with the locked account as its destination, pushes, and prints the zone's two records.
 func TestRedInitHostFlow(t *testing.T) {
 	f := newHostFixture(t)
 	r := f.init()
@@ -560,7 +560,7 @@ func TestRedInitShow(t *testing.T) {
 	}
 }
 
-// Proves SPEC §12: `red init` again replaces the SSH key, but only once the host has accepted the new one.
+// Proves SPEC §12: `gateway add` again replaces the SSH key, but only once the host has accepted the new one.
 func TestRedInitAgainReplacesKey(t *testing.T) {
 	f := newHostFixture(t)
 	if r := f.init(); r.code != 0 {
@@ -614,7 +614,7 @@ func TestRedInitAgainReplacesKey(t *testing.T) {
 	}
 }
 
-// Proves SPEC §12: `red init` again replaces the tunnel key too: the host is asked for a new one, the admin records the key the host answers, and its push carries a statement for that key, which the red with that key takes.
+// Proves SPEC §12: `gateway add` again replaces the tunnel key too: the host is asked for a new one, the admin records the key the host answers, and its push carries a statement for that key, which the red with that key takes.
 func TestRedInitAgainNewTunnelKey(t *testing.T) {
 	f := newHostFixture(t)
 	if r := f.init(); r.code != 0 {
@@ -638,7 +638,7 @@ func TestRedInitAgainNewTunnelKey(t *testing.T) {
 	if words := strings.Fields(f.host.args("root")[len(f.host.args("root"))-1]); words[len(words)-1] != "new" {
 		t.Fatalf("a re-init asked the host for %q", words[len(words)-1])
 	}
-	// Proves SPEC §10: a red set up again holds nothing, and the push after `red init` again names none and is accepted, with no confirmation.
+	// Proves SPEC §10: a red set up again holds nothing, and the push after `gateway add` again names none and is accepted, with no confirmation.
 	if len(f.rec.dests) != 2 || f.rec.expects[0] != push.ExpectNone || f.rec.expects[1] != push.ExpectNone {
 		t.Fatalf("pushes %d, naming %q", len(f.rec.dests), f.rec.expects)
 	}
@@ -652,7 +652,7 @@ func TestRedInitAgainNewTunnelKey(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: red init waits until the zone's records answer: right at once, right on the third look, or never right, which names what is missing and exits 3.
+// Proves SPEC §9: gateway add waits until the zone's records answer: right at once, right on the third look, or never right, which names what is missing and exits 3.
 func TestRedInitWaitsForRecords(t *testing.T) {
 	// Right at once: no wait.
 	f := newHostFixture(t)
@@ -726,7 +726,7 @@ func TestRedInitAddressPushHost(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: red init tells the operator that red answers DNS only on an address it is given, and where to give it, naming the push host's address when it is one; and says nothing of ufw when the host reports nothing.
+// Proves SPEC §8: gateway add tells the operator that red answers DNS only on an address it is given, and where to give it, naming the push host's address when it is one; and says nothing of ufw when the host reports nothing.
 func TestRedInitSaysDNSAddress(t *testing.T) {
 	f := newHostFixture(t)
 	r := f.run("gateway", "add", "r1", "admin@192.0.2.10", "--zone", testZone, "--binary", f.binary, "--wait", "0")
@@ -745,7 +745,7 @@ func TestRedInitSaysDNSAddress(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: a host whose ufw does not plainly allow port 53 says so after its two lines, and red init tells the operator to allow it there; the host is recorded as usual.
+// Proves SPEC §8: a host whose ufw does not plainly allow port 53 says so after its two lines, and gateway add tells the operator to allow it there; the host is recorded as usual.
 func TestRedInitSaysUFW(t *testing.T) {
 	f := newHostFixture(t)
 	f.host.set("root.out", "tunnel-key "+f.red.pub.String()+"\nhost-key "+f.host.hostLine+"\n"+ufwDNSClosed+"\n")
@@ -836,7 +836,7 @@ func TestRedInitPushPending(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: known_hosts keeps one line for each push host; red init replaces only the push host's own.
+// Proves SPEC §4: known_hosts keeps one line for each push host; gateway add replaces only the push host's own.
 func TestKnownHosts(t *testing.T) {
 	h := newFakeHost(t)
 	old := "other.example.test ssh-ed25519 AAAA\nhost.example.test ssh-ed25519 OLD\n"
@@ -976,7 +976,7 @@ func TestSetupScriptText(t *testing.T) {
 	if !strings.Contains(firewallUnit, "ExecStart=/usr/sbin/nft -f "+hostFirewallPath+"\n") {
 		t.Error("the firewall unit does not load the file the script writes")
 	}
-	// Proves SPEC §8: red's unit gives it its DNS address from the file the operator writes, as one argument, empty (no responder) when the file is absent; red init never writes that file.
+	// Proves SPEC §8: red's unit gives it its DNS address from the file the operator writes, as one argument, empty (no responder) when the file is absent; gateway add never writes that file.
 	if !strings.Contains(redUnit, "\nEnvironmentFile=-"+hostDNSConfPath+"\n") || !strings.Contains(redUnit, " --listen-dns ${PORTAL_RED_DNS}\n") {
 		t.Error("the unit does not take red's DNS address from " + hostDNSConfPath)
 	}

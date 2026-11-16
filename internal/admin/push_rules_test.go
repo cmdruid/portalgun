@@ -32,7 +32,7 @@ func TestRedFormatsAreAdvice(t *testing.T) {
 	real := f.tr.inner
 	f.tr.inner = acceptAll(2, 3)
 	r := f.run("push")
-	if r.code != exitPending || !strings.Contains(r.out, "red gave no usable answer") {
+	if r.code != exitPending || !strings.Contains(r.out, "the gateway gave no usable answer") {
 		t.Fatalf("exit %d\n%s", r.code, r.all())
 	}
 	f.withReg(func(reg *registry.Registry) {

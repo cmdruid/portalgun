@@ -21,8 +21,8 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// fakeUpgradeSSH plays a public host that red init prepared, for the
-// operator's two sessions of `red upgrade`. Unlike fakeSSHBody it runs the
+// fakeUpgradeSSH plays a public host that gateway add prepared, for the
+// operator's two sessions of `gateway upgrade`. Unlike fakeSSHBody it runs the
 // real script it is given: the text is the one portalgun sent, with the
 // host's places moved under the directory's root/, and the programs that
 // need root (install with an owner, runuser, systemctl, getent) are stand-ins
@@ -155,7 +155,7 @@ type upgradeHost struct {
 	prog string
 }
 
-// newUpgradeHost makes a host as red init leaves it, running oldBinary,
+// newUpgradeHost makes a host as gateway add leaves it, running oldBinary,
 // whose SSH key is hostLine and whose red holds tunnelKey.
 func newUpgradeHost(t *testing.T, hostLine string, oldBinary []byte, tunnelKey string) *upgradeHost {
 	t.Helper()
@@ -287,7 +287,7 @@ func (h *upgradeHost) redBinary(version string, markers ...string) []byte {
 		filepath.Join(h.dir, "stubs", "redstub") + "\n")
 }
 
-// upgradeFixture is a red recorded by red init over the fake of
+// upgradeFixture is a red recorded by gateway add over the fake of
 // hostinit_test.go, and then the stand-in host above in its place, with the
 // same SSH key and the same tunnel key.
 type upgradeFixture struct {
@@ -330,7 +330,7 @@ func (u *upgradeFixture) upgrade(extra ...string) result {
 	return u.run(append([]string{"gateway", "upgrade", "r1", testLogin, "--binary", u.newPath}, extra...)...)
 }
 
-// adminFiles is what red upgrade must not change in the admin directory:
+// adminFiles is what gateway upgrade must not change in the admin directory:
 // the SSH key, the known hosts file and the registry's view of the red.
 func (u *upgradeFixture) adminFiles() string {
 	u.t.Helper()
@@ -347,7 +347,7 @@ func sum256(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// Proves SPEC §9: red upgrade puts the new portal-red in place of the old one, checks it by its SHA-256, restarts the service and waits for its answer, prints the two hashes, the time to the answer and that red holds the recorded tunnel key, and changes no other file on the host or in the admin directory.
+// Proves SPEC §9: gateway upgrade puts the new portal-red in place of the old one, checks it by its SHA-256, restarts the service and waits for its answer, prints the two hashes, the time to the answer and that red holds the recorded tunnel key, and changes no other file on the host or in the admin directory.
 func TestRedUpgradeReplacesOnlyTheBinary(t *testing.T) {
 	u := newUpgradeFixture(t)
 	before, admin := u.up.files(), u.adminFiles()
@@ -386,7 +386,7 @@ func TestRedUpgradeReplacesOnlyTheBinary(t *testing.T) {
 		"the old portal-red's SHA-256 was " + sum256(u.old) + "\n",
 		"the new portal-red's SHA-256 is " + u.newSum + "\n",
 		" ms after the restart was asked for; it was down for at most that long\n",
-		"red's state holds the tunnel key the registry records; the machines reconnect by themselves\n",
+		"the gateway's state holds the tunnel key the registry records; the machines reconnect by themselves\n",
 		ssh.FingerprintSHA256(u.host.hostKey),
 	} {
 		if !strings.Contains(r.out, want) {
@@ -411,7 +411,7 @@ func TestRedUpgradeReplacesOnlyTheBinary(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: red upgrade refuses a host whose SSH key is not the one red init recorded, before anything is copied or run there.
+// Proves SPEC §4: gateway upgrade refuses a host whose SSH key is not the one gateway add recorded, before anything is copied or run there.
 func TestRedUpgradeRefusesAnotherHostKey(t *testing.T) {
 	u := newUpgradeFixture(t)
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
@@ -491,7 +491,7 @@ func TestRedUpgradeRestartFails(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: when the host's units or firewall rules are not the ones this version installs, red upgrade names each that differs, says red init must be run again, and changes nothing.
+// Proves SPEC §9: when the host's units or firewall rules are not the ones this version installs, gateway upgrade names each that differs, says gateway add must be run again, and changes nothing.
 func TestRedUpgradeUnitsDiffer(t *testing.T) {
 	rows := []struct {
 		name  string
@@ -534,7 +534,7 @@ func TestRedUpgradeUnitsDiffer(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a host prepared by the version before the DNS responder, whose unit gives red no DNS address and whose firewall leaves port 53 alone, is refused by red upgrade, which names the unit and the rules and says red init must be run again.
+// Proves SPEC §9: a host prepared by the version before the DNS responder, whose unit gives red no DNS address and whose firewall leaves port 53 alone, is refused by gateway upgrade, which names the unit and the rules and says gateway add must be run again.
 func TestRedUpgradeRefusesHostBeforeDNS(t *testing.T) {
 	u := newUpgradeFixture(t)
 	for p, file := range map[string]string{
@@ -564,7 +564,7 @@ func TestRedUpgradeRefusesHostBeforeDNS(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a host prepared by the version whose firewall limited UDP to port 53 for each source and tracked it is refused by red upgrade, which names the rules alone and says red init must be run again: red init puts the new rules in place.
+// Proves SPEC §9: a host prepared by the version whose firewall limited UDP to port 53 for each source and tracked it is refused by gateway upgrade, which names the rules alone and says gateway add must be run again: gateway add puts the new rules in place.
 func TestRedUpgradeRefusesFirewallBeforeNotrack(t *testing.T) {
 	u := newUpgradeFixture(t)
 	b, err := os.ReadFile(filepath.Join("testdata", "host-before-notrack", "firewall.nft"))
@@ -596,12 +596,12 @@ func TestRedUpgradeHostRefusals(t *testing.T) {
 	}{
 		// Proves SPEC §9: sudo that would ask for a password is reported.
 		{"sudo", nil, func(u *upgradeFixture) { u.up.set("sudo-fails", "") }, "sudo on the host did not run the upgrade script"},
-		// Proves SPEC §9: a host red init did not prepare is refused.
+		// Proves SPEC §9: a host gateway add did not prepare is refused.
 		{"not prepared", nil, func(u *upgradeFixture) { _ = os.Remove(u.up.path(hostFirewallUnitPath)) }, "refused: the host was not prepared by `gateway add`; nothing was changed"},
 		// Proves SPEC §9: red's state for another zone or admin key is refused.
 		{"conflict", nil, func(u *upgradeFixture) {
 			u.up.write(u.up.path("var/lib/portal-red/config"), "CONFLICT\n", 0o600)
-		}, "red's state on the host belongs to another zone or admin key; nothing was changed"},
+		}, "the gateway's state on the host belongs to another zone or admin key; nothing was changed"},
 		// Proves SPEC §9: a new portal-red that cannot read red's state is refused before it takes the old one's place.
 		{"state", []string{"NOSTATE"}, func(*upgradeFixture) {}, "the new portal-red could not read red's state on the host; nothing was changed"},
 	}
@@ -636,7 +636,7 @@ func TestRedUpgradeOtherTunnelKey(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: red upgrade --show connects to nothing and changes nothing, and prints the options, the commands, the script and the files it compares, exactly.
+// Proves SPEC §9: gateway upgrade --show connects to nothing and changes nothing, and prints the options, the commands, the script and the files it compares, exactly.
 func TestRedUpgradeShow(t *testing.T) {
 	f := newFixture(t)
 	h := newFakeHost(t)
@@ -662,7 +662,7 @@ func TestRedUpgradeShow(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: red upgrade refuses a red that is not recorded, and one red init did not prepare, before any session.
+// Proves SPEC §9: gateway upgrade refuses a red that is not recorded, and one gateway add did not prepare, before any session.
 func TestRedUpgradeRefusesUnpreparedRed(t *testing.T) {
 	f := newFixture(t)
 	h := newUpgradeHost(t, "ssh-ed25519 AAAA", []byte("old"), "x")
@@ -696,7 +696,7 @@ func TestRedUpgradeRefusesUnpreparedRed(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: red upgrade's command line is refused with the usage, and a bad login or binary with a fixed line that does not repeat it, before any session.
+// Proves SPEC §9: gateway upgrade's command line is refused with the usage, and a bad login or binary with a fixed line that does not repeat it, before any session.
 func TestRedUpgradeUsage(t *testing.T) {
 	u := newUpgradeFixture(t)
 	rows := []struct {
@@ -709,7 +709,7 @@ func TestRedUpgradeUsage(t *testing.T) {
 		{[]string{"gateway", "upgrade", "r1", "--binary", u.newPath}, 2},
 		// Proves SPEC §9: a third argument is refused.
 		{[]string{"gateway", "upgrade", "r1", testLogin, "INJECT", "--binary", u.newPath}, 2},
-		// Proves SPEC §9: red init's options are not red upgrade's.
+		// Proves SPEC §9: gateway add's options are not gateway upgrade's.
 		{[]string{"gateway", "upgrade", "r1", testLogin, "--binary", u.newPath, "--zone", "INJECT"}, 2},
 		// Proves SPEC §9: a login that is not one this program gives to ssh is refused.
 		{[]string{"gateway", "upgrade", "r1", "admin@$(INJECT)", "--binary", u.newPath}, 1},

@@ -286,7 +286,7 @@ func TestCheckWithheldGrant(t *testing.T) {
 
 // Proves SPEC §4: a report that was altered, signed by another key, or of another machine presented under this machine's key is not blue's word, and the finding is made.
 func TestCheckAlteredReports(t *testing.T) {
-	const want = "machine b1: red relayed something that is not this machine's report"
+	const want = "machine b1: the gateway relayed something that is not this machine's report"
 	other := func(t *testing.T) signed.Signer {
 		_, priv, _ := ed25519.GenerateKey(rand.Reader)
 		s, err := signed.Ed25519Signer(priv)
@@ -337,7 +337,7 @@ func TestCheckReplay(t *testing.T) {
 	w.wantCheck()
 	w.wantCheck() // the same reports again are normal
 	w.entries["b1"].report = oldReport
-	w.wantCheck("machine b1: red relayed a report older than one already seen")
+	w.wantCheck("machine b1: the gateway relayed a report older than one already seen")
 	w.refresh("b1", nil)
 	w.wantCheck()
 }
@@ -480,39 +480,39 @@ func TestCheckReportRules(t *testing.T) {
 		{"disconnected", func(w *world) {
 			w.entries["b2"].connected = false
 			w.entries["b2"].last = w.nowUnix() - 4*86400
-		}, []string{"machine b2: red says it has been disconnected for more than three days"}},
+		}, []string{"machine b2: the gateway says it has been disconnected for more than three days"}},
 		// Proves SPEC §9: a rise in red's count of a machine's displacements is a finding, once.
 		{"red displaced", func(w *world) {
 			w.entries["b2"].displaced = 2
-			w.wantCheck("machine b2: red says second tunnels have displaced it more often since the last check")
+			w.wantCheck("machine b2: the gateway says second tunnels have displaced it more often since the last check")
 			w.wantCheck()
 			w.entries["b2"].displaced = 0 // red restarted: no finding
 		}, nil},
 		// Proves SPEC §9: a registered machine with no entry in red's status, after an accepted push that listed its grant, is a finding.
 		{"no entry", func(w *world) { delete(w.entries, "b2") },
-			[]string{"machine b2: red's status has no entry for this machine, though its grant was accepted"}},
+			[]string{"machine b2: the gateway's status has no entry for this machine, though its grant was accepted"}},
 		// Proves SPEC §9: a red that cannot be asked for status is a finding, and the stored reports are still judged.
 		{"red unreachable", func(w *world) {
 			w.wantCheck()
 			w.statusErr = errors.New("unreachable")
 			w.clk.Advance(25 * time.Hour)
 		}, []string{
-			"red r1: could not be read back",
+			"gateway r1: could not be read back",
 			"machine b1: its newest report is more than a day old",
 			"machine b2: its newest report is more than a day old",
 		}},
 		// Proves SPEC §9: a status document that is garbage is a finding.
-		{"garbage", func(w *world) { w.raw = []byte("garbage") }, []string{"red r1: gave no usable status"}},
+		{"garbage", func(w *world) { w.raw = []byte("garbage") }, []string{"gateway r1: gave no usable status"}},
 		// Proves SPEC §9: a document in a format this program does not read is a finding.
 		{"unknown format", func(w *world) {
 			w.raw = []byte(`{"format":2,"time":1,"portals":[]}`)
-		}, []string{"red r1: gave no usable status"}},
+		}, []string{"gateway r1: gave no usable status"}},
 		// Proves SPEC §9: a push that is pending is a finding.
 		{"push pending", func(w *world) {
 			w.far.pushFn = func([]byte) ([]byte, error) { return nil, errors.New("unreachable") }
 			text, _ := w.pairString()
 			w.must(3, "machine", "add", "b3", "--gateway", "r1", "--pair", text)
-		}, []string{"red r1: a change is pending push", "red r1: the last push did not go through"}},
+		}, []string{"gateway r1: a change is pending push", "gateway r1: the last push did not go through"}},
 		// Proves SPEC §9: a grant red left out of the last accepted push is a finding with red's reason.
 		{"left out", func(w *world) {
 			w.far.pushFn = func(file []byte) ([]byte, error) {
@@ -523,7 +523,7 @@ func TestCheckReportRules(t *testing.T) {
 				return a.Marshal()
 			}
 			w.must(0, "push")
-		}, []string{"machine b1: red left its grant out of the last accepted push, reported [signature]"}},
+		}, []string{"machine b1: the gateway left its grant out of the last accepted push, reported [signature]"}},
 		// Proves SPEC §9: a push red refused is a finding with red's reason.
 		{"push refused", func(w *world) {
 			w.far.pushFn = func(file []byte) ([]byte, error) {
@@ -532,7 +532,7 @@ func TestCheckReportRules(t *testing.T) {
 			}
 			text, _ := w.pairString()
 			w.must(3, "machine", "add", "b3", "--gateway", "r1", "--pair", text)
-		}, []string{"red r1: a change is pending push", "red r1: the last push was refused, reported [busy]"}},
+		}, []string{"gateway r1: a change is pending push", "gateway r1: the last push was refused, reported [busy]"}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -632,7 +632,7 @@ func TestStatus(t *testing.T) {
 	g := w.held("b1")
 	for _, want := range []string{
 		"gateway r1: read back",
-		"machine b1: red says connected, last connected " + now + ", displaced 2 times (red's word)",
+		"machine b1: the gateway says connected, last connected " + now + ", displaced 2 times (the gateway's word)",
 		"machine b1: newest report made " + now,
 		"machine b1: holds grant serial " + itoa(g.Serial) + ", the newest issued",
 		"machine b1: holds tunnel statement serial " + itoa(w.heldStatement().Serial) + ", the newest issued",
@@ -710,7 +710,7 @@ func TestStatusUnreadable(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: `red init --prepared` refuses a zone with no DS record, or whose records cannot be looked up, and records nothing.
+// Proves SPEC §9: `gateway add --prepared` refuses a zone with no DS record, or whose records cannot be looked up, and records nothing.
 func TestRedInitPreparedRefusals(t *testing.T) {
 	for _, row := range []struct {
 		name string
@@ -741,7 +741,7 @@ func TestRedInitPreparedRefusals(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: `red init --prepared` records the zone's name servers and DS records and prints them.
+// Proves SPEC §9: `gateway add --prepared` records the zone's name servers and DS records and prints them.
 func TestRedInitPreparedRecords(t *testing.T) {
 	f := newFixture(t)
 	f.res.ns = []string{"ns2.example.test", "ns1.example.test"}

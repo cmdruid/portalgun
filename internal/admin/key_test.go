@@ -238,7 +238,7 @@ func TestNameAddKeyRefusals(t *testing.T) {
 	}
 }
 
-// checkApprove adds an open name as `request approve` does, through addName.
+// checkApprove adds an open name as `approve` does, through addName.
 func checkApprove(f *fixture, name string, port int) error {
 	var err error
 	f.withReg(func(r *registry.Registry) {
@@ -247,7 +247,7 @@ func checkApprove(f *fixture, name string, port int) error {
 	return err
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-54, K-55: a door's label is made by the admin, 26 random characters of the alphabet under the wildcard, printed on a line of its own, marked in the list and in the grant, and two runs give two names; a machine with no wildcard is refused.
+// Proves SPEC §6 ("Proposed for phase K") K-54, K-55: an unlisted portal's label is made by the admin, 26 random characters of the alphabet under the wildcard, printed on a line of its own, marked in the list and in the grant, and two runs give two names; a machine with no wildcard is refused.
 func TestNameAddDoor(t *testing.T) {
 	f := keyFixture(t)
 	f.addBlue("b2")
@@ -294,7 +294,7 @@ func TestNameAddDoor(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-22: key revoke --all raises only the key generation, link revoke --all on a link,key name raises only the link generation, and each is refused for a name without that way in.
+// Proves SPEC §6 ("Proposed for phase K") K-22: revoke --keys raises only the key generation, revoke --links on a link+key portal raises only the link generation, and each is refused for a name without that way in.
 func TestKeyRevokeAll(t *testing.T) {
 	f := keyFixture(t)
 	f.activeProtected("lk.example.test", "b1", "--access", "link+key", "--to", "port:8082", "--route", "GET:/", "--account", "svc:1001")
@@ -343,7 +343,7 @@ func TestKeyRevokeAll(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-14: no grant is signed while the registry holds a protected name of its own without an account, as a registry migrated from schema 6 may; the refusal names it and says what to do, and name list marks it.
+// Proves SPEC §6 ("Proposed for phase K") K-14: no grant is signed while the registry holds a protected name of its own without an account, as a registry migrated from schema 6 may; the refusal names it and says what to do, and list marks it.
 func TestSigningRefusesProtectedWithoutAccount(t *testing.T) {
 	f := keyFixture(t)
 	f.activeName("o.example.test", "b1")

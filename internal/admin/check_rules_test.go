@@ -51,7 +51,7 @@ func TestCheckNothingServed(t *testing.T) {
 	w.wantCheck("name app.example.test: its machine reports no certificate for it")
 }
 
-// Proves SPEC §9: a resolver that does not vouch for its answer is named as such by check, name verify and red init.
+// Proves SPEC §9: a resolver that does not vouch for its answer is named as such by check, verify and gateway add.
 func TestUnvouchedAnswers(t *testing.T) {
 	w := newWorld(t)
 	w.res.nsErr = ErrNotValidated

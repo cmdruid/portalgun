@@ -224,23 +224,23 @@ func issuedWord(list []registry.Issued, h grant.Held) string {
 func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued) {
 	name := p.blue.Name
 	if p.entry == nil {
-		r.say("machine %s: red has no entry for it", name)
+		r.say("machine %s: the gateway has no entry for it", name)
 	} else {
 		conn := "not connected"
 		if p.entry.Connected {
 			conn = "connected"
 		}
-		r.say("machine %s: red says %s, last connected %s, displaced %d times (red's word)",
+		r.say("machine %s: the gateway says %s, last connected %s, displaced %d times (the gateway's word)",
 			name, conn, when(p.entry.LastConnected), p.entry.Displaced)
 	}
 	if p.relayBad {
-		r.say("machine %s: red relayed something that is not this machine's report", name)
+		r.say("machine %s: the gateway relayed something that is not this machine's report", name)
 	}
 	if p.relayOld {
-		r.say("machine %s: red relayed a report older than one already seen", name)
+		r.say("machine %s: the gateway relayed a report older than one already seen", name)
 	}
 	if p.relayAhead {
-		r.say("machine %s: red relayed a report dated ahead of the admin's clock; it was not kept", name)
+		r.say("machine %s: the gateway relayed a report dated ahead of the admin's clock; it was not kept", name)
 	}
 	rep := p.report
 	if rep == nil {

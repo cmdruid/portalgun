@@ -84,7 +84,7 @@ func TestWholePath(t *testing.T) {
 	})
 }
 
-// Proves SPEC §9: with --by-hand `red init` registers nothing and prints the command for the public host, with the admin key that `red show` later prints.
+// Proves SPEC §9: with --by-hand `gateway add` registers nothing and prints the command for the public host, with the admin key that `gateway show` later prints.
 func TestRedInitUnprepared(t *testing.T) {
 	f := newFixture(t)
 	key := f.adminKeyFromInit()
@@ -270,7 +270,7 @@ func TestLeftOutReported(t *testing.T) {
 		return a.Marshal()
 	})
 	r := f.must(0, "push")
-	if !strings.Contains(r.out, "machine b2 was left out by red: name-held") || strings.Contains(r.out, "machine b1") {
+	if !strings.Contains(r.out, "machine b2 was left out by the gateway: name-held") || strings.Contains(r.out, "machine b1") {
 		t.Fatalf("%q", r.out)
 	}
 	f.withReg(func(reg *registry.Registry) {
@@ -607,7 +607,7 @@ func TestRemovals(t *testing.T) {
 	f.must(0, "gateway", "rm", "r1")
 }
 
-// Proves SPEC §9: `name add` prints the two records and the warning, pushes nothing, and the lists show the registry.
+// Proves SPEC §9: `open` prints the two records and the warning, pushes nothing, and the lists show the registry.
 func TestNameAddAndLists(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -644,7 +644,7 @@ func TestNameAddAndLists(t *testing.T) {
 	f.must(0, "open", "--on", "b1", "--to", "port:81", "--access", "public", "--name", "two")
 }
 
-// Proves SPEC §6: `name add --mode link` records a link name with its account, and the grant carries the mode, the account by name and number, and as generation the time the name was added.
+// Proves SPEC §6: `open --access link` records a link name with its account, and the grant carries the mode, the account by name and number, and as generation the time the name was added.
 func TestNameAddLink(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)

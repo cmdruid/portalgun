@@ -316,14 +316,14 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	if v.Outcome == registry.OutcomeAccepted {
 		r.say("gateway %s: accepted", red.Name)
 		for _, l := range lefts {
-			r.say("gateway %s: machine %s was left out by red: %s", red.Name, l.Blue, l.Reason)
+			r.say("gateway %s: machine %s was left out by the gateway: %s", red.Name, l.Blue, l.Reason)
 		}
 		return exitOK
 	}
 	cause := map[registry.Outcome]string{
-		registry.OutcomeRefused:     "red refused the file: " + v.Detail,
-		registry.OutcomeUnreachable: "red could not be reached",
-		registry.OutcomeNoAnswer:    "red gave no usable answer",
+		registry.OutcomeRefused:     "the gateway refused the file: " + v.Detail,
+		registry.OutcomeUnreachable: "the gateway could not be reached",
+		registry.OutcomeNoAnswer:    "the gateway gave no usable answer",
 	}[v.Outcome]
 	r.say("gateway %s: pending (%s)", red.Name, cause)
 	if v.Outcome == registry.OutcomeRefused && v.Detail == push.ReasonHeldDiffers {

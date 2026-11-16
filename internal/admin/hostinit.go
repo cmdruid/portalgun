@@ -729,7 +729,7 @@ func (r *runner) redInitHost(a redInitArgs) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("red init " + s.name)
+	r.logAction("gateway add " + s.name)
 	code := r.signAndPush(s.name)
 	if code == exitFail {
 		return code
@@ -758,7 +758,7 @@ func (r *runner) sayDNS(s hostSetup, ufwClosed bool) {
 	case s.pushAddr.Is6():
 		addr = "[" + s.pushAddr.String() + "]"
 	}
-	r.say("for wildcards, red answers DNS on port 53 of one address it is given, the host's own address that tunnel.%s leads to, and on none until then:", s.zone)
+	r.say("for wildcards, the gateway answers DNS on port 53 of one address it is given, the host's own address that tunnel.%s leads to, and on none until then:", s.zone)
 	r.say("on the host, put the line PORTAL_RED_DNS=%s:53 in %s, then: systemctl restart portal-red", addr, hostDNSConfPath)
 	if ufwClosed {
 		r.say("the host's ufw is active and does not plainly allow port 53 over UDP and TCP: allow it there (ufw allow 53), or wildcards get no certificates")

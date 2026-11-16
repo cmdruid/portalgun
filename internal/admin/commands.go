@@ -158,7 +158,7 @@ func parseGatewayAdd(rest []string) parsed {
 		r.say("Add these two records to the zone %s:", red.Zone)
 		r.say("tunnel.%s. A/AAAA <the public host's address; fill it in yourself>", red.Zone)
 		r.say("%s. CAA 0 issue \";\"", red.Zone)
-		r.logAction("red init " + red.Name)
+		r.logAction("gateway add " + red.Name)
 		code := r.signAndPush(red.Name)
 		if code == exitOK {
 			r.sayGatewayNext(red.Name)
@@ -247,7 +247,7 @@ func cmdGatewayRm(r *runner, arg string) int {
 	if err := r.reg.RemoveRed(red.Name); err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("red rm " + red.Name)
+	r.logAction("gateway rm " + red.Name)
 	r.say("gateway %s removed", red.Name)
 	return exitOK
 }
@@ -283,7 +283,7 @@ func parseMachineAdd(rest []string) parsed {
 		if err != nil {
 			return r.regErr(err)
 		}
-		r.logAction("blue add " + b.Name + " red " + b.Red)
+		r.logAction("machine add " + b.Name + " gateway " + b.Red)
 		r.say("machine %s added to gateway %s", b.Name, b.Red)
 		return r.signAndPush(b.Red)
 	}}
@@ -301,7 +301,7 @@ func cmdMachineRm(r *runner, arg string) int {
 	if err := r.reg.RemoveBlue(b.Name, r.now()); err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("blue rm " + b.Name)
+	r.logAction("machine rm " + b.Name)
 	r.say("machine %s removed", b.Name)
 	for _, n := range active {
 		switch n.Kind {
@@ -360,7 +360,7 @@ func parseIssuerAccount(rest []string) parsed {
 		if err := r.reg.SetWildcardAccount(b.Name, w.Authority, w.Account); err != nil {
 			return r.regErr(err)
 		}
-		r.logAction("blue wildcard-account " + b.Name)
+		r.logAction("machine issuer-account " + b.Name)
 		r.say("machine %s: the wildcard is issued by %s under the issuer account %s", b.Name, w.Authority, w.Account)
 		r.say("The wildcard's CAA record names this account. Under it only unlisted portals are allowed (`portalgun open --on %s` with no --name); named portals keep the machine's first account.", b.Name)
 		r.say("Next: portalgun machine wildcard %s --label <label> --account <name>:<number>", b.Name)

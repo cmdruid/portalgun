@@ -275,7 +275,7 @@ func (r *runner) addName(name, blueName string, o registry.NameOptions, via stri
 	if err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("name add " + n.Name + " blue " + b.Name + via)
+	r.logAction("open " + n.Name + " on " + b.Name + via)
 	r.say("Add these two records:")
 	r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
 	r.say("%s", caaLine(n.Name, b.Pair))
@@ -352,7 +352,7 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("name add " + n.Name + " blue " + b.Name + via)
+	r.logAction("open " + n.Name + " on " + b.Name + via)
 	if n.Door {
 		// On a line of its own, to copy.
 		r.say("%s", n.Name)
@@ -461,7 +461,7 @@ func cmdVerify(r *runner, arg string) int {
 	if err := r.reg.ActivateName(n.Name, r.now()); err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("name verify " + n.Name)
+	r.logAction("verify " + n.Name)
 	r.say("portal %s is active", n.Name)
 	if n.Kind == registry.KindWildcard {
 		under, err := r.under(n)
@@ -490,7 +490,7 @@ func cmdClose(r *runner, arg string) int {
 	if err := r.reg.RemoveName(n.Name, r.now()); err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("name rm " + n.Name)
+	r.logAction("close " + n.Name)
 	if n.State != registry.StateActive {
 		r.say("portal %s was pending and is gone", n.Name)
 		if n.Kind == registry.KindWildcard {
@@ -568,14 +568,14 @@ func (r *runner) cmdRevoke(arg string, keys, links bool) int {
 		if _, err := r.reg.RaiseKeyGeneration(n.Name, r.now()); err != nil {
 			return r.regErr(err)
 		}
-		r.logAction("key revoke --all " + n.Name)
+		r.logAction("revoke " + n.Name + " --keys")
 		r.say("every key of %s ends when the machine receives the grant", n.Name)
 	}
 	if links {
 		if _, err := r.reg.RaiseGeneration(n.Name, r.now()); err != nil {
 			return r.regErr(err)
 		}
-		r.logAction("link revoke --all " + n.Name)
+		r.logAction("revoke " + n.Name + " --links")
 		r.say("every link and session of %s ends when the machine receives the grant", n.Name)
 	}
 	return r.signAndPush(b.Red)

@@ -78,7 +78,7 @@ func TestNameReAddedGetsNewGeneration(t *testing.T) {
 	f.wantNewGeneration(f.pushedGeneration("a.example.test"), []uint64{first}, at)
 }
 
-// Proves SPEC §6: `link revoke --all` raises a link name's generation above every one it had at each run, pushes it, and a name removed and added after that never gets a number used before.
+// Proves SPEC §6: `revoke --links` raises a link name's generation above every one it had at each run, pushes it, and a name removed and added after that never gets a number used before.
 func TestLinkRevokeAll(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -112,7 +112,7 @@ func TestLinkRevokeAll(t *testing.T) {
 		}
 		found := false
 		for _, a := range acts {
-			found = found || a.Text == "link revoke --all a.example.test"
+			found = found || a.Text == "revoke a.example.test --links"
 		}
 		if !found {
 			t.Fatalf("action not recorded: %+v", acts)
@@ -236,7 +236,7 @@ func (f *fixture) backupDir() string {
 	return to
 }
 
-// Proves SPEC §6: after the admin directory is restored from a backup taken before `link revoke --all`, revoking again and taking over pushes a generation above the one pushed before the restore, so the private machine ends every link as the command says.
+// Proves SPEC §6: after the admin directory is restored from a backup taken before `revoke --links`, revoking again and taking over pushes a generation above the one pushed before the restore, so the private machine ends every link as the command says.
 func TestRestoredRegistryRevokeAgain(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -261,7 +261,7 @@ func TestRestoredRegistryRevokeAgain(t *testing.T) {
 	f.wantNewGeneration(after, []uint64{before}, at)
 }
 
-// Proves SPEC §6: after the admin directory is restored from a backup taken before `link revoke --all`, removing the name and adding it again gives a generation above the one pushed before the restore.
+// Proves SPEC §6: after the admin directory is restored from a backup taken before `revoke --links`, removing the name and adding it again gives a generation above the one pushed before the restore.
 func TestRestoredRegistryReAdd(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -287,7 +287,7 @@ func TestRestoredRegistryReAdd(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: two runs of `link revoke --all` in the same second push two different generations, the second above the first.
+// Proves SPEC §6: two runs of `revoke --links` in the same second push two different generations, the second above the first.
 func TestLinkRevokeTwiceInOneSecond(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)

@@ -140,7 +140,7 @@ func TestOpenNameIsBuiltFromTheZone(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9 ("Proposed for phase L"): --account is refused for an unlisted portal and for a name under a wildcard, as it was for a door and a fixed name (L-3), and a name under a wildcard is opened on the wildcard's machine (L-4).
+// Proves SPEC §9 ("Proposed for phase L"): --account is refused for an unlisted portal and for a name under a wildcard, as it was for an unlisted portal and a named portal (L-3), and a name under a wildcard is opened on the wildcard's machine (L-4).
 func TestOpenAccountAndMachineUnderAWildcard(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")

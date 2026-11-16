@@ -160,7 +160,7 @@ func upgradeFailure(code int) string {
 	case setupHash:
 		return "the binary on the host is not the one sent: its SHA-256 differs" + unchanged
 	case setupConflict:
-		return "red's state on the host belongs to another zone or admin key" + unchanged
+		return "the gateway's state on the host belongs to another zone or admin key" + unchanged
 	case upgradeNotPrepared:
 		return "refused: the host was not prepared by `gateway add`" + unchanged
 	case upgradeState:
@@ -270,14 +270,14 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	if err != nil {
 		return r.fail(err.Error() + "; the new portal-red may be in place")
 	}
-	r.logAction("red upgrade " + red.Name)
+	r.logAction("gateway upgrade " + red.Name)
 	r.say("the old portal-red's SHA-256 was %s", ans.oldSHA256)
 	r.say("the new portal-red's SHA-256 is %s", s.sha256)
 	r.say("the service was restarted and answered through the locked account %d ms after the restart was asked for; it was down for at most that long", ans.downMs)
 	if ans.tunnelKey.String() != red.TunnelKey {
 		return r.fail("red's state on the host holds a tunnel key other than the one the registry records; the new portal-red is in place; the machines will not take this red until `gateway add` is run again")
 	}
-	r.say("red's state holds the tunnel key the registry records; the machines reconnect by themselves")
+	r.say("the gateway's state holds the tunnel key the registry records; the machines reconnect by themselves")
 	return exitOK
 }
 
@@ -290,7 +290,7 @@ func showUpgrade(w io.Writer) {
 			io.WriteString(w, "\n")
 		}
 	}
-	section("the options both sessions have besides red init's: the host's SSH key must be the one recorded",
+	section("the options both sessions have besides gateway add's: the host's SSH key must be the one recorded",
 		strings.Join(pinOptions("<the admin directory>/"+knownHostsFile, "<the push host>"), " ")+"\n")
 	section("the copy of portal-red: the remote command, with the binary on its standard input", copyCommand+"\n")
 	section("the upgrade: the remote command, with the script below on its standard input",
