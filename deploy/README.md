@@ -37,6 +37,12 @@ Nothing for the public host is here: `portalgun gateway add` installs
    step 1. It does not start or restart the service. Then, as the
    `portal-blue` account, run `portal-blue setup <invite> --agree-tos` (add
    `--staging` while trying things). It prints a pairing string.
+   The service listens for no local command, and no group of accounts may
+   ask it anything: what a machine serves is read on the admin host with
+   `portalgun status`. The group `portal-blue` is the service account's own and
+   grants nothing; an older install made accounts members of it so that they
+   could use a control socket, and `install-blue.sh` lists those members so
+   that you can remove them (`gpasswd -d <account> portal-blue`).
 4. Back on the admin host: `portalgun machine add <machine> --gateway <gateway> --pair <string>`.
 5. On the private machine: `systemctl enable --now portal-blue`.
 6. When the owner decides, on the admin host, as root:

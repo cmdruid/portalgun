@@ -32,7 +32,6 @@ Set\-up, once:
 .B machine rm \fImachine\fB
 .B machine issuer\-account \fImachine line\fB
 .B machine wildcard \fImachine\fB \-\-label \fIlabel\fB
-.B "         [\-\-account \fIname\fB:\fInumber\fB]"
 .fi
 .PP
 Every day:
@@ -41,7 +40,6 @@ Every day:
 .B open \-\-on \fImachine\fB \-\-to port:\fIn\fB|socket:\fIpath\fB
 .B "         \-\-access public|link|key|link+key"
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
-.B "         [\-\-account \fIname\fB:\fInumber\fB]"
 .B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB]"
 .B "         [\-\-max\-body \fIbytes\fB]"
 .B "         [\-\-key\-max\-ttl \fIduration\fB|\fIdays\fBd]"
@@ -76,7 +74,7 @@ It runs on the admin host, as root, usually through
 .BR sudo .
 It is the only place where anything is decided: which public hosts (gateways)
 and private machines exist, which portals each machine holds, the access
-of each portal, and the account that owns it.
+and of each portal.
 It signs what it decides and pushes it to the gateway over SSH.
 It listens on nothing.
 A gateway and a machine cannot alter or invent what it signs.
@@ -321,7 +319,7 @@ It ends by printing the command
 .B machine wildcard
 to run next.
 .TP
-.B machine wildcard \fImachine\fB \-\-label \fIlabel\fB [\-\-account \fIaccount\fB]
+.B machine wildcard \fImachine\fB \-\-label \fIlabel
 Grants a machine a wildcard
 .IR *.label.zone :
 every name one label under
@@ -330,17 +328,6 @@ served with one certificate, the zone being that of the machine's gateway.
 A machine has at most one wildcard.
 The label is one word directly under the gateway's zone, not reserved, and
 never the word of a named portal, whichever came first.
-.B \-\-account
-is the account on the private machine that owns every portal under the
-wildcard that has no account of its own, as for a portal.
-It is required unless the machine has an issuer account.
-A wildcard with no account is written in a grant format that the machine's
-.B portal\-blue
-and the gateway's
-.B portal\-red
-must read; until both have shown that they do (see
-.BR "Grant formats" ),
-it is refused and nothing changes.
 The wildcard is recorded as pending, and three records are printed to add:
 the address records of the wildcard, equal to
 .BR tunnel.\fIzone\fB ;
@@ -381,15 +368,6 @@ and
 .BR link+key ;
 see
 .BR Access .
-.B \-\-account
-names the account on the private machine that owns the service, always with
-its number, which
-.B id
-shows there, as in
-.BR sheepdog:997 .
-A portal whose access is not
-.B public
-needs one.
 The option
 .B \-\-route
 .IR METHODS : path
@@ -422,16 +400,16 @@ portal it warns that a service that trusts local callers is exposed to the
 whole internet.
 For a
 .B link
-portal it says who makes links: the account if one is given, otherwise only
-root.
+portal it says that links are made on this host, with
+.BR "link new" .
 For a portal with
 .B key
-it says who makes keys and prints the address a client uses,
+it says that keys are made on this host, with
+.BR "key new" ,
+and what address a client uses,
 .BI https:// name / key route\fR,
 with a reminder to keep it out of logs.
-It refuses root, the
-.B nobody
-account, a name that already exists, a name held back, and any value that
+It refuses a name that already exists, a name held back, and any value that
 breaks a rule of names; the refusal says which rule and never repeats the
 input.
 A name is one label directly under the gateway's zone.
@@ -440,12 +418,7 @@ With
 .BI \-\-name " label.wildcard\-label"
 it opens a portal under the machine's wildcard,
 .IR label.wildcard\-label.zone .
-It takes no
-.BR \-\-account :
-the wildcard decides it, and giving one is refused.
 The machine named must be the wildcard's.
-The port is not inside the wildcard's block, and not the port of another
-portal of the machine with another owner.
 A
 .B public
 portal is refused on a port or socket that a protected portal of the machine
@@ -461,20 +434,6 @@ Without
 it makes an unlisted portal: a name under the machine's wildcard whose label
 the admin draws itself, 26 random letters and digits, so none is typed.
 The machine must have a wildcard.
-The portal belongs to the account
-.B \-\-account
-names, and without one to the wildcard's account; under a wildcard with no
-account,
-.B \-\-account
-is required.
-An unlisted portal whose account is not the wildcard's, or under a wildcard
-with no account, is written in a grant format that the machine's
-.B portal\-blue
-and the gateway's
-.B portal\-red
-must read; until both have shown that they do (see
-.BR "Grant formats" ),
-it is refused and nothing changes.
 An unlisted portal is never
 .BR public :
 an unlisted name is not a credential, and the combination is refused.
@@ -509,11 +468,7 @@ and the certificates allow it.
 .TP
 .B list
 Prints one line for each portal, the fields separated by tabs: the name, its
-machine, access, destination, account as
-.IR account : number
-or
-.BR \- ,
-and state.
+machine, access, destination and state.
 The access is one of the four words of
 .BR Access .
 The destination is
@@ -523,20 +478,10 @@ or
 for a named portal or one under a wildcard.
 A wildcard has access
 .B \-
-and no destination, and shows its account.
-An unlisted portal shows its own account.
-Any other portal under a wildcard shows its wildcard's account, which owns
-it.
+and no destination.
 An unlisted portal has the word
 .B unlisted
-as a seventh field.
-A named portal that is not
-.B public
-and has no account shows, in place of the account,
-.B \-
-followed by
-.BR "(needs an account: close and open again with \-\-account)" ;
-no grant is signed until it is fixed.
+as a sixth field.
 .TP
 .B verify \fIportal
 Looks up a pending portal's records through the resolver and activates it if
@@ -581,7 +526,7 @@ This is the dangerous access: a service that trusts callers on the private
 machine, because it takes them for local, is exposed to everyone.
 A
 .B public
-portal may have no account.
+portal is as open as that.
 .TP
 .B link
 Only a browser with a session from a magic link.
@@ -597,8 +542,7 @@ of links.
 .PP
 A portal that is not
 .B public
-is protected, and needs an account: the account on the private machine that
-owns the service.
+is protected.
 Only the admin sets an access, and nothing changes a portal's access or
 destination in place: the portal is closed and opened again, which ends its
 links and keys.
@@ -658,14 +602,7 @@ read.
 The admin refuses what would let a protected portal's traffic be taken or
 mixed: a
 .B public
-portal on a port or socket that a protected portal leads to, and two portals
-with different accounts on one destination.
-It also refuses to sign a grant while the registry holds a protected portal
-that has no account, and names which: such a portal, kept from an earlier
-version, is removed with
-.B close
-and opened again with
-.BR \-\-account .
+portal on a port or socket that a protected portal leads to.
 .SS Destinations
 A portal leads to a port on 127.0.0.1 of the private machine, given with
 .BI \-\-to " port:" n\fR,
@@ -868,9 +805,7 @@ Otherwise it signs and sends nothing and exits with status 1.
 .SS Grant formats
 Each grant is written in the lowest format that can carry it.
 Format 1 is what every machine and gateway reads.
-Format 2 is needed when a machine's wildcard has no account, or an unlisted
-portal's account is not its wildcard's; such a grant carries the account of
-every unlisted portal of the machine.
+Format 2 is needed when a machine's grant lists a key or a link.
 The admin learns that a gateway reads format 2 from its answer to a push it
 accepted, and that a machine does from a report in format 2, which
 .B status
@@ -927,7 +862,7 @@ with
 for portal\-blue's last walk of the path, and
 .BI "last connection " word
 once one was tried,
-and its owner's number, how many links and sessions each portal has, and, for
+how many links and sessions each portal has, and, for
 a portal with
 .BR key ,
 how many keys.

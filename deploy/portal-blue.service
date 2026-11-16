@@ -12,14 +12,12 @@ Wants=network-online.target
 Type=simple
 User=portal-blue
 Group=portal-blue
-ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue --control /run/portal-blue/control.sock
+ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue
 Restart=always
 RestartSec=2
 
 StateDirectory=portal-blue
 StateDirectoryMode=0700
-RuntimeDirectory=portal-blue
-RuntimeDirectoryMode=0750
 UMask=0077
 MemoryMax=1G
 

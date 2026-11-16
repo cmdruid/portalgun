@@ -16,9 +16,9 @@ service, dials out, and answers for the portals it was granted.
 > - a name of its own, such as `notes.example.org`, published from a private
 >   machine through a public host that cannot read the traffic, with its
 >   certificate obtained and renewed on the private machine;
-> - magic links on such a name: the account that owns a service makes, lists
->   and revokes links, a browser confirms one and gets a session, and the
->   service is told which link each request came by;
+> - magic links on such a name: the admin makes, lists and revokes links, a
+>   browser confirms one and gets a session, and the service is told which
+>   link each request came by;
 > - portals under a wildcard: chosen names and unlisted portals, with keys
 >   and Unix sockets.
 >
@@ -52,9 +52,9 @@ browser ══TLS══▶ portal-red ◀══outbound, 443══ portal-blue �
 
 | Piece | Where | Job |
 |---|---|---|
-| `portalgun` | a machine you trust | Gateways, machines, portals, their access (`public`, `link`, `key`, `link+key`), who owns each portal, the audit record |
+| `portalgun` | a machine you trust | Gateways, machines, portals, their access (`public`, `link`, `key`, `link+key`), their keys and links, the audit record |
 | `portal-red` | a rented public host | Reads the name a connection asks for and pipes the encrypted bytes to the right private machine |
-| `portal-blue` | each private machine | Dials out, ends TLS, holds the certificates, applies the access, makes magic links for the services that own a portal, forwards to a local port |
+| `portal-blue` | each private machine | Dials out, ends TLS, holds the certificates, applies the access, forwards to a local port or socket |
 
 Neither end of the tunnel can administer anything: a compromised public host
 or private machine cannot create portals or enrol machines, and the admin machine

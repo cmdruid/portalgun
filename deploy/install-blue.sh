@@ -8,7 +8,10 @@
 # own (deploy/README.md); there is no shared directory of sockets any more.
 # What an older install made for one (the mount of /run/portal-blue-sockets,
 # its unit, its tmpfiles line and the group portal-blue-sock) is removed
-# here once no socket remains in that directory.
+# here once no socket remains in that directory. The service listens for no
+# local command, so no group grants anything: the group portal-blue is the
+# service account's own, and its other members, if an older install had any,
+# are named for removal.
 set -eu
 
 ACCOUNT=portal-blue
@@ -56,6 +59,16 @@ remove_old_sockets() {
 	if getent group "$OLDGROUP" >/dev/null 2>&1; then
 		groupdel "$OLDGROUP"
 		echo "removed the group $OLDGROUP (portal-blue drops it at its next restart)"
+	fi
+}
+
+# say_group_members: the group portal-blue grants nothing; its members other
+# than the service account, which earlier installs added so that they could use
+# the control socket, are listed for removal.
+say_group_members() {
+	members=$(getent group "$ACCOUNT" 2>/dev/null | cut -d: -f4 | tr ',' '\n' | grep -vx "$ACCOUNT" | tr '\n' ' ' || true)
+	if [ -n "${members% }" ]; then
+		echo "the group $ACCOUNT grants nothing any more; remove its other members: ${members% } (gpasswd -d <account> $ACCOUNT)"
 	fi
 }
 
@@ -123,6 +136,7 @@ fi
 systemctl daemon-reload
 
 remove_old_sockets
+say_group_members
 
 cat <<NEXT
 

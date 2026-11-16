@@ -11,9 +11,8 @@ portal\-blue \- the private machine's program for portalgun
 .B "           (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos"
 .B "           [\-\-state \fIdir\fB] [\-\-authority\-roots \fIfile\fB]"
 .B "           [\-\-caa\-identity \fIname\fB] [\-\-profile \fIname\fB]"
-.B portal\-blue run [\-\-state \fIdir\fB] [\-\-control \fIpath\fB]
+.B portal\-blue run [\-\-state \fIdir\fB]
 .B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
-.B portal\-blue portals [\-\-control \fIpath\fB]
 .B portal\-blue help [\fIcommand\fB]
 .fi
 .SH DESCRIPTION
@@ -36,12 +35,10 @@ Everything it knows about what it may serve comes from a grant signed on the
 admin host.
 The gateway cannot alter a grant.
 .PP
-.B portals
-talks to the running service over its control socket.
-The kernel tells the service who is calling; the caller cannot say.
-The socket admits root, the service's own account and the members of the
-group
-.BR portal\-blue .
+The service listens for no local command: no control socket, no port, no
+group whose members may ask it anything.
+What a machine serves is read on the admin host with
+.BR "portalgun status" .
 Keys and links are not made here: the admin makes them, on the admin host,
 and lists them in the grant (see FOR SERVICES BEHIND A LINK PORTAL and FOR
 PROGRAMS BEHIND A KEY PORTAL).
@@ -61,24 +58,11 @@ Nothing the commands print repeats an argument, a file or what the
 certificate authority said.
 Every error is one fixed line starting
 .BR portal\-blue: .
-.SH OPTIONS
-.TP
-.BI \-\-control " path"
-The control socket of the running service.
-The default is
-.IR /run/portal\-blue/control.sock .
-It is accepted by every command except
-.BR setup ,
-.B wildcard\-issuer
-and
-.BR help .
 .SH COMMANDS
 Run with no command, or an unknown one, the program prints the commands in
-three groups, one line each, on standard error and exits with status 2:
+two groups, one line each, on standard error and exits with status 2:
 .B "set\-up, once"
-(setup and wildcard\-issuer),
-.B "every day"
-(portals) and
+(setup and wildcard\-issuer) and
 .B upkeep
 (run).
 .B help
@@ -159,8 +143,6 @@ made.
 If
 .B wildcard\-issuer
 has opened a second account, the service loads it at start, with no flag.
-It starts only if the control socket's directory cannot be written by other
-accounts and no other service answers on the socket.
 .B \-\-dial
 replaces the tunnel's address, which is otherwise
 .B tunnel.\fIzone\fB:443
@@ -172,27 +154,6 @@ could not be saved.
 It must be an absolute path to an executable file that only root or the
 service's account can change.
 The service stops cleanly on SIGINT and SIGTERM.
-.TP
-.B portals
-Prints the tunnel's state, the grant in force with its serial number and
-times, and a table of the portals this machine holds:
-the portal, its access (public, link, key or link+key), its destination (a
-port, or
-.BR "socket \fIpath" ),
-whether it is served, and its certificate.
-The last column, headed
-.BR KIND ,
-holds
-.B unlisted
-for an unlisted portal and
-.B \-
-for any other (and for every portal of an older service, which does not
-tell).
-An unlisted portal is left out for every account but its own, root and the
-service's own account.
-It prints
-.B no portals
-when there are none.
 .TP
 .B help \fR[\fIcommand\fR]
 Prints the commands in groups, or one command's full forms, on standard
@@ -620,9 +581,9 @@ account can read the kernel's list of sockets.
 Never use an unlisted portal's label, or anything secret, in it.
 .PP
 .SS Unlisted portals
-An unlisted portal is not listed:
-.B portals
-shows it only to its own account, root and the service's own account.
+An unlisted portal is not listed by the gateway and has a name of 26 random
+characters, which is not a credential: anyone who learns it can reach what it
+leads to, subject to its access.
 .SH FOR SITES BEHIND A PUBLIC PORTAL
 This section is for whoever builds a site on a portal whose access is
 .BR public .
@@ -763,10 +724,8 @@ For a wildcard the name is the wildcard,
 and its certificate is obtained by the DNS challenge, which the public host
 answers.
 Look at the last error that
-.B portals
-and
 .B "portalgun status"
-show.
+shows.
 On the admin host run
 .B "portalgun check"
 and
@@ -786,9 +745,6 @@ The state directory: the keys, the certificates, the grant in force, the
 record of the links' uses and the sessions.
 It belongs to the service's account alone, mode 0700.
 Links are kept as hashes, so reading it does not give a link.
-.TP
-.I /run/portal\-blue/control.sock
-The control socket.
 .TP
 .I /usr/local/bin/portal\-blue
 Where
