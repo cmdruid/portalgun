@@ -75,6 +75,45 @@ func TestManPageHoldsTheUsage(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9 ("Proposed for phase L"): the SYNOPSIS of the page of
+// portal-blue lists every full form of the usage text, each as one run of
+// words in the order the usage gives them, and no line of the page is
+// longer than 80 characters (L-20, L-1).
+func TestManPageHoldsTheFullForms(t *testing.T) {
+	b, err := os.ReadFile("../../man/portal-blue.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	from, to := strings.Index(text, ".SH SYNOPSIS"), strings.Index(text, ".SH DESCRIPTION")
+	if from < 0 || to < from {
+		t.Fatal("the page has no SYNOPSIS before its DESCRIPTION")
+	}
+	var words []string
+	for _, line := range strings.Split(text[from:to], "\n") {
+		if strings.HasPrefix(line, ".B ") {
+			words = append(words, strings.ReplaceAll(strings.TrimPrefix(line, ".B "), `"`, ""))
+		}
+	}
+	synopsis := strings.ReplaceAll(strings.Join(words, " "), `\-`, "-")
+	synopsis = manSpaces.ReplaceAllString(manFontEscape.ReplaceAllString(synopsis, ""), " ")
+	forms := strings.Split(strings.TrimPrefix(usageLine, "usage: "), "\n")
+	if len(forms) < 17 {
+		t.Fatalf("read only %d forms from the usage text", len(forms))
+	}
+	for _, f := range forms {
+		f = strings.NewReplacer("<", "", ">", "").Replace(strings.TrimSpace(f))
+		if !strings.Contains(synopsis, f) {
+			t.Errorf("the SYNOPSIS lacks the form %q", f)
+		}
+	}
+	for i, line := range strings.Split(text, "\n") {
+		if len(line) > 80 {
+			t.Errorf("line %d of the page is %d characters long", i+1, len(line))
+		}
+	}
+}
+
 // Proves SPEC §5 and §6: the page of portal-blue gives a service the exact
 // names it relies on: the three request headers, the header that marks
 // blue's own answer with both its values, the session cookie, the two
@@ -92,9 +131,9 @@ func TestManPageHoldsWhatAServiceRelaysOn(t *testing.T) {
 		"/.portalgun/link",
 		"/.portalgun/logout",
 		"--ttl", "--uses", "--session", "--idle", "--payload",
-		"FOR SERVICES BEHIND A LINK NAME",
-		"FOR SITES BEHIND AN OPEN NAME",
-		"ASKING FOR A NAME",
+		"FOR SERVICES BEHIND A LINK PORTAL",
+		"FOR SITES BEHIND A PUBLIC PORTAL",
+		"ASKING FOR A PORTAL",
 		"frame-ancestors 'self'",
 	} {
 		if !strings.Contains(page, want) {

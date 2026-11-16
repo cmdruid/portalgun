@@ -1,42 +1,51 @@
-.TH PORTAL-BLUE 1 "2026-11-12" "portalgun" "User Commands"
+.TH PORTAL-BLUE 1 "2026-11-15" "portalgun" "User Commands"
 .nh
 .SH NAME
 portal\-blue \- the private machine's program for portalgun
 .SH SYNOPSIS
 .nf
-.B portal\-blue init \fIinvite\fB \-\-agree\-tos [\-\-state \fIdir\fB]
+.B portal\-blue setup \fIinvite\fB \-\-agree\-tos [\-\-state \fIdir\fB]
 .B "           [\-\-authority \fIurl\fB | \-\-staging]"
 .B "           [\-\-authority\-roots \fIfile\fB] [\-\-caa\-identity \fIname\fB]"
-.B portal\-blue wildcard\-authority (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos
+.B portal\-blue wildcard\-issuer
+.B "           (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos"
 .B "           [\-\-state \fIdir\fB] [\-\-authority\-roots \fIfile\fB]"
 .B "           [\-\-caa\-identity \fIname\fB] [\-\-profile \fIname\fB]"
-.B portal\-blue run [\-\-state \fIdir\fB] [\-\-socket \fIpath\fB]
+.B portal\-blue run [\-\-state \fIdir\fB] [\-\-control \fIpath\fB]
 .B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
-.B portal\-blue names [\-\-socket \fIpath\fB]
-.B portal\-blue link new \fIname\fB [\-\-ttl 24h] [\-\-uses 1] [\-\-session 12h] [\-\-idle 2h]
-.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB] [\-\-socket \fIpath\fB]"
-.B portal\-blue link list \fIname\fB [\-\-socket \fIpath\fB]
-.B portal\-blue link revoke \fIname id\fB [\-\-socket \fIpath\fB]
-.B portal\-blue link revoke \fIname\fB \-\-all [\-\-socket \fIpath\fB]
-.B portal\-blue key new \fIname\fB [\-\-ttl \fIduration\fB]
-.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB] [\-\-socket \fIpath\fB]"
-.B portal\-blue key list \fIname\fB [\-\-socket \fIpath\fB]
-.B portal\-blue key revoke \fIname id\fB [\-\-socket \fIpath\fB]
-.B portal\-blue key revoke \fIname\fB \-\-all [\-\-socket \fIpath\fB]
-.B portal\-blue register \fIname\fB \-\-port \fIport\fB \-\-mode open|link [\-\-socket \fIpath\fB]
-.B portal\-blue register \-\-cancel \fIname\fB [\-\-socket \fIpath\fB]
-.B portal\-blue map \fIrandom\-name port\fB [\-\-socket \fIpath\fB]
-.B portal\-blue unmap \fIrandom\-name\fB [\-\-socket \fIpath\fB]
+.B portal\-blue portals [\-\-control \fIpath\fB]
+.B portal\-blue ask \-\-name \fIlabel\fB[.\fIwildcard\-label\fB]
+.B "           \-\-to port:\fIn\fB \-\-access public|link"
+.B "           [\-\-control \fIpath\fB]"
+.B portal\-blue ask \-\-cancel \fIlabel\fB[.\fIwildcard\-label\fB]
+.B "           [\-\-control \fIpath\fB]"
+.B portal\-blue key new \fIportal\fB [\-\-ttl \fIduration\fB]
+.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB]"
+.B "           [\-\-control \fIpath\fB]"
+.B portal\-blue key list \fIportal\fB [\-\-control \fIpath\fB]
+.B portal\-blue key revoke \fIportal id\fB [\-\-control \fIpath\fB]
+.B portal\-blue key revoke \fIportal\fB \-\-all [\-\-control \fIpath\fB]
+.B portal\-blue link new \fIportal\fB [\-\-ttl 24h] [\-\-uses 1]
+.B "           [\-\-session 12h] [\-\-idle 2h]"
+.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB]"
+.B "           [\-\-control \fIpath\fB]"
+.B portal\-blue link list \fIportal\fB [\-\-control \fIpath\fB]
+.B portal\-blue link revoke \fIportal id\fB [\-\-control \fIpath\fB]
+.B portal\-blue link revoke \fIportal\fB \-\-all [\-\-control \fIpath\fB]
+.B portal\-blue map \fIrandom\-name port\fB [\-\-control \fIpath\fB]
+.B portal\-blue unmap \fIrandom\-name\fB [\-\-control \fIpath\fB]
+.B portal\-blue help [\fIcommand\fB]
 .fi
 .SH DESCRIPTION
 .B portal\-blue
 is the program that runs on a private machine.
 The service
 .RB ( "portal\-blue run" )
-dials the public host (red) over TLS on port 443 and keeps one tunnel open.
+dials the public host (the gateway) over TLS on port 443 and keeps one tunnel
+open.
 It listens on no network port.
-For each name the admin has granted to this machine it ends TLS, keeps the
-name's certificate, applies the name's access mode and forwards the request,
+For each portal the admin has opened on this machine it ends TLS, keeps the
+portal's certificate, applies the portal's access and forwards the request,
 by plain HTTP, to a port on 127.0.0.1.
 The service sees the public host name in
 .BR Host .
@@ -45,7 +54,7 @@ The service runs under an account of its own, so that other users of the
 machine cannot alter it or read its keys.
 Everything it knows about what it may serve comes from a grant signed on the
 admin host.
-Red cannot alter a grant.
+The gateway cannot alter a grant.
 .PP
 Every other command talks to the running service over its control socket,
 and each is judged by who runs it.
@@ -54,19 +63,30 @@ The socket admits root, the service's own account and the members of the
 group
 .BR portal\-blue .
 Within that,
-.B names
+.B portals
 and
-.B register
+.B ask
 work for any caller admitted, and the
 .B link
 and
 .B key
-commands work for the account that owns the name, and for root and the
+commands work for the account that owns the portal, and for root and the
 service's own account.
 .B map
 works for the account of the machine's wildcard alone, and
 .B unmap
 for that account, root and the service's own account.
+.PP
+In these pages a
+.I portal
+is a name the admin has opened on this machine, such as
+.BR app.example.test .
+An access is one of
+.BR public ,
+.BR link ,
+.B key
+and
+.BR link+key .
 .PP
 Nothing the commands print repeats an argument, a file or what the
 certificate authority said.
@@ -74,21 +94,38 @@ Every error is one fixed line starting
 .BR portal\-blue: .
 .SH OPTIONS
 .TP
-.BI \-\-socket " path"
+.BI \-\-control " path"
 The control socket of the running service.
 The default is
 .IR /run/portal\-blue/control.sock .
 It is accepted by every command except
-.BR init .
+.BR setup ,
+.B wildcard\-issuer
+and
+.BR help .
 .SH COMMANDS
+Run with no command, or an unknown one, the program prints the commands in
+three groups, one line each, on standard error and exits with status 2:
+.B "set\-up, once"
+(setup and wildcard\-issuer),
+.B "every day"
+(portals, ask, key, link, map and unmap) and
+.B upkeep
+(run).
+.B help
+prints the same on standard output.
+.B "help \fIcommand"
+prints the command's full forms, as the synopsis above gives them, and so
+does a command's own usage error, on standard error with status 2.
+An older command word is an unknown command.
 .TP
-.B init \fIinvite\fB \-\-agree\-tos
+.B setup \fIinvite\fB \-\-agree\-tos
 Makes the machine's keys and a certificate account, and prints the pairing
 string on standard output.
 Take the string to the admin host and give it to
-.BR "portalgun blue add" .
+.BR "portalgun machine add" .
 The invite is the line that
-.B "portalgun red show"
+.B "portalgun gateway show"
 prints.
 .B \-\-agree\-tos
 says that you accept the certificate authority's terms; without it the
@@ -111,17 +148,19 @@ names a PEM file of certificates to trust for the authority, and
 gives the name the authority uses for itself in CAA records, for an
 authority whose directory does not give one.
 .TP
-.B wildcard\-authority (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos
+.B wildcard\-issuer (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos
 Opens a second certificate account, at a second certificate authority, for
 the machine's wildcard certificate, and prints on standard output one line,
 .BR portalgun\-account. \fI...\fR,
 that carries the machine's key, the authority's name in CAA records and the
 account's address.
+Give it to the admin as the issuer account:
+.BR "portalgun machine issuer\-account" .
 See
 .B A SECOND AUTHORITY FOR THE WILDCARD
 below.
 Run it as the account the service runs as, after
-.BR init .
+.BR setup .
 .B \-\-production
 chooses the production service;
 .B \-\-authority
@@ -133,7 +172,7 @@ is refused: the second authority is for a production certificate.
 and
 .B \-\-caa\-identity
 are as for
-.BR init .
+.BR setup .
 .B \-\-profile
 names the certificate profile to ask the second authority for; without it
 the authority's own default is used, and a profile its directory does not
@@ -146,10 +185,10 @@ nothing; with another authority it refuses.
 .B run
 The service.
 It needs the state directory that
-.B init
+.B setup
 made.
 If
-.B wildcard\-authority
+.B wildcard\-issuer
 has opened a second account, the service loads it at start, with no flag.
 It starts only if the control socket's directory cannot be written by other
 accounts and no other service answers on the socket.
@@ -165,105 +204,143 @@ It must be an absolute path to an executable file that only root or the
 service's account can change.
 The service stops cleanly on SIGINT and SIGTERM.
 .TP
-.B names
+.B portals
 Prints the tunnel's state, the grant in force with its serial number and
-times, and a table of the names this machine holds: name, mode (open, link,
-key or link,key), destination (a port, or
+times, and a table of the portals this machine holds:
+the portal, its access (public, link, key or link+key), its destination (a
+port, or
 .BR "socket \fIname" ),
 whether it is served, and its certificate.
-A door name is left out for every account but its own, root and the
-service's own account.
+An unlisted portal is marked
+.B (unlisted)
+and is left out for every account but its own, root and the service's own
+account.
 It prints
-.B no names
+.B no portals
 when there are none.
+After the table it prints the caller's own pending requests (see
+.BR ask ),
+each with its portal, access, destination and the time it lapses; root and
+the service's own account see every account's.
+It prints nothing there when there are none.
 .TP
-.B link new \fIname
-Makes a link for a
+.B ask \-\-name \fIlabel\fB \-\-to port:\fIn\fB \-\-access public|link
+Asks the admin for a portal.
+It is described under ASKING FOR A PORTAL.
+.TP
+.B ask \-\-cancel \fIlabel
+Withdraws the request.
+.TP
+.B link new \fIportal
+Makes a link for a portal with
 .B link
-name and prints it, alone, on standard output.
+access and prints it, alone, on standard output.
 It prints the link's identifier and expiry on standard error, as
 .BR "link \fIid\fB, expires \fItime" ,
 so that a program can read the link and a person can read both.
-The options are described under FOR SERVICES BEHIND A LINK NAME.
+The options are described under FOR SERVICES BEHIND A LINK PORTAL.
 .TP
-.B link list \fIname
-Prints one line for each link of the name and then one for each of its
+.B link list \fIportal
+Prints one line for each link of the portal and then one for each of its
 sessions, the fields separated by tabs.
 A link's line reads
-.BR "link \fIid\fB expires \fItime\fB uses\-left \fIn\fB session \fIduration\fB idle \fIduration" .
+.BR "link \fIid\fB expires \fItime\fB uses\-left \fIn\fB \
+session \fIduration\fB idle \fIduration" .
 A session's reads
-.BR "session \fIid\fB link \fIlink\-id\fB made \fItime\fB expires \fItime\fB last \fItime" .
+.BR "session \fIid\fB link \fIlink\-id\fB made \fItime\fB \
+expires \fItime\fB last \fItime" .
 Payloads are left out.
 A session whose link is spent is still listed, under that link's identifier.
 .TP
-.B link revoke \fIname id
+.B link revoke \fIportal id
 Ends one link and its sessions at once, and prints
 .BR "revoked; \fIn\fB sessions ended" .
 The identifier is 32 lower-case hexadecimal digits.
 It also works with the identifier of a spent link, to end its sessions.
 .TP
-.B link revoke \fIname\fB \-\-all
-Ends every link and every session of the name.
+.B link revoke \fIportal\fB \-\-all
+Ends every link and every session of the portal.
 .PP
 If a revocation is in force but could not be saved, the command says so on
 standard error and exits with status 1, because a restart of the service
 would bring the link back.
-An account that asks about a name it does not own is told only that it may
+An account that asks about a portal it does not own is told only that it may
 not.
-Root and the service's own account are told when the name is not a
-.B link
-name in force.
+Root and the service's own account are told when the portal does not have
+link access in force.
 .TP
-.B key new \fIname
-Makes a key for a name whose mode holds
+.B key new \fIportal
+Makes a key for a portal whose access holds
 .BR key ,
-and prints it, alone, on the first line of standard output.
+and prints the whole address, alone, on the first line of standard output:
+.B https://\fIportal\fB/\fIkey\fIroute\fR,
+where \fIroute\fR is the route's path that the admin set.
 This is the only time the key is shown.
+If the service is an older version and does not tell the route's path, the
+command prints the key alone, and says so on standard error.
 It prints the key's identifier and expiry on standard error, as
 .BR "key \fIid\fB, expires \fItime" ,
 with
 .B until revoked
-when it has none, and then advice: the address is
-.BI https:// name /\fIkey
-followed by the route's path that the admin set; keep it out of logs and out
-of files other accounts can read; the service is told the identifier in
+when it has none, and then advice: the address is the credential, so keep it
+out of logs and out of files other accounts can read; the service is told the
+identifier in
 .BR X\-Portalgun\-Key ,
 never the key.
 .B \-\-ttl
 is a whole number and one unit, s, m, h or d, and may not exceed the longest
-life the admin set for the name.
+life the admin set for the portal.
 .B \-\-payload
 and
 .B \-\-payload\-file
 are as for
 .BR "link new" .
 .TP
-.B key list \fIname
-Prints one line for each key of the name, the fields separated by tabs:
+.B key list \fIportal
+Prints one line for each key of the portal, the fields separated by tabs:
 .BR "key \fIid\fB made \fItime\fB expires \fItime\fB payload \fItext" .
 A key is never printed.
 .TP
-.B key revoke \fIname id
+.B key revoke \fIportal id
 Ends one key at once, and prints
 .BR "revoked 1 key" .
 .TP
-.B key revoke \fIname\fB \-\-all
-Ends every key of the name, and prints how many.
+.B key revoke \fIportal\fB \-\-all
+Ends every key of the portal, and prints how many.
 If a revocation is in force but could not be saved, the command says so and
 exits with status 1.
-.TP
-.B register
-Asks the admin for a name.
-It is described under ASKING FOR A NAME.
+.PP
+.I portal
+in a
+.B key
+or
+.B link
+command is a full name, as
+.B portals
+prints it; or the start of exactly one name; or the name of the socket, or the
+port, that exactly one name leads to.
+It is looked for only among the portals that
+.B portals
+shows the caller, and the full name wins over a start.
+When a short form was used, the command prints the full name on standard
+error before it acts.
+A short form that matches none or more than one is refused with one fixed
+line that does not say which.
+.B revoke \fIportal\fB \-\-all
+takes a full name only.
 .TP
 .B map \fIrandom\-name port
 Serves a random name of the machine's wildcard on a port, and
 .B unmap \fIrandom\-name
 stops serving it.
 They are described under RANDOM NAMES.
-.SH FOR SERVICES BEHIND A LINK NAME
-This section is for whoever builds or runs a service on a name whose access
-mode is
+.TP
+.B help \fR[\fIcommand\fR]
+Prints the commands in groups, or one command's full forms, on standard
+output.
+.SH FOR SERVICES BEHIND A LINK PORTAL
+This section is for whoever builds or runs a service on a portal whose access
+is
 .BR link .
 You do not need to write a sign-in.
 Portal\-blue signs the visitor in, and tells your service which link they
@@ -277,7 +354,7 @@ person.
 A service that needs to know who someone is needs a sign\-in of its own, and
 should not be on a
 .B link
-name.
+portal.
 A link suits dashboards and read\-mostly pages.
 It is the wrong control for anything that grants a shell or administrative
 power.
@@ -285,7 +362,7 @@ Do not put such a service behind a link.
 .SS How the service's account makes links
 The admin gives each
 .B link
-name an account: the user account on this machine that owns the service.
+portal an account: the user account on this machine that owns the service.
 Only that account, root and the account that portal\-blue itself runs as
 can make, list and revoke links for the name.
 Run these commands as the account:
@@ -385,7 +462,7 @@ a link.
 Blue accepts a link only on the name it was made for, and only while that
 name is a
 .B link
-name in its grant.
+portal in its grant.
 .PP
 Opening the link (a GET) shows a confirmation page: a plain form with one
 button.
@@ -438,7 +515,7 @@ Everything under
 .B /.portalgun/
 on a
 .B link
-name belongs to blue and never reaches the service, including a path that
+portal belongs to blue and never reaches the service, including a path that
 would be under it once tidied, such as
 .BR /a/../.portalgun/x .
 .B /.portalgun/link
@@ -458,7 +535,7 @@ All sessions of a link with several uses carry the same one.
 The payload given when the link was made, byte for byte.
 Blue always sends this header on a
 .B link
-name, empty if the link had no payload, so that it never depends on the
+portal, empty if the link had no payload, so that it never depends on the
 client whether you find one.
 .TP
 .B X\-Portalgun\-Session
@@ -473,7 +550,7 @@ once the name is put in lower case and each underscore is read as a hyphen.
 So
 .B X\-Portalgun_Payload
 is removed too, and a client can never send one of these.
-Blue does this on every name, whatever its access mode, because services may
+Blue does this on every name, whatever its access, because services may
 share a port.
 On every name it also removes
 .BR Forwarded ,
@@ -521,7 +598,7 @@ A browser sends the session cookie with requests that a page on any sibling
 name in the same zone makes.
 On a
 .B link
-name blue therefore refuses, with the 403 above:
+portal blue therefore refuses, with the 403 above:
 .IP \(bu 3
 a request the browser marks as coming from another origin
 .RB ( Sec\-Fetch\-Site
@@ -562,14 +639,14 @@ What still works: the name's own pages and their WebSockets, a direct visit,
 and a link followed from another site.
 A page elsewhere cannot call a
 .B link
-name's API at all.
+portal's API at all.
 A service that is meant to be called that way belongs on an
-.B open
-name, with its own credentials.
+.B public
+portal, with its own credentials.
 .SS What blue removes from your answers, and adds
 Blue removes from the service's answers on a
 .B link
-name any
+portal any
 .B Set\-Cookie
 whose name, trimmed and without regard to case, begins
 .BR __host\-portalgun. ,
@@ -594,7 +671,7 @@ that time is still refused.
 All of a name's links and sessions end when the admin runs
 .B "portalgun link revoke \-\-all"
 and its grant reaches blue,
-when a grant arrives in which the name is gone or its mode, its account or
+when a grant arrives in which the name is gone or its access, its account or
 its generation number differs from before, and when blue loses its state.
 A name that returns starts with no links.
 .SS What a service must not take from this
@@ -623,9 +700,9 @@ browser that runs the page and presses its button uses the link and then
 holds its session; and a link's address stays in the browser's history, which
 for a link with several uses stays good until the uses are spent or it
 expires.
-.SH FOR PROGRAMS BEHIND A KEY NAME
+.SH FOR PROGRAMS BEHIND A KEY PORTAL
 This section is for whoever runs a service that programs, not browsers, call
-on a name whose access mode holds
+on a portal whose access holds
 .BR key .
 .SS Keys
 A key is for a program.
@@ -633,7 +710,7 @@ It is a bearer secret of 43 characters, shown once by
 .B key new
 and kept by blue only as a hash.
 The program carries it as the first segment of the request path:
-.BI https:// name /\fIkey\fB/\fIroute .
+.BI https:// portal /\fIkey\fB/\fIroute .
 Blue removes the segment before the service sees the request.
 The service sees the key's identifier in
 .B X\-Portalgun\-Key
@@ -651,8 +728,8 @@ Without it, the key lives that long, or until revoked if the admin set none.
 ends a key at once; a change by the admin to the name's entry ends its keys.
 Keys are kept in the state directory, as hashes only, and outlive a restart
 of the service.
-A name whose mode is
-.B link,key
+A portal whose access is
+.B link+key
 serves browsers by link and programs by key.
 .PP
 The same accounts make keys as make links: the name's account, root and the
@@ -677,7 +754,7 @@ systemd accepts as root, and blue refuses a connection accepted by root.
 .IP \(bu 3
 A socket's name is public on the machine: every account can read
 the kernel's list of sockets.
-Never use a door name's label, or anything secret, for it.
+Never use an unlisted portal's label, or anything secret, for it.
 .IP \(bu 3
 The directory is a small tmpfs mount of its own (1 MB, 1024 files), so that an
 account that fills it does not fill the machine's
@@ -685,13 +762,13 @@ account that fills it does not fill the machine's
 Blue raises an alarm when it holds files that are not the sockets of granted
 names.
 .PP
-.SS Door names
-A door name is not listed:
-.B names
+.SS Unlisted portals
+An unlisted portal is not listed:
+.B portals
 shows it only to its own account, root and the service's own account.
-.SH FOR SITES BEHIND AN OPEN NAME
-This section is for whoever builds a site on a name whose access mode is
-.BR open .
+.SH FOR SITES BEHIND A PUBLIC PORTAL
+This section is for whoever builds a site on a portal whose access is
+.BR public .
 Blue passes its requests and answers as they are, with these exceptions: it
 removes the request headers that claim to be its own (see above), and it
 sets the
@@ -708,12 +785,12 @@ a name's cookies with requests that a page on any sibling makes.
 Tests found that a page on a hijacked sibling acted as the signed\-in
 visitor of an ordinary site with a cookie login, read data prepared for them,
 framed the site and planted a session cookie that the site then used.
-So, for a site on an open name:
+So, for a site on a public portal:
 .IP 1. 4
 Do not build a sign\-in.
 Make the name a
 .B link
-name.
+portal.
 Blue signs the visitor in and tells the service which link they came by.
 A site that keeps nothing secret in a cookie loses nothing to a planted or a
 stolen one.
@@ -748,7 +825,7 @@ attack that was tried failed.
 .PP
 What is not protected:
 .IP \(bu 3
-An open site with a cookie login of its own that does not follow the fourth
+A public site with a cookie login of its own that does not follow the fourth
 point is open to a hijacked sibling in the ways above.
 Every organisation that runs several sites under one domain is in the same
 position.
@@ -763,23 +840,41 @@ Register passkeys for your own name only.
 .IP \(bu 3
 A site that must not trust the others at all needs a registered domain of its
 own.
-.SH ASKING FOR A NAME
-An account on this machine can ask the admin for a name for a service it
+.SH ASKING FOR A PORTAL
+An account on this machine can ask the admin for a portal for a service it
 runs:
 .PP
 .nf
-.B portal\-blue register app.example.test \-\-port 8080 \-\-mode link
-.B portal\-blue register \-\-cancel app.example.test
+.B portal\-blue ask \-\-name app \-\-to port:8080 \-\-access link
+.B portal\-blue ask \-\-cancel app
 .fi
 .PP
-.B \-\-port
+.B \-\-name
+is one label, and the portal is that label directly under this machine's
+zone, which the service tells the command: here
+.BR app.example.test .
+Two labels, such as
+.BR new.apps ,
+ask for a portal under the machine's wildcard, which only the wildcard's
+account may.
+More than two labels are refused.
+If the service does not tell its zone, it is an older version: restart it.
+.B \-\-to
 and
-.B \-\-mode
+.B \-\-access
 must both be given to ask.
-The mode is
-.B open
+.B \-\-to
+is
+.BI port: n
+and nothing else yet: a service on a socket is not asked for this way.
+The access is
+.B public
 or
-.BR link .
+.BR link ;
+.B key
+and
+.B link+key
+are not asked for this way yet: ask the admin to open it.
 With
 .B \-\-cancel
 neither is given.
@@ -802,67 +897,70 @@ A port where nothing takes the connection within two seconds is refused.
 Until the service accepts the connection, the kernel does not say whose it
 is, so a service that does not accept it within a second is refused too.
 So an account can ask only for a service it is running, and cannot have a
-name pointed at another account's service.
+portal pointed at another account's service.
 .PP
-The same rule holds for every request to a name that has an account, for as
+The same rule holds for every request to a portal that has an account, for as
 long as it is served: see
 .BR "THE OWNER OF A PORT" .
 The port must be from 1024 to 65535.
 .PP
-The name must be one label directly under this machine's zone, and not
+The portal must be one label directly under this machine's zone, and not
 reserved, not the label of the machine's wildcard and not a name the machine
 already holds.
-The account of the machine's wildcard may also ask for a fixed name under it,
-one label directly under the wildcard's label, such as
+The account of the machine's wildcard may also ask for a fixed portal under
+it, one label directly under the wildcard's label, such as
 .BR new.apps.example.test ;
 no other account may.
 Once approved it is served at once, under the wildcard's certificate.
 .PP
-Limits: one pending request for a name, at most four pending requests for an
-account and sixteen in all.
+Limits: one pending request for a portal, at most four pending requests for
+an account and sixteen in all.
 A request over a limit is refused and says which.
 A request lapses on blue after seven days unless it is approved or withdrawn
 first.
 .PP
 On success the command prints
-.BR "requested \fIname\fB: \fIidentifier" ,
+.BR "requested \fIportal\fB: \fIidentifier" ,
 and on standard error says that the admin must approve the request before the
-name is served.
+portal is served.
 Nothing is served until then.
 Blue sends the request to the admin host at once in its signed report.
+.B portals
+lists the caller's pending requests until then.
 .PP
-.B register \-\-cancel
+.B ask \-\-cancel
 withdraws the request, and prints
-.BR "request for \fIname\fB withdrawn" .
+.BR "request for \fIportal\fB withdrawn" .
 An account can withdraw only its own requests; root and the account that
 portal\-blue itself runs as can withdraw anyone's.
-An account with no request for the name is told so.
+An account with no request for the portal is told so.
 .PP
 After that, on the admin host,
-.B "portalgun request list"
+.B "portalgun requests"
 shows the request and
-.B "portalgun request approve"
+.B "portalgun approve"
 does what
-.B "portalgun name add"
+.B "portalgun open"
 would do with its values, the account included.
-When the grant that holds the name with that account arrives, blue serves
-the name and drops the request.
-The account then owns the name, and for a
+When the grant that holds the portal with that account arrives, blue serves
+it and drops the request.
+The account then owns the portal, and for a
 .B link
-name it can make links with
+portal it can make links with
 .BR "link new" .
 A request the admin does not want is left alone or dismissed, and lapses.
 .SH A SECOND AUTHORITY FOR THE WILDCARD
 A machine has one certificate authority and one account there, chosen at
-.BR init ,
+.BR setup ,
 for example the staging service.
 The admin may have the machine's wildcard certificate, and that alone, come
-from a second authority, such as the production service, so that a door
-name under a wildcard of its own has a certificate every browser trusts.
+from a second authority, such as the production service, so that an
+unlisted portal under a wildcard of its own has a certificate every browser
+trusts.
 Every other name keeps the first authority and the first account, and
 nothing of them changes.
 .PP
-.B "portal\-blue wildcard\-authority \-\-production \-\-agree\-tos"
+.B "portal\-blue wildcard\-issuer \-\-production \-\-agree\-tos"
 opens the second account.
 .B \-\-agree\-tos
 says that you accept the second authority's subscriber agreement, whose
@@ -870,7 +968,7 @@ address the command prints first; without it the command refuses and
 makes nothing.
 The account has a key of its own, kept beside the first.
 Give the line it prints to the admin, who records it on the admin host with
-.B "portalgun blue wildcard\-account \fIblue\fB \-\-account \fIline"
+.B "portalgun machine issuer\-account \fImachine\fB \fIline"
 and publishes the wildcard's CAA record for the second account.
 Then restart the service, so that it loads the second account.
 .PP
@@ -899,13 +997,13 @@ A random name is served only while it is mapped:
 .PP
 Only the wildcard's account can map, and only to a port in the block on
 which its own service takes connections, by the port rule of
-.BR register :
+.BR ask :
 blue connects to 127.0.0.1 on the port and sends nothing, and the socket
 that takes the connection must be that account's.
 A port that another name of the machine leads to is refused.
 Several random names may be mapped to one port.
 A random name is always
-.BR open .
+.BR public .
 The mapping takes effect at once, with no new certificate: the wildcard's
 covers it.
 On success
@@ -935,7 +1033,7 @@ What happens on the port never ends a mapping: a request whose connection
 another account accepts is refused (see
 .BR "THE OWNER OF A PORT" ),
 and the name is served again as soon as its owner's service accepts.
-.B names
+.B portals
 shows a mapped random name with its port, as served.
 .SH THE OWNER OF A PORT
 A name with an account (a protected name, a name of its own given an
@@ -961,7 +1059,7 @@ served as soon as its owner's service accepts.
 An account that binds the port while the owner's service is down receives
 no byte of the name's traffic.
 An open WebSocket or streamed answer was judged when it opened, and is
-closed when a grant changes the name's account, port or mode.
+closed when a grant changes the name's account, port or access.
 A name with no account is not judged.
 .PP
 Set-ups that are refused, because the account that accepts is not the
@@ -988,7 +1086,7 @@ does), then run
 .B "systemctl daemon\-reload"
 and
 .BR "systemctl restart portal\-blue" .
-Under the old unit the kernel cannot be asked: every request to a name with
+Under the old unit the kernel cannot be asked: every request to a portal with
 an account is refused and
 .B owner unknown
 is raised.
@@ -1009,14 +1107,14 @@ For a wildcard the name is the wildcard,
 and its certificate is obtained by the DNS challenge, which the public host
 answers.
 Look at the last error that
-.B names
+.B portals
 and
 .B "portalgun status"
 show.
 On the admin host run
 .B "portalgun check"
 and
-.BR "portalgun name verify" :
+.BR "portalgun verify" :
 the delegation of
 .B _acme\-challenge
 under the wildcard must be exactly the tunnel's name server, and the CAA
