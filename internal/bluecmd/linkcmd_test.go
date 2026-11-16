@@ -78,7 +78,7 @@ func TestLinkNewSendsOptions(t *testing.T) {
 		{[]string{"--idle", "2h", "--session", "1h"}, control.Request{TTL: 86400, Uses: 1, Session: 3600, Idle: 7200}},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return linkAnswer(t, "wiki.example.test") })
-		args := append([]string{"link", "new", "wiki.example.test", "--socket", path}, c.args...)
+		args := append([]string{"link", "new", "wiki.example.test", "--control", path}, c.args...)
 		if r := runMain(t, args...); r.code != 0 {
 			t.Fatalf("%q: exit %d: %s", c.args, r.code, r.stderr)
 		}
@@ -113,7 +113,7 @@ func TestLinkNewBadOptions(t *testing.T) {
 		{[]string{"--payload", "a\tb"}, true},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return linkAnswer(t, "wiki.example.test") })
-		r := runMain(t, append([]string{"link", "new", "wiki.example.test", "--socket", path}, c.args...)...)
+		r := runMain(t, append([]string{"link", "new", "wiki.example.test", "--control", path}, c.args...)...)
 		if r.code != 2 || r.stdout != "" || len(got()) != 0 || strings.Contains(r.stderr, "caf") || strings.Contains(r.stderr, "aaaa") {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q, sent %d", c.args[0], r.code, r.stdout, r.stderr, len(got()))
 		}
@@ -160,7 +160,7 @@ func TestLinkNewPayloadFile(t *testing.T) {
 		{"the most", []string{"--payload-file", file("most", strings.Repeat("a", 1024)+"\n")}, "", strings.Repeat("a", 1024)},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return linkAnswer(t, "wiki.example.test") })
-		r := runMainIn(t, c.stdin, append([]string{"link", "new", "wiki.example.test", "--socket", path}, c.args...)...)
+		r := runMainIn(t, c.stdin, append([]string{"link", "new", "wiki.example.test", "--control", path}, c.args...)...)
 		if r.code != 0 {
 			t.Fatalf("%s: exit %d: %s", c.what, r.code, r.stderr)
 		}
@@ -174,7 +174,7 @@ func TestLinkNewPayloadFile(t *testing.T) {
 		stdin  string
 		stderr string
 	}{
-		{"both", []string{"--payload", "a", "--payload-file", file("both", "b")}, "", usageLine + "\n"},
+		{"both", []string{"--payload", "a", "--payload-file", file("both", "b")}, "", "usage: " + formsLink + "\n"},
 		{"two newlines", []string{"--payload-file", file("two", "a\n\n")}, "", "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
 		{"too long", []string{"--payload-file", file("long", strings.Repeat("a", 1025))}, "", "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
 		{"far too long", []string{"--payload-file", "-"}, strings.Repeat("a", 1<<20), "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
@@ -182,7 +182,7 @@ func TestLinkNewPayloadFile(t *testing.T) {
 		{"missing", []string{"--payload-file", filepath.Join(dir, "missing")}, "", "portal-blue: the payload file cannot be read\n"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return linkAnswer(t, "wiki.example.test") })
-		r := runMainIn(t, c.stdin, append([]string{"link", "new", "wiki.example.test", "--socket", path}, c.args...)...)
+		r := runMainIn(t, c.stdin, append([]string{"link", "new", "wiki.example.test", "--control", path}, c.args...)...)
 		if r.code != 2 || r.stdout != "" || r.stderr != c.stderr || len(got()) != 0 {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q, sent %d", c.what, r.code, r.stdout, r.stderr, len(got()))
 		}
@@ -203,11 +203,11 @@ func refusalBytes(t *testing.T, reason string) []byte {
 func TestLinkNewLimitRefusals(t *testing.T) {
 	for _, c := range []struct{ reason, want string }{
 		{control.ReasonOptionsNotAllowed, "portal-blue: the service refused the options: --ttl and --session at most 7d, --uses at most 10, --idle at most --session, --payload at most 1024 bytes of printable ASCII not beginning or ending with a space\n"},
-		{control.ReasonTooManyLinks, "portal-blue: the name has the most links it may have; revoke one first\n"},
+		{control.ReasonTooManyLinks, "portal-blue: the portal has the most links it may have; revoke one first\n"},
 	} {
 		b := refusalBytes(t, c.reason)
 		path, _ := stubLinks(t, func(control.Request) []byte { return b })
-		r := runMain(t, "link", "new", "wiki.example.test", "--socket", path)
+		r := runMain(t, "link", "new", "wiki.example.test", "--control", path)
 		if r.code != 1 || r.stdout != "" || r.stderr != c.want {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q", c.reason, r.code, r.stdout, r.stderr)
 		}
@@ -239,7 +239,7 @@ func listAnswer(t *testing.T) []byte {
 // each session, tab-separated, in the service's order.
 func TestLinkListLines(t *testing.T) {
 	path, got := stubLinks(t, func(control.Request) []byte { return listAnswer(t) })
-	r := runMain(t, "link", "list", "wiki.example.test", "--socket", path)
+	r := runMain(t, "link", "list", "wiki.example.test", "--control", path)
 	want := "link\t" + listID1 + "\texpires 2027-01-15T09:00:00Z\tuses-left 2\tsession 12h\tidle 90m\n" +
 		"link\t" + listID2 + "\texpires 2027-01-16T08:00:00Z\tuses-left 1\tsession 61s\tidle 61s\n" +
 		"session\t" + listSes + "\tlink " + listID1 + "\tmade 2027-01-15T08:01:40Z\texpires 2027-01-15T20:01:40Z\tlast 2027-01-15T08:02:40Z\n"
@@ -255,12 +255,12 @@ func TestLinkListLines(t *testing.T) {
 // exits 0; an answer that does not pass the parser prints nothing.
 func TestLinkListEmptyAndHostile(t *testing.T) {
 	path, _ := stubLinks(t, func(control.Request) []byte { return []byte(`{"links":[],"sessions":[]}`) })
-	if r := runMain(t, "link", "list", "wiki.example.test", "--socket", path); r.code != 0 || r.stdout != "" || r.stderr != "" {
+	if r := runMain(t, "link", "list", "wiki.example.test", "--control", path); r.code != 0 || r.stdout != "" || r.stderr != "" {
 		t.Fatalf("empty: exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
 	bad := []byte(`{"links":[{"id":"` + listID1 + `\u001b","made":1,"expires":1,"uses_left":1,"session":1,"idle":1}],"sessions":[]}`)
 	path, _ = stubLinks(t, func(control.Request) []byte { return bad })
-	if r := runMain(t, "link", "list", "wiki.example.test", "--socket", path); r.code != 1 || r.stdout != "" || strings.Contains(r.stderr, "\x1b") {
+	if r := runMain(t, "link", "list", "wiki.example.test", "--control", path); r.code != 1 || r.stdout != "" || strings.Contains(r.stderr, "\x1b") {
 		t.Fatalf("hostile: exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
 }
@@ -286,12 +286,12 @@ func TestLinkListRevokeUsage(t *testing.T) {
 		{"link", "revoke", n, "--ttl", "1h"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return nil })
-		r := runMain(t, append(args, "--socket", path)...)
+		r := runMain(t, append(args, "--control", path)...)
 		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || !strings.HasPrefix(r.stderr, "usage: ") || len(got()) != 0 {
 			t.Errorf("%q: exit %d, stderr %q, sent %d", args, r.code, r.stderr, len(got()))
 		}
 	}
-	for _, u := range []string{"portal-blue link list <name>", "portal-blue link revoke <name> <id>", "portal-blue link revoke <name> --all"} {
+	for _, u := range []string{"portal-blue link list <portal>", "portal-blue link revoke <portal> <id>", "portal-blue link revoke <portal> --all"} {
 		if !strings.Contains(usageLine, u) {
 			t.Errorf("the usage text lacks %q", u)
 		}
@@ -313,7 +313,7 @@ func TestLinkRevoke(t *testing.T) {
 		{[]string{"--all", "wiki.example.test"}, control.RequestLinkRevokeAll, ""},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return b })
-		r := runMain(t, append([]string{"link", "revoke", "--socket", path}, c.args...)...)
+		r := runMain(t, append([]string{"link", "revoke", "--control", path}, c.args...)...)
 		g := got()
 		if r.code != 0 || r.stdout != "revoked; 3 sessions ended\n" || r.stderr != "" || len(g) != 1 || g[0].Kind != c.kind || g[0].ID != c.id {
 			t.Errorf("%q: exit %d, %q, %q, %+v", c.args, r.code, r.stdout, r.stderr, g)
@@ -328,13 +328,13 @@ func TestLinkRevokeNotSaved(t *testing.T) {
 	const want = "portal-blue: the revocation is in force now but could not be saved, so a restart of the service would bring the link back\n"
 	b, _ := (&control.LinkRevoked{Revoked: true, Sessions: 2, Saved: false}).Marshal()
 	path, _ := stubLinks(t, func(control.Request) []byte { return b })
-	r := runMain(t, "link", "revoke", "wiki.example.test", "--all", "--socket", path)
+	r := runMain(t, "link", "revoke", "wiki.example.test", "--all", "--control", path)
 	if r.code != 1 || r.stdout != "revoked; 2 sessions ended\n" || r.stderr != want {
 		t.Fatalf("exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
 	rb := refusalBytes(t, control.ReasonNotSaved)
 	path, _ = stubLinks(t, func(control.Request) []byte { return rb })
-	r = runMain(t, "link", "revoke", "wiki.example.test", listID1, "--socket", path)
+	r = runMain(t, "link", "revoke", "wiki.example.test", listID1, "--control", path)
 	if r.code != 1 || r.stdout != "" || r.stderr != want {
 		t.Fatalf("refused: exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
@@ -346,9 +346,9 @@ func TestLinkRevokeNotSaved(t *testing.T) {
 // output.
 func TestLinkListRevokeRefusals(t *testing.T) {
 	for _, c := range []struct{ reason, want string }{
-		{control.ReasonNotAllowed, "portal-blue: this account may not manage links for that name\n"},
-		{control.ReasonNotLinkName, "portal-blue: that name is not a link name in force\n"},
-		{control.ReasonNoSuchLink, "portal-blue: the name has no link with that identifier\n"},
+		{control.ReasonNotAllowed, "portal-blue: this account may not manage links for that portal\n"},
+		{control.ReasonNotLinkName, "portal-blue: that portal does not have link access in force\n"},
+		{control.ReasonNoSuchLink, "portal-blue: the portal has no link with that identifier\n"},
 		{control.ReasonNotAdmitted, "portal-blue: the service refused: caller not admitted\n"},
 	} {
 		b := refusalBytes(t, c.reason)
@@ -358,7 +358,7 @@ func TestLinkListRevokeRefusals(t *testing.T) {
 			{"link", "revoke", "wiki.example.test", listID1},
 			{"link", "revoke", "wiki.example.test", "--all"},
 		} {
-			r := runMain(t, append(args, "--socket", path)...)
+			r := runMain(t, append(args, "--control", path)...)
 			if r.code != 1 || r.stdout != "" || r.stderr != c.want {
 				t.Errorf("%s %q: exit %d, %q, %q", c.reason, args[1], r.code, r.stdout, r.stderr)
 			}

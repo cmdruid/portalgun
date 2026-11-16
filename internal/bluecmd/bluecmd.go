@@ -1,13 +1,13 @@
-// Package bluecmd is the portal-blue program (SPEC §9): `init`,
-// `wildcard-authority`, `run`, `names`, the `link` and `key` commands,
-// `register`, `map` and `unmap`. It is a package so that tests can run the
+// Package bluecmd is the portal-blue program (SPEC §9): `setup`,
+// `wildcard-issuer`, `run`, `portals`, the `link` and `key` commands,
+// `ask`, `map` and `unmap`. It is a package so that tests can run the
 // program in-process.
 //
 // Nothing it prints repeats an argument, a file's content or what the
-// authority said: errors are mapped to fixed lines. What `names` prints came
+// authority said: errors are mapped to fixed lines. What `portals` prints came
 // from the service, and is printed with control characters removed. The one
 // exception is the address of an authority's terms of service, which
-// `wildcard-authority` prints for the operator to read, and only if it is
+// `wildcard-issuer` prints for the operator to read, and only if it is
 // plain printable text.
 package bluecmd
 
@@ -29,7 +29,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/blue"
@@ -54,7 +53,6 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	usageLine      = "usage: portal-blue init <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]\n       portal-blue wildcard-authority (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]\n       portal-blue run [--state <dir>] [--socket <path>] [--dial <host:port>] [--alarm <program>]\n       portal-blue names [--socket <path>]\n       portal-blue link new <name> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue link list <name> [--socket <path>]\n       portal-blue link revoke <name> <id> [--socket <path>]\n       portal-blue link revoke <name> --all [--socket <path>]\n       portal-blue key new <name> [--ttl <duration>] [--payload <text> | --payload-file <path>] [--socket <path>]\n       portal-blue key list <name> [--socket <path>]\n       portal-blue key revoke <name> <id> [--socket <path>]\n       portal-blue key revoke <name> --all [--socket <path>]\n       portal-blue register <name> --port <port> --mode <open|link> [--socket <path>]\n       portal-blue register --cancel <name> [--socket <path>]\n       portal-blue map <random-name> <port> [--socket <path>]\n       portal-blue unmap <random-name> [--socket <path>]"
 	stdLogMessage  = "a library wrote to the standard log"
 	tunnelPort     = "443"
 	maxDialAddress = 300
@@ -106,36 +104,28 @@ type Options struct {
 
 // MainOptions is MainContext with opts.
 func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	// Only `link new --payload-file -` reads standard input.
+	// Only `link new --payload-file -` and `key new --payload-file -` read
+	// standard input.
 	if len(args) == 0 {
 		return usage(stderr)
 	}
 	switch args[0] {
-	case "init":
-		return cmdInit(ctx, args[1:], stdout, stderr)
-	case "wildcard-authority":
-		return cmdWildcardAuthority(ctx, args[1:], stdout, stderr)
+	case "help":
+		return cmdHelp(args[1:], stdout, stderr)
+	case "setup":
+		return cmdSetup(ctx, args[1:], stdout, stderr)
+	case "wildcard-issuer":
+		return cmdWildcardIssuer(ctx, args[1:], stdout, stderr)
 	case "run":
 		return cmdRun(ctx, opts, args[1:], stderr)
-	case "names":
-		return cmdNames(ctx, args[1:], stdout, stderr)
+	case "portals":
+		return cmdPortals(ctx, args[1:], stdout, stderr)
 	case "link":
-		if len(args) < 2 {
-			return usage(stderr)
-		}
-		switch args[1] {
-		case "new":
-			return cmdLinkNew(ctx, args[2:], stdin, stdout, stderr)
-		case "list":
-			return cmdLinkList(ctx, args[2:], stdout, stderr)
-		case "revoke":
-			return cmdLinkRevoke(ctx, args[2:], stdout, stderr)
-		}
-		return usage(stderr)
+		return cmdLink(ctx, args[1:], stdin, stdout, stderr)
 	case "key":
 		return cmdKey(ctx, args[1:], stdin, stdout, stderr)
-	case "register":
-		return cmdRegister(ctx, args[1:], stdout, stderr)
+	case "ask":
+		return cmdAsk(ctx, args[1:], stdout, stderr)
 	case "map":
 		return cmdMap(ctx, args[1:], stdout, stderr)
 	case "unmap":
@@ -143,11 +133,6 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 	default:
 		return usage(stderr)
 	}
-}
-
-func usage(stderr io.Writer) int {
-	fmt.Fprintln(stderr, usageLine)
-	return exitUsage
 }
 
 // fail prints one fixed line and returns exitFailed.
@@ -189,6 +174,14 @@ var printable = []error{
 	blue.ErrSameAuthority, blue.ErrWildcardDiffers, blue.ErrWildcardHalf,
 }
 
+// commandWords puts the program's present command words in the fixed texts
+// of blue's errors, which still name the commands by their old words (phase
+// L): `init` is `setup`, `wildcard-authority` is `wildcard-issuer`.
+func commandWords(text string) string {
+	return strings.NewReplacer("run init", "run setup", "chosen at init", "chosen at setup",
+		"recorded at init", "recorded at setup", "run wildcard-authority", "run wildcard-issuer").Replace(text)
+}
+
 // message is a fixed line for err: the text of the first printable error it
 // wraps, without the package's prefix, or other.
 func message(err error, other string) string {
@@ -198,7 +191,7 @@ func message(err error, other string) string {
 			if i := strings.Index(text, ": "); i >= 0 {
 				text = text[i+2:]
 			}
-			return text
+			return commandWords(text)
 		}
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -207,8 +200,8 @@ func message(err error, other string) string {
 	return other
 }
 
-func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fl := newFlags("init")
+func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("setup")
 	agree := fl.Bool("agree-tos", false, "")
 	stateDir := fl.String("state", DefaultState, "")
 	authority := fl.String("authority", "", "")
@@ -217,10 +210,10 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	caa := fl.String("caa-identity", "", "")
 	pos, err := parseWithOne(fl, args)
 	if err != nil || len(pos) != 1 {
-		return usage(stderr)
+		return usageOf(stderr, "setup")
 	}
 	if *authority != "" && *staging {
-		return usage(stderr)
+		return usageOf(stderr, "setup")
 	}
 	if !*agree {
 		return fail(stderr, message(blue.ErrNotAgreed, ""))
@@ -256,11 +249,11 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		CAAIdentity:        *caa,
 	})
 	if err != nil {
-		return fail(stderr, message(err, "init failed"))
+		return fail(stderr, message(err, "setup failed"))
 	}
 	line, err := pair.Encode()
 	if err != nil {
-		return fail(stderr, "init failed")
+		return fail(stderr, "setup failed")
 	}
 	fmt.Fprintln(stdout, line)
 	return exitOK
@@ -317,14 +310,14 @@ func openState(path string, create bool) (*state.Dir, error) {
 func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) int {
 	fl := newFlags("run")
 	stateDir := fl.String("state", DefaultState, "")
-	socket := fl.String("socket", DefaultSocket, "")
+	socket := fl.String("control", DefaultSocket, "")
 	dial := fl.String("dial", "", "")
 	alarmProgram := fl.String("alarm", "", "")
 	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
-		return usage(stderr)
+		return usageOf(stderr, "run")
 	}
 	if *dial != "" && !validDial(*dial) {
-		return usage(stderr)
+		return usageOf(stderr, "run")
 	}
 	// The alarm program is checked before anything is started (SPEC §9,
 	// "The notify command and blue's alarm command"), and again by
@@ -357,10 +350,10 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	var roots *x509.CertPool
 	if cfg.RootsFile != "" {
 		if _, roots, err = loadRoots(cfg.RootsFile); err != nil {
-			return fail(stderr, "the authority roots file named at init cannot be used")
+			return fail(stderr, "the authority roots file named at setup cannot be used")
 		}
 	}
-	// The second account, if wildcard-authority opened one: its authority
+	// The second account, if wildcard-issuer opened one: its authority
 	// and that authority's roots. No flag: the state directory says.
 	var wildAuthority blue.Authority
 	if wc, ok, err := blue.LoadWildcardConfig(dir); err != nil {
@@ -369,7 +362,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		var wroots *x509.CertPool
 		if wc.RootsFile != "" {
 			if _, wroots, err = loadRoots(wc.RootsFile); err != nil {
-				return fail(stderr, "the second authority's roots file named at wildcard-authority cannot be used")
+				return fail(stderr, "the second authority's roots file named at wildcard-issuer cannot be used")
 			}
 		}
 		wildAuthority = blue.Authority{DirectoryURL: wc.DirectoryURL, Roots: wroots, Profile: wc.Profile}
@@ -480,6 +473,8 @@ func controlHandler(b *blue.Blue) control.Handler {
 		switch r.Kind {
 		case control.RequestNames:
 			return answer(namesAnswer(b.Overview(), c.UID).Marshal())
+		case control.RequestPending:
+			return answer(pendingAnswer(b.MyRequests(c.UID)).Marshal())
 		case control.RequestLinkNew:
 			return linkNewAnswer(b, c, r)
 		case control.RequestLinkList:
@@ -509,7 +504,7 @@ func controlHandler(b *blue.Blue) control.Handler {
 			if !m.Expires.IsZero() {
 				exp = m.Expires.Unix()
 			}
-			return answer((&control.KeyMade{ID: m.ID, Key: m.Key, Expires: exp}).Marshal())
+			return answer((&control.KeyMade{ID: m.ID, Key: m.Key, Expires: exp, Path: m.Path}).Marshal())
 		case control.RequestKeyList:
 			ks, err := b.Keys(c.UID, r.Name)
 			if err != nil {
@@ -675,7 +670,7 @@ func refusal(reason string) []byte {
 // namesAnswer is the names answer for the caller, an account number: the
 // names showsName admits, and nothing in place of the others.
 func namesAnswer(o blue.Overview, caller uint32) *control.Names {
-	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}}
+	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}, Zone: o.Zone}
 	if o.TunnelUp {
 		n.Tunnel = control.TunnelUp
 	}
@@ -686,77 +681,13 @@ func namesAnswer(o blue.Overview, caller uint32) *control.Names {
 		if !showsName(caller, o.Self, s) {
 			continue
 		}
-		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone}
+		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone, Unlisted: s.Door}
 		if s.CertificateExpires > 0 {
 			e.Certificate, e.Expires = control.CertificateValid, s.CertificateExpires
 		}
 		n.Names = append(n.Names, e)
 	}
 	return n
-}
-
-func cmdNames(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fl := newFlags("names")
-	socket := fl.String("socket", DefaultSocket, "")
-	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
-		return usage(stderr)
-	}
-	ctx, cancel := context.WithTimeout(ctx, namesTimeout)
-	defer cancel()
-	out, err := control.Call(ctx, *socket, control.NamesRequest())
-	if err != nil {
-		if errors.Is(err, control.ErrNoService) {
-			return fail(stderr, "the service is not running, or its control socket cannot be reached")
-		}
-		return fail(stderr, "the service did not answer")
-	}
-	n, err := control.ParseNames(out)
-	if err != nil {
-		if r, rerr := control.ParseRefusal(out); rerr == nil {
-			return fail(stderr, "the service refused: "+clean(r.Refused))
-		}
-		return fail(stderr, "the service's answer is not in the accepted form")
-	}
-	printNames(stdout, n)
-	return exitOK
-}
-
-func printNames(w io.Writer, n *control.Names) {
-	fmt.Fprintf(w, "tunnel  %s\n", clean(n.Tunnel))
-	if g := n.Grant; g != nil {
-		fmt.Fprintf(w, "grant   serial %d, signed %s, expires %s\n", g.Serial, when(g.Signed), when(g.Expires))
-	} else {
-		fmt.Fprintln(w, "grant   none")
-	}
-	if len(n.Names) == 0 {
-		fmt.Fprintln(w, "no names")
-		return
-	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tMODE\tDESTINATION\tSERVED\tCERTIFICATE")
-	for _, e := range n.Names {
-		port := "-"
-		if e.Port > 0 {
-			port = strconv.Itoa(e.Port)
-		}
-		if e.Socket != "" {
-			port = "socket " + clean(e.Socket)
-		}
-		served := "no"
-		if e.Served {
-			served = "yes"
-		}
-		cert := clean(e.Certificate)
-		if e.Certificate == control.CertificateValid {
-			cert += " until " + when(e.Expires)
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", clean(e.Name), clean(e.Mode), port, served, cert)
-	}
-	_ = tw.Flush()
-}
-
-func when(sec int64) string {
-	return time.Unix(sec, 0).UTC().Format(time.RFC3339)
 }
 
 // clean removes control characters, so that nothing the service sent can

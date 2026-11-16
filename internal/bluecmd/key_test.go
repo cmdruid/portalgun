@@ -35,7 +35,7 @@ func TestKeyNewPrintsKeyOnce(t *testing.T) {
 		{0, "until revoked"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return keyMadeAnswer(t, c.expires) })
-		r := runMain(t, "key", "new", "api.example.test", "--socket", path)
+		r := runMain(t, "key", "new", "api.example.test", "--control", path)
 		if r.code != 0 || r.stdout != stubToken+"\n" {
 			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 		}
@@ -74,7 +74,7 @@ func TestKeyNewOptions(t *testing.T) {
 		{[]string{"--payload-file", "-", "--ttl", "1d"}, "std\n", 86400, "std"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return keyMadeAnswer(t, 0) })
-		r := runMainIn(t, c.stdin, append([]string{"key", "new", "api.example.test", "--socket", path}, c.args...)...)
+		r := runMainIn(t, c.stdin, append([]string{"key", "new", "api.example.test", "--control", path}, c.args...)...)
 		g := got()
 		if r.code != 0 || len(g) != 1 || g[0].TTL != c.ttl || g[0].Payload != c.payload {
 			t.Errorf("%q: exit %d, sent %+v, stderr %q", c.args, r.code, g, r.stderr)
@@ -84,14 +84,14 @@ func TestKeyNewOptions(t *testing.T) {
 		args   []string
 		stderr string
 	}{
-		{[]string{"--ttl", "3651d"}, usageLine + "\n"},
-		{[]string{"--ttl", "1h30m"}, usageLine + "\n"},
-		{[]string{"--payload", "a", "--payload-file", file}, usageLine + "\n"},
+		{[]string{"--ttl", "3651d"}, "usage: " + formsKey + "\n"},
+		{[]string{"--ttl", "1h30m"}, "usage: " + formsKey + "\n"},
+		{[]string{"--payload", "a", "--payload-file", file}, "usage: " + formsKey + "\n"},
 		{[]string{"--payload", strings.Repeat("a", 1025)}, "portal-blue: the payload must be at most 1024 bytes of printable ASCII\n"},
 		{[]string{"--payload-file", filepath.Join(t.TempDir(), "none")}, "portal-blue: the payload file cannot be read\n"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return keyMadeAnswer(t, 0) })
-		r := runMain(t, append([]string{"key", "new", "api.example.test", "--socket", path}, c.args...)...)
+		r := runMain(t, append([]string{"key", "new", "api.example.test", "--control", path}, c.args...)...)
 		if r.code != 2 || r.stdout != "" || r.stderr != c.stderr || len(got()) != 0 {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q", c.args[0], r.code, r.stdout, r.stderr)
 		}
@@ -103,12 +103,12 @@ func TestKeyNewOptions(t *testing.T) {
 // is not repeated.
 func TestKeyRefusals(t *testing.T) {
 	for _, c := range []struct{ reason, want string }{
-		{control.ReasonNotAllowed, "portal-blue: this account may not manage keys for that name\n"},
-		{control.ReasonNotLinkName, "portal-blue: that name is not a key name in force\n"},
+		{control.ReasonNotAllowed, "portal-blue: this account may not manage keys for that portal\n"},
+		{control.ReasonNotLinkName, "portal-blue: that portal does not have key access in force\n"},
 		{control.ReasonNotSaved, "portal-blue: the service could not make the key, so none was made\n"},
 		{control.ReasonOptionsNotAllowed, "portal-blue: the service refused the options: --ttl at most the longest life the name allows, --payload at most 1024 bytes of printable ASCII not beginning or ending with a space\n"},
-		{control.ReasonTooManyKeys, "portal-blue: the name has the most keys it may have; revoke one first\n"},
-		{control.ReasonNoSuchKey, "portal-blue: the name has no key with that identifier\n"},
+		{control.ReasonTooManyKeys, "portal-blue: the portal has the most keys it may have; revoke one first\n"},
+		{control.ReasonNoSuchKey, "portal-blue: the portal has no key with that identifier\n"},
 		{control.ReasonNotAdmitted, "portal-blue: the service refused: caller not admitted\n"},
 	} {
 		b := refusalBytes(t, c.reason)
@@ -119,7 +119,7 @@ func TestKeyRefusals(t *testing.T) {
 			{"key", "revoke", "api.example.test", stubID},
 			{"key", "revoke", "api.example.test", "--all"},
 		} {
-			r := runMain(t, append(args, "--socket", path)...)
+			r := runMain(t, append(args, "--control", path)...)
 			want := c.want
 			if c.reason == control.ReasonNotSaved && args[1] == "revoke" {
 				continue // told as the revocation's own line, below
@@ -134,7 +134,7 @@ func TestKeyRefusals(t *testing.T) {
 		[]byte(`{"refused":"SECRET \u001b[2J"}`),
 	} {
 		path, _ := stubLinks(t, func(control.Request) []byte { return answer })
-		r := runMain(t, "key", "new", "api.example.test", "--socket", path)
+		r := runMain(t, "key", "new", "api.example.test", "--control", path)
 		if r.code != 1 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || strings.Contains(r.stderr, "\x1b") {
 			t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 		}
@@ -152,7 +152,7 @@ func TestKeyListLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	path, got := stubLinks(t, func(control.Request) []byte { return b })
-	r := runMain(t, "key", "list", "api.example.test", "--socket", path)
+	r := runMain(t, "key", "list", "api.example.test", "--control", path)
 	want := "key\t" + listID1 + "\tmade 2027-01-15T08:00:00Z\texpires 2027-01-15T09:00:00Z\tpayload ada lovelace\n" +
 		"key\t" + listID2 + "\tmade 2027-01-15T08:01:40Z\texpires until revoked\tpayload \n"
 	if r.code != 0 || r.stdout != want || r.stderr != "" || strings.Contains(r.stdout, stubToken) {
@@ -162,7 +162,7 @@ func TestKeyListLines(t *testing.T) {
 		t.Fatalf("asked %+v", g)
 	}
 	path, _ = stubLinks(t, func(control.Request) []byte { return []byte(`{"keys":[]}`) })
-	if r := runMain(t, "key", "list", "api.example.test", "--socket", path); r.code != 0 || r.stdout != "" || r.stderr != "" {
+	if r := runMain(t, "key", "list", "api.example.test", "--control", path); r.code != 0 || r.stdout != "" || r.stderr != "" {
 		t.Fatalf("empty: exit %d %q %q", r.code, r.stdout, r.stderr)
 	}
 }
@@ -189,7 +189,7 @@ func TestKeyRevoke(t *testing.T) {
 		{[]string{"api.example.test", "--all"}, refusalBytes(t, control.ReasonNotSaved), control.RequestKeyRevokeAll, 1, "", "portal-blue: " + keyNotSavedInForce + "\n"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return c.answer })
-		r := runMain(t, append([]string{"key", "revoke", "--socket", path}, c.args...)...)
+		r := runMain(t, append([]string{"key", "revoke", "--control", path}, c.args...)...)
 		g := got()
 		if r.code != c.code || r.stdout != c.stdout || r.stderr != c.stderr || len(g) != 1 || g[0].Kind != c.kind {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q, sent %+v", c.args, r.code, r.stdout, r.stderr, g)
@@ -277,6 +277,7 @@ func overviewForNames() blue.Overview {
 		TunnelUp: true,
 		Grant:    &blue.GrantSummary{Serial: 3, Signed: 1_800_000_000, Expires: 1_802_592_000},
 		Self:     selfAcct,
+		Zone:     "example.test",
 		Names: []blue.NameState{
 			{Name: "a.example.test", Mode: grant.ModeOpen, Port: 8080, Served: true, HasOwner: true, OwnerUID: ownerAcct},
 			{Name: "b.example.test", Mode: grant.ModeKey, Socket: "api", Served: true, HasOwner: true, OwnerUID: ownerAcct},
@@ -297,23 +298,27 @@ func namesAs(t *testing.T, uid uint32) result {
 		Path:   path,
 		Caller: func(*net.UnixConn) (control.Caller, bool) { return control.Caller{UID: uid}, true },
 		Handler: func(c control.Caller, r control.Request) []byte {
-			if r.Kind != control.RequestNames {
-				return nil
+			switch r.Kind {
+			case control.RequestNames:
+				return answer(namesAnswer(overviewForNames(), c.UID).Marshal())
+			case control.RequestPending:
+				return answer(pendingAnswer(nil).Marshal())
 			}
-			return answer(namesAnswer(overviewForNames(), c.UID).Marshal())
+			return nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	return runMain(t, "names", "--socket", path)
+	return runMain(t, "portals", "--control", path)
 }
 
-// Proves SPEC §6 (K-56): `names` leaves a door name out of the answer for
-// every caller but root, blue's own account and the name's account, with
-// no blank row; the four modes and a socket destination are shown.
-func TestNamesDoorsAndDestinations(t *testing.T) {
+// Proves SPEC §6 (K-56): `portals` leaves an unlisted portal out of the
+// answer for every caller but root, blue's own account and the portal's
+// account, with no blank row; the four access words and a socket
+// destination are shown, and the unlisted portal is marked as such.
+func TestPortalsUnlistedAndDestinations(t *testing.T) {
 	for _, c := range []struct {
 		uid  uint32
 		door bool
@@ -324,6 +329,9 @@ func TestNamesDoorsAndDestinations(t *testing.T) {
 		}
 		if got := strings.Contains(r.stdout, "zdoor"); got != c.door {
 			t.Errorf("uid %d: door shown %v; want %v\n%s", c.uid, got, c.door, r.stdout)
+		}
+		if strings.Contains(r.stdout, "(unlisted)") != c.door {
+			t.Errorf("uid %d: the unlisted mark is wrong\n%s", c.uid, r.stdout)
 		}
 		if strings.Contains(r.stdout, "hidden") != c.door {
 			t.Errorf("uid %d: the door's socket is told wrongly\n%s", c.uid, r.stdout)
@@ -337,10 +345,51 @@ func TestNamesDoorsAndDestinations(t *testing.T) {
 			t.Errorf("uid %d: %d lines, want %d\n%s", c.uid, lines, want, r.stdout)
 		}
 		flat := strings.Join(strings.Fields(r.stdout), " ")
-		for _, w := range []string{"DESTINATION", "a.example.test open 8080 yes", "b.example.test key socket api yes", "c.example.test link,key 8081 no", "d.example.test link 8082 no"} {
+		for _, w := range []string{"DESTINATION", "a.example.test public 8080 yes", "b.example.test key socket api yes", "c.example.test link+key 8081 no", "d.example.test link 8082 no"} {
 			if !strings.Contains(flat, w) {
 				t.Errorf("uid %d: output lacks %q\n%s", c.uid, w, r.stdout)
 			}
+		}
+	}
+}
+
+// Proves SPEC §9 ("Proposed for phase L"): when the answer to a key request
+// carries the route's path, `key new` prints the whole address
+// https://<name>/<key><path> alone on the first line of standard output, and
+// the identifier, expiry and the warning that the address is the credential
+// on standard error, which does not hold the key (L-25).
+func TestKeyNewPrintsTheWholeAddress(t *testing.T) {
+	for _, path := range []string{"/v1/hook", "/", "/v1/"} {
+		b, err := (&control.KeyMade{ID: stubID, Key: stubToken, Expires: 1_800_000_000, Path: path}).Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stub, got := stubLinks(t, func(control.Request) []byte { return b })
+		r := runMain(t, "key", "new", "api.example.test", "--control", stub)
+		want := "https://api.example.test/" + stubToken + path + "\n"
+		if r.code != 0 || r.stdout != want {
+			t.Fatalf("%q: exit %d, stdout %q, stderr %q", path, r.code, r.stdout, r.stderr)
+		}
+		if strings.Contains(r.stderr, stubToken) || !strings.HasPrefix(r.stderr, "key "+stubID+", expires 2027-01-15T08:00:00Z\n") ||
+			!strings.Contains(r.stderr, "the address is the credential") || !strings.Contains(r.stderr, "out of logs") {
+			t.Fatalf("%q: stderr %q", path, r.stderr)
+		}
+		if g := got(); len(g) != 1 || g[0].Kind != control.RequestKeyNew {
+			t.Fatalf("asked %+v", g)
+		}
+	}
+}
+
+// Proves SPEC §9 ("Proposed for phase L"): a route path in the answer that
+// is not a plain path is refused by validation: nothing is printed, a key
+// that is not shown cannot leak, and the line is the fixed one (L-25).
+func TestKeyNewRefusesAPathThatIsNotPlain(t *testing.T) {
+	for _, path := range []string{"v1", "/a/../b", "/a?x", "/a//b", "/a%2fb", "/" + strings.Repeat("a", 300)} {
+		raw := `{"id":"` + stubID + `","key":"` + stubToken + `","expires":0,"path":"` + path + `"}`
+		stub, _ := stubLinks(t, func(control.Request) []byte { return []byte(raw) })
+		r := runMain(t, "key", "new", "api.example.test", "--control", stub)
+		if r.code != 1 || r.stdout != "" || r.stderr != "portal-blue: the service's answer is not in the accepted form\n" {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", path, r.code, r.stdout, r.stderr)
 		}
 	}
 }

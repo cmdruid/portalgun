@@ -1,0 +1,52 @@
+package bluecmd
+
+import (
+	"testing"
+	"time"
+
+	"github.com/cmdruid/portalgun/internal/blue"
+	"github.com/cmdruid/portalgun/internal/grant"
+	pending "github.com/cmdruid/portalgun/internal/request"
+)
+
+// Proves SPEC §9 ("Proposed for phase L"): the names answer blue gives
+// carries the zone and, for an unlisted name, the unlisted flag, and the
+// answer validates (L-27).
+func TestNamesAnswerCarriesZoneAndUnlisted(t *testing.T) {
+	o := blue.Overview{TunnelUp: true, Self: 900, Zone: "example.test", Names: []blue.NameState{
+		{Name: "a.example.test", Mode: grant.ModeLink, Port: 8080},
+		{Name: "b.example.test", Mode: grant.ModeKey, Port: 8081, Door: true, HasOwner: true, OwnerUID: 1001},
+	}}
+	n := namesAnswer(o, 1001)
+	if _, err := n.Marshal(); err != nil {
+		t.Fatal(err)
+	}
+	if n.Zone != "example.test" || n.Names[0].Unlisted || !n.Names[1].Unlisted {
+		t.Fatalf("zone %q, names %+v", n.Zone, n.Names)
+	}
+	if got := namesAnswer(o, 1002); len(got.Names) != 1 || got.Names[0].Unlisted {
+		t.Fatalf("another account's answer: %+v", got.Names)
+	}
+}
+
+// Proves SPEC §9 ("Proposed for phase L"): the pending answer lists the
+// requests ascending by name, each lapsing a lapse after it was made, and
+// an empty list is [] (L-24).
+func TestPendingAnswerFromRequests(t *testing.T) {
+	qs := []grant.Request{
+		{ID: "0123456789abcdef0123456789abcdef", Name: "b.example.test", Port: 8081, Mode: grant.ModeOpen, Made: 1_800_000_000},
+		{ID: "1123456789abcdef0123456789abcdef", Name: "a.example.test", Port: 8080, Mode: grant.ModeLink, Made: 1_800_000_100},
+	}
+	p := pendingAnswer(qs)
+	if _, err := p.Marshal(); err != nil {
+		t.Fatal(err)
+	}
+	lapse := int64(pending.Lapse / time.Second)
+	if len(p.Requests) != 2 || p.Requests[0].Name != "a.example.test" || p.Requests[0].Expires != 1_800_000_100+lapse ||
+		p.Requests[1].Name != "b.example.test" || p.Requests[1].Mode != "open" {
+		t.Fatalf("%+v", p.Requests)
+	}
+	if e := pendingAnswer(nil); e.Requests == nil || len(e.Requests) != 0 {
+		t.Fatal("an empty answer is not an empty list")
+	}
+}

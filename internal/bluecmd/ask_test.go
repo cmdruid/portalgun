@@ -20,22 +20,29 @@ func registeredAnswer(t *testing.T) []byte {
 	return b
 }
 
-// Proves SPEC §6 and §9: `register` sends the name, port and mode, prints
-// the request on standard output and, on standard error, that the admin
-// must approve it and that it lapses in seven days; the flags may come
-// before or after the name.
-func TestRegisterCommand(t *testing.T) {
-	for _, args := range [][]string{
-		{"register", "a.example.test", "--port", "8080", "--mode", "link"},
-		{"register", "--port", "8080", "--mode", "link", "a.example.test"},
+// Proves SPEC §9 ("Proposed for phase L"): `ask --name <label> --to port:<n>
+// --access public|link` takes the zone from the service's answer to
+// `portals`, sends the one-label name, the port and the mode (public is
+// open), prints the request on standard output and, on standard error, that
+// the admin must approve it and that it lapses in seven days (L-21).
+func TestAskCommand(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		name string
+		mode string
+	}{
+		{[]string{"--name", "a", "--to", "port:8080", "--access", "link"}, "a.example.test", "link"},
+		{[]string{"--access", "public", "--to", "port:8080", "--name", "a"}, "a.example.test", "open"},
+		// Proves SPEC §9 ("Proposed for phase L"): two labels ask for a portal under the wildcard (L-21).
+		{[]string{"--name", "a.w", "--to", "port:8080", "--access", "public"}, "a.w.example.test", "open"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return registeredAnswer(t) })
-		r := runMain(t, append(args, "--socket", path)...)
-		if r.code != 0 || r.stdout != "requested a.example.test: "+registerID+"\n" || r.stderr != registerPending+"\n" {
-			t.Fatalf("%q: exit %d, %q, %q", args, r.code, r.stdout, r.stderr)
+		r := runMain(t, append([]string{"ask"}, append(c.args, "--control", path)...)...)
+		if r.code != 0 || r.stdout != "requested "+c.name+": "+registerID+"\n" || r.stderr != registerPending+"\n" {
+			t.Fatalf("%q: exit %d, %q, %q", c.args, r.code, r.stdout, r.stderr)
 		}
 		g := got()
-		if len(g) != 1 || g[0].Kind != control.RequestRegister || g[0].Name.String() != "a.example.test" || g[0].Port != 8080 || g[0].Mode != "link" {
+		if len(g) != 1 || g[0].Kind != control.RequestRegister || g[0].Name.String() != c.name || g[0].Port != 8080 || g[0].Mode != c.mode {
 			t.Fatalf("sent %+v", g)
 		}
 	}
@@ -44,101 +51,172 @@ func TestRegisterCommand(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 and §9: `register --cancel <name>` sends the withdrawal
-// and prints that the request was withdrawn.
-func TestRegisterCancelCommand(t *testing.T) {
+// Proves SPEC §9 ("Proposed for phase L"): `ask --cancel <label>` takes the
+// same one or two labels, sends the withdrawal and prints that the request
+// was withdrawn (L-21).
+func TestAskCancelCommand(t *testing.T) {
 	b, _ := (&control.Cancelled{Cancelled: true}).Marshal()
-	path, got := stubLinks(t, func(control.Request) []byte { return b })
-	r := runMain(t, "register", "--cancel", "a.example.test", "--socket", path)
-	if r.code != 0 || r.stdout != "request for a.example.test withdrawn\n" || r.stderr != "" {
-		t.Fatalf("exit %d, %q, %q", r.code, r.stdout, r.stderr)
-	}
-	if g := got(); len(g) != 1 || g[0].Kind != control.RequestRegisterCancel || g[0].Name.String() != "a.example.test" {
-		t.Fatalf("sent %+v", g)
+	for _, c := range []struct{ label, name string }{{"a", "a.example.test"}, {"a.w", "a.w.example.test"}} {
+		path, got := stubLinks(t, func(control.Request) []byte { return b })
+		r := runMain(t, "ask", "--cancel", c.label, "--control", path)
+		if r.code != 0 || r.stdout != "request for "+c.name+" withdrawn\n" || r.stderr != "" {
+			t.Fatalf("exit %d, %q, %q", r.code, r.stdout, r.stderr)
+		}
+		if g := got(); len(g) != 1 || g[0].Kind != control.RequestRegisterCancel || g[0].Name.String() != c.name {
+			t.Fatalf("sent %+v", g)
+		}
 	}
 }
 
-// Proves SPEC §6 (Proposed item 10) and §9: --port and --mode must both be
-// given to ask, and neither with --cancel; a port or mode outside what a
-// request carries is a usage error; nothing is sent.
-func TestRegisterUsage(t *testing.T) {
-	n := "a.example.test"
-	for _, args := range [][]string{
-		{"register"},
-		{"register", n},
-		{"register", n, "--port", "8080"},
-		{"register", n, "--mode", "link"},
-		{"register", n, "--port", "8080", "--mode", "static"},
-		{"register", n, "--port", "8080", "--mode", "Link"},
-		{"register", n, "--port", "0", "--mode", "link"},
-		{"register", n, "--port", "65536", "--mode", "link"},
-		{"register", n, "--port", "08080", "--mode", "link"},
-		{"register", n, "--port", "-1", "--mode", "link"},
-		{"register", n, "--port", "SECRET", "--mode", "link"},
-		{"register", n, n, "--port", "8080", "--mode", "link"},
-		{"register", "--cancel"},
-		{"register", "--cancel", n, "--port", "8080"},
-		{"register", "--cancel", n, "--mode", "link"},
-		{"register", "--cancel", n, n},
-		{"register", n, "--port", "8080", "--mode", "link", "--ttl", "1h"},
+// Proves SPEC §9 ("Proposed for phase L"): three labels are refused, as is
+// `--to socket:` and `--access key` or `link+key`, in fixed words that do
+// not repeat the input, and nothing is sent; a service whose answer to
+// `portals` has no zone gets the fixed refusal that says to restart
+// portal-blue (L-21).
+func TestAskRefusedInFixedWords(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		args []string
+		want string
+	}{
+		{"three labels", []string{"--name", "SECRETa.b.c", "--to", "port:8080", "--access", "link"}, "portal-blue: " + askTooManyLabels + "\n"},
+		{"three labels, cancel", []string{"--cancel", "SECRETa.b.c"}, "portal-blue: " + askTooManyLabels + "\n"},
+		{"empty label", []string{"--name", "a.", "--to", "port:8080", "--access", "link"}, "portal-blue: " + askTooManyLabels + "\n"},
+		{"to a socket", []string{"--name", "a", "--to", "socket:SECRET", "--access", "link"}, "portal-blue: " + askNotThisWay + "\n"},
+		{"access key", []string{"--name", "a", "--to", "port:8080", "--access", "key"}, "portal-blue: " + askNotThisWay + "\n"},
+		{"access link+key", []string{"--name", "a", "--to", "port:8080", "--access", "link+key"}, "portal-blue: " + askNotThisWay + "\n"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return nil })
-		r := runMain(t, append(args, "--socket", path)...)
-		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || !strings.HasPrefix(r.stderr, "usage: ") || len(got()) != 0 {
+		r := runMain(t, append([]string{"ask"}, append(c.args, "--control", path)...)...)
+		if r.code != 1 || r.stdout != "" || r.stderr != c.want || strings.Contains(r.stderr, "SECRET") || len(got()) != 0 {
+			t.Errorf("%s: exit %d, %q, %q, sent %d", c.what, r.code, r.stdout, r.stderr, len(got()))
+		}
+	}
+	// No zone in the answer: an older daemon.
+	old, _ := (&control.Names{Tunnel: control.TunnelUp, Names: []control.Name{}}).Marshal()
+	path := sockPath(t)
+	var sent []control.RequestKind
+	s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
+		sent = append(sent, r.Kind)
+		return old
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := runMain(t, "ask", "--name", "a", "--to", "port:8080", "--access", "link", "--control", path)
+	if r.code != 1 || r.stdout != "" || r.stderr != "portal-blue: "+askRestart+"\n" || !strings.Contains(askRestart, "restart portal-blue") {
+		t.Fatalf("no zone: exit %d, %q, %q", r.code, r.stdout, r.stderr)
+	}
+	if len(sent) != 1 || sent[0] != control.RequestNames {
+		t.Fatalf("sent %v; want only the names request", sent)
+	}
+}
+
+// Proves SPEC §9 ("Proposed for phase L") and §6: askPortal makes the
+// name from the label or labels and the zone, and nothing else (L-21).
+func TestAskPortal(t *testing.T) {
+	for _, c := range []struct {
+		arg, zone, want string
+	}{
+		{"a", "example.test", "a.example.test"},
+		{"a.w", "example.test", "a.w.example.test"},
+		{"a.b.c", "example.test", ""},
+		{"", "example.test", ""},
+		{"a", "", ""},
+		{"A", "example.test", ""},
+		{"a b", "example.test", ""},
+		{"-a", "example.test", ""},
+	} {
+		n, ok := askPortal(c.arg, c.zone)
+		if ok != (c.want != "") || (ok && n.String() != c.want) {
+			t.Errorf("askPortal(%q, %q) = %q, %v; want %q", c.arg, c.zone, n.String(), ok, c.want)
+		}
+	}
+}
+
+// Proves SPEC §9 ("Proposed for phase L"): the old forms of `ask`, the old
+// words `--port` and `--mode`, `open` as an access, a missing flag, and
+// extra arguments are usage errors, and nothing is sent (L-20, L-21).
+func TestAskUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"ask"},
+		{"ask", "a"},
+		{"ask", "--name", "a"},
+		{"ask", "--name", "a", "--to", "port:8080"},
+		{"ask", "--name", "a", "--access", "link"},
+		{"ask", "--to", "port:8080", "--access", "link"},
+		{"ask", "--name", "a", "--port", "8080", "--access", "link"},
+		{"ask", "--name", "a", "--to", "port:8080", "--mode", "link"},
+		{"ask", "--name", "a", "--to", "port:8080", "--access", "open"},
+		{"ask", "--name", "a", "--to", "port:8080", "--access", "link,key"},
+		{"ask", "--name", "a", "--to", "port:8080", "--access", "Link"},
+		{"ask", "--name", "a", "--to", "8080", "--access", "link"},
+		{"ask", "--name", "a", "--to", "port:0", "--access", "link"},
+		{"ask", "--name", "a", "--to", "port:65536", "--access", "link"},
+		{"ask", "--name", "a", "--to", "port:08080", "--access", "link"},
+		{"ask", "--name", "a", "--to", "port:-1", "--access", "link"},
+		{"ask", "--name", "a", "--to", "port:SECRET", "--access", "link"},
+		{"ask", "--name", "a", "--to", "tcp:8080", "--access", "link"},
+		{"ask", "--name", "a", "--to", "port:8080", "--access", "link", "a"},
+		{"ask", "--cancel"},
+		{"ask", "--cancel", "a", "--to", "port:8080"},
+		{"ask", "--cancel", "a", "--access", "link"},
+		{"ask", "--cancel", "a", "--name", "a"},
+		{"ask", "--cancel", "a", "a"},
+		{"ask", "--name", "a", "--to", "port:8080", "--access", "link", "--ttl", "1h"},
+		{"ask", "--name", "a", "--to", "port:8080", "--access", "link", "--socket", "x"},
+	} {
+		path, got := stubLinks(t, func(control.Request) []byte { return nil })
+		r := runMain(t, append(args, "--control", path)...)
+		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || r.stderr != "usage: "+formsAsk+"\n" || len(got()) != 0 {
 			t.Errorf("%q: exit %d, stderr %q, sent %d", args, r.code, r.stderr, len(got()))
 		}
 	}
-	for _, u := range []string{"portal-blue register <name> --port <port> --mode <open|link>", "portal-blue register --cancel <name>"} {
+	for _, u := range []string{"portal-blue ask --name <label>[.<wildcard-label>] --to port:<n> --access public|link", "portal-blue ask --cancel <label>"} {
 		if !strings.Contains(usageLine, u) {
 			t.Errorf("the usage text lacks %q", u)
 		}
 	}
-	// Proves SPEC §9: a name that is not valid is refused before anything is sent, and not repeated.
-	path, got := stubLinks(t, func(control.Request) []byte { return nil })
-	r := runMain(t, "register", "SECRET..test", "--port", "8080", "--mode", "open", "--socket", path)
-	if r.code != 1 || r.stderr != "portal-blue: the name is not a valid name\n" || len(got()) != 0 {
-		t.Fatalf("bad name: exit %d, %q", r.code, r.stderr)
-	}
 }
 
-// Proves SPEC §6 and §9: each refusal of `register` and `register
-// --cancel` is a fixed sentence, exit 1, nothing on standard output; "port
-// not yours" says plainly that only the account whose service listens on
-// the port can ask.
-func TestRegisterRefusals(t *testing.T) {
+// Proves SPEC §6 and §9: each refusal of `ask` and `ask --cancel` is a
+// fixed sentence, exit 1, nothing on standard output; "port not yours" says
+// plainly that only the account whose service listens on the port can ask.
+func TestAskRefusals(t *testing.T) {
 	for _, c := range []struct {
 		reason string
 		cancel bool
 		want   string
 	}{
 		{control.ReasonPortNotYours, false, "portal-blue: " + registerPortNotMe + "\n"},
-		{control.ReasonNotAllowed, false, "portal-blue: this account may not ask for a name: root, nobody, the service's own account and an account without exactly one entry in the account file cannot\n"},
+		{control.ReasonNotAllowed, false, "portal-blue: this account may not ask for a portal: root, nobody, the service's own account and an account without exactly one entry in the account file cannot\n"},
 		{control.ReasonPortNotAllowed, false, "portal-blue: the port must be from 1024 to 65535: a privileged port cannot be asked for\n"},
-		{control.ReasonNameNotAllowed, false, "portal-blue: that name cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the machine already has\n"},
-		{control.ReasonNameAskedFor, false, "portal-blue: that name has already been asked for, and the request is pending\n"},
+		{control.ReasonNameNotAllowed, false, "portal-blue: that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a portal the machine already has\n"},
+		{control.ReasonNameAskedFor, false, "portal-blue: that portal has already been asked for, and the request is pending\n"},
 		{control.ReasonTooManyRequests, false, "portal-blue: too many requests are pending: at most four for an account and sixteen in all\n"},
 		{control.ReasonNotSaved, false, "portal-blue: the service could not save the request, so none was made\n"},
-		{control.ReasonNoSuchRequest, true, "portal-blue: this account has no pending request for that name\n"},
+		{control.ReasonNoSuchRequest, true, "portal-blue: this account has no pending request for that portal\n"},
 		{control.ReasonNotSaved, true, "portal-blue: the service could not save the withdrawal, so the request is still pending\n"},
 		{control.ReasonNotAdmitted, false, "portal-blue: the service refused: caller not admitted\n"},
 	} {
 		b := refusalBytes(t, c.reason)
 		path, _ := stubLinks(t, func(control.Request) []byte { return b })
-		args := []string{"register", "a.example.test", "--port", "8080", "--mode", "open", "--socket", path}
+		args := []string{"ask", "--name", "a", "--to", "port:8080", "--access", "public", "--control", path}
 		if c.cancel {
-			args = []string{"register", "--cancel", "a.example.test", "--socket", path}
+			args = []string{"ask", "--cancel", "a", "--control", path}
 		}
 		r := runMain(t, args...)
 		if r.code != 1 || r.stdout != "" || r.stderr != c.want {
 			t.Errorf("%s: exit %d, %q, %q", c.reason, r.code, r.stdout, r.stderr)
 		}
 	}
-	if !strings.Contains(registerPortNotMe, "only the account whose service takes connections on that port can ask for a name for it") {
+	if !strings.Contains(registerPortNotMe, "only the account whose service takes connections on that port can ask for a portal for it") {
 		t.Fatal("the sentence for a port not the caller's does not say who may ask")
 	}
 	// Proves SPEC §10: an answer of the wrong kind is not taken for success.
 	path, _ := stubLinks(t, func(control.Request) []byte { return []byte(`{"cancelled":true}`) })
-	if r := runMain(t, "register", "a.example.test", "--port", "8080", "--mode", "open", "--socket", path); r.code != 1 || r.stdout != "" {
+	if r := runMain(t, "ask", "--name", "a", "--to", "port:8080", "--access", "public", "--control", path); r.code != 1 || r.stdout != "" {
 		t.Fatalf("a wrong answer: exit %d, %q", r.code, r.stdout)
 	}
 }

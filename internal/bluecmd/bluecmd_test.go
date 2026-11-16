@@ -109,7 +109,7 @@ func sockPath(t *testing.T) string {
 	return filepath.Join(dir, "control.sock")
 }
 
-// Proves SPEC §4 "Pairing" step 2 and §9: `portal-blue init <invite>
+// Proves SPEC §4 "Pairing" step 2 and §9: `portal-blue setup <invite>
 // --agree-tos` makes the keys and the account and prints one pairing
 // string; the invite may follow the flags; run again it prints the same
 // string; the roots file is remembered for `run`.
@@ -118,7 +118,7 @@ func TestInitPrintsPairingString(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	invite := newInvite(t)
 	roots := pebbleRoots(t)
-	r := runMain(t, "init", invite, "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots, "--caa-identity", "ca.example.test")
+	r := runMain(t, "setup", invite, "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots, "--caa-identity", "ca.example.test")
 	if r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
@@ -133,9 +133,9 @@ func TestInitPrintsPairingString(t *testing.T) {
 		t.Fatalf("authority %q", pair.Authority)
 	}
 
-	again := runMain(t, "init", "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots, invite)
+	again := runMain(t, "setup", "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots, invite)
 	if again.code != 0 || again.stdout != r.stdout {
-		t.Fatalf("second init: exit %d, same output %v: %s", again.code, again.stdout == r.stdout, again.stderr)
+		t.Fatalf("second setup: exit %d, same output %v: %s", again.code, again.stdout == r.stdout, again.stderr)
 	}
 
 	dir, err := state.Open(stateDir)
@@ -150,19 +150,19 @@ func TestInitPrintsPairingString(t *testing.T) {
 		t.Fatalf("config %+v", cfg)
 	}
 
-	// Proves SPEC §9 (Proposed, `portal-blue init`): another invite is
+	// Proves SPEC §9 (Proposed, `portal-blue setup`): another invite is
 	// refused, with a fixed line.
-	other := runMain(t, "init", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots)
+	other := runMain(t, "setup", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots)
 	if other.code == 0 || other.stdout != "" || !strings.Contains(other.stderr, "another invite") {
 		t.Fatalf("other invite: exit %d, stderr %q", other.code, other.stderr)
 	}
 }
 
-// Proves SPEC §4 "Pairing" step 2: without --agree-tos, init opens no
+// Proves SPEC §4 "Pairing" step 2: without --agree-tos, setup opens no
 // account and makes no key.
 func TestInitNeedsAgreement(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
-	r := runMain(t, "init", newInvite(t), "--state", stateDir, "--authority", "https://127.0.0.1:1/dir")
+	r := runMain(t, "setup", newInvite(t), "--state", stateDir, "--authority", "https://127.0.0.1:1/dir")
 	if r.code == 0 || r.stdout != "" {
 		t.Fatalf("exit %d, stdout %q", r.code, r.stdout)
 	}
@@ -180,7 +180,7 @@ func TestInitMangledInvite(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	invite := newInvite(t)
 	mangled := invite[:len(invite)-6] + "SECRET"
-	r := runMain(t, "init", mangled, "--agree-tos", "--state", stateDir)
+	r := runMain(t, "setup", mangled, "--agree-tos", "--state", stateDir)
 	if r.code == 0 || r.stdout != "" {
 		t.Fatalf("exit %d", r.code)
 	}
@@ -199,13 +199,13 @@ func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{},
 		{"SECRET-command"},
-		{"init", "--SECRET-flag", "x"},
-		{"init", "--agree-tos"},
-		{"init", "a", "b", "--agree-tos"},
-		{"init", "x", "--authority", "https://ca.example.test/", "--staging", "--agree-tos"},
+		{"setup", "--SECRET-flag", "x"},
+		{"setup", "--agree-tos"},
+		{"setup", "a", "b", "--agree-tos"},
+		{"setup", "x", "--authority", "https://ca.example.test/", "--staging", "--agree-tos"},
 		{"run", "SECRET-arg"},
 		{"run", "--dial", "SECRET host:1"},
-		{"names", "--socket"},
+		{"portals", "--control"},
 	} {
 		r := runMain(t, args...)
 		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || !strings.HasPrefix(r.stderr, "usage: ") {
@@ -221,38 +221,129 @@ func stubNames() *control.Names {
 		Names: []control.Name{
 			{Name: "app.example.test", Mode: "open", Port: 8080, Served: true, Certificate: control.CertificateValid, Expires: 1_800_518_400},
 			{Name: "wiki.example.test", Mode: "link", Port: 8081, Certificate: control.CertificateNone},
+			{Name: "zdoorzdoorzdoorzdoorzdoorz.example.test", Mode: "link,key", Socket: "hidden", Certificate: control.CertificateNone, Unlisted: true},
 		},
+		Zone: "example.test",
 	}
 }
 
-// Proves SPEC §9: `portal-blue names` asks the service over its control
-// socket and prints the tunnel's state, the grant and each name.
-func TestNamesPrintsTable(t *testing.T) {
+// Proves SPEC §9 ("Proposed for phase L"): `portal-blue portals` asks the
+// service over its control socket and prints the tunnel's state, the grant
+// and each portal, with the column headed ACCESS and the access words
+// public and link+key, an unlisted portal marked as such, and nothing after
+// the table when the caller has no pending request (L-23).
+func TestPortalsPrintsTable(t *testing.T) {
 	path := sockPath(t)
-	s, err := control.Listen(control.Config{Path: path, Handler: func(control.Caller, control.Request) []byte {
-		b, _ := stubNames().Marshal()
-		return b
+	s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
+		switch r.Kind {
+		case control.RequestNames:
+			b, _ := stubNames().Marshal()
+			return b
+		case control.RequestPending:
+			b, _ := (&control.Pending{Requests: []control.PendingInfo{}}).Marshal()
+			return b
+		}
+		return nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	r := runMain(t, "names", "--socket", path)
+	r := runMain(t, "portals", "--control", path)
 	if r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
-	for _, want := range []string{"tunnel  up", "serial 7", "app.example.test", "valid until 2027-01-21T", "wiki.example.test", "link", "8081", "none"} {
-		if !strings.Contains(r.stdout, want) {
+	flat := strings.Join(strings.Fields(r.stdout), " ")
+	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE",
+		"app.example.test public 8080 yes valid until 2027-01-21T", "wiki.example.test link 8081 no none",
+		"(unlisted) link+key socket hidden no none"} {
+		if !strings.Contains(flat, want) {
 			t.Fatalf("output lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	for _, old := range []string{"MODE", " open ", "link,key"} {
+		if strings.Contains(r.stdout, old) {
+			t.Fatalf("output holds the old word %q:\n%s", old, r.stdout)
+		}
+	}
+	if strings.Contains(r.stdout, "requests") {
+		t.Fatalf("no request is pending, but output has a requests part:\n%s", r.stdout)
+	}
+}
+
+// Proves SPEC §9 ("Proposed for phase L"): after the portals, `portals`
+// prints the caller's own pending requests with the portal, the access
+// word, the destination and when each lapses (L-23); an older daemon that
+// does not understand the request leaves the output as the table alone.
+func TestPortalsPendingRequests(t *testing.T) {
+	two, _ := (&control.Pending{Requests: []control.PendingInfo{
+		{Name: "a.example.test", Port: 8080, Mode: control.ModeOpen, Expires: 1_800_604_800},
+		{Name: "b.a.example.test", Port: 8081, Mode: control.ModeLink, Expires: 1_800_604_801},
+	}}).Marshal()
+	older, _ := (&control.Refusal{Refused: control.ReasonNotUnderstood}).Marshal()
+	for _, c := range []struct {
+		what    string
+		pending []byte
+		want    []string
+		without string
+	}{
+		{"two pending", two, []string{"requests", "PORTAL ACCESS DESTINATION LAPSES", "a.example.test public 8080 2027-01-22T", "b.a.example.test link 8081 2027-01-22T"}, ""},
+		{"older daemon", older, nil, "requests"},
+	} {
+		path := sockPath(t)
+		s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
+			if r.Kind == control.RequestPending {
+				return c.pending
+			}
+			b, _ := stubNames().Marshal()
+			return b
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := runMain(t, "portals", "--control", path)
+		s.Close()
+		if r.code != 0 {
+			t.Fatalf("%s: exit %d: %s", c.what, r.code, r.stderr)
+		}
+		flat := strings.Join(strings.Fields(r.stdout), " ")
+		for _, w := range c.want {
+			if !strings.Contains(flat, w) {
+				t.Errorf("%s: output lacks %q:\n%s", c.what, w, r.stdout)
+			}
+		}
+		if c.without != "" && strings.Contains(r.stdout, c.without) {
+			t.Errorf("%s: output holds %q:\n%s", c.what, c.without, r.stdout)
 		}
 	}
 }
 
-// Proves SPEC §9: `portal-blue names` with no service prints a fixed line
+// Proves SPEC §9 ("Proposed for phase L"): the access words an operator
+// reads and types are public, link, key and link+key; open and link,key are
+// not words of the commands (L-7 and the table of words).
+func TestAccessWords(t *testing.T) {
+	for _, c := range []struct{ mode, word string }{
+		{control.ModeOpen, "public"}, {control.ModeLink, "link"}, {control.ModeKey, "key"}, {control.ModeLinkKey, "link+key"},
+	} {
+		if got := accessWord(c.mode); got != c.word {
+			t.Errorf("accessWord(%q) = %q; want %q", c.mode, got, c.word)
+		}
+		if m, ok := accessMode(c.word); !ok || m != c.mode {
+			t.Errorf("accessMode(%q) = %q, %v", c.word, m, ok)
+		}
+	}
+	for _, w := range []string{"open", "link,key", "", "Public", "public ", "static"} {
+		if _, ok := accessMode(w); ok {
+			t.Errorf("accessMode(%q) accepted", w)
+		}
+	}
+}
+
+// Proves SPEC §9: `portal-blue portals` with no service prints a fixed line
 // and exits non-zero.
 func TestNamesNoService(t *testing.T) {
 	path := sockPath(t)
-	r := runMain(t, "names", "--socket", path)
+	r := runMain(t, "portals", "--control", path)
 	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "not running") || strings.Contains(r.stderr, path) {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -262,8 +353,8 @@ func TestNamesNoService(t *testing.T) {
 // up exits non-zero with a fixed line, and makes no directory.
 func TestRunNotInitialised(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "state")
-	r := runMain(t, "run", "--state", missing, "--socket", sockPath(t))
-	if r.code != 1 || !strings.Contains(r.stderr, "run init") || strings.Contains(r.stderr, missing) {
+	r := runMain(t, "run", "--state", missing, "--control", sockPath(t))
+	if r.code != 1 || !strings.Contains(r.stderr, "run setup") || strings.Contains(r.stderr, missing) {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
 	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
@@ -273,8 +364,8 @@ func TestRunNotInitialised(t *testing.T) {
 	if err := os.Mkdir(empty, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r = runMain(t, "run", "--state", empty, "--socket", sockPath(t))
-	if r.code != 1 || !strings.Contains(r.stderr, "run init") {
+	r = runMain(t, "run", "--state", empty, "--control", sockPath(t))
+	if r.code != 1 || !strings.Contains(r.stderr, "run setup") {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
 }
@@ -295,7 +386,7 @@ func TestRunAlarmProgramRefused(t *testing.T) {
 	for _, prog := range []string{open, "alarm-relative", filepath.Join(dir, "missing")} {
 		missing := filepath.Join(t.TempDir(), "state")
 		sock := sockPath(t)
-		r := runMain(t, "run", "--state", missing, "--socket", sock, "--alarm", prog)
+		r := runMain(t, "run", "--state", missing, "--control", sock, "--alarm", prog)
 		if r.code != 1 || !strings.Contains(r.stderr, "portal-blue: the alarm program cannot be used") || strings.Contains(r.stderr, prog) {
 			t.Fatalf("%s: exit %d, stderr %q", prog, r.code, r.stderr)
 		}
@@ -320,8 +411,8 @@ func TestRunAlarmProgramRefused(t *testing.T) {
 func TestRunServesControlSocket(t *testing.T) {
 	p := startPebble(t)
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if r := runMain(t, "init", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
-		t.Fatalf("init: exit %d: %s", r.code, r.stderr)
+	if r := runMain(t, "setup", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
+		t.Fatalf("setup: exit %d: %s", r.code, r.stderr)
 	}
 
 	// A red that accepts and never answers: the tunnel stays down.
@@ -357,12 +448,12 @@ func TestRunServesControlSocket(t *testing.T) {
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--socket", path, "--dial", silent.Addr().String()}, strings.NewReader(""), &out, &errb)
+		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--control", path, "--dial", silent.Addr().String()}, strings.NewReader(""), &out, &errb)
 	}()
 
 	var names result
 	testutil.Eventually(t, within, "names answers", func() bool {
-		names = runMain(t, "names", "--socket", path)
+		names = runMain(t, "portals", "--control", path)
 		return names.code == 0
 	})
 	if !strings.Contains(names.stdout, "tunnel  down") || !strings.Contains(names.stdout, "grant   none") {
@@ -397,8 +488,8 @@ func TestRunServesControlSocket(t *testing.T) {
 func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 	p := startPebble(t)
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if r := runMain(t, "init", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
-		t.Fatalf("init: exit %d: %s", r.code, r.stderr)
+	if r := runMain(t, "setup", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
+		t.Fatalf("setup: exit %d: %s", r.code, r.stderr)
 	}
 	// An address where nothing listens.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -414,7 +505,7 @@ func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--socket", path, "--dial", addr}, strings.NewReader(""), &out, &errb)
+		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--control", path, "--dial", addr}, strings.NewReader(""), &out, &errb)
 	}()
 
 	testutil.Eventually(t, within, "three attempts to reach red", func() bool {
@@ -425,7 +516,7 @@ func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 		t.Fatalf("run exited with %d while red could not be reached: %s", code, errb.String())
 	default:
 	}
-	names := runMain(t, "names", "--socket", path)
+	names := runMain(t, "portals", "--control", path)
 	if names.code != 0 || !strings.Contains(names.stdout, "tunnel  down") {
 		t.Fatalf("names: exit %d:\n%s", names.code, names.stdout)
 	}

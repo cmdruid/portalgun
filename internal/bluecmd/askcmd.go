@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/control"
@@ -13,31 +14,39 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// The lines of `register` (SPEC §6, "A name's account").
+// The lines of `ask` (SPEC §6, "A name's account").
 const (
-	registerPending   = "the admin must approve this request before the name is served; it lapses in seven days unless approved or withdrawn first"
+	registerPending   = "the admin must approve this request before the portal is served; it lapses in seven days unless approved or withdrawn first"
 	cancelNotSaved    = "the service could not save the withdrawal, so the request is still pending"
 	registerNotSaved  = "the service could not save the request, so none was made"
-	registerPortNotMe = "only the account whose service takes connections on that port can ask for a name for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's"
+	registerPortNotMe = "only the account whose service takes connections on that port can ask for a portal for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's"
 )
 
-// registerRefusal is the line `register` prints for a refusal.
+// The fixed refusals of `ask` that are not the service's (phase L, L-21).
+const (
+	askNotThisWay    = "that is not asked for this way yet: ask the admin to open it"
+	askTooManyLabels = "--name and --cancel take one label, or two for a portal under the wildcard"
+	askRestart       = "the service does not say its zone, so it is an older version: restart portal-blue (systemctl restart portal-blue) and ask again"
+	askNotValid      = "that is not a valid portal"
+)
+
+// registerRefusal is the line `ask` prints for a refusal.
 func registerRefusal(reason string, cancel bool) string {
 	switch reason {
 	case control.ReasonNotAllowed:
-		return "this account may not ask for a name: root, nobody, the service's own account and an account without exactly one entry in the account file cannot"
+		return "this account may not ask for a portal: root, nobody, the service's own account and an account without exactly one entry in the account file cannot"
 	case control.ReasonPortNotYours:
 		return registerPortNotMe
 	case control.ReasonPortNotAllowed:
 		return "the port must be from 1024 to 65535: a privileged port cannot be asked for"
 	case control.ReasonNameNotAllowed:
-		return "that name cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the machine already has"
+		return "that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a portal the machine already has"
 	case control.ReasonNameAskedFor:
-		return "that name has already been asked for, and the request is pending"
+		return "that portal has already been asked for, and the request is pending"
 	case control.ReasonTooManyRequests:
 		return "too many requests are pending: at most four for an account and sixteen in all"
 	case control.ReasonNoSuchRequest:
-		return "this account has no pending request for that name"
+		return "this account has no pending request for that portal"
 	case control.ReasonNotSaved:
 		if cancel {
 			return cancelNotSaved
@@ -57,47 +66,107 @@ func parsePort(s string) (int, bool) {
 	return int(n), true
 }
 
-// cmdRegister is `portal-blue register <name> --port <port> --mode
-// <open|link>`, which asks the service for a name for a service this
-// account runs, and `portal-blue register --cancel <name>`, which withdraws
-// that request. --port and --mode must both be given to ask, and neither
-// to withdraw.
-func cmdRegister(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fl := newFlags("register")
-	socket := fl.String("socket", DefaultSocket, "")
-	portFlag := fl.String("port", "", "")
-	modeFlag := fl.String("mode", "", "")
-	cancel := fl.Bool("cancel", false, "")
-	pos, err := parseInterleaved(fl, args)
-	if err != nil || len(pos) != 1 {
-		return usage(stderr)
+// askLabels says whether arg is one label or two labels joined by a dot,
+// none empty: what `ask` takes for a portal (the zone is the service's).
+// It does not judge the labels themselves.
+func askLabels(arg string) bool {
+	parts := strings.Split(arg, ".")
+	if len(parts) > 2 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// askPortal is the portal that `ask` asks for: arg, one or two labels, and
+// the zone. ok is false if the whole is not a valid name in its one
+// spelling. It is a pure function.
+func askPortal(arg, zone string) (names.Name, bool) {
+	if !askLabels(arg) || zone == "" {
+		return names.Name{}, false
+	}
+	full := arg + "." + zone
+	n, err := names.Parse(full)
+	if err != nil || n.String() != full {
+		return names.Name{}, false
+	}
+	return n, true
+}
+
+// cmdAsk is `portal-blue ask --name <label> --to port:<n> --access
+// public|link`, which asks the service for a portal for a service this
+// account runs, and `portal-blue ask --cancel <label>`, which withdraws
+// that request. The label is one, or two for a portal under the wildcard;
+// the zone is the service's. --to and --access must both be given with
+// --name, and neither with --cancel.
+func cmdAsk(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("ask")
+	socket := fl.String("control", DefaultSocket, "")
+	nameFlag := fl.String("name", "", "")
+	toFlag := fl.String("to", "", "")
+	accessFlag := fl.String("access", "", "")
+	cancelFlag := fl.String("cancel", "", "")
+	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
+		return usageOf(stderr, "ask")
 	}
 	given := map[string]bool{}
 	fl.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	port := 0
-	if *cancel {
-		if given["port"] || given["mode"] {
-			return usage(stderr)
+	cancel := given["cancel"]
+	port, mode, label := 0, "", *nameFlag
+	if cancel {
+		if given["name"] || given["to"] || given["access"] {
+			return usageOf(stderr, "ask")
 		}
+		label = *cancelFlag
 	} else {
+		if !given["name"] || !given["to"] || !given["access"] {
+			return usageOf(stderr, "ask")
+		}
+		if strings.HasPrefix(*toFlag, "socket:") {
+			return fail(stderr, askNotThisWay)
+		}
+		rest, isPort := strings.CutPrefix(*toFlag, "port:")
 		var ok bool
-		if port, ok = parsePort(*portFlag); !ok || (*modeFlag != control.ModeOpen && *modeFlag != control.ModeLink) {
-			return usage(stderr)
+		if port, ok = parsePort(rest); !isPort || !ok {
+			return usageOf(stderr, "ask")
+		}
+		if mode, ok = accessMode(*accessFlag); !ok {
+			return usageOf(stderr, "ask")
+		}
+		if mode != control.ModeOpen && mode != control.ModeLink {
+			return fail(stderr, askNotThisWay)
 		}
 	}
-	n, err := names.Parse(pos[0])
-	if err != nil {
-		return fail(stderr, "the name is not a valid name")
+	if label == "" {
+		return usageOf(stderr, "ask")
+	}
+	if !askLabels(label) {
+		return fail(stderr, askTooManyLabels)
+	}
+	list, code := fetchPortals(ctx, *socket, stderr)
+	if code >= 0 {
+		return code
+	}
+	if list.Zone == "" {
+		return fail(stderr, askRestart)
+	}
+	n, ok := askPortal(label, list.Zone)
+	if !ok {
+		return fail(stderr, askNotValid)
 	}
 	request := control.RegisterCancelRequest(n)
-	if !*cancel {
-		request = control.RegisterRequest(n, port, *modeFlag)
+	if !cancel {
+		request = control.RegisterRequest(n, port, mode)
 	}
 	out, code := callLink(ctx, *socket, request, stderr)
 	if code >= 0 {
 		return code
 	}
-	if *cancel {
+	if cancel {
 		if _, err := control.ParseCancelled(out); err != nil {
 			return answerFailed(out, true, stderr)
 		}

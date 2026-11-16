@@ -10,16 +10,16 @@ import (
 	"github.com/cmdruid/portalgun/internal/blue"
 )
 
-// The lines wildcard-authority prints on standard error.
+// The lines wildcard-issuer prints on standard error.
 const (
-	wildcardStagingRefused = "the second authority is for a production certificate; --staging is refused here, and the names other than the wildcard keep the authority chosen at init"
+	wildcardStagingRefused = "the second authority is for a production certificate; --staging is refused here, and the names other than the wildcard keep the authority chosen at setup"
 	wildcardTermsLine      = "the second authority's terms of service: "
 	wildcardNoTerms        = "the second authority's directory gives no terms of service address that can be shown"
-	wildcardNextAdmin      = "on the admin host, give the line above to: portalgun blue wildcard-account <blue> --account <line>"
+	wildcardNextAdmin      = "on the admin host, give the line above to: portalgun machine issuer-account <machine> <line>"
 	wildcardNextRestart    = "then restart the service (systemctl restart portal-blue) so that it loads the second account"
 )
 
-// cmdWildcardAuthority is `portal-blue wildcard-authority` (SPEC §6, "The
+// cmdWildcardIssuer is `portal-blue wildcard-issuer` (SPEC §6, "The
 // consumer's certificate"): it opens the machine's second certificate
 // account, at a second authority, under which the admin may have the
 // machine's wildcard certificate issued, and prints the line that carries it
@@ -29,8 +29,8 @@ const (
 // It reads the second authority's directory and prints the address of its
 // terms of service on standard error, then requires --agree-tos, then opens
 // the account (blue.SetupWildcard). Run again, it prints the same line.
-func cmdWildcardAuthority(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fl := newFlags("wildcard-authority")
+func cmdWildcardIssuer(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := newFlags("wildcard-issuer")
 	agree := fl.Bool("agree-tos", false, "")
 	stateDir := fl.String("state", DefaultState, "")
 	production := fl.Bool("production", false, "")
@@ -40,14 +40,14 @@ func cmdWildcardAuthority(ctx context.Context, args []string, stdout, stderr io.
 	caa := fl.String("caa-identity", "", "")
 	prof := fl.String("profile", "", "")
 	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
-		return usage(stderr)
+		return usageOf(stderr, "wildcard-issuer")
 	}
 	if *staging {
 		return fail(stderr, wildcardStagingRefused)
 	}
 	if *production == (*authority != "") {
 		// Exactly one of the two.
-		return usage(stderr)
+		return usageOf(stderr, "wildcard-issuer")
 	}
 	dirURL := ProductionCA
 	if *authority != "" {
@@ -96,11 +96,11 @@ func cmdWildcardAuthority(ctx context.Context, args []string, stdout, stderr io.
 		CAAIdentity:        *caa,
 	})
 	if err != nil {
-		return fail(stderr, message(err, "wildcard-authority failed"))
+		return fail(stderr, message(err, "wildcard-issuer failed"))
 	}
 	text, err := line.Encode()
 	if err != nil {
-		return fail(stderr, "wildcard-authority failed")
+		return fail(stderr, "wildcard-issuer failed")
 	}
 	fmt.Fprintln(stdout, text)
 	fmt.Fprintln(stderr, wildcardNextAdmin)

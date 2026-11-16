@@ -11,7 +11,6 @@ import (
 	"strconv"
 
 	"github.com/cmdruid/portalgun/internal/control"
-	"github.com/cmdruid/portalgun/internal/names"
 )
 
 const (
@@ -99,17 +98,17 @@ func payloadCarried(p string) bool {
 func linkRefusal(reason string) string {
 	switch reason {
 	case control.ReasonNotAllowed:
-		return "this account may not manage links for that name"
+		return "this account may not manage links for that portal"
 	case control.ReasonNotLinkName:
-		return "that name is not a link name in force"
+		return "that portal does not have link access in force"
 	case control.ReasonNotSaved:
 		return "the service could not save the link, so none was made"
 	case control.ReasonOptionsNotAllowed:
 		return "the service refused the options: --ttl and --session at most 7d, --uses at most 10, --idle at most --session, --payload at most 1024 bytes of printable ASCII not beginning or ending with a space"
 	case control.ReasonTooManyLinks:
-		return "the name has the most links it may have; revoke one first"
+		return "the portal has the most links it may have; revoke one first"
 	case control.ReasonNoSuchLink:
-		return "the name has no link with that identifier"
+		return "the portal has no link with that identifier"
 	}
 	return "the service refused: " + clean(reason)
 }
@@ -177,14 +176,30 @@ func readPayload(path string, stdin io.Reader) (string, bool) {
 	return string(b), true
 }
 
-// cmdLinkNew is `portal-blue link new <name>`: it asks the service for a
+// cmdLink dispatches `portal-blue link new|list|revoke`.
+func cmdLink(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		return usageOf(stderr, "link")
+	}
+	switch args[0] {
+	case "new":
+		return cmdLinkNew(ctx, args[1:], stdin, stdout, stderr)
+	case "list":
+		return cmdLinkList(ctx, args[1:], stdout, stderr)
+	case "revoke":
+		return cmdLinkRevoke(ctx, args[1:], stdout, stderr)
+	}
+	return usageOf(stderr, "link")
+}
+
+// cmdLinkNew is `portal-blue link new <portal>`: it asks the service for a
 // link and prints it alone on standard output, and its identifier and
 // expiry on standard error. The answer is checked as hostile input: the
 // link must be exactly the one form for the name asked for. The payload is
 // --payload, or the content of --payload-file (readPayload), never both.
 func cmdLinkNew(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fl := newFlags("link new")
-	socket := fl.String("socket", DefaultSocket, "")
+	socket := fl.String("control", DefaultSocket, "")
 	ttlFlag := fl.String("ttl", "24h", "")
 	usesFlag := fl.String("uses", "1", "")
 	sessionFlag := fl.String("session", "12h", "")
@@ -193,18 +208,18 @@ func cmdLinkNew(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	payloadFile := fl.String("payload-file", "", "")
 	pos, err := parseWithOne(fl, args)
 	if err != nil || len(pos) != 1 {
-		return usage(stderr)
+		return usageOf(stderr, "link")
 	}
 	given := map[string]bool{}
 	fl.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	if given["payload"] && given["payload-file"] {
-		return usage(stderr)
+		return usageOf(stderr, "link")
 	}
 	ttl, ok1 := parseDuration(*ttlFlag)
 	uses, ok2 := parseCount(*usesFlag)
 	session, ok3 := parseDuration(*sessionFlag)
 	if !ok1 || !ok2 || !ok3 {
-		return usage(stderr)
+		return usageOf(stderr, "link")
 	}
 	idle := int64(defaultIdle)
 	if session < idle {
@@ -213,7 +228,7 @@ func cmdLinkNew(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	if *idleFlag != "" {
 		var ok bool
 		if idle, ok = parseDuration(*idleFlag); !ok {
-			return usage(stderr)
+			return usageOf(stderr, "link")
 		}
 	}
 	if given["payload-file"] {
@@ -228,9 +243,9 @@ func cmdLinkNew(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		fmt.Fprintln(stderr, programName+": the payload must be at most 1024 bytes of printable ASCII")
 		return exitUsage
 	}
-	n, err := names.Parse(pos[0])
-	if err != nil {
-		return fail(stderr, "the name is not a valid name")
+	n, code := portalArgument(ctx, *socket, pos[0], false, stderr)
+	if code >= 0 {
+		return code
 	}
 	out, code := callLink(ctx, *socket, control.LinkNewRequest(n, ttl, uses, session, idle, *payload), stderr)
 	if code >= 0 {
@@ -248,18 +263,18 @@ func cmdLinkNew(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	return exitOK
 }
 
-// cmdLinkList is `portal-blue link list <name>`: one tab-separated line
+// cmdLinkList is `portal-blue link list <portal>`: one tab-separated line
 // for each link, then one for each session, in the service's order.
 func cmdLinkList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("link list")
-	socket := fl.String("socket", DefaultSocket, "")
+	socket := fl.String("control", DefaultSocket, "")
 	pos, err := parseWithOne(fl, args)
 	if err != nil || len(pos) != 1 {
-		return usage(stderr)
+		return usageOf(stderr, "link")
 	}
-	n, err := names.Parse(pos[0])
-	if err != nil {
-		return fail(stderr, "the name is not a valid name")
+	n, code := portalArgument(ctx, *socket, pos[0], false, stderr)
+	if code >= 0 {
+		return code
 	}
 	out, code := callLink(ctx, *socket, control.LinkListRequest(n), stderr)
 	if code >= 0 {
@@ -296,21 +311,21 @@ func validID(s string) bool {
 	return true
 }
 
-// cmdLinkRevoke is `portal-blue link revoke <name> <id>|--all`.
+// cmdLinkRevoke is `portal-blue link revoke <portal> <id>|--all`.
 func cmdLinkRevoke(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("link revoke")
-	socket := fl.String("socket", DefaultSocket, "")
+	socket := fl.String("control", DefaultSocket, "")
 	all := fl.Bool("all", false, "")
 	pos, err := parseInterleaved(fl, args)
 	if err != nil || len(pos) < 1 || len(pos) > 2 || (len(pos) == 2) == *all {
-		return usage(stderr)
+		return usageOf(stderr, "link")
 	}
 	if !*all && !validID(pos[1]) {
-		return usage(stderr)
+		return usageOf(stderr, "link")
 	}
-	n, err := names.Parse(pos[0])
-	if err != nil {
-		return fail(stderr, "the name is not a valid name")
+	n, code := portalArgument(ctx, *socket, pos[0], *all, stderr)
+	if code >= 0 {
+		return code
 	}
 	request := control.LinkRevokeAllRequest(n)
 	if !*all {

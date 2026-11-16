@@ -2,9 +2,10 @@
 // socket"): a Unix socket on which a caller sends one request and receives
 // one answer. It knows nothing about blue: the service gives it a handler.
 //
-// Thirteen requests exist (the last four are key-new, key-list,
-// key-revoke and key-revoke-all, for a name's keys): names; link-new, which asks for a magic link for
-// one name with the link's options; link-list, link-revoke and
+// Fourteen requests exist (key-new, key-list, key-revoke and key-revoke-all
+// are for a name's keys; pending is for the caller's own pending requests):
+// names; link-new, which asks for a magic link for one name with the link's
+// options; link-list, link-revoke and
 // link-revoke-all (SPEC §6, "Making a link"); register and
 // register-cancel, which ask for a name for a service the caller runs and
 // withdraw that request (SPEC §6, "A name's account"); and map and unmap,

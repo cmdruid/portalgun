@@ -19,13 +19,13 @@ func TestMapCommand(t *testing.T) {
 	b, _ := (&control.Mapped{Mapped: true}).Marshal()
 	for _, args := range [][]string{
 		{"map", randomName, "20001"},
-		{"map", randomName, "20001", "--socket"},
+		{"map", randomName, "20001", "--control"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return b })
-		if args[len(args)-1] == "--socket" {
+		if args[len(args)-1] == "--control" {
 			args = append(args, path)
 		} else {
-			args = append([]string{args[0], "--socket", path}, args[1:]...)
+			args = append([]string{args[0], "--control", path}, args[1:]...)
 		}
 		r := runMain(t, args...)
 		if r.code != 0 || r.stdout != "mapped "+randomName+" to port 20001\n" || r.stderr != mapWarning+"\n" {
@@ -46,7 +46,7 @@ func TestMapCommand(t *testing.T) {
 func TestUnmapCommand(t *testing.T) {
 	b, _ := (&control.Unmapped{Unmapped: true}).Marshal()
 	path, got := stubLinks(t, func(control.Request) []byte { return b })
-	r := runMain(t, "unmap", randomName, "--socket", path)
+	r := runMain(t, "unmap", randomName, "--control", path)
 	if r.code != 0 || r.stdout != "unmapped "+randomName+"\n" || r.stderr != "" {
 		t.Fatalf("exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
@@ -75,7 +75,7 @@ func TestMapUsage(t *testing.T) {
 		{"unmap", n, "20001"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return nil })
-		r := runMain(t, append(args, "--socket", path)...)
+		r := runMain(t, append(args, "--control", path)...)
 		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || !strings.HasPrefix(r.stderr, "usage: ") || len(got()) != 0 {
 			t.Errorf("%q: exit %d, stderr %q, sent %d", args, r.code, r.stderr, len(got()))
 		}
@@ -88,7 +88,7 @@ func TestMapUsage(t *testing.T) {
 	// Proves SPEC §9: a name that is not valid is refused before anything is sent, and not repeated.
 	for _, args := range [][]string{{"map", "SECRET..test", "20001"}, {"unmap", "SECRET..test"}} {
 		path, got := stubLinks(t, func(control.Request) []byte { return nil })
-		r := runMain(t, append(args, "--socket", path)...)
+		r := runMain(t, append(args, "--control", path)...)
 		if r.code != 1 || r.stderr != "portal-blue: the name is not a valid name\n" || len(got()) != 0 {
 			t.Fatalf("%q: exit %d, %q", args, r.code, r.stderr)
 		}
@@ -117,9 +117,9 @@ func TestMapRefusals(t *testing.T) {
 	} {
 		b := refusalBytes(t, c.reason)
 		path, _ := stubLinks(t, func(control.Request) []byte { return b })
-		args := []string{"map", randomName, "20001", "--socket", path}
+		args := []string{"map", randomName, "20001", "--control", path}
 		if c.unmap {
-			args = []string{"unmap", randomName, "--socket", path}
+			args = []string{"unmap", randomName, "--control", path}
 		}
 		r := runMain(t, args...)
 		if r.code != 1 || r.stdout != "" || r.stderr != "portal-blue: "+c.want+"\n" {
@@ -131,11 +131,11 @@ func TestMapRefusals(t *testing.T) {
 	}
 	// Proves SPEC §10: an answer of the wrong kind is not taken for success.
 	path, _ := stubLinks(t, func(control.Request) []byte { return []byte(`{"unmapped":true}`) })
-	if r := runMain(t, "map", randomName, "20001", "--socket", path); r.code != 1 || r.stdout != "" {
+	if r := runMain(t, "map", randomName, "20001", "--control", path); r.code != 1 || r.stdout != "" {
 		t.Fatalf("a wrong answer: exit %d, %q", r.code, r.stdout)
 	}
 	path, _ = stubLinks(t, func(control.Request) []byte { return []byte(`{"mapped":true}`) })
-	if r := runMain(t, "unmap", randomName, "--socket", path); r.code != 1 || r.stdout != "" {
+	if r := runMain(t, "unmap", randomName, "--control", path); r.code != 1 || r.stdout != "" {
 		t.Fatalf("a wrong answer: exit %d, %q", r.code, r.stdout)
 	}
 }

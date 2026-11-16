@@ -51,14 +51,14 @@ func mapRefusal(reason string, unmap bool) string {
 // name of the machine's wildcard on a port of this account's service.
 func cmdMap(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("map")
-	socket := fl.String("socket", DefaultSocket, "")
+	socket := fl.String("control", DefaultSocket, "")
 	pos, err := parseInterleaved(fl, args)
 	if err != nil || len(pos) != 2 {
-		return usage(stderr)
+		return usageOf(stderr, "map")
 	}
 	port, ok := parsePort(pos[1])
 	if !ok {
-		return usage(stderr)
+		return usageOf(stderr, "map")
 	}
 	n, err := names.Parse(pos[0])
 	if err != nil {
@@ -79,10 +79,10 @@ func cmdMap(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // cmdUnmap is `portal-blue unmap <random-name>`, which stops serving it.
 func cmdUnmap(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("unmap")
-	socket := fl.String("socket", DefaultSocket, "")
+	socket := fl.String("control", DefaultSocket, "")
 	pos, err := parseInterleaved(fl, args)
 	if err != nil || len(pos) != 1 {
-		return usage(stderr)
+		return usageOf(stderr, "unmap")
 	}
 	n, err := names.Parse(pos[0])
 	if err != nil {
