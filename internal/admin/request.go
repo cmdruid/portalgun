@@ -3,10 +3,13 @@ package admin
 import (
 	"bufio"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/registry"
@@ -35,6 +38,17 @@ const (
 	// reasonNotWildcards: a name under the machine's wildcard may be asked
 	// for only by the wildcard's own account.
 	reasonNotWildcards = "the name stands under the machine's wildcard, which belongs to another account"
+	// The reasons of SPEC §6 ("Proposed for phase M"), C-6, R-10 and R-13.
+	reasonNoWildcard  = "an unlisted portal stands under the machine's wildcard, and this machine has none"
+	reasonApproved    = "the request was approved already"
+	reasonSocketNamed = "the socket is not named after the asking account"
+	reasonDoorShaped  = "the name has the shape of an unlisted portal's"
+	reasonRoute       = "a route is a plain path, one or more of DELETE GET HEAD OPTIONS PATCH POST PUT in that order, and a body of 0 to 16 MiB"
+	reasonInBlock     = "a port inside the port block of the machine's random names cannot be used"
+	// msgTTLNeedsKey is the usage refusal of `approve --key-max-ttl` for a
+	// request whose access has no key.
+	msgTTLNeedsKey = "--key-max-ttl goes with a request whose access has key"
+	msgBadTTL      = "--key-max-ttl is a duration such as 90m or 12h, or whole days such as 90d"
 )
 
 const (
@@ -65,6 +79,68 @@ type requestFacts struct {
 	// UnderOwnAuthority is whether that wildcard has an authority of its
 	// own, which holds door names only: a request is never one.
 	UnderOwnAuthority bool
+	// Wildcard is whether the asking machine has a wildcard, active or
+	// pending, which an unlisted portal stands under; BlockFirst and
+	// BlockLast are its random names' port block, 0 and 0 for none.
+	Wildcard              bool
+	BlockFirst, BlockLast int
+	// Approved is whether a portal of the machine was made from a request
+	// with this identifier (registry.HasRequest).
+	Approved bool
+	// Dests are the machine's other static and fixed names that lead to the
+	// request's destination.
+	Dests []destFact
+}
+
+// destFact is a name that leads to the destination a request asks for: its
+// kind, its mode and its owner (its own account, or a chosen fixed name's
+// wildcard's).
+type destFact struct {
+	Kind  registry.Kind
+	Mode  grant.Mode
+	Owner *grant.Account
+}
+
+// requestOptions are the options a request asks for, as `open` would give
+// them: account is the portal's own account (nil for a chosen name under the
+// wildcard), and an unlisted request is a door that records the request.
+func requestOptions(q grant.Request, account *grant.Account, keyTTL int64) registry.NameOptions {
+	o := registry.NameOptions{Mode: q.Mode, Port: q.Port, Socket: q.Socket, Account: account, KeyMaxTTL: keyTTL}
+	if q.Route != nil {
+		o.Route = &grant.Route{Path: q.Route.Path, Methods: slices.Clone(q.Route.Methods), MaxBody: q.Route.MaxBody}
+	}
+	if q.Name == "" {
+		o.Door, o.RequestID = true, q.ID
+	}
+	return o
+}
+
+// invalidReason is the fixed text of a registry refusal of ErrInvalid.
+func invalidReason(err error) string {
+	return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
+}
+
+// placeReason applies the rules of where a request leads that need the
+// machine's other names, in the registry's words: the socket is named after
+// the asking account (R-10), a port is outside the random names' port block,
+// and every other name that leads there may share it with a name of kind
+// kind owned by owner (registry.CheckSharedDest). It is pure.
+func placeReason(q grant.Request, kind registry.Kind, owner *grant.Account, f requestFacts) string {
+	if grant.CheckRoute(q.Mode, q.Route) != nil {
+		return reasonRoute
+	}
+	if q.Socket != "" && !grant.SocketNamedAfter(q.Socket, q.Account.Name) {
+		return reasonSocketNamed
+	}
+	if q.Socket == "" && f.BlockFirst > 0 && q.Port >= f.BlockFirst && q.Port <= f.BlockLast {
+		return reasonInBlock
+	}
+	for _, d := range f.Dests {
+		if err := registry.CheckSharedDest(kind, q.Mode, owner, d.Kind, d.Mode, d.Owner); err != nil {
+			return invalidReason(err)
+		}
+	}
+	return ""
 }
 
 // lapsed reports whether a request made at made has lapsed at now: it was
@@ -77,8 +153,11 @@ func lapsed(made, now int64) bool { return made <= now-requestLapse }
 // lapsed; then it applies the rules `open` applies to what an operator
 // types, by the registry's own check of a name's values and place, then
 // whether the name exists already, and then whether it is held back from the
-// asking machine, in the registry's own words. It is pure: it looks at no
-// file, and the reason never holds any part of the request.
+// asking machine, in the registry's own words; then where it leads
+// (placeReason) and the most names a machine holds. An unlisted request
+// (no name) is judged as `open` judges an unlisted portal of the request's
+// account (judgeUnlisted). It is pure: it looks at no file, and the reason
+// never holds any part of the request.
 func judgeRequest(q grant.Request, f requestFacts) string {
 	if f.Reused {
 		return reasonReused
@@ -87,6 +166,9 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 		return reasonLapsed
 	}
 	acct := q.Account
+	if q.Name == "" {
+		return judgeUnlisted(q, f)
+	}
 	if f.Under != nil {
 		// A name under the machine's wildcard: only the wildcard's account
 		// may ask for it, and it is then added as `open` adds a fixed
@@ -94,25 +176,63 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 		if acct != *f.Under {
 			return reasonNotWildcards
 		}
-		if f.UnderOwnAuthority {
-			return strings.TrimPrefix(registry.CheckOwnAuthorityFixed(false).Error(), registry.ErrInvalid.Error()+": ")
+		// R-13: never a chosen name that looks unlisted, whether or not
+		// such a portal exists.
+		if grant.DoorShaped(q.Name) {
+			return reasonDoorShaped
 		}
-		if err := registry.CheckFixed(q.Name, q.Mode, q.Port); err != nil {
-			return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
+		if f.UnderOwnAuthority {
+			return invalidReason(registry.CheckOwnAuthorityFixed(false))
+		}
+		if err := registry.CheckFixedWith(q.Name, requestOptions(q, nil, 0)); err != nil {
+			return invalidReason(err)
 		}
 		if f.Exists {
 			return msgNameExists
 		}
+		if why := placeReason(q, registry.KindFixed, &acct, f); why != "" {
+			return why
+		}
 		return fullReason(f.Held)
 	}
-	if err := registry.CheckName(q.Name, f.Zone, q.Mode, q.Port, &acct); err != nil {
-		return strings.TrimPrefix(err.Error(), registry.ErrInvalid.Error()+": ")
+	if err := registry.CheckNameWith(q.Name, f.Zone, requestOptions(q, &acct, 0)); err != nil {
+		return invalidReason(err)
 	}
 	if f.Exists {
 		return msgNameExists
 	}
 	if f.HeldBack {
 		return strings.TrimPrefix(registry.ErrHeldBack.Error(), "registry: ")
+	}
+	if why := placeReason(q, registry.KindStatic, &acct, f); why != "" {
+		return why
+	}
+	return fullReason(f.Held)
+}
+
+// judgeUnlisted judges a request with no name: an unlisted portal of the
+// asking account under the machine's wildcard, with a random name the admin
+// makes on approval. Not once already approved; the machine has a wildcard;
+// the access is not public (L-14); the options are those of an unlisted
+// portal with the request's account (registry.CheckOptions); where it leads
+// (placeReason, with the request's account as owner); the most names a
+// machine holds. It is pure.
+func judgeUnlisted(q grant.Request, f requestFacts) string {
+	if f.Approved {
+		return reasonApproved
+	}
+	if !f.Wildcard {
+		return reasonNoWildcard
+	}
+	if why := unlistedRefusal(true, q.Mode); why != "" {
+		return why
+	}
+	acct := q.Account
+	if err := registry.CheckOptions(registry.KindFixed, requestOptions(q, &acct, 0)); err != nil {
+		return invalidReason(err)
+	}
+	if why := placeReason(q, registry.KindFixed, &acct, f); why != "" {
+		return why
 	}
 	return fullReason(f.Held)
 }
@@ -129,23 +249,45 @@ func fullReason(held int) string {
 // requestFactsOf gathers from the registry what judgeRequest needs to know of
 // request q of blue blue, beyond zone, reused and now.
 func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool, now int64) (requestFacts, error) {
-	exists, err := r.nameExists(q.Name)
-	if err != nil {
-		return requestFacts{}, err
-	}
-	held, err := r.reg.HeldBackFor(q.Name, blue)
-	if err != nil {
-		return requestFacts{}, err
-	}
-	f := requestFacts{Zone: zone, Exists: exists, HeldBack: held, Reused: reused, Now: now}
+	f := requestFacts{Zone: zone, Reused: reused, Now: now}
 	ns, err := r.reg.ListNames(blue)
 	if err != nil {
 		return requestFacts{}, err
 	}
+	var wildAcct *grant.Account
 	for _, n := range ns {
-		if n.Kind == registry.KindStatic || n.Kind == registry.KindFixed {
-			f.Held++
+		if n.Kind == registry.KindWildcard {
+			f.Wildcard, wildAcct = true, n.Account
+			f.BlockFirst, f.BlockLast = n.BlockFirst, n.BlockLast
 		}
+	}
+	for _, n := range ns {
+		if n.Kind != registry.KindStatic && n.Kind != registry.KindFixed {
+			continue
+		}
+		f.Held++
+		same := n.Socket == q.Socket && (q.Socket != "" || n.Port == q.Port)
+		if !same {
+			continue
+		}
+		owner := n.Account
+		if n.Kind == registry.KindFixed && owner == nil {
+			owner = wildAcct
+		}
+		f.Dests = append(f.Dests, destFact{Kind: n.Kind, Mode: n.Mode, Owner: owner})
+	}
+	if q.Name == "" {
+		// An unlisted request: its name is made on approval.
+		if f.Approved, err = r.reg.HasRequest(blue, q.ID); err != nil {
+			return requestFacts{}, err
+		}
+		return f, nil
+	}
+	if f.Exists, err = r.nameExists(q.Name); err != nil {
+		return requestFacts{}, err
+	}
+	if f.HeldBack, err = r.reg.HeldBackFor(q.Name, blue); err != nil {
+		return requestFacts{}, err
 	}
 	switch w, err := r.reg.WildcardFor(q.Name); {
 	case err == nil && w.Blue == blue && w.Account != nil:
@@ -195,8 +337,15 @@ func idPrefix(id string) string {
 // requestLine is one line of `requests`: every field that came from a
 // report goes through the display rule.
 func requestLine(blue string, q grant.Request, reason string) string {
+	name, route := shown(q.Name), "-"
+	if q.Name == "" {
+		name = "unlisted"
+	}
+	if q.Route != nil {
+		route = routeWords(*q.Route)
+	}
 	line := strings.Join([]string{
-		blue + "/" + idPrefix(q.ID), shown(q.Name), strconv.Itoa(q.Port), shown(accessWord(q.Mode)),
+		blue + "/" + idPrefix(q.ID), name, leadsTo(q), shown(accessWord(q.Mode)), route,
 		shown(q.Account.Name) + ":" + strconv.FormatUint(uint64(q.Account.UID), 10),
 		"made " + rfc3339(q.Made),
 	}, "\t")
@@ -206,18 +355,60 @@ func requestLine(blue string, q grant.Request, reason string) string {
 	return line
 }
 
+// leadsTo is where a request leads, cleaned: `port <n>` or `socket <name>`.
+func leadsTo(q grant.Request) string {
+	if q.Socket != "" {
+		return "socket " + shown(q.Socket)
+	}
+	return "port " + strconv.Itoa(q.Port)
+}
+
+// routeWords is a route as `requests` and `approve` print it, cleaned: its
+// methods separated by commas, a space, and its path.
+func routeWords(rt grant.Route) string {
+	return shown(strings.Join(rt.Methods, ",")) + " " + shown(rt.Path)
+}
+
+// lifeWords is the longest life of a key as `approve` prints it: whole days
+// as <n>d, other durations as Go writes them, and 0 as never expiring.
+func lifeWords(secs int64) string {
+	switch {
+	case secs == 0:
+		return "keys never expire"
+	case secs%86400 == 0:
+		return strconv.FormatInt(secs/86400, 10) + "d"
+	}
+	return (time.Duration(secs) * time.Second).String()
+}
+
 // approvalLines are the lines `approve` prints before it asks: what it would
-// sign, each on its own line. Every field that came from a report goes
-// through the display rule.
-func approvalLines(blue string, q grant.Request) []string {
-	return []string{
+// sign, each on its own line, with keyTTL the longest life of a key that
+// approving gives (seconds, 0 for none). Every field that came from a report
+// goes through the display rule, and every field that will be signed is
+// shown.
+func approvalLines(blue string, q grant.Request, keyTTL int64) []string {
+	portal := "portal: " + shown(q.Name)
+	if q.Name == "" {
+		portal = "portal: unlisted (a random name will be made)"
+	}
+	out := []string{
 		"machine: " + blue,
 		"request: " + shown(q.ID) + ", made " + rfc3339(q.Made),
 		"account: " + shown(q.Account.Name) + " (" + strconv.FormatUint(uint64(q.Account.UID), 10) + ")",
-		"leads to: port " + strconv.Itoa(q.Port),
-		"portal: " + shown(q.Name),
+		"leads to: " + leadsTo(q),
+		portal,
 		"access: " + shown(accessWord(q.Mode)),
 	}
+	if q.Route != nil {
+		out = append(out,
+			"route: "+routeWords(*q.Route),
+			"body limit: "+strconv.FormatInt(q.Route.MaxBody, 10)+" bytes",
+		)
+	}
+	if q.Mode.HasKey() {
+		out = append(out, "longest key life: "+lifeWords(keyTTL))
+	}
+	return out
 }
 
 // splitRequestRef reads `<machine>/<id>`: the machine, and the identifier or
@@ -284,6 +475,7 @@ func parseRequests(rest []string) parsed {
 func parseApprove(rest []string) parsed {
 	fs := newFlagSet("approve")
 	yes := fs.Bool("yes", false, "")
+	keyTTL := fs.String("key-max-ttl", "", "")
 	pos, ok := parseMixed(fs, rest)
 	if !ok || len(pos) != 1 {
 		return usageErr("")
@@ -292,8 +484,20 @@ func parseApprove(rest []string) parsed {
 	if why != "" {
 		return usageErr(why)
 	}
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "key-max-ttl" })
+	var ttl int64
+	if given {
+		secs, err := parseLife(*keyTTL)
+		if err != nil {
+			return usageErr(msgBadTTL)
+		}
+		ttl = secs
+	}
 	skip := *yes
-	return parsed{act: func(r *runner) int { return r.cmdApprove(blue, id, skip) }}
+	return parsed{act: func(r *runner) int {
+		return r.cmdApprove(blue, id, approveFlags{skip: skip, ttlGiven: given, ttl: ttl})
+	}}
 }
 
 func parseDismiss(rest []string) parsed {
@@ -455,10 +659,18 @@ func (r *runner) requestOf(blue, id string, fresh bool) (q grant.Request, red re
 	return q, red, r.fail(msgNoRequest), false
 }
 
+// approveFlags are the options of `approve`: skip is --yes, and ttl the
+// longest life of a key in seconds that --key-max-ttl gave, if ttlGiven.
+type approveFlags struct {
+	skip     bool
+	ttlGiven bool
+	ttl      int64
+}
+
 // cmdApprove does what `open` does with the request's values. After every
 // check that can refuse the request has passed it says what it would sign and,
-// unless skip (--yes), asks; only y or yes goes on.
-func (r *runner) cmdApprove(blue, id string, skip bool) int {
+// unless --yes, asks; only y or yes goes on.
+func (r *runner) cmdApprove(blue, id string, fl approveFlags) int {
 	q, red, code, ok := r.requestOf(blue, id, true)
 	if !ok {
 		return code
@@ -484,10 +696,31 @@ func (r *runner) cmdApprove(blue, id string, skip bool) int {
 	if reason := judgeRequest(q, f); reason != "" {
 		return r.fail(msgReqNotValid + reason)
 	}
-	for _, line := range approvalLines(blue, q) {
+	if fl.ttlGiven && !q.Mode.HasKey() {
+		fmt.Fprintln(r.env.Stderr, "portalgun: "+msgTTLNeedsKey)
+		return exitUsage
+	}
+	acct := q.Account
+	via := " by approval of request " + q.ID
+	if q.Name == "" {
+		// An unlisted portal records the request (R-3) and so needs format
+		// 2: the format refusals come before the question, as every other
+		// refusal does, and are checked again before anything is recorded.
+		b, err := r.reg.GetBlue(blue)
+		if err != nil {
+			return r.regErr(err)
+		}
+		row := registry.Name{Blue: blue, Kind: registry.KindFixed, Mode: q.Mode, Door: true, Account: &acct, RequestID: q.ID}
+		if why, err := r.refuseNewNeed(b.Name, row); err != nil {
+			return r.regErr(err)
+		} else if why != "" {
+			return r.fail(why)
+		}
+	}
+	for _, line := range approvalLines(blue, q, fl.ttl) {
 		r.say("%s", line)
 	}
-	if !skip {
+	if !fl.skip {
 		io.WriteString(r.env.Stdout, msgQuestion)
 		if !isYes(r.readAnswer()) {
 			io.WriteString(r.env.Stdout, "\n")
@@ -495,11 +728,13 @@ func (r *runner) cmdApprove(blue, id string, skip bool) int {
 			return exitFail
 		}
 	}
-	if f.Under != nil {
-		return r.addFixed(q.Name, registry.NameOptions{Mode: q.Mode, Port: q.Port}, " by approval of request "+q.ID)
+	switch {
+	case q.Name == "":
+		return r.addUnlisted(blue, requestOptions(q, &acct, fl.ttl), via)
+	case f.Under != nil:
+		return r.addFixed(q.Name, requestOptions(q, nil, fl.ttl), via)
 	}
-	acct := q.Account
-	return r.addName(q.Name, blue, registry.NameOptions{Mode: q.Mode, Port: q.Port, Account: &acct}, " by approval of request "+q.ID)
+	return r.addName(q.Name, blue, requestOptions(q, &acct, fl.ttl), via)
 }
 
 // readAnswer reads one line of standard input, through a size limit; "" at

@@ -51,7 +51,7 @@ Every day:
 .B verify \fIportal\fB
 .B revoke \fIportal\fB \-\-keys | \-\-links | \-\-all
 .B requests [\fIgateway\fB]
-.B approve \fImachine\fB/\fIid\fB [\-\-yes]
+.B approve \fImachine\fB/\fIid\fB [\-\-yes] [\-\-key\-max\-ttl \fIduration\fB|\fIdays\fBd]
 .B dismiss \fImachine\fB/\fIid\fB
 .fi
 .PP
@@ -713,6 +713,22 @@ Any account on the private machine can connect to a port, and so pass
 portal\-blue by, going straight to the service; portal\-blue checks at every
 connection that a socket belongs to the portal's account, and no other
 account can open it.
+.PP
+A socket asked for with
+.B portal\-blue ask
+must be named after the asking account: exactly the account's name, or the
+account's name followed by a hyphen and more (for the account
+.BR notes ,
+.B notes
+or
+.BR notes\-api ).
+The machine refuses any other name, and so do
+.B requests
+and
+.BR approve ,
+which do not take the machine's word for it.
+.B open
+takes any valid socket name.
 .SS Unlisted portals
 An unlisted portal is a name under the wildcard whose label the admin draws:
 26 random letters and digits, made by
@@ -833,27 +849,51 @@ cannot read it, and installing one closes that machine's tunnel.
 .TP
 .B requests [\fIgateway\fB]
 Reads back each machine's newest report and prints one line for each pending
-request for a name that has not been dismissed.
+request that has not been dismissed.
 The fields are separated by tabs: the machine and the first eight hex digits
 of the request's identifier, as
-.IR machine / id ,
-the name, the port, the access, the account as
-.IR account : number
+.IR machine / id ;
+the name, or
+.B unlisted
+for a request for an unlisted portal;
+.BI "port " n
+or
+.BI "socket " name\fR;
+the access
+.RB ( public ,
+.BR link ,
+.B key
+or
+.BR link+key );
+for an access with key the route as
+.I METHODS path
+(the methods separated by commas), else
+.BR \- ;
+the account as
+.IR account : number ;
 and
 .B made
 followed by the time.
+Every value from the report is cleaned for display.
 A request that
 .B open
 would refuse is followed by
 .B not valid:
 and the reason: the name exists or is held back, the request has lapsed
-(it was made seven days ago or more), or its identifier was used before for
-another request.
+(it was made seven days ago or more), its identifier was used before for
+another request, its socket is not named after the asking account, another
+account's portal leads to the same place, or any other rule of
+.BR open .
+An unlisted request needs the machine's wildcard, an access that is not
+public, and room for one more name; one that was approved already is marked
+.BR "the request was approved already" .
+A chosen name under the wildcard that has the shape of an unlisted portal's
+(26 random characters) is not valid, whether or not such a portal exists.
 Anything it has to say about a gateway or a report goes to standard error.
 If the gateway cannot be reached it lists from the newest report it holds,
 says so and exits with status 1.
 .TP
-.B approve \fImachine\fB/\fIid\fB [\-\-yes]
+.B approve \fImachine\fB/\fIid\fB [\-\-yes] [\-\-key\-max\-ttl \fIduration\fB|\fIdays\fBd]
 Approves a request exactly as
 .B requests
 showed it.
@@ -873,11 +913,37 @@ hour old, a request the report does not hold, a request that
 .B requests
 has not shown, one whose identifier was used before for another request,
 one that has lapsed, and one that is not valid.
+A request whose content changed under the same identifier since
+.B requests
+showed it, in any field (the name or its absence, the port or socket, the
+access, the route's path, methods and body limit, the account, the time), is
+one whose identifier was used before.
+An unlisted request is also refused, with the words of
+.BR open ,
+while the gateway or the machine is not known to read format 2 (see
+.BR "Grant formats" ).
+.B \-\-key\-max\-ttl
+gives the longest life of a key, as for
+.BR open ;
+without it keys never expire.
+It is a usage error for a request whose access has no key.
 After all of these checks have passed, and before it signs, it prints on
 lines of their own the machine; the identifier in full and when the request
 was made; the account as
 .IR name " (" number )
-what it leads to; the portal's name; and the access.
+what it leads to, as
+.BI "port " n
+or
+.BI "socket " name\fR;
+the portal's name, or
+.B "unlisted (a random name will be made)"
+for an unlisted request; the access; and, for an access with key, the route
+as
+.IR "METHODS path" ,
+the body limit in bytes and the longest life of a key
+.RB ( "keys never expire"
+or the duration).
+Every field it will sign is shown, each cleaned.
 Then it prints
 .B "Sign and publish? [y/N]"
 and reads one line from standard input.
@@ -895,6 +961,15 @@ It then does what
 .B open
 does with the request's values and prints what it prints, including the next
 steps.
+For an unlisted request it makes the random name as
+.B open
+without
+.B \-\-name
+does, of the asking account, prints
+.BI "opened " name
+first, and records the request's identifier on the portal's grant entry for
+as long as the portal lives, so the request is never approved twice.
+A named portal's entry records no identifier.
 .TP
 .B dismiss \fImachine\fB/\fIid
 Hides a request that the newest report holds, the identifier given as for

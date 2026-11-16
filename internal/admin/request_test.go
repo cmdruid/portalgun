@@ -189,13 +189,13 @@ func TestRequestList(t *testing.T) {
 	made := func(i int) string { return "made " + rfc3339(reqs[i].Made) }
 	scope := "a name is exactly one label directly under its gateway's zone"
 	want := []string{
-		"b1/" + reqID(1)[:8] + "\topen1.example.test\t8080\tpublic\tsvc:1001\t" + made(0),
-		"b1/" + reqID(2)[:8] + "\tlink1.example.test\t8081\tlink\tweb:1002\t" + made(1),
-		"b1/" + reqID(3)[:8] + "\tother.example.org\t8082\tpublic\tsvc:1001\t" + made(2) + "\tnot valid: " + scope,
-		"b1/" + reqID(4)[:8] + "\ta.b.example.test\t8083\tpublic\tsvc:1001\t" + made(3) + "\tnot valid: " + scope,
-		"b1/" + reqID(5)[:8] + "\ttunnel.example.test\t8084\tpublic\tsvc:1001\t" + made(4) + "\tnot valid: a reserved label cannot be a name",
-		"b1/" + reqID(6)[:8] + "\tapp.example.test\t8085\tpublic\tweb:1002\t" + made(5) + "\tnot valid: the name exists",
-		"b1/" + reqID(7)[:8] + "\troot1.example.test\t8086\tpublic\troot:1003\t" + made(6) + "\tnot valid: " + acctReason,
+		"b1/" + reqID(1)[:8] + "\topen1.example.test\tport 8080\tpublic\t-\tsvc:1001\t" + made(0),
+		"b1/" + reqID(2)[:8] + "\tlink1.example.test\tport 8081\tlink\t-\tweb:1002\t" + made(1),
+		"b1/" + reqID(3)[:8] + "\tother.example.org\tport 8082\tpublic\t-\tsvc:1001\t" + made(2) + "\tnot valid: " + scope,
+		"b1/" + reqID(4)[:8] + "\ta.b.example.test\tport 8083\tpublic\t-\tsvc:1001\t" + made(3) + "\tnot valid: " + scope,
+		"b1/" + reqID(5)[:8] + "\ttunnel.example.test\tport 8084\tpublic\t-\tsvc:1001\t" + made(4) + "\tnot valid: a reserved label cannot be a name",
+		"b1/" + reqID(6)[:8] + "\tapp.example.test\tport 8085\tpublic\t-\tweb:1002\t" + made(5) + "\tnot valid: the name exists",
+		"b1/" + reqID(7)[:8] + "\troot1.example.test\tport 8086\tpublic\t-\troot:1003\t" + made(6) + "\tnot valid: " + acctReason,
 	}
 	r := w.must(0, "requests")
 	if got := lines(r.out); !slices.Equal(got, want) {
@@ -264,7 +264,7 @@ func TestRequestApprove(t *testing.T) {
 			// The same values by open, in a second fixture whose machine b1 is paired alike.
 			w2 := newWorld(t)
 			want := w2.must(0, "open", "--on", "b1", "--to", "port:"+itoa(int64(q.Port)), "--access", accessWord(q.Mode), "--name", strings.TrimSuffix(row.name, ".example.test"), "--account", row.acct)
-			approving := strings.Join(approvalLines("b1", q), "\n") + "\n"
+			approving := strings.Join(approvalLines("b1", q, 0), "\n") + "\n"
 			if got.out != approving+want.out || got.err != "" {
 				t.Fatalf("approve printed %q (stderr %q), open %q", got.out, got.err, want.out)
 			}
@@ -714,7 +714,7 @@ func TestRequestDismissedStaysHidden(t *testing.T) {
 // Proves SPEC §9 ("Proposed for phase L"): approve prints the machine, the identifier in full and when the request was made, the account as <name> (<number>), what it leads to, the portal's name and the access, each on its own line, each value from the report cleaned.
 func TestApprovalLinesDisplayRule(t *testing.T) {
 	q := req(1, "a\x1b[31m.example.test", grant.Mode("li\x07nk"), 8080, "sv\x00c", 1001)
-	got := approvalLines("b1", q)
+	got := approvalLines("b1", q, 0)
 	if len(got) != 6 {
 		t.Fatalf("%q", got)
 	}
