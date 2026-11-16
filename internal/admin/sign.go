@@ -187,6 +187,15 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	// is dropped from it. Format 1 is never stopped: the gateway's formats
 	// are its word, and a gateway that cannot read the file refuses it,
 	// which is a refused push that `check` reports.
+	//
+	// The gateway's formats are those of its last accepted push. When a
+	// grant needs a format they do not show, the gateway is asked once
+	// (askFormats) before the push is refused: a host replaced or upgraded
+	// since then may read it, and would otherwise never be sent a push that
+	// needs it. A grant decided before the asking needs no format 2, so its
+	// format does not depend on the answer.
+	gateway := red.Formats
+	asked := false
 	actives := make([][]registry.Name, len(blues))
 	formats := make([]int, len(blues))
 	for i, b := range blues {
@@ -194,12 +203,21 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 		if err != nil {
 			return r.regErr(err)
 		}
-		f, why, err := r.formatFor(b, act)
+		machine, _, err := r.readers(b, red)
 		if err != nil {
 			return r.regErr(err)
 		}
-		if why != "" {
-			return r.fail(why + "; nothing was signed")
+		needs2 := needsFormat2(act)
+		f, gap := grantFormat(needs2, machine, gateway)
+		if gap == gapGateway && !asked {
+			asked = true
+			if stated, ok := r.askFormats(red, expect); ok {
+				gateway = stated
+				f, gap = grantFormat(needs2, machine, gateway)
+			}
+		}
+		if gap != gapNone {
+			return r.fail(formatRefusal(gap, b.Name) + "; nothing was signed")
 		}
 		actives[i], formats[i] = act, f
 	}

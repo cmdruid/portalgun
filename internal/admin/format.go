@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/registry"
 )
 
@@ -11,7 +12,7 @@ import (
 // not read (SPEC §6, "Proposed for phase M", B-7 and R-2). The machine's name
 // is the registry's, never the operator's typing.
 const (
-	msgGatewayOld           = "refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade"
+	msgGatewayOld           = "refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade, then run portalgun push"
 	msgUnlistedNeedsAccount = "refused: an unlisted portal needs --account: the machine's wildcard has no account"
 )
 
@@ -99,7 +100,8 @@ func formatRefusal(gap formatGap, machine string) string {
 // readers returns the formats machine b reads, from its newest stored valid
 // report or its pairing string, and those its gateway red reads, from its
 // last accepted push's answer ([1] before the first, and after the gateway's
-// host is replaced). Only a registry failure is an error.
+// host is replaced; `push` may then ask the gateway, askFormats). Only a
+// registry failure is an error.
 func (r *runner) readers(b registry.Blue, red registry.Red) (machine, gateway []int, err error) {
 	reported := 0
 	stored, ok, err := r.reg.ReportAt(b.Name, r.now())
@@ -146,4 +148,37 @@ func (r *runner) refuseNewNeed(machine string, row registry.Name) (string, error
 	rows = append(rows, row)
 	_, why, err := r.formatFor(b, rows)
 	return why, err
+}
+
+// probeFile is what askFormats sends: bytes that are not a pushed file, so
+// that every portal-red, of any version, refuses them whole, changes
+// nothing, and states in its refusal the formats it reads.
+const probeFile = "{}"
+
+// askFormats asks the gateway red which grant formats it reads, by pushing
+// probeFile naming expect, and returns the formats its refusal states. It
+// is how `push` learns them when a grant needs a format the record of red
+// does not show (a host replaced, or upgraded since its last push): without
+// it no push needing that format would ever be sent, so none would ever be
+// accepted to record them. An answer that is not a refusal of the probe is
+// none (ok false): no gateway can accept it.
+//
+// Trusting the stated formats is safe: they decide only whether a grant
+// that needs format 2 is written, and red is sent every grant whatever it
+// states. A gateway that understates them gets the refusal it would have
+// got; one that overstates them gets a grant it cannot read, which it
+// leaves out of what it passes on, as it could leave out any grant: the
+// push's answer names it and `push` reports it. Nothing is signed, and the
+// gateway holds what it held.
+func (r *runner) askFormats(red registry.Red, expect string) ([]int, bool) {
+	file := []byte(probeFile)
+	reply, err := r.env.Transport.Push(r.ctx, red.Destination, expect, file)
+	if err != nil {
+		return nil, false
+	}
+	a, err := push.ParseAnswer(reply)
+	if err != nil || a.Format != push.Format || a.File != push.FileHash(file) || a.Result != push.Refused {
+		return nil, false
+	}
+	return a.Formats, true
 }

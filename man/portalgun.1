@@ -810,14 +810,20 @@ A command that would make a grant need a format that the machine or the
 gateway does not read is refused, and changes nothing:
 .RS
 .B refused: the gateway does not read this yet; \c
-.B upgrade it with portalgun gateway upgrade
+.B upgrade it with portalgun gateway upgrade, then run portalgun push
 .br
 .B refused: portal\-blue on \fImachine\fB does not read this yet: \c
 .B upgrade it, then run portalgun status
 .RE
-If a grant already needs one (a gateway whose host was replaced, a program
-put back to an older version), the whole push is refused and nothing is
-signed, so the gateway keeps the file it has.
+If a grant already needs format 2 and the gateway's last answer does not
+show that it reads it (its host was replaced, or it was upgraded since),
+.B push
+first asks the gateway, by sending it something that is not a pushed file,
+which every gateway refuses, stating the formats it reads; nothing is signed
+for that.
+If a grant still needs a format that the machine or the gateway does not
+read (a program put back to an older version), the whole push is refused and
+nothing is signed, so the gateway keeps the file it has.
 .SS Requests
 .TP
 .B requests [\fIgateway\fB]
