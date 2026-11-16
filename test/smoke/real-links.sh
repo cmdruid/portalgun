@@ -4,7 +4,7 @@
 # made for the test on the private machine. See README.md and real.env.example.
 #
 #   test/smoke/real-links.sh --prepare   make the accounts and the test service,
-#                                        file a request as the owner, approve it,
+#                                        open the owner's portal and a sibling,
 #                                        and print the DNS records to publish
 #   test/smoke/real-links.sh             verify the names, then make, use and
 #                                        end links as each account
@@ -124,43 +124,12 @@ systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p
 	out=$(as "$OUTSIDER" portals)
 	case "$out" in *"cannot be reached"*"exit=1"*) ok "outside the group: the socket cannot be reached" ;; *) fail "got: $out" ;; esac
 
-	step "a member of the group may ask for names"
+	step "a member of the group may use the control socket"
 	out=$(as "$BYSTANDER" portals)
 	case "$out" in *"exit=0"*) ok "a member of the group is answered" ;; *) fail "got: $out" ;; esac
 
-	step "the bystander cannot ask for a name on the owner's port"
-	# A name nobody holds, so that the port is what refuses it.
-	out=$(as "$BYSTANDER" ask --name pg-smoke-refused --to "port:$LINK_PORT" --access link)
-	case "$out" in *"only the account whose service takes connections on that port"*"exit=1"*) ok "refused: the port is not the bystander's" ;; *) fail "got: $out" ;; esac
-
-	step "a privileged port cannot be asked for"
-	out=$(as "$OWNER" ask --name "$LINK_LABEL" --to port:1 --access link)
-	case "$out" in *"privileged port"*"exit=1"*) ok "refused: a privileged port" ;; *) fail "got: $out" ;; esac
-
-	step "an account the service manager makes for the moment cannot ask"
-	out=$(jail "systemd-run --quiet --wait --pipe -p DynamicUser=yes -p SupplementaryGroups=portal-blue $BLUE ask --name $LINK_LABEL --to port:$LINK_PORT --access link 2>&1; echo exit=\$?")
-	case "$out" in *"may not ask"*"exit=1"*) ok "refused: an account with no entry in the account file" ;; *) fail "got: $out" ;; esac
-
-	step "the owner asks for the name"
-	out=$(as "$OWNER" ask --name "$LINK_LABEL" --to "port:$LINK_PORT" --access link)
-	case "$out" in
-	*"requested $LINK_NAME: "*"exit=0"*) ;;
-	*"already been asked for"*) ;;
-	*) fail "got: $out" ;;
-	esac
-	ok "the owner's request is pending"
-
-	step "the request reaches the admin"
-	found() { line=$(portalgun requests 2>/dev/null | grep -F "	$LINK_NAME	" || true); [ -n "$line" ]; }
-	PAUSE=6 wait_for 20 "the request in requests" found
-	echo "$line"
-	case "$line" in *"$OWNER:$owner_uid"*) ;; *) fail "the request does not carry $OWNER:$owner_uid" ;; esac
-	case "$line" in *"not valid"*) fail "the admin finds the request not valid" ;; esac
-	id=$(printf '%s' "$line" | cut -f1)
-	ok "requests shows it with the account's name and number from the kernel"
-
-	step "approve the request, and open the sibling portal"
-	portalgun approve "$id" --yes
+	step "open the owner's portal and the sibling portal"
+	portalgun open --on "$BLUE_NAME" --name "$LINK_LABEL" --to "port:$LINK_PORT" --access link --account "$OWNER:$owner_uid"
 	portalgun open --on "$BLUE_NAME" --name "$SIBLING_LABEL" --to "port:$SIBLING_PORT" --access public || true
 	PASSED=notready
 	echo "smoke: publish the DNS records printed above, then run real-links.sh" >&2
@@ -181,11 +150,6 @@ wait_for 180 "the sibling name served" sibling_up
 wait_for 180 "the link name served, answering 401 without a session" link_up
 hdr=$("${CURL[@]}" -o /dev/null -D - "https://$LINK_NAME/echo")
 case "$hdr" in *[Xx]-[Pp]ortalgun-[Aa]nswer:\ session-required*) ok "no session: 401 with X-Portalgun-Answer: session-required" ;; *) fail "no X-Portalgun-Answer on the 401" ;; esac
-
-step "blue dropped the request once the name was granted"
-gone() { ! portalgun requests 2>/dev/null | grep -qF "	$LINK_NAME	"; }
-PAUSE=6 wait_for 20 "the request gone from requests" gone
-ok "the request is gone from blue's report"
 
 step "only the owner makes links"
 out=$(as "$BYSTANDER" link new "$LINK_NAME")

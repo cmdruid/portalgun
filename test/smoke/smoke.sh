@@ -252,31 +252,6 @@ out=$("$BIN/portal-blue" portals --control "$SOCKET")
 printf '%s\n' "$out" | grep -q "$NAME"
 ok "portal-blue portals shows $NAME"
 
-# On loopback every program runs as one account, and that account is blue's
-# own, which may not ask: the request's flow itself, with an asking account
-# and a socket named after it, is in test/e2e (TestAskEndToEnd) and on real
-# machines in real-ask.sh. Here the operator sees the refusal and the admin's
-# side with nothing pending.
-step "ask (as the service's own account)"
-code=0
-"$BIN/portal-blue" ask --name asked --to "port:$SERVICE_PORT" --access public --control "$SOCKET" \
-	>"$WORK/ask.out" 2>"$WORK/ask.err" || code=$?
-[ "$code" -eq 1 ] && [ ! -s "$WORK/ask.out" ]
-grep -qxF "portal-blue: this account may not ask for a portal: root, nobody, the service's own account and an account without exactly one entry in the account file cannot" "$WORK/ask.err"
-code=0
-"$BIN/portal-blue" ask --cancel 0123abcd --control "$SOCKET" >"$WORK/ask.out" 2>"$WORK/ask.err" || code=$?
-[ "$code" -eq 1 ] && grep -qF "no single pending request of this account matches that" "$WORK/ask.err"
-ok "portal-blue ask is refused to the service's own account, and ask --cancel finds nothing to withdraw"
-
-step "requests and approve (nothing pending)"
-out=$(portalgun requests)
-[ -z "$out" ]
-code=0
-portalgun approve private/0123abcd </dev/null >"$WORK/approve.out" 2>"$WORK/approve.err" || code=$?
-[ "$code" -eq 1 ] && [ ! -s "$WORK/approve.out" ]
-grep -qxF "portalgun: refused: the machine's newest report holds no such request" "$WORK/approve.err"
-ok "portalgun requests lists nothing, and approve refuses a request the machine does not hold"
-
 step "list"
 out=$(portalgun list)
 printf '%s\n' "$out" | grep "$NAME" | grep -q active

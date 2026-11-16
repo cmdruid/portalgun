@@ -19,8 +19,6 @@ service, dials out, and answers for the portals it was granted.
 > - magic links on such a name: the account that owns a service makes, lists
 >   and revokes links, a browser confirms one and gets a session, and the
 >   service is told which link each request came by;
-> - an account on the private machine asking for a portal (`portal-blue ask`), and the admin
->   approving it;
 > - portals under a wildcard: random names, chosen names, and unlisted
 >   portals, with keys and Unix sockets.
 >
