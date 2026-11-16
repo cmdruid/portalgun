@@ -151,7 +151,7 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 	// The link, made as the admin makes one and listed in the grant (SPEC
 	// §6, "Proposed for phase N").
 	l, token := newListedLink(t, now+1, now)
-	g := &grant.Grant{Format: grant.NewestFormat, OldestFormat: grant.OldestFormat, Portal: "private",
+	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: now + 1, Signed: now, Expires: now + 30*24*3600,
 		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600),
 		Entries: []grant.Entry{

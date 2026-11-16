@@ -75,8 +75,9 @@ func (w *world) skip(d time.Duration) {
 // given serial number and times.
 func (w *world) grantWith(serial, signedAt, expires int64) []byte {
 	w.t.Helper()
-	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
+	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
+		CredentialsUntil: grant.CredentialsUntil(signedAt, expires),
 		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: w.name, Mode: grant.ModeOpen,
 			Port: w.service.Listener.Addr().(*net.TCPAddr).Port}}}
 	payload, err := g.Marshal()
@@ -106,9 +107,10 @@ func (w *world) push(grantEnvelope []byte) {
 // grantEmpty returns the envelope of a grant that holds no name.
 func (w *world) grantEmpty(serial, signedAt, expires int64) []byte {
 	w.t.Helper()
-	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
+	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
-		Entries: []grant.Entry{}}
+		CredentialsUntil: grant.CredentialsUntil(signedAt, expires),
+		Entries:          []grant.Entry{}}
 	payload, err := g.Marshal()
 	if err != nil {
 		w.t.Fatal(err)
