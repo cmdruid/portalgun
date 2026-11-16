@@ -103,29 +103,14 @@ const (
 	KindStatic EntryKind = "static"
 	// KindFixed is a name set by the admin under the machine's wildcard.
 	KindFixed EntryKind = "fixed"
-	// KindRandom is the machine's list of random names under its wildcard,
-	// with the block of ports they may be mapped to.
-	KindRandom EntryKind = "random"
 )
 
-// Limits of a wildcard's random names (SPEC §8).
-const (
-	// MaxRandomNames is the most random names a wildcard may have.
-	MaxRandomNames = 256
-	// MinBlockPort and MaxBlockPort bound a port block.
-	MinBlockPort = 1024
-	MaxBlockPort = 65535
-	// MaxPortBlock is the most ports a block may hold.
-	MaxPortBlock = 1024
-)
-
-// MaxNames is the most static and fixed entries a grant may hold. The wildcard's
-// random names are not counted: they are bounded by MaxRandomNames. The cap
+// MaxNames is the most static and fixed entries a grant may hold. The cap
 // exists so that the report blue signs about such a grant always fits in
-// MaxReport: the largest valid report for a grant of MaxNames such entries
-// and 256 random names, every name as long as a name may be and every field
-// as large as it may be, is at most nine tenths of MaxReport. It is less than
-// MaxServed less MaxRandomNames, so that every name is served.
+// MaxReport: the largest valid report for a grant of MaxNames such entries,
+// every name as long as a name may be and every field as large as it may be,
+// is at most nine tenths of MaxReport. It is less than MaxServed, so that
+// every name is served.
 const MaxNames = 40
 
 // Account is a local account on the private machine: its name and its number.
@@ -154,11 +139,6 @@ type Entry struct {
 	// Request is the id of the report's request this entry was approved
 	// from: format 2, unlisted entries only, never the same twice in a grant.
 	Request string `json:"request,omitempty"`
-
-	// The random entry.
-	Names     []string `json:"names,omitempty"`      // full names, ascending, no repeats
-	FirstPort int      `json:"first_port,omitempty"` // the port block, both ends included
-	LastPort  int      `json:"last_port,omitempty"`
 }
 
 // Limits of a key name's route and keys.
@@ -225,9 +205,9 @@ type Grant struct {
 //     Without a Wildcard there is no WildcardAccount.
 //   - WildcardIssuer, if set, needs a Wildcard, is an account address as
 //     pairing.ValidAccount takes it, and makes the wildcard hold door
-//     names only: no random entry, and every fixed entry has Door true.
+//     names only: every fixed entry has Door true.
 //   - Entries is not nil. Static and fixed entries come first, in ascending
-//     order of Name; at most one random entry comes last.
+//     order of Name.
 //   - A static entry's Name is exactly one label under the zone; that label
 //     is not reserved and is not the Wildcard label.
 //   - A fixed entry needs a Wildcard, and its Name is exactly one label under
@@ -242,22 +222,13 @@ type Grant struct {
 //     Mode.HasKey and then from 0 to MaxKeyTTL; Door true only on a fixed
 //     entry whose own label is names.DoorNameLen characters of the random
 //     alphabet; and an Account, if present, whose Name matches
-//     ^[a-z_][a-z0-9_-]{0,31}$ and whose UID is neither 0 nor 65534. Its
-//     Names, FirstPort and LastPort are empty.
+//     ^[a-z_][a-z0-9_-]{0,31}$ and whose UID is neither 0 nor 65534.
 //   - In format 1 a fixed entry never has an Account (it belongs to the
 //     wildcard's account) and no entry has a Request.
 //   - In format 2 a fixed entry with Door true has an Account and a Mode
 //     other than open, and a fixed entry with Door false has no Account. A
 //     Request, if set, is on a fixed entry with Door true, is 32 lower-case
 //     hex digits, and is on no other entry of the grant.
-//   - The random entry needs a Wildcard. Its Names is not empty, each is
-//     exactly one label under "<wildcard>.<zone>" whose own label is
-//     names.RandomNameLen characters of lower-case letters and the digits 2
-//     to 7, they are at most MaxRandomNames, and they are in strictly
-//     ascending order. FirstPort and LastPort are from 1024 to 65535,
-//     FirstPort is not above LastPort, and the block holds at most
-//     MaxPortBlock ports, none of which a static or fixed entry with a port leads to.
-//     Every other field of it is empty, the key and socket fields too.
 //   - No more than MaxNames static and fixed entries.
 //   - No name appears twice in the grant, in any entry.
 //   - An entry of any other Kind is invalid.
@@ -337,8 +308,7 @@ func Hash(payload []byte) string {
 
 // Owner returns the account that owns the entry e of g: the entry's own for
 // a static name, if it has one; for a fixed name the entry's own if it has
-// one (an unlisted portal in format 2), else the wildcard's; and the
-// wildcard's for the random entry. It returns nil if the entry has no owner.
+// one (an unlisted portal in format 2), else the wildcard's. It returns nil if the entry has no owner.
 // The result points into g or e.
 func (g *Grant) Owner(e *Entry) *Account {
 	if g == nil || e == nil {
@@ -351,8 +321,6 @@ func (g *Grant) Owner(e *Entry) *Account {
 		if e.Account != nil {
 			return e.Account
 		}
-		return g.WildcardAccount
-	case KindRandom:
 		return g.WildcardAccount
 	}
 	return nil

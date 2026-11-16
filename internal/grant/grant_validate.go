@@ -66,17 +66,12 @@ func (g *Grant) validate() error {
 	}
 	seen := make(map[string]bool)
 	requests := make(map[string]bool)
-	leads := make(map[int]bool)
-	sawRandom := false
 	named := 0
 	prev := ""
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		switch e.Kind {
 		case KindStatic, KindFixed:
-			if sawRandom {
-				return invalid(ruleRandomLast)
-			}
 			named++
 			if named > MaxNames {
 				return invalid(ruleTooManyNames)
@@ -97,24 +92,10 @@ func (g *Grant) validate() error {
 				return invalid(ruleOrder)
 			}
 			prev = e.Name
-			if e.Socket == "" {
-				leads[e.Port] = true
-			}
 			if seen[e.Name] {
 				return invalid(ruleNamesDup)
 			}
 			seen[e.Name] = true
-		case KindRandom:
-			if sawRandom {
-				return invalid(ruleRandomTwo)
-			}
-			sawRandom = true
-			if g.WildcardIssuer != "" {
-				return invalid(ruleIssuerDoorsOnly)
-			}
-			if err := validRandom(e, g.Wildcard, wzone, seen, leads); err != nil {
-				return err
-			}
 		default:
 			return invalid(ruleKind)
 		}
@@ -181,9 +162,6 @@ func validNamed(e *Entry, format int, wildcard string, zone, wzone names.Name) e
 		if err := validAccount(*e.Account); err != nil {
 			return err
 		}
-	}
-	if e.Names != nil || e.FirstPort != 0 || e.LastPort != 0 {
-		return invalid(ruleStaticExtra)
 	}
 	return nil
 }
@@ -271,54 +249,6 @@ func CheckRoute(m Mode, r *Route) error {
 	}
 	if r.MaxBody < 0 || r.MaxBody > MaxRouteBody {
 		return invalid(ruleRouteBody)
-	}
-	return nil
-}
-
-func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bool, leads map[int]bool) error {
-	if wildcard == "" {
-		return invalid(ruleRandomNoWild)
-	}
-	if e.Name != "" || e.Mode != "" || e.Port != 0 || e.Account != nil || e.Generation != 0 ||
-		e.Socket != "" || e.KeyGeneration != 0 || e.Route != nil || e.KeyMaxTTL != 0 || e.Door || e.Request != "" {
-		return invalid(ruleRandomExtra)
-	}
-	if len(e.Names) == 0 {
-		return invalid(ruleRandomEmpty)
-	}
-	if len(e.Names) > MaxRandomNames {
-		return invalid(ruleRandomMany)
-	}
-	for i, s := range e.Names {
-		n, err := names.Parse(s)
-		if err != nil {
-			return invalid(ruleRandomName)
-		}
-		if l, ok := n.Below(wzone); !ok || len(l) != 1 {
-			return invalid(ruleRandomName)
-		} else if !names.IsRandomLabel(l[0], names.RandomNameLen) {
-			return invalid(ruleRandomLabel)
-		}
-		if i > 0 && s <= e.Names[i-1] {
-			return invalid(ruleRandomSorted)
-		}
-		if seen[s] {
-			return invalid(ruleNamesDup)
-		}
-	}
-	for _, s := range e.Names {
-		seen[s] = true
-	}
-	if e.FirstPort < MinBlockPort || e.FirstPort > MaxBlockPort || e.LastPort < MinBlockPort || e.LastPort > MaxBlockPort || e.FirstPort > e.LastPort {
-		return invalid(ruleRandomPorts)
-	}
-	if e.LastPort-e.FirstPort+1 > MaxPortBlock {
-		return invalid(ruleRandomBlock)
-	}
-	for p := range leads {
-		if p >= e.FirstPort && p <= e.LastPort {
-			return invalid(ruleRandomLeads)
-		}
 	}
 	return nil
 }

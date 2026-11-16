@@ -23,8 +23,7 @@ func goldenKey(t testing.TB, seed byte) string {
 
 // goldenGrant is a format-1 grant using every format-1 field: a wildcard
 // with its account, static names with and without an account, a key name on
-// a socket with its route and key life, a link name, an unlisted portal and
-// random names.
+// a socket with its route and key life, a link name and an unlisted portal.
 func goldenGrant(t testing.TB) *Grant {
 	return &Grant{
 		Format: 1, OldestFormat: 1, Portal: "alpha", PortalKey: goldenKey(t, 1),
@@ -38,7 +37,6 @@ func goldenGrant(t testing.TB) *Grant {
 				Route: &Route{Path: "/v1", Methods: []string{"POST"}}, Account: &Account{Name: "dave", UID: 1003}},
 			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000, Account: &Account{Name: "alice", UID: 1000}},
 			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001, Generation: 4},
-			{Kind: KindRandom, Names: []string{rname1 + ".w.example.test", rname2 + ".w.example.test"}, FirstPort: 20000, LastPort: 20010},
 		},
 	}
 }

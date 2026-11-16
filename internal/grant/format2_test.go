@@ -9,7 +9,7 @@ import (
 
 // format2Grant is a valid format-2 grant: a chosen name and an unlisted
 // portal under the wildcard, the unlisted portal with an account and a
-// request id of its own, beside static names and random names.
+// request id of its own, beside static names.
 func format2Grant(t testing.TB) *Grant {
 	g := validGrant(t)
 	g.Format = 2
@@ -21,7 +21,6 @@ func format2Grant(t testing.TB) *Grant {
 		{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000, Account: &Account{Name: "alice", UID: 1000}},
 		{Kind: KindFixed, Name: "b.w.example.test", Mode: ModeOpen, Port: 8081},
 		{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001, Generation: 4},
-		{Kind: KindRandom, Names: []string{rname1 + ".w.example.test", rname2 + ".w.example.test"}, FirstPort: 20000, LastPort: 20010},
 	}
 	return g
 }
@@ -100,12 +99,10 @@ func TestFormat2GrantRefusals(t *testing.T) {
 		{"request on static", func(g *Grant) { g.Entries[2].Request = hexID(2) }, false, ruleEntryRequestPlace},
 		// Proves SPEC §6 ("Proposed for phase M"): a request id is on unlisted entries only (a chosen name).
 		{"request on chosen", func(g *Grant) { g.Entries[0].Request = hexID(2) }, false, ruleEntryRequestPlace},
-		// Proves SPEC §6 ("Proposed for phase M"): a request id is on unlisted entries only (the random entry).
-		{"request on random", func(g *Grant) { g.Entries[5].Request = hexID(2) }, false, ruleRandomExtra},
 		// Proves SPEC §6 ("Proposed for phase M"): a request id never appears twice in a grant.
 		{"request twice", func(g *Grant) {
 			g.Entries = append(g.Entries[:5:5], Entry{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Mode: ModeLink, Port: 8091,
-				Generation: 1, Door: true, Account: &Account{Name: "erin", UID: 1004}, Request: hexID(9)}, g.Entries[5])
+				Generation: 1, Door: true, Account: &Account{Name: "erin", UID: 1004}, Request: hexID(9)})
 			g.Entries[4], g.Entries[5] = g.Entries[5], g.Entries[4]
 		}, false, ruleEntryRequestDup},
 	}
@@ -244,7 +241,7 @@ func TestGrantMarshalAs(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase M"): the owner of a static name is its
 // account; of a fixed name its own account if it has one, else the
-// wildcard's; of a random name the wildcard's.
+// wildcard's.
 func TestGrantOwner(t *testing.T) {
 	g := format2Grant(t)
 	wild := g.WildcardAccount
@@ -257,7 +254,6 @@ func TestGrantOwner(t *testing.T) {
 		{"static without account", &g.Entries[4], nil},
 		{"chosen fixed", &g.Entries[0], wild},
 		{"unlisted with account", &g.Entries[1], g.Entries[1].Account},
-		{"random", &g.Entries[5], wild},
 		{"unknown kind", &Entry{Kind: "other"}, nil},
 		{"nil entry", nil, nil},
 	}
@@ -273,9 +269,6 @@ func TestGrantOwner(t *testing.T) {
 	ig := issuerFormat2Grant(t)
 	if got := ig.Owner(&ig.Entries[0]); got != ig.Entries[0].Account {
 		t.Errorf("unlisted under an issuer wildcard: %v", got)
-	}
-	if got := ig.Owner(&Entry{Kind: KindRandom}); got != nil {
-		t.Errorf("random under a wildcard without account: %v", got)
 	}
 	if (*Grant)(nil).Owner(&g.Entries[0]) != nil {
 		t.Error("nil grant")
@@ -481,7 +474,7 @@ func worstRequests2() []Request {
 }
 
 // Proves SPEC §6 ("Proposed for phase M"): the largest valid format-2
-// report, for a grant of MaxNames static names and 256 random names with 16
+// report, for a grant of MaxNames static names with 16
 // requests at their largest, fits in MaxReport, so blue can always sign it.
 //
 // It does NOT fit in nine tenths of MaxReport, the margin the format-1

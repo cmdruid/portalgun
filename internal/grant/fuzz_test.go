@@ -56,16 +56,12 @@ func FuzzParseGrant(f *testing.F) {
 	if p, err := empty.Marshal(); err == nil {
 		f.Add(p)
 	}
-	// A wildcard without its account, a fixed entry with one, an old-form
-	// random name and a block past the limit: each is refused, none may
-	// break the round trip.
+	// A wildcard without its account and a fixed entry with one: each is
+	// refused, none may break the round trip.
 	for _, mutate := range []func(g *Grant){
 		func(g *Grant) { g.WildcardAccount = nil },
 		func(g *Grant) { g.Entries[0].Account = &Account{Name: "alice", UID: 1000} },
-		func(g *Grant) { g.Entries[4].Names[0] = "amber-otter-k7m2.w.example.test" },
-		func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 1023, 2048 },
-		func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 20000, 21023 },
-		func(g *Grant) { g.Entries[4].Names = manyRandom(256) },
+		func(g *Grant) { g.Entries[3].Kind = "random" },
 		func(g *Grant) { g.Entries[1].Socket = "x" },
 		func(g *Grant) { g.Entries[1].Route = &Route{Path: "/a//", Methods: []string{"GET"}} },
 	} {
@@ -166,16 +162,14 @@ func FuzzParseReport(f *testing.F) {
 		f.Add(canonical(r))
 	}
 	for _, mutate := range []func(r *Report){
-		func(r *Report) { r.Served, r.Mapped = []Served{}, []Mapped{} },
-		func(r *Report) { r.Served, r.Mapped = nil, nil },
+		func(r *Report) { r.Served = []Served{} },
+		func(r *Report) { r.Served = nil },
 		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "s-1"} },
 		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 1, Socket: "s"} },
 		func(r *Report) { r.Links[0].Keys = MaxKeysPerName },
 		func(r *Report) { r.Links[0].Keys = MaxKeysPerName + 1 },
 		func(r *Report) { r.Served[0].Owner = uidp(0) },
-		func(r *Report) { r.Mapped[0].Port = 1023 },
 		func(r *Report) { r.Served = servedN(MaxServed) },
-		func(r *Report) { r.Mapped = mappedN(MaxMapped) },
 	} {
 		r := validReport(f)
 		mutate(r)

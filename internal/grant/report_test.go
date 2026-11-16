@@ -30,12 +30,12 @@ func TestReportRoundTrip(t *testing.T) {
 // Proves SPEC §10: a report with nothing held and empty lists is valid and writes them as [].
 func TestReportEmpty(t *testing.T) {
 	r := &Report{Format: 1, PortalKey: newKeyText(t), Time: 5, StateCreated: 4,
-		Certificates: []Certificate{}, Links: []LinkCount{}, Requests: []Request{}, Served: []Served{}, Mapped: []Mapped{}}
+		Certificates: []Certificate{}, Links: []LinkCount{}, Requests: []Request{}, Served: []Served{}}
 	p, err := r.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{`"certificates":[]`, `"links":[]`, `"requests":[]`, `"served":[]`, `"mapped":[]`} {
+	for _, s := range []string{`"certificates":[]`, `"links":[]`, `"requests":[]`, `"served":[]`} {
 		if !strings.Contains(string(p), s) {
 			t.Fatalf("%s missing from %s", s, p)
 		}

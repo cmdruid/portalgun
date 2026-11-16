@@ -20,9 +20,7 @@ func allRules() []string {
 		ruleSigned, ruleExpires, ruleWildcard, ruleWildcardRsvd, ruleWildcardZone,
 		ruleEntriesNil, ruleKind, ruleStaticName, ruleStaticRsvd, ruleStaticWild,
 		ruleFixedNoWild, ruleFixedName, ruleMode, rulePort, ruleGeneration,
-		ruleAccountName, ruleAccountUID, ruleStaticExtra, ruleNamesDup, ruleOrder,
-		ruleRandomLast, ruleRandomTwo, ruleRandomNoWild, ruleRandomEmpty,
-		ruleRandomName, ruleRandomSorted, ruleRandomPorts, ruleRandomExtra,
+		ruleAccountName, ruleAccountUID, ruleNamesDup, ruleOrder,
 		ruleReportTime, ruleHeldSerial, ruleHeldHash, ruleCertsNil, ruleCertName,
 		ruleCertNumber, ruleCertError, ruleCertDup, ruleCertOrder, ruleRefusalWhat,
 		ruleRefusalSerial, ruleRefusalReason, ruleRefusalTime, ruleLinksNil,
@@ -31,11 +29,9 @@ func allRules() []string {
 		ruleRequestName, ruleRequestPort, ruleRequestMode, ruleRequestMade,
 		ruleRequestUID, ruleTunnelStmt, rulePortalKeyDup, ruleStmtKey, ruleNameHeld,
 		ruleOtherPush, ruleWildcardNoAcct, ruleWildcardAcctNone, ruleFixedAccount,
-		ruleRandomMany, ruleRandomLabel, ruleRandomBlock, ruleRandomLeads,
 		ruleServedNil, ruleServedMany, ruleServedName, ruleServedDup,
-		ruleServedOrder, ruleDestKind, ruleDestPort, ruleOwnerUID, ruleMappedNil,
-		ruleMappedMany, ruleMappedName, ruleMappedDup, ruleMappedOrder,
-		ruleMappedPort, ruleTooManyNames, ruleDestOne, ruleSocketName, ruleKeyGeneration,
+		ruleServedOrder, ruleDestKind, ruleDestPort, ruleOwnerUID,
+		ruleTooManyNames, ruleDestOne, ruleSocketName, ruleKeyGeneration,
 		ruleRoute, ruleRoutePath, ruleRouteMethods, ruleRouteBody, ruleKeyTTL, ruleDoor,
 		ruleDestSocket, ruleIssuerNoWild, ruleIssuerForm, ruleIssuerDoorsOnly,
 		ruleWildcardNoAcctIssuer, ruleDoorNoAccount, ruleDoorOpen, ruleChosenAccount,
@@ -116,12 +112,6 @@ func newKeyText(t testing.TB) string {
 	return newEd25519(t).Public().String()
 }
 
-// Two random labels: sixteen characters of a to z and 2 to 7.
-const (
-	rname1 = "aaaaaaaaaaaaaaa2"
-	rname2 = "bbbbbbbbbbbbbbb3"
-)
-
 func validGrant(t testing.TB) *Grant {
 	t.Helper()
 	return &Grant{
@@ -141,7 +131,6 @@ func validGrant(t testing.TB) *Grant {
 				Account: &Account{Name: "alice", UID: 1000}},
 			{Kind: KindFixed, Name: "b.w.example.test", Mode: ModeOpen, Port: 8081},
 			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001, Generation: 4},
-			{Kind: KindRandom, Names: []string{rname1 + ".w.example.test", rname2 + ".w.example.test"}, FirstPort: 20000, LastPort: 20010},
 		},
 	}
 }
@@ -190,10 +179,6 @@ func validReport(t testing.TB) *Report {
 			{Name: "a.w.example.test", To: Destination{Kind: DestPort, Port: 8080}, Owner: uidp(1002)},
 			{Name: "app.example.test", To: Destination{Kind: DestPort, Port: 3000}, Owner: uidp(1000)},
 			{Name: "web.example.test", To: Destination{Kind: DestPort, Port: 3001}},
-		},
-		Mapped: []Mapped{
-			{Name: rname1 + ".w.example.test", Port: 20000, Owner: Account{Name: "carol", UID: 1002}},
-			{Name: rname2 + ".w.example.test", Port: 20001, Owner: Account{Name: "carol", UID: 1002}},
 		},
 	}
 }

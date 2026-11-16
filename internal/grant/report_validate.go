@@ -223,32 +223,3 @@ func (r *Report) validateServed() error {
 	}
 	return nil
 }
-
-func (r *Report) validateMapped() error {
-	if r.Mapped == nil {
-		return invalid(ruleMappedNil)
-	}
-	if len(r.Mapped) > MaxMapped {
-		return invalid(ruleMappedMany)
-	}
-	for i, m := range r.Mapped {
-		if _, err := names.Parse(m.Name); err != nil {
-			return invalid(ruleMappedName)
-		}
-		if i > 0 {
-			if m.Name == r.Mapped[i-1].Name {
-				return invalid(ruleMappedDup)
-			}
-			if m.Name < r.Mapped[i-1].Name {
-				return invalid(ruleMappedOrder)
-			}
-		}
-		if m.Port < MinBlockPort || m.Port > MaxBlockPort {
-			return invalid(ruleMappedPort)
-		}
-		if err := validAccount(m.Owner); err != nil {
-			return err
-		}
-	}
-	return nil
-}

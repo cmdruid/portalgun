@@ -1,36 +1,13 @@
 package grant
 
-import (
-	"fmt"
-	"testing"
-)
+import "testing"
 
-// manyRandom returns n random names under the wildcard "w", in ascending
-// order.
-func manyRandom(n int) []string {
-	out := make([]string, n)
-	for i := range out {
-		out[i] = fmt.Sprintf("%s%c%c.w.example.test", "aaaaaaaaaaaaaa", 'a'+byte(i/26), 'a'+byte(i%26))
-	}
-	return out
-}
-
-// Proves SPEC §8: a wildcard's limits are accepted at their edge: 256 random
-// names, a block of 1024 ports, a block from 1024 and one ending at 65535,
-// and a block next to the ports other entries lead to.
+// Proves SPEC §8: a wildcard with no entries is accepted.
 func TestGrantWildcardEdgesAccepted(t *testing.T) {
 	rows := []struct {
 		name   string
 		mutate func(g *Grant)
 	}{
-		{"256 random names", func(g *Grant) { g.Entries[4].Names = manyRandom(256) }},
-		{"block of 1024", func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 20000, 21023 }},
-		{"block from 1024", func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 1024, 2047 }},
-		{"block to 65535", func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 64512, 65535 }},
-		{"block of one port", func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 65535, 65535 }},
-		{"block beside the ports of others", func(g *Grant) {
-			g.Entries[0].Port, g.Entries[1].Port = 20011, 19999
-		}},
 		{"wildcard with no entries", func(g *Grant) { g.Entries = []Entry{} }},
 	}
 	for _, r := range rows {
@@ -49,7 +26,7 @@ func TestGrantWildcardEdgesAccepted(t *testing.T) {
 }
 
 // Proves SPEC §8: the account that owns an entry is the entry's own for a
-// static name and the wildcard's for a fixed or random one.
+// static name and the wildcard's for a fixed one.
 func TestOwner(t *testing.T) {
 	g := validGrant(t)
 	rows := []struct {
@@ -61,7 +38,6 @@ func TestOwner(t *testing.T) {
 		{"static without account", &g.Entries[3], nil},
 		{"fixed", &g.Entries[0], g.WildcardAccount},
 		{"another fixed", &g.Entries[2], g.WildcardAccount},
-		{"random", &g.Entries[4], g.WildcardAccount},
 		{"no entry", nil, nil},
 		{"unknown kind", &Entry{Kind: "weird"}, nil},
 	}

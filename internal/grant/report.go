@@ -27,16 +27,10 @@ type Report struct {
 	// Served lists each name blue serves from the grant in force, with where
 	// it leads and whose it is; never nil; ascending by Name.
 	Served []Served `json:"served"`
-	// Mapped lists each random name that is mapped; never nil; ascending by
-	// Name.
-	Mapped []Mapped `json:"mapped"`
 }
 
 // MaxServed is the most entries a report's Served may hold.
 const MaxServed = 2048
-
-// MaxMapped is the most entries a report's Mapped may hold.
-const MaxMapped = MaxRandomNames
 
 // The destination kinds: a service on 127.0.0.1 at a port, or on a Unix
 // socket by its name.
@@ -57,13 +51,6 @@ type Served struct {
 	Name  string      `json:"name"`
 	To    Destination `json:"to"`
 	Owner *uint32     `json:"owner,omitempty"` // the owner's number; absent if the entry has no account
-}
-
-// Mapped is a random name mapped to a port, with the account that mapped it.
-type Mapped struct {
-	Name  string  `json:"name"`
-	Port  int     `json:"port"`
-	Owner Account `json:"owner"`
 }
 
 // Held identifies a grant or statement a machine holds.
@@ -155,9 +142,6 @@ type Counts struct {
 //     65535, no To.Socket) or "socket" (To.Port 0 and To.Socket
 //     ValidSocketName); any other kind is refused; Owner, if present, neither 0
 //     nor 65534.
-//   - Mapped not nil, at most MaxMapped, in ascending order of Name with no
-//     Name twice; each Name a valid name; Port from 1024 to 65535; Owner as
-//     an Account in a grant.
 func (r *Report) Validate() error {
 	if r == nil {
 		return invalid(ruleNil)
@@ -205,10 +189,7 @@ func (r *Report) Validate() error {
 	if err := r.validateRequests(); err != nil {
 		return err
 	}
-	if err := r.validateServed(); err != nil {
-		return err
-	}
-	return r.validateMapped()
+	return r.validateServed()
 }
 
 // Marshal validates r and returns its payload in the one accepted spelling.

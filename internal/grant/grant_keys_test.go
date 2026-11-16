@@ -18,10 +18,8 @@ func keyEntry(name string) Entry {
 // in order.
 func grantWith(t testing.TB, es ...Entry) *Grant {
 	g := validGrant(t)
-	random := g.Entries[len(g.Entries)-1]
-	g.Entries = append(g.Entries[:len(g.Entries)-1], es...)
+	g.Entries = append(g.Entries, es...)
 	slices.SortStableFunc(g.Entries, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
-	g.Entries = append(g.Entries, random)
 	return g
 }
 
@@ -99,7 +97,6 @@ func TestGrantKeyRefusals(t *testing.T) {
 		t.Fatal("no key entry")
 		return nil
 	}
-	last := func(g *Grant) *Entry { return &g.Entries[len(g.Entries)-1] }
 	rows := []grantRow{
 		// Proves SPEC §6 ("Proposed for phase K"): a mode is one of open, link, key, link,key.
 		{"mode key,link", func(g *Grant) { at(g).Mode = "key,link" }, false, ruleMode},
@@ -174,12 +171,6 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"door on static", func(g *Grant) { at(g).Door = true }, false, ruleDoor},
 		// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal's label is 26 random characters.
 		{"door on short label", func(g *Grant) { g.Entries[0].Door = true }, false, ruleDoor},
-		// Proves SPEC §6 ("Proposed for phase K"): a random entry has none of the key or socket fields.
-		{"random with socket", func(g *Grant) { last(g).Socket = "s" }, false, ruleRandomExtra},
-		{"random with key generation", func(g *Grant) { last(g).KeyGeneration = 1 }, false, ruleRandomExtra},
-		{"random with route", func(g *Grant) { last(g).Route = &Route{} }, false, ruleRandomExtra},
-		{"random with key_max_ttl", func(g *Grant) { last(g).KeyMaxTTL = 1 }, false, ruleRandomExtra},
-		{"random with door", func(g *Grant) { last(g).Door = true }, false, ruleRandomExtra},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -191,18 +182,6 @@ func TestGrantKeyRefusals(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): a random port block is refused for
-// a port another entry leads to, but a socket entry leads to no port.
-func TestGrantSocketLeadsNowhere(t *testing.T) {
-	g := grantWith(t, keyEntry("kk.example.test"))
-	if err := g.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	p := keyEntry("pp.example.test")
-	p.Socket, p.Port = "", 20005
-	wantRefusal(t, grantWith(t, p).Validate(), false, ruleRandomLeads)
 }
 
 // Proves SPEC §6 ("Proposed for phase K"): a route's path is in plainest form.

@@ -73,8 +73,6 @@ func TestGrantBoundariesAccepted(t *testing.T) {
 	g.Entries[1].Port = 1
 	g.Entries[1].Account = &Account{Name: "_" + strings.Repeat("a", 31), UID: 65533}
 	g.Entries[3].Account = &Account{Name: "a-b_9", UID: 1}
-	g.Entries[4].FirstPort = 1024
-	g.Entries[4].LastPort = 1024
 	if err := g.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -188,55 +186,6 @@ func TestGrantValidateRefusals(t *testing.T) {
 		{"uid 0", func(g *Grant) { g.Entries[1].Account.UID = 0 }, false, ruleAccountUID},
 		// Proves SPEC §10: an account's UID is not 65534.
 		{"uid 65534", func(g *Grant) { g.Entries[1].Account.UID = 65534 }, false, ruleAccountUID},
-		// Proves SPEC §10: a static entry's Names is empty.
-		{"static with names", func(g *Grant) { g.Entries[1].Names = []string{"x"} }, false, ruleStaticExtra},
-		// Proves SPEC §10: a static entry's FirstPort is empty.
-		{"static with first port", func(g *Grant) { g.Entries[1].FirstPort = 5 }, false, ruleStaticExtra},
-		// Proves SPEC §10: a fixed entry's LastPort is empty.
-		{"fixed with last port", func(g *Grant) { g.Entries[2].LastPort = 5 }, false, ruleStaticExtra},
-		// Proves SPEC §10: the random entry needs a wildcard.
-		{"random without wildcard", func(g *Grant) { g.Wildcard, g.WildcardAccount = "", nil; g.Entries = g.Entries[4:] }, false, ruleRandomNoWild},
-		// Proves SPEC §10: at most one random entry.
-		{"two random", func(g *Grant) { g.Entries = append(g.Entries, g.Entries[4]) }, false, ruleRandomTwo},
-		// Proves SPEC §10: the random entry's Names is not empty.
-		{"random names empty", func(g *Grant) { g.Entries[4].Names = nil }, false, ruleRandomEmpty},
-		// Proves SPEC §10: random names are in ascending order.
-		{"random names unsorted", func(g *Grant) {
-			n := g.Entries[4].Names
-			n[0], n[1] = n[1], n[0]
-		}, false, ruleRandomSorted},
-		// Proves SPEC §10: random names are strictly ascending, no repeat.
-		{"random names repeated", func(g *Grant) { g.Entries[4].Names[1] = g.Entries[4].Names[0] }, false, ruleRandomSorted},
-		// Proves SPEC §10: random names are under the wildcard's label.
-		{"random name wrong label", func(g *Grant) { g.Entries[4].Names[0] = rname1 + ".x.example.test" }, false, ruleRandomName},
-		// Proves SPEC §10: random names are exactly one label under the wildcard.
-		{"random name two deep", func(g *Grant) { g.Entries[4].Names[1] = "q." + rname2 + ".w.example.test" }, false, ruleRandomName},
-		// Proves SPEC §10: random names are valid names, without capitals.
-		{"random name capital", func(g *Grant) { g.Entries[4].Names[1] = "Bbbbbbbbbbbbbbb3.w.example.test" }, false, ruleRandomName},
-		// Proves SPEC §8: a port block starts at 1024 or above (1023 is refused).
-		{"random first port 1023", func(g *Grant) { g.Entries[4].FirstPort = 1023 }, false, ruleRandomPorts},
-		// Proves SPEC §8: a port block ends at 65535 or below (a block from 65000).
-		{"random block ends at 65536", func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 65000, 65536 }, false, ruleRandomPorts},
-		// Proves SPEC §8: a port block holds at most 1024 ports (1025 are refused).
-		{"random block of 1025", func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 20000, 21024 }, false, ruleRandomBlock},
-		// Proves SPEC §8: a port block holds no port another entry leads to (the first port).
-		{"random block holds a static port at its start", func(g *Grant) { g.Entries[1].Port = 20000 }, false, ruleRandomLeads},
-		// Proves SPEC §8: a port block holds no port another entry leads to (the last port).
-		{"random block holds a fixed port at its end", func(g *Grant) { g.Entries[0].Port = 20010 }, false, ruleRandomLeads},
-		// Proves SPEC §8: a random label is sixteen characters (15 refused).
-		{"random label 15", func(g *Grant) { g.Entries[4].Names[0] = rname1[1:] + ".w.example.test" }, false, ruleRandomLabel},
-		// Proves SPEC §8: a random label is sixteen characters (17 refused).
-		{"random label 17", func(g *Grant) { g.Entries[4].Names[1] = rname2 + "b.w.example.test" }, false, ruleRandomLabel},
-		// Proves SPEC §8: a random label has no upper-case letter.
-		{"random label capital", func(g *Grant) { g.Entries[4].Names[1] = "Bbbbbbbbbbbbbbb3.w.example.test" }, false, ruleRandomName},
-		// Proves SPEC §8: a random label's digits are 2 to 7 (1 refused).
-		{"random label digit 1", func(g *Grant) { g.Entries[4].Names[1] = "bbbbbbbbbbbbbbb1.w.example.test" }, false, ruleRandomLabel},
-		// Proves SPEC §8: a random label's digits are 2 to 7 (8 refused).
-		{"random label digit 8", func(g *Grant) { g.Entries[4].Names[1] = "bbbbbbbbbbbbbbb8.w.example.test" }, false, ruleRandomLabel},
-		// Proves SPEC §8: a random label is no longer two words and four characters.
-		{"random label old form", func(g *Grant) { g.Entries[4].Names[1] = "amber-otter-k7m2.w.example.test" }, false, ruleRandomLabel},
-		// Proves SPEC §8: a wildcard has at most 256 random names (257 refused).
-		{"257 random names", func(g *Grant) { g.Entries[4].Names = manyRandom(257) }, false, ruleRandomMany},
 		// Proves SPEC §8: a wildcard has an account.
 		{"wildcard without account", func(g *Grant) { g.WildcardAccount = nil }, false, ruleWildcardNoAcct},
 		// Proves SPEC §8: a grant without a wildcard has no wildcard account.
@@ -249,35 +198,17 @@ func TestGrantValidateRefusals(t *testing.T) {
 		{"wildcard account uid 65534", func(g *Grant) { g.WildcardAccount.UID = 65534 }, false, ruleAccountUID},
 		// Proves SPEC §8: a fixed entry has no account of its own.
 		{"fixed with account", func(g *Grant) { g.Entries[0].Account = &Account{Name: "alice", UID: 1000} }, false, ruleFixedAccount},
-		// Proves SPEC §8: a port block starts at 1024 or above (0 is refused).
-		{"random first port 0", func(g *Grant) { g.Entries[4].FirstPort = 0 }, false, ruleRandomPorts},
-		// Proves SPEC §8: a port block ends at 65535 or below.
-		{"random last port 65536", func(g *Grant) { g.Entries[4].LastPort = 65536 }, false, ruleRandomPorts},
-		// Proves SPEC §8: a port block is not upside down.
-		{"random first above last", func(g *Grant) { g.Entries[4].FirstPort, g.Entries[4].LastPort = 20010, 20000 }, false, ruleRandomPorts},
-		// Proves SPEC §10: the random entry has no mode.
-		{"random with mode", func(g *Grant) { g.Entries[4].Mode = ModeOpen }, false, ruleRandomExtra},
-		// Proves SPEC §10: the random entry has no name.
-		{"random with name", func(g *Grant) { g.Entries[4].Name = "x.w.example.test" }, false, ruleRandomExtra},
-		// Proves SPEC §10: the random entry has no port.
-		{"random with port", func(g *Grant) { g.Entries[4].Port = 80 }, false, ruleRandomExtra},
-		// Proves SPEC §10: the random entry has no account.
-		{"random with account", func(g *Grant) { g.Entries[4].Account = &Account{Name: "a", UID: 5} }, false, ruleRandomExtra},
-		// Proves SPEC §10: the random entry has no generation.
-		{"random with generation", func(g *Grant) { g.Entries[4].Generation = 1 }, false, ruleRandomExtra},
-		// Proves SPEC §10: no name appears twice, across a fixed entry and the random list.
-		{"fixed and random share a name", func(g *Grant) { g.Entries[0].Name = rname1 + ".w.example.test" }, false, ruleNamesDup},
 		// Proves SPEC §10: no name appears twice, across two static entries.
 		{"static twice", func(g *Grant) {
-			g.Entries = []Entry{g.Entries[1], g.Entries[3], g.Entries[4]}
+			g.Entries = []Entry{g.Entries[1], g.Entries[3]}
 			g.Entries[1].Name = g.Entries[0].Name
 		}, false, ruleNamesDup},
 		// Proves SPEC §10: static and fixed entries are in ascending order of name.
 		{"entries out of order", func(g *Grant) { g.Entries[1], g.Entries[3] = g.Entries[3], g.Entries[1] }, false, ruleOrder},
-		// Proves SPEC §10: the random entry comes after every static entry.
-		{"random before static", func(g *Grant) { g.Entries[3], g.Entries[4] = g.Entries[4], g.Entries[3] }, false, ruleRandomLast},
 		// Proves SPEC §10: an entry of another kind is invalid.
 		{"unknown kind", func(g *Grant) { g.Entries[1].Kind = "weird" }, false, ruleKind},
+		// Proves SPEC §10: the random kind of entry is gone (phase N).
+		{"random kind", func(g *Grant) { g.Entries[1].Kind = "random" }, false, ruleKind},
 		// Proves SPEC §10: an entry with no kind is invalid.
 		{"empty kind", func(g *Grant) { g.Entries[1].Kind = "" }, false, ruleKind},
 	}
@@ -300,16 +231,6 @@ func TestGrantNil(t *testing.T) {
 	wantRefusal(t, g.Validate(), false, ruleNil)
 	if !g.Zone().IsZero() {
 		t.Fatal("zone of nil grant")
-	}
-}
-
-// Proves SPEC §10: random names may follow static names of the same zone, equal
-// neighbours among static names are refused only as duplicates.
-func TestGrantNamesOnlyRandom(t *testing.T) {
-	g := validGrant(t)
-	g.Entries = g.Entries[4:]
-	if err := g.Validate(); err != nil {
-		t.Fatal(err)
 	}
 }
 

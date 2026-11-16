@@ -143,11 +143,7 @@ func (g *Grant) claims() []string {
 	}
 	for i := range g.Entries {
 		e := &g.Entries[i]
-		if e.Kind == KindRandom {
-			out = append(out, e.Names...)
-		} else {
-			out = append(out, e.Name)
-		}
+		out = append(out, e.Name)
 	}
 	return out
 }
