@@ -3,7 +3,7 @@
 `smoke.sh` runs the commands an operator types, against the three built programs
 (`portalgun`, `portal-red`, `portal-blue`) on one machine's loopback. It proves the programs,
 as built without cgo, set up a published name, serve it through red on a certificate blue
-obtained, show it, and stop serving it after `name rm`; and that `push` is accepted.
+obtained, show it, and stop serving it after `close`; and that `push` is accepted.
 
 Run it with `make tools` done once, then `make smoke` (or `test/smoke/smoke.sh`, from anywhere).
 It takes no arguments, uses a temporary directory, and removes everything it started.

@@ -63,6 +63,8 @@ read -r -a PG <<<"$PORTALGUN"
 command -v "${PG[0]}" >/dev/null 2>&1 || not_ready "PORTALGUN names no program: ${PG[0]}"
 command -v curl >/dev/null 2>&1 || not_ready "curl is not installed"
 
+LINK_LABEL=${LINK_NAME%."$ZONE"}
+SIBLING_LABEL=${SIBLING_NAME%."$ZONE"}
 OWNER=pg-owner
 BYSTANDER=pg-bystander
 OUTSIDER=pg-outsider
@@ -96,9 +98,9 @@ wait_for() {
 }
 
 if [ "$MODE" = remove ]; then
-	step "remove the names"
+	step "close the portals"
 	for n in "$LINK_NAME" "$SIBLING_NAME"; do
-		portalgun name rm "$n" || echo "smoke: name rm $n did not succeed (it may not exist)" >&2
+		portalgun close "$n" || echo "smoke: close $n did not succeed (it may not exist)" >&2
 	done
 	step "remove the accounts and the test service"
 	jail "systemctl stop $UNIT.service 2>/dev/null || true; systemctl reset-failed $UNIT.service 2>/dev/null || true
@@ -119,28 +121,28 @@ systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p
 	ok "accounts made; the owner's number is $owner_uid; its service listens on $LINK_PORT"
 
 	step "an account outside the group cannot reach the socket"
-	out=$(as "$OUTSIDER" names)
+	out=$(as "$OUTSIDER" portals)
 	case "$out" in *"cannot be reached"*"exit=1"*) ok "outside the group: the socket cannot be reached" ;; *) fail "got: $out" ;; esac
 
 	step "a member of the group may ask for names"
-	out=$(as "$BYSTANDER" names)
+	out=$(as "$BYSTANDER" portals)
 	case "$out" in *"exit=0"*) ok "a member of the group is answered" ;; *) fail "got: $out" ;; esac
 
 	step "the bystander cannot ask for a name on the owner's port"
 	# A name nobody holds, so that the port is what refuses it.
-	out=$(as "$BYSTANDER" register "pg-smoke-refused.$ZONE" --port "$LINK_PORT" --mode link)
+	out=$(as "$BYSTANDER" ask --name pg-smoke-refused --to "port:$LINK_PORT" --access link)
 	case "$out" in *"only the account whose service takes connections on that port"*"exit=1"*) ok "refused: the port is not the bystander's" ;; *) fail "got: $out" ;; esac
 
 	step "a privileged port cannot be asked for"
-	out=$(as "$OWNER" register "$LINK_NAME" --port 1 --mode link)
+	out=$(as "$OWNER" ask --name "$LINK_LABEL" --to port:1 --access link)
 	case "$out" in *"privileged port"*"exit=1"*) ok "refused: a privileged port" ;; *) fail "got: $out" ;; esac
 
 	step "an account the service manager makes for the moment cannot ask"
-	out=$(jail "systemd-run --quiet --wait --pipe -p DynamicUser=yes -p SupplementaryGroups=portal-blue $BLUE register $LINK_NAME --port $LINK_PORT --mode link 2>&1; echo exit=\$?")
+	out=$(jail "systemd-run --quiet --wait --pipe -p DynamicUser=yes -p SupplementaryGroups=portal-blue $BLUE ask --name $LINK_LABEL --to port:$LINK_PORT --access link 2>&1; echo exit=\$?")
 	case "$out" in *"may not ask"*"exit=1"*) ok "refused: an account with no entry in the account file" ;; *) fail "got: $out" ;; esac
 
 	step "the owner asks for the name"
-	out=$(as "$OWNER" register "$LINK_NAME" --port "$LINK_PORT" --mode link)
+	out=$(as "$OWNER" ask --name "$LINK_LABEL" --to "port:$LINK_PORT" --access link)
 	case "$out" in
 	*"requested $LINK_NAME: "*"exit=0"*) ;;
 	*"already been asked for"*) ;;
@@ -149,17 +151,17 @@ systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p
 	ok "the owner's request is pending"
 
 	step "the request reaches the admin"
-	found() { line=$(portalgun request list 2>/dev/null | grep -F "	$LINK_NAME	" || true); [ -n "$line" ]; }
-	PAUSE=6 wait_for 20 "the request in request list" found
+	found() { line=$(portalgun requests 2>/dev/null | grep -F "	$LINK_NAME	" || true); [ -n "$line" ]; }
+	PAUSE=6 wait_for 20 "the request in requests" found
 	echo "$line"
 	case "$line" in *"$OWNER:$owner_uid"*) ;; *) fail "the request does not carry $OWNER:$owner_uid" ;; esac
 	case "$line" in *"not valid"*) fail "the admin finds the request not valid" ;; esac
-	id=$(printf '%s' "$line" | cut -f2)
-	ok "request list shows it with the account's name and number from the kernel"
+	id=$(printf '%s' "$line" | cut -f1)
+	ok "requests shows it with the account's name and number from the kernel"
 
-	step "approve the request, and add the sibling name"
-	portalgun request approve "$BLUE_NAME" "$id"
-	portalgun name add "$SIBLING_NAME" --blue "$BLUE_NAME" --mode open --port "$SIBLING_PORT" || true
+	step "approve the request, and open the sibling portal"
+	portalgun approve "$id" --yes
+	portalgun open --on "$BLUE_NAME" --name "$SIBLING_LABEL" --to "port:$SIBLING_PORT" --access public || true
 	PASSED=notready
 	echo "smoke: publish the DNS records printed above, then run real-links.sh" >&2
 	exit 3
@@ -168,7 +170,7 @@ fi
 # The run proper comes with the records published.
 step "verify the names"
 for n in "$LINK_NAME" "$SIBLING_NAME"; do
-	portalgun name verify "$n" || { PASSED=notready; echo "smoke: $n does not verify yet; its DNS records must be published first" >&2; exit 3; }
+	portalgun verify "$n" || { PASSED=notready; echo "smoke: $n does not verify yet; its DNS records must be published first" >&2; exit 3; }
 done
 ok "both names verified, and the grant pushed"
 
@@ -181,8 +183,8 @@ hdr=$("${CURL[@]}" -o /dev/null -D - "https://$LINK_NAME/echo")
 case "$hdr" in *[Xx]-[Pp]ortalgun-[Aa]nswer:\ session-required*) ok "no session: 401 with X-Portalgun-Answer: session-required" ;; *) fail "no X-Portalgun-Answer on the 401" ;; esac
 
 step "blue dropped the request once the name was granted"
-gone() { ! portalgun request list 2>/dev/null | grep -qF "	$LINK_NAME	"; }
-PAUSE=6 wait_for 20 "the request gone from request list" gone
+gone() { ! portalgun requests 2>/dev/null | grep -qF "	$LINK_NAME	"; }
+PAUSE=6 wait_for 20 "the request gone from requests" gone
 ok "the request is gone from blue's report"
 
 step "only the owner makes links"
@@ -240,10 +242,10 @@ step "the admin ends every link"
 out=$(as "$OWNER" link new "$LINK_NAME")
 link2=$(printf '%s\n' "$out" | grep -m1 "^https://$LINK_NAME/.portalgun/link?t=" || true)
 [ -n "$link2" ] || fail "no second link"
-portalgun link revoke --all "$LINK_NAME"
+portalgun revoke "$LINK_NAME" --links
 dead() { [ "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$link2" 2>/dev/null)" = 403 ]; }
-wait_for 60 "the link dead after link revoke --all" dead
-ok "portalgun link revoke --all ended the name's links on the private machine"
+wait_for 60 "the link dead after revoke --links" dead
+ok "portalgun revoke --links ended the name's links on the private machine"
 
 step "an account's number given to another account"
 owner_uid=$(jail "id -u $OWNER")

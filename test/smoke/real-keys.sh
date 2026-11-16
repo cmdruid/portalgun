@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The smoke script for a key name on a Unix socket on real machines: a door
-# name under a wildcard, a service on a socket, a key made by the wildcard's
-# account, and what red and blue do with requests that carry it and requests
+# The smoke script for a key portal on a Unix socket on real machines: an
+# unlisted portal under a wildcard, a service on a socket, a key made by the wildcard's
+# account, and what the gateway and the machine do with requests that carry it and requests
 # that do not. It checks on the real machines what test/e2e/key_test.go
 # (TestKeyEndToEnd) checks on loopback. See README.md and real.env.example.
 #
@@ -9,16 +9,16 @@
 #                                       directory of sockets, the account's
 #                                       membership and the tmpfs mount of the
 #                                       directory, if missing; the test service on a socket;
-#                                       on the admin: add the door and push
+#                                       on the admin: open the unlisted portal and push
 #   test/smoke/real-keys.sh             make a key and use it, refuse what must
 #                                       be refused, end the key two ways
-#   test/smoke/real-keys.sh --remove    revoke the keys, remove the door, stop
+#   test/smoke/real-keys.sh --remove    revoke the keys, close the portal, stop
 #                                       the test services, remove the socket
 #
 # The wildcard is the operator's (see real-wild.sh): it was added and verified
-# with `portalgun name add '*.LABEL.ZONE' ...` before this script runs, and its
+# with `portalgun machine wildcard ...` before this script runs, and its
 # account WILD_ACCOUNT exists on the private machine. The script never adds the
-# wildcard and never touches DNS. The door it adds is under the wildcard's
+# wildcard and never touches DNS. The unlisted portal it opens is under the wildcard's
 # certificate, so it needs no record of its own. It reaches the private machine
 # over SSH as a login that may use sudo there. It never prints a key. Exit
 # status: 0 passed, 1 a step failed, 2 not set up.
@@ -38,7 +38,7 @@ DOOR=
 KEYMADE=no
 
 # cleanup: runs on every exit. A key made in this run (mkkey ran) and a run
-# that did not reach its passing end: the owner's keys of the door are all
+# that did not reach its passing end: the owner's keys of the portal are all
 # revoked, so no live key stays on the machines; failure there is ignored. It
 # never prints a key: the output of the revoke is dropped.
 cleanup() {
@@ -129,15 +129,15 @@ as() {
 	done
 	jail "$cmd 2>&1; echo exit=\$?"
 }
-# door: the door's name, from name list: the line marked door, of this blue,
-# mode key, on this socket, under the wildcard. Prints nothing if there is none;
-# fails if name list fails. The listing is read whole first: no pipe is cut
+# door: the unlisted portal's name, from list: the line marked unlisted, of
+# this machine, access key, on this socket, under the wildcard. Prints nothing if there is none;
+# fails if list fails. The listing is read whole first: no pipe is cut
 # short by an early exit.
 door() {
 	local list
-	list=$(portalgun name list) || { echo "smoke: name list failed" >&2; return 1; }
+	list=$(portalgun list) || { echo "smoke: list failed" >&2; return 1; }
 	awk -F'\t' -v blue="$BLUE_NAME" -v sock="socket $KEY_SOCKET" -v suf="$SUFFIX" '
-		$7 == "door" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
+		$7 == "unlisted" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
 }
 # wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
 wait_for() {
@@ -168,28 +168,28 @@ echo_count() {
 }
 
 if [ "$MODE" = remove ]; then
-	step "revoke the keys and remove the door"
+	step "revoke the keys and close the unlisted portal"
 	DOOR=$(door)
 	if [ -n "$DOOR" ]; then
 		out=$(as "$WILD_ACCOUNT" key revoke "$DOOR" --all || true)
 		case "$out" in *"revoked "*) echo "smoke: ${out%%$'\n'*}" ;; *) echo "smoke: key revoke --all got: $out" >&2 ;; esac
-		portalgun name rm "$DOOR"
+		portalgun close "$DOOR"
 	else
-		echo "smoke: no door for socket $KEY_SOCKET in name list" >&2
+		echo "smoke: no unlisted portal for socket $KEY_SOCKET in list" >&2
 	fi
 	step "stop the test services and remove the socket"
 	stop_unit "$UNIT"
 	stop_unit "$OTHER_UNIT"
 	jail "rm -f $SOCKPATH"
-	ok "keys revoked, door removed, test services stopped, $SOCKPATH removed; the group $SOCKGROUP, its membership, the mount of $SOCKDIR and its unit stay (they are part of the installation), and so does $KEY_BYSTANDER"
+	ok "keys revoked, portal closed, test services stopped, $SOCKPATH removed; the group $SOCKGROUP, its membership, the mount of $SOCKDIR and its unit stay (they are part of the installation), and so does $KEY_BYSTANDER"
 	PASSED=yes
 	exit 0
 fi
 
 step "the wildcard is recorded"
-LIST=$(portalgun name list) || fail "name list failed"
+LIST=$(portalgun list) || fail "list failed"
 awk -F'\t' -v w="*$SUFFIX" '$1 == w { f = 1 } END { exit !f }' <<<"$LIST" ||
-	not_ready "*$SUFFIX is not in name list; add and verify the wildcard first (see real-wild.sh)"
+	not_ready "*$SUFFIX is not in list; add and verify the wildcard first (see real-wild.sh)"
 
 if [ "$MODE" = prepare ]; then
 	step "the directory of sockets on the private machine"
@@ -232,35 +232,35 @@ rm -f $SOCKPATH"
 	[ "$out" = "$WILD_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is $out, want $WILD_ACCOUNT:$SOCKGROUP:660"
 	ok "$SOCKPATH is $out; $KEY_BYSTANDER may reach blue's control socket"
 
-	step "the door"
+	step "the unlisted portal"
 	DOOR=$(door)
 	if [ -n "$DOOR" ]; then
-		ok "$DOOR is already added"
+		ok "$DOOR is already open"
 	else
-		# name add pushes by itself, and prints the door's name on a line of its own.
-		out=$(portalgun name add --door --blue "$BLUE_NAME" --mode key --socket "$KEY_SOCKET" \
-			--route "$KEY_ROUTE" --methods GET,POST --max-body 1024)
+		# open pushes by itself.
+		out=$(portalgun open --on "$BLUE_NAME" --to "socket:$KEY_SOCKET" --access key \
+			--route "GET,POST:$KEY_ROUTE" --max-body 1024)
 		DOOR=$(door)
-		[ -n "$DOOR" ] || { printf '%s\n' "$out" >&2; fail "name add --door printed no door that name list shows"; }
-		ok "the door $DOOR added and pushed"
+		[ -n "$DOOR" ] || { printf '%s\n' "$out" >&2; fail "open printed no unlisted portal that list shows"; }
+		ok "the unlisted portal $DOOR opened and pushed"
 	fi
 	served() {
 		local o
-		o=$(as "$WILD_ACCOUNT" names)
-		grep -Eq "^$DOOR[[:space:]]+key[[:space:]]+socket $KEY_SOCKET[[:space:]]+yes" <<<"$o"
+		o=$(as "$WILD_ACCOUNT" portals)
+		grep -Eq "^$DOOR( \(unlisted\))?[[:space:]]+key[[:space:]]+socket $KEY_SOCKET[[:space:]]+yes" <<<"$o"
 	}
-	wait_for 180 "the door shown as served by portal-blue names" served
+	wait_for 180 "the portal shown as served by portal-blue portals" served
 	PASSED=yes
-	ok "portal-blue names shows $DOOR served"
+	ok "portal-blue portals shows $DOOR served"
 	echo "smoke: prepared; now run real-keys.sh"
 	exit 0
 fi
 
 # ------------------------------------------------------------- the checks
 
-step "the door is added"
+step "the unlisted portal is open"
 DOOR=$(door)
-[ -n "$DOOR" ] || not_ready "no door on socket $KEY_SOCKET in name list; run real-keys.sh --prepare"
+[ -n "$DOOR" ] || not_ready "no unlisted portal on socket $KEY_SOCKET in list; run real-keys.sh --prepare"
 URL=https://$DOOR
 CURL=(curl --silent --show-error --max-time 15 --http1.1 --cacert "$CA_ROOT")
 if [ -n "$CONNECT_IP" ]; then
@@ -279,7 +279,8 @@ req() {
 }
 # body_lacks TEXT: TEXT is not in the last body.
 body_lacks() { ! grep -qF -f <(printf '%s' "$1") "$BODY"; }
-# mkkey ACCOUNT: `key new` as ACCOUNT. Sets NEWKEY (empty if none came), NEWID
+# mkkey ACCOUNT: `key new` as ACCOUNT. Sets NEWADDR (the first line of standard
+# output: the whole address), NEWKEY (the key in it; empty if none came), NEWID
 # and NEWRC. Standard output and standard error are kept apart on the private
 # machine; nothing is printed here, and no file holds the key.
 mkkey() {
@@ -287,8 +288,10 @@ mkkey() {
 	KEYMADE=yes
 	res=$(jail "e=\$(mktemp); o=\$(sudo -u $1 $BLUE key new $DOOR --payload smoke 2>\$e); rc=\$?
 printf 'out=%s\\n' \"\$o\"; echo exit=\$rc; sed 's/^/err=/' \$e; rm -f \$e")
-	NEWKEY=$(printf '%s\n' "$res" | sed -n 's/^out=//p')
-	NEWKEY=${NEWKEY%%$'\n'*}
+	NEWADDR=$(printf '%s\n' "$res" | sed -n 's/^out=//p')
+	NEWADDR=${NEWADDR%%$'\n'*}
+	NEWKEY=${NEWADDR#"https://$DOOR/"}
+	NEWKEY=${NEWKEY%"$KEY_ROUTE"}
 	NEWRC=$(printf '%s\n' "$res" | sed -n 's/^exit=//p')
 	NEWRC=${NEWRC%%$'\n'*}
 	NEWID=$(printf '%s\n' "$res" | sed -n 's/^err=key \([0-9a-f]*\), expires .*/\1/p')
@@ -307,19 +310,19 @@ refused() {
 	ok "$what: $want, and the service heard nothing"
 }
 
-step "the door answers, and the socket is the owner's"
+step "the portal answers, and the socket is the owner's"
 fixed_up() { req GET "$URL/"; [ "$HTTP_CODE" = 404 ]; }
-wait_for 120 "the door answering 404 to a request with no key" fixed_up
+wait_for 120 "the portal answering 404 to a request with no key" fixed_up
 [ "$(jail "stat -c '%U:%G:%a' $SOCKPATH")" = "$WILD_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is not $WILD_ACCOUNT:$SOCKGROUP:660; run --prepare"
 ok "$DOOR answers 404 with no key; $SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660"
 
 step "a) key new, as the account"
 mkkey "$WILD_ACCOUNT"
-{ [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]]; } || fail "key new gave no key of 43 characters (exit ${NEWRC:-?})"
+{ [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]] && [ "$NEWADDR" = "https://$DOOR/$NEWKEY$KEY_ROUTE" ]; } || fail "key new gave no address of https://name/key/route with a key of 43 characters (exit ${NEWRC:-?})"
 [ -n "$NEWID" ] || fail "key new printed no identifier on standard error"
 KEY=$NEWKEY
 KEYID=$NEWID
-ok "key new: the key is the one line on standard output; identifier $KEYID"
+ok "key new: the address is the one line on standard output; identifier $KEYID"
 
 step "b) a request with the key reaches the service"
 before=$(echo_count)
@@ -345,13 +348,13 @@ refused "a chunked body" 411 POST "$URL/$KEY$KEY_ROUTE" -H 'Transfer-Encoding: c
 
 step "d) another account"
 mkkey "$KEY_BYSTANDER"
-{ [ -z "$NEWKEY" ] && [ "$NEWRC" != 0 ]; } || fail "key new as $KEY_BYSTANDER gave a key or exit 0 (exit ${NEWRC:-?})"
-out=$(as "$KEY_BYSTANDER" names)
-case "$out" in *"exit=0"*) ;; *) fail "names as $KEY_BYSTANDER got: $out" ;; esac
-case "$out" in *"$DOOR"*) fail "names as $KEY_BYSTANDER shows the door" ;; esac
-out=$(as "$WILD_ACCOUNT" names)
-case "$out" in *"$DOOR"*) ;; *) fail "names as $WILD_ACCOUNT does not show the door" ;; esac
-ok "key new as $KEY_BYSTANDER: refused, no key; names shows the door to $WILD_ACCOUNT and not to $KEY_BYSTANDER"
+{ [ -z "$NEWADDR" ] && [ "$NEWRC" != 0 ]; } || fail "key new as $KEY_BYSTANDER gave a key or exit 0 (exit ${NEWRC:-?})"
+out=$(as "$KEY_BYSTANDER" portals)
+case "$out" in *"exit=0"*) ;; *) fail "portals as $KEY_BYSTANDER got: $out" ;; esac
+case "$out" in *"$DOOR"*) fail "portals as $KEY_BYSTANDER shows the portal" ;; esac
+out=$(as "$WILD_ACCOUNT" portals)
+case "$out" in *"$DOOR"*) ;; *) fail "portals as $WILD_ACCOUNT does not show the portal" ;; esac
+ok "key new as $KEY_BYSTANDER: refused, no key; portals shows the portal to $WILD_ACCOUNT and not to $KEY_BYSTANDER"
 
 step "e) port 80"
 code=$(printf 'url = "http://%s/%s%s"\n' "$DOOR" "$KEY" "$KEY_ROUTE" |
@@ -382,22 +385,22 @@ works() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
 wait_for 60 "the key working again with the owner's service" works
 ok "the owner's service restored: the key answers 200 again"
 
-step "g) key revoke, and key revoke --all"
+step "g) key revoke, and revoke --keys"
 out=$(as "$WILD_ACCOUNT" key revoke "$DOOR" "$KEYID")
 case "$out" in *"revoked 1 key"*"exit=0"*) ;; *) fail "key revoke got: $out" ;; esac
 req GET "$URL/$KEY$KEY_ROUTE"
 [ "$HTTP_CODE" = 404 ] || fail "the revoked key: status $HTTP_CODE, want 404"
 ok "key revoke by the owner: the key now gets 404"
 mkkey "$WILD_ACCOUNT"
-{ [ "$NEWRC" = 0 ] && [ -n "$NEWKEY" ]; } || fail "key new gave no key"
+{ [ "$NEWRC" = 0 ] && [ -n "$NEWKEY" ]; } || fail "key new gave no address"
 KEY2=$NEWKEY
 KEY2ID=$NEWID
 req GET "$URL/$KEY2$KEY_ROUTE"
 [ "$HTTP_CODE" = 200 ] || fail "the second key: status $HTTP_CODE, want 200"
-portalgun key revoke --all "$DOOR"
+portalgun revoke "$DOOR" --keys
 ended() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
-wait_for 120 "the second key ended by key revoke --all and a push" ended
-ok "portalgun key revoke --all: the second key ($KEY2ID) now gets 404"
+wait_for 120 "the second key ended by revoke --keys and a push" ended
+ok "portalgun revoke --keys: the second key ($KEY2ID) now gets 404"
 KEY=
 KEY2=
 

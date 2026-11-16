@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # The smoke script for a wildcard on real machines (plan step C8): a fixed
 # name and a random name under a wildcard, served on the wildcard's one
-# certificate, and red's DNS answering as it should. See README.md and
+# certificate, and the gateway's DNS answering as it should. See README.md and
 # real.env.example.
 #
 #   test/smoke/real-wild.sh --prepare   start the test service on the private
 #                                       machine for the fixed name and for the
 #                                       random names, and add the fixed name
 #   test/smoke/real-wild.sh             check the names, map a random name as
-#                                       the wildcard's account, and ask red's DNS
+#                                       the wildcard's account, and ask the gateway's DNS
 #   test/smoke/real-wild.sh --remove    unmap, stop the test services, and remove
 #                                       the fixed name again
 #
 # The wildcard itself is the operator's: it was added with
-# `portalgun name add '*.LABEL.ZONE' ...` and verified before this script runs.
+# `portalgun machine wildcard ...` and verified before this script runs.
 # The script never adds or removes it and never touches DNS records. It reaches
 # the private machine over SSH as a login that may use sudo there. Exit status:
 # 0 passed, 1 a step failed, 2 not set up.
@@ -123,12 +123,12 @@ closed() {
 	got=$(cu_at "$1" "$2" -o /dev/null -w '%{http_code}' "https://$2/echo" 2>/dev/null) || rc=$?
 	[ "$rc" -ne 0 ] && [ "$rc" -ne 6 ] && [ "$rc" -ne 7 ] && [ "$rc" -ne 28 ] && [ "${got:-000}" = 000 ]
 }
-# randoms: the random names of the wildcard in name list, active, one a line.
+# randoms: the random names of the wildcard in list, active, one a line.
 randoms() {
-	portalgun name list | awk -F'\t' -v suf="$SUFFIX" -v fixed="$WILD_FIXED_NAME" '
+	portalgun list | awk -F'\t' -v suf="$SUFFIX" -v fixed="$WILD_FIXED_NAME" '
 		length($1) == 16 + length(suf) && substr($1, 17) == suf && $1 != fixed && $6 == "active" { print $1 }'
 }
-in_list() { portalgun name list | awk -F'\t' -v n="$1" '$1 == n { f = 1 } END { exit !f }'; }
+in_list() { portalgun list | awk -F'\t' -v n="$1" '$1 == n { f = 1 } END { exit !f }'; }
 
 if [ "$MODE" = remove ]; then
 	step "unmap the random names"
@@ -142,7 +142,7 @@ if [ "$MODE" = remove ]; then
 	jail "for u in $UNIT $FIXED_UNIT; do systemctl stop \$u.service 2>/dev/null || true; systemctl reset-failed \$u.service 2>/dev/null || true; done"
 	step "remove the fixed name"
 	if in_list "$WILD_FIXED_NAME"; then
-		portalgun name rm "$WILD_FIXED_NAME"
+		portalgun close "$WILD_FIXED_NAME"
 	else
 		echo "smoke: $WILD_FIXED_NAME is not there" >&2
 	fi
@@ -152,7 +152,7 @@ if [ "$MODE" = remove ]; then
 fi
 
 step "the wildcard is recorded"
-in_list "$WILD" || not_ready "$WILD is not in name list; add and verify it first"
+in_list "$WILD" || not_ready "$WILD is not in list; add and verify it first"
 
 if [ "$MODE" = prepare ]; then
 	step "the test services on the private machine"
@@ -169,8 +169,8 @@ systemctl is-active --quiet $FIXED_UNIT.service || systemd-run --quiet --unit $F
 	if in_list "$WILD_FIXED_NAME"; then
 		ok "$WILD_FIXED_NAME is already added"
 	else
-		# name add pushes by itself.
-		portalgun name add "$WILD_FIXED_NAME" --mode open --port "$WILD_FIXED_PORT"
+		# open pushes by itself.
+		portalgun open --on "$BLUE_NAME" --name "${WILD_FIXED_NAME%."$ZONE"}" --to "port:$WILD_FIXED_PORT" --access public
 		ok "$WILD_FIXED_NAME added and pushed"
 	fi
 	PASSED=yes
@@ -181,15 +181,15 @@ fi
 # ------------------------------------------------------------- the names
 
 step "the wildcard is active, and has random names"
-line=$(portalgun name list | awk -F'\t' -v n="$WILD" '$1 == n { print }')
+line=$(portalgun list | awk -F'\t' -v n="$WILD" '$1 == n { print }')
 case "$line" in
-*"	active") ok "name list shows $WILD active" ;;
-*) fail "name list shows: $line" ;;
+*"	active") ok "list shows $WILD active" ;;
+*) fail "list shows: $line" ;;
 esac
 RANDOM_A=$(randoms | sed -n 1p)
 RANDOM_B=$(randoms | sed -n 2p)
 [ -n "$RANDOM_A" ] && [ -n "$RANDOM_B" ] ||
-	fail "fewer than two active random names under $WILD in name list: add them with --random"
+	fail "fewer than two active random names under $WILD in list: add them with --random"
 ok "random names: $RANDOM_A and $RANDOM_B"
 
 step "the fixed name answers under the wildcard's certificate"
@@ -279,7 +279,7 @@ never="never-smoke$SUFFIX"
 deep="a.$WILD_FIXED_NAME"
 ADDR=${CONNECT_IP:-$RED_DNS}
 if [ -z "$ADDR" ]; then
-	skip "$never and $deep not asked: set CONNECT_IP or RED_DNS (the names must be steered to red)"
+	skip "$never and $deep not asked: set CONNECT_IP or RED_DNS (the names must be steered to the gateway)"
 else
 	closed "$ADDR" "$never" || fail "the handshake with $never did not fail"
 	ok "$never: the handshake fails"
@@ -294,17 +294,17 @@ is_closed() { closed "$CONNECT_IP" "$RANDOM_A"; }
 wait_for 30 "the unmapped name closed" is_closed
 ok "$RANDOM_A is closed again after unmap"
 
-# ------------------------------------------------------------- red's DNS
+# ------------------------------------------------------------- the gateway's DNS
 
-step "red's DNS"
+step "the gateway's DNS"
 DIG=
 for p in dig kdig; do
 	command -v "$p" >/dev/null 2>&1 && { DIG=$p; break; }
 done
 if [ -z "$RED_DNS" ]; then
-	skip "red's DNS not asked: RED_DNS is not set"
+	skip "the gateway's DNS not asked: RED_DNS is not set"
 elif [ -z "$DIG" ]; then
-	skip "red's DNS not asked: neither dig nor kdig is installed"
+	skip "the gateway's DNS not asked: neither dig nor kdig is installed"
 else
 	dns_addr=${RED_DNS#[}
 	dns_addr=${dns_addr%]}

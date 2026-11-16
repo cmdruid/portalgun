@@ -61,8 +61,8 @@ command -v curl >/dev/null 2>&1 || not_ready "curl is not installed"
 portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
 
 if [ "$MODE" = remove ]; then
-	step "name rm"
-	portalgun name rm "$NAME"
+	step "close"
+	portalgun close "$NAME"
 	echo "Delete the DNS records for $NAME that are shown above, at the registrar."
 	PASSED=yes
 	echo "smoke: removed $NAME"
@@ -78,39 +78,39 @@ fi
 
 # ------------------------------------------------------------ what is set up
 
-step "red recorded"
-portalgun red list | awk -v n="$RED_NAME" '$1 == n { f = 1 } END { exit !f }' ||
-	not_ready "no public host named $RED_NAME is recorded; run 'portalgun red init' first"
+step "gateway recorded"
+portalgun gateway list | awk -v n="$RED_NAME" '$1 == n { f = 1 } END { exit !f }' ||
+	not_ready "no public host named $RED_NAME is recorded; run 'portalgun gateway add' first"
 ok "public host $RED_NAME is recorded"
 
-step "blue paired"
-portalgun blue list | awk -v n="$BLUE_NAME" '$1 == n { f = 1 } END { exit !f }' ||
-	not_ready "no private machine named $BLUE_NAME is paired; run 'portalgun blue add' first"
+step "machine paired"
+portalgun machine list | awk -v n="$BLUE_NAME" '$1 == n { f = 1 } END { exit !f }' ||
+	not_ready "no private machine named $BLUE_NAME is paired; run 'portalgun machine add' first"
 ok "private machine $BLUE_NAME is paired"
 
-# ------------------------------------------------------------------- the name
+# ------------------------------------------------------------------ the portal
 
-step "name add"
-if portalgun name list | awk -v n="$NAME" '$1 == n { f = 1 } END { exit !f }'; then
-	ok "$NAME is already added"
+step "open"
+if portalgun list | awk -v n="$NAME" '$1 == n { f = 1 } END { exit !f }'; then
+	ok "$NAME is already open"
 else
-	portalgun name add "$NAME" --blue "$BLUE_NAME" --mode open --port "$SERVICE_PORT"
-	ok "portalgun name add printed the records for $NAME"
+	portalgun open --on "$BLUE_NAME" --name "${NAME%."$ZONE"}" --to "port:$SERVICE_PORT" --access public
+	ok "portalgun open printed the records for $NAME"
 fi
 
-step "name verify"
+step "verify"
 rc=0
-portalgun name verify "$NAME" || rc=$?
+portalgun verify "$NAME" || rc=$?
 if [ "$rc" -ne 0 ]; then
 	PASSED=halt
 	echo "smoke: the records for $NAME are not published yet (or not visible yet)." >&2
-	echo "smoke: publish the two records 'name add' printed, wait for them to spread," >&2
+	echo "smoke: publish the two records 'open' printed, wait for them to spread," >&2
 	echo "smoke: then run this script again. If they were not printed in this run, they are:" >&2
 	echo "smoke:   $NAME. A/AAAA the same address records as tunnel.$ZONE." >&2
-	echo "smoke:   $NAME. CAA the record shown by 'portalgun name add' (remove the name with --remove to see it again)." >&2
+	echo "smoke:   $NAME. CAA the record shown by 'portalgun open' (close the portal with --remove to see it again)." >&2
 	exit 3
 fi
-ok "name verify passed for $NAME"
+ok "verify passed for $NAME"
 
 # ----------------------------------------------------------------- the service
 

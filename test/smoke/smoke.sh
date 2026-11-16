@@ -133,7 +133,7 @@ SSH_ORIGINAL_COMMAND="\$*" exec "$BIN/portal-red" receive --spool "$SPOOL"
 FAKE
 chmod 0700 "$WORK/fake-ssh"
 
-# The service the name will publish: a directory with one known file.
+# The service the portal will publish: a directory with one known file.
 SERVICE_PORT=$(freeport)
 mkdir "$WORK/www"
 KNOWN=hello.txt
@@ -166,11 +166,11 @@ portalgun() {
 		--resolver "$RESOLVER" --resolver-roots "$RESOLVER_ROOTS" "$@"
 }
 
-step "red init (admin)"
-out=$(portalgun red init red1 "$RED_SSH_DESTINATION" --zone "$ZONE" --by-hand)
+step "gateway add (admin)"
+out=$(portalgun gateway add red1 "$RED_SSH_DESTINATION" --zone "$ZONE" --by-hand)
 ADMIN_KEY=$(field --admin-key "$out")
 [ -n "$ADMIN_KEY" ]
-ok "portalgun red init printed the admin key"
+ok "portalgun gateway add printed the admin key"
 
 step "portal-red init"
 TUNNEL_KEY=$("$BIN/portal-red" init --zone "$ZONE" --admin-key "$ADMIN_KEY" --state "$WORK/red-state")
@@ -181,59 +181,59 @@ step "portal-red run"
 background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN" --listen-http ""
 ok "portal-red is running"
 
-step "red init --prepared"
-portalgun red init red1 "$RED_SSH_DESTINATION" --zone "$ZONE" --prepared "$TUNNEL_KEY" >/dev/null
+step "gateway add --prepared"
+portalgun gateway add red1 "$RED_SSH_DESTINATION" --zone "$ZONE" --prepared "$TUNNEL_KEY" >/dev/null
 ok "portalgun knows the tunnel key and pushed"
 
-# This red was prepared by hand, so red upgrade, which needs the host red
-# init prepared and the SSH key it recorded, refuses it before any session.
-step "red upgrade"
-out=$(portalgun red upgrade red1 "$RED_SSH_DESTINATION" --show)
-grep -qF 'portalgun red upgrade' <<<"$out"
-if portalgun red upgrade red1 "$RED_SSH_DESTINATION" --binary "$BIN/portal-red" 2>"$WORK/upgrade.err"; then
-	echo "smoke: red upgrade took a red prepared by hand" >&2
+# This gateway was prepared by hand, so gateway upgrade, which needs the host
+# gateway add prepared and the SSH key it recorded, refuses it before any session.
+step "gateway upgrade"
+out=$(portalgun gateway upgrade red1 "$RED_SSH_DESTINATION" --show)
+grep -qF 'portalgun gateway upgrade' <<<"$out"
+if portalgun gateway upgrade red1 "$RED_SSH_DESTINATION" --binary "$BIN/portal-red" 2>"$WORK/upgrade.err"; then
+	echo "smoke: gateway upgrade took a gateway prepared by hand" >&2
 	exit 1
 fi
-grep -qF 'was not prepared by `red init`' "$WORK/upgrade.err"
-ok "portalgun red upgrade shows what it runs, and refuses a red prepared by hand"
+grep -qF 'was not prepared by `gateway add`' "$WORK/upgrade.err"
+ok "portalgun gateway upgrade shows what it runs, and refuses a gateway prepared by hand"
 
-step "red show"
-INVITE=$(portalgun red show red1)
+step "gateway show"
+INVITE=$(portalgun gateway show red1)
 [ -n "$INVITE" ]
-ok "portalgun red show printed an invite"
+ok "portalgun gateway show printed an invite"
 
-step "portal-blue init"
-PAIR=$("$BIN/portal-blue" init "$INVITE" --agree-tos --state "$WORK/blue-state" \
+step "portal-blue setup"
+PAIR=$("$BIN/portal-blue" setup "$INVITE" --agree-tos --state "$WORK/blue-state" \
 	--authority "$AUTHORITY" --authority-roots "$AUTHORITY_ROOTS")
 [ -n "$PAIR" ]
-ok "portal-blue init printed a pairing string"
+ok "portal-blue setup printed a pairing string"
 
-step "blue add"
-portalgun blue add private --red red1 --pair "$PAIR" >/dev/null
-ok "portalgun blue add"
+step "machine add"
+portalgun machine add private --gateway red1 --pair "$PAIR" >/dev/null
+ok "portalgun machine add"
 
 step "portal-blue run"
 mkdir -m 0700 "$WORK/run"
 SOCKET=$WORK/run/control.sock
-background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --socket "$SOCKET" --dial "$RED_LISTEN"
+background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --control "$SOCKET" --dial "$RED_LISTEN"
 ok "portal-blue is running"
 
-step "name add"
-out=$(portalgun name add "$NAME" --blue private --mode open --port "$SERVICE_PORT")
+step "open"
+out=$(portalgun open --on private --name smoke --to "port:$SERVICE_PORT" --access public)
 CAA_VALUE=$(printf '%s\n' "$out" | sed -n "s/^$NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$CAA_VALUE" ]
-ok "portalgun name add printed a CAA record"
+ok "portalgun open printed a CAA record"
 
-step "name verify (before the record is published)"
+step "verify (before the record is published)"
 rc=0
-portalgun name verify "$NAME" >/dev/null 2>&1 || rc=$?
+portalgun verify "$NAME" >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 1 ]
-ok "name verify refuses without the CAA record (exit 1)"
+ok "verify refuses without the CAA record (exit 1)"
 
-step "name verify (after)"
+step "verify (after)"
 publish_caa "$CAA_VALUE"
-portalgun name verify "$NAME" >/dev/null
-ok "name verify succeeds once the record is published"
+portalgun verify "$NAME" >/dev/null
+ok "verify succeeds once the record is published"
 
 step "the name is served"
 served=no
@@ -247,15 +247,15 @@ done
 [ "$served" = yes ]
 ok "https://$NAME/$KNOWN returned the service's file"
 
-step "portal-blue names"
-out=$("$BIN/portal-blue" names --socket "$SOCKET")
+step "portal-blue portals"
+out=$("$BIN/portal-blue" portals --control "$SOCKET")
 printf '%s\n' "$out" | grep -q "$NAME"
-ok "portal-blue names shows $NAME"
+ok "portal-blue portals shows $NAME"
 
-step "name list"
-out=$(portalgun name list)
+step "list"
+out=$(portalgun list)
 printf '%s\n' "$out" | grep "$NAME" | grep -q active
-ok "portalgun name list shows $NAME active"
+ok "portalgun list shows $NAME active"
 
 step "status"
 out=$(portalgun status)
@@ -293,8 +293,8 @@ cp "$RECORDS.good" "$RECORDS"
 portalgun check >/dev/null
 ok "a changed CAA record fails check and reaches the notify program; restored, check passes"
 
-step "name rm"
-portalgun name rm "$NAME" >/dev/null
+step "close"
+portalgun close "$NAME" >/dev/null
 gone=no
 for _ in $(seq 1 20); do
 	if ! fetch >/dev/null 2>&1; then
@@ -304,7 +304,7 @@ for _ in $(seq 1 20); do
 	sleep 1
 done
 [ "$gone" = yes ]
-ok "after name rm the name is no longer served"
+ok "after close the name is no longer served"
 
 step "push"
 out=$(portalgun push)
