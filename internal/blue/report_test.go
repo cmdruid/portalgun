@@ -26,7 +26,7 @@ func (f *fixture) sendRefused() {
 	f.sendEnvelope(grantFor(f.t, f.admin, f.redID.Public(), f.serial+100, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, nil))
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): blue's tunnel hello offers the grant formats it reads, [1,2].
+// Proves SPEC §6 ("Proposed for phase N"): blue's tunnel hello offers the grant format it reads, [3].
 func TestHelloOffersFormats(t *testing.T) {
 	f := startFixture(t, fixtureOpts{noTunnel: true})
 	var r *tunnel.Red
@@ -41,8 +41,8 @@ func TestHelloOffersFormats(t *testing.T) {
 	if err != nil || m.Type != tunnel.TypeHello {
 		t.Fatalf("hello: %v", err)
 	}
-	if !slices.Equal(m.Formats, []int{1, 2}) {
-		t.Fatalf("the hello offers %v; want [1 2]", m.Formats)
+	if !slices.Equal(m.Formats, []int{3}) {
+		t.Fatalf("the hello offers %v; want [3]", m.Formats)
 	}
 }
 
@@ -106,8 +106,8 @@ func TestReportWhenTunnelUp(t *testing.T) {
 	if r.PortalKey != f.keys.Portal.String() {
 		t.Fatal("the report names another key")
 	}
-	// Proves SPEC §6 ("Proposed for phase M"): blue's report carries the newest format blue reads, 2.
-	if r.Format != 2 {
+	// Proves SPEC §6 ("Proposed for phase N"): blue's report is of format 3.
+	if r.Format != grant.Format || grant.Format != 3 {
 		t.Fatalf("format %d", r.Format)
 	}
 	if r.Time != p.blueNow() {
@@ -122,8 +122,8 @@ func TestReportWhenTunnelUp(t *testing.T) {
 	if r.Statement == nil || r.Statement.Serial != s.Statement.Serial || r.Statement.Hash != s.Statement.Hash {
 		t.Fatalf("statement %+v; status %+v", r.Statement, s.Statement)
 	}
-	if r.Certificates == nil || len(r.Certificates) != 0 || r.Links == nil || len(r.Links) != 0 || r.Requests == nil || len(r.Requests) != 0 {
-		t.Fatalf("lists %v %v %v; want empty, not nil", r.Certificates, r.Links, r.Requests)
+	if r.Certificates == nil || len(r.Certificates) != 0 || r.Links == nil || len(r.Links) != 0 || r.Served == nil || len(r.Served) != 0 {
+		t.Fatalf("lists %v %v %v; want empty, not nil", r.Certificates, r.Links, r.Served)
 	}
 	if r.Counts != (grant.Counts{}) || r.LastRefusal != nil {
 		t.Fatalf("counts %+v refusal %+v", r.Counts, r.LastRefusal)
@@ -426,29 +426,35 @@ func TestMakeReportServed(t *testing.T) {
 		}
 		return socketWords{path: grant.WordDirectoryWritable, connect: grant.WordDirectoryWritable}
 	}
-	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(g), words)})
+	// Proves SPEC §6 ("Proposed for phase N"): a port is listed with the word of its last connection, if there was one.
+	ports := func(port int) string {
+		if port == 3001 {
+			return grant.WordNothingListening
+		}
+		return ""
+	}
+	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(g), words, ports)})
 	if _, err := r.Marshal(); err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
 	want := []grant.Served{
-		{Name: "app.example.test", To: grant.Destination{Kind: "port", Port: 3000}},
-		{Name: "grafana.hive.example.test", To: grant.Destination{Kind: "port", Port: 3002}},
-		{Name: "sock.example.test", To: grant.Destination{Kind: "socket", Socket: "/run/s/s.sock"},
-			Path: grant.WordDirectoryWritable, Connect: grant.WordDirectoryWritable},
-		{Name: "web.example.test", To: grant.Destination{Kind: "port", Port: 3001}},
-		{Name: "wiki.hive.example.test", To: grant.Destination{Kind: "port", Port: 3003}},
+		{Name: "app.example.test", Port: 3000},
+		{Name: "grafana.hive.example.test", Port: 3002},
+		{Name: "sock.example.test", Socket: "/run/s/s.sock", Path: grant.WordDirectoryWritable, Connect: grant.WordDirectoryWritable},
+		{Name: "web.example.test", Port: 3001, Connect: grant.WordNothingListening},
+		{Name: "wiki.hive.example.test", Port: 3003},
 	}
 	if len(r.Served) != len(want) {
 		t.Fatalf("served %+v", r.Served)
 	}
 	for i := range want {
 		got := r.Served[i]
-		if got.Name != want[i].Name || got.To != want[i].To || got.Path != want[i].Path || got.Connect != want[i].Connect {
+		if got != want[i] {
 			t.Fatalf("served[%d] = %+v; want %+v", i, got, want[i])
 		}
 	}
 	// No grant in force: the list is present and empty.
-	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(nil), nil)})
+	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(nil), nil, nil)})
 	if _, err := none.Marshal(); err != nil || none.Served == nil || len(none.Served) != 0 {
 		t.Fatalf("empty report: %v %+v", err, none.Served)
 	}

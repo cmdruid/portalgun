@@ -722,16 +722,9 @@ func hasAccountRecord(dir *state.Dir) (bool, error) {
 	}
 }
 
-// readFormats are the grant formats blue reads, ascending, from
-// grant.OldestFormat to grant.NewestFormat: what its pairing string and its
-// tunnel hello state.
-func readFormats() []int {
-	var formats []int
-	for f := grant.OldestFormat; f <= grant.NewestFormat; f++ {
-		formats = append(formats, f)
-	}
-	return formats
-}
+// readFormats are the grant formats blue reads, grant.Format alone: what
+// its pairing string and its tunnel hello state.
+func readFormats() []int { return []int{grant.Format} }
 
 // makePair is the pairing string's content for these keys and account.
 func makePair(pub Keys, caa, account string) (*pairing.Pair, error) {

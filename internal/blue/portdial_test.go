@@ -7,6 +7,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/cmdruid/portalgun/internal/grant"
 )
 
 // Proves SPEC §6 ("Proposed for phase N", N-27): blue connects to
@@ -33,9 +35,9 @@ func TestPortDialedWithNoOtherQuestion(t *testing.T) {
 		b, _ := io.ReadAll(c)
 		got <- b
 	}()
-	c := f.dialPort(context.Background(), port)
-	if c == nil {
-		t.Fatal("no connection to a port that is listened on")
+	c, word := f.dialPort(context.Background(), port)
+	if c == nil || word != grant.WordOK {
+		t.Fatalf("no connection to a port that is listened on: %q", word)
 	}
 	c.Close()
 	if b := <-got; len(b) != 0 {
@@ -43,8 +45,10 @@ func TestPortDialedWithNoOtherQuestion(t *testing.T) {
 	}
 
 	ln.Close()
-	if c := f.dialPort(context.Background(), port); c != nil {
-		c.Close()
-		t.Fatal("a connection to a port nothing listens on")
+	if c, word := f.dialPort(context.Background(), port); c != nil || word != grant.WordNothingListening {
+		if c != nil {
+			c.Close()
+		}
+		t.Fatalf("a connection to a port nothing listens on: %q", word)
 	}
 }

@@ -17,11 +17,16 @@ import (
 // Blue writes an envelope's file before the memory that records it, and
 // only once it has accepted what the file holds, so a file ahead of the
 // memory holds what blue accepted last. It is taken up, and the memory with
-// it (serial number, hash, oldest format, the grant's signing time, the
-// floor raised to its signing time), rather than ignored: an ignored grant
-// would leave none in force and end every session at start, judged
-// against none. The same serial number with another hash, or a grant of a
-// format the memory retired, is never such a state, and is ignored.
+// it (serial number, hash, the grant's signing time, the floor raised to
+// its signing time), rather than ignored: an ignored grant would leave none
+// in force and end every session at start, judged against none. The same
+// serial number with another hash is never such a state, and is ignored.
+//
+// A stored grant or statement of another format (one the programs of phase
+// M wrote) does not parse (grant.ErrFormat, or grant.ErrSpelling for the
+// fields format 3 does not have) and is ignored so: blue serves nothing
+// until red hands it a grant of format 3, which the memory's serial number
+// still orders, and nothing is counted or raised for it (N-29).
 //
 // The grant is put in force if blue's time is before its expiry, and is the
 // grant last accepted, against which a new one's link entries are compared,
@@ -75,10 +80,10 @@ func (p *portal) storedGrant() (*grant.Grant, bool) {
 	if g.Serial == p.mem.Grant.Serial && h == p.mem.Grant.Hash {
 		return g, true
 	}
-	if g.Serial <= p.mem.Grant.Serial || g.Format < p.mem.Grant.OldestFormat {
+	if g.Serial <= p.mem.Grant.Serial {
 		return nil, false
 	}
-	p.mem.Grant = grant.Accepted{Serial: g.Serial, Hash: h, OldestFormat: max(p.mem.Grant.OldestFormat, g.OldestFormat)}
+	p.mem.Grant = grant.Accepted{Serial: g.Serial, Hash: h}
 	p.mem.GrantSigned = g.Signed
 	p.floor = p.floor.Raise(g.Signed, p.clock)
 	p.log.Warn("stored grant newer than the memory taken up", "serial", g.Serial)

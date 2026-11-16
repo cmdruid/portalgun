@@ -45,6 +45,10 @@ type socketState struct {
 	words map[string]socketWords
 	// said is the path word the log last gave for each name.
 	said map[string]string
+	// ports holds the word of the last connection to each port since blue
+	// started (N-27); a port the grant in force no longer has is forgotten
+	// at the next pass.
+	ports map[int]string
 	// refusals gates the log line of each refused connection, by name.
 	refusals nameLogGate
 }
@@ -55,6 +59,31 @@ func (p *portal) socketWordsOf(path string) socketWords {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.words[path]
+}
+
+// portWordOf is the word of the last connection to the port, "" if there
+// was none since blue started.
+func (p *portal) portWordOf(port int) string {
+	s := &p.sockets
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ports[port]
+}
+
+// recordPort records word as the last connection's to the port. A change
+// is reported soon.
+func (p *portal) recordPort(port int, word string) {
+	s := &p.sockets
+	s.mu.Lock()
+	if s.ports == nil {
+		s.ports = map[int]string{}
+	}
+	was := s.ports[port]
+	s.ports[port] = word
+	s.mu.Unlock()
+	if word != was {
+		p.nudgeReport()
+	}
 }
 
 // recordConnect records word as the last connection's to the socket at
@@ -102,9 +131,14 @@ func (p *portal) socketsLoop(ctx context.Context) {
 func (p *portal) socketsPass() {
 	g := p.inForce()
 	byPath := map[string][]string{}
+	ports := map[int]bool{}
 	for _, n := range servedNames(g) {
-		if e, ok := lookupServed(g, n); ok && e.Socket != "" {
+		e, ok := lookupServed(g, n)
+		switch {
+		case ok && e.Socket != "":
 			byPath[e.Socket] = append(byPath[e.Socket], n.String())
+		case ok:
+			ports[e.Port] = true
 		}
 	}
 	found := make(map[string]string, len(byPath))
@@ -124,6 +158,11 @@ func (p *portal) socketsPass() {
 		changed = changed || s.words[path].path != w
 	}
 	s.words = next
+	for port := range s.ports {
+		if !ports[port] {
+			delete(s.ports, port)
+		}
+	}
 	said := make(map[string]string)
 	type change struct{ name, word string }
 	var changes []change

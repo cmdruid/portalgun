@@ -290,24 +290,34 @@ func TestLinksLostBeforeAnyGrant(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N", N-29): a file of the keys blue
-// made itself, left by an earlier version, is removed at start with one log
-// line and no alarm.
-func TestAccessKeysFileRemoved(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase N", N-29): the files of an earlier
+// version that this one does not keep (the keys blue made itself, the
+// mappings, the requests) are removed at start, with one log line each and
+// no alarm, and none is logged again at the next start.
+func TestOldFilesRemoved(t *testing.T) {
 	s := newSameRed(t)
-	if err := s.dir.Write(accessKeysFile, []byte(`{"version":1,"keys":[]}`)); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{accessKeysFile, mappingsFile, requestsFile} {
+		if err := s.dir.Write(f, []byte(`{"version":1}`)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f := s.start(testutil.NewClock(time.Now()), nil)
-	if f.log.count("keys of an older version removed") != 1 || logged(f.log, "alarm raised") {
+	if f.log.count("a file of an older version removed") != 3 || logged(f.log, "alarm raised") {
 		t.Fatalf("%q", f.log.all())
 	}
-	if _, err := os.Stat(filepath.Join(s.dir.Path(), accessKeysFile)); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the file is still there: %v", err)
+	for _, what := range []string{"keys", "mappings", "requests"} {
+		if !logged(f.log, "a file of an older version removed", "file="+what) {
+			t.Fatalf("no line for %s: %q", what, f.log.all())
+		}
+	}
+	for _, name := range []string{accessKeysFile, mappingsFile, requestsFile} {
+		if _, err := os.Stat(filepath.Join(s.dir.Path(), name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s is still there: %v", name, err)
+		}
 	}
 	f.stop()
 	g := s.start(testutil.NewClock(time.Now()), nil)
-	if g.log.count("keys of an older version removed") != 0 {
+	if g.log.count("a file of an older version removed") != 0 {
 		t.Fatal("logged again with no file")
 	}
 }

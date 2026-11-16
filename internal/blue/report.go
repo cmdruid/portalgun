@@ -42,18 +42,17 @@ type reportInput struct {
 // has not accepted is absent; lists are empty, never nil. Nothing in it came
 // from red, a browser or the authority as free text: names come from the
 // grant, already checked, and error texts are blue's own fixed ones. It is
-// written in the newest format blue reads (grant.NewestFormat), which is the
-// admin's evidence of the grant formats the machine reads.
+// written in grant.Format, the one format, and names no account, uid or
+// owner.
 func makeReport(in reportInput) *grant.Report {
 	r := &grant.Report{
-		Format:       grant.NewestFormat,
+		Format:       grant.Format,
 		PortalKey:    in.portalKey,
 		Time:         in.now,
 		StateCreated: in.mem.StateCreated,
 		Certificates: []grant.Certificate{},
 		Links:        []grant.LinkUse{},
 		LinksFrom:    in.mem.LinksFrom,
-		Requests:     []grant.Request{},
 		Served:       []grant.Served{},
 		Counts: grant.Counts{
 			GrantsRefused: in.mem.Refused,
@@ -100,10 +99,13 @@ func makeReport(in reportInput) *grant.Report {
 }
 
 // servedList lists the names blue serves at v (view.lookup): the static and
-// fixed names of its grant, each with its destination and, for a
-// socket, the words of words: the last walk of its path and the last
-// connection to it (socketWords). It is nil for no grant.
-func servedList(v view, words func(socket string) socketWords) []grant.Served {
+// fixed names of its grant, each with its destination and what blue last
+// found of the way there: for a socket, the words of words, the last walk
+// of its path (a socket not yet walked is reported as failed: a socket
+// always carries a path word) and the last connection to it (socketWords);
+// for a port, the word of portWord, its last connection. It is nil for no
+// grant.
+func servedList(v view, words func(socket string) socketWords, portWord func(port int) string) []grant.Served {
 	if v.g == nil {
 		return nil
 	}
@@ -113,11 +115,13 @@ func servedList(v view, words func(socket string) socketWords) []grant.Served {
 		if !ok {
 			continue
 		}
-		s := grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}}
+		s := grant.Served{Name: n.String(), Port: d.port, Connect: portWord(d.port)}
 		if d.socket != "" {
-			s.To = grant.Destination{Kind: grant.DestSocket, Socket: d.socket}
 			w := words(d.socket)
-			s.Path, s.Connect = w.path, w.connect
+			s = grant.Served{Name: n.String(), Socket: d.socket, Path: w.path, Connect: w.connect}
+			if s.Path == "" {
+				s.Path = grant.WordFailed
+			}
 		}
 		out = append(out, s)
 	}
@@ -171,7 +175,7 @@ func (p *portal) currentReport() *grant.Report {
 	v := view{g: g, idx: p.indexFor(g)}
 	links := p.linkUses(v.idx, p.timeNow())
 	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links,
-		served: servedList(v, p.socketWordsOf)})
+		served: servedList(v, p.socketWordsOf, p.portWordOf)})
 }
 
 // maxReportedFailures is the most failures a report may carry.

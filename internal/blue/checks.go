@@ -88,7 +88,7 @@ func checkGrant(envelope []byte, admin, portal signed.PublicKey, tunnel names.Na
 func reason(err error) string {
 	for _, rule := range []error{
 		grant.ErrLifetime, grant.ErrFuture, grant.ErrExpired, grant.ErrSerialAhead,
-		grant.ErrSerialLower, grant.ErrSerialReused, grant.ErrFormatRetired,
+		grant.ErrSerialLower, grant.ErrSerialReused,
 	} {
 		if errors.Is(err, rule) {
 			return rule.Error()

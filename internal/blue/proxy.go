@@ -13,8 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 )
@@ -427,6 +429,9 @@ type forwarder struct {
 	// socketRefused, if set, is told of each request whose socket refused,
 	// after it is answered (portal.socketRefused: the gated log line).
 	socketRefused func(name names.Name, word string)
+	// portRecord, if set, is told of the word of each connection to a port
+	// (portal.recordPort).
+	portRecord func(port int, word string)
 }
 
 // target is where a request that passed the rules goes.
@@ -510,7 +515,11 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 			if !ok {
 				return nil, errNoPort
 			}
-			if c := f.dialPort(ctx, port); c != nil {
+			c, word := f.dialPort(ctx, port)
+			if f.portRecord != nil {
+				f.portRecord(port, word)
+			}
+			if c != nil {
 				return c, nil
 			}
 			return nil, errUnreachable
@@ -829,9 +838,11 @@ const defaultConnectWait = 2 * time.Second
 
 // dialPort connects to 127.0.0.1:port within the forwarder's connectWait
 // (its own limit, whatever ctx allows: a dial the caller cannot cancel is
-// still bounded) and asks nothing of who listens. It returns nil if the
-// connection could not be made.
-func (f *forwarder) dialPort(ctx context.Context, port int) net.Conn {
+// still bounded) and asks nothing of who listens (N-27). It returns the
+// connection and grant.WordOK, or nil and the word of the failure:
+// grant.WordNothingListening (refused), grant.WordTimedOut or
+// grant.WordFailed.
+func (f *forwarder) dialPort(ctx context.Context, port int) (net.Conn, string) {
 	wait := f.connectWait
 	if wait <= 0 {
 		wait = defaultConnectWait
@@ -839,10 +850,15 @@ func (f *forwarder) dialPort(ctx context.Context, port int) net.Conn {
 	dctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	c, err := dialLoopback(dctx, port)
-	if err != nil {
-		return nil
+	switch {
+	case err == nil:
+		return c, grant.WordOK
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return nil, grant.WordNothingListening
+	case errors.Is(err, context.DeadlineExceeded) || dctx.Err() != nil:
+		return nil, grant.WordTimedOut
 	}
-	return c
+	return nil, grant.WordFailed
 }
 
 // dialLoopback connects to 127.0.0.1:port, as the forwarder does.

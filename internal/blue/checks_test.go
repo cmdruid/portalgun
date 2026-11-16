@@ -63,29 +63,31 @@ func TestCheckGrant(t *testing.T) {
 	tn := mustName(t, testTunnel)
 	entries := []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}
 	otherPortal := newRedID(t).Public()
-	// format3 is a good grant whose payload says format 3, signed by admin.
-	format3 := func() []byte {
+	// inFormat is a good grant whose payload says format n, signed by admin.
+	inFormat := func(n string) []byte {
 		env := grantFor(t, admin, keys.Portal, 1, entries, nil)
 		payload, err := signed.Open(signed.Grant, env, admin.Public(), grant.MaxGrant)
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := signed.Seal(signed.Grant, []byte(strings.Replace(string(payload), `{"format":1,`, `{"format":3,`, 1)), admin)
+		out, err := signed.Seal(signed.Grant, []byte(strings.Replace(string(payload), `{"format":3,`, `{"format":`+n+`,`, 1)), admin)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	door := grant.Entry{Kind: grant.KindFixed, Name: doorFixed, Door: true, Mode: grant.ModeLink, Port: 8080}
+	door := grant.Entry{Kind: grant.KindFixed, Name: doorFixed, Unlisted: true, Mode: grant.ModeLink, Port: 8080}
 	cases := []struct {
 		name string
 		env  []byte
 		want error
 	}{
-		// Proves SPEC §6 ("Proposed for phase M"): a format-2 grant (an unlisted portal) is accepted.
-		{"format 2", grantFor(t, admin, keys.Portal, 1, []grant.Entry{door}, func(g *grant.Grant) { g.Format = 2 }), nil},
-		// Proves SPEC §6 ("Proposed for phase M"): a grant of a format blue does not read (3) is refused as before.
-		{"format 3", format3(), grant.ErrFormat},
+		// Proves SPEC §6 ("Proposed for phase N"): a format-3 grant (an unlisted portal) is accepted.
+		{"unlisted", grantFor(t, admin, keys.Portal, 1, []grant.Entry{door}, nil), nil},
+		// Proves SPEC §6 ("Proposed for phase N"): a grant of a format other than 3, well signed, is refused for its format.
+		{"format 1", inFormat("1"), grant.ErrFormat},
+		{"format 2", inFormat("2"), grant.ErrFormat},
+		{"format 4", inFormat("4"), grant.ErrFormat},
 		// Proves SPEC §4: a grant that opens under the admin key, carries blue's key and names its tunnel is accepted.
 		{"good", grantFor(t, admin, keys.Portal, 1, entries, nil), nil},
 		// Proves SPEC §4: a grant signed by another key than the admin's is refused.
