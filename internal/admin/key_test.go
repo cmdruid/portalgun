@@ -131,7 +131,6 @@ func TestNameAddKeyUsage(t *testing.T) {
 		{"no --on", []string{"open", "--to", "port:80", "--access", "link", "--name", "k", "--account", "svc:1001"}},
 		{"three labels", with("--access", "link", "--to", "port:80", "--name", "a.b.c")},
 		{"the zone held", []string{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "k.example.test"}},
-		{"unlisted with an account", []string{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001"}},
 		// Proves SPEC §9 ("Proposed for phase L"): an unlisted portal with public access is refused: an unlisted name is not a credential (L-14).
 		{"unlisted and public", []string{"open", "--on", "b1", "--to", "port:80", "--access", "public"}},
 		{"old --mode", []string{"open", "--on", "b1", "--mode", "open", "--port", "80", "--name", "k"}},

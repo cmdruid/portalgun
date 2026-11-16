@@ -32,7 +32,7 @@ Set\-up, once:
 .B machine rm \fImachine\fB
 .B machine issuer\-account \fImachine line\fB
 .B machine wildcard \fImachine\fB \-\-label \fIlabel\fB
-.B "         \-\-account \fIname\fB:\fInumber\fB"
+.B "         [\-\-account \fIname\fB:\fInumber\fB]"
 .B "         [\-\-random \fIn\fB [\-\-ports \fIlow\fB\-\fIhigh\fB]]"
 .fi
 .PP
@@ -315,7 +315,7 @@ It ends by printing the command
 .B machine wildcard
 to run next.
 .TP
-.B machine wildcard \fImachine\fB \-\-label \fIlabel\fB \-\-account \fIaccount
+.B machine wildcard \fImachine\fB \-\-label \fIlabel\fB [\-\-account \fIaccount\fB]
 Grants a machine a wildcard
 .IR *.label.zone :
 every name one label under
@@ -325,8 +325,19 @@ A machine has at most one wildcard.
 The label is one word directly under the gateway's zone, not reserved, and
 never the word of a named portal, whichever came first.
 .B \-\-account
-is required: the one account on the private machine that owns every portal
-under the wildcard, as for a portal.
+is the account on the private machine that owns every portal under the
+wildcard that has no account of its own, as for a portal.
+It is required unless the machine has an issuer account; it is always
+required with
+.BR \-\-random :
+random names belong to the wildcard's account.
+A wildcard with no account is written in a grant format that the machine's
+.B portal\-blue
+and the gateway's
+.B portal\-red
+must read; until both have shown that they do (see
+.BR "Grant formats" ),
+it is refused and nothing changes.
 The wildcard is recorded as pending, and three records are printed to add:
 the address records of the wildcard, equal to
 .BR tunnel.\fIzone\fB ;
@@ -463,11 +474,21 @@ Without
 .BR \-\-name ,
 it makes an unlisted portal: a name under the machine's wildcard whose label
 the admin draws itself, 26 random letters and digits, so none is typed.
-It takes neither
-.B \-\-name
-nor
-.BR \-\-account ,
-and the machine must have a wildcard.
+The machine must have a wildcard.
+The portal belongs to the account
+.B \-\-account
+names, and without one to the wildcard's account; under a wildcard with no
+account,
+.B \-\-account
+is required.
+An unlisted portal whose account is not the wildcard's, or under a wildcard
+with no account, is written in a grant format that the machine's
+.B portal\-blue
+and the gateway's
+.B portal\-red
+must read; until both have shown that they do (see
+.BR "Grant formats" ),
+it is refused and nothing changes.
 An unlisted portal is never
 .BR public :
 an unlisted name is not a credential, and the combination is refused.
@@ -524,8 +545,9 @@ if it has none, and its account.
 A random name is
 .BR public ,
 and shows its wildcard's port block.
-A portal under a wildcard or a random name shows its wildcard's account,
-which owns it.
+An unlisted portal shows its own account.
+Any other portal under a wildcard, and a random name, shows its wildcard's
+account, which owns it.
 An unlisted portal has the word
 .B unlisted
 as a seventh field.
@@ -760,6 +782,30 @@ It says what that means and goes on only when the words
 .B take over
 are typed on standard input.
 Otherwise it signs and sends nothing and exits with status 1.
+.SS Grant formats
+Each grant is written in the lowest format that can carry it.
+Format 1 is what every machine and gateway reads.
+Format 2 is needed when a machine's wildcard has no account, or an unlisted
+portal's account is not its wildcard's; such a grant carries the account of
+every unlisted portal of the machine.
+The admin learns that a gateway reads format 2 from its answer to a push it
+accepted, and that a machine does from a report in format 2, which
+.BR status ,
+.BR check ,
+.B requests
+and
+.B approve
+keep when the gateway passes one on; until then a machine reads what its
+pairing string said.
+Upgrade the gateway first, with
+.BR "gateway upgrade" ,
+and push; then the machine, and run
+.BR check .
+A command that would make a grant need a format that the machine or the
+gateway does not read is refused, and changes nothing.
+If a grant already needs one (a gateway whose host was replaced, a program
+put back to an older version), the whole push is refused and nothing is
+signed, so the gateway keeps the file it has.
 .SS Requests
 .TP
 .B requests [\fIgateway\fB]

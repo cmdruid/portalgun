@@ -23,7 +23,6 @@ const (
 	msgRouteNeedsKey   = "--route, --max-body and --key-max-ttl go with an access that has key"
 	msgKeyNeedsRoute   = "an access that has key needs --route <METHOD>[,<METHOD>...]:<path>"
 	msgUnlistedPublic  = "an unlisted portal cannot have public access: an unlisted name is not a credential"
-	msgUnlistedAccount = "an unlisted portal is opened with --on and no --name and no --account"
 	msgNameShape       = "--name is one label, or two labels for a portal under the machine's wildcard, and never holds the zone"
 	msgNoMatch         = "refused: no portal matches"
 	msgManyMatch       = "refused: more than one portal matches; give more of the name"
@@ -181,9 +180,6 @@ func parseOpen(rest []string) parsed {
 			return usageErr(msgNameShape)
 		}
 	}
-	if unlisted && acct != nil {
-		return usageErr(msgUnlistedAccount)
-	}
 	if why := unlistedRefusal(unlisted, mode); why != "" {
 		return usageErr(why)
 	}
@@ -337,12 +333,21 @@ func (r *runner) sayNextAccess(n registry.Name, machine string, owner *grant.Acc
 
 // addFixed is what `open --name <label>.<wildcard label>` does with its
 // values, and what `approve` does with a request's, for a portal under a
-// wildcard: the wildcard decides the machine and the account. The portal is
-// active at once if its wildcard is, and pending with it if not.
+// wildcard: the wildcard decides the machine, and the account unless the
+// portal is unlisted (an unlisted portal has its own, o.Account). The portal
+// is active at once if its wildcard is, and pending with it if not. Before
+// anything changes, the machine's grant with the portal in it must be in a
+// format that the machine and its gateway read (R-2).
 func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
-	if w, err := r.reg.WildcardFor(name); o.Door && o.Account == nil && err == nil && w.Account != nil {
-		a := *w.Account // schema 9: an unlisted portal has its own account; until `open` takes one, the wildcard's
-		o.Account = &a
+	if w, err := r.reg.WildcardFor(name); err == nil {
+		row := registry.Name{Name: name, Blue: w.Blue, Kind: registry.KindFixed, Mode: o.Mode, Door: o.Door, Account: o.Account}
+		why, err := r.refuseNewNeed(w.Blue, row)
+		if err != nil {
+			return r.regErr(err)
+		}
+		if why != "" {
+			return r.fail(why)
+		}
 	}
 	if err := r.reg.AddFixedWith(name, o, r.now()); err != nil {
 		return r.regErr(err)
@@ -369,11 +374,15 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 	} else {
 		r.say("The portal is pending with its wildcard %s: it needs no DNS records, and is active when `portalgun verify` activates the wildcard.", w.Name)
 	}
-	r.accessNote(n, w.Account)
+	owner := w.Account
+	if n.Door && n.Account != nil {
+		owner = n.Account
+	}
+	r.accessNote(n, owner)
 	if n.State == registry.StateActive {
 		code := r.signAndPush(b.Red)
 		if code != exitFail {
-			r.sayNextAccess(n, b.Name, w.Account)
+			r.sayNextAccess(n, b.Name, owner)
 		}
 		return code
 	}
@@ -384,7 +393,9 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 // addUnlisted is `open` with no --name: the admin makes the label itself,
 // names.DoorNameLen random characters, and registers a fixed name under the
 // machine's wildcard, marked unlisted (K-54, K-55). The full name is printed
-// on a line of its own.
+// on a line of its own. The portal is of the account o names, or with none
+// named of the wildcard's account; a wildcard with no account leaves no
+// account to take (B-6).
 func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 	w, err := r.reg.GetWildcard(blueName)
 	switch {
@@ -392,6 +403,13 @@ func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 		return r.fail(msgUnlistedNoWildcard)
 	case err != nil:
 		return r.regErr(err)
+	}
+	if o.Account == nil {
+		if w.Account == nil {
+			return r.fail(msgUnlistedNeedsAccount)
+		}
+		a := *w.Account
+		o.Account = &a
 	}
 	src := r.env.Rand
 	if src == nil {
@@ -594,8 +612,9 @@ func cmdList(r *runner) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	// A fixed or a random name is its wildcard's account's, and a random
-	// name leads into its wildcard's port block.
+	// A fixed name that is not unlisted, and a random name, is its
+	// wildcard's account's, and a random name leads into its wildcard's
+	// port block.
 	wild := map[string]registry.Name{}
 	for _, n := range all {
 		if n.Kind == registry.KindWildcard {

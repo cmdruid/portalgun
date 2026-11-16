@@ -43,8 +43,8 @@ func commandDocs() []cmdDoc {
 		{"machine issuer-account", groupSetUp, "machine issuer-account <machine> <line>", []string{
 			"machine issuer-account <machine> <line>",
 		}},
-		{"machine wildcard", groupSetUp, "machine wildcard <machine> --label <label> --account <name>:<number>", []string{
-			"machine wildcard <machine> --label <label> --account <name>:<number>",
+		{"machine wildcard", groupSetUp, "machine wildcard <machine> --label <label>", []string{
+			"machine wildcard <machine> --label <label> [--account <name>:<number>]",
 			"    [--random <n> [--ports <low>-<high>]]",
 		}},
 		{"open", groupDaily, "open --on <machine> --to port:<n>|socket:<name> --access <access>", []string{

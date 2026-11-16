@@ -21,6 +21,7 @@ const (
 	msgUnderWildcard      = "refused: a portal under a wildcard is active when its wildcard is; verify the wildcard"
 	msgFixedGiven         = "refused: a portal under a wildcard takes no --account: the wildcard decides it"
 	msgNoWildAccount      = "refused: a wildcard needs an account: --account <name>:<number>"
+	msgRandomNeedsAccount = "refused: random names belong to the wildcard's account: --random needs --account <name>:<number>"
 	msgWildcardOther      = "refused: this wildcard is another machine's or has another account"
 	msgNoRandomName       = "a random name could not be made"
 	msgUnlistedNoWildcard = "refused: an unlisted portal is a name under the machine's wildcard, and this machine has none"
@@ -28,10 +29,11 @@ const (
 )
 
 // parseMachineWildcard reads `machine wildcard <machine> --label <label>
-// --account <name>:<number> [--random <n> [--ports <low>-<high>]]`: the
+// [--account <name>:<number>] [--random <n> [--ports <low>-<high>]]`: the
 // wildcard `*.<label>.<zone>`, the zone that of the machine's gateway. With
 // --random <n> also --ports <low>-<high> (given once; a wildcard that has its
-// block needs it no more). An account is required, but a missing one is a
+// block needs it no more). An account is required unless the machine has an
+// issuer account and no random names are asked for, but a missing one is a
 // refusal when the command runs, not a usage error.
 func parseMachineWildcard(rest []string) parsed {
 	fs := newFlagSet("machine wildcard")
@@ -127,9 +129,30 @@ func (r *runner) randomNames(rest string, count int) ([]string, bool) {
 // pending, with its random names if any, and the three records are printed.
 // Run again on a wildcard that exists with --random, it adds random names to
 // it and prints them, one a line.
+//
+// The account may be left out only when the machine has an issuer account
+// and no random names are asked for: random names are the wildcard's
+// account's. A wildcard with no account needs a grant of format 2, so the
+// machine and its gateway must read it before anything changes (R-2).
 func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, first, last int) int {
 	if acct == nil {
-		return r.fail(msgNoWildAccount)
+		if count > 0 {
+			return r.fail(msgRandomNeedsAccount)
+		}
+		b, err := r.reg.GetBlue(blueName)
+		if err != nil {
+			return r.regErr(err)
+		}
+		if !b.OwnAuthority() {
+			return r.fail(msgNoWildAccount)
+		}
+		why, err := r.refuseNewNeed(blueName, registry.Name{Name: name, Blue: blueName, Kind: registry.KindWildcard})
+		if err != nil {
+			return r.regErr(err)
+		}
+		if why != "" {
+			return r.fail(why)
+		}
 	}
 	again := false
 	if w, err := r.reg.GetName(name); err == nil && w.Kind == registry.KindWildcard && count > 0 {
@@ -284,7 +307,8 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 // its account and its state, tab-separated. A wildcard has no mode, shows its
 // port block, or "-" if it has none, and its account. A fixed name shows its
 // mode and port. A random name is open and shows its wildcard's port block.
-// A fixed or random name shows its wildcard's account, which owns it.
+// An unlisted portal shows its own account; any other fixed name, and a
+// random name, its wildcard's, which owns it.
 func listLine(n, wild registry.Name) string {
 	mode, port, owner := accessWord(n.Mode), "-", n.Account
 	dest := func(n registry.Name) string {
@@ -306,7 +330,10 @@ func listLine(n, wild registry.Name) string {
 			port = strconv.Itoa(n.BlockFirst) + "-" + strconv.Itoa(n.BlockLast)
 		}
 	case registry.KindFixed:
-		port, owner = dest(n), wild.Account
+		port = dest(n)
+		if !n.Door || n.Account == nil {
+			owner = wild.Account
+		}
 	case registry.KindRandom:
 		port, owner = block, wild.Account
 	}

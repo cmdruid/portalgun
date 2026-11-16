@@ -141,15 +141,13 @@ func TestOpenNameIsBuiltFromTheZone(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9 ("Proposed for phase L"): --account is refused for an unlisted portal and for a name under a wildcard, as it was for an unlisted portal and a named portal (L-3), and a name under a wildcard is opened on the wildcard's machine (L-4).
+// Proves SPEC §9 ("Proposed for phase L"): --account is refused for a name under a wildcard (L-3), and a name under a wildcard is opened on the wildcard's machine (L-4).
+// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal takes --account (B-6).
 func TestOpenAccountAndMachineUnderAWildcard(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
-	r := f.run("open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001")
-	if r.code != exitUsage || r.err != "portalgun: "+msgUnlistedAccount+"\n" {
-		t.Fatalf("%d %q", r.code, r.err)
-	}
-	r = f.run("open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x.apps", "--account", "svc:1001")
+	f.must(0, "open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001")
+	r := f.run("open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x.apps", "--account", "svc:1001")
 	if r.code != exitFail || r.err != "portalgun: "+msgFixedGiven+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}

@@ -106,7 +106,7 @@ func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 		"at most 256", "from 1024 to 65535 and at most 1024 ports",
 		"and no other, found as a delegation", "probe.label.zone",
 		"A random name is removed in full", "holds the label back",
-		"It takes neither", "is active when its wildcard is",
+		"The machine must have a wildcard", "is active when its wildcard is",
 		"the delegation of its challenge name",
 	} {
 		if !strings.Contains(page, want) {
