@@ -96,16 +96,14 @@ func TestManPageFirewallLeavesUDP53(t *testing.T) {
 }
 
 // Proves SPEC §8 ("Proposed for names under a wildcard"): the page of
-// portalgun gives the three records of a wildcard, its limits, the exact
-// delegation that verify requires, and how a wildcard and a random name
-// are removed.
+// portalgun gives the three records of a wildcard, the exact delegation that
+// verify requires, and how a wildcard and a portal under it are removed.
 func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 	page := manText(t, "portalgun.1")
 	for _, want := range []string{
 		"_acme-challenge.label.zone", "tunnel.zone", "only by the DNS challenge",
-		"at most 256", "from 1024 to 65535 and at most 1024 ports",
 		"and no other, found as a delegation", "probe.label.zone",
-		"A random name is removed in full", "holds the label back",
+		"A portal under a wildcard is removed by its name", "holds the label back",
 		"The machine must have a wildcard", "is active when its wildcard is",
 		"the delegation of its challenge name",
 	} {

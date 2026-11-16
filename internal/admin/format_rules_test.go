@@ -406,12 +406,11 @@ func TestPushRefusedWholeForOneMachine(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): a machine with an issuer account may have a wildcard without an account, accepted only once the gateway and the machine read format 2 and refused with nothing changed before; its grant is format 2 with no wildcard account; an unlisted portal under it needs --account; a machine without an issuer account still needs --account, and random names always do.
+// Proves SPEC §6 ("Proposed for phase M"): a machine with an issuer account may have a wildcard without an account, accepted only once the gateway and the machine read format 2 and refused with nothing changed before; its grant is format 2 with no wildcard account; an unlisted portal under it needs --account; a machine without an issuer account still needs --account.
 func TestWildcardWithoutAccount(t *testing.T) {
 	w := newFmtWorld(t, true)
 	noAcct := []string{"machine", "wildcard", "b1", "--label", "apps"}
 	w.refused(msgGatewayOld, noAcct...)
-	w.refused(msgRandomNeedsAccount, "machine", "wildcard", "b1", "--label", "apps", "--random", "1", "--ports", "5000-5009")
 	w.refused(msgNoWildAccount, "machine", "wildcard", "b2", "--label", "other")
 	w.gatewayReads2()
 	w.refused(msgMachineOld, noAcct...)

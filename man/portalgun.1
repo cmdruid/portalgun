@@ -33,7 +33,6 @@ Set\-up, once:
 .B machine issuer\-account \fImachine line\fB
 .B machine wildcard \fImachine\fB \-\-label \fIlabel\fB
 .B "         [\-\-account \fIname\fB:\fInumber\fB]"
-.B "         [\-\-random \fIn\fB [\-\-ports \fIlow\fB\-\fIhigh\fB]]"
 .fi
 .PP
 Every day:
@@ -305,8 +304,8 @@ and
 .B check
 require it, names that authority and account, and the grant says so.
 Named portals keep the machine's first account.
-Such a wildcard holds unlisted portals only: it takes no random names, and a
-portal under it must be made with
+Such a wildcard holds unlisted portals only, and a portal under it must be
+made with
 .B open
 and no
 .B \-\-name
@@ -327,10 +326,7 @@ never the word of a named portal, whichever came first.
 .B \-\-account
 is the account on the private machine that owns every portal under the
 wildcard that has no account of its own, as for a portal.
-It is required unless the machine has an issuer account; it is always
-required with
-.BR \-\-random :
-random names belong to the wildcard's account.
+It is required unless the machine has an issuer account.
 A wildcard with no account is written in a grant format that the machine's
 .B portal\-blue
 and the gateway's
@@ -356,23 +352,6 @@ finds the three records right.
 The last line printed is the command
 .B verify
 to run next.
-.B \-\-random
-makes
-.I n
-random names under the wildcard, at most 256 in all, each a label of
-sixteen letters and digits made from random bytes.
-They are always public, and the private machine maps each to a port of the
-one block given by
-.BR \-\-ports ,
-from 1024 to 65535 and at most 1024 ports.
-The block holds no port that another portal of the machine leads to, and no
-later portal of the machine may take a port inside it.
-Run again on a wildcard with
-.BR \-\-random ,
-the same machine, label and
-.BR \-\-account ,
-it adds names to the block it has (the block, if given again, must be the
-same) and prints the new names, one a line.
 .SS Portals
 .TP
 .B open \-\-on \fImachine\fB \-\-to \fIdestination\fB \-\-access \fIaccess\fB
@@ -511,8 +490,8 @@ Closes a portal, given by its full name exactly as
 prints it.
 For an active named portal it prints the CAA record to remove from DNS and
 pushes.
-A random name is removed in full, and a portal under a wildcard by its name;
-neither has a record of its own.
+A portal under a wildcard is removed by its name; it has no record of its
+own.
 Closing a wildcard, quoted as
 .BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
 removes it and everything under it, prints its three records to remove, and
@@ -536,18 +515,11 @@ or
 .BI "socket " name
 for a named portal or one under a wildcard.
 A wildcard has access
-.BR \- ,
-shows its port block as
-.IR low \-\fIhigh
-or
 .B \-
-if it has none, and its account.
-A random name is
-.BR public ,
-and shows its wildcard's port block.
+and no destination, and shows its account.
 An unlisted portal shows its own account.
-Any other portal under a wildcard, and a random name, shows its wildcard's
-account, which owns it.
+Any other portal under a wildcard shows its wildcard's account, which owns
+it.
 An unlisted portal has the word
 .B unlisted
 as a seventh field.
@@ -703,7 +675,6 @@ in the machine's directory of sockets on the private machine, by default
 .IR /run/portal\-blue\-sockets .
 The service creates the file there, with mode 0660; only the portal's account
 and portal\-blue can open it.
-A random name leads only to a port.
 The socket's name is public on the private machine, where every account can
 read the kernel's list of sockets; do not reuse an unlisted portal's label for
 it.
@@ -842,8 +813,7 @@ or
 and its owner's number, how many links and sessions each portal has, and, for
 a portal with
 .BR key ,
-how many keys, and each random name it has mapped with its port and
-its owner.
+how many keys.
 The gateway's own words are marked as its word.
 It exits with status 1 if a gateway cannot be read back.
 .TP

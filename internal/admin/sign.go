@@ -382,16 +382,12 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 
 // grantEntries turns a machine's active names into the entries of its grant,
 // and returns the wildcard's label and account too: static and fixed names
-// in ascending order, then, if there are any active random names, the one
-// random entry with its names and the wildcard's port block. A static name
-// carries its account. A fixed name carries none, except an unlisted portal
+// in ascending order. A static name carries its account. A fixed name carries none, except an unlisted portal
 // when own is set: a grant of format 2 carries every unlisted portal's own
 // account (B-1, B-2); in one of format 1 each is its wildcard's. Only active
 // names are in a grant, and the wildcard is one of them only once verified.
 func grantEntries(act []registry.Name, own bool) (entries []grant.Entry, wildcard string, account *grant.Account) {
 	entries = make([]grant.Entry, 0, len(act))
-	var random []string
-	var first, last int
 	for _, n := range act {
 		switch n.Kind {
 		case registry.KindWildcard:
@@ -400,9 +396,6 @@ func grantEntries(act []registry.Name, own bool) (entries []grant.Entry, wildcar
 				a := *n.Account
 				account = &a
 			}
-			first, last = n.BlockFirst, n.BlockLast
-		case registry.KindRandom:
-			random = append(random, n.Name)
 		case registry.KindStatic, registry.KindFixed:
 			kind := grant.KindStatic
 			if n.Kind == registry.KindFixed {
@@ -421,10 +414,6 @@ func grantEntries(act []registry.Name, own bool) (entries []grant.Entry, wildcar
 		}
 	}
 	slices.SortFunc(entries, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
-	if len(random) > 0 {
-		slices.Sort(random)
-		entries = append(entries, grant.Entry{Kind: grant.KindRandom, Names: random, FirstPort: first, LastPort: last})
-	}
 	return entries, wildcard, account
 }
 

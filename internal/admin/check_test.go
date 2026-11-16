@@ -172,7 +172,7 @@ func (w *world) report(b *blueKey, mut func(r *grant.Report)) grant.Report {
 		Format: grant.Format, PortalKey: b.pub.String(), Time: w.nowUnix(), StateCreated: testStateCreated,
 		Grant: &g, Statement: &s,
 		Certificates: []grant.Certificate{},
-		Links:        []grant.LinkCount{}, Requests: []grant.Request{}, Served: []grant.Served{}, Mapped: []grant.Mapped{},
+		Links:        []grant.LinkCount{}, Requests: []grant.Request{}, Served: []grant.Served{},
 	}
 	if b.name == "b1" {
 		rep.Certificates = []grant.Certificate{{Name: "app.example.test", NotAfter: w.nowUnix() + 30*86400}}
@@ -654,8 +654,8 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: the admin sees which names a machine serves and which are mapped.
-func TestStatusServedAndMapped(t *testing.T) {
+// Proves SPEC §8: the admin sees which names a machine serves.
+func TestStatusServed(t *testing.T) {
 	w := newWorld(t)
 	owner := uint32(1001)
 	w.refresh("b1", func(r *grant.Report) {
@@ -663,26 +663,24 @@ func TestStatusServedAndMapped(t *testing.T) {
 			{Name: "a.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 8080}, Owner: &owner},
 			{Name: "b.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 9090}},
 		}
-		r.Mapped = []grant.Mapped{{Name: "x7k2.w.example.test", Port: 2000, Owner: grant.Account{Name: "alice", UID: 1001}}}
 	})
 	r := w.run("status")
 	if r.code != 0 {
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
 	want := "machine b1: serves a.example.test: port 8080, owner 1001\n" +
-		"machine b1: serves b.example.test: port 9090\n" +
-		"machine b1: maps x7k2.w.example.test: port 2000, owner alice (1001)\n"
+		"machine b1: serves b.example.test: port 9090\n"
 	if !strings.Contains(r.out, want) {
 		t.Errorf("missing %q in\n%s", want, r.out)
 	}
 }
 
-// Proves SPEC §8: the admin sees which names a machine serves and which are mapped; a machine with no report shows none.
+// Proves SPEC §8: the admin sees which names a machine serves; a machine with no report shows none.
 func TestStatusServedNoReport(t *testing.T) {
 	w := newWorld(t)
 	w.raw = []byte("garbage")
 	r := w.run("status")
-	if strings.Contains(r.out, ": serves ") || strings.Contains(r.out, ": maps ") {
+	if strings.Contains(r.out, ": serves ") {
 		t.Fatalf("%s", r.out)
 	}
 }

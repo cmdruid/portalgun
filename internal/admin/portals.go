@@ -469,7 +469,7 @@ func cmdVerify(r *runner, arg string) int {
 		return r.regErr(err)
 	}
 	switch n.Kind {
-	case registry.KindFixed, registry.KindRandom:
+	case registry.KindFixed:
 		return r.fail(msgUnderWildcard)
 	}
 	check := r.checkStatic
@@ -611,9 +611,7 @@ func cmdList(r *runner) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	// A fixed name that is not unlisted, and a random name, is its
-	// wildcard's account's, and a random name leads into its wildcard's
-	// port block.
+	// A fixed name that is not unlisted is its wildcard's account's.
 	wild := map[string]registry.Name{}
 	for _, n := range all {
 		if n.Kind == registry.KindWildcard {

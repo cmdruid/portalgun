@@ -65,7 +65,6 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	if l := f.must(0, "machine", "list").out; !strings.Contains(l, "\twildcard "+wildAuthority+" "+wildAcct1+"\n") || strings.Contains(strings.Split(l, "\n")[1], "wildcard") {
 		t.Fatalf("%q", l)
 	}
-	// No --random is needed: a wildcard with no random names is the default.
 	r = f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
 	want := `apps.example.test. CAA 0 issue "` + wildAuthority + "; accounturi=" + wildAcct1 + `; validationmethods=dns-01"`
 	if !strings.Contains(r.out, want) || strings.Contains(r.out, f.accountOf("b1")) {
@@ -115,7 +114,7 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 // Proves SPEC §6 ("The consumer's certificate"): a machine with no wildcard account has its wildcard checked against its first account, its grant has no wildcard_issuer, and a record that names a second account is refused.
 func TestWildcardWithoutAccountUsesFirstPair(t *testing.T) {
 	f := wildFixture(t)
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001", "--random", "1", "--ports", "5000-5009")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
 	f.publishWildcard("apps", "b1")
 	f.res.caa["apps.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
 	if r := f.run("verify", wildName); r.code != 1 || !strings.Contains(r.err, msgWrongCAA) {
@@ -195,24 +194,12 @@ func TestWildcardAccountRefusals(t *testing.T) {
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds unlisted portals only: it takes no random names (at its creation or later), no port block, and no named portal that is not unlisted, or typed.
+// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds unlisted portals only: it takes no named portal that is not unlisted, or typed.
 func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	refused := "portalgun: refused: registry: invalid: " + ownAuthRule + "\n"
-	if r := f.run("machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001", "--random", "2", "--ports", "5000-5009"); r.code != 1 || r.err != refused {
-		t.Fatalf("%d %q", r.code, r.err)
-	}
-	if r := f.run("machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001", "--random", "1"); r.code != 1 || r.err != refused {
-		t.Fatalf("%d %q", r.code, r.err)
-	}
-	if l := f.must(0, "list").out; strings.Contains(l, "apps") {
-		t.Fatalf("a refused wildcard is registered: %q", l)
-	}
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
-	if r := f.run("machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001", "--random", "1"); r.code != 1 || r.err != refused {
-		t.Fatalf("%d %q", r.code, r.err)
-	}
 	if r := f.run("open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "www.apps"); r.code != 1 || r.err != refused {
 		t.Fatalf("%d %q", r.code, r.err)
 	}

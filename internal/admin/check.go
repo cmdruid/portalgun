@@ -297,9 +297,6 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 		}
 		r.say("%s", line)
 	}
-	for _, m := range rep.Mapped {
-		r.say("machine %s: maps %s: port %d, owner %s (%d)", name, shown(m.Name), m.Port, shown(m.Owner.Name), m.Owner.UID)
-	}
 }
 
 // ---- check ----

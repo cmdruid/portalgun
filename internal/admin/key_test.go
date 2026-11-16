@@ -220,7 +220,7 @@ func TestNameAddKeyRefusals(t *testing.T) {
 		t.Fatalf("%q", r.err)
 	}
 	// Under a wildcard.
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001", "--random", "1", "--ports", "5000-5009")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
 	r = add(1, "--name", "d.apps", "--access", "public", "--to", "socket:app")
 	if !strings.Contains(r.err, "an open name and a name that is not open") {
 		t.Fatalf("fixed open on a protected socket: %q", r.err)
@@ -254,7 +254,7 @@ func TestNameAddDoor(t *testing.T) {
 	if r := f.run(door...); r.code != exitFail || r.err != "portalgun: "+msgUnlistedNoWildcard+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001", "--random", "1", "--ports", "5000-5009")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
 	f.publishWildcard("apps", "b1")
 	f.must(0, "verify", wildName)
 	var got []string

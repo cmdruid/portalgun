@@ -75,7 +75,7 @@ type Env struct {
 	// TPM is the TPM's device, or a software TPM's socket; "" means
 	// DefaultTPM.
 	TPM string
-	// Rand is where random bytes come from, for the labels of random names;
+	// Rand is where random bytes come from, for the labels of unlisted portals;
 	// nil means the system's source.
 	Rand io.Reader
 }

@@ -1,9 +1,7 @@
 package admin
 
 import (
-	"crypto/rand"
 	"errors"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -21,26 +19,20 @@ const (
 	msgUnderWildcard      = "refused: a portal under a wildcard is active when its wildcard is; verify the wildcard"
 	msgFixedGiven         = "refused: a portal under a wildcard takes no --account: the wildcard decides it"
 	msgNoWildAccount      = "refused: a wildcard needs an account: --account <name>:<number>"
-	msgRandomNeedsAccount = "refused: random names belong to the wildcard's account: --random needs --account <name>:<number>"
-	msgWildcardOther      = "refused: this wildcard is another machine's or has another account"
 	msgNoRandomName       = "a random name could not be made"
 	msgUnlistedNoWildcard = "refused: an unlisted portal is a name under the machine's wildcard, and this machine has none"
 	msgNoAccountSign      = "refused: this portal is not public and has no account, so no grant is signed: close it with `portalgun close` and open it again with --account <name>:<number>"
 )
 
 // parseMachineWildcard reads `machine wildcard <machine> --label <label>
-// [--account <name>:<number>] [--random <n> [--ports <low>-<high>]]`: the
-// wildcard `*.<label>.<zone>`, the zone that of the machine's gateway. With
-// --random <n> also --ports <low>-<high> (given once; a wildcard that has its
-// block needs it no more). An account is required unless the machine has an
-// issuer account and no random names are asked for, but a missing one is a
-// refusal when the command runs, not a usage error.
+// [--account <name>:<number>]`: the wildcard `*.<label>.<zone>`, the zone
+// that of the machine's gateway. An account is required unless the machine
+// has an issuer account, but a missing one is a refusal when the command
+// runs, not a usage error.
 func parseMachineWildcard(rest []string) parsed {
 	fs := newFlagSet("machine wildcard")
 	label := fs.String("label", "", "")
 	account := fs.String("account", "", "")
-	random := fs.String("random", "", "")
-	ports := fs.String("ports", "", "")
 	pos, ok := parseMixed(fs, rest)
 	if !ok || len(pos) != 1 || *label == "" {
 		return usageErr("")
@@ -57,26 +49,6 @@ func parseMachineWildcard(rest []string) parsed {
 		}
 		acct = &grant.Account{Name: an, UID: uint32(uid)}
 	}
-	if *ports != "" && *random == "" {
-		return usageErr("--ports goes with --random")
-	}
-	count, first, last := 0, 0, 0
-	if *random != "" {
-		n, err := strconv.Atoi(*random)
-		if err != nil || n < 1 {
-			return usageErr("--random is a number of random names, at least 1")
-		}
-		count = n
-	}
-	if *ports != "" {
-		lo, hi, ok := strings.Cut(*ports, "-")
-		f, err1 := strconv.Atoi(lo)
-		l, err2 := strconv.Atoi(hi)
-		if !ok || err1 != nil || err2 != nil || f == 0 && l == 0 {
-			return usageErr("--ports is two port numbers: <low>-<high>")
-		}
-		first, last = f, l
-	}
 	machine, lbl := pos[0], *label
 	return parsed{act: func(r *runner) int {
 		b, err := r.reg.GetBlue(machine)
@@ -87,58 +59,18 @@ func parseMachineWildcard(rest []string) parsed {
 		if err != nil {
 			return r.regErr(err)
 		}
-		return r.addWildcard("*."+lbl+"."+red.Zone, machine, acct, count, first, last)
+		return r.addWildcard("*."+lbl+"."+red.Zone, machine, acct)
 	}}
 }
 
-// randomNames makes count labels of names.RandomNameLen random characters
-// under rest ("<label>.<zone>"), none registered and none twice, ascending.
-// It makes at most one more than a wildcard may have: the registry refuses
-// the number. It reports false if the source of random bytes fails or
-// cannot make that many different names.
-func (r *runner) randomNames(rest string, count int) ([]string, bool) {
-	src := r.env.Rand
-	if src == nil {
-		src = rand.Reader
-	}
-	want := min(count, grant.MaxRandomNames+1)
-	var out []string
-	seen := map[string]bool{}
-	for tries := 0; len(out) < want && tries < want*4+16; tries++ {
-		l, err := names.RandomLabel(src, names.RandomNameLen)
-		if err != nil {
-			return nil, false
-		}
-		full := l + "." + rest
-		if seen[full] {
-			continue
-		}
-		if _, err := r.reg.GetName(full); err == nil {
-			continue
-		} else if !errors.Is(err, registry.ErrNotFound) {
-			return nil, false
-		}
-		seen[full] = true
-		out = append(out, full)
-	}
-	slices.Sort(out)
-	return out, len(out) == want
-}
-
-// addWildcard is `machine wildcard`. A new wildcard is recorded
-// pending, with its random names if any, and the three records are printed.
-// Run again on a wildcard that exists with --random, it adds random names to
-// it and prints them, one a line.
+// addWildcard is `machine wildcard`. A new wildcard is recorded pending, and
+// the three records are printed.
 //
-// The account may be left out only when the machine has an issuer account
-// and no random names are asked for: random names are the wildcard's
-// account's. A wildcard with no account needs a grant of format 2, so the
-// machine and its gateway must read it before anything changes (R-2).
-func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, first, last int) int {
+// The account may be left out only when the machine has an issuer account. A
+// wildcard with no account needs a grant of format 2, so the machine and its
+// gateway must read it before anything changes (R-2).
+func (r *runner) addWildcard(name, blueName string, acct *grant.Account) int {
 	if acct == nil {
-		if count > 0 {
-			return r.fail(msgRandomNeedsAccount)
-		}
 		b, err := r.reg.GetBlue(blueName)
 		if err != nil {
 			return r.regErr(err)
@@ -154,25 +86,7 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 			return r.fail(why)
 		}
 	}
-	again := false
-	if w, err := r.reg.GetName(name); err == nil && w.Kind == registry.KindWildcard && count > 0 {
-		if w.Blue != blueName || w.Account == nil || *w.Account != *acct {
-			return r.fail(msgWildcardOther)
-		}
-		again = true
-	}
-	var fresh []string
-	if count > 0 {
-		var ok bool
-		if fresh, ok = r.randomNames(strings.TrimPrefix(name, "*."), count); !ok {
-			return r.fail(msgNoRandomName)
-		}
-	}
-	if again {
-		if err := r.reg.AddRandom(blueName, fresh, first, last, r.now()); err != nil {
-			return r.regErr(err)
-		}
-	} else if err := r.reg.AddWildcard(name, blueName, acct, fresh, first, last, r.now()); err != nil {
+	if err := r.reg.AddWildcard(name, blueName, acct, r.now()); err != nil {
 		return r.regErr(err)
 	}
 	n, err := r.reg.GetName(name)
@@ -187,26 +101,17 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 	if err != nil {
 		return r.regErr(err)
 	}
-	if again {
-		r.logAction("machine wildcard " + b.Name + " " + n.Name + " random " + strconv.Itoa(len(fresh)))
-	} else {
-		r.logAction("machine wildcard " + b.Name + " " + n.Name)
-		r.say("Add these three records:")
-		for _, line := range wildcardRecords(n, b) {
-			r.say("%s", line)
-		}
-		r.say("The wildcard is pending until `portalgun verify` finds them.")
-		r.say("Warning: once the wildcard is active, a service that trusts local callers is exposed to the whole internet through any public portal under it.")
+	r.logAction("machine wildcard " + b.Name + " " + n.Name)
+	r.say("Add these three records:")
+	for _, line := range wildcardRecords(n, b) {
+		r.say("%s", line)
 	}
-	for _, f := range fresh {
-		r.say("%s", f)
-	}
+	r.say("The wildcard is pending until `portalgun verify` finds them.")
+	r.say("Warning: once the wildcard is active, a service that trusts local callers is exposed to the whole internet through any public portal under it.")
 	if n.State == registry.StateActive {
 		return r.signAndPush(red.Name)
 	}
-	if !again {
-		r.say("Next: portalgun verify '%s'", n.Name)
-	}
+	r.say("Next: portalgun verify '%s'", n.Name)
 	return exitOK
 }
 
@@ -224,8 +129,7 @@ func wildcardRecords(n registry.Name, b registry.Blue) []string {
 	}
 }
 
-// under returns the fixed and random names under a wildcard; none for any
-// other name.
+// under returns the fixed names under a wildcard; none for any other name.
 func (r *runner) under(w registry.Name) ([]registry.Name, error) {
 	if w.Kind != registry.KindWildcard {
 		return nil, nil
@@ -236,7 +140,7 @@ func (r *runner) under(w registry.Name) ([]registry.Name, error) {
 	}
 	var out []registry.Name
 	for _, n := range all {
-		if n.Kind == registry.KindFixed || n.Kind == registry.KindRandom {
+		if n.Kind == registry.KindFixed {
 			out = append(out, n)
 		}
 	}
@@ -304,11 +208,10 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 }
 
 // listLine is a line of `list`: the name, its machine, its access, its port,
-// its account and its state, tab-separated. A wildcard has no mode, shows its
-// port block, or "-" if it has none, and its account. A fixed name shows its
-// mode and port. A random name is open and shows its wildcard's port block.
-// An unlisted portal shows its own account; any other fixed name, and a
-// random name, its wildcard's, which owns it.
+// its account and its state, tab-separated. A wildcard has no mode and no
+// port, and shows its account. A fixed name shows its mode and port. An
+// unlisted portal shows its own account; any other fixed name, its
+// wildcard's, which owns it.
 func listLine(n, wild registry.Name) string {
 	mode, port, owner := accessWord(n.Mode), "-", n.Account
 	dest := func(n registry.Name) string {
@@ -317,25 +220,16 @@ func listLine(n, wild registry.Name) string {
 		}
 		return "port " + strconv.Itoa(n.Port)
 	}
-	block := "-"
-	if wild.BlockFirst > 0 {
-		block = strconv.Itoa(wild.BlockFirst) + "-" + strconv.Itoa(wild.BlockLast)
-	}
 	switch n.Kind {
 	case registry.KindStatic:
 		port = dest(n)
 	case registry.KindWildcard:
-		mode, port = "-", block
-		if n.BlockFirst > 0 {
-			port = strconv.Itoa(n.BlockFirst) + "-" + strconv.Itoa(n.BlockLast)
-		}
+		mode = "-"
 	case registry.KindFixed:
 		port = dest(n)
 		if !n.Door || n.Account == nil {
 			owner = wild.Account
 		}
-	case registry.KindRandom:
-		port, owner = block, wild.Account
 	}
 	acct := "-"
 	if owner != nil {
