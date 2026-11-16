@@ -391,7 +391,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		GroupFile:         opts.GroupFile,
 		UnixPeerOf:        opts.UnixPeerOf,
 		SocketUIDs:        opts.SocketUIDs,
-		DialPort:         opts.DialPort,
+		DialPort:          opts.DialPort,
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,
 	})

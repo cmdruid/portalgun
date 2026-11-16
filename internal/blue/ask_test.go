@@ -142,17 +142,17 @@ func TestAskRefusalOrder(t *testing.T) {
 func TestAskDoorShapeSameAnswer(t *testing.T) {
 	w := startWildRequests(t)
 	w.listen(8080, ownerUID)
-	answer := func(n string) (error, string) {
+	answer := func(n string) (string, error) {
 		before := len(w.log.all())
 		_, err := w.blue.Ask(ownerUID, AskSpec{Name: mustName(t, n), Port: 8080, Mode: grant.ModeLink})
 		l := w.log.all()[before:]
 		if len(l) != 1 {
 			t.Fatalf("%s: logged %q", n, l)
 		}
-		return err, strings.Replace(l[0], n, "NAME", 1)
+		return strings.Replace(l[0], n, "NAME", 1), err
 	}
-	heldErr, heldLog := answer(doorFixed)
-	freeErr, freeLog := answer(missingDoor)
+	heldLog, heldErr := answer(doorFixed)
+	freeLog, freeErr := answer(missingDoor)
 	if heldErr != ErrRequestName || freeErr != heldErr || freeLog != heldLog {
 		t.Fatalf("held: %v %q; free: %v %q", heldErr, heldLog, freeErr, freeLog)
 	}
@@ -210,13 +210,13 @@ func TestCancelRequestByID(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := strings.Repeat("0", 32)
-	lastLine := func(f func() error) (error, string) {
+	lastLine := func(f func() error) (string, error) {
 		err := f()
 		l := w.log.all()
-		return err, l[len(l)-1]
+		return l[len(l)-1], err
 	}
-	e1, l1 := lastLine(func() error { return w.blue.CancelRequestByID(otherUID, mine) })
-	e2, l2 := lastLine(func() error { return w.blue.CancelRequestByID(otherUID, missing) })
+	l1, e1 := lastLine(func() error { return w.blue.CancelRequestByID(otherUID, mine) })
+	l2, e2 := lastLine(func() error { return w.blue.CancelRequestByID(otherUID, missing) })
 	if e1 != ErrNoSuchRequest || e2 != e1 || l1 != l2 {
 		t.Fatalf("another's: %v %q; none: %v %q", e1, l1, e2, l2)
 	}
