@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"slices"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -26,10 +25,9 @@ type portal struct {
 	wake chan struct{}
 
 	// Guarded by state.mu.
-	conns   map[*browserConn]struct{}
-	byName  map[names.Name]int // open connections for each name
-	formats []int              // from the machine's hello
-	values  []heldValue        // the challenge values held for its wildcard
+	conns  map[*browserConn]struct{}
+	byName map[names.Name]int // open connections for each name
+	values []heldValue        // the challenge values held for its wildcard
 }
 
 // add and remove keep the machine's connections. The caller holds state.mu.
@@ -251,8 +249,10 @@ func (s *state) sendBy(pt *portal, send func(context.Context) error) bool {
 }
 
 // receiver reads the machine's control messages until the tunnel ends. The
-// tunnel bounds each message; red keeps one hello's formats and one report,
-// each replacing the last, so nothing the machine sends grows red's memory.
+// tunnel bounds each message; red keeps one report, each replacing the
+// last, so nothing the machine sends grows red's memory. A hello's formats
+// are not kept: there is one format, and red hands the machine only grants
+// of it (an old machine refuses the statement before it says hello).
 func (s *state) receiver(pt *portal) {
 	for {
 		m, err := pt.tun.Receive(context.Background())
@@ -260,11 +260,6 @@ func (s *state) receiver(pt *portal) {
 			return
 		}
 		switch m.Type {
-		case tunnel.TypeHello:
-			formats := slices.Clone(m.Formats)
-			s.mu.Lock()
-			pt.formats = formats
-			s.mu.Unlock()
 		case tunnel.TypeChallenge:
 			if s.challengeValue(pt, m.Value) {
 				s.log.Warn("tunnel closed: a challenge from a machine with no wildcard", "portal", pt.name)

@@ -117,7 +117,7 @@ func (h *host) waitHostLog(s string) {
 // signed by admin, and one grant.
 func storedSeed(tb testing.TB, admin signed.Signer, own signed.PublicKey) []byte {
 	tb.Helper()
-	p, err := (&grant.Statement{Format: 1, Tunnel: tunnelHost, TunnelKey: own.String(), Serial: 7, Signed: 1000, Expires: 2000}).Marshal()
+	p, err := (&grant.Statement{Format: grant.Format, Tunnel: tunnelHost, TunnelKey: own.String(), Serial: 7, Signed: 1000, Expires: 2000}).Marshal()
 	if err != nil {
 		tb.Fatal(err)
 	}
