@@ -17,8 +17,8 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// The script `red upgrade` runs on a public host, after the functions it
-// shares with red init's (hostScript). It is constant: what varies reaches
+// The script `gateway upgrade` runs on a public host, after the functions it
+// shares with gateway add's (hostScript). It is constant: what varies reaches
 // it as arguments held to the alphabets setupArgs checks.
 //
 //go:embed host/upgrade.sh
@@ -132,7 +132,7 @@ func parseDiffers(out []byte) ([]string, error) {
 }
 
 // upgradeArgs returns the upgrade script's arguments in order. They are
-// values red init's script takes too, and are held to the same alphabets by
+// values gateway add's script takes too, and are held to the same alphabets by
 // the same checks.
 func upgradeArgs(zone, adminKey, temp, sum string) ([]string, error) {
 	all, err := setupArgs(setupInput{Zone: zone, AdminKey: adminKey, SSHKey: "unused", Temp: temp, SHA256: sum})
@@ -164,23 +164,23 @@ func upgradeFailure(code int) string {
 	case upgradeNotPrepared:
 		return "refused: the host was not prepared by `gateway add`" + unchanged
 	case upgradeState:
-		return "the new portal-red could not read red's state on the host" + unchanged
+		return "the new portal-red could not read the gateway's state on the host" + unchanged
 	case upgradeRolledBack:
 		return "the new portal-red did not answer after the restart; the old one is back in its place and answers; the upgrade failed"
 	case upgradeDown:
-		return "the new portal-red did not answer after the restart, and the old one, put back in its place, did not answer either: red is down"
+		return "the new portal-red did not answer after the restart, and the old one, put back in its place, did not answer either: the gateway is down"
 	}
 	return "the upgrade script failed on the host; what it changed is not known"
 }
 
-// redUpgradeArgs is `red upgrade` as the operator gave it, not yet checked.
+// redUpgradeArgs is `gateway upgrade` as the operator gave it, not yet checked.
 type redUpgradeArgs struct {
 	name, login, binary, sshConfig string
 }
 
-// upgradeTarget finds what `red upgrade` needs of a recorded red: the red,
+// upgradeTarget finds what `gateway upgrade` needs of a recorded red: the red,
 // the host its locked account is on, and the SSH key recorded for that
-// host. A red without them was not prepared by `gateway add`. A status other
+// host. A gateway without them was not prepared by `gateway add`. A status other
 // than exitOK is a refusal, already printed.
 func (r *runner) upgradeTarget(name string) (registry.Red, string, ssh.PublicKey, int) {
 	red, err := r.reg.GetRed(name)
@@ -211,8 +211,8 @@ func (r *runner) upgradeTarget(name string) (registry.Red, string, ssh.PublicKey
 	return registry.Red{}, "", nil, r.fail(notPrepared)
 }
 
-// redUpgrade is `red upgrade`: it puts a new portal-red on a host that red
-// init prepared, over the operator's own login, held to the host's recorded
+// redUpgrade is `gateway upgrade`: it puts a new portal-red on a host that
+// `gateway add` prepared, over the operator's own login, held to the host's recorded
 // SSH key, and changes nothing else (SPEC §9).
 func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	// 1. The red, its host and that host's key; what the operator typed.
@@ -275,13 +275,13 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	r.say("the new portal-red's SHA-256 is %s", s.sha256)
 	r.say("the service was restarted and answered through the locked account %d ms after the restart was asked for; it was down for at most that long", ans.downMs)
 	if ans.tunnelKey.String() != red.TunnelKey {
-		return r.fail("red's state on the host holds a tunnel key other than the one the registry records; the new portal-red is in place; the machines will not take this red until `gateway add` is run again")
+		return r.fail("the gateway's state on the host holds a tunnel key other than the one the registry records; the new portal-red is in place; the machines will not take this gateway until `gateway add` is run again")
 	}
 	r.say("the gateway's state holds the tunnel key the registry records; the machines reconnect by themselves")
 	return exitOK
 }
 
-// showUpgrade prints, for --show, the commands red upgrade would run on the
+// showUpgrade prints, for --show, the commands gateway upgrade would run on the
 // host and the files it would compare, exactly.
 func showUpgrade(w io.Writer) {
 	section := func(title, body string) {

@@ -52,7 +52,7 @@ const (
 	hostFirewallUnitPath = "/etc/systemd/system/portal-red-firewall.service"
 	hostFirewallPath     = "/etc/portal-red/firewall.nft"
 	// hostDNSConfPath is the file the operator writes red's DNS address in;
-	// red init and red upgrade never write it.
+	// gateway add and gateway upgrade never write it.
 	hostDNSConfPath    = "/etc/portal-red/dns.conf"
 	hostAuthorizedKeys = "/var/lib/portal-push/.ssh/authorized_keys"
 	hostForcedCommand  = `restrict,command="/usr/local/bin/portal-red receive --spool /var/spool/portal-red"`
@@ -321,7 +321,7 @@ type hostSetup struct {
 	sha256    string
 	wait      time.Duration
 	// pin is the options that hold the sessions to the host's recorded SSH
-	// key (pinOptions); none for red init, which records it.
+	// key (pinOptions); none for gateway add, which records it.
 	pin []string
 }
 
@@ -746,7 +746,7 @@ func (r *runner) redInitHost(a redInitArgs) int {
 }
 
 // sayDNS tells the operator what red needs on the host before a wildcard can
-// get a certificate: the one address it answers DNS on, which red init does
+// get a certificate: the one address it answers DNS on, which gateway add does
 // not choose, since the address the admin pushes to need not be one the host
 // can bind; and, when the host's ufw does not plainly allow port 53, that it
 // must.
@@ -833,7 +833,7 @@ func (r *runner) waitFor(d time.Duration) error {
 	}
 }
 
-// showSetup prints, for --show, the commands red init would run on the host
+// showSetup prints, for --show, the commands gateway add would run on the host
 // and every file it would install, exactly.
 func showSetup(w io.Writer, zone string) {
 	section := func(title, body string) {
@@ -847,7 +847,7 @@ func showSetup(w io.Writer, zone string) {
 		rootCommand+" "+zone+" <the admin's public key> <the base64 of the new SSH public key> "+
 			"<the temporary file the copy printed> <portal-red's SHA-256> "+
 			"<the base64 of "+hostUnitPath+"> <the base64 of "+hostFirewallUnitPath+"> <the base64 of "+hostFirewallPath+"> "+
-			"<keep for a red not yet recorded; new for one recorded, to replace its tunnel key>\n")
+			"<keep for a gateway not yet recorded; new for one recorded, to replace its tunnel key>\n")
 	section("the setup script, run as root, after the functions it shares", hostScript(setupScript))
 	section(hostUnitPath, redUnit)
 	section(hostFirewallUnitPath, firewallUnit)

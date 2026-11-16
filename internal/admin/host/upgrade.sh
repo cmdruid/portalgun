@@ -1,34 +1,34 @@
-# portalgun red upgrade: puts a new portal-red on a public host that red
-# init prepared, and changes nothing else (SPEC §9). portalgun runs it as
+# portalgun gateway upgrade: puts a new portal-red on a public host that
+# gateway add prepared, and changes nothing else (SPEC §9). portalgun runs it as
 # root over the operator's own login, after the functions in common.sh:
 #
 #   sudo -n sh -s -- <zone> <admin key> <temporary file> <SHA-256> \
 #       <service unit> <firewall unit> <firewall rules>
 #
 # with this text on standard input. Nothing in this text varies. The zone
-# and the admin key are red's own, which the new portal-red's init must
+# and the admin key are the gateway's own, which the new portal-red's init must
 # accept without changing anything; the temporary file is where the
 # operator's session left the new portal-red. The last three are the files
-# this version of red init installs, in base64: they are compared with the
-# host's, and never written. If one differs, nothing is changed: red init
+# this version of gateway add installs, in base64: they are compared with the
+# host's, and never written. If one differs, nothing is changed: gateway add
 # must be run again.
 #
 # Standard output carries the lines portalgun reads, and nothing else. When
 # the new portal-red is in place and answers:
 #   old-sha256 <the SHA-256 of the portal-red it replaced>
-#   tunnel-key <the tunnel key in red's state>
+#   tunnel-key <the tunnel key in the gateway's state>
 #   down-ms <milliseconds from asking for the restart to the first answer>
 # When a file differs, one line for each that does:
 #   differs service | differs firewall-service | differs firewall-rules
 # Everything else goes to standard error. The exit status says what happened:
 #   10 the arguments            11 a program this needs is missing
 #   12 the binary is not the one sent
-#   13 red's state belongs to another zone or admin key
-#   16 the host was not prepared by red init
+#   13 the gateway's state belongs to another zone or admin key
+#   16 the host was not prepared by gateway add
 #   17 a unit or the firewall rules differ
 #   18 the new portal-red did not answer; the old one is back and answers
 #   20 the new portal-red did not answer, and the old one, put back, did not either
-#   21 the new portal-red could not read red's state
+#   21 the new portal-red could not read the gateway's state
 #   19 anything else
 # Only after 18 and 20 has anything changed: the service was restarted.
 
@@ -79,19 +79,19 @@ main() {
 		fi
 	done
 
-	# What red init made. A host without it was not prepared by red init.
+	# What gateway add made. A host without it was not prepared by gateway add.
 	for f in /usr/local/bin/portal-red /etc/systemd/system/portal-red.service \
 		/etc/systemd/system/portal-red-firewall.service /etc/portal-red/firewall.nft; do
 		if [ ! -f "$f" ] || [ -L "$f" ]; then
 			rm -f "$tmp"
-			echo "portal-red upgrade: the host was not prepared by red init" >&2
+			echo "portal-red upgrade: the host was not prepared by gateway add" >&2
 			exit 16
 		fi
 	done
 	if [ ! -d /var/lib/portal-red ] || [ ! -d /var/spool/portal-red ] ||
 		! getent passwd portal-red >/dev/null || ! getent passwd portal-push >/dev/null; then
 		rm -f "$tmp"
-		echo "portal-red upgrade: the host was not prepared by red init" >&2
+		echo "portal-red upgrade: the host was not prepared by gateway add" >&2
 		exit 16
 	fi
 

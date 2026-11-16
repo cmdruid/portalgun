@@ -1,4 +1,4 @@
-# portalgun red init: prepares a public host (SPEC §9, "accounts and
+# portalgun gateway add: prepares a public host (SPEC §9, "accounts and
 # confinement"). portalgun runs it as root over the operator's own login,
 # after the functions in common.sh:
 #
@@ -10,12 +10,12 @@
 # checked below before it ran this. <SSH key> is the base64 of the Ed25519
 # key the admin pushes with; <temporary file> is where the operator's session
 # left portal-red; the next three are files, in base64. The last is the word
-# keep, or new to replace red's tunnel key (SPEC §12), which portalgun gives
-# when it has this red recorded already. Running it again with the same
+# keep, or new to replace the gateway's tunnel key (SPEC §12), which portalgun gives
+# when it has this gateway recorded already. Running it again with the same
 # arguments and keep changes nothing but the binary and the files.
 #
 # Standard output carries the two lines portalgun reads, and nothing else:
-#   tunnel-key <red's tunnel key>
+#   tunnel-key <the gateway's tunnel key>
 #   host-key ssh-ed25519 <this host's SSH key>
 # and after them, if the host's ufw is active and does not plainly allow
 # port 53 over UDP and TCP from anywhere, the line
@@ -24,7 +24,7 @@
 # Everything else goes to standard error. The exit status says what failed:
 #   10 the arguments            11 a program this needs is missing
 #   12 the binary is not the one sent
-#   13 red's state belongs to another zone or admin key
+#   13 the gateway's state belongs to another zone or admin key
 #   14 the units or the rules did not pass verification
 #   15 the host has no Ed25519 SSH host key
 #   19 anything else
@@ -112,7 +112,7 @@ main() {
 	take_binary "$tmp" "$sum"
 	mv -f /usr/local/bin/portal-red.new /usr/local/bin/portal-red
 
-	# The accounts: red's service, and the locked account that takes pushes.
+	# The accounts: the gateway's service, and the locked account that takes pushes.
 	# They share the spool through the group portal-spool.
 	getent group portal-spool >/dev/null || groupadd --system portal-spool
 	if ! getent passwd portal-red >/dev/null; then
@@ -173,9 +173,9 @@ main() {
 		exit 14
 	fi
 
-	# Red's state and tunnel key, made by red's own account. The same zone
+	# The gateway's state and tunnel key, made by its own account. The same zone
 	# and admin key again changes nothing, but with new the tunnel key is
-	# replaced, and what red stored for the old one removed; another zone or
+	# replaced, and what the gateway stored for the old one removed; another zone or
 	# admin key is refused. The service, restarted below, takes the new key.
 	set -- "$zone" "$admin_key"
 	if [ "$key_mode" = new ]; then

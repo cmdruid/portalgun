@@ -4,7 +4,7 @@
 #
 #   sudo -n sh -s -- <arguments>
 #
-# over the operator's own login: red init's script (setup.sh) or red
+# over the operator's own login: gateway add's script (setup.sh) or gateway
 # upgrade's (upgrade.sh). Nothing in this text runs but the three lines
 # below; the rest defines functions. Standard output is kept as descriptor
 # 3 for the lines portalgun reads, and everything else goes to standard
@@ -67,7 +67,7 @@ take_binary() {
 }
 
 # read_tunnel_key <program> <zone> <admin key> [--new-key]: runs the
-# program's init as red's own account on red's state, and sets key to the
+# program's init as the gateway's own account on its state, and sets key to the
 # tunnel key it prints. On a state made for the same zone and admin key,
 # init without --new-key changes nothing. A state made for another zone or
 # admin key ends the script with status 13; any other failure returns 1,

@@ -406,7 +406,7 @@ func TestRedUpgradeReplacesOnlyTheBinary(t *testing.T) {
 	if !strings.HasPrefix(root[len(root)-1], wantRoot+" ") {
 		t.Fatalf("root command %q", root[len(root)-1])
 	}
-	if !strings.Contains(u.up.get("root.sh"), "portalgun red upgrade") || !strings.Contains(u.up.get("root.sh"), "take_binary()") {
+	if !strings.Contains(u.up.get("root.sh"), "portalgun gateway upgrade") || !strings.Contains(u.up.get("root.sh"), "take_binary()") {
 		t.Fatal("the root session was not given the shared functions and the upgrade script")
 	}
 }
@@ -463,8 +463,8 @@ func TestRedUpgradeRestartFails(t *testing.T) {
 		{"does not start", []string{"WONTSTART"}, false, 1, "the old one is back in its place and answers; the upgrade failed"},
 		// Proves SPEC §9: a new portal-red that starts but never answers is replaced by the old one, which answers.
 		{"never answers", []string{"SILENT"}, false, 1, "the old one is back in its place and answers; the upgrade failed"},
-		// Proves SPEC §9: when the old portal-red, put back, does not answer either, the command says red is down.
-		{"neither starts", nil, true, 1, "did not answer either: red is down"},
+		// Proves SPEC §9: when the old portal-red, put back, does not answer either, the command says the gateway is down.
+		{"neither starts", nil, true, 1, "did not answer either: the gateway is down"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -603,7 +603,7 @@ func TestRedUpgradeHostRefusals(t *testing.T) {
 			u.up.write(u.up.path("var/lib/portal-red/config"), "CONFLICT\n", 0o600)
 		}, "the gateway's state on the host belongs to another zone or admin key; nothing was changed"},
 		// Proves SPEC §9: a new portal-red that cannot read red's state is refused before it takes the old one's place.
-		{"state", []string{"NOSTATE"}, func(*upgradeFixture) {}, "the new portal-red could not read red's state on the host; nothing was changed"},
+		{"state", []string{"NOSTATE"}, func(*upgradeFixture) {}, "the new portal-red could not read the gateway's state on the host; nothing was changed"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
