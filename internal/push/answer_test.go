@@ -124,7 +124,7 @@ func TestNewAnswerReasons(t *testing.T) {
 		{"too large", oversize, ReasonSize},
 		{"not in the one spelling", []byte(`{}`), ReasonSpelling},
 		{"empty", nil, ReasonSpelling},
-		{"another format", bytes.Replace(w.file(good, g1), []byte(`{"format":1`), []byte(`{"format":2`), 1), ReasonFormat},
+		{"another format", bytes.Replace(w.file(good, g1), []byte(`{"format":1`), []byte(`{"format":3`), 1), ReasonFormat},
 		{"statement of another admin", w.file(w.statement(w.other, w.redPub), g1), ReasonStatement},
 		{"statement for another key", w.file(w.statement(w.admin, newPortalKey(t)), g1), ReasonStatement},
 	}
