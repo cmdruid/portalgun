@@ -23,7 +23,8 @@ const (
 	registerNotSaved    = "the service could not save the request, so none was made"
 	registerPortNotMe   = "only the account whose service takes connections on that port can ask for a portal for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's"
 	registerSocketNotMe = "only the account whose service is listening on that socket in the sockets directory, with the file its own and open to portal-blue's group, can ask for a portal for it"
-	registerSocketNamed = "a socket asked for must be named after the account that asks: <account> or <account>-<more>"
+	registerSocketNamed = "a socket asked for must be named after the account that asks, <account> or <account>-<more>, and not after a longer account's name"
+	registerAskedFor    = "that portal, or a portal for the same destination by this account, has already been asked for, and the request is pending: withdraw this account's own with portal-blue ask --cancel <id>, or wait for the admin"
 	registerNoWildcard  = "this machine has no wildcard for unlisted portals: ask the admin"
 )
 
@@ -60,7 +61,7 @@ func registerRefusal(reason string, cancel bool) string {
 	case control.ReasonNameNotAllowed:
 		return "that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, not shaped like an unlisted portal's name, and not a portal the machine already has"
 	case control.ReasonNameAskedFor:
-		return "that portal has already been asked for, and the request is pending"
+		return registerAskedFor
 	case control.ReasonTooManyRequests:
 		return "too many requests are pending: at most four for an account and sixteen in all"
 	case control.ReasonNoSuchRequest:

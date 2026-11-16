@@ -397,7 +397,8 @@ func TestAskRefusals(t *testing.T) {
 		{control.ReasonNotAllowed, false, "portal-blue: this account may not ask for a portal: root, nobody, the service's own account and an account without exactly one entry in the account file cannot\n"},
 		{control.ReasonPortNotAllowed, false, "portal-blue: the port must be from 1024 to 65535: a privileged port cannot be asked for\n"},
 		{control.ReasonNameNotAllowed, false, "portal-blue: that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, not shaped like an unlisted portal's name, and not a portal the machine already has\n"},
-		{control.ReasonNameAskedFor, false, "portal-blue: that portal has already been asked for, and the request is pending\n"},
+		// Proves SPEC §6 ("Proposed for phase M"): "already asked for" is told as a name, or this account's destination, already pending.
+		{control.ReasonNameAskedFor, false, "portal-blue: " + registerAskedFor + "\n"},
 		{control.ReasonTooManyRequests, false, "portal-blue: too many requests are pending: at most four for an account and sixteen in all\n"},
 		{control.ReasonNotSaved, false, "portal-blue: the service could not save the request, so none was made\n"},
 		{control.ReasonNoSuchRequest, true, "portal-blue: this account has no pending request with that identifier\n"},
@@ -430,7 +431,10 @@ func TestAskRefusals(t *testing.T) {
 	for _, rule := range []struct{ text, want string }{
 		{registerPortNotMe, "only the account whose service takes connections on that port can ask for a portal for it"},
 		{registerSocketNotMe, "only the account whose service is listening on that socket in the sockets directory, with the file its own and open to portal-blue's group, can ask for a portal for it"},
-		{registerSocketNamed, "<account> or <account>-<more>"},
+		// Proves SPEC §6 ("Proposed for phase M"): the naming refusal states the whole rule, the longer account's name with it.
+		{registerSocketNamed, "named after the account that asks, <account> or <account>-<more>, and not after a longer account's name"},
+		{registerAskedFor, "the same destination by this account"},
+		{registerAskedFor, "portal-blue ask --cancel <id>"},
 		{askUnlistedPublic, "an unlisted portal cannot have public access: an unlisted name is not a credential"},
 		{askOldService, "restart portal-blue"},
 	} {
