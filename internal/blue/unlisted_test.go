@@ -1,7 +1,6 @@
 package blue
 
 import (
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -110,7 +109,7 @@ func TestUnlistedOwnerManages(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase M"): through blue itself, the
 // wildcard's account asking about another account's unlisted portal gets,
-// for every key, link and mapping request, the very error it gets for a
+// for every key and link request, the very error it gets for a
 // portal that is not there; the portal's own account and root are answered;
 // the overview names the portal's own account as its owner.
 func TestUnlistedRefusalsAlike(t *testing.T) {
@@ -138,8 +137,6 @@ func TestUnlistedRefusalsAlike(t *testing.T) {
 			return err
 		}},
 		{"revoke links", func(c uint32, n names.Name) error { _, err := f.blue.RevokeLinks(c, n); return err }},
-		{"map", func(c uint32, n names.Name) error { return f.blue.Map(c, n, 20000) }},
-		{"unmap", func(c uint32, n names.Name) error { return f.blue.Unmap(c, n) }},
 	}
 	for _, a := range asks {
 		hidden, absent := a.do(wildAcct.UID, door), a.do(wildAcct.UID, missing)
@@ -206,28 +203,9 @@ func TestUnlistedOwnerJudged(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase M"): a grant whose wildcard has no
-// account (format 2, an issuer of its own) gives nobody random names to map,
-// keeps no mapping,
-// and still serves its unlisted portal as its own account's; blue accepts
-// it and answers without failing.
+// account (format 2, an issuer of its own) still serves its unlisted portal
+// as its own account's; blue accepts it and answers without failing.
 func TestNilWildcardAccount(t *testing.T) {
-	g := doorGrant(nil, doorEntry(grant.ModeLink, 8080, &doorAcct))
-	pw := []byte(passwdSample)
-	for _, caller := range []uint32{wildAcct.UID, doorAcct.UID, 1100} {
-		if v := mayMap(g, caller, selfUID, pw); v != mapNotAllowed {
-			t.Errorf("map by %d: %v; want not allowed", caller, v)
-		}
-		if v := mayUnmap(g, caller, selfUID, pw); v != mapNotAllowed {
-			t.Errorf("unmap by %d: %v; want not allowed", caller, v)
-		}
-	}
-	if v := mayUnmap(g, 0, selfUID, pw); v != mapAllowed {
-		t.Errorf("unmap by root: %v; want allowed", v)
-	}
-	if mappingKept(g, mapping{name: mustName(t, randA), port: 20000, owner: grant.Account{Name: "hive", UID: 1100}}) {
-		t.Error("a mapping kept under a wildcard with no account")
-	}
-
 	f := startFixture(t, fixtureOpts{config: func(c *Config) {
 		c.UID = func() uint32 { return selfUID }
 		c.AccountFile = func() ([]byte, error) { return []byte(passwdSample), nil }
@@ -239,9 +217,6 @@ func TestNilWildcardAccount(t *testing.T) {
 	o := f.blue.Overview()
 	if i := slices.IndexFunc(o.Names, func(s NameState) bool { return s.Name == doorFixed }); i < 0 || o.Names[i].OwnerUID != doorAcct.UID {
 		t.Fatalf("the overview: %+v", o.Names)
-	}
-	if err := f.blue.Map(1100, mustName(t, randA), 20000); !errors.Is(err, ErrMapNotAllowed) {
-		t.Errorf("map: %v; want ErrMapNotAllowed", err)
 	}
 	if _, err := f.blue.Links(doorAcct.UID, mustName(t, doorFixed)); err != nil {
 		t.Errorf("the unlisted portal's own account: %v", err)

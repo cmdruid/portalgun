@@ -95,7 +95,7 @@ func grantWildcard(g *grant.Grant) (certSubject, bool) {
 }
 
 // subjectOf returns the subject of the certificate that serves the entry e
-// of g: a static name's own, or for a fixed or random name the wildcard's.
+// of g: a static name's own, or for a fixed name the wildcard's.
 func subjectOf(g *grant.Grant, e *grant.Entry) (certSubject, bool) {
 	if e == nil {
 		return certSubject{}, false
@@ -107,7 +107,7 @@ func subjectOf(g *grant.Grant, e *grant.Entry) (certSubject, bool) {
 			return certSubject{}, false
 		}
 		return nameSubject(n), true
-	case grant.KindFixed, grant.KindRandom:
+	case grant.KindFixed:
 		return grantWildcard(g)
 	}
 	return certSubject{}, false

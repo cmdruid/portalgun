@@ -165,7 +165,6 @@ func TestGate(t *testing.T) {
 		static("secret.example.test", grant.ModeLink, 8081),
 		fixedEntry("grafana.hive.example.test", 3000),
 		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3001, Generation: 1},
-		{Kind: grant.KindRandom, Names: []string{"aaaaaaaaaaaaaaa2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
 	}, nil)
 	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
 	if err != nil {
@@ -179,7 +178,7 @@ func TestGate(t *testing.T) {
 		{"fixed", "grafana.hive.example.test", true},
 		// Proves SPEC §8: a fixed name of mode link under the wildcard passes the handshake, with the wildcard's certificate.
 		{"fixed link", "wiki.hive.example.test", true},
-		// Proves SPEC §5: a name under the wildcard that is neither fixed nor random is not provisioned.
+		// Proves SPEC §5: a name under the wildcard that is not fixed is not provisioned.
 		{"unprovisioned under wildcard", "other.hive.example.test", false},
 		// Proves SPEC §5: a name deeper than one label under the wildcard is not served.
 		{"deeper", "x.grafana.hive.example.test", false},
@@ -193,8 +192,6 @@ func TestGate(t *testing.T) {
 		{"ungranted", "other.example.test", false},
 		// Proves SPEC §6: a static entry whose mode is link passes the handshake, as an open one does.
 		{"link", "secret.example.test", true},
-		// Proves SPEC §5: a random name that is not mapped is not served.
-		{"random", "aaaaaaaaaaaaaaa2.hive.example.test", false},
 		// Proves SPEC §5: a server name with a line break is refused before it is used.
 		{"line break", "app.example.test\n", false},
 		// Proves SPEC §5: a server name with an escape sequence is refused.

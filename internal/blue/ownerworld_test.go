@@ -1,13 +1,10 @@
 package blue
 
 import (
-	"context"
-	"net"
 	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -43,7 +40,7 @@ func TestAccountNamed(t *testing.T) {
 	}
 }
 
-// ownerPasswd is the account file of the mapping tests: svc (1001) and other
+// ownerPasswd is the account file of the owner tests: svc (1001) and other
 // (1002) as in passwdSample; nobody; accounts whose numbers or names appear
 // twice or are outside the pattern; blue itself (900); and 13 more.
 func ownerPasswd() string {
@@ -60,13 +57,11 @@ func ownerPasswd() string {
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
-// ownerWorld is a blue with the mapping tests' accounts, whose
+// ownerWorld is a blue with the owner tests' accounts, whose
 // listening sockets the test sets, serving app.example.test. The test
-// plays the kernel: a connection blue makes to 127.0.0.1 on a port, to
-// judge a register or a map, is taken by the listener there (on 127.0.0.1,
-// else 0.0.0.0, else ::) and accepted by that listener's owner; a real
-// connection blue forwards on is accepted by the owner of the listener the
-// test plays on its port. The first `unaccepted` questions about each
+// plays the kernel: a connection blue forwards on is taken by the listener
+// played on its port (on 127.0.0.1, else 0.0.0.0, else ::) and accepted by
+// that listener's owner. The first `unaccepted` questions about each
 // connection show it not accepted yet (no inode).
 type ownerWorld struct {
 	*fixture
@@ -78,10 +73,7 @@ type ownerWorld struct {
 	unaccepted atomic.Int64
 
 	mu    sync.Mutex
-	conns map[int]uint32 // blue's open played connections by its own port: the account that accepted them
-	asked map[int]int64  // questions asked about each connection, by blue's own port
-	next  int            // blue's next own port
-	dials int            // connections blue has made
+	asked map[int]int64 // questions asked about each connection, by blue's own port
 }
 
 // playedSocket is a socket listening on Addr:Port that the test plays,
@@ -105,41 +97,6 @@ func taker(socks []playedSocket, port int) (playedSocket, bool) {
 	return playedSocket{}, false
 }
 
-// playedConn is blue's end of a connection the test plays: LocalAddr is
-// blue's own end, and Close takes the other end away.
-type playedConn struct {
-	net.Conn
-	local *net.TCPAddr
-	done  func()
-}
-
-func (c *playedConn) LocalAddr() net.Addr { return c.local }
-func (c *playedConn) Close() error {
-	c.done()
-	return c.Conn.Close()
-}
-
-func (w *ownerWorld) dial(_ context.Context, port int) (net.Conn, error) {
-	l, ok := taker(*w.socks.Load(), port)
-	if !ok {
-		return nil, syscall.ECONNREFUSED
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.dials++
-	w.next++
-	near := 40000 + w.next%20000
-	w.conns[near] = l.UID
-	a, b := net.Pipe()
-	b.Close()
-	return &playedConn{Conn: a, local: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: near}, done: func() {
-		w.mu.Lock()
-		delete(w.conns, near)
-		delete(w.asked, near)
-		w.mu.Unlock()
-	}}, nil
-}
-
 // peerOf plays the kernel's answer about the other end of blue's
 // connection from local to remote.
 func (w *ownerWorld) peerOf(local, remote netip.AddrPort) (Peer, error) {
@@ -148,14 +105,11 @@ func (w *ownerWorld) peerOf(local, remote netip.AddrPort) (Peer, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	uid, ok := w.conns[int(local.Port())]
-	if !ok {
-		l, found := taker(*w.socks.Load(), int(remote.Port()))
-		if !found {
-			return Peer{}, errPeerGone
-		}
-		uid = l.UID
+	l, found := taker(*w.socks.Load(), int(remote.Port()))
+	if !found {
+		return Peer{}, errPeerGone
 	}
+	uid := l.UID
 	w.asked[int(local.Port())]++
 	if w.asked[int(local.Port())] <= w.unaccepted.Load() {
 		return Peer{State: TCPEstablished, Src: remote, Dst: local}, nil
@@ -163,21 +117,12 @@ func (w *ownerWorld) peerOf(local, remote netip.AddrPort) (Peer, error) {
 	return Peer{State: TCPEstablished, UID: uid, Inode: 1, Src: remote, Dst: local}, nil
 }
 
-// open is how many played connections blue holds open.
-func (w *ownerWorld) open() int {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return len(w.conns)
-}
-
 func ownerConfig(w *ownerWorld) func(*Config) {
-	w.conns = map[int]uint32{}
 	w.asked = map[int]int64{}
 	return func(c *Config) {
 		c.UID = func() uint32 { return selfUID }
 		c.AccountFile = func() ([]byte, error) { return []byte(ownerPasswd()), nil }
 		c.PeerOf = w.peerOf
-		c.DialPort = w.dial
 		withAlarm(w.sink)(c)
 		c.ReportSoon = 10 * time.Millisecond
 		c.LinksEvery = 10 * time.Millisecond

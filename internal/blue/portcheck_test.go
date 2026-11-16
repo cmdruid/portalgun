@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -192,15 +191,14 @@ func (r *relabelled) peerOf(local, remote netip.AddrPort) (Peer, error) {
 	return p, nil
 }
 
-// startRelabelled is a mapWorld on the kernel of this machine: real
+// startRelabelled is a wildWorld on the kernel of this machine: real
 // connections, and the real answers relabelled by r.
-func startRelabelled(t *testing.T, r *relabelled) *mapWorld {
+func startRelabelled(t *testing.T, r *relabelled) *wildWorld {
 	t.Helper()
-	return startMaps(t, func(o *fixtureOpts) {
+	return startWild(t, func(o *fixtureOpts) {
 		base := o.config
 		o.config = func(c *Config) {
 			base(c)
-			c.DialPort = nil
 			c.PeerOf = r.peerOf
 		}
 	})
@@ -267,10 +265,9 @@ func (s *squatter) gotNothing(t *testing.T) {
 	}
 }
 
-// squatWorld is a relabelled mapWorld whose grant has a block of four free
-// ports at base, randA mapped to base by the wildcard's account while its
-// service answers "ok" there.
-func squatWorld(t *testing.T) (*mapWorld, *relabelled, int, func()) {
+// squatWorld is a relabelled wildWorld whose fixed names lead to the free
+// port base, where the wildcard's account's service answers "ok".
+func squatWorld(t *testing.T) (*wildWorld, *relabelled, int, func()) {
 	t.Helper()
 	r := &relabelled{}
 	w := startRelabelled(t, r)
@@ -282,25 +279,9 @@ func squatWorld(t *testing.T) (*mapWorld, *relabelled, int, func()) {
 		if !ok {
 			continue
 		}
-		free := true
-		for i := 1; i <= 3 && free; i++ {
-			ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(base+i))
-			if err != nil {
-				free = false
-				continue
-			}
-			ln.Close()
-		}
-		if !free {
-			stop()
-			continue
-		}
-		w.sendWild(wildGrant(base, w.fixedPort, randA, randB))
+		w.sendWild(wildGrant(base))
 		w.waitAccepted()
-		if err := w.blue.Map(ownerUID, mustName(t, randA), base); err != nil {
-			t.Fatal(err)
-		}
-		if code, body := w.bodyOf(t, randA); code != 200 || body != "ok" {
+		if code, body := w.bodyOf(t, fixedOpen); code != 200 || body != "ok" {
 			t.Fatalf("before: %d %q", code, body)
 		}
 		return w, r, base, stop
@@ -309,16 +290,11 @@ func squatWorld(t *testing.T) (*mapWorld, *relabelled, int, func()) {
 	return nil, nil, 0, nil
 }
 
-// mappedA reports whether randA is still mapped.
-func (w *mapWorld) mappedA(t *testing.T) bool {
-	return slices.ContainsFunc(w.mapped(), func(m mapping) bool { return m.name == mustName(t, randA) })
-}
-
 // Proves SPEC §8 ("Proposed: the owner is checked at every connection"),
 // against the kernel of this machine (the review of phase C, inverted):
 // while the owner's service is down, an account that binds its port gets
 // nothing: every request to the name is refused with blue's 502, and not a
-// byte is written to the squatter's socket; the mapping stays, and
+// byte is written to the squatter's socket; the name stays served, and
 // "owner taken" is raised; when the owner's service is back the name is
 // served again.
 func TestSquatDuringRestart(t *testing.T) {
@@ -332,7 +308,7 @@ func TestSquatDuringRestart(t *testing.T) {
 	}
 	s := squat(t, ln)
 	for range 3 {
-		if code, body := w.bodyOf(t, randA); code != http.StatusBadGateway || body != bodyBadGateway {
+		if code, body := w.bodyOf(t, fixedOpen); code != http.StatusBadGateway || body != bodyBadGateway {
 			t.Fatalf("with the port squatted: %d %q", code, body)
 		}
 	}
@@ -340,10 +316,10 @@ func TestSquatDuringRestart(t *testing.T) {
 	if s.accepted.Load() == 0 {
 		t.Fatal("the squatter never took blue's connection: the test proves nothing")
 	}
-	if !w.mappedA(t) {
-		t.Fatal("the squatter ended the owner's mapping")
+	if !w.servingIs(fixedOpen, fixedLink) {
+		t.Fatal("the squatter ended the owner's name")
 	}
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+randA) != 1 {
+	if raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 1 {
 		t.Fatalf("the alarm: %q", w.log.all())
 	}
 	// The squatter goes; the owner's service comes back.
@@ -352,7 +328,7 @@ func TestSquatDuringRestart(t *testing.T) {
 	if _, ok := answering(t, base, "ok"); !ok {
 		t.Fatal("the owner could not bind its port again")
 	}
-	if code, body := w.bodyOf(t, randA); code != 200 || body != "ok" {
+	if code, body := w.bodyOf(t, fixedOpen); code != 200 || body != "ok" {
 		t.Fatalf("the owner back: %d %q", code, body)
 	}
 }
@@ -361,7 +337,7 @@ func TestSquatDuringRestart(t *testing.T) {
 // against the kernel of this machine (the review of phase C, inverted):
 // there is no pass to dodge: an account that lets go of the port and binds
 // it again, time after time, gets nothing each time it holds it, and the
-// owner's mapping stays.
+// owner's name stays served.
 func TestSquatterCannotDodge(t *testing.T) {
 	w, r, base, stopOwner := squatWorld(t)
 	stopOwner()
@@ -373,14 +349,14 @@ func TestSquatterCannotDodge(t *testing.T) {
 			t.Fatal("the other account could not bind the port")
 		}
 		s := squat(t, ln)
-		code, body := w.bodyOf(t, randA)
+		code, body := w.bodyOf(t, fixedOpen)
 		if code != http.StatusBadGateway || body != bodyBadGateway {
 			t.Fatalf("round %d: %d %q", i, code, body)
 		}
 		s.gotNothing(t)
 		ln.Close()
-		if !w.mappedA(t) {
-			t.Fatalf("round %d: the mapping ended", i)
+		if !w.servingIs(fixedOpen, fixedLink) {
+			t.Fatalf("round %d: the name ended", i)
 		}
 	}
 }
@@ -390,7 +366,7 @@ func TestSquatterCannotDodge(t *testing.T) {
 // account that keeps the port with a full queue, so that blue's connection
 // waits, and accepts it later, gets nothing either: the request is refused
 // within the connection's own limits, nothing is written to its socket, and
-// the mapping stays.
+// the name stays served.
 func TestSquatterKeepsThePort(t *testing.T) {
 	w, r, base, stopOwner := squatWorld(t)
 	stopOwner()
@@ -413,8 +389,8 @@ func TestSquatterKeepsThePort(t *testing.T) {
 	got := make(chan answer, 1)
 	start := time.Now()
 	go func() {
-		rc := w.rawTo(t, randA)
-		rc.write(request("GET", randA, "/", ""))
+		rc := w.rawTo(t, fixedOpen)
+		rc.write(request("GET", fixedOpen, "/", ""))
 		resp, body := rc.response("GET")
 		got <- answer{resp.StatusCode, body}
 	}()
@@ -440,8 +416,8 @@ func TestSquatterKeepsThePort(t *testing.T) {
 		t.Errorf("the request took %v", took)
 	}
 	s.gotNothing(t)
-	if !w.mappedA(t) {
-		t.Fatal("the mapping ended")
+	if !w.servingIs(fixedOpen, fixedLink) {
+		t.Fatal("the name ended")
 	}
 }
 
@@ -457,8 +433,8 @@ func TestForwarderKeepsNoConnection(t *testing.T) {
 	}
 	var mu sync.Mutex
 	asked := map[uint16]bool{}
-	var w *mapWorld
-	w = startMaps(t, func(o *fixtureOpts) {
+	var w *wildWorld
+	w = startWild(t, func(o *fixtureOpts) {
 		base := o.config
 		o.config = func(c *Config) {
 			base(c)
@@ -486,7 +462,7 @@ func TestForwarderKeepsNoConnection(t *testing.T) {
 
 // Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a grant that brings a name with an owner to a port another account holds is never served to that account, from its first request: there is no pass to wait for (review of phase C, "judged first", now subsumed).
 func TestNewGrantOwnedNameJudgedFirst(t *testing.T) {
-	w := startMaps(t, nil)
+	w := startWild(t, nil)
 	var hits atomic.Int64
 	other := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -495,7 +471,7 @@ func TestNewGrantOwnedNameJudgedFirst(t *testing.T) {
 	t.Cleanup(other.Close)
 	taken := servicePort(t, other)
 	w.listen(taken, otherUID)
-	g := wildGrant(w.port, w.fixedPort)
+	g := wildGrant(w.fixedPort)
 	g.Entries[0] = fixedEntry(fixedOpen, taken)
 	w.sendWild(g)
 	w.waitAccepted()

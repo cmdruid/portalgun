@@ -72,8 +72,7 @@ type Name struct {
 	// service is on a socket.
 	Port int `json:"port,omitempty"`
 	// Socket is the name of the service's socket; left out, and empty, when
-	// the service is on a port. At most one of Port and Socket is set: a random
-	// name that is not mapped has neither.
+	// the service is on a port. Exactly one of Port and Socket is set.
 	Socket string `json:"socket,omitempty"`
 	// Served is true if the service serves this name in this version.
 	Served bool `json:"served"`
@@ -91,7 +90,7 @@ type Name struct {
 // at least 1 and signing and expiry times with the first before the
 // second; Names is not nil and strictly ascending by name; each name is a
 // valid name in its one spelling, Mode is open, link, key or link,key,
-// at most one of Port (1 to 65535) and Socket (a label of lower-case
+// exactly one of Port (1 to 65535) and Socket (a label of lower-case
 // letters, digits and hyphens, at most 63 bytes, not starting or ending
 // with a hyphen) is set, and Certificate is valid with an expiry time after 0, or none
 // without one.
@@ -119,7 +118,7 @@ func (n *Names) Validate() error {
 		default:
 			return ErrAnswer
 		}
-		if e.Port != 0 && e.Socket != "" {
+		if (e.Port != 0) == (e.Socket != "") {
 			return ErrAnswer
 		}
 		if e.Port < 0 || e.Port > 65535 || (e.Socket != "" && !socketLabel(e.Socket)) {
@@ -269,17 +268,6 @@ const (
 	ReasonTooManyLinks = "too many links"
 	// ReasonNoSuchLink: the name has no link of that identifier.
 	ReasonNoSuchLink = "no such link"
-	// ReasonPortNotYours: the socket that takes connections to
-	// 127.0.0.1 on the port is not the caller's.
-	ReasonPortNotYours = "port not yours"
-	// ReasonNotRandomName: the name is not a random name of the grant in
-	// force. Told only to the wildcard's account, root and the service's
-	// own account.
-	ReasonNotRandomName = "not a random name of this portal"
-	// ReasonPortOutsideBlock: the port is not in the random names' block.
-	ReasonPortOutsideBlock = "port outside the block"
-	// ReasonPortOtherName: another entry of the grant leads to the port.
-	ReasonPortOtherName = "port leads to another name"
 	// ReasonNoSuchKey: the name has no key of that identifier.
 	ReasonNoSuchKey = "no such key"
 	// ReasonTooManyKeys: the name has its most keys.
@@ -296,8 +284,6 @@ func validReason(s string) bool {
 	case ReasonNotUnderstood, ReasonTooLarge, ReasonNotAdmitted, ReasonNoAnswer,
 		ReasonTooManyConns, ReasonNotAllowed, ReasonNotLinkName, ReasonNotSaved,
 		ReasonOptionsNotAllowed, ReasonTooManyLinks, ReasonNoSuchLink,
-		ReasonPortNotYours,
-		ReasonNotRandomName, ReasonPortOutsideBlock, ReasonPortOtherName,
 		ReasonNoSuchKey, ReasonTooManyKeys:
 		return true
 	}
@@ -430,77 +416,6 @@ func ParseLinkRevoked(b []byte) (*LinkRevoked, error) {
 		return nil, ErrAnswer
 	}
 	return r, nil
-}
-
-// Mapped is the answer to the map request.
-type Mapped struct {
-	// Mapped is always true: a refusal is a different answer.
-	Mapped bool `json:"mapped"`
-}
-
-// Validate checks m: mapped is true.
-func (m *Mapped) Validate() error {
-	if m == nil || !m.Mapped {
-		return ErrAnswer
-	}
-	return nil
-}
-
-// Marshal validates m and returns it in its one spelling.
-func (m *Mapped) Marshal() ([]byte, error) {
-	if err := m.Validate(); err != nil {
-		return nil, err
-	}
-	return marshal(m)
-}
-
-// ParseMapped reads a map answer, accepting it only if it is at most
-// MaxAnswer bytes, valid, and byte for byte what Marshal writes.
-func ParseMapped(b []byte) (*Mapped, error) {
-	m := new(Mapped)
-	if err := parseStrict(b, m); err != nil {
-		return nil, err
-	}
-	again, err := m.Marshal()
-	if err != nil || !bytes.Equal(again, b) {
-		return nil, ErrAnswer
-	}
-	return m, nil
-}
-
-// Unmapped is the answer to the unmap request.
-type Unmapped struct {
-	// Unmapped is always true: a refusal is a different answer.
-	Unmapped bool `json:"unmapped"`
-}
-
-// Validate checks u: unmapped is true.
-func (u *Unmapped) Validate() error {
-	if u == nil || !u.Unmapped {
-		return ErrAnswer
-	}
-	return nil
-}
-
-// Marshal validates u and returns it in its one spelling.
-func (u *Unmapped) Marshal() ([]byte, error) {
-	if err := u.Validate(); err != nil {
-		return nil, err
-	}
-	return marshal(u)
-}
-
-// ParseUnmapped reads an unmap answer, as ParseMapped reads a map answer.
-func ParseUnmapped(b []byte) (*Unmapped, error) {
-	u := new(Unmapped)
-	if err := parseStrict(b, u); err != nil {
-		return nil, err
-	}
-	again, err := u.Marshal()
-	if err != nil || !bytes.Equal(again, b) {
-		return nil, ErrAnswer
-	}
-	return u, nil
 }
 
 // MaxListKeys is the most a key-list answer holds: a name has at most 64

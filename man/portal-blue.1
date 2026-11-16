@@ -27,8 +27,6 @@ portal\-blue \- the private machine's program for portalgun
 .B portal\-blue link list \fIportal\fB [\-\-control \fIpath\fB]
 .B portal\-blue link revoke \fIportal id\fB [\-\-control \fIpath\fB]
 .B portal\-blue link revoke \fIportal\fB \-\-all [\-\-control \fIpath\fB]
-.B portal\-blue map \fIrandom\-name port\fB [\-\-control \fIpath\fB]
-.B portal\-blue unmap \fIrandom\-name\fB [\-\-control \fIpath\fB]
 .B portal\-blue help [\fIcommand\fB]
 .fi
 .SH DESCRIPTION
@@ -65,10 +63,6 @@ and
 .B key
 commands work for the account that owns the portal, and for root and the
 service's own account.
-.B map
-works for the account of the machine's wildcard alone, and
-.B unmap
-for that account, root and the service's own account.
 .PP
 In these pages a
 .I portal
@@ -102,7 +96,7 @@ three groups, one line each, on standard error and exits with status 2:
 .B "set\-up, once"
 (setup and wildcard\-issuer),
 .B "every day"
-(portals, key, link, map and unmap) and
+(portals, key and link) and
 .B upkeep
 (run).
 .B help
@@ -315,12 +309,6 @@ A short form that matches none or more than one is refused with one fixed
 line that does not say which.
 .B revoke \fIportal\fB \-\-all
 takes a full name only.
-.TP
-.B map \fIrandom\-name port
-Serves a random name of the machine's wildcard on a port, and
-.B unmap \fIrandom\-name
-stops serving it.
-They are described under RANDOM NAMES.
 .TP
 .B help \fR[\fIcommand\fR]
 Prints the commands in groups, or one command's full forms, on standard
@@ -870,63 +858,10 @@ and the certificate alarm is raised at once.
 When the grant names another account than before, the certificate in hand
 is served until the newly named account's is obtained, and is never
 renewed under the old one.
-.SH RANDOM NAMES
-A machine with a wildcard, such as
-.BR *.apps.example.test ,
-may be granted random names under it, each sixteen characters long, with a
-block of ports.
-The wildcard has one account, named by the admin, and every name under it is
-that account's.
-A random name is served only while it is mapped:
-.PP
-.nf
-.B portal\-blue map abcdefghijkmnpq2.apps.example.test 20001
-.B portal\-blue unmap abcdefghijkmnpq2.apps.example.test
-.fi
-.PP
-Only the wildcard's account can map, and only to a port in the block on
-which its own service takes connections:
-blue connects to 127.0.0.1 on the port and sends nothing, and the socket
-that takes the connection must be that account's.
-A port that another name of the machine leads to is refused.
-Several random names may be mapped to one port.
-A random name is always
-.BR public .
-The mapping takes effect at once, with no new certificate: the wildcard's
-covers it.
-On success
-.B map
-prints
-.B "mapped \fIname\fB to port \fIport"
-and, on standard error, the warning that a service that trusts local callers
-is now exposed to the whole internet.
-.PP
-.B unmap
-prints
-.BR "unmapped \fIname" ,
-and closes every connection on the name at once.
-The wildcard's account, root and the service's own account can unmap.
-Any other account is told only that it may not.
-.PP
-A mapping is saved before the command returns; one that cannot be saved is
-not made.
-It records its owner by name and number, and ends, with its connections
-closed, when a grant arrives without the random name, without the wildcard,
-with another account for it, or with a block that no longer holds the port;
-and when blue, which reads the account file every fifteen seconds, finds that
-it no longer gives the number to that account.
-While the account file cannot be read, no random name is served and none
-ends.
-What happens on the port never ends a mapping: a request whose connection
-another account accepts is refused (see
-.BR "THE OWNER OF A PORT" ),
-and the name is served again as soon as its owner's service accepts.
-.B portals
-shows a mapped random name with its port, as served.
 .SH THE OWNER OF A PORT
 A name with an account (a protected name, a name of its own given an
-account, a fixed name under the wildcard, and a mapped random name, which
-are the wildcard account's) is served only to that account's service.
+account, and a fixed name under the wildcard, which is the wildcard
+account's) is served only to that account's service.
 Before blue sends anything on a connection it opened to the name's port, it
 asks the kernel, by netlink, about the socket at the other end of that very
 connection.
@@ -1012,23 +947,9 @@ On the public host, red must run with
 and port 53 must be open over UDP and TCP.
 Nothing else needs doing; blue tries again by itself.
 .TP
-.B mappings unread
-The file of mappings could not be read at start.
-Blue serves no random name, and each stays closed until it is mapped again.
-Look at the permissions and the disk of the state directory, then
-.B map
-the names again.
-.TP
-.B mappings unsaved
-A mapping that has ended could not be saved, so it would come back if the
-service restarted.
-Free the disk or repair the state directory, and do not restart the service
-until it can write again.
-.TP
 .B owner taken \fIname
 Another account accepted blue's connection to the port of a name that has
-an owner, and the request was refused; or a mapping ended because the
-account file no longer gives its number to its account.
+an owner, and the request was refused.
 The name stays served, and each request whose connection is not its
 owner's is refused.
 Find out who runs the service on the port: it may be another account that
@@ -1040,8 +961,7 @@ account that really accepts.
 .TP
 .B owner unknown
 Blue could not ask the kernel whose a connection is, and refused the
-request; or the account file could not be read, so random names are not
-served, and none ends.
+request; or the account file could not be read.
 If it follows an upgrade, the unit does not allow the netlink address
 family: install the new unit, run
 .B "systemctl daemon\-reload"
@@ -1053,7 +973,7 @@ and at the service's log.
 .TP
 .I /var/lib/portal\-blue
 The state directory: the keys, the certificates, the grant in force, the
-links and sessions and the mappings of random names.
+links and sessions.
 It belongs to the service's account alone, mode 0700.
 Links are kept as hashes, so reading it does not give a link.
 .TP

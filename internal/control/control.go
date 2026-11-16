@@ -2,12 +2,10 @@
 // socket"): a Unix socket on which a caller sends one request and receives
 // one answer. It knows nothing about blue: the service gives it a handler.
 //
-// Eleven requests exist (key-new, key-list, key-revoke and key-revoke-all
+// Nine requests exist (key-new, key-list, key-revoke and key-revoke-all
 // are for a name's keys): names; link-new, which asks for a magic link for
-// one name with the link's options; link-list, link-revoke and
-// link-revoke-all (SPEC §6, "Making a link"); and map and unmap,
-// which serve a random name of the machine's wildcard on a port and stop
-// serving it (SPEC §5, §8 "Standing rules"). The socket admits root, the
+// one name with the link's options; and link-list, link-revoke and
+// link-revoke-all (SPEC §6, "Making a link"). The socket admits root, the
 // service's own account and the members of the service's own group (SPEC §6,
 // "Before phase B is built", item 1): its file's mode is the gate. Each
 // caller's account number is read from the kernel and handed to the
@@ -58,10 +56,6 @@ const (
 	// RequestLinkRevokeAll asks to end every link of a name and their
 	// sessions.
 	RequestLinkRevokeAll
-	// RequestMap maps a random name to a port.
-	RequestMap
-	// RequestUnmap ends a random name's mapping.
-	RequestUnmap
 	// RequestKeyNew asks for a new key for one name.
 	RequestKeyNew
 	// RequestKeyList asks for a name's keys.
@@ -79,8 +73,6 @@ const (
 	linkListKind      = "link-list"
 	linkRevokeKind    = "link-revoke"
 	linkRevokeAllKind = "link-revoke-all"
-	mapKind           = "map"
-	unmapKind         = "unmap"
 	keyNewKind        = "key-new"
 	keyListKind       = "key-list"
 	keyRevokeKind     = "key-revoke"
@@ -120,12 +112,6 @@ type revokeRequest struct {
 	ID      string `json:"id"`
 }
 
-type mapRequest struct {
-	Request string `json:"request"`
-	Name    string `json:"name"`
-	Port    int64  `json:"port"`
-}
-
 // union holds whatever a caller sent, leniently; the bytes are accepted
 // only if the one spelling of what it holds is the bytes themselves.
 type union struct {
@@ -137,7 +123,6 @@ type union struct {
 	Idle    int64  `json:"idle"`
 	Payload string `json:"payload"`
 	ID      string `json:"id"`
-	Port    int64  `json:"port"`
 }
 
 // marshalRequest writes v with HTML escaping off, so that only '"' and '\'
@@ -182,19 +167,6 @@ func LinkRevokeRequest(n names.Name, id string) []byte {
 // LinkRevokeAllRequest returns the link-revoke-all request for n.
 func LinkRevokeAllRequest(n names.Name) []byte {
 	return marshalRequest(nameRequest{Request: linkRevokeAllKind, Name: n.String()})
-}
-
-// MapRequest returns the map request for the random name n as a caller
-// sends it: {"request":"map","name":"<n>","port":P}. The service, not this
-// package, judges the port beyond 1 to 65535. A value that ParseRequest
-// would refuse is written as given and is refused by the service.
-func MapRequest(n names.Name, port int) []byte {
-	return marshalRequest(mapRequest{Request: mapKind, Name: n.String(), Port: int64(port)})
-}
-
-// UnmapRequest returns the unmap request for the random name n.
-func UnmapRequest(n names.Name) []byte {
-	return marshalRequest(nameRequest{Request: unmapKind, Name: n.String()})
 }
 
 type keyNewRequest struct {
@@ -243,8 +215,6 @@ type Request struct {
 	// ID is a link-revoke or key-revoke request's identifier; empty for the
 	// others.
 	ID string
-	// Port is a map request's port, from 1 to 65535; zero for the others.
-	Port int
 }
 
 // ErrRequest is returned by ParseRequest for anything that is not a
@@ -268,7 +238,7 @@ func printable(s string) bool {
 // names.Parse gives it back, the link-new numbers are whole numbers from 1
 // to 2147483647 and its payload is at most 1024 bytes of printable ASCII,
 // a link-revoke identifier is 32 lower-case hexadecimal digits, a
-// map request's port is a whole number from 1 to 65535, a key-new request's ttl is a whole number from 0 to MaxKeyTTL and
+// key-new request's ttl is a whole number from 0 to MaxKeyTTL and
 // its payload as a link's, and a key-revoke identifier is as a link's. No
 // space, no other order, no repeated or extra field, no escape the encoder
 // would not write, nothing after. It is a pure function.
@@ -313,15 +283,6 @@ func ParseRequest(b []byte) (Request, error) {
 	case linkRevokeAllKind:
 		r.Kind = RequestLinkRevokeAll
 		want = LinkRevokeAllRequest(n)
-	case mapKind:
-		if u.Port < 1 || u.Port > 65535 {
-			return Request{}, ErrRequest
-		}
-		r.Kind, r.Port = RequestMap, int(u.Port)
-		want = MapRequest(n, int(u.Port))
-	case unmapKind:
-		r.Kind = RequestUnmap
-		want = UnmapRequest(n)
 	case keyNewKind:
 		if u.TTL < 0 || u.TTL > MaxKeyTTL || len(u.Payload) > MaxPayload || !printable(u.Payload) {
 			return Request{}, ErrRequest

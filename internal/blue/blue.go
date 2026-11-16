@@ -114,11 +114,9 @@ type Config struct {
 	// more when Run ends. Zero means 15 seconds.
 	LinksEvery time.Duration
 	// AccountsEvery is how often blue reads the account file for the
-	// mappings' accounts (SPEC §8, "Proposed: the owner is checked at every
-	// connection"): a mapping whose account's name or number changed ends;
-	// while the file cannot be read no random name is served and none
-	// ends. It is read once before blue serves. Zero means 15 seconds, the
-	// links' pass's own default.
+	// directory of sockets (SPEC §8, "Proposed: the owner is checked at every
+	// connection"). It is read once before blue serves. Zero means 15
+	// seconds, the links' pass's own default.
 	AccountsEvery time.Duration
 
 	// Reconnection (SPEC §5, "reconnection and displacement"). Zero means
@@ -241,14 +239,6 @@ type Config struct {
 	// machine's kernel, asked by netlink (NETLINK_SOCK_DIAG); an error
 	// refuses the connection.
 	PeerOf func(local, remote netip.AddrPort) (Peer, error)
-	// DialPort connects to 127.0.0.1 on a port for the check of register
-	// and map (never for a forwarded request); the connection's LocalAddr
-	// must be a *net.TCPAddr. Nil means a real TCP connection.
-	DialPort func(ctx context.Context, port int) (net.Conn, error)
-	// PortWait is how long that connection may take to open; then nothing
-	// takes connections on the port and the request is refused. Zero means
-	// two seconds, the limit of a forwarded request's connection too.
-	PortWait time.Duration
 
 	// Sockets (SPEC §6, "Proposed for phase K"): a name's destination may be
 	// a Unix socket, <name>.sock in blue's directory of sockets. Before blue
@@ -518,9 +508,7 @@ func New(cfg Config) (*Blue, error) {
 // requests alike, until a later grant is accepted.
 //
 // What is served. Blue serves the static and fixed entries of its grant, of
-// the four modes, whose destination is a port or a socket, and the random
-// names while they are mapped. Any other entry is not served, as if it were
-// absent, and blue says so in its log.
+// the four modes, whose destination is a port or a socket.
 //
 // Key names (SPEC §6, "Proposed for phase K"). On a name whose mode holds
 // key, a request whose request-target, as the client sent it, is "/", a live

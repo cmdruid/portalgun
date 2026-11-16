@@ -38,8 +38,7 @@ func servedAsIn(v view, n names.Name) servedAs {
 // served as was stays open only while what blue serves, v, serves n in the
 // same way: the name is in it, with the same port or socket, mode and owner. A grant
 // that removes the name, or changes its entry's port, socket, mode or account, a
-// grant in force that has expired (no grant), and a random name's mapping
-// that ends or moves to another port, close it. A stream already open was
+// grant in force that has expired (no grant), close it. A stream already open was
 // checked when it opened (SPEC §8, "Proposed: the owner is checked at every
 // connection"); it is closed when its name's account changes.
 func stillServed(was servedAs, v view, n names.Name) bool {
@@ -261,7 +260,7 @@ func connFrom(ctx context.Context) (*tls.Conn, bool) {
 }
 
 // sweepConns closes the current tunnel's connections for names no longer
-// served as they were: by the grant in force, a mapping, or a name's owner
+// served as they were: by the grant in force, or a name's owner
 // (stillServed).
 func (p *portal) sweepConns() {
 	p.mu.Lock()

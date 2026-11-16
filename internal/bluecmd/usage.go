@@ -22,9 +22,7 @@ const (
 		"       portal-blue link list <portal> [--control <path>]\n" +
 		"       portal-blue link revoke <portal> <id> [--control <path>]\n" +
 		"       portal-blue link revoke <portal> --all [--control <path>]"
-	formsMap   = "portal-blue map <random-name> <port> [--control <path>]"
-	formsUnmap = "portal-blue unmap <random-name> [--control <path>]"
-	formsHelp  = "portal-blue help [<command>]"
+	formsHelp = "portal-blue help [<command>]"
 )
 
 // usageLine is the full forms of every command, one after the other: what
@@ -36,8 +34,6 @@ const usageLine = "usage: " + formsSetup + "\n" +
 	"       " + formsPortals + "\n" +
 	"       " + formsKey + "\n" +
 	"       " + formsLink + "\n" +
-	"       " + formsMap + "\n" +
-	"       " + formsUnmap + "\n" +
 	"       " + formsHelp
 
 // groupedUsage is what no command, an unknown command and `help` print: the
@@ -52,8 +48,6 @@ every day
   portals                     list the portals
   key new|list|revoke         make, list and end keys of a portal
   link new|list|revoke        make, list and end links of a portal
-  map <random-name> <port>    serve a random name on a port
-  unmap <random-name>         stop serving a random name
 
 upkeep
   run                         the service, with its control socket
@@ -76,10 +70,6 @@ func formsOf(command string) string {
 		return formsKey
 	case "link":
 		return formsLink
-	case "map":
-		return formsMap
-	case "unmap":
-		return formsUnmap
 	case "help":
 		return formsHelp
 	}

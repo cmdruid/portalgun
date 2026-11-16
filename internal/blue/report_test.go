@@ -407,9 +407,8 @@ func TestStatementOnOpenTunnel(t *testing.T) {
 
 // Proves SPEC §8: a report lists each name blue serves with where it leads
 // and its owner's number: the entry's own account for a static name, the
-// wildcard's for a fixed one of either mode, none if there is none; a
-// random name not mapped is left out; with no mapping Mapped is empty, and
-// the list is in order.
+// wildcard's for a fixed one of either mode, none if there is none; the
+// list is in order.
 func TestMakeReportServed(t *testing.T) {
 	key := newUnit(t).keys.Portal.String()
 	alice := &grant.Account{Name: "alice", UID: 1000}
@@ -420,7 +419,6 @@ func TestMakeReportServed(t *testing.T) {
 			{Kind: grant.KindStatic, Name: "app.example.test", Mode: grant.ModeLink, Port: 3000, Generation: 1},
 			fixedEntry("grafana.hive.example.test", 3002),
 			{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3003, Generation: 1},
-			{Kind: grant.KindRandom, Names: []string{"aaaaaaaaaaaaaaa2.hive.example.test"}, FirstPort: 9000, LastPort: 9009},
 		},
 	}
 	r := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(g))})
@@ -444,10 +442,7 @@ func TestMakeReportServed(t *testing.T) {
 			t.Fatalf("served[%d] = %+v; want %+v", i, got, want[i])
 		}
 	}
-	if r.Mapped == nil || len(r.Mapped) != 0 {
-		t.Fatalf("mapped %+v", r.Mapped)
-	}
-	// No grant in force: both lists present and empty.
+	// No grant in force: the list is present and empty.
 	none := makeReport(reportInput{portalKey: key, now: 100, mem: memory{StateCreated: 50}, served: servedList(grantView(nil))})
 	if _, err := none.Marshal(); err != nil || none.Served == nil || len(none.Served) != 0 {
 		t.Fatalf("empty report: %v %+v", err, none.Served)

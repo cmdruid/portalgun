@@ -307,21 +307,3 @@ func TestGrantUnsavedRecordsNewest(t *testing.T) {
 	u.p.recordPass()
 	stored(15, env15)
 }
-
-// Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
-// on 2026-11-14): while a grant in force is not recorded, a mapping, which
-// must be saved first, is still refused as not saved.
-func TestGrantUnsavedMapRefused(t *testing.T) {
-	var fail atomic.Bool
-	w := startMaps(t, failingAll(&fail))
-	fail.Store(true)
-	w.sendWild(wildGrant(w.port, w.fixedPort, randA, randB))
-	serial := w.serial
-	testutil.Eventually(t, within, "the grant in force", func() bool { return w.blue.Status().Grant.Serial == serial })
-	if raised(w.log, alarmMemory, memoryUnsaved) != 1 {
-		t.Fatalf("not alarmed: %q", w.log.all())
-	}
-	if err := w.blue.Map(ownerUID, mustName(t, randA), w.port); err != ErrMapNotSaved {
-		t.Fatalf("map: %v", err)
-	}
-}

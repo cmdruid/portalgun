@@ -263,7 +263,7 @@ func (h *handler) closeAndWait() {
 // route is the request rule (SPEC §5): the request's host (names.FromHost)
 // must equal its connection's handshake name (names.FromHandshake), and
 // what blue serves at this moment must still serve that name: the grant in
-// force, and for a random name its mapping (view.lookup). A request for
+// force (view.lookup). A request for
 // another name on the connection, even one under the same certificate, is
 // refused with 421. It returns the handshake's name whenever it passed the
 // name rules, and where it leads.

@@ -1,7 +1,6 @@
 // Package bluecmd is the portal-blue program (SPEC §9): `setup`,
-// `wildcard-issuer`, `run`, `portals`, the `link` and `key` commands,
-// `ask`, `map` and `unmap`. It is a package so that tests can run the
-// program in-process.
+// `wildcard-issuer`, `run`, `portals`, and the `link` and `key` commands. It
+// is a package so that tests can run the program in-process.
 //
 // Nothing it prints repeats an argument, a file's content or what the
 // authority said: errors are mapped to fixed lines. What `portals` prints came
@@ -100,9 +99,6 @@ type Options struct {
 	// play a second account's socket with one real account. Nil means the
 	// numbers as the machine reports them.
 	SocketUIDs func(uid uint32) uint32
-	// DialPort connects to 127.0.0.1 on a port, to judge who accepts on it
-	// for register and map. Nil means a real TCP connection.
-	DialPort func(ctx context.Context, port int) (net.Conn, error)
 	// ConfirmAfter is blue's Config.ConfirmAfter: how long after serving a
 	// link's confirmation page a confirmation counts. Zero means blue's
 	// default, one second; a test sets it shorter so that it need not wait
@@ -132,10 +128,6 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 		return cmdLink(ctx, args[1:], stdin, stdout, stderr)
 	case "key":
 		return cmdKey(ctx, args[1:], stdin, stdout, stderr)
-	case "map":
-		return cmdMap(ctx, args[1:], stdout, stderr)
-	case "unmap":
-		return cmdUnmap(ctx, args[1:], stdout, stderr)
 	default:
 		return usage(stderr)
 	}
@@ -394,7 +386,6 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		UnixPeerOf:        opts.UnixPeerOf,
 		ProtectedSymlinks: opts.ProtectedSymlinks,
 		SocketUIDs:        opts.SocketUIDs,
-		DialPort:          opts.DialPort,
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,
 	})
@@ -465,9 +456,8 @@ func ControlHandler(b *blue.Blue) control.Handler { return controlHandler(b) }
 // controlHandler answers the control socket's requests: names from the
 // machine's overview, for any caller the socket admits; link-new, link-list,
 // link-revoke and link-revoke-all by blue's one rule of who may manage a
-// name's links, with the caller the kernel named; register and
-// register-cancel by blue's rules of a request, and map and unmap by its
-// rules of a mapping, with that caller too.
+// name's links, and key-new, key-list, key-revoke and key-revoke-all by its
+// rules of a name's keys, with that caller too.
 func controlHandler(b *blue.Blue) control.Handler {
 	return func(c control.Caller, r control.Request) []byte {
 		switch r.Kind {
@@ -525,10 +515,6 @@ func controlHandler(b *blue.Blue) control.Handler {
 				return keyRefusalFor(err)
 			}
 			return answer(v.Marshal())
-		case control.RequestMap:
-			return mapAnswer(b, c, r)
-		case control.RequestUnmap:
-			return unmapAnswer(b, c, r)
 		}
 		return nil
 	}

@@ -28,13 +28,8 @@ const (
 	// not be read at start ("keys unread": blue started with no keys) or a
 	// change to the keys could not be saved ("keys unsaved").
 	alarmKeys = "keys"
-	// alarmMappings is raised when the mappings file could not be read at
-	// start ("mappings unread"), or an ending of a mapping could not be
-	// saved ("mappings unsaved").
-	alarmMappings = "mappings"
 	// alarmOwner is raised when another account accepts a connection to
-	// the port of a served name that has an owner, or a mapping ends because
-	// its account changed ("owner taken <name>"), and when the kernel could
+	// the port of a served name that has an owner ("owner taken <name>"), and when the kernel could
 	// not be asked, or the account file read, to know ("owner unknown").
 	// Nothing is ended or held by it: each such connection is refused.
 	alarmOwner = "owner"
@@ -94,6 +89,13 @@ const (
 	keysUnsaved = "unsaved" // a change to the keys could not be saved
 )
 
+// The details of the owner alarm, the word after its kind. ownerWordTaken is
+// followed by the name.
+const (
+	ownerWordTaken   = "taken"   // another account accepted a connection to a name's port
+	ownerWordUnknown = "unknown" // the kernel could not be asked, or the account file read, to know whose a connection is
+)
+
 // The words that follow a kind on an alarm's line, where one applies. A
 // certificate's alarm is followed by its name instead.
 const (
@@ -116,11 +118,9 @@ const (
 	// linksRoom is how many links alarms may wait: one for each of its
 	// details.
 	linksRoom = 3
-	// mappingsRoom and ownerRoom are how many mappings and owner alarms may
-	// wait: one for each detail.
-	mappingsRoom = 2
-	ownerRoom    = 2
-	keysRoom     = 2
+	// ownerRoom is how many owner alarms may wait: one for each detail.
+	ownerRoom = 2
+	keysRoom  = 2
 	// overdueAfter is how old, in seconds of blue's time, the grant last
 	// accepted (or with none ever, the state) may be before the alarm is
 	// raised.
@@ -313,12 +313,6 @@ func (p *portal) alarmKeys(detail string) {
 	p.alarmEventAs(alarmKeys+" "+detail, alarmKeys, detail)
 }
 
-// alarmMappings raises the mappings alarm with detail (mappingsUnread,
-// mappingsUnsaved); each detail has its own rate.
-func (p *portal) alarmMappings(detail string) {
-	p.alarmEventAs(alarmMappings+" "+detail, alarmMappings, detail)
-}
-
 // alarmOwnerOf raises the owner alarm with detail (ownerWordTaken, ownerWordUnknown),
 // and for ownerWordTaken the name; each detail, and for ownerTaken each name,
 // has its own rate.
@@ -427,8 +421,6 @@ func (q *alarmQueue) push(kind, line string) bool {
 		room = certificateRoom
 	case alarmLinks:
 		room = linksRoom
-	case alarmMappings:
-		room = mappingsRoom
 	case alarmOwner:
 		room = ownerRoom
 	case alarmKeys:
@@ -553,7 +545,6 @@ func (p *portal) checkAlarms() {
 	p.alarmPoke(alarmRefused)
 	p.alarmPoke(alarmDisplaced)
 	p.alarmPokeLinks()
-	p.alarmPokeKind(alarmMappings)
 	p.alarmPokeKind(alarmOwner)
 	p.alarmPokeKind(alarmKeys)
 	p.alarmPokeKind(alarmKernel)

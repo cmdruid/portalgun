@@ -171,14 +171,9 @@ func fixedEntry(name string, port int) grant.Entry {
 func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial int64, entries []grant.Entry, edit func(*grant.Grant)) []byte {
 	t.Helper()
 	es := append([]grant.Entry{}, entries...)
-	// Static and fixed entries come first in order of name, the random one last.
+	// Entries come in order of name.
 	slices.SortStableFunc(es, func(a, b grant.Entry) int {
-		ar, br := a.Kind == grant.KindRandom, b.Kind == grant.KindRandom
 		switch {
-		case ar && !br:
-			return 1
-		case br && !ar:
-			return -1
 		case a.Name < b.Name:
 			return -1
 		case a.Name > b.Name:

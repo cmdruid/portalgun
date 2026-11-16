@@ -17,7 +17,7 @@ import (
 )
 
 // The wildcard of the tests' grants (grantFor sets it to "hive" for a grant
-// with a fixed or random entry), its certificate's identifier, and a fixed
+// with a fixed entry), its certificate's identifier, and a fixed
 // name under it.
 const (
 	hiveBase  = "hive.example.test"

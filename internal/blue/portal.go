@@ -170,22 +170,6 @@ type portal struct {
 	// so that a save that would write the same is not made.
 	linksSaved [32]byte
 
-	// mmu guards mappingsSaved and the writes of the mappings file, and
-	// extra is replaced only under it. It is taken only under judge, so
-	// that what it changes is judged against a grant that does not change
-	// meanwhile, and it is a leaf: nothing else is taken while it is held
-	// (blue's time, the account file and the kernel's answers are read
-	// before judge is taken), and the one thing done under it is the write
-	// of the mappings file, so that a mapping is made only once saved.
-	mmu sync.Mutex
-	// extra is what blue serves beyond the grant: the random names mapped
-	// (view). It is read without a lock and never
-	// changed once stored.
-	extra atomic.Pointer[serveExtra]
-	// mappingsSaved is the hash of the mappings file as last saved (or read
-	// at start).
-	mappingsSaved [32]byte
-
 	// fmu guards forwards: the forwarded requests in flight of each
 	// session, so that ending a session cancels them wherever they are
 	// (cancelForwards). It is a leaf: nothing else is taken while it is
@@ -299,7 +283,6 @@ func newPortal(cfg Config) (*portal, error) {
 	p.accessKeys = p.loadKeys()
 	p.keysSaved = encodedHash(p.accessKeys.Encode())
 	p.endUnservedKeys()
-	p.loadMappings()
 	p.checkClock()
 	return p, nil
 }
@@ -349,8 +332,7 @@ func (p *portal) run(ctx context.Context) error {
 	}
 
 	// The account file is looked at once before anything is served, so
-	// that a mapping restored from the state directory is served only if
-	// its account still holds its number.
+	// that the directory of sockets is judged before a request is.
 	p.accountsLook()
 
 	actx, stop := context.WithCancel(ctx)
@@ -558,8 +540,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 
 // applyGrant judges a grant's envelope and, if it is accepted, recorded or
 // not (acceptGrant), puts it in force in one step, closes the connections of names it no
-// longer serves as they were served (the mappings it does not keep have
-// ended in acceptGrant), and tells certs which names to keep. A grant that
+// longer serves as they were served, and tells certs which names to keep. A grant that
 // fails is ignored and the one in force stays.
 func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	g, changed := p.acceptGrant(envelope)
@@ -584,14 +565,6 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	}
 	p.sweepConns()
 	p.nudgeServed()
-	for i := range g.Entries {
-		e := &g.Entries[i]
-		// A random name is served while it is mapped (view.lookup).
-		if servedInThisStep(e) || e.Kind == grant.KindRandom {
-			continue
-		}
-		p.log.Info("entry not served in this step", "kind", string(e.Kind), "mode", string(e.Mode), "name", e.Name)
-	}
 	if certs != nil {
 		certs.set(servedSubjects(g))
 	}
@@ -632,12 +605,8 @@ func (p *portal) serving() []names.Name {
 		return nil
 	}
 	v := p.currentView()
-	cands := servedNames(v.g)
-	for _, m := range v.x.mappedList() {
-		cands = append(cands, m.name)
-	}
 	var out []names.Name
-	for _, n := range cands {
+	for _, n := range servedNames(v.g) {
 		d, ok := v.lookup(n)
 		if !ok {
 			continue

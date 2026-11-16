@@ -29,12 +29,6 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"link-revoke","name":"wiki.example.test","id":"` + sampleID + `0"}`))
 	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test"}`))
 	f.Add([]byte(`{"request":"link-revoke-all","name":"wiki.example.test","name":"a"}`))
-	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":20001}`))
-	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":0}`))
-	f.Add([]byte(`{"request":"map","port":20001,"name":"abcdefghijkmnpq2.apps.example.test"}`))
-	f.Add([]byte(`{"request":"map","name":"abcdefghijkmnpq2.apps.example.test","port":20001,"mode":"open"}`))
-	f.Add([]byte(`{"request":"unmap","name":"abcdefghijkmnpq2.apps.example.test"}`))
-	f.Add([]byte(`{"request":"unmap","name":"abcdefghijkmnpq2.apps.example.test","port":20001}`))
 	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":0,"payload":""}`))
 	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":315360000,"payload":"ci"}`))
 	f.Add([]byte(`{"request":"key-new","name":"wiki.example.test","ttl":315360001,"payload":""}`))
@@ -76,13 +70,6 @@ func FuzzParseRequest(f *testing.F) {
 			again = LinkRevokeRequest(r.Name, r.ID)
 		case RequestLinkRevokeAll:
 			again = LinkRevokeAllRequest(r.Name)
-		case RequestMap:
-			if r.Port < 1 || r.Port > 65535 {
-				t.Fatalf("accepted %q with a port out of bounds", b)
-			}
-			again = MapRequest(r.Name, r.Port)
-		case RequestUnmap:
-			again = UnmapRequest(r.Name)
 		case RequestKeyNew:
 			if r.TTL < 0 || r.TTL > MaxKeyTTL || len(r.Payload) > MaxPayload || !printable(r.Payload) {
 				t.Fatalf("accepted %q with a ttl or payload out of bounds", b)

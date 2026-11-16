@@ -115,8 +115,7 @@ func reason(err error) string {
 // certificate as an open one does; what differs is its request path
 // (handler.linkName, handler.keyed). A fixed name is served with the
 // wildcard's certificate (subjectOf), and its account, for who may make its
-// links, is the wildcard's (grant.Grant.Owner). The random names are served
-// only while mapped (view.lookup), never by the grant alone.
+// links, is the wildcard's (grant.Grant.Owner).
 func servedInThisStep(e *grant.Entry) bool {
 	if e == nil {
 		return false
@@ -142,8 +141,8 @@ func lookupServed(g *grant.Grant, n names.Name) (*grant.Entry, bool) {
 // sent it, must be a valid name (names.FromHandshake) that v serves
 // (view.lookup), with a certificate blue keeps for v's grant (subjectOf). It
 // returns the name, where it leads and the subject of the certificate that
-// serves it. A name under the wildcard that is neither fixed nor a mapped
-// random name, and a deeper name, fail here as any name not served does.
+// serves it. A name under the wildcard that is not fixed, and a deeper name,
+// fail here as any name not served does.
 func gate(serverName string, v view) (names.Name, dest, certSubject, bool) {
 	n, err := names.FromHandshake(serverName)
 	if err != nil {

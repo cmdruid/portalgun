@@ -36,15 +36,12 @@ type GrantSummary struct {
 // NameState is one name of the grant in force.
 type NameState struct {
 	Name string
-	// Mode is the entry's access mode; "open" for a random name.
+	// Mode is the entry's access mode.
 	Mode grant.Mode
-	// Port is the service's port on 127.0.0.1; for a random name, the port
-	// it is mapped to, or 0 while it is not mapped.
+	// Port is the service's port on 127.0.0.1.
 	Port int
-	// Served is true if blue serves the name now: a static or fixed name of
-	// the grant, or a random name that is mapped while the account file can
-	// be read. Whether a connection to its port is its owner's is judged
-	// for each connection, not here.
+	// Served is true if blue serves the name now. Whether a connection to
+	// its port is its owner's is judged for each connection, not here.
 	Served bool
 	// CertificateExpires is when the certificate in hand that serves the
 	// name expires, in seconds since 1970, or 0 if there is none valid now.
@@ -95,8 +92,13 @@ func (p *portal) overview() Overview {
 	p.mu.Lock()
 	certs := p.certs
 	p.mu.Unlock()
-	add := func(name string, e *grant.Entry, mode grant.Mode, port int, served bool) {
-		ns := NameState{Name: name, Mode: mode, Port: port, Served: served, Socket: e.Socket, Door: e.Door}
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		served := false
+		if n, err := names.Parse(e.Name); err == nil {
+			_, served = v.lookup(n)
+		}
+		ns := NameState{Name: e.Name, Mode: e.Mode, Port: e.Port, Served: served, Socket: e.Socket, Door: e.Door}
 		if a := g.Owner(e); a != nil {
 			ns.HasOwner, ns.OwnerUID = true, a.UID
 		}
@@ -108,26 +110,6 @@ func (p *portal) overview() Overview {
 			}
 		}
 		o.Names = append(o.Names, ns)
-	}
-	for i := range g.Entries {
-		e := &g.Entries[i]
-		if e.Kind == grant.KindRandom {
-			for _, s := range e.Names {
-				port, served := 0, false
-				if n, err := names.Parse(s); err == nil {
-					if d, ok := v.lookup(n); ok {
-						port, served = d.port, true
-					}
-				}
-				add(s, e, grant.ModeOpen, port, served)
-			}
-			continue
-		}
-		served := false
-		if n, err := names.Parse(e.Name); err == nil {
-			_, served = v.lookup(n)
-		}
-		add(e.Name, e, e.Mode, e.Port, served)
 	}
 	slices.SortFunc(o.Names, func(a, b NameState) int { return strings.Compare(a.Name, b.Name) })
 	if s, ok := grantWildcard(g); ok {

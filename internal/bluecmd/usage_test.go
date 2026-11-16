@@ -39,7 +39,7 @@ func TestHelp(t *testing.T) {
 	if r.code != 0 || r.stdout != groupedUsage+"\n" || r.stderr != "" {
 		t.Fatalf("help: exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
-	for _, c := range []string{"setup", "wildcard-issuer", "run", "portals", "key", "link", "map", "unmap", "help"} {
+	for _, c := range []string{"setup", "wildcard-issuer", "run", "portals", "key", "link", "help"} {
 		r := runMain(t, "help", c)
 		if r.code != 0 || r.stdout != "usage: "+formsOf(c)+"\n" || r.stderr != "" || formsOf(c) == "" {
 			t.Errorf("help %s: exit %d, %q, %q", c, r.code, r.stdout, r.stderr)
@@ -51,13 +51,14 @@ func TestHelp(t *testing.T) {
 }
 
 // Proves SPEC §9 ("Proposed for phase L"): the old command words init,
-// wildcard-authority, names and register are unknown commands, with no
+// wildcard-authority, names, register, map and unmap are unknown commands, with no
 // alias, and --socket is an unknown flag of every command that took it
 // (L-20).
 func TestOldWordsAreRefused(t *testing.T) {
 	for _, args := range [][]string{
 		{"init"}, {"init", "x", "--agree-tos"}, {"wildcard-authority", "--production", "--agree-tos"},
 		{"names"}, {"register", "a.example.test", "--port", "8080", "--mode", "link"},
+		{"map", "a.w.example.test", "20001"}, {"unmap", "a.w.example.test"},
 	} {
 		r := runMain(t, args...)
 		if r.code != 2 || r.stdout != "" || r.stderr != groupedUsage+"\n" {
@@ -74,8 +75,6 @@ func TestOldWordsAreRefused(t *testing.T) {
 		{"link", "new", "wiki.example.test", "--socket", "x"},
 		{"link", "list", "wiki.example.test", "--socket", "x"},
 		{"link", "revoke", "wiki.example.test", "--all", "--socket", "x"},
-		{"map", "a.w.example.test", "20001", "--socket", "x"},
-		{"unmap", "a.w.example.test", "--socket", "x"},
 	} {
 		path, got := stubLinks(t, func(control.Request) []byte { return nil })
 		_ = path
@@ -98,8 +97,6 @@ func TestUsageErrorShowsTheCommandsForms(t *testing.T) {
 		{[]string{"key", "frobnicate"}, "key"},
 		{[]string{"link"}, "link"},
 		{[]string{"link", "new"}, "link"},
-		{[]string{"map"}, "map"},
-		{[]string{"unmap"}, "unmap"},
 		{[]string{"setup"}, "setup"},
 		{[]string{"wildcard-issuer"}, "wildcard-issuer"},
 		{[]string{"run", "extra"}, "run"},

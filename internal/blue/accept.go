@@ -138,10 +138,6 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 		p.log.Warn(logGrantUnsaved, "serial", g.Serial)
 		p.alarmCondition(alarmMemory, memoryUnsaved, true, p.clock.Elapsed())
 	}
-	// Every mapping the new grant does not keep ends (SPEC §8): the random
-	// name, the wildcard or its account gone, or the port out of the block.
-	// The caller closes their connections (applyGrant, sweepConns).
-	p.endMappings(g, "the grant no longer allows it")
 	p.checkClock()
 	// The grant is in force only now: report it, and look again at whether
 	// a grant is overdue.

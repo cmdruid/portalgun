@@ -2,18 +2,16 @@ package blue
 
 import (
 	"context"
-	"errors"
-	"github.com/cmdruid/portalgun/internal/names"
 	"net/netip"
 	"time"
+
+	"github.com/cmdruid/portalgun/internal/names"
 )
 
 // Whose a destination is, as blue's other rules ask it (SPEC §8, "Proposed:
-// the owner is checked at every connection"): map asks the
-// question every forwarded connection asks (ownedDialer), on a connection
-// opened for the purpose; the account file is looked at every
-// AccountsEvery for the mappings' accounts. Nothing is ended or held by
-// what the kernel shows.
+// the owner is checked at every connection"): every forwarded connection asks
+// (ownedDialer); the account file is looked at every AccountsEvery for the
+// directory of sockets. Nothing is ended or held by what the kernel shows.
 
 // peerOf is Config.PeerOf, or the kernel's own answer.
 func (p *portal) peerOf() func(local, remote netip.AddrPort) (Peer, error) {
@@ -21,36 +19,6 @@ func (p *portal) peerOf() func(local, remote netip.AddrPort) (Peer, error) {
 		return p.cfg.PeerOf
 	}
 	return kernelPeer(time.Now)
-}
-
-// checkDialer is the ownedDialer of register and map: Config.DialPort (or a
-// real connection), the kernel's answer, and the machine's clock, which the
-// data path's limits run on too; the opening within PortWait.
-func (p *portal) checkDialer() ownedDialer {
-	dial := p.cfg.DialPort
-	if dial == nil {
-		dial = dialLoopback
-	}
-	return ownedDialer{dial: dial, peerOf: p.peerOf(), now: time.Now, after: machineAfter, connectWait: p.cfg.PortWait}
-}
-
-// ErrPortNotYours: the caller's socket did not take blue's connection to
-// 127.0.0.1 on the port (another account's did, or nothing did, or none
-// accepted it in time), or blue could not ask the kernel to know.
-var ErrPortNotYours = errors.New("blue: another account, or none, takes connections to 127.0.0.1 on that port")
-
-// portYours is the rule of who may map a random name to a port (SPEC §6,
-// "A name's account"): blue connects to
-// 127.0.0.1 on the port and the other end of that connection must be
-// accepted by asker's process (ownedDialer.open). The connection is closed
-// having carried nothing. It returns true, or false and the reason.
-func (p *portal) portYours(port int, asker uint32) (bool, string) {
-	c, why := p.checkDialer().open(context.Background(), port, asker, true)
-	if c == nil {
-		return false, why
-	}
-	c.Close()
-	return true, ""
 }
 
 // refusalAlarm is the rule of which alarm a refusal of a request whose
@@ -111,64 +79,10 @@ func (p *portal) accountsLoop(ctx context.Context) {
 	}
 }
 
-// accountsLook reads the account file for the mappings (SPEC §8: a mapping
-// records its owner by name and number and is dropped when either
-// changes). A mapping whose account the file no longer gives its number to
-// alone (accountHolds) ends, is saved (an ending that cannot be saved still
-// ends, and raises the alarm), raises "owner taken <name>", and its
-// connections are closed. A file that cannot be read ends nothing: while it
-// cannot, no random name is served (serveExtra.accountsUnread), and "owner
-// unknown" is raised if a name is mapped.
+// accountsLook reads the account file and judges the directory of sockets
+// with it.
 func (p *portal) accountsLook() {
 	passwd, readable := p.readAccounts()
-	p.judge.Lock()
-	p.mmu.Lock()
-	cur := p.extra.Load()
-	next := cur.clone()
-	next.accountsUnread = !readable
-	var gone []mapping
-	if readable {
-		for _, m := range cur.mappedList() {
-			if !accountHolds(passwd, m.owner.Name, m.owner.UID) {
-				delete(next.mapped, m.name)
-				gone = append(gone, m)
-			}
-		}
-	}
-	changed := len(gone) > 0 || cur == nil || cur.accountsUnread != next.accountsUnread
-	var err error
-	if changed {
-		p.extra.Store(next)
-	}
-	if len(gone) > 0 {
-		err = p.saveMappingsLocked(next)
-	}
-	p.mmu.Unlock()
-	p.judge.Unlock()
-
-	for _, m := range gone {
-		p.log.Warn("mapping ended", "name", m.name.String(), "port", m.port, "reason", "its account changed", "saved", err == nil)
-		p.alarmOwnerOf(ownerWordTaken, m.name.String())
-	}
-	if err != nil {
-		p.log.Warn("mappings not saved", "reason", "could not be saved")
-		p.alarmMappings(mappingsUnsaved)
-	}
-	if !readable && len(next.mapped) > 0 {
-		if cur == nil || !cur.accountsUnread {
-			p.log.Warn("random names not served: the account file cannot be read", "mapped", len(next.mapped))
-		}
-		p.alarmOwnerOf(ownerWordUnknown, "")
-	}
-	if readable && cur != nil && cur.accountsUnread && len(next.mapped) > 0 {
-		p.log.Info("random names served: the account file is read")
-	}
-	if changed {
-		p.sweepConns()
-		p.nudgeReport()
-	}
-	// The directory of sockets is judged with the same reading of the
-	// account file, as often.
 	p.socketsLook(passwd, readable)
 }
 
