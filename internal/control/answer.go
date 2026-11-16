@@ -88,6 +88,10 @@ type Name struct {
 	// Unlisted is true for a name that is not listed to other accounts.
 	// Optional: left out when false, and by an older daemon (L-27).
 	Unlisted bool `json:"unlisted,omitempty"`
+	// Request is the identifier (32 lower-case hexadecimal digits) of the
+	// request this portal was granted from, shown only to its owner.
+	// Optional: left out when there is none, and by an older daemon.
+	Request string `json:"request,omitempty"`
 }
 
 // Validate checks n: Tunnel is up or down; a grant has a serial number of
@@ -133,6 +137,9 @@ func (n *Names) Validate() error {
 			return ErrAnswer
 		}
 		if e.Port < 0 || e.Port > 65535 || (e.Socket != "" && !socketLabel(e.Socket)) {
+			return ErrAnswer
+		}
+		if e.Request != "" && !hexID(e.Request) {
 			return ErrAnswer
 		}
 		switch e.Certificate {
@@ -307,6 +314,22 @@ const (
 	ReasonNoSuchKey = "no such key"
 	// ReasonTooManyKeys: the name has its most keys.
 	ReasonTooManyKeys = "too many keys"
+	// ReasonUnlistedPublic: an unlisted portal may not have public access.
+	ReasonUnlistedPublic = "unlisted public"
+	// ReasonRouteNotAllowed: the route is missing, is given without key
+	// access, or is not valid.
+	ReasonRouteNotAllowed = "route not allowed"
+	// ReasonNoWildcard: an unlisted portal was asked for and the grant in
+	// force has no wildcard.
+	ReasonNoWildcard = "no wildcard"
+	// ReasonSocketNotAllowed: the socket's name is not valid.
+	ReasonSocketNotAllowed = "socket not allowed"
+	// ReasonSocketNotYours: the socket is not the caller's, or nothing of
+	// the caller's accepts connections on it.
+	ReasonSocketNotYours = "socket not yours"
+	// ReasonSocketNotNamed: the socket's name is not the caller's account
+	// name, or that name and a hyphen and more.
+	ReasonSocketNotNamed = "socket not named after your account"
 )
 
 // Refusal is the answer to a request that is refused.
@@ -322,7 +345,9 @@ func validReason(s string) bool {
 		ReasonPortNotYours, ReasonPortNotAllowed, ReasonNameNotAllowed,
 		ReasonNameAskedFor, ReasonTooManyRequests, ReasonNoSuchRequest,
 		ReasonNotRandomName, ReasonPortOutsideBlock, ReasonPortOtherName,
-		ReasonNoSuchKey, ReasonTooManyKeys:
+		ReasonNoSuchKey, ReasonTooManyKeys, ReasonUnlistedPublic,
+		ReasonRouteNotAllowed, ReasonNoWildcard, ReasonSocketNotAllowed,
+		ReasonSocketNotYours, ReasonSocketNotNamed:
 		return true
 	}
 	return false
@@ -817,40 +842,72 @@ const MaxPending = 16
 // PendingInfo is one of the caller's pending requests in a pending answer.
 // Expires is when it lapses, in seconds since 1970.
 type PendingInfo struct {
+	// Name is the name asked for; empty for an unlisted portal (always
+	// written).
 	Name string `json:"name"`
-	Port int    `json:"port"`
-	// Mode is ModeOpen or ModeLink.
-	Mode    string `json:"mode"`
-	Expires int64  `json:"expires"`
+	// ID is the request's identifier, 32 lower-case hexadecimal digits.
+	// Optional: left out by an older daemon; required for an unlisted
+	// portal.
+	ID string `json:"id,omitempty"`
+	// Port is the service's port, 1 to 65535; left out, and 0, when the
+	// service is on a socket.
+	Port int `json:"port,omitempty"`
+	// Socket is the service's socket name; left out when it is on a port.
+	// Exactly one of Port and Socket is set.
+	Socket string `json:"socket,omitempty"`
+	// Mode is ModeOpen, ModeLink, ModeKey or ModeLinkKey.
+	Mode string `json:"mode"`
+	// Route is the route of a mode with key access; left out otherwise.
+	Route   *grant.Route `json:"route,omitempty"`
+	Expires int64        `json:"expires"`
 }
 
 // Pending is the answer to the pending request: the caller's own pending
 // requests, or all of them for root and blue's own account (L-24).
 type Pending struct {
-	// Requests are strictly ascending by name; never nil in a valid
+	// Requests are strictly ascending by (name, id); never nil in a valid
 	// answer, written as [] when empty; at most MaxPending.
 	Requests []PendingInfo `json:"requests"`
 }
 
 // Validate checks p: Requests is not nil and has at most MaxPending
-// entries, strictly ascending by name; each name is valid in its one
-// spelling, each port is 1 to 65535, each mode is open or link and each
-// lapse time is after 0.
+// entries, strictly ascending by (name, id) (an older daemon's answer,
+// ascending by name with no ids, is so); each name is empty or valid in its
+// one spelling, an id is empty or 32 lower-case hexadecimal digits, a name
+// that is empty comes with an id and a mode that is not open, exactly one
+// of port (1 to 65535) and socket (grant.ValidSocketName) is set, each mode
+// is one of the four, a route is present exactly when the mode has key
+// access and passes grant.CheckRoute, and each lapse time is after 0.
 func (p *Pending) Validate() error {
 	if p == nil || p.Requests == nil || len(p.Requests) > MaxPending {
 		return ErrAnswer
 	}
-	prev := ""
 	for i, q := range p.Requests {
-		n, err := names.Parse(q.Name)
-		if err != nil || n.String() != q.Name {
+		if q.Name != "" {
+			n, err := names.Parse(q.Name)
+			if err != nil || n.String() != q.Name {
+				return ErrAnswer
+			}
+		}
+		if q.ID != "" && !hexID(q.ID) {
 			return ErrAnswer
 		}
-		if i > 0 && q.Name <= prev {
+		if i > 0 {
+			b := p.Requests[i-1]
+			if q.Name < b.Name || (q.Name == b.Name && q.ID <= b.ID) {
+				return ErrAnswer
+			}
+		}
+		m := grant.Mode(q.Mode)
+		if !m.Known() || q.Expires <= 0 || (q.Name == "" && (q.ID == "" || m == grant.ModeOpen)) {
 			return ErrAnswer
 		}
-		prev = q.Name
-		if q.Port < 1 || q.Port > 65535 || (q.Mode != ModeOpen && q.Mode != ModeLink) || q.Expires <= 0 {
+		if (q.Port != 0) == (q.Socket != "") ||
+			(q.Port != 0 && (q.Port < 1 || q.Port > 65535)) ||
+			(q.Socket != "" && !grant.ValidSocketName(q.Socket)) {
+			return ErrAnswer
+		}
+		if grant.CheckRoute(m, q.Route) != nil {
 			return ErrAnswer
 		}
 	}

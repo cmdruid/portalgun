@@ -28,6 +28,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
@@ -151,6 +152,27 @@ type registerRequest struct {
 	Mode    string `json:"mode"`
 }
 
+// registerRequestV2 is the register request's one spelling in every shape:
+// the name is left out for an unlisted portal, the port when the service is
+// on a socket, and the route unless the mode has key access. With a name, a
+// port, a mode and no route it is the bytes registerRequest writes.
+type registerRequestV2 struct {
+	Request string       `json:"request"`
+	Name    string       `json:"name,omitempty"`
+	Port    int64        `json:"port,omitempty"`
+	Socket  string       `json:"socket,omitempty"`
+	Mode    string       `json:"mode"`
+	Route   *grant.Route `json:"route,omitempty"`
+}
+
+// cancelRequest is the register-cancel request's one spelling: exactly one
+// of name and id.
+type cancelRequest struct {
+	Request string `json:"request"`
+	Name    string `json:"name,omitempty"`
+	ID      string `json:"id,omitempty"`
+}
+
 type mapRequest struct {
 	Request string `json:"request"`
 	Name    string `json:"name"`
@@ -170,6 +192,9 @@ type union struct {
 	ID      string `json:"id"`
 	Port    int64  `json:"port"`
 	Mode    string `json:"mode"`
+	Socket  string `json:"socket"`
+	// Route is decoded leniently like the rest; the bytes are then compared.
+	Route *grant.Route `json:"route"`
 }
 
 // marshalRequest writes v with HTML escaping off, so that only '"' and '\'
@@ -225,9 +250,31 @@ func RegisterRequest(n names.Name, port int, mode string) []byte {
 	return marshalRequest(registerRequest{Request: registerKind, Name: n.String(), Port: int64(port), Mode: mode})
 }
 
+// RegisterRequestFor returns the register request in its general shape
+// (SPEC §6, "Proposed for phase M"): {"request":"register","name":"<n>",
+// "port":P,"socket":"<s>","mode":"<mode>","route":{"path":"/p","methods":
+// ["GET"],"max_body":N}}. The zero Name is an unlisted portal and is left
+// out; so is a port of 0, an empty socket and a nil route. With a name, a
+// port, a mode and no socket or route it writes the bytes RegisterRequest
+// writes. A value that ParseRequest would refuse is written as given and is
+// refused by the service.
+func RegisterRequestFor(n names.Name, port int, socket, mode string, route *grant.Route) []byte {
+	return marshalRequest(registerRequestV2{
+		Request: registerKind, Name: n.String(), Port: int64(port), Socket: socket, Mode: mode, Route: route,
+	})
+}
+
 // RegisterCancelRequest returns the register-cancel request for n.
 func RegisterCancelRequest(n names.Name) []byte {
 	return marshalRequest(nameRequest{Request: registerCancel, Name: n.String()})
+}
+
+// RegisterCancelByIDRequest returns the register-cancel request for the
+// pending request with identifier id (32 lower-case hexadecimal digits):
+// {"request":"register-cancel","id":"<id>"}. A value that ParseRequest would
+// refuse is written as given and is refused by the service.
+func RegisterCancelByIDRequest(id string) []byte {
+	return marshalRequest(cancelRequest{Request: registerCancel, ID: id})
 }
 
 // MapRequest returns the map request for the random name n as a caller
@@ -291,11 +338,18 @@ type Request struct {
 	// others.
 	ID string
 	// Port is a register or map request's port, from 1 to 65535; zero for
-	// the others.
+	// the others, and for a register request for a socket.
 	Port int
-	// Mode is a register request's mode, ModeOpen or ModeLink; empty for
-	// the others.
+	// Mode is a register request's mode: ModeOpen, ModeLink, ModeKey or
+	// ModeLinkKey; empty for the others.
 	Mode string
+	// Socket is a register request's socket name, a grant.ValidSocketName;
+	// empty for a port and for the other kinds. Exactly one of Port and
+	// Socket is set in a register request.
+	Socket string
+	// Route is a register request's route, valid under grant.CheckRoute for
+	// Mode: present exactly when Mode has key access; nil for the others.
+	Route *grant.Route
 }
 
 // ErrRequest is returned by ParseRequest for anything that is not a
@@ -313,14 +367,41 @@ func printable(s string) bool {
 	return true
 }
 
+// registerShapeOK judges a register request's values: exactly one of a
+// port (1 to 65535) and a socket (grant.ValidSocketName); a mode of the four;
+// a route present exactly when the mode has key access and valid for it
+// (grant.CheckRoute); and, without a name (an unlisted portal), a mode that
+// is not open. It is a pure function.
+func registerShapeOK(n names.Name, port int64, socket, mode string, route *grant.Route) bool {
+	m := grant.Mode(mode)
+	if !m.Known() {
+		return false
+	}
+	if (port != 0) == (socket != "") {
+		return false
+	}
+	if port != 0 && (port < 1 || port > 65535) {
+		return false
+	}
+	if socket != "" && !grant.ValidSocketName(socket) {
+		return false
+	}
+	if n.IsZero() && m == grant.ModeOpen {
+		return false
+	}
+	return grant.CheckRoute(m, route) == nil
+}
+
 // ParseRequest accepts a request only in its one spelling: exactly the
 // bytes {"request":"names"}, or exactly the bytes the constructor of one of
 // the other requests writes, where the name is valid and spelled as
 // names.Parse gives it back, the link-new numbers are whole numbers from 1
 // to 2147483647 and its payload is at most 1024 bytes of printable ASCII,
 // a link-revoke identifier is 32 lower-case hexadecimal digits, a
-// register request's port is a whole number from 1 to 65535 and its mode
-// open or link, a map request's port is a whole number from 1 to
+// register request's values are as registerShapeOK judges them (a name or
+// not, exactly one of a port from 1 to 65535 and a socket, one of the four
+// modes, a route exactly when the mode has key), a register-cancel request
+// has exactly one of a name and an identifier, a map request's port is a whole number from 1 to
 // 65535, a key-new request's ttl is a whole number from 0 to MaxKeyTTL and
 // its payload as a link's, and a key-revoke identifier is as a link's. No
 // space, no other order, no repeated or extra field, no escape the encoder
@@ -343,9 +424,15 @@ func ParseRequest(b []byte) (Request, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return Request{}, ErrRequest
 	}
-	n, err := names.Parse(u.Name)
-	if err != nil || n.String() != u.Name {
-		return Request{}, ErrRequest
+	// A register request may leave its name out (an unlisted portal), and a
+	// register-cancel one may give an id in its place.
+	var n names.Name
+	if u.Name != "" || (u.Request != registerKind && u.Request != registerCancel) {
+		var err error
+		n, err = names.Parse(u.Name)
+		if err != nil || n.String() != u.Name {
+			return Request{}, ErrRequest
+		}
 	}
 	r := Request{Name: n}
 	var want []byte
@@ -370,14 +457,25 @@ func ParseRequest(b []byte) (Request, error) {
 		r.Kind = RequestLinkRevokeAll
 		want = LinkRevokeAllRequest(n)
 	case registerKind:
-		if u.Port < 1 || u.Port > 65535 || (u.Mode != ModeOpen && u.Mode != ModeLink) {
+		if !registerShapeOK(n, u.Port, u.Socket, u.Mode, u.Route) {
 			return Request{}, ErrRequest
 		}
-		r.Kind, r.Port, r.Mode = RequestRegister, int(u.Port), u.Mode
-		want = RegisterRequest(n, int(u.Port), u.Mode)
+		r.Kind, r.Port, r.Mode, r.Socket, r.Route = RequestRegister, int(u.Port), u.Mode, u.Socket, u.Route
+		want = RegisterRequestFor(n, int(u.Port), u.Socket, u.Mode, u.Route)
 	case registerCancel:
 		r.Kind = RequestRegisterCancel
-		want = RegisterCancelRequest(n)
+		switch {
+		case u.ID != "" && u.Name == "":
+			if !hexID(u.ID) {
+				return Request{}, ErrRequest
+			}
+			r.ID = u.ID
+			want = RegisterCancelByIDRequest(u.ID)
+		case u.ID == "" && u.Name != "":
+			want = RegisterCancelRequest(n)
+		default:
+			return Request{}, ErrRequest
+		}
 	case mapKind:
 		if u.Port < 1 || u.Port > 65535 {
 			return Request{}, ErrRequest

@@ -58,6 +58,9 @@ func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"key-revoke-all","name":"wiki.example.test"}`))
 	f.Add([]byte(`{"request":"key-revoke-all","name":"wiki.example.test","name":"a"}`))
 	f.Add([]byte(`{"request":"register","name":"wiki.example.test","port":8080,"mode":"key"}`))
+	for _, s := range registerSeeds {
+		f.Add([]byte(s))
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := ParseRequest(b)
 		if bytes.Equal(b, []byte(`{"request":"names"}`)) {
@@ -77,9 +80,12 @@ func FuzzParseRequest(f *testing.F) {
 		}
 		// Whatever is accepted is a request for a valid name, and is byte
 		// for byte what its constructor writes.
-		n, perr := names.Parse(r.Name.String())
-		if perr != nil || n != r.Name {
-			t.Fatalf("accepted %q with a name that is not valid", b)
+		// Only a register or register-cancel request may have no name.
+		if !r.Name.IsZero() || (r.Kind != RequestRegister && r.Kind != RequestRegisterCancel) {
+			n, perr := names.Parse(r.Name.String())
+			if perr != nil || n != r.Name {
+				t.Fatalf("accepted %q with a name that is not valid", b)
+			}
 		}
 		var again []byte
 		switch r.Kind {
@@ -95,12 +101,19 @@ func FuzzParseRequest(f *testing.F) {
 		case RequestLinkRevokeAll:
 			again = LinkRevokeAllRequest(r.Name)
 		case RequestRegister:
-			if r.Port < 1 || r.Port > 65535 || (r.Mode != ModeOpen && r.Mode != ModeLink) {
-				t.Fatalf("accepted %q with a port or mode out of bounds", b)
+			if !registerShapeOK(r.Name, int64(r.Port), r.Socket, r.Mode, r.Route) {
+				t.Fatalf("accepted %q with a port, socket, mode or route out of bounds", b)
 			}
-			again = RegisterRequest(r.Name, r.Port, r.Mode)
+			again = RegisterRequestFor(r.Name, r.Port, r.Socket, r.Mode, r.Route)
 		case RequestRegisterCancel:
-			again = RegisterCancelRequest(r.Name)
+			if (r.ID == "") == r.Name.IsZero() {
+				t.Fatalf("accepted %q with both or neither of a name and an id", b)
+			}
+			if r.ID != "" {
+				again = RegisterCancelByIDRequest(r.ID)
+			} else {
+				again = RegisterCancelRequest(r.Name)
+			}
 		case RequestMap:
 			if r.Port < 1 || r.Port > 65535 || r.Mode != "" {
 				t.Fatalf("accepted %q with a port out of bounds", b)
@@ -143,6 +156,8 @@ func FuzzParseNames(f *testing.F) {
 	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[],"zone":""}`))
 	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"link","port":8080,"served":true,"certificate":"none","unlisted":false}]}`))
 	f.Add([]byte(`{"refused":"no answer"}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"link","port":8080,"served":true,"certificate":"none","request":"` + sampleID + `"}]}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"link","port":8080,"served":true,"certificate":"none","request":"ABC"}]}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		n, err := ParseNames(b)
 		if err != nil {
