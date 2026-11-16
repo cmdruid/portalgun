@@ -59,7 +59,7 @@ func commandDocs() []cmdDoc {
 			"revoke <portal> --keys | --links | --all",
 		}},
 		{"requests", groupDaily, "requests [<gateway>]", []string{"requests [<gateway>]"}},
-		{"approve", groupDaily, "approve <machine>/<id>", []string{"approve <machine>/<id> [--yes]"}},
+		{"approve", groupDaily, "approve <machine>/<id>", []string{"approve <machine>/<id> [--yes] [--key-max-ttl <duration>|<days>d]"}},
 		{"dismiss", groupDaily, "dismiss <machine>/<id>", []string{"dismiss <machine>/<id>"}},
 		{"status", groupCare, "status [<gateway>]", []string{"status [<gateway>]"}},
 		{"check", groupCare, "check", []string{"check [--notify <program>]"}},
