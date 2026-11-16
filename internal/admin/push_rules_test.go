@@ -16,15 +16,17 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// acceptAll answers every push as accepted, stating formats.
-func acceptAll(formats ...int) Transport {
+// acceptAll answers every push as accepted, stating formats as a red of
+// another version would (written over the one list an answer may state).
+func acceptAll(formats string) Transport {
 	return transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
-		a := push.Answer{Format: push.Format, Formats: formats, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
-		return a.Marshal()
+		a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
+		b, err := a.Marshal()
+		return []byte(strings.Replace(string(b), `"formats":[3]`, `"formats":`+formats, 1)), err
 	})
 }
 
-// Proves SPEC §9: a push that red's stated formats would stop is recorded as a push that did not go through: an accepted answer whose formats leave out the file's own is no usable answer, its formats are not stored, and the next push is signed.
+// Proves SPEC §6 ("Proposed for phase N"): an answer from a red of phase M (formats [1,2]) is recorded as a push that did not go through: it is no usable answer, its formats are not stored, and the next push to a red of this version is signed and accepted.
 func TestRedFormatsAreAdvice(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -35,7 +37,7 @@ func TestRedFormatsAreAdvice(t *testing.T) {
 		before = red.Formats
 	})
 	real := f.tr.inner
-	f.tr.inner = acceptAll(2, 3)
+	f.tr.inner = acceptAll("[1,2]")
 	r := f.run("push")
 	if r.code != exitPending || !strings.Contains(r.out, "the gateway gave no usable answer") {
 		t.Fatalf("exit %d\n%s", r.code, r.all())
@@ -44,7 +46,7 @@ func TestRedFormatsAreAdvice(t *testing.T) {
 		red, _ := reg.GetRed("r1")
 		p, _ := reg.GetPush("r1")
 		// The formats stored are still those of the last usable answer.
-		if !slices.Equal(red.Formats, before) || slices.Contains(red.Formats, 3) || p.Outcome != registry.OutcomeNoAnswer {
+		if !slices.Equal(red.Formats, before) || slices.Contains(red.Formats, 2) || p.Outcome != registry.OutcomeNoAnswer {
 			t.Fatalf("formats %v, outcome %s", red.Formats, p.Outcome)
 		}
 	})
@@ -52,7 +54,7 @@ func TestRedFormatsAreAdvice(t *testing.T) {
 	f.must(exitOK, "push")
 }
 
-// Proves SPEC §9: a registry that holds formats from red that leave out the one this program writes still signs and pushes: red's formats are advice, never a reason to stop.
+// Proves SPEC §6 ("Proposed for phase N"): a registry that holds formats from red that leave out the one this program writes still signs and pushes: what the registry stores of red's formats is not read.
 func TestStoredFormatsDoNotStopSigning(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -132,14 +134,14 @@ func TestSerialsInABurst(t *testing.T) {
 			rand.Read(fp)
 			p := pairing.Pair{
 				Format: pairing.Format, PortalKey: signed.EncodeText(pub), CertificateKey: signed.EncodeText(fp),
-				Authority: testAuthority, Account: f.nextAccount(), Formats: []int{1},
+				Authority: testAuthority, Account: f.nextAccount(), Formats: []int{pairing.GrantFormat},
 			}
 			if err := reg.AddBlueAt(fmt.Sprintf("b%d", i), "r1", p, f.clk.Now().Unix()); err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
-	f.tr.inner = acceptAll(1)
+	f.tr.inner = acceptAll("[3]")
 	for range pushes {
 		f.must(exitOK, "push")
 	}

@@ -30,8 +30,8 @@ func worstStatic(n int) []string {
 func worstGrant(t testing.TB, n int) *Grant {
 	t.Helper()
 	g := &Grant{
-		Format: 1, OldestFormat: 1, Portal: "alpha", PortalKey: newKeyText(t),
-		Tunnel: "tunnel." + worstZone(), Serial: 7, Signed: 1000, Expires: 2000,
+		Format: Format, Portal: "alpha", PortalKey: newKeyText(t),
+		Tunnel: "tunnel." + worstZone(), Serial: 7, Signed: 1000, Expires: 2000, CredentialsUntil: 2000,
 		Wildcard: worstWildcard(),
 		Entries:  []Entry{},
 	}
@@ -49,12 +49,12 @@ func worstReport(t testing.TB, n int) *Report {
 	t.Helper()
 	const big = int64(9223372036854775807)
 	r := &Report{
-		Format: 1, PortalKey: newKeyText(t), Time: big, StateCreated: big,
+		Format: Format, PortalKey: newKeyText(t), Time: big, StateCreated: big,
 		Grant:       &Held{Serial: big, Hash: Hash([]byte("a grant"))},
 		Statement:   &Held{Serial: big, Hash: Hash([]byte("a statement"))},
 		LastRefusal: &Refusal{What: "statement", Serial: big, Reason: strings.Repeat("r", 100), Time: big},
 		Counts:      Counts{GrantsRefused: 1<<64 - 1, Displacements: 1<<64 - 1, Alarms: 1<<64 - 1},
-		Links:       []LinkUse{}, LinksFrom: big, Certificates: []Certificate{}, Requests: []Request{},
+		Links:       []LinkUse{}, LinksFrom: big, Certificates: []Certificate{},
 		Served: []Served{},
 	}
 	for i := range MaxCredentials {
@@ -68,14 +68,9 @@ func worstReport(t testing.TB, n int) *Report {
 		// A socket path of MaxSocketPath bytes, and the longest words.
 		sock := "/" + strings.Repeat("s", MaxSocketPath-1)
 		sock = sock[:128] + "/" + sock[129:]
-		r.Served = append(r.Served, Served{Name: name, To: Destination{Kind: DestSocket, Socket: sock},
-			Path: WordOwnDirectory, Connect: WordOwnDirectory})
+		r.Served = append(r.Served, Served{Name: name, Socket: sock, Path: WordOwnDirectory, Connect: WordOwnDirectory})
 	}
 	r.Certificates = append(r.Certificates, cert(worstWildcard()+"."+worstZone(), true))
-	for i := 0; i < 16; i++ {
-		r.Requests = append(r.Requests, Request{ID: hexID(i + 1), Name: worstStatic(1)[0], Port: 65535, Mode: ModeLink,
-			Made: big})
-	}
 	slices.SortFunc(r.Certificates, func(a, b Certificate) int {
 		if c := strings.Compare(a.Name, b.Name); c != 0 {
 			return c
@@ -92,9 +87,9 @@ func worstReport(t testing.TB, n int) *Report {
 	return r
 }
 
-// Proves SPEC §8 ("The most names a machine holds"): the largest valid report
-// for a grant of MaxNames static names, every name and field at its largest,
-// fits in nine tenths of MaxReport.
+// Proves SPEC §8 ("The most names a machine holds"): the largest valid
+// format-3 report for a grant of MaxNames static names, every name and field
+// at its largest, fits in nine tenths of MaxReport.
 func TestWorstReportFitsAtMaxNames(t *testing.T) {
 	r := worstReport(t, MaxNames)
 	if err := r.Validate(); err != nil {
@@ -104,12 +99,12 @@ func TestWorstReportFitsAtMaxNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
+	t.Logf("worst report for %d names: %d bytes", MaxNames, len(out))
 	if len(out) > MaxReport*9/10 {
 		t.Fatalf("report is %d bytes; more than nine tenths of %d", len(out), MaxReport)
 	}
-	if MaxNames > MaxServed {
-		t.Fatalf("MaxNames is more than MaxServed")
-	}
+	r.Served = append(r.Served, Served{Name: "zz." + worstZone(), Port: 1})
+	wantRefusal(t, r.Validate(), false, ruleServedMany)
 	if _, err := ParseReport(out); err != nil {
 		t.Fatalf("ParseReport: %v", err)
 	}

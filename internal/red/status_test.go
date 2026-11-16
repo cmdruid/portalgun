@@ -89,8 +89,8 @@ func (h *host) settle() {
 func reportEnv(t testing.TB, signer *testPortal, about string, when int64) []byte {
 	t.Helper()
 	r := &grant.Report{
-		Format: 1, PortalKey: about, Time: when, StateCreated: 1,
-		Certificates: []grant.Certificate{}, Links: []grant.LinkUse{}, Requests: []grant.Request{}, Served: []grant.Served{},
+		Format: grant.Format, PortalKey: about, Time: when, StateCreated: 1,
+		Certificates: []grant.Certificate{}, Links: []grant.LinkUse{}, Served: []grant.Served{},
 	}
 	payload, err := r.Marshal()
 	if err != nil {

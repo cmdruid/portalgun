@@ -131,7 +131,7 @@ func TestReportServedUnderWildcard(t *testing.T) {
 	r := w.waitReport("the names reported", func(r *grant.Report) bool { return len(r.Served) == 2 })
 	var got []string
 	for _, s := range r.Served {
-		got = append(got, s.Name+":"+itoa(s.To.Port))
+		got = append(got, s.Name+":"+itoa(s.Port))
 	}
 	want := []string{fixedOpen + ":" + itoa(w.fixedPort), fixedLink + ":" + itoa(w.fixedPort)}
 	if !slices.Equal(got, want) {

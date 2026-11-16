@@ -102,7 +102,7 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	}
 	doors := 0
 	for _, e := range g.Entries {
-		if e.Door {
+		if e.Unlisted {
 			doors++
 		}
 	}
@@ -164,7 +164,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// And a new machine cannot be paired with an account that is a wildcard's.
-	pair := pairing.Pair{Format: pairing.Format, Authority: wildAuthority, Account: wildAcct1, Formats: []int{1}}
+	pair := pairing.Pair{Format: pairing.Format, Authority: wildAuthority, Account: wildAcct1, Formats: []int{pairing.GrantFormat}}
 	f.withReg(func(r *registry.Registry) {
 		p, _ := f.pairString()
 		np, err := pairing.ParsePair(p)

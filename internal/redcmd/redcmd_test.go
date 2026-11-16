@@ -288,7 +288,7 @@ func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []by
 	// the machine's (SPEC §10).
 	now := time.Now().Unix()
 	expires := now + 30*24*3600
-	st, err := (&grant.Statement{Format: 1, Tunnel: "tunnel." + zoneName, TunnelKey: redKey.String(), Serial: 1, Signed: now, Expires: expires}).Marshal()
+	st, err := (&grant.Statement{Format: grant.Format, Tunnel: "tunnel." + zoneName, TunnelKey: redKey.String(), Serial: 1, Signed: now, Expires: expires}).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,8 +305,8 @@ func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []by
 		t.Fatal(err)
 	}
 	g, err := (&grant.Grant{
-		Format: 1, OldestFormat: 1, Portal: "p", PortalKey: ps.Public().String(),
-		Tunnel: "tunnel." + zoneName, Serial: 1, Signed: now, Expires: expires,
+		Format: grant.Format, Portal: "p", PortalKey: ps.Public().String(),
+		Tunnel: "tunnel." + zoneName, Serial: 1, Signed: now, Expires: expires, CredentialsUntil: grant.CredentialsUntil(now, expires),
 		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: "a." + zoneName, Mode: grant.ModeOpen, Port: 8080}},
 	}).Marshal()
 	if err != nil {

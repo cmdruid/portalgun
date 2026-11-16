@@ -82,9 +82,6 @@ func checkPair(p pairing.Pair) error {
 	if err := p.Validate(); err != nil {
 		return invalid("the pairing fields do not pass pairing.Pair.Validate")
 	}
-	if !signsFormat(p.Formats) {
-		return invalid("the machine must accept a format this program signs")
-	}
 	return nil
 }
 
@@ -115,8 +112,8 @@ func (t *tx) pairTaken(p pairing.Pair, except string) error {
 // is set.
 //
 // Refused: ErrInvalid for a name that is not one label, a pair that fails
-// pairing.Pair.Validate, or a pair whose formats include none that this
-// program signs (grant.OldestFormat to grant.Format); ErrNotFound if the red
+// pairing.Pair.Validate (which takes the grant formats [3] alone);
+// ErrNotFound if the red
 // machine is not registered; ErrExists if a blue of that name (under any
 // red) is registered or another blue has the machine key, the
 // certificate key or the account.

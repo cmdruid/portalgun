@@ -257,7 +257,7 @@ func TestSocketServedAndReported(t *testing.T) {
 	f.sendGrant(socketEntry(sockName, s.path("svc")))
 	f.waitServing(sockName)
 	f.waitReport("the walk's word", func(r *grant.Report) bool {
-		return len(r.Served) == 1 && r.Served[0].To.Socket == s.path("svc") && r.Served[0].Path == grant.WordOK && r.Served[0].Connect == ""
+		return len(r.Served) == 1 && r.Served[0].Socket == s.path("svc") && r.Served[0].Path == grant.WordOK && r.Served[0].Connect == ""
 	})
 	resp, body := get(t, f.client(sockName, false), "https://"+sockName+"/", nil)
 	if resp.StatusCode != http.StatusOK || body != "on a socket" || svc.get() != 1 {

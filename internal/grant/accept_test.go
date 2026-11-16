@@ -12,7 +12,7 @@ import (
 
 var allAcceptErrors = []error{
 	ErrLifetime, ErrFuture, ErrExpired, ErrSerialAhead, ErrSerialLower,
-	ErrSerialReused, ErrFormatRetired,
+	ErrSerialReused,
 }
 
 // acceptCase is one row: the numbers of a grant or statement, what is held,
@@ -20,7 +20,6 @@ var allAcceptErrors = []error{
 type acceptCase struct {
 	name                    string
 	serial, signed, expires int64
-	format, oldest          int
 	held                    Accepted
 	noHeld                  bool
 	now                     int64
@@ -40,12 +39,6 @@ func acceptRows() []acceptCase {
 		}
 		if c.expires == 0 {
 			c.expires = tNow + 1000
-		}
-		if c.format == 0 {
-			c.format = 1
-		}
-		if c.oldest == 0 {
-			c.oldest = 1
 		}
 		if c.now == 0 {
 			c.now = tNow
@@ -80,18 +73,12 @@ func acceptRows() []acceptCase {
 		ok(acceptCase{name: "serial reused", serial: 100, want: ErrSerialReused}),
 		// Proves SPEC §4: a held value of nothing accepts any serial.
 		ok(acceptCase{name: "nothing held", serial: 1, noHeld: true}),
-		// Proves SPEC §4: a format below the oldest held is refused.
-		ok(acceptCase{name: "format retired", format: 1, held: Accepted{Serial: 100, Hash: "x", OldestFormat: 2}, want: ErrFormatRetired}),
-		// Proves SPEC §4: a format equal to the oldest held is accepted.
-		ok(acceptCase{name: "format equals oldest", format: 1, held: Accepted{Serial: 100, Hash: "x", OldestFormat: 1}}),
 		// Proves SPEC §4: the first failing check names the refusal (lifetime before expiry).
 		ok(acceptCase{name: "lifetime and expired", signed: tNow - MaxLifetime - 100, expires: tNow - 5, want: ErrLifetime}),
 		// Proves SPEC §4: the first failing check names the refusal (future before serial ahead).
 		ok(acceptCase{name: "future and serial ahead", signed: tNow + 500, serial: tNow + 2*SerialAhead, want: ErrFuture}),
 		// Proves SPEC §4: the first failing check names the refusal (expired before serial lower).
 		ok(acceptCase{name: "expired and lower", expires: tNow - 1, serial: 5, want: ErrExpired}),
-		// Proves SPEC §4: the first failing check names the refusal (lower before format).
-		ok(acceptCase{name: "lower and retired", serial: 5, held: Accepted{Serial: 100, Hash: "x", OldestFormat: 2}, want: ErrSerialLower}),
 		// Proves SPEC §4: extreme numbers do not overflow the lifetime check.
 		ok(acceptCase{name: "extreme lifetime", signed: math.MinInt64, expires: math.MaxInt64, want: ErrLifetime}),
 		// Proves SPEC §4: extreme numbers do not overflow the future check.
@@ -118,13 +105,12 @@ func checkResult(t *testing.T, name string, got Accepted, err error, held Accept
 func TestAcceptGrantTable(t *testing.T) {
 	for _, c := range acceptRows() {
 		g := validGrant(t)
-		g.Serial, g.Signed, g.Expires, g.Format, g.OldestFormat = c.serial, c.signed, c.expires, c.format, c.oldest
+		g.Serial, g.Signed, g.Expires = c.serial, c.signed, c.expires
 		payload := []byte("payload-" + c.name)
 		got, err := AcceptGrant(g, payload, c.held, c.now)
 		checkResult(t, c.name, got, err, c.held, c.want)
 		if c.want == nil {
-			wantOld := max(c.held.OldestFormat, c.oldest)
-			if got.Serial != c.serial || got.Hash != Hash(payload) || got.OldestFormat != wantOld {
+			if got.Serial != c.serial || got.Hash != Hash(payload) {
 				t.Fatalf("%s: accepted %+v", c.name, got)
 			}
 		}
@@ -133,40 +119,23 @@ func TestAcceptGrantTable(t *testing.T) {
 
 func TestAcceptStatementTable(t *testing.T) {
 	for _, c := range acceptRows() {
-		if c.want == ErrFormatRetired || c.name == "format equals oldest" {
-			continue // statements have no format check
-		}
 		want := c.want
-		if c.name == "lower and retired" {
-			want = ErrSerialLower
-		}
 		s := validStatement(t)
 		s.Serial, s.Signed, s.Expires = c.serial, c.signed, c.expires
 		payload := []byte("payload-" + c.name)
 		got, err := AcceptStatement(s, payload, c.held, c.now)
 		checkResult(t, c.name, got, err, c.held, want)
 		if want == nil {
-			if got.Serial != c.serial || got.Hash != Hash(payload) || got.OldestFormat != c.held.OldestFormat {
+			if got.Serial != c.serial || got.Hash != Hash(payload) {
 				t.Fatalf("%s: accepted %+v", c.name, got)
 			}
 		}
 	}
 }
 
-// Proves SPEC §4: a statement has no format, so the held oldest format does not refuse it.
-func TestAcceptStatementIgnoresFormat(t *testing.T) {
-	s := validStatement(t)
-	s.Serial, s.Signed, s.Expires = 101, tNow-10, tNow+1000
-	held := Accepted{Serial: 100, Hash: "x"}
-	got, err := AcceptStatement(s, []byte("p"), held, tNow)
-	if err != nil || got.OldestFormat != 0 {
-		t.Fatalf("got %+v, %v", got, err)
-	}
-}
-
 // Proves SPEC §4: a nil grant or statement is refused as expired, never a panic.
 func TestAcceptNil(t *testing.T) {
-	held := Accepted{Serial: 5, Hash: "h", OldestFormat: 1}
+	held := Accepted{Serial: 5, Hash: "h"}
 	got, err := AcceptGrant(nil, nil, held, tNow)
 	checkResult(t, "nil grant", got, err, held, ErrExpired)
 	got, err = AcceptStatement(nil, nil, held, tNow)
@@ -176,12 +145,12 @@ func TestAcceptNil(t *testing.T) {
 // Proves SPEC §4: the same grant or statement again is accepted and changes nothing.
 func TestAcceptSameObject(t *testing.T) {
 	g := validGrant(t)
-	g.Serial, g.Signed, g.Expires = 50, tNow-10, tNow+1000
+	g.Serial, g.Signed, g.Expires, g.CredentialsUntil = 50, tNow-10, tNow+1000, tNow+1000
 	payload, err := g.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	held := Accepted{Serial: 50, Hash: Hash(payload), OldestFormat: 1}
+	held := Accepted{Serial: 50, Hash: Hash(payload)}
 	got, err := AcceptGrant(g, payload, held, tNow)
 	if err != nil || got != held {
 		t.Fatalf("got %+v, %v; want %+v", got, err, held)
@@ -202,12 +171,12 @@ func TestAcceptSameObject(t *testing.T) {
 // Proves SPEC §4: the same serial with a payload differing by one field is refused.
 func TestAcceptSameSerialDifferentObject(t *testing.T) {
 	g := validGrant(t)
-	g.Serial, g.Signed, g.Expires = 50, tNow-10, tNow+1000
+	g.Serial, g.Signed, g.Expires, g.CredentialsUntil = 50, tNow-10, tNow+1000, tNow+1000
 	payload, err := g.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	held := Accepted{Serial: 50, Hash: Hash(payload), OldestFormat: 1}
+	held := Accepted{Serial: 50, Hash: Hash(payload)}
 	g2 := *g
 	g2.Portal = "beta"
 	p2, err := g2.Marshal()
@@ -236,7 +205,7 @@ func TestAcceptSameSerialDifferentObject(t *testing.T) {
 
 // Proves SPEC §4: a higher serial replaces what is held.
 func TestAcceptHigherReplaces(t *testing.T) {
-	held := Accepted{Serial: 10, Hash: "old", OldestFormat: 1}
+	held := Accepted{Serial: 10, Hash: "old"}
 	payload := []byte("new payload")
 	g := validGrant(t)
 	g.Serial, g.Signed, g.Expires = 11, tNow-10, tNow+1000
@@ -249,33 +218,6 @@ func TestAcceptHigherReplaces(t *testing.T) {
 	sa, se := AcceptStatement(s, payload, held, tNow)
 	if se != nil || sa.Serial != 11 || sa.Hash != Hash(payload) {
 		t.Fatalf("statement: %+v, %v", sa, se)
-	}
-}
-
-// Proves SPEC §4: the oldest format only rises.
-func TestAcceptOldestFormatRises(t *testing.T) {
-	for _, c := range []struct {
-		heldOldest int
-		want       error
-		wantOldest int
-	}{{0, nil, 1}, {1, nil, 1}, {2, ErrFormatRetired, 2}} {
-		g := validGrant(t)
-		g.Serial, g.Signed, g.Expires, g.Format, g.OldestFormat = 11, tNow-10, tNow+1000, 1, 1
-		held := Accepted{Serial: 10, Hash: "h", OldestFormat: c.heldOldest}
-		got, err := AcceptGrant(g, []byte("p"), held, tNow)
-		if c.want != nil {
-			checkResult(t, "retired", got, err, held, c.want)
-			continue
-		}
-		if err != nil || got.OldestFormat != c.wantOldest {
-			t.Fatalf("held %d: %+v, %v", c.heldOldest, got, err)
-		}
-	}
-	g := validGrant(t)
-	g.Serial, g.Signed, g.Expires, g.Format, g.OldestFormat = 11, tNow-10, tNow+1000, 1, 0
-	got, err := AcceptGrant(g, []byte("p"), Accepted{Serial: 10, OldestFormat: 1}, tNow)
-	if err != nil || got.OldestFormat != 1 {
-		t.Fatalf("lowered: %+v, %v", got, err)
 	}
 }
 
@@ -297,8 +239,8 @@ func TestAcceptErrorTexts(t *testing.T) {
 		}
 		seen[text] = true
 	}
-	if len(seen) != 7 {
-		t.Fatalf("want 7 texts, got %d", len(seen))
+	if len(seen) != 6 {
+		t.Fatalf("want 6 texts, got %d", len(seen))
 	}
 }
 

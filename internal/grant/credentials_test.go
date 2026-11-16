@@ -1,7 +1,6 @@
 package grant
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"strings"
@@ -21,14 +20,14 @@ const (
 	credExpires = credSigned + 30*24*3600
 )
 
-// credGrant is a valid format-2 grant that lists credentials: a key name
+// credGrant is a valid grant that lists credentials: a key name
 // with two keys, a link name with two links, and a name with both ways in
 // holding one of each.
 func credGrant(t testing.TB) *Grant {
 	t.Helper()
 	route := &Route{Path: "/hook", Methods: []string{"POST"}, MaxBody: 1024}
 	return &Grant{
-		Format: 2, OldestFormat: 1, Portal: "alpha", PortalKey: newKeyText(t),
+		Format: Format, Portal: "alpha", PortalKey: newKeyText(t),
 		Tunnel: "tunnel.example.test", Serial: 9, Signed: credSigned, Expires: credExpires,
 		CredentialsUntil: CredentialsUntil(credSigned, credExpires),
 		Entries: []Entry{
@@ -51,8 +50,7 @@ func credGrant(t testing.TB) *Grant {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): a grant lists keys and links with
-// credentials_until, writes them in one spelling and reads them back, and
-// needs format 2 to carry them.
+// credentials_until, writes them in one spelling and reads them back.
 func TestCredentialsRoundTrip(t *testing.T) {
 	g := credGrant(t)
 	p, err := g.Marshal()
@@ -78,24 +76,6 @@ func TestCredentialsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	equalBytes(t, p, again)
-	if g.LowestFormat() != 2 {
-		t.Fatalf("lowest format %d; want 2", g.LowestFormat())
-	}
-	only := validGrant(t)
-	only.Expires = credExpires
-	only.CredentialsUntil = credSigned
-	only.Signed = credSigned - 10
-	if only.LowestFormat() != 2 {
-		t.Fatal("credentials_until alone does not need format 2")
-	}
-	none := credGrant(t)
-	none.CredentialsUntil = 0
-	for i := range none.Entries {
-		none.Entries[i].Keys, none.Entries[i].Links = nil, nil
-	}
-	if p, err := none.MarshalAs(1); err != nil || bytes.Contains(p, []byte("credentials_until")) {
-		t.Fatalf("a grant without credentials is not format 1: %v", err)
-	}
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): credentials_until is the earlier
@@ -198,15 +178,6 @@ func TestCredentialsRefusals(t *testing.T) {
 		mutate func(g *Grant)
 		rule   string
 	}{
-		// Proves SPEC §6 ("Proposed for phase N"): a format-1 grant lists no credential.
-		{"keys in format 1", func(g *Grant) { g.Format = 1 }, ruleCredentialsOld},
-		// Proves SPEC §6 ("Proposed for phase N"): a format-1 grant has no credentials_until.
-		{"credentials_until in format 1", func(g *Grant) {
-			g.Format = 1
-			for i := range g.Entries {
-				g.Entries[i].Keys, g.Entries[i].Links = nil, nil
-			}
-		}, ruleCredentialsOld},
 		// Proves SPEC §6 ("Proposed for phase N"): credentials_until is after signed.
 		{"credentials_until at signed", func(g *Grant) { g.CredentialsUntil = g.Signed }, ruleCredentialsUntil},
 		// Proves SPEC §6 ("Proposed for phase N"): credentials_until is at most expires.
@@ -218,8 +189,14 @@ func TestCredentialsRefusals(t *testing.T) {
 		{"credentials_until past seven days", func(g *Grant) { g.CredentialsUntil = g.Signed + CredentialWindow + 1 }, ruleCredentialsUntil},
 		// Proves SPEC §6 ("Proposed for phase N"): credentials_until is not negative.
 		{"credentials_until negative", func(g *Grant) { g.CredentialsUntil = -1 }, ruleCredentialsUntil},
-		// Proves SPEC §6 ("Proposed for phase N"): a grant that lists credentials has credentials_until.
-		{"keys without credentials_until", func(g *Grant) { g.CredentialsUntil = 0 }, ruleCredentialsNoWindow},
+		// Proves SPEC §6 ("Proposed for phase N"): every grant has credentials_until, with credentials or without.
+		{"keys without credentials_until", func(g *Grant) { g.CredentialsUntil = 0 }, ruleCredentialsUntil},
+		{"no credentials and no credentials_until", func(g *Grant) {
+			g.CredentialsUntil = 0
+			for i := range g.Entries {
+				g.Entries[i].Keys, g.Entries[i].Links = nil, nil
+			}
+		}, ruleCredentialsUntil},
 		// Proves SPEC §6 ("Proposed for phase N"): keys only on a name whose mode has key.
 		{"keys on a link name", func(g *Grant) { g.Entries[3].Keys = []Key{{ID: hexID(50), Hash: credHash(50)}} }, ruleKeysPlace},
 		// Proves SPEC §6 ("Proposed for phase N"): no credential on a public portal.
@@ -339,7 +316,7 @@ func strayBit(c byte) string {
 func worstCredGrant(t testing.TB) *Grant {
 	t.Helper()
 	g := worstGrant(t, MaxNames)
-	g.Format = 2
+	g.WildcardIssuer = "https://" + strings.Repeat("a", 500)
 	g.Serial, g.Signed = 9_000_000_000_000_000_000, 9_000_000_000_000_000_000
 	g.Expires = g.Signed + 30*24*3600
 	g.CredentialsUntil = CredentialsUntil(g.Signed, g.Expires)
@@ -349,8 +326,11 @@ func worstCredGrant(t testing.TB) *Grant {
 	left := MaxCredentials
 	for i := range g.Entries {
 		e := &g.Entries[i]
+		// Unlisted portals under the wildcard: names of 253 bytes as long as
+		// a static one's, and the "unlisted" field besides.
+		label := strings.Repeat("a", 24) + string(rune('a'+i/26)) + string(rune('a'+i%26))
+		e.Kind, e.Name, e.Unlisted = KindFixed, label+"."+worstWildcard()+"."+worstZone(), true
 		e.Mode, e.Port, e.Socket = ModeLinkKey, 0, sock
-		e.KeyMaxTTL = MaxKeyTTL
 		e.Route = &Route{Path: route, Methods: append([]string(nil), routeMethods...), MaxBody: MaxRouteBody}
 		for j := 0; j < MaxLinksPerPortal && left > 0; j++ {
 			k := i*100 + j

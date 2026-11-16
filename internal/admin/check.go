@@ -216,13 +216,17 @@ func (r *runner) cmdStatus(reds []registry.Red) int {
 }
 
 // issuedWord says whether a held grant or statement is one the registry
-// issued, and the newest.
+// issued, and the newest; when it is not the newest, it names the serial of
+// the newest the registry issued.
 func issuedWord(list []registry.Issued, h grant.Held) string {
-	switch i := findIssued(list, h); {
+	i := findIssued(list, h)
+	switch {
 	case i == 0:
 		return "the newest issued"
 	case i > 0:
-		return "issued, but not the newest"
+		return fmt.Sprintf("issued, but not the newest (serial %d)", list[0].Held.Serial)
+	case len(list) > 0:
+		return fmt.Sprintf("never issued by the registry (the newest issued is serial %d)", list[0].Held.Serial)
 	}
 	return "never issued by the registry"
 }
@@ -255,9 +259,12 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	}
 	r.say("machine %s: newest report made %s, seen %s, state created %s", name,
 		rfc3339(rep.Time), rfc3339(p.seen), rfc3339(rep.StateCreated))
-	if rep.Grant == nil {
+	switch {
+	case rep.Grant == nil && len(issued) > 0:
+		r.say("machine %s: holds no grant; the newest issued is serial %d", name, issued[0].Held.Serial)
+	case rep.Grant == nil:
 		r.say("machine %s: holds no grant", name)
-	} else {
+	default:
 		r.say("machine %s: holds grant serial %d, %s", name, rep.Grant.Serial, issuedWord(issued, *rep.Grant))
 	}
 	if rep.Statement == nil {
@@ -288,9 +295,9 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	// fixed words, all in name order. shown cleans them again, so
 	// nothing from the report is printed raw.
 	for _, v := range rep.Served {
-		line := fmt.Sprintf("machine %s: serves %s: %s %d", name, shown(v.Name), shown(v.To.Kind), v.To.Port)
-		if v.To.Kind == grant.DestSocket {
-			line = fmt.Sprintf("machine %s: serves %s: socket %s", name, shown(v.Name), shown(v.To.Socket))
+		line := fmt.Sprintf("machine %s: serves %s: port %d", name, shown(v.Name), v.Port)
+		if v.Socket != "" {
+			line = fmt.Sprintf("machine %s: serves %s: socket %s", name, shown(v.Name), shown(v.Socket))
 		}
 		if v.Path != "" {
 			line += ", path " + shown(v.Path)

@@ -84,7 +84,7 @@ type LeftOut struct {
 
 // Answer is red's answer to a push, as JSON in its one accepted spelling:
 //
-//	{"format":1,"formats":[1],"file":"<43 chars>","result":"accepted",
+//	{"format":1,"formats":[3],"file":"<43 chars>","result":"accepted",
 //	 "reason":"","held":"<43 chars>","left_out":[{"index":2,"reason":"signature"}]}
 //
 // (on one line) with those fields in that order and no other bytes. Admin
@@ -93,9 +93,9 @@ type LeftOut struct {
 type Answer struct {
 	// Format is the format of this answer, always Format.
 	Format int `json:"format"`
-	// Formats are the grant formats red supports: one, or two that follow
-	// each other, ascending. Sign grants in a format that is in this list
-	// and in the machine's.
+	// Formats are the grant formats red reads: exactly [grant.Format]. An
+	// answer stating any other list is not read (ErrInvalid): a red that
+	// reads another format is of another version.
 	Formats []int `json:"formats"`
 	// File is the SHA-256 of the file the answer is about, as
 	// signed.EncodeText writes it (43 characters). See FileHash: compare it
@@ -127,15 +127,9 @@ func FileHash(file []byte) string {
 	return signed.EncodeText(sum[:])
 }
 
-// SupportedFormats returns the grant formats this program reads, from
-// grant.OldestFormat to grant.NewestFormat: the ones red states in its
-// answers, one format or two that follow each other (Answer.Validate).
-func SupportedFormats() []int {
-	if grant.OldestFormat == grant.NewestFormat {
-		return []int{grant.NewestFormat}
-	}
-	return []int{grant.OldestFormat, grant.NewestFormat}
-}
+// SupportedFormats returns the grant formats red reads, as its answers
+// state them: grant.Format alone.
+func SupportedFormats() []int { return []int{grant.Format} }
 
 // NewRefused returns the answer for a whole file refused for reason (one of
 // the Reason* constants), while red holds the statement whose hash is held
@@ -236,8 +230,8 @@ func validGrantReason(s string) bool {
 	return false
 }
 
-// Validate checks a: Format is Format (ErrFormat); Formats holds one number
-// from 1, or two from 1 where the second follows the first; File is 43
+// Validate checks a: Format is Format (ErrFormat); Formats is exactly
+// [grant.Format]; File is 43
 // characters of base64url for 32 bytes; Held is the empty string or such a
 // hash, and not empty for Accepted; Result is Accepted or Refused;
 // Reason is a file reason for Refused and empty for Accepted; LeftOut is not
@@ -247,16 +241,7 @@ func (a *Answer) Validate() error {
 	if a.Format != Format {
 		return ErrFormat
 	}
-	switch len(a.Formats) {
-	case 1:
-		if a.Formats[0] < 1 {
-			return ErrInvalid
-		}
-	case 2:
-		if a.Formats[0] < 1 || a.Formats[1] != a.Formats[0]+1 {
-			return ErrInvalid
-		}
-	default:
+	if len(a.Formats) != 1 || a.Formats[0] != grant.Format {
 		return ErrInvalid
 	}
 	if h, ok := signed.DecodeText(a.File); !ok || len(h) != sha256.Size {

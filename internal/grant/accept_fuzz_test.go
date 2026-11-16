@@ -9,27 +9,27 @@ import (
 func FuzzAcceptGrant(f *testing.F) {
 	m := int64(math.MaxInt64)
 	n := int64(math.MinInt64)
-	f.Add(int64(101), int64(990), int64(2000), int64(100), int64(1000), 1, 1, false)
-	f.Add(int64(100), int64(990), int64(2000), int64(100), int64(1000), 1, 0, true)
-	f.Add(int64(1), int64(0), int64(MaxLifetime), int64(0), int64(0), 1, 1, false)
-	f.Add(int64(1), int64(0), int64(MaxLifetime+1), int64(0), int64(0), 1, 1, false)
-	f.Add(int64(1), int64(FutureSkew), int64(500), int64(0), int64(0), 1, 1, false)
-	f.Add(int64(SerialAhead), int64(0), int64(500), int64(0), int64(0), 1, 1, false)
-	f.Add(int64(SerialAhead+1), int64(0), int64(500), int64(0), int64(0), 1, 1, false)
+	f.Add(int64(101), int64(990), int64(2000), int64(100), int64(1000), false)
+	f.Add(int64(100), int64(990), int64(2000), int64(100), int64(1000), true)
+	f.Add(int64(1), int64(0), int64(MaxLifetime), int64(0), int64(0), false)
+	f.Add(int64(1), int64(0), int64(MaxLifetime+1), int64(0), int64(0), false)
+	f.Add(int64(1), int64(FutureSkew), int64(500), int64(0), int64(0), false)
+	f.Add(int64(SerialAhead), int64(0), int64(500), int64(0), int64(0), false)
+	f.Add(int64(SerialAhead+1), int64(0), int64(500), int64(0), int64(0), false)
 	for _, v := range []int64{m, n} {
-		f.Add(v, int64(5), int64(500), int64(1), int64(10), 1, 1, true)
-		f.Add(int64(5), v, int64(500), int64(1), int64(10), 1, 1, true)
-		f.Add(int64(5), int64(5), v, int64(1), int64(10), 1, 1, true)
-		f.Add(int64(5), int64(5), int64(500), v, int64(10), 1, 1, true)
-		f.Add(int64(5), int64(5), int64(500), int64(1), v, 1, 1, true)
+		f.Add(v, int64(5), int64(500), int64(1), int64(10), true)
+		f.Add(int64(5), v, int64(500), int64(1), int64(10), true)
+		f.Add(int64(5), int64(5), v, int64(1), int64(10), true)
+		f.Add(int64(5), int64(5), int64(500), v, int64(10), true)
+		f.Add(int64(5), int64(5), int64(500), int64(1), v, true)
 	}
-	f.Add(m, n, m, n, m, 3, 0, false)
-	f.Add(n, m, n, m, n, 0, 3, true)
+	f.Add(m, n, m, n, m, false)
+	f.Add(n, m, n, m, n, true)
 
-	f.Fuzz(func(t *testing.T, serial, signed, expires, heldSerial, now int64, format, heldOldest int, same bool) {
-		g := &Grant{Format: format, OldestFormat: 1, Serial: serial, Signed: signed, Expires: expires}
+	f.Fuzz(func(t *testing.T, serial, signed, expires, heldSerial, now int64, same bool) {
+		g := &Grant{Format: Format, Serial: serial, Signed: signed, Expires: expires}
 		payload := []byte("fuzz payload")
-		held := Accepted{Serial: heldSerial, Hash: "other", OldestFormat: heldOldest}
+		held := Accepted{Serial: heldSerial, Hash: "other"}
 		if same {
 			held.Hash = Hash(payload)
 		}

@@ -15,9 +15,6 @@ func (g *Grant) validate() error {
 	if err := checkFormat(g.Format); err != nil {
 		return err
 	}
-	if g.OldestFormat < 1 || g.OldestFormat > g.Format {
-		return invalid(ruleOldestFormat)
-	}
 	if !names.ValidLabel(g.Portal) {
 		return invalid(rulePortal)
 	}
@@ -30,6 +27,9 @@ func (g *Grant) validate() error {
 	}
 	if err := checkTimes(g.Serial, g.Signed, g.Expires); err != nil {
 		return err
+	}
+	if cu := g.CredentialsUntil; cu <= g.Signed || cu > g.Expires || cu-g.Signed > CredentialWindow {
+		return invalid(ruleCredentialsUntil)
 	}
 	if g.Wildcard == "" && g.WildcardIssuer != "" {
 		return invalid(ruleIssuerNoWild)
@@ -55,7 +55,6 @@ func (g *Grant) validate() error {
 		return invalid(ruleEntriesNil)
 	}
 	seen := make(map[string]bool)
-	requests := make(map[string]bool)
 	named := 0
 	prev := ""
 	for i := range g.Entries {
@@ -66,16 +65,10 @@ func (g *Grant) validate() error {
 			if named > MaxNames {
 				return invalid(ruleTooManyNames)
 			}
-			if err := validNamed(e, g.Format, g.Wildcard, zone, wzone); err != nil {
+			if err := validNamed(e, g.Wildcard, zone, wzone); err != nil {
 				return err
 			}
-			if e.Request != "" {
-				if requests[e.Request] {
-					return invalid(ruleEntryRequestDup)
-				}
-				requests[e.Request] = true
-			}
-			if g.WildcardIssuer != "" && e.Kind == KindFixed && !e.Door {
+			if g.WildcardIssuer != "" && e.Kind == KindFixed && !e.Unlisted {
 				return invalid(ruleIssuerDoorsOnly)
 			}
 			if i > 0 && e.Name < prev {
@@ -93,26 +86,9 @@ func (g *Grant) validate() error {
 	return g.validCredentials()
 }
 
-// validCredentials checks the credentials g lists, and its
-// CredentialsUntil (SPEC §6, "Proposed for phase N"). The entries' own
-// fields have been checked.
+// validCredentials checks the credentials g lists (SPEC §6, "Proposed for
+// phase N", N-4 to N-6). The entries' own fields have been checked.
 func (g *Grant) validCredentials() error {
-	listed := false
-	for i := range g.Entries {
-		listed = listed || g.Entries[i].Keys != nil || g.Entries[i].Links != nil
-	}
-	if g.Format < 2 {
-		if g.CredentialsUntil != 0 || listed {
-			return invalid(ruleCredentialsOld)
-		}
-		return nil
-	}
-	if cu := g.CredentialsUntil; cu != 0 && (cu <= g.Signed || cu > g.Expires || cu-g.Signed > CredentialWindow) {
-		return invalid(ruleCredentialsUntil)
-	}
-	if listed && g.CredentialsUntil == 0 {
-		return invalid(ruleCredentialsNoWindow)
-	}
 	ids, hashes := map[string]bool{}, map[string]bool{}
 	seen := func(id, hash string) error {
 		if ids[id] {
@@ -213,7 +189,7 @@ func validLinkListed(l Link, serial, signedAt int64) error {
 	return nil
 }
 
-func validNamed(e *Entry, format int, wildcard string, zone, wzone names.Name) error {
+func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	n, err := names.Parse(e.Name)
 	if err != nil {
 		if e.Kind == KindStatic {
@@ -243,47 +219,22 @@ func validNamed(e *Entry, format int, wildcard string, zone, wzone names.Name) e
 	if !e.Mode.Known() {
 		return invalid(ruleMode)
 	}
-	if e.Socket != "" {
-		if e.Port != 0 {
-			return invalid(ruleDestOne)
-		}
-		if !ValidSocketPath(e.Socket) {
-			return invalid(ruleSocketPath)
-		}
-	} else if e.Port < 1 || e.Port > 65535 {
+	switch {
+	case (e.Socket != "") == (e.Port != 0):
+		return invalid(ruleDestOne)
+	case e.Socket != "" && !ValidSocketPath(e.Socket):
+		return invalid(ruleSocketPath)
+	case e.Socket == "" && (e.Port < 1 || e.Port > 65535):
 		return invalid(rulePort)
 	}
-	if err := validKeyFields(e); err != nil {
+	if err := CheckRoute(e.Mode, e.Route); err != nil {
 		return err
 	}
-	if e.Door && (e.Kind != KindFixed || !isDoorName(e.Name)) {
+	if e.Unlisted && (e.Kind != KindFixed || !isDoorName(e.Name)) {
 		return invalid(ruleDoor)
 	}
-	if err := validOwnFields(e, format); err != nil {
-		return err
-	}
-	return nil
-}
-
-// validOwnFields checks the fields format 2 adds to a static or fixed entry:
-// a request id.
-func validOwnFields(e *Entry, format int) error {
-	if format < 2 {
-		if e.Request != "" {
-			return invalid(ruleEntryRequestOld)
-		}
-		return nil
-	}
-	if e.Kind == KindFixed && e.Door && e.Mode == ModeOpen {
+	if e.Unlisted && e.Mode == ModeOpen {
 		return invalid(ruleDoorOpen)
-	}
-	if e.Request != "" {
-		if !e.Door {
-			return invalid(ruleEntryRequestPlace)
-		}
-		if !lowerHex32(e.Request) {
-			return invalid(ruleRequestID)
-		}
 	}
 	return nil
 }
@@ -299,18 +250,8 @@ func isDoorName(name string) bool {
 
 var routeMethods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}
 
-func validKeyFields(e *Entry) error {
-	if e.Mode.HasKey() != (e.Route != nil) {
-		return invalid(ruleRoute)
-	}
-	if e.KeyMaxTTL < 0 || e.KeyMaxTTL > MaxKeyTTL || (e.KeyMaxTTL != 0 && !e.Mode.HasKey()) {
-		return invalid(ruleKeyTTL)
-	}
-	return CheckRoute(e.Mode, e.Route)
-}
-
-// CheckRoute checks the route r of a name of mode m, as a grant's entry and
-// a report's request hold it: present exactly when m.HasKey(); its Path is
+// CheckRoute checks the route r of a name of mode m, as a grant's entry
+// holds it: present exactly when m.HasKey(); its Path is
 // PlainPath; its Methods are from DELETE, GET, HEAD, OPTIONS, PATCH, POST,
 // PUT in ascending order, none twice, at least one; its MaxBody is from 0 to
 // MaxRouteBody. It returns nil or a wrapped ErrInvalid with a fixed text.

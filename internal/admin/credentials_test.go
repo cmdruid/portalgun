@@ -30,7 +30,6 @@ import (
 func credFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
-	f.pairFormats = []int{1, 2}
 	f.initRed(nil)
 	f.addBlue("b1")
 	f.rng = newPCG(5)
@@ -103,7 +102,7 @@ func TestKeyNewOutput(t *testing.T) {
 	}
 	key := keyLineRE.FindStringSubmatch(r.out)[1]
 	g := f.pushedGrant("b1")
-	if g.Format != 2 || g.CredentialsUntil != g.Signed+7*24*3600 {
+	if g.Format != grant.Format || g.CredentialsUntil != g.Signed+7*24*3600 {
 		t.Fatalf("format %d, credentials until %d, signed %d", g.Format, g.CredentialsUntil, g.Signed)
 	}
 	e := f.pushedEntry("k.example.test")
@@ -231,7 +230,7 @@ func failingPush(answer func(file []byte) ([]byte, error)) Transport {
 func TestNothingShownUnsignedNothingKeptUnshown(t *testing.T) {
 	accepted := func(left []push.LeftOut) func(file []byte) ([]byte, error) {
 		return func(file []byte) ([]byte, error) {
-			a := push.Answer{Format: push.Format, Formats: []int{1, 2}, File: push.FileHash(file), Result: push.Accepted,
+			a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted,
 				Held: stmtHashOf(file), LeftOut: left}
 			return a.Marshal()
 		}
@@ -246,7 +245,6 @@ func TestNothingShownUnsignedNothingKeptUnshown(t *testing.T) {
 		{"the gateway cannot be reached", "", func([]byte) ([]byte, error) { return nil, errors.New("down") }, "gateway r1: pending (the gateway could not be reached)"},
 		{"the gateway refuses the file", "", func(file []byte) ([]byte, error) {
 			a := push.NewRefused(file, push.ReasonState, "")
-			a.Formats = []int{1, 2}
 			return a.Marshal()
 		}, "gateway r1: pending (the gateway refused the file: state)"},
 		{"the gateway gives no answer", "", func([]byte) ([]byte, error) { return []byte("{}"), nil }, "gateway r1: pending (the gateway gave no usable answer)"},
@@ -408,7 +406,7 @@ func TestPlanGrantMeasures(t *testing.T) {
 	}
 	id1, id2 := strings.Repeat("1", 32), strings.Repeat("2", 32)
 	plan := func(cs ...registry.Credential) string {
-		_, why := planGrant(b, act, cs, grant.NewestFormat, "tunnel.example.test", now, now, now+30*86400)
+		_, why := planGrant(b, act, cs, "tunnel.example.test", now, now, now+30*86400)
 		return why
 	}
 	if why := plan(k(id1, taggedHash("k", id1)), l(id2, now+7*86400)); why != "" {
@@ -425,7 +423,7 @@ func TestPlanGrantMeasures(t *testing.T) {
 	// a grant too large to be valid.
 	big := []registry.Name{act[0]}
 	big[0].Route = &grant.Route{Path: "/" + strings.Repeat("a", grant.MaxGrant), Methods: []string{"GET"}}
-	if _, why := planGrant(b, big, nil, grant.NewestFormat, "tunnel.example.test", now, now, now+86400); why != msgGrantSize && why != msgGrantInvalid {
+	if _, why := planGrant(b, big, nil, "tunnel.example.test", now, now, now+86400); why != msgGrantSize && why != msgGrantInvalid {
 		t.Fatalf("a grant too large: %q", why)
 	}
 }
@@ -476,7 +474,7 @@ func (c *capture) Push(_ context.Context, _, _ string, file []byte) ([]byte, err
 	}
 	c.files++
 	c.last = p
-	a := push.Answer{Format: push.Format, Formats: []int{1, 2}, File: push.FileHash(file), Result: push.Accepted,
+	a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted,
 		Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
 	return a.Marshal()
 }
@@ -692,7 +690,6 @@ func TestRevokeRemovesCredentials(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): status prints, for each portal with keys or links, how many of each and the sessions the machine's newest report counts; `link list` shows the report's uses and sessions and its age; while the report's links_from is above the since of a listed link, status says the machine's record of links was lost, and not otherwise.
 func TestStatusAndListOfCredentials(t *testing.T) {
 	w := newWorld(t)
-	w.pairFormats = []int{1, 2}
 	w.addBlueKey("b3")
 	w.activeProtected("k.example.test", "b3", "--access", "key", "--to", "port:8081", "--route", "GET:/")
 	w.activeProtected("l.example.test", "b3", "--access", "link", "--to", "port:8082")
@@ -709,7 +706,6 @@ func TestStatusAndListOfCredentials(t *testing.T) {
 	}
 	reported := w.nowUnix()
 	w.refresh("b3", func(r *grant.Report) {
-		r.Format = grant.NewestFormat
 		r.Links = []grant.LinkUse{{ID: linkID, Used: 1, Sessions: 1}}
 	})
 	w.clk.Advance(90 * time.Second)
@@ -732,7 +728,6 @@ func TestStatusAndListOfCredentials(t *testing.T) {
 	}
 	w.clk.Advance(time.Second)
 	w.refresh("b3", func(r *grant.Report) {
-		r.Format = grant.NewestFormat
 		r.Links = []grant.LinkUse{}
 		r.LinksFrom = since + 1
 	})
@@ -742,7 +737,6 @@ func TestStatusAndListOfCredentials(t *testing.T) {
 	}
 	w.clk.Advance(time.Second)
 	w.refresh("b3", func(r *grant.Report) {
-		r.Format = grant.NewestFormat
 		r.Links = []grant.LinkUse{}
 		r.LinksFrom = since
 	})

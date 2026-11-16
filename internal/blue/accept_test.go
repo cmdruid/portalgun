@@ -529,7 +529,7 @@ func TestStatusCopies(t *testing.T) {
 func TestReasonsHoldNoInput(t *testing.T) {
 	for _, err := range []error{
 		grant.ErrLifetime, grant.ErrFuture, grant.ErrExpired, grant.ErrSerialAhead, grant.ErrSerialLower,
-		grant.ErrSerialReused, grant.ErrFormatRetired, errStatementOpen, errStatementParse, errStatementTunnel,
+		grant.ErrSerialReused, errStatementOpen, errStatementParse, errStatementTunnel,
 		errStatementKey, errGrantOpen, errGrantParse, errGrantPortal, errGrantTunnel,
 		errors.New("anything else: \x1b[31m"),
 	} {

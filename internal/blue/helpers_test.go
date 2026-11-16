@@ -113,7 +113,7 @@ const lifetime = 30 * 24 * 3600
 func statementWith(t testing.TB, admin signed.Signer, tunnelName string, key signed.PublicKey, edit func(*grant.Statement)) []byte {
 	t.Helper()
 	now := time.Now().Unix()
-	st := grant.Statement{Format: 1, Tunnel: tunnelName, TunnelKey: key.String(), Serial: 1, Signed: now, Expires: now + lifetime}
+	st := grant.Statement{Format: grant.Format, Tunnel: tunnelName, TunnelKey: key.String(), Serial: 1, Signed: now, Expires: now + lifetime}
 	if edit != nil {
 		edit(&st)
 	}
@@ -154,7 +154,7 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 	})
 	now := time.Now().Unix()
 	g := grant.Grant{
-		Format: 1, OldestFormat: 1, Portal: "blue1", PortalKey: portal.String(),
+		Format: grant.Format, Portal: "blue1", PortalKey: portal.String(),
 		Tunnel: testTunnel, Serial: serial, Signed: now, Expires: now + lifetime, Entries: es,
 	}
 	for _, e := range es {
@@ -165,14 +165,11 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 	if edit != nil {
 		edit(&g)
 	}
-	// Credentials are of format 2 and need credentials_until (SPEC §6,
-	// "Proposed for phase N"): a grant that lists any has them as the admin
-	// writes them, unless edit set its own.
-	if listsCreds(g.Entries) {
-		g.Format = max(g.Format, 2)
-		if g.CredentialsUntil == 0 {
-			g.CredentialsUntil = grant.CredentialsUntil(g.Signed, g.Expires)
-		}
+	// Every grant has credentials_until (SPEC §6, "Proposed for phase N",
+	// N-3): as the admin writes it for the grant's times, unless edit set
+	// its own.
+	if g.CredentialsUntil == 0 {
+		g.CredentialsUntil = grant.CredentialsUntil(g.Signed, g.Expires)
 	}
 	payload, err := g.Marshal()
 	if err != nil {

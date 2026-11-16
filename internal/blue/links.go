@@ -21,9 +21,22 @@ import (
 // It holds no token and no cookie value.
 const linksFile = "links"
 
-// accessKeysFile is the file in which blue kept the keys it made itself,
-// before keys were listed in the grant: removed at start if present.
-const accessKeysFile = "access-keys"
+// The files of the state directory that the programs of phase M kept and
+// this one does not (SPEC §6, "Proposed for phase N", N-29), each removed at
+// start if present, with one log line and no alarm: the keys blue made
+// itself (accessKeysFile), the random names' mappings and the requests.
+const (
+	accessKeysFile = "access-keys"
+	mappingsFile   = "mappings"
+	requestsFile   = "requests"
+)
+
+// oldFiles are those files, each with what the log line names it.
+var oldFiles = []struct{ file, what string }{
+	{accessKeysFile, "keys"},
+	{mappingsFile, "mappings"},
+	{requestsFile, "requests"},
+}
 
 // errNotSaved is a change to the links that could not be written.
 var errNotSaved = errors.New("blue: the links could not be saved")
@@ -102,17 +115,21 @@ func (p *portal) startLinks() error {
 	return nil
 }
 
-// removeAccessKeys removes the file of keys blue made itself, if there is
-// one (SPEC §6, "Proposed for phase N", N-29), with one log line.
-func (p *portal) removeAccessKeys() {
-	if _, err := p.cfg.State.Read(accessKeysFile, 1); errors.Is(err, fs.ErrNotExist) {
-		return
+// removeOldFiles removes each of oldFiles that is present (N-29), with one
+// log line for each: removed, or could not be removed. Nothing reads them
+// first, and nothing is raised: a file that stays is tried again at the
+// next start.
+func (p *portal) removeOldFiles() {
+	for _, f := range oldFiles {
+		if _, err := p.cfg.State.Read(f.file, 1); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := p.cfg.State.Remove(f.file); err != nil {
+			p.log.Warn("a file of an older version could not be removed", "file", f.what)
+			continue
+		}
+		p.log.Info("a file of an older version removed", "file", f.what)
 	}
-	if err := p.cfg.State.Remove(accessKeysFile); err != nil {
-		p.log.Warn("the keys file of an older version could not be removed")
-		return
-	}
-	p.log.Info("keys of an older version removed")
 }
 
 // encodedHash is the hash of a store's saved form, by which blue knows

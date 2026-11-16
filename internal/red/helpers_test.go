@@ -170,7 +170,7 @@ func mustName(t testing.TB, s string) names.Name {
 func (f *fixture) statement(serial int64, key signed.PublicKey, signer signed.Signer) []byte {
 	f.t.Helper()
 	at, exp := f.times()
-	p, err := (&grant.Statement{Format: 1, Tunnel: tunnelHost, TunnelKey: key.String(), Serial: serial, Signed: at, Expires: exp}).Marshal()
+	p, err := (&grant.Statement{Format: grant.Format, Tunnel: tunnelHost, TunnelKey: key.String(), Serial: serial, Signed: at, Expires: exp}).Marshal()
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -199,8 +199,8 @@ func (f *fixture) grantSigned(p *testPortal, serial int64, signer signed.Signer,
 	sort.Strings(hosts)
 	at, exp := f.times()
 	g := &grant.Grant{
-		Format: 1, OldestFormat: 1, Portal: p.name, PortalKey: p.pub.String(),
-		Tunnel: tunnelHost, Serial: serial, Signed: at, Expires: exp,
+		Format: grant.Format, Portal: p.name, PortalKey: p.pub.String(),
+		Tunnel: tunnelHost, Serial: serial, Signed: at, Expires: exp, CredentialsUntil: grant.CredentialsUntil(at, exp),
 		Entries: []grant.Entry{},
 	}
 	for _, h := range hosts {

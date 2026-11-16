@@ -51,16 +51,14 @@ func grantReason(reason string) string {
 	return push.GrantOther
 }
 
-// judge decides what a push came to. file is what was sent, reply and perr
-// are what the transport returned, formats holds the format each grant in
-// file was written in, in the file's order, and stmt the hash of its
-// statement. A transport error is unreachable. A reply that is not an
-// answer, is about another file, is in a format this program does not read,
-// accepts the file while stating formats that leave out the format the file
-// was written in, accepts it while saying red holds another statement than
-// the file's, names a grant that is not in the file, or passes on a grant
-// written in a format it says it does not read, is no answer.
-func judge(file, reply []byte, perr error, formats []int, stmt string) verdict {
+// judge decides what a push came to. file is what was sent, holding grants
+// grants, reply and perr are what the transport returned, and stmt the hash
+// of the file's statement. A transport error is unreachable. A reply that
+// is not an answer (push.ParseAnswer: an answer stating any grant formats
+// but [3], as a red of another version does, is none), is about another
+// file, accepts it while saying red holds another statement than the
+// file's, or names a grant that is not in the file, is no answer.
+func judge(file, reply []byte, perr error, grants int, stmt string) verdict {
 	if perr != nil {
 		return verdict{Outcome: registry.OutcomeUnreachable, Detail: "unreachable"}
 	}
@@ -73,22 +71,11 @@ func judge(file, reply []byte, perr error, formats []int, stmt string) verdict {
 	case push.Refused:
 		return verdict{Outcome: registry.OutcomeRefused, Detail: fileReason(a.Reason), Reply: a}
 	case push.Accepted:
-		// Red cannot have accepted a file in a format it says it does not
-		// read, nor passed on a grant in one: the answer contradicts itself.
-		// The file is written in grant.Format whatever its grants are, so an
-		// old gateway's answer ([1]) to a file of format-1 grants is good.
-		if !hasFormat(a.Formats, grant.Format) || a.Held != stmt {
+		if a.Held != stmt {
 			return noAnswer
 		}
-		left := make([]bool, len(formats))
 		for _, l := range a.LeftOut {
-			if l.Index < 0 || l.Index >= len(formats) {
-				return noAnswer
-			}
-			left[l.Index] = true
-		}
-		for i, f := range formats {
-			if !left[i] && !hasFormat(a.Formats, f) {
+			if l.Index < 0 || l.Index >= grants {
 				return noAnswer
 			}
 		}
@@ -96,8 +83,6 @@ func judge(file, reply []byte, perr error, formats []int, stmt string) verdict {
 	}
 	return noAnswer
 }
-
-func hasFormat(list []int, f int) bool { return slices.Contains(list, f) }
 
 // maxSigningWait is the longest signAndPush waits for its clock to pass the
 // newest signing time on record.
@@ -209,26 +194,8 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 	if err != nil {
 		return fail(r.regErr(err))
 	}
-	// Each grant's format, decided before anything is signed (R-2): a grant
-	// that needs a format its machine or the gateway does not read stops the
-	// whole push, so that the gateway keeps the file it has and no machine
-	// is dropped from it. Format 1 is never stopped: the gateway's formats
-	// are its word, and a gateway that cannot read the file refuses it,
-	// which is a refused push that `check` reports. A grant that lists a key
-	// or a link needs format 2.
-	//
-	// The gateway's formats are those of its last accepted push. When a
-	// grant needs a format they do not show, the gateway is asked once
-	// (askFormats) before the push is refused: a host replaced or upgraded
-	// since then may read it, and would otherwise never be sent a push that
-	// needs it. A grant decided before the asking needs no format 2, so its
-	// format does not depend on the answer.
-	gateway := red.Formats
-	asked := false
 	actives := make([][]registry.Name, len(blues))
 	creds := make([][]registry.Credential, len(blues))
-	formats := make([]int, len(blues))
-	before := r.now()
 	for i, b := range blues {
 		act, err := r.reg.ActiveNames(b.Name)
 		if err != nil {
@@ -238,25 +205,7 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 		if err != nil {
 			return fail(r.regErr(err))
 		}
-		machine, _, err := r.readers(b, red)
-		if err != nil {
-			return fail(r.regErr(err))
-		}
-		// A credential pruned now is pruned at the signing too, which is no
-		// earlier: a grant never needs a newer format than is decided here.
-		needs2 := listsCredentials(act, cs, before)
-		f, gap := grantFormat(needs2, machine, gateway)
-		if gap == gapGateway && !asked {
-			asked = true
-			if stated, ok := r.askFormats(red, expect); ok {
-				gateway = stated
-				f, gap = grantFormat(needs2, machine, gateway)
-			}
-		}
-		if gap != gapNone {
-			return fail(r.fail(formatRefusal(gap, b.Name) + "; nothing was signed"))
-		}
-		actives[i], creds[i], formats[i] = act, cs, f
+		actives[i], creds[i] = act, cs
 	}
 	signer, err := r.loadSigner()
 	if err != nil {
@@ -283,7 +232,7 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 	serial := grant.NextSerial(sg.LastSerial, now)
 	plans := make([]grantPlan, len(blues))
 	for i, b := range blues {
-		p, why := planGrant(b, actives[i], creds[i], formats[i], tunnel, serial, now, expires)
+		p, why := planGrant(b, actives[i], creds[i], tunnel, serial, now, expires)
 		if why != "" {
 			return fail(r.fail(why))
 		}
@@ -352,12 +301,12 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 
 	stmtHash := grant.Hash(stmtPayload)
 	reply, perr := r.env.Transport.Push(r.ctx, red.Destination, expect, file)
-	v := judge(file, reply, perr, formats, stmtHash)
+	v := judge(file, reply, perr, len(envs), stmtHash)
 	if again, ok, err := r.heldIsOurs(redName, expect, v); err != nil {
 		return fail(r.regErr(err))
 	} else if ok {
 		reply, perr = r.env.Transport.Push(r.ctx, red.Destination, again, file)
-		v = judge(file, reply, perr, formats, stmtHash)
+		v = judge(file, reply, perr, len(envs), stmtHash)
 	}
 
 	var acc *registry.Accepted
@@ -419,8 +368,7 @@ func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string) 
 			if n.Kind == registry.KindFixed {
 				kind = grant.KindFixed
 			}
-			e := grant.Entry{Kind: kind, Name: n.Name, Mode: n.Mode, Port: n.Port, Socket: n.Socket,
-				KeyMaxTTL: n.KeyMaxTTL, Door: n.Door}
+			e := grant.Entry{Kind: kind, Name: n.Name, Mode: n.Mode, Port: n.Port, Socket: n.Socket, Unlisted: n.Door}
 			if n.Route != nil {
 				e.Route = &grant.Route{Path: n.Route.Path, Methods: slices.Clone(n.Route.Methods), MaxBody: n.Route.MaxBody}
 			}

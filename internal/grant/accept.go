@@ -28,13 +28,12 @@ const (
 // short and printable, and are what a report carries as the reason for a
 // refusal.
 var (
-	ErrLifetime      = errors.New("valid for longer than 35 days")
-	ErrFuture        = errors.New("signed more than two minutes in the future")
-	ErrExpired       = errors.New("expired")
-	ErrSerialAhead   = errors.New("serial number more than a day ahead of the clock")
-	ErrSerialLower   = errors.New("serial number lower than the one held")
-	ErrSerialReused  = errors.New("same serial number as the one held, but not the same object")
-	ErrFormatRetired = errors.New("format older than the oldest this machine may accept")
+	ErrLifetime     = errors.New("valid for longer than 35 days")
+	ErrFuture       = errors.New("signed more than two minutes in the future")
+	ErrExpired      = errors.New("expired")
+	ErrSerialAhead  = errors.New("serial number more than a day ahead of the clock")
+	ErrSerialLower  = errors.New("serial number lower than the one held")
+	ErrSerialReused = errors.New("same serial number as the one held, but not the same object")
 )
 
 // ErrClockBehind is returned by CheckSigningClock.
@@ -45,9 +44,6 @@ var ErrClockBehind = errors.New("grant: the clock is earlier than the newest sig
 type Accepted struct {
 	Serial int64  `json:"serial"`
 	Hash   string `json:"hash"` // Hash of the accepted payload
-	// OldestFormat is the highest "oldest format" any accepted grant has
-	// named. A statement does not name one; for statements it stays 0.
-	OldestFormat int `json:"oldest_format,omitempty"`
 }
 
 // AcceptGrant decides whether g, a grant that has already passed its
@@ -66,27 +62,25 @@ type Accepted struct {
 //   - ErrSerialReused: Serial equals held.Serial and Hash(payload) is not
 //     held.Hash. The very same grant again is accepted: that is what a
 //     reconnection delivers.
-//   - ErrFormatRetired: g.Format is below held.OldestFormat.
 //
-// On success it returns what to remember: g's serial number, the hash of
-// payload, and the higher of held.OldestFormat and g.OldestFormat. On refusal
-// it returns held unchanged.
+// On success it returns what to remember: g's serial number and the hash of
+// payload. On refusal it returns held unchanged. A grant of another format
+// never reaches it: ParseGrant refuses it (ErrFormat).
 func AcceptGrant(g *Grant, payload []byte, held Accepted, now int64) (Accepted, error) {
 	if g == nil {
 		return held, ErrExpired
 	}
-	return accept(g.Serial, g.Signed, g.Expires, payload, held, now, g.Format, g.OldestFormat, true)
+	return accept(g.Serial, g.Signed, g.Expires, payload, held, now)
 }
 
 // AcceptStatement decides the same for a tunnel statement, by the same checks
-// in the same order, except that a statement has no oldest format and
-// ErrFormatRetired does not arise. held is the statement last accepted, which
+// in the same order. held is the statement last accepted, which
 // a machine keeps apart from its grant.
 func AcceptStatement(s *Statement, payload []byte, held Accepted, now int64) (Accepted, error) {
 	if s == nil {
 		return held, ErrExpired
 	}
-	return accept(s.Serial, s.Signed, s.Expires, payload, held, now, 0, 0, false)
+	return accept(s.Serial, s.Signed, s.Expires, payload, held, now)
 }
 
 // NextSerial returns the serial number for the admin's next grant or
@@ -222,9 +216,8 @@ func (f Floor) ClockBehindAt(r clock.Reading, slack int64) bool {
 	return r.Wall.Unix() < limit
 }
 
-// accept applies the checks in their order. oldest is the grant's
-// OldestFormat; grants says whether the format checks apply.
-func accept(serial, signed, expires int64, payload []byte, held Accepted, now int64, format, oldest int, grants bool) (Accepted, error) {
+// accept applies the checks in their order.
+func accept(serial, signed, expires int64, payload []byte, held Accepted, now int64) (Accepted, error) {
 	if expires > signed && uint64(expires)-uint64(signed) > MaxLifetime {
 		return held, ErrLifetime
 	}
@@ -244,14 +237,7 @@ func accept(serial, signed, expires int64, payload []byte, held Accepted, now in
 	if serial == held.Serial && held.Serial != 0 && h != held.Hash {
 		return held, ErrSerialReused
 	}
-	if grants && format < held.OldestFormat {
-		return held, ErrFormatRetired
-	}
-	out := Accepted{Serial: serial, Hash: h, OldestFormat: held.OldestFormat}
-	if grants {
-		out.OldestFormat = max(held.OldestFormat, oldest)
-	}
-	return out, nil
+	return Accepted{Serial: serial, Hash: h}, nil
 }
 
 // AcceptPushed decides whether red may take p, a pushed file that has passed

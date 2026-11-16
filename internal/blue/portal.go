@@ -258,7 +258,7 @@ func newPortal(cfg Config) (*portal, error) {
 		return nil, err
 	}
 	p.endUnservedLinks()
-	p.removeAccessKeys()
+	p.removeOldFiles()
 	p.checkClock()
 	return p, nil
 }
@@ -398,6 +398,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	fwd := newForwarder(p.log, lim, time.Now, machineAfter)
 	fwd.socketRefused = p.socketRefused
 	fwd.sockets = p.socketDialer()
+	fwd.portRecord = p.recordPort
 	h := &handler{p: p, fwd: fwd, conns: reg}
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{

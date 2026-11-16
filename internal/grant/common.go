@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
 	"github.com/cmdruid/portalgun/internal/names"
@@ -15,7 +14,6 @@ import (
 // The rules a refusal can name. Each is a fixed text; none holds input.
 const (
 	ruleNil             = "no value"
-	ruleOldestFormat    = "oldest_format is not from 1 to format"
 	rulePortal          = "machine is not one label"
 	ruleKey             = "key is not an Ed25519 public key in its accepted form"
 	ruleTunnel          = "tunnel is not tunnel.<zone>"
@@ -29,13 +27,10 @@ const (
 	ruleIssuerForm      = "wildcard issuer is not an account address"
 	ruleIssuerDoorsOnly = "a wildcard with an issuer of its own holds unlisted portals only"
 	ruleServedNil       = "served is nil"
-	ruleServedMany      = "more than 2048 served names"
+	ruleServedMany      = "more than 40 served names"
 	ruleServedName      = "served name is not a valid name"
 	ruleServedDup       = "a served name appears twice"
 	ruleServedOrder     = "served names are not in ascending order"
-	ruleDestKind        = "destination kind is not port or socket"
-	ruleDestSocket      = "destination socket does not fit its kind"
-	ruleDestPort        = "destination port is not from 1 to 65535"
 	ruleEntriesNil      = "entries is nil"
 	ruleKind            = "entry is of an unknown kind"
 	ruleStaticName      = "static name is not one label under the zone"
@@ -45,15 +40,17 @@ const (
 	ruleFixedName       = "fixed name is not one label under the wildcard"
 	ruleMode            = "mode is not open, link, key or link,key"
 	rulePort            = "port is not from 1 to 65535"
-	ruleDestOne         = "entry has both a port and a socket"
+	ruleDestOne         = "an entry leads to exactly one of a port and a socket"
 	ruleSocketPath      = "a socket is a plain absolute path of at most 256 bytes"
-	ruleServedPath      = "a port has no path word"
+	ruleServedDest      = "a served name leads to exactly one of a port and a socket"
+	ruleServedPort      = "a served port is not from 1 to 65535"
+	ruleServedSocket    = "a served socket is not a plain absolute path of at most 256 bytes"
+	ruleServedPath      = "a socket has a path word and a port has none"
 	ruleStateWord       = "a state word is not one of the fixed words"
 	ruleRoute           = "route is present only with a key mode, and always with one"
 	ruleRoutePath       = "route path is not a plain path of at most 256 bytes"
 	ruleRouteMethods    = "route methods are not ascending, distinct, known and not empty"
 	ruleRouteBody       = "route max_body is not from 0 to 16 MiB"
-	ruleKeyTTL          = "key max_ttl is not from 0 to ten years, or is set without a key mode"
 	ruleDoor            = "an entry marked unlisted is not a fixed name of 26 random characters"
 	ruleTooManyNames    = "more than 40 static and fixed entries"
 	ruleNamesDup        = "a name appears twice in the grant"
@@ -78,63 +75,36 @@ const (
 	ruleLinkDup         = "a reported link appears twice"
 	ruleLinkOrder       = "reported links are not in ascending order of identifier"
 	ruleLinksFrom       = "links_from is negative"
-	ruleRequestsNil     = "requests is nil"
-	ruleRequestsMany    = "more than 16 requests"
-	ruleRequestID       = "request id is not 32 lower-case hex digits"
-	ruleRequestDup      = "a request id appears twice"
-	ruleRequestOrder    = "requests are not in ascending order of id"
-	ruleRequestName     = "request name is not a valid name"
-	ruleRequestPort     = "request port is not from 1024 to 65535"
-	ruleRequestMode     = "request mode is not open or link"
-	ruleRequestMade     = "request made is below 1"
 	ruleTunnelStmt      = "grant tunnel differs from the statement's"
 	rulePortalKeyDup    = "machine key already taken by an earlier grant"
 	ruleNameHeld        = "a name or wildcard already held by an earlier grant"
 	ruleStmtKey         = "statement names another tunnel key"
 	ruleOtherPush       = "grant not signed with the file's statement"
-
-	// Rules of format 2 (SPEC §6, "Proposed for phase M").
-	ruleDoorOpen            = "unlisted entry with open mode"
-	ruleEntryRequestDup     = "a request id appears twice in the grant"
-	ruleEntryRequestPlace   = "request id on an entry that is not unlisted"
-	ruleEntryRequestOld     = "request id on an entry of a format-1 grant"
-	ruleRequestOld          = "request carries a socket or route in a format-1 report"
-	ruleRequestDestOne      = "request has both a port and a socket"
-	ruleRequestSocket       = "request socket is not one label of lower-case letters, digits and hyphens"
-	ruleRequestUnlistedOpen = "unlisted request with open mode"
+	ruleDoorOpen        = "unlisted entry with open mode"
 
 	// Rules of the credentials a grant lists (SPEC §6, "Proposed for phase
 	// N").
-	ruleCredentialsOld      = "credentials in a format-1 grant"
-	ruleCredentialsUntil    = "credentials_until is not after signed, at most expires and at most seven days after signed"
-	ruleCredentialsNoWindow = "keys or links without credentials_until"
-	ruleCredentialsMany     = "a grant holds at most 300 keys and links"
-	ruleCredentialIDDup     = "an identifier appears twice in the grant"
-	ruleCredentialHashDup   = "a hash appears twice in the grant"
-	ruleCredentialID        = "a credential's identifier is not 32 lower-case hex digits"
-	ruleCredentialHash      = "a credential's hash is not base64url of 32 bytes"
-	ruleKeysPlace           = "keys on an entry whose mode has no key"
-	ruleLinksPlace          = "links on an entry whose mode has no link"
-	ruleKeysMany            = "a portal holds at most 16 keys"
-	ruleLinksMany           = "a portal holds at most 16 links"
-	ruleKeysOrder           = "keys are not in ascending order of identifier"
-	ruleLinksOrder          = "links are not in ascending order of identifier"
-	ruleKeyExpires          = "a key's expires is negative"
-	rulePayload             = "the payload is at most 128 bytes of printable ASCII, not beginning or ending with a space"
-	ruleLinkSince           = "a link was first listed by this grant or an earlier one"
-	ruleLinkExpires         = "a link's expires is below 1"
-	ruleLinkWindow          = "a link expires at most seven days after the grant's signing"
-	ruleLinkUses            = "a link's uses are not from 1 to 10"
-	ruleLinkSession         = "a link's session is not from 1 second to seven days"
-	ruleLinkIdle            = "a link's idle is not from 1 second to its session"
+	ruleCredentialsUntil  = "credentials_until is not after signed, at most expires and at most seven days after signed"
+	ruleCredentialsMany   = "a grant holds at most 300 keys and links"
+	ruleCredentialIDDup   = "an identifier appears twice in the grant"
+	ruleCredentialHashDup = "a hash appears twice in the grant"
+	ruleCredentialID      = "a credential's identifier is not 32 lower-case hex digits"
+	ruleCredentialHash    = "a credential's hash is not base64url of 32 bytes"
+	ruleKeysPlace         = "keys on an entry whose mode has no key"
+	ruleLinksPlace        = "links on an entry whose mode has no link"
+	ruleKeysMany          = "a portal holds at most 16 keys"
+	ruleLinksMany         = "a portal holds at most 16 links"
+	ruleKeysOrder         = "keys are not in ascending order of identifier"
+	ruleLinksOrder        = "links are not in ascending order of identifier"
+	ruleKeyExpires        = "a key's expires is negative"
+	rulePayload           = "the payload is at most 128 bytes of printable ASCII, not beginning or ending with a space"
+	ruleLinkSince         = "a link was first listed by this grant or an earlier one"
+	ruleLinkExpires       = "a link's expires is below 1"
+	ruleLinkWindow        = "a link expires at most seven days after the grant's signing"
+	ruleLinkUses          = "a link's uses are not from 1 to 10"
+	ruleLinkSession       = "a link's session is not from 1 second to seven days"
+	ruleLinkIdle          = "a link's idle is not from 1 second to its session"
 )
-
-var socketPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-
-// ValidSocketName reports whether s is a socket's name: one label of
-// lower-case letters, digits and hyphens, not beginning or ending with a
-// hyphen, at most 63 bytes.
-func ValidSocketName(s string) bool { return socketPattern.MatchString(s) }
 
 // MaxSocketPath is the most bytes a socket's path may hold.
 const MaxSocketPath = 256
@@ -245,8 +215,9 @@ func invalid(rule string) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, rule)
 }
 
+// checkFormat refuses every format but Format (N-1).
 func checkFormat(f int) error {
-	if f < OldestFormat || f > NewestFormat {
+	if f != Format {
 		return ErrFormat
 	}
 	return nil

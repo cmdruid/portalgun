@@ -69,6 +69,20 @@ type memory struct {
 	LinksLost bool `json:"links_lost,omitempty"`
 }
 
+// memoryOnFile is memory as read from memoryFile: a file written by the
+// programs of phase M holds, in its grant, an oldest_format, which is read
+// and dropped (SPEC §6, "Proposed for phase N", N-29); it is never written
+// again. Only format 3 is read (grant.ParseGrant), so it has nothing left to
+// guard. The grant's serial number, hash and signing time stand: the memory
+// stays the floor below which no grant is taken.
+type memoryOnFile struct {
+	memory
+	Grant struct {
+		grant.Accepted
+		OldestFormat int `json:"oldest_format,omitempty"`
+	} `json:"grant"`
+}
+
 // readMemory reads the memory in dir. A missing file is an empty memory; a
 // file that is too large, does not parse strictly, or holds an impossible
 // value is an error.
@@ -80,16 +94,18 @@ func readMemory(dir *state.Dir) (memory, error) {
 	if err != nil {
 		return memory{}, fmt.Errorf("%w: %w", errMemory, err)
 	}
-	var m memory
+	var f memoryOnFile
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	if err := dec.Decode(&f); err != nil {
 		return memory{}, errMemory
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return memory{}, errMemory
 	}
-	if !m.valid() {
+	m := f.memory
+	m.Grant = f.Grant.Accepted
+	if !m.valid() || f.Grant.OldestFormat < 0 {
 		return memory{}, errMemory
 	}
 	return m, nil
@@ -97,7 +113,7 @@ func readMemory(dir *state.Dir) (memory, error) {
 
 // valid reports whether m holds only values blue itself could have written.
 func (m memory) valid() bool {
-	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.GrantSigned < 0 || m.Statement.OldestFormat != 0 || m.Grant.OldestFormat < 0 || m.LinksFrom < 0 {
+	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.GrantSigned < 0 || m.LinksFrom < 0 {
 		return false
 	}
 	if (m.Grant.Serial == 0) != (m.Grant.Hash == "") || (m.Statement.Serial == 0) != (m.Statement.Hash == "") {

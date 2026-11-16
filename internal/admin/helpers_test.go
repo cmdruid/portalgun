@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,6 +189,10 @@ type redHost struct {
 	spool string
 	// pushes counts the connections made to push.
 	pushes atomic.Int64
+	// clk is red's clock, and stop ends the running service and waits for
+	// it.
+	clk  *testutil.Clock
+	stop func()
 }
 
 // Push runs the locked account's command as SSH would hand it over: the
@@ -230,25 +235,35 @@ func startRed(t *testing.T, adminKey signed.PublicKey, clk *testutil.Clock) *red
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &redHost{t: t, pub: pub, state: dir, spool: filepath.Join(t.TempDir(), "spool")}
+	h := &redHost{t: t, pub: pub, state: dir, spool: filepath.Join(t.TempDir(), "spool"), clk: clk}
+	h.start()
+	t.Cleanup(func() { h.stop() })
+	return h
+}
+
+// start runs red's service on h's state and spool, as its unit starts it.
+func (h *redHost) start() {
+	h.t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- red.RunService(ctx, red.ServiceConfig{State: dir, Spool: h.spool, Listener: ln, Poll: 2 * time.Millisecond, Clock: clk})
+		done <- red.RunService(ctx, red.ServiceConfig{State: h.state, Spool: h.spool, Listener: ln, Poll: 2 * time.Millisecond, Clock: h.clk})
 	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Error("red service did not stop")
-		}
-	})
-	return h
+	var once sync.Once
+	h.stop = func() {
+		once.Do(func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				h.t.Error("red service did not stop")
+			}
+		})
+	}
 }
 
 func (h *redHost) pushedBytes() []byte {
@@ -292,9 +307,6 @@ type fixture struct {
 	accounts int
 	// rng is passed as Env.Rand; nil is the system's.
 	rng io.Reader
-	// pairFormats are the grant formats the pairing strings of new machines
-	// state; nil is [1].
-	pairFormats []int
 }
 
 // nextAccount is the authority account of the next machine.
@@ -394,13 +406,9 @@ func (f *fixture) pairString() (string, ed25519.PublicKey) {
 	}
 	fp := make([]byte, 32)
 	rand.Read(fp)
-	formats := f.pairFormats
-	if formats == nil {
-		formats = []int{1}
-	}
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: f.nextAccount(), Formats: formats,
+		Authority: testAuthority, Account: f.nextAccount(), Formats: []int{pairing.GrantFormat},
 	}
 	text, err := p.Encode()
 	if err != nil {

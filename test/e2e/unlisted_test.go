@@ -18,7 +18,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/redcmd"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
@@ -26,9 +25,8 @@ import (
 // Proves SPEC §6 ("Proposed for phase N"): two unlisted portals under one
 // wildcard, each leading to a port of its own, end to end by commands: each
 // is served with its own keys and refuses the other's, `status` shows what
-// the machine serves, and closing one leaves the other's key working. The
-// machine was paired by a program that stated format 1 and has since been
-// upgraded, so the admin learns that it reads format 2 only from a report.
+// the machine serves, and closing one leaves the other's key working. Keys
+// are made without waiting for any report of the machine.
 func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
@@ -112,18 +110,7 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	// The pairing string as an older portal-blue wrote it, stating format 1
-	// alone: this machine has been upgraded since it was paired.
-	pair, err := pairing.ParsePair(strings.TrimSpace(pairText))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pair.Formats = []int{1}
-	oldPair, err := pair.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", oldPair)
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pairText))
 	running.Add(1)
 	go func() {
 		defer running.Done()
@@ -210,14 +197,9 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 		return km[1]
 	}
 
-	// x's unlisted portal. `status` keeps the machine's newest report, which
-	// is format 2, so that keys can be made.
+	// x's unlisted portal.
 	xOpen := []string{"open", "--on", "private", "--to", "port:" + strconv.Itoa(xPort), "--access", "key",
 		"--route", route, "--max-body", "1024"}
-	testutil.Eventually(t, 60*time.Second, "status to keep a report of the machine", func() bool {
-		_, out := run("status")
-		return strings.Contains(out, "machine private: newest report made")
-	})
 	out = must(0, xOpen...)
 	dm = doorRE.FindStringSubmatch(out)
 	if dm == nil {
@@ -228,7 +210,7 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 		t.Fatalf("x's portal's refusal %q differs from w's %q", fixed, fixed404)
 	}
 
-	// Proves SPEC §6 ("Proposed for phase N"): keys are made once the admin knows the machine reads format 2, and w's key opens w's portal.
+	// Proves SPEC §6 ("Proposed for phase N"): w's key opens w's portal.
 	wKey := newKey(wDoor)
 	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
 		t.Fatalf("w's key on w's portal: %d %q", status, body)

@@ -138,8 +138,8 @@ func TestSetupOpensAccount(t *testing.T) {
 	if pair.Authority != testCAA {
 		t.Fatalf("authority %q; want the CAA identity given", pair.Authority)
 	}
-	// Proves SPEC §6 ("Proposed for phase M"): a new blue's pairing string lists the grant formats it reads, [1,2].
-	if !slices.Equal(pair.Formats, []int{1, 2}) {
+	// Proves SPEC §6 ("Proposed for phase N"): a new blue's pairing string states the grant format it reads, [3].
+	if !slices.Equal(pair.Formats, []int{3}) {
 		t.Fatalf("formats %v", pair.Formats)
 	}
 	priv, err := loadPrivate(dir)

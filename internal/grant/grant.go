@@ -29,18 +29,11 @@ import (
 )
 
 const (
-	// Format is the format this program writes when a payload needs nothing
-	// newer: every tunnel statement, pushed file and report, and every grant
-	// that uses no field of format 2 (Grant.LowestFormat). A writer that needs
-	// NewestFormat says so itself (Grant.MarshalAs).
-	Format = 1
-	// NewestFormat is the newest format this program reads. Format 2 adds a
-	// request id to an unlisted entry, credentials, and
-	// sockets, routes, key modes and unlisted portals to a report's requests.
-	NewestFormat = 2
-	// OldestFormat is the oldest format this program reads. A program reads
-	// the newest format and the one before it; there is no format before 1.
-	OldestFormat = 1
+	// Format is the one format of every payload of this package: grant,
+	// tunnel statement, pushed file and report are written in it and read
+	// in it alone (SPEC §6, "Proposed for phase N", N-1). A payload in any
+	// other format is ErrFormat.
+	Format = 3
 
 	// Size limits on payloads, in bytes (SPEC §10, §11).
 	MaxGrant     = 256_000
@@ -105,33 +98,29 @@ const (
 	KindFixed EntryKind = "fixed"
 )
 
-// MaxNames is the most static and fixed entries a grant may hold. The cap
-// exists so that the report blue signs about such a grant always fits in
-// MaxReport: the largest valid report for a grant of MaxNames such entries,
-// every name as long as a name may be and every field as large as it may be,
-// is at most nine tenths of MaxReport. It is less than MaxServed, so that
-// every name is served.
+// MaxNames is the most static and fixed entries a grant may hold (N-4).
+// With the caps on credentials it keeps every valid grant within MaxGrant:
+// the largest, MaxNames unlisted entries and MaxCredentials links with every
+// name, path, number and payload at its largest, is 177,825 bytes, and a
+// test holds it to at most 200,000 (TestWorstCredentialGrantFits). The
+// largest valid report about such a grant is 68,189 bytes, within nine
+// tenths of MaxReport (TestWorstReportFitsAtMaxNames). MaxServed is
+// MaxNames, so that every name is served.
 const MaxNames = 40
 
-// Entry is one entry of a grant. Which fields are set depends on Kind; a
-// field that does not belong to the kind must be empty or zero.
+// Entry is one entry of a grant, a static or a fixed name (SPEC §6,
+// "Proposed for phase N", N-4). Its fields are in their one order; those
+// marked omitted are left out when empty.
 type Entry struct {
-	Kind EntryKind `json:"kind"`
-
-	// Static and fixed entries.
-	Name      string `json:"name,omitempty"`        // the full name
-	Mode      Mode   `json:"mode,omitempty"`        // open, link, key or link,key
-	Port      int    `json:"port,omitempty"`        // the service's port on 127.0.0.1; set instead of Socket
-	Socket    string `json:"socket,omitempty"`      // the socket's absolute path (ValidSocketPath); set instead of Port
-	Route     *Route `json:"route,omitempty"`       // present exactly when Mode.HasKey()
-	KeyMaxTTL int64  `json:"key_max_ttl,omitempty"` // seconds; 0 = none; only when Mode.HasKey()
-	Door      bool   `json:"door,omitempty"`        // fixed entries only: the name is a door
-	// Request is the id of the report's request this entry was approved
-	// from: format 2, unlisted entries only, never the same twice in a grant.
-	Request string `json:"request,omitempty"`
+	Kind     EntryKind `json:"kind"`
+	Name     string    `json:"name"`               // the full name
+	Mode     Mode      `json:"mode"`               // open, link, key or link,key
+	Port     int       `json:"port,omitempty"`     // the service's port on 127.0.0.1; set instead of Socket
+	Socket   string    `json:"socket,omitempty"`   // the socket's absolute path (ValidSocketPath); set instead of Port
+	Route    *Route    `json:"route,omitempty"`    // present exactly when Mode.HasKey()
+	Unlisted bool      `json:"unlisted,omitempty"` // fixed entries only: the name is unlisted, 26 random characters
 	// Keys are the keys of a name whose mode has key, and Links the links of
-	// a name whose mode has link, each ascending by ID (SPEC §6, "Proposed
-	// for phase N"): format 2 only, absent for none.
+	// a name whose mode has link, each ascending by ID; omitted for none.
 	Keys  []Key  `json:"keys,omitempty"`
 	Links []Link `json:"links,omitempty"`
 }
@@ -200,8 +189,8 @@ const (
 	MaxRoutePath = 256
 	// MaxRouteBody is the largest body a route may allow, in bytes.
 	MaxRouteBody = 16 << 20
-	// MaxKeyTTL is the longest life a name may set for a key, in seconds:
-	// ten years.
+	// MaxKeyTTL is the longest life the admin may set for a name's keys, in
+	// seconds: ten years. A grant does not carry it.
 	MaxKeyTTL = 10 * 365 * 24 * 3600
 )
 
@@ -215,27 +204,25 @@ type Route struct {
 
 // Grant is the payload of a grant: what one blue may serve.
 type Grant struct {
-	Format       int    `json:"format"`
-	OldestFormat int    `json:"oldest_format"` // the oldest format this machine may accept
-	Portal       string `json:"portal"`        // the machine's name, one label
-	PortalKey    string `json:"portal_key"`    // its Ed25519 key, as signed.PublicKey.String
-	Tunnel       string `json:"tunnel"`        // red's tunnel address, "tunnel.<zone>"
-	Serial       int64  `json:"serial"`
-	Signed       int64  `json:"signed"`  // seconds since 1970
-	Expires      int64  `json:"expires"` // seconds since 1970
+	Format    int    `json:"format"`
+	Portal    string `json:"portal"`     // the machine's name, one label
+	PortalKey string `json:"portal_key"` // its Ed25519 key, as signed.PublicKey.String
+	Tunnel    string `json:"tunnel"`     // red's tunnel address, "tunnel.<zone>"
+	Serial    int64  `json:"serial"`
+	Signed    int64  `json:"signed"`  // seconds since 1970
+	Expires   int64  `json:"expires"` // seconds since 1970
 	// CredentialsUntil is when the keys and links the grant lists, and the
-	// sessions of its links, stop being usable, by blue's time: at most
-	// Expires and CredentialWindow after Signed (SPEC §6, "Proposed for phase
-	// N"). Format 2 only; 0, and absent, for none: then the grant lists no
-	// credential and no session is usable under it.
-	CredentialsUntil int64 `json:"credentials_until,omitempty"`
+	// sessions of its links, stop being usable, by blue's time: after
+	// Signed, at most Expires and at most CredentialWindow after Signed
+	// (SPEC §6, "Proposed for phase N", N-3). Every grant has one.
+	CredentialsUntil int64 `json:"credentials_until"`
 	// Wildcard is the label of the machine's wildcard, "*.<label>.<zone>", or
 	// empty if it has none.
 	Wildcard string `json:"wildcard,omitempty"`
 	// WildcardIssuer is the address (a URI) of the ACME account under which
 	// the machine's wildcard certificate is issued; empty means the machine's
 	// own, first account. Present only if Wildcard is, and then the wildcard
-	// holds door names only.
+	// holds unlisted names only.
 	WildcardIssuer string `json:"wildcard_issuer,omitempty"`
 	// Entries is never nil in a valid Grant; a machine with no names has an
 	// empty list, written as [].
@@ -245,53 +232,39 @@ type Grant struct {
 // Validate checks every field of g against the rules below, and returns nil
 // or ErrFormat or a wrapped ErrInvalid.
 //
-//   - Format is between OldestFormat and NewestFormat (the constants), else
-//     ErrFormat. The field OldestFormat is at least 1 and at most the field
-//     Format.
-//   - Machine is one label (names.ValidLabel). PortalKey is an Ed25519 public
+//   - Format is Format, else ErrFormat.
+//   - Portal is one label (names.ValidLabel). PortalKey is an Ed25519 public
 //     key in its accepted form.
 //   - Tunnel is a name whose first label is "tunnel" and which has at least
 //     one more label. The rest of it is the zone.
 //   - Serial and Signed are at least 1, and Expires is after Signed.
-//   - Wildcard, if set, is one label, is not reserved (names.Reserved), and
+//   - CredentialsUntil is after Signed, at most Expires and at most
+//     CredentialWindow after Signed.
+//   - Wildcard, if set, is one label and is not reserved (names.Reserved).
 //   - WildcardIssuer, if set, needs a Wildcard, is an account address as
-//     pairing.ValidAccount takes it, and makes the wildcard hold door
-//     names only: every fixed entry has Door true.
-//   - Entries is not nil. Static and fixed entries come first, in ascending
-//     order of Name.
+//     pairing.ValidAccount takes it, and makes the wildcard hold unlisted
+//     names only: every fixed entry has Unlisted true.
+//   - Entries is not nil, at most MaxNames, static and fixed entries only,
+//     in ascending order of Name, no name twice.
 //   - A static entry's Name is exactly one label under the zone; that label
 //     is not reserved and is not the Wildcard label.
 //   - A fixed entry needs a Wildcard, and its Name is exactly one label under
 //     "<wildcard>.<zone>".
-//   - A static or fixed entry has a known Mode (open, link, key or
-//     link,key); exactly one of Port (1 to 65535) and Socket (ValidSocketPath);
-//     a Route exactly when Mode.HasKey,
-//     whose Path is PlainPath, whose Methods are from DELETE, GET, HEAD,
-//     OPTIONS, PATCH, POST, PUT in ascending order, none twice, at least
-//     one, and whose MaxBody is from 0 to MaxRouteBody; KeyMaxTTL 0 unless
-//     Mode.HasKey and then from 0 to MaxKeyTTL; Door true only on a fixed
-//     entry whose own label is names.DoorNameLen characters of the random
-//     alphabet.
-//   - In format 1 no entry has a Request.
-//   - In format 2 a fixed entry with Door true has a Mode other than open. A
-//     Request, if set, is on a fixed entry with Door true, is 32 lower-case
-//     hex digits, and is on no other entry of the grant.
-//   - CredentialsUntil, Keys and Links (the credentials, SPEC §6, "Proposed
-//     for phase N") are of format 2. CredentialsUntil is 0, or after Signed,
-//     at most Expires and at most CredentialWindow after Signed. An entry
-//     lists Keys only when its mode has key, at most MaxKeysPerPortal, and
-//     Links only when its mode has link, at most MaxLinksPerPortal, each
-//     list ascending by ID; a grant that lists any has a CredentialsUntil,
-//     and lists at most MaxCredentials in all. No ID and no Hash appears
-//     twice in the grant. A key's ID is 32 lower-case hex digits, its Hash
-//     base64url of exactly 32 bytes, its Expires 0 or at least 1, its
-//     Payload ValidPayload. A link's ID, Hash and Payload are as a key's;
-//     its Since is from 1 to Serial, its Expires from 1 to Signed plus
-//     CredentialWindow, its Uses from 1 to MaxLinkUses, its Session from 1
-//     to MaxLinkSession and its Idle from 1 to Session.
-//   - No more than MaxNames static and fixed entries.
-//   - No name appears twice in the grant, in any entry.
-//   - An entry of any other Kind is invalid.
+//   - Each entry has a known Mode (open, link, key or link,key); exactly
+//     one of Port (1 to 65535) and Socket (ValidSocketPath); a Route
+//     exactly when Mode.HasKey, as CheckRoute takes it; Unlisted true only
+//     on a fixed entry whose own label is names.DoorNameLen characters of
+//     the random alphabet, and whose Mode is not open.
+//   - An entry lists Keys only when its mode has key, at most
+//     MaxKeysPerPortal, and Links only when its mode has link, at most
+//     MaxLinksPerPortal, each list ascending by ID; the grant lists at most
+//     MaxCredentials in all. No ID and no Hash appears twice in the grant.
+//     A key's ID is 32 lower-case hex digits, its Hash base64url of exactly
+//     32 bytes, its Expires 0 or at least 1, its Payload ValidPayload. A
+//     link's ID, Hash and Payload are as a key's; its Since is from 1 to
+//     Serial, its Expires from 1 to Signed plus CredentialWindow, its Uses
+//     from 1 to MaxLinkUses, its Session from 1 to MaxLinkSession and its
+//     Idle from 1 to Session.
 func (g *Grant) Validate() error {
 	return g.validate()
 }
@@ -313,38 +286,6 @@ func (g *Grant) Marshal() ([]byte, error) {
 		return nil, err
 	}
 	return canonicalLimited(g, MaxGrant)
-}
-
-// MarshalAs is Marshal of a copy of g whose Format is format. It leaves g
-// as it is, OldestFormat too. A writer passes g.LowestFormat() to write a
-// grant in the lowest format that can carry it.
-func (g *Grant) MarshalAs(format int) ([]byte, error) {
-	if g == nil {
-		return nil, invalid(ruleNil)
-	}
-	c := *g
-	c.Format = format
-	return c.Marshal()
-}
-
-// LowestFormat returns the lowest format that can carry g: NewestFormat if g
-// uses a field or shape that only format 2 has (a wildcard without an
-// request id, a CredentialsUntil, or an entry with keys or links), else 1. It reads
-// no other field and does not validate g.
-func (g *Grant) LowestFormat() int {
-	if g == nil {
-		return 1
-	}
-	if g.CredentialsUntil != 0 {
-		return NewestFormat
-	}
-	for i := range g.Entries {
-		e := &g.Entries[i]
-		if e.Request != "" || e.Keys != nil || e.Links != nil {
-			return NewestFormat
-		}
-	}
-	return 1
 }
 
 // ParseGrant reads a grant's payload. In order: ErrSize if it is longer than

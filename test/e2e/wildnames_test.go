@@ -47,13 +47,9 @@ func (w *world) wnGrantWith(serial int64, fixedPort int, links []grant.Link, mor
 		es = append(es, grant.Entry{Kind: grant.KindFixed, Name: n, Mode: grant.ModeOpen, Port: fixedPort})
 	}
 	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
-	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
+	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: now, Expires: now + 30*24*3600,
-		Wildcard: wnLabel, Entries: es}
-	if len(links) > 0 {
-		// Credentials are of format 2, with the window the admin writes.
-		g.Format, g.CredentialsUntil = grant.NewestFormat, grant.CredentialsUntil(g.Signed, g.Expires)
-	}
+		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600), Wildcard: wnLabel, Entries: es}
 	payload, err := g.Marshal()
 	if err != nil {
 		w.t.Fatal(err)
