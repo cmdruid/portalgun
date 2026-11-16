@@ -78,7 +78,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "10" {
+	if v := schemaVersionOf(t, d); v != "11" {
 		t.Fatalf("version %s", v)
 	}
 	red, err := r.GetRed("red1")
@@ -136,7 +136,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = r2.Close()
-	if v := schemaVersionOf(t, d2); v != "10" {
+	if v := schemaVersionOf(t, d2); v != "11" {
 		t.Fatalf("fresh version %s", v)
 	}
 }
@@ -157,7 +157,7 @@ func TestIssuedRefusals(t *testing.T) {
 		want  error
 	}{
 		// Proves SPEC §9: the registry remembers every grant it signed until it has expired (a good record is accepted).
-		{"ok", "red1", 100, good(), []IssuedGrant{{"blue1", good()}}, nil},
+		{"ok", "red1", 100, good(), []IssuedGrant{{Blue: "blue1", Issued: good()}}, nil},
 		// Proves SPEC §9: a time is above zero.
 		{"time", "red1", 0, good(), nil, ErrInvalid},
 		// Proves SPEC §9: an issued item has a valid serial number.
@@ -169,11 +169,11 @@ func TestIssuedRefusals(t *testing.T) {
 		// Proves SPEC §9: an issued item is signed at a time above zero.
 		{"signed", "red1", 100, Issued{Held: heldOf(t, 1), Signed: 0, Expires: 5}, nil, ErrInvalid},
 		// Proves SPEC §9: a grant's expiry is after its signing.
-		{"grant expires", "red1", 100, good(), []IssuedGrant{{"blue1", Issued{Held: heldOf(t, 2), Signed: 9, Expires: 3}}}, ErrInvalid},
+		{"grant expires", "red1", 100, good(), []IssuedGrant{{Blue: "blue1", Issued: Issued{Held: heldOf(t, 2), Signed: 9, Expires: 3}}}, ErrInvalid},
 		// Proves SPEC §9: a grant is for a blue of that red.
-		{"foreign blue", "red1", 100, good(), []IssuedGrant{{"blue2", good()}}, ErrInvalid},
+		{"foreign blue", "red1", 100, good(), []IssuedGrant{{Blue: "blue2", Issued: good()}}, ErrInvalid},
 		// Proves SPEC §9: a grant is for a blue that exists.
-		{"no blue", "red1", 100, good(), []IssuedGrant{{"ghost", good()}}, ErrInvalid},
+		{"no blue", "red1", 100, good(), []IssuedGrant{{Blue: "ghost", Issued: good()}}, ErrInvalid},
 		// Proves SPEC §9: the red must exist.
 		{"no red", "ghost", 100, good(), nil, ErrNotFound},
 	}
@@ -209,10 +209,10 @@ func TestIssuedOrderPruneAndDuplicates(t *testing.T) {
 	old := iss(t, 1, 10, at-day-1) // just outside the margin
 	edge := iss(t, 2, 11, at-day)  // just inside
 	other := iss(t, 9, 10, at-day-1)
-	if err := r.RecordIssued("red2", 5, other, []IssuedGrant{{"blue2", other}}); err != nil {
+	if err := r.RecordIssued("red2", 5, other, []IssuedGrant{{Blue: "blue2", Issued: other}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.RecordIssued("red1", 5, old, []IssuedGrant{{"blue1", old}, {"blue1", edge}}); err != nil {
+	if err := r.RecordIssued("red1", 5, old, []IssuedGrant{{Blue: "blue1", Issued: old}, {Blue: "blue1", Issued: edge}}); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := r.IssuedGrants("blue1"); len(g) != 2 {
@@ -220,7 +220,7 @@ func TestIssuedOrderPruneAndDuplicates(t *testing.T) {
 	}
 	newer := iss(t, 3, 500, at+100)
 	same := iss(t, 4, 500, at+100) // same signing time, higher serial sorts first
-	if err := r.RecordIssued("red1", at, newer, []IssuedGrant{{"blue1", newer}, {"blue1", same}, {"blue1", newer}}); err != nil {
+	if err := r.RecordIssued("red1", at, newer, []IssuedGrant{{Blue: "blue1", Issued: newer}, {Blue: "blue1", Issued: same}, {Blue: "blue1", Issued: newer}}); err != nil {
 		t.Fatal(err)
 	}
 	g, err := r.IssuedGrants("blue1")
@@ -263,7 +263,7 @@ func TestIssuedAndReportsGoWithTheirOwners(t *testing.T) {
 	fill := func() {
 		t.Helper()
 		st := iss(t, 1, 100, 1_000_000)
-		gs := []IssuedGrant{{"blue1", iss(t, 2, 100, 1_000_000)}, {"blue2", iss(t, 3, 100, 1_000_000)}}
+		gs := []IssuedGrant{{Blue: "blue1", Issued: iss(t, 2, 100, 1_000_000)}, {Blue: "blue2", Issued: iss(t, 3, 100, 1_000_000)}}
 		if err := r.RecordIssued("red1", 100, st, gs); err != nil {
 			t.Fatal(err)
 		}
@@ -592,7 +592,7 @@ func TestV2KeepsEverythingAcrossReopen(t *testing.T) {
 	}
 	st := iss(t, 1, 100, 5000)
 	gr := iss(t, 2, 100, 5000)
-	if err := r.RecordIssued("red1", 100, st, []IssuedGrant{{"blue1", gr}}); err != nil {
+	if err := r.RecordIssued("red1", 100, st, []IssuedGrant{{Blue: "blue1", Issued: gr}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.SaveReport("blue1", []byte{0, 1, 2}, 90, 95); err != nil {
@@ -635,7 +635,7 @@ func TestV2ErrorsDoNotRepeatInput(t *testing.T) {
 	var errs []error
 	errs = append(errs, r.RecordIssued(secret, 1, iss(t, 1, 1, 2), nil))
 	errs = append(errs, r.RecordIssued("red1", 1, badHeld, nil))
-	errs = append(errs, r.RecordIssued("red1", 1, iss(t, 1, 1, 2), []IssuedGrant{{secret, iss(t, 2, 1, 2)}}))
+	errs = append(errs, r.RecordIssued("red1", 1, iss(t, 1, 1, 2), []IssuedGrant{{Blue: secret, Issued: iss(t, 2, 1, 2)}}))
 	_, e := r.IssuedGrants(secret)
 	errs = append(errs, e)
 	_, e = r.IssuedStatements(secret)

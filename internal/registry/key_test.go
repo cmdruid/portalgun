@@ -260,7 +260,7 @@ func TestMigrationFromVersion6KeepsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "10" {
+	if v := schemaVersionOf(t, d); v != "11" {
 		t.Fatalf("version %s", v)
 	}
 	for _, c := range []struct {

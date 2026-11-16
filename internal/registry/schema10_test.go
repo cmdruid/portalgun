@@ -11,7 +11,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/state"
 )
 
-// Proves SPEC §6 ("Proposed for phase M"): a registry of schema version 9 opens at version 10, nothing else changes, and opening again changes nothing.
+// Proves SPEC §6 ("Proposed for phase M"): a registry of schema version 9 opens at the current version, nothing else of it changes, and opening again changes nothing.
 func TestMigrationFromVersion9To10(t *testing.T) {
 	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
 	if err != nil {
@@ -53,7 +53,7 @@ func TestMigrationFromVersion9To10(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := schemaVersionOf(t, d); v != "10" {
+	if v := schemaVersionOf(t, d); v != "11" {
 		t.Fatalf("version %s", v)
 	}
 	got, err := r.ListNames("blue1")
@@ -78,7 +78,7 @@ func TestMigrationFromVersion9To10(t *testing.T) {
 	}
 	defer r2.Close()
 	again, err := r2.ListNames("blue1")
-	if err != nil || len(again) != 4 || schemaVersionOf(t, d) != "10" {
+	if err != nil || len(again) != 4 || schemaVersionOf(t, d) != "11" {
 		t.Fatalf("second open: %v", err)
 	}
 	// What was stored before the second open is unchanged by it.

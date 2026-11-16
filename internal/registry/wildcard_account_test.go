@@ -64,7 +64,7 @@ func TestMigrationFromVersion7HasNoWildcardAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "10" {
+	if v := schemaVersionOf(t, d); v != "11" {
 		t.Fatalf("version %s", v)
 	}
 	b, err := r.GetBlue("blue1")

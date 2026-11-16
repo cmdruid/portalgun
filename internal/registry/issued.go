@@ -21,10 +21,13 @@ type Issued struct {
 	Signed, Expires int64
 }
 
-// IssuedGrant is a grant the admin signed for blue Blue.
+// IssuedGrant is a grant the admin signed for blue Blue. Links are the
+// identifiers of the links it lists, and Pruned those of the credentials of
+// Blue's portals its signing dropped (SPEC §6, "Proposed for phase N").
 type IssuedGrant struct {
 	Blue string
 	Issued
+	Links, Pruned []string
 }
 
 func checkIssued(i Issued) error {
@@ -43,6 +46,11 @@ func checkIssued(i Issued) error {
 // transaction every issued row of that red and of its blue machines whose
 // Expires is more than ExpiryMargin (one day) before at is deleted, so a row
 // is kept while Expires >= at - ExpiryMargin.
+//
+// In the same transaction the credentials follow what each grant did to
+// them: every link a grant lists whose since is 0, or above the grant's
+// serial, gets that serial as its since, and every credential the grant's
+// signing pruned is deleted.
 //
 // The same (blue, hash) or (red, hash) recorded again is one row. Refused with
 // ErrInvalid: a held value that is not valid (serial above zero, hash as
@@ -88,6 +96,9 @@ func (r *Registry) RecordIssued(red string, at int64, statement Issued, grants [
 		for _, g := range grants {
 			if _, err := t.exec(`INSERT INTO issued_grant(blue, hash, serial, signed, expires) VALUES(?,?,?,?,?)
 				ON CONFLICT(blue, hash) DO NOTHING`, g.Blue, g.Held.Hash, g.Held.Serial, g.Signed, g.Expires); err != nil {
+				return err
+			}
+			if err := t.settleCredentials(g.Blue, g.Held.Serial, g.Links, g.Pruned); err != nil {
 				return err
 			}
 		}

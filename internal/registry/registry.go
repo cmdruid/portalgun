@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 10
+const SchemaVersion = 11
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1, 2, 3, 4, 5, 6, 7, 8 or 9 is
-// upgraded to version 10 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1 to 10 is
+// upgraded to version 11 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -228,7 +228,7 @@ func initSchema(t *tx) error {
 		return ErrSchema
 	}
 	switch v {
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9", "10":
 		from, _ := strconv.Atoi(v)
 		return t.migrateFrom(from)
 	case strconv.Itoa(SchemaVersion):
@@ -237,9 +237,9 @@ func initSchema(t *tx) error {
 	return ErrSchema
 }
 
-// migrateFrom takes a file of version from, 1 to 9, to the current version.
+// migrateFrom takes a file of version from, 1 to 10, to the current version.
 func (t *tx) migrateFrom(from int) error {
-	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9, migrateV9toV10}
+	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9, migrateV9toV10, migrateV10toV11}
 	for _, q := range steps[from-1:] {
 		if _, err := t.exec(q); err != nil {
 			return err
@@ -389,6 +389,23 @@ const migrateV9toV10 = `
 ALTER TABLE name ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX name_request ON name(blue, request_id) WHERE request_id <> '';
 ALTER TABLE seen_request ADD COLUMN approved INTEGER NOT NULL DEFAULT 0;
+`
+
+// migrateV10toV11 takes a version-10 file to version 11: the keys and links
+// of each portal, made on the admin host (SPEC §6, "Proposed for phase N").
+// A row holds a credential's identifier, its kind, the tagged hash of its
+// secret (never the secret), when it was made, its expiry (0 for a key that
+// has none) and its payload; a link also its uses, the life of each session,
+// its idle time and since, the serial of the grant that first listed it (0
+// until one has). A row goes with its portal. Nothing else changes.
+const migrateV10toV11 = `
+CREATE TABLE credential (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES name(name) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('key','link')), hash TEXT NOT NULL UNIQUE,
+  made INTEGER NOT NULL, expires INTEGER NOT NULL, payload TEXT NOT NULL,
+  since INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0,
+  session INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE INDEX credential_name ON credential(name);
 `
 
 // Close closes the file.
