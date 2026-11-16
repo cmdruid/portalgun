@@ -160,6 +160,9 @@ type parsed struct {
 	// local is true for an action that runs without the admin directory:
 	// it reads and changes nothing there.
 	local bool
+	// bare is true for an action that runs with the admin directory open
+	// and locked, but opens the registry itself (upgrade-registry).
+	bare bool
 	// out is text for standard output with status 0 (`help`).
 	out string
 	// cmd names the command whose forms a usage error shows (L-1); empty
@@ -274,7 +277,11 @@ func (r *runner) logAction(text string) {
 // returns the exit status: 0 done, 1 refused or failed, 2 usage, 3 the change
 // was made and kept but the push did not go through.
 func Run(ctx context.Context, env Env, args []string) int {
-	p := parseCommand(args)
+	return run(ctx, env, parseCommand(args))
+}
+
+// run runs one parsed command, as Run does.
+func run(ctx context.Context, env Env, p parsed) int {
 	if p.act == nil {
 		if p.out != "" {
 			io.WriteString(env.Stdout, p.out)
@@ -312,9 +319,12 @@ func Run(ctx context.Context, env Env, args []string) int {
 	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return r.fail("another run of portalgun holds the admin directory; try again when it is done")
 	}
+	if p.bare {
+		return r.finish(p.act(r))
+	}
 	reg, err := registry.Open(dir)
 	if err != nil {
-		return r.fail("the registry cannot be opened")
+		return r.fail(openRefusal(err))
 	}
 	defer reg.Close()
 	r.reg = reg
