@@ -809,9 +809,11 @@ do not read reports back.
 A command that would make a grant need a format that the machine or the
 gateway does not read is refused, and changes nothing:
 .RS
-.B refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade
+.B refused: the gateway does not read this yet; \c
+.B upgrade it with portalgun gateway upgrade
 .br
-.B refused: portal\-blue on \fImachine\fB does not read this yet: upgrade it, then run portalgun status
+.B refused: portal\-blue on \fImachine\fB does not read this yet: \c
+.B upgrade it, then run portalgun status
 .RE
 If a grant already needs one (a gateway whose host was replaced, a program
 put back to an older version), the whole push is refused and nothing is
