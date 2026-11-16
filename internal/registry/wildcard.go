@@ -478,7 +478,7 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 			return err
 		}
 		if o.RequestID != "" {
-			if ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND request_id = ?`, w.Blue, o.RequestID); err != nil || ok {
+			if ok, err := t.approved(w.Blue, o.RequestID); err != nil || ok {
 				if err != nil {
 					return err
 				}
@@ -540,8 +540,10 @@ func (r *Registry) GetWildcard(blue string) (Name, error) {
 	return out, err
 }
 
-// HasRequest reports whether a portal of machine blue was made from the
-// request with identifier id. ErrNotFound if the blue is not registered;
+// HasRequest reports whether the request with identifier id of machine blue
+// was ever approved: a portal of the machine was made from it, or the memory
+// of the machine's requests marks it approved, a mark that stays after that
+// portal is closed and goes when the machine is removed. ErrNotFound if the blue is not registered;
 // ErrInvalid for an identifier that is not 32 lower-case hex digits.
 func (r *Registry) HasRequest(blue, id string) (bool, error) {
 	if !ValidRequestID(id) {
@@ -553,7 +555,7 @@ func (r *Registry) HasRequest(blue, id string) (bool, error) {
 			return err
 		}
 		var err error
-		out, err = t.has(`SELECT 1 FROM name WHERE blue = ? AND request_id = ?`, blue, id)
+		out, err = t.approved(blue, id)
 		return err
 	})
 	return out, err

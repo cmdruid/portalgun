@@ -159,3 +159,55 @@ func (r *Registry) RememberRequest(blue string, q grant.Request, listed bool, at
 	})
 	return out, err
 }
+
+// markApproved marks request id of blue blue approved, inside a transaction:
+// ErrExists ("the request was approved already") if it was, ErrInvalid if
+// the registry does not remember it as listed.
+func (t *tx) markApproved(blue, id string) error {
+	if ok, err := t.approved(blue, id); err != nil {
+		return err
+	} else if ok {
+		return exists("the request was approved already")
+	}
+	res, err := t.exec(`UPDATE seen_request SET approved = 1 WHERE blue = ? AND id = ? AND listed = 1`, blue, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return invalid("a request is approved only as it was listed")
+	}
+	return nil
+}
+
+// approved reports, inside a transaction, whether request id of blue blue
+// was ever approved: a name records it, or the memory of the machine's
+// requests marks it.
+func (t *tx) approved(blue, id string) (bool, error) {
+	if ok, err := t.has(`SELECT 1 FROM seen_request WHERE blue = ? AND id = ? AND approved <> 0`, blue, id); err != nil || ok {
+		return ok, err
+	}
+	return t.has(`SELECT 1 FROM name WHERE blue = ? AND request_id = ?`, blue, id)
+}
+
+// RememberedRequests returns the identifiers of every request of blue blue
+// that the registry remembers, listed or not, ascending. ErrNotFound if the
+// blue is not registered.
+func (r *Registry) RememberedRequests(blue string) ([]string, error) {
+	var out []string
+	err := r.do(false, func(t *tx) error {
+		if _, err := t.blue(blue); err != nil {
+			return err
+		}
+		return t.scanAll(`SELECT id FROM seen_request WHERE blue = ? ORDER BY id`, []any{blue}, func(rs *sql.Rows) error {
+			var id string
+			if err := rs.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, id)
+			return nil
+		})
+	})
+	return out, err
+}
