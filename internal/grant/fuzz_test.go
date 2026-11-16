@@ -3,6 +3,7 @@ package grant
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -72,6 +73,28 @@ func FuzzParseGrant(f *testing.F) {
 		mutate(g)
 		f.Add(canonical(g))
 	}
+	// Format 2: an unlisted portal's own account and request id, an issuer
+	// wildcard without an account, and each shape format 1 refuses.
+	for _, g := range []*Grant{format2Grant(f), issuerFormat2Grant(f)} {
+		p, err := g.Marshal()
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(p)
+		f.Add(bytes.Replace(p, []byte(`{"format":2,`), []byte(`{"format":1,`), 1))
+	}
+	for _, mutate := range []func(g *Grant){
+		func(g *Grant) { g.Entries[1].Account = nil },
+		func(g *Grant) { g.Entries[1].Mode, g.Entries[1].KeyGeneration, g.Entries[1].Route = ModeOpen, 0, nil },
+		func(g *Grant) { g.Entries[0].Account = &Account{Name: "dave", UID: 1003} },
+		func(g *Grant) { g.Entries[2].Request = hexID(3) },
+		func(g *Grant) { g.Entries[1].Request = strings.ToUpper(hexID(0xabc)) },
+		func(g *Grant) { g.WildcardAccount = nil },
+	} {
+		g := format2Grant(f)
+		mutate(g)
+		f.Add(canonical(g))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g, err := ParseGrant(data)
 		if err != nil {
@@ -83,6 +106,15 @@ func FuzzParseGrant(f *testing.F) {
 		out, err := g.Marshal()
 		if err != nil || !bytes.Equal(out, data) {
 			t.Fatalf("parsed grant does not marshal to its input: %v", err)
+		}
+		// A valid grant is never of a format below the lowest that can
+		// carry it, and it is valid written in that lowest format.
+		low := g.LowestFormat()
+		if low > g.Format {
+			t.Fatalf("format %d grant needs format %d", g.Format, low)
+		}
+		if _, err := g.MarshalAs(low); err != nil {
+			t.Fatalf("grant does not marshal in its lowest format %d: %v", low, err)
 		}
 	})
 }
@@ -114,6 +146,22 @@ func FuzzParseReport(f *testing.F) {
 		f.Fatal(err)
 	}
 	seedFuzz(f, valid, "grant")
+	if p, err := format2Report(f).Marshal(); err == nil {
+		f.Add(p)
+		f.Add(bytes.Replace(p, []byte(`{"format":2,`), []byte(`{"format":1,`), 1))
+	} else {
+		f.Fatal(err)
+	}
+	for _, mutate := range []func(r *Report){
+		func(r *Report) { r.Requests[5].Mode = ModeOpen },
+		func(r *Report) { r.Requests[3].Port = 2000 },
+		func(r *Report) { r.Requests[3].Route = nil },
+		func(r *Report) { r.Requests[3].Socket = "../x" },
+	} {
+		r := format2Report(f)
+		mutate(r)
+		f.Add(canonical(r))
+	}
 	for _, mutate := range []func(r *Report){
 		func(r *Report) { r.Served, r.Mapped = []Served{}, []Mapped{} },
 		func(r *Report) { r.Served, r.Mapped = nil, nil },
@@ -152,6 +200,7 @@ func FuzzOpenPushed(f *testing.F) {
 	f.Add(fx.file(f))
 	f.Add(append(append([]byte(nil), good...), '\n'))
 	f.Add(bytes.Replace(good, []byte(`"format":1`), []byte(`"format":2`), 1))
+	f.Add(bytes.Replace(good, []byte(`"format":1`), []byte(`"format":3`), 1))
 	f.Add(bytes.Replace(good, []byte(`"grants":[`), []byte(`"grants":null,"x":[`), 1))
 	f.Add([]byte(`{"format":1,"statement":null,"grants":[]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {

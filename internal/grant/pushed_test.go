@@ -327,8 +327,8 @@ func TestOpenPushedFileRefused(t *testing.T) {
 		// Proves SPEC §10: members of a pushed file in another order are refused.
 		{"swapped members", []byte(`{"statement":` + string(f.stmt) + `,"format":1,"grants":[]}`), ErrSpelling},
 		{"repeated member", []byte(`{"format":1,"format":1,"statement":` + string(f.stmt) + `,"grants":[]}`), ErrSpelling},
-		// Proves SPEC §10: a pushed file of format 2 is refused with ErrFormat.
-		{"format 2", []byte(strings.Replace(good, `"format":1`, `"format":2`, 1)), ErrFormat},
+		// Proves SPEC §10: a pushed file of a format newer than this program reads is refused with ErrFormat.
+		{"format 3", []byte(strings.Replace(good, `"format":1`, `"format":3`, 1)), ErrFormat},
 		{"format 0", []byte(strings.Replace(good, `"format":1`, `"format":0`, 1)), ErrFormat},
 		{"format 1.0", []byte(strings.Replace(good, `"format":1`, `"format":1.0`, 1)), ErrSpelling},
 		{"second value", []byte(good + good), ErrSpelling},

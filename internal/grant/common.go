@@ -116,6 +116,19 @@ const (
 	ruleNameHeld         = "a name or wildcard already held by an earlier grant"
 	ruleStmtKey          = "statement names another tunnel key"
 	ruleOtherPush        = "grant not signed with the file's statement"
+
+	// Rules of format 2 (SPEC §6, "Proposed for phase M").
+	ruleWildcardNoAcctIssuer = "wildcard without an account and without an issuer of its own"
+	ruleDoorNoAccount        = "unlisted entry without an account"
+	ruleDoorOpen             = "unlisted entry with open mode"
+	ruleChosenAccount        = "a chosen name under the wildcard carries an account of its own"
+	ruleEntryRequestDup      = "a request id appears twice in the grant"
+	ruleEntryRequestPlace    = "request id on an entry that is not unlisted"
+	ruleEntryRequestOld      = "request id on an entry of a format-1 grant"
+	ruleRequestOld           = "request carries a socket or route in a format-1 report"
+	ruleRequestDestOne       = "request has both a port and a socket"
+	ruleRequestSocket        = "request socket is not one label of lower-case letters, digits and hyphens"
+	ruleRequestUnlistedOpen  = "unlisted request with open mode"
 )
 
 var socketPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -162,7 +175,7 @@ func invalid(rule string) error {
 }
 
 func checkFormat(f int) error {
-	if f < OldestFormat || f > Format {
+	if f < OldestFormat || f > NewestFormat {
 		return ErrFormat
 	}
 	return nil

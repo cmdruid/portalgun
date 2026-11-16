@@ -39,11 +39,15 @@ func (g *Grant) validate() error {
 		return invalid(ruleWildcardAcctNone)
 	}
 	if g.Wildcard != "" {
-		if g.WildcardAccount == nil {
+		switch {
+		case g.WildcardAccount != nil:
+			if err := validAccount(*g.WildcardAccount); err != nil {
+				return err
+			}
+		case g.Format < 2:
 			return invalid(ruleWildcardNoAcct)
-		}
-		if err := validAccount(*g.WildcardAccount); err != nil {
-			return err
+		case g.WildcardIssuer == "":
+			return invalid(ruleWildcardNoAcctIssuer)
 		}
 		if !names.ValidLabel(g.Wildcard) {
 			return invalid(ruleWildcard)
@@ -61,6 +65,7 @@ func (g *Grant) validate() error {
 		return invalid(ruleEntriesNil)
 	}
 	seen := make(map[string]bool)
+	requests := make(map[string]bool)
 	leads := make(map[int]bool)
 	sawRandom := false
 	named := 0
@@ -76,8 +81,14 @@ func (g *Grant) validate() error {
 			if named > MaxNames {
 				return invalid(ruleTooManyNames)
 			}
-			if err := validNamed(e, g.Wildcard, zone, wzone); err != nil {
+			if err := validNamed(e, g.Format, g.Wildcard, zone, wzone); err != nil {
 				return err
+			}
+			if e.Request != "" {
+				if requests[e.Request] {
+					return invalid(ruleEntryRequestDup)
+				}
+				requests[e.Request] = true
 			}
 			if g.WildcardIssuer != "" && e.Kind == KindFixed && !e.Door {
 				return invalid(ruleIssuerDoorsOnly)
@@ -111,7 +122,7 @@ func (g *Grant) validate() error {
 	return nil
 }
 
-func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
+func validNamed(e *Entry, format int, wildcard string, zone, wzone names.Name) error {
 	n, err := names.Parse(e.Name)
 	if err != nil {
 		if e.Kind == KindStatic {
@@ -163,8 +174,8 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	if e.Door && (e.Kind != KindFixed || !isDoorName(e.Name)) {
 		return invalid(ruleDoor)
 	}
-	if e.Account != nil && e.Kind == KindFixed {
-		return invalid(ruleFixedAccount)
+	if err := validOwnFields(e, format); err != nil {
+		return err
 	}
 	if e.Account != nil {
 		if err := validAccount(*e.Account); err != nil {
@@ -173,6 +184,39 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	}
 	if e.Names != nil || e.FirstPort != 0 || e.LastPort != 0 {
 		return invalid(ruleStaticExtra)
+	}
+	return nil
+}
+
+// validOwnFields checks the fields format 2 adds to a static or fixed entry:
+// an account of its own on an unlisted entry, and a request id.
+func validOwnFields(e *Entry, format int) error {
+	if format < 2 {
+		if e.Account != nil && e.Kind == KindFixed {
+			return invalid(ruleFixedAccount)
+		}
+		if e.Request != "" {
+			return invalid(ruleEntryRequestOld)
+		}
+		return nil
+	}
+	if e.Kind == KindFixed {
+		switch {
+		case e.Door && e.Account == nil:
+			return invalid(ruleDoorNoAccount)
+		case e.Door && e.Mode == ModeOpen:
+			return invalid(ruleDoorOpen)
+		case !e.Door && e.Account != nil:
+			return invalid(ruleChosenAccount)
+		}
+	}
+	if e.Request != "" {
+		if !e.Door {
+			return invalid(ruleEntryRequestPlace)
+		}
+		if !lowerHex32(e.Request) {
+			return invalid(ruleRequestID)
+		}
 	}
 	return nil
 }
@@ -195,7 +239,18 @@ func validKeyFields(e *Entry) error {
 	if e.KeyMaxTTL < 0 || e.KeyMaxTTL > MaxKeyTTL || (e.KeyMaxTTL != 0 && !e.Mode.HasKey()) {
 		return invalid(ruleKeyTTL)
 	}
-	r := e.Route
+	return CheckRoute(e.Mode, e.Route)
+}
+
+// CheckRoute checks the route r of a name of mode m, as a grant's entry and
+// a report's request hold it: present exactly when m.HasKey(); its Path is
+// PlainPath; its Methods are from DELETE, GET, HEAD, OPTIONS, PATCH, POST,
+// PUT in ascending order, none twice, at least one; its MaxBody is from 0 to
+// MaxRouteBody. It returns nil or a wrapped ErrInvalid with a fixed text.
+func CheckRoute(m Mode, r *Route) error {
+	if m.HasKey() != (r != nil) {
+		return invalid(ruleRoute)
+	}
 	if r == nil {
 		return nil
 	}
@@ -225,7 +280,7 @@ func validRandom(e *Entry, wildcard string, wzone names.Name, seen map[string]bo
 		return invalid(ruleRandomNoWild)
 	}
 	if e.Name != "" || e.Mode != "" || e.Port != 0 || e.Account != nil || e.Generation != 0 ||
-		e.Socket != "" || e.KeyGeneration != 0 || e.Route != nil || e.KeyMaxTTL != 0 || e.Door {
+		e.Socket != "" || e.KeyGeneration != 0 || e.Route != nil || e.KeyMaxTTL != 0 || e.Door || e.Request != "" {
 		return invalid(ruleRandomExtra)
 	}
 	if len(e.Names) == 0 {

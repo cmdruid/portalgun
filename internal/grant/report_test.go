@@ -91,8 +91,8 @@ func TestReportValidateRefusals(t *testing.T) {
 	}{
 		// Proves SPEC §10: report format 0 is refused.
 		{"format 0", func(r *Report) { r.Format = 0 }, true, ""},
-		// Proves SPEC §10: report format 2 is refused.
-		{"format 2", func(r *Report) { r.Format = 2 }, true, ""},
+		// Proves SPEC §10: a report format newer than this program reads is refused.
+		{"format 3", func(r *Report) { r.Format = NewestFormat + 1 }, true, ""},
 		// Proves SPEC §10: the machine key is Ed25519, not P-256.
 		{"key p256", func(r *Report) { r.PortalKey = newAdmin(t).Public().String() }, false, ruleKey},
 		// Proves SPEC §10: time is at least 1.

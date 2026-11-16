@@ -92,8 +92,8 @@ func TestGrantValidateRefusals(t *testing.T) {
 	rows := []grantRow{
 		// Proves SPEC §10: format 0 is not a format this program reads.
 		{"format 0", func(g *Grant) { g.Format = 0 }, true, ""},
-		// Proves SPEC §10: format 2 is not a format this program reads.
-		{"format 2", func(g *Grant) { g.Format = 2 }, true, ""},
+		// Proves SPEC §10: a format newer than NewestFormat is not one this program reads.
+		{"format 3", func(g *Grant) { g.Format = NewestFormat + 1 }, true, ""},
 		// Proves SPEC §10: oldest_format is at least 1.
 		{"oldest 0", func(g *Grant) { g.OldestFormat = 0 }, false, ruleOldestFormat},
 		// Proves SPEC §10: oldest_format is at most format.
@@ -374,7 +374,7 @@ func TestGrantParseReportsRule(t *testing.T) {
 	_, err := ParseGrant(in)
 	wantRefusal(t, err, false, ruleSerial)
 	g = validGrant(t)
-	g.Format = 2
+	g.Format = NewestFormat + 1
 	_, err = ParseGrant(canonical(g))
 	wantRefusal(t, err, true, "")
 }

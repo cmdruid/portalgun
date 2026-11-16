@@ -86,14 +86,8 @@ func (r *Report) validateRequests() error {
 				return invalid(ruleRequestOrder)
 			}
 		}
-		if _, err := names.Parse(q.Name); err != nil {
-			return invalid(ruleRequestName)
-		}
-		if q.Port < 1024 || q.Port > 65535 {
-			return invalid(ruleRequestPort)
-		}
-		if q.Mode != ModeOpen && q.Mode != ModeLink {
-			return invalid(ruleRequestMode)
+		if err := validRequest(&r.Requests[i], r.Format); err != nil {
+			return err
 		}
 		if err := validAccount(q.Account); err != nil {
 			return err
@@ -107,6 +101,51 @@ func (r *Report) validateRequests() error {
 		}
 	}
 	return nil
+}
+
+// validRequest checks a request's name, destination, mode and route under
+// the rules of format.
+func validRequest(q *Request, format int) error {
+	if format < 2 {
+		if q.Socket != "" || q.Route != nil {
+			return invalid(ruleRequestOld)
+		}
+		if _, err := names.Parse(q.Name); err != nil {
+			return invalid(ruleRequestName)
+		}
+		if q.Port < 1024 || q.Port > 65535 {
+			return invalid(ruleRequestPort)
+		}
+		if q.Mode != ModeOpen && q.Mode != ModeLink {
+			return invalid(ruleRequestMode)
+		}
+		return nil
+	}
+	if q.Name != "" {
+		if _, err := names.Parse(q.Name); err != nil {
+			return invalid(ruleRequestName)
+		}
+	}
+	if q.Socket != "" {
+		if q.Port != 0 {
+			return invalid(ruleRequestDestOne)
+		}
+		if !ValidSocketName(q.Socket) {
+			return invalid(ruleRequestSocket)
+		}
+	} else if q.Port < 1024 || q.Port > 65535 {
+		return invalid(ruleRequestPort)
+	}
+	if !q.Mode.Known() {
+		return invalid(ruleMode)
+	}
+	if q.Name == "" && q.Mode == ModeOpen {
+		return invalid(ruleRequestUnlistedOpen)
+	}
+	// CheckRoute keeps a request's route within a request's limits, 256
+	// bytes of path and 8 methods: a path has at most MaxRoutePath bytes and
+	// there are seven known methods (TestRequestRouteLimits).
+	return CheckRoute(q.Mode, q.Route)
 }
 
 func (r *Report) validateServed() error {

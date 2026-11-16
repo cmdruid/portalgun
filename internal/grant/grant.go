@@ -28,10 +28,18 @@ import (
 )
 
 const (
-	// Format is the format this program writes.
+	// Format is the format this program writes when a payload needs nothing
+	// newer: every tunnel statement, pushed file and report, and every grant
+	// that uses no field of format 2 (Grant.LowestFormat). A writer that needs
+	// NewestFormat says so itself (Grant.MarshalAs).
 	Format = 1
+	// NewestFormat is the newest format this program reads. Format 2 adds an
+	// account and a request id of their own to an unlisted entry, lets a
+	// wildcard with an issuer of its own go without an account, and adds
+	// sockets, routes, key modes and unlisted portals to a report's requests.
+	NewestFormat = 2
 	// OldestFormat is the oldest format this program reads. A program reads
-	// the current format and the one before it; there is no format before 1.
+	// the newest format and the one before it; there is no format before 1.
 	OldestFormat = 1
 
 	// Size limits on payloads, in bytes (SPEC §10, §11).
@@ -143,6 +151,9 @@ type Entry struct {
 	Route         *Route `json:"route,omitempty"`          // present exactly when Mode.HasKey()
 	KeyMaxTTL     int64  `json:"key_max_ttl,omitempty"`    // seconds; 0 = none; only when Mode.HasKey()
 	Door          bool   `json:"door,omitempty"`           // fixed entries only: the name is a door
+	// Request is the id of the report's request this entry was approved
+	// from: format 2, unlisted entries only, never the same twice in a grant.
+	Request string `json:"request,omitempty"`
 
 	// The random entry.
 	Names     []string `json:"names,omitempty"`      // full names, ascending, no repeats
@@ -183,7 +194,9 @@ type Grant struct {
 	// empty if it has none.
 	Wildcard string `json:"wildcard,omitempty"`
 	// WildcardAccount is the wildcard's one account, by name and number: it
-	// owns every name under the wildcard. Present if and only if Wildcard is.
+	// owns every name under the wildcard that has no account of its own.
+	// Present only if Wildcard is. In format 1 it is always present with a
+	// Wildcard; in format 2 it may be absent when WildcardIssuer is set.
 	WildcardAccount *Account `json:"wildcard_account,omitempty"`
 	// WildcardIssuer is the address (a URI) of the ACME account under which
 	// the machine's wildcard certificate is issued; empty means the machine's
@@ -198,17 +211,18 @@ type Grant struct {
 // Validate checks every field of g against the rules below, and returns nil
 // or ErrFormat or a wrapped ErrInvalid.
 //
-//   - Format is between OldestFormat (the constant) and Format (the
-//     constant), else ErrFormat. The field OldestFormat is at least 1 and at
-//     most the field Format.
+//   - Format is between OldestFormat and NewestFormat (the constants), else
+//     ErrFormat. The field OldestFormat is at least 1 and at most the field
+//     Format.
 //   - Machine is one label (names.ValidLabel). PortalKey is an Ed25519 public
 //     key in its accepted form.
 //   - Tunnel is a name whose first label is "tunnel" and which has at least
 //     one more label. The rest of it is the zone.
 //   - Serial and Signed are at least 1, and Expires is after Signed.
 //   - Wildcard, if set, is one label, is not reserved (names.Reserved), and
-//     comes with a WildcardAccount, valid as an entry's Account is. Without
-//     a Wildcard there is no WildcardAccount.
+//     comes with a WildcardAccount, valid as an entry's Account is; in
+//     format 2 the WildcardAccount may be absent when WildcardIssuer is set.
+//     Without a Wildcard there is no WildcardAccount.
 //   - WildcardIssuer, if set, needs a Wildcard, is an account address as
 //     pairing.ValidAccount takes it, and makes the wildcard hold door
 //     names only: no random entry, and every fixed entry has Door true.
@@ -227,10 +241,15 @@ type Grant struct {
 //     one, and whose MaxBody is from 0 to MaxRouteBody; KeyMaxTTL 0 unless
 //     Mode.HasKey and then from 0 to MaxKeyTTL; Door true only on a fixed
 //     entry whose own label is names.DoorNameLen characters of the random
-//     alphabet; and an Account,
-//     if present (and never present on a fixed entry, which belongs to the
-//     wildcard's account), whose Name matches ^[a-z_][a-z0-9_-]{0,31}$ and whose UID
-//     is neither 0 nor 65534. Its Names, FirstPort and LastPort are empty.
+//     alphabet; and an Account, if present, whose Name matches
+//     ^[a-z_][a-z0-9_-]{0,31}$ and whose UID is neither 0 nor 65534. Its
+//     Names, FirstPort and LastPort are empty.
+//   - In format 1 a fixed entry never has an Account (it belongs to the
+//     wildcard's account) and no entry has a Request.
+//   - In format 2 a fixed entry with Door true has an Account and a Mode
+//     other than open, and a fixed entry with Door false has no Account. A
+//     Request, if set, is on a fixed entry with Door true, is 32 lower-case
+//     hex digits, and is on no other entry of the grant.
 //   - The random entry needs a Wildcard. Its Names is not empty, each is
 //     exactly one label under "<wildcard>.<zone>" whose own label is
 //     names.RandomNameLen characters of lower-case letters and the digits 2
@@ -265,6 +284,38 @@ func (g *Grant) Marshal() ([]byte, error) {
 	return canonicalLimited(g, MaxGrant)
 }
 
+// MarshalAs is Marshal of a copy of g whose Format is format. It leaves g
+// as it is, OldestFormat too. A writer passes g.LowestFormat() to write a
+// grant in the lowest format that can carry it.
+func (g *Grant) MarshalAs(format int) ([]byte, error) {
+	if g == nil {
+		return nil, invalid(ruleNil)
+	}
+	c := *g
+	c.Format = format
+	return c.Marshal()
+}
+
+// LowestFormat returns the lowest format that can carry g: NewestFormat if g
+// uses a field or shape that only format 2 has (a wildcard without an
+// account, a fixed entry with an account of its own, or an entry with a
+// request id), else 1. It reads no other field and does not validate g.
+func (g *Grant) LowestFormat() int {
+	if g == nil {
+		return 1
+	}
+	if g.Wildcard != "" && g.WildcardAccount == nil {
+		return NewestFormat
+	}
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		if e.Request != "" || (e.Kind == KindFixed && e.Account != nil) {
+			return NewestFormat
+		}
+	}
+	return 1
+}
+
 // ParseGrant reads a grant's payload. In order: ErrSize if it is longer than
 // MaxGrant; ErrSpelling if it is not JSON for a Grant with no unknown field;
 // the result of Validate; ErrSpelling if it is not byte for byte what Marshal
@@ -285,8 +336,10 @@ func Hash(payload []byte) string {
 }
 
 // Owner returns the account that owns the entry e of g: the entry's own for
-// a static name, if it has one, and the wildcard's for a fixed or random
-// entry. It returns nil if the entry has no owner. The result points into g.
+// a static name, if it has one; for a fixed name the entry's own if it has
+// one (an unlisted portal in format 2), else the wildcard's; and the
+// wildcard's for the random entry. It returns nil if the entry has no owner.
+// The result points into g or e.
 func (g *Grant) Owner(e *Entry) *Account {
 	if g == nil || e == nil {
 		return nil
@@ -294,7 +347,12 @@ func (g *Grant) Owner(e *Entry) *Account {
 	switch e.Kind {
 	case KindStatic:
 		return e.Account
-	case KindFixed, KindRandom:
+	case KindFixed:
+		if e.Account != nil {
+			return e.Account
+		}
+		return g.WildcardAccount
+	case KindRandom:
 		return g.WildcardAccount
 	}
 	return nil

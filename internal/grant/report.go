@@ -102,12 +102,19 @@ type LinkCount struct {
 	Keys     int    `json:"keys,omitempty"` // live keys, 0 to MaxKeysPerName
 }
 
-// Request is a local account's pending request for a name (SPEC §6).
+// Request is a local account's pending request for a name (SPEC §6). The
+// fields Socket and Route are of format 2 and are written only when set, so
+// a request of the format-1 shape is written as format 1 wrote it.
 type Request struct {
-	ID      string  `json:"id"` // 128 random bits as 32 lower-case hex digits
-	Name    string  `json:"name"`
-	Port    int     `json:"port"`
-	Mode    Mode    `json:"mode"`
+	ID   string `json:"id"`   // 128 random bits as 32 lower-case hex digits
+	Name string `json:"name"` // the name asked for; in format 2, "" for an unlisted portal
+	Port int    `json:"port"` // the service's port; in format 2, 0 exactly when Socket is set
+	// Socket is the service's socket, by its name (format 2).
+	Socket string `json:"socket,omitempty"`
+	Mode   Mode   `json:"mode"`
+	// Route is the route of a key name, present exactly when Mode.HasKey()
+	// (format 2).
+	Route   *Route  `json:"route,omitempty"`
 	Account Account `json:"account"`
 	Made    int64   `json:"made"`
 }
@@ -137,9 +144,12 @@ type Counts struct {
 //     from 0 to 256, Sessions from 0 to 1024 and Keys from 0 to
 //     MaxKeysPerName.
 //   - Requests not nil, at most 16, in order, no ID twice; each ID 32
-//     lower-case hex digits; Name a valid name; Port from 1024 to 65535; Mode
-//     open or link; Account as in a grant; Made at least 1; and no more than
-//     four with the same Account.UID.
+//     lower-case hex digits; Account as in a grant; Made at least 1; and no
+//     more than four with the same Account.UID. In format 1: no Socket and
+//     no Route; Name a valid name; Port from 1024 to 65535; Mode open or
+//     link. In format 2: Name empty (an unlisted portal) or a valid name;
+//     exactly one of Port (1024 to 65535) and Socket (ValidSocketName); Mode
+//     known, and not open when Name is empty; Route as CheckRoute takes it.
 //   - Served not nil, at most MaxServed, in ascending order of Name with no
 //     Name twice; each Name a valid name; To.Kind is "port" (To.Port from 1 to
 //     65535, no To.Socket) or "socket" (To.Port 0 and To.Socket
