@@ -159,7 +159,7 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
 	// The machine's sockets and accounts, played: a connection blue makes to
 	// a port is taken by the played listener there.
-	k := &reqWorld{t: t}
+	k := &playedKernel{}
 	k.socks.Store(&[]playedSocket{})
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n" +
 		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n"

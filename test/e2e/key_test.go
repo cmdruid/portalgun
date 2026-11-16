@@ -418,7 +418,7 @@ func TestKeyEndToEnd(t *testing.T) {
 
 	// Proves SPEC §6 ("Proposed for phase K"): `portal-blue portals` shows the unlisted portal to its account with its socket and access.
 	code, nout, nerr := portalBlue(int64(me), "portals", "--control", socket)
-	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+`\s+key\s+socket `+socketName+`\s.*\sunlisted\s+-$`).MatchString(nout) {
+	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+`\s+key\s+socket `+socketName+`\s.*\sunlisted$`).MatchString(nout) {
 		t.Fatalf("portal-blue portals as the name's account: exit %d, %q, %q", code, nout, nerr)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): unlisted portals are left out of the list for other accounts.

@@ -29,7 +29,7 @@ import (
 // maps a random name, and `portalgun status` is asked what the portal serves.
 func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 	lg := &blueLog{}
-	k := &reqWorld{t: t}
+	k := &playedKernel{}
 	k.socks.Store(&[]playedSocket{})
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
