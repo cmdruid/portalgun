@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -360,7 +361,7 @@ func TestEncodeDecode(t *testing.T) {
 
 // reportOf is a report that holds requests and is otherwise valid.
 func reportOf(t testing.TB, key string, qs []grant.Request) *grant.Report {
-	return &grant.Report{Format: grant.Format, PortalKey: key, Time: 1, StateCreated: 1,
+	return &grant.Report{Format: grant.NewestFormat, PortalKey: key, Time: 1, StateCreated: 1,
 		Certificates: []grant.Certificate{}, Links: []grant.LinkCount{}, Requests: qs, Served: []grant.Served{}, Mapped: []grant.Mapped{}}
 }
 
@@ -393,6 +394,8 @@ func FuzzOperations(f *testing.F) {
 	}
 	ports := []int{0, 80, 1023, 1024, 8080, 65535, 65536}
 	modes := []grant.Mode{grant.ModeOpen, grant.ModeLink, "", "static"}
+	sockets := []string{"", "svc", "svc-api", "other", "u5-x", "Bad", "svc-"}
+	allModes := []grant.Mode{grant.ModeOpen, grant.ModeLink, grant.ModeKey, grant.ModeLinkKey, ""}
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		s := NewStore()
 		now := t0()
@@ -425,6 +428,21 @@ func FuzzOperations(f *testing.F) {
 				// A source that repeats an identifier.
 				s.Add(accounts[next()%len(accounts)], name(), 8080, grant.ModeLink, now, &counter{n: uint64(next() % 4)})
 			}
+			// Requests of the new shapes.
+			if len(ops) > 0 && ops[0]%3 == 0 {
+				a := accounts[next()%len(accounts)]
+				spec := Spec{Port: ports[next()%len(ports)], Socket: sockets[next()%len(sockets)], Mode: allModes[next()%len(allModes)]}
+				if next()%2 == 0 {
+					spec.Name = name()
+				}
+				if next()%2 == 0 {
+					spec.Route = &grant.Route{Path: "/", Methods: []string{"GET"}}
+				}
+				if q, err := s.AddSpec(a, spec, now, rnd); err == nil && (!ValidAsker(a) || q.Made != now.Unix()) {
+					t.Fatalf("accepted %+v", q)
+				}
+				s.CancelByID(fmt.Sprintf("%032x", next()), a.UID, next()%2 == 0)
+			}
 			if err := reportOf(t, key, s.List()).Validate(); err != nil {
 				t.Fatalf("the store makes a report that is not valid: %v", err)
 			}
@@ -439,7 +457,7 @@ func FuzzOperations(f *testing.F) {
 			if err != nil {
 				t.Fatalf("saved form refused: %v", err)
 			}
-			if !slices.Equal(d.List(), s.List()) {
+			if !reflect.DeepEqual(d.List(), s.List()) {
 				t.Fatal("saved form reads back otherwise")
 			}
 		}
@@ -452,6 +470,10 @@ func FuzzOperations(f *testing.F) {
 func FuzzDecode(f *testing.F) {
 	good := goodState(f)
 	f.Add([]byte(good))
+	f.Add([]byte(`{"version":2,"requests":[{"id":"00000000000000000000000000000002","name":"","port":0,"socket":"svc-api","mode":"link,key","route":{"path":"/hook","methods":["POST"],"max_body":1048576},"account":{"name":"svc","uid":1001},"made":1800000000}]}`))
+	f.Add([]byte(`{"version":2,"requests":[{"id":"00000000000000000000000000000002","name":"","port":8080,"mode":"link","account":{"name":"svc","uid":1001},"made":1800000000}]}`))
+	f.Add([]byte(`{"version":2,"requests":[{"id":"00000000000000000000000000000002","name":"","port":8080,"mode":"open","account":{"name":"svc","uid":1001},"made":1800000000}]}`))
+	f.Add([]byte(`{"version":2,"requests":[{"id":"00000000000000000000000000000002","name":"","port":0,"socket":"other","mode":"key","account":{"name":"svc","uid":1001},"made":1800000000}]}`))
 	f.Add([]byte(`{"version":1,"requests":[]}`))
 	f.Add([]byte(`{"version":1,"requests":null}`))
 	f.Add([]byte(good + "x"))
