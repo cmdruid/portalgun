@@ -32,23 +32,23 @@ func TestJudgeRequestPortalFull(t *testing.T) {
 // fixed sentence once the machine holds grant.MaxNames, and change nothing.
 func TestNameAddAndApproveRefusedAtMaxNames(t *testing.T) {
 	w := newWorld(t)
-	w.must(0, "name", "add", wildName, "--blue", "b1", "--account", "svc:1001")
+	w.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
 	w.publishWildcard("apps", "b1")
-	w.must(0, "name", "verify", wildName)
+	w.must(0, "verify", wildName)
 	w.clk.Advance(60e9)
 	// app.example.test is the world's first name of b1.
 	for i := 1; i < grant.MaxNames; i++ {
-		w.must(0, "name", "add", fmt.Sprintf("s%d.example.test", i), "--blue", "b1", "--mode", "open", "--port", fmt.Sprint(3000+i))
+		w.must(0, "open", "--on", "b1", "--to", "port:"+fmt.Sprint(3000+i), "--access", "public", "--name", fmt.Sprintf("s%d", i))
 	}
-	before := w.must(0, "name", "list").out
+	before := w.must(0, "list").out
 	want := "portalgun: refused: registry: invalid: " + fullRule + "\n"
-	if r := w.run("name", "add", "extra.example.test", "--blue", "b1", "--mode", "open", "--port", "4000"); r.code != 1 || r.out != "" || r.err != want {
+	if r := w.run("open", "--on", "b1", "--to", "port:4000", "--access", "public", "--name", "extra"); r.code != 1 || r.out != "" || r.err != want {
 		t.Fatalf("static: exit %d, %q, %q", r.code, r.out, r.err)
 	}
-	if r := w.run("name", "add", "extra.apps.example.test", "--mode", "open", "--port", "4000"); r.code != 1 || r.out != "" || r.err != want {
+	if r := w.run("open", "--on", "b1", "--to", "port:4000", "--access", "public", "--name", "extra.apps"); r.code != 1 || r.out != "" || r.err != want {
 		t.Fatalf("fixed: exit %d, %q, %q", r.code, r.out, r.err)
 	}
-	if after := w.must(0, "name", "list").out; after != before {
+	if after := w.must(0, "list").out; after != before {
 		t.Fatalf("names changed:\n%s\nto\n%s", before, after)
 	}
 	w.refresh("b1", func(rp *grant.Report) {
@@ -57,7 +57,7 @@ func TestNameAddAndApproveRefusedAtMaxNames(t *testing.T) {
 			req(2, "asked.apps.example.test", grant.ModeOpen, 4002, "svc", 1001),
 		}
 	})
-	if l := w.must(0, "request", "list").out; strings.Count(l, fullRule) != 2 {
+	if l := w.must(0, "requests").out; strings.Count(l, fullRule) != 2 {
 		t.Fatalf("request list: %q", l)
 	}
 	refusal := "portalgun: refused: the request is not valid: " + fullRule + "\n"

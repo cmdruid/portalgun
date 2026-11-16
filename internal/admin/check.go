@@ -186,13 +186,13 @@ func (r *runner) cmdStatus(reds []registry.Red) int {
 	for _, rr := range reads {
 		switch rr.state {
 		case readFailed:
-			r.say("red %s: could not be read back", rr.red.Name)
+			r.say("gateway %s: could not be read back", rr.red.Name)
 			code = exitFail
 		case readUnusable:
-			r.say("red %s: gave no usable status", rr.red.Name)
+			r.say("gateway %s: gave no usable status", rr.red.Name)
 			code = exitFail
 		default:
-			r.say("red %s: read back", rr.red.Name)
+			r.say("gateway %s: read back", rr.red.Name)
 		}
 		statements, err := r.reg.IssuedStatements(rr.red.Name)
 		if err != nil {

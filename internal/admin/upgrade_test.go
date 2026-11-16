@@ -327,7 +327,7 @@ func (u *upgradeFixture) setNew(b []byte) {
 
 func (u *upgradeFixture) upgrade(extra ...string) result {
 	u.t.Helper()
-	return u.run(append([]string{"red", "upgrade", "r1", testLogin, "--binary", u.newPath}, extra...)...)
+	return u.run(append([]string{"gateway", "upgrade", "r1", testLogin, "--binary", u.newPath}, extra...)...)
 }
 
 // adminFiles is what red upgrade must not change in the admin directory:
@@ -339,7 +339,7 @@ func (u *upgradeFixture) adminFiles() string {
 	if err != nil {
 		u.t.Fatal(err)
 	}
-	return string(priv) + "\n" + string(kh) + "\n" + u.must(0, "red", "list").out
+	return string(priv) + "\n" + string(kh) + "\n" + u.must(0, "gateway", "list").out
 }
 
 func sum256(b []byte) string {
@@ -513,7 +513,7 @@ func TestRedUpgradeUnitsDiffer(t *testing.T) {
 			}
 			before := u.up.files()
 			r := u.upgrade()
-			if r.code != 1 || !strings.Contains(r.err, "`red init` must be run again") || !strings.Contains(r.err, "nothing was changed") {
+			if r.code != 1 || !strings.Contains(r.err, "`gateway add` must be run again") || !strings.Contains(r.err, "nothing was changed") {
 				t.Fatalf("exit %d: %q", r.code, r.err)
 			}
 			var want strings.Builder
@@ -550,7 +550,7 @@ func TestRedUpgradeRefusesHostBeforeDNS(t *testing.T) {
 	}
 	before := u.up.files()
 	r := u.upgrade()
-	if r.code != 1 || !strings.Contains(r.err, "`red init` must be run again") || !strings.Contains(r.err, "nothing was changed") {
+	if r.code != 1 || !strings.Contains(r.err, "`gateway add` must be run again") || !strings.Contains(r.err, "nothing was changed") {
 		t.Fatalf("exit %d: %q", r.code, r.err)
 	}
 	want := "differs from what this version installs: " + hostUnitPath + "\n" +
@@ -577,7 +577,7 @@ func TestRedUpgradeRefusesFirewallBeforeNotrack(t *testing.T) {
 	u.up.write(u.up.path(hostFirewallPath), string(b), 0o644)
 	before := u.up.files()
 	r := u.upgrade()
-	if r.code != 1 || !strings.Contains(r.err, "`red init` must be run again") || !strings.Contains(r.err, "nothing was changed") {
+	if r.code != 1 || !strings.Contains(r.err, "`gateway add` must be run again") || !strings.Contains(r.err, "nothing was changed") {
 		t.Fatalf("exit %d: %q", r.code, r.err)
 	}
 	if want := "differs from what this version installs: " + hostFirewallPath + "\n"; !strings.HasSuffix(r.out, want) || strings.Contains(r.out, hostUnitPath) {
@@ -597,7 +597,7 @@ func TestRedUpgradeHostRefusals(t *testing.T) {
 		// Proves SPEC §9: sudo that would ask for a password is reported.
 		{"sudo", nil, func(u *upgradeFixture) { u.up.set("sudo-fails", "") }, "sudo on the host did not run the upgrade script"},
 		// Proves SPEC §9: a host red init did not prepare is refused.
-		{"not prepared", nil, func(u *upgradeFixture) { _ = os.Remove(u.up.path(hostFirewallUnitPath)) }, "refused: the host was not prepared by `red init`; nothing was changed"},
+		{"not prepared", nil, func(u *upgradeFixture) { _ = os.Remove(u.up.path(hostFirewallUnitPath)) }, "refused: the host was not prepared by `gateway add`; nothing was changed"},
 		// Proves SPEC §9: red's state for another zone or admin key is refused.
 		{"conflict", nil, func(u *upgradeFixture) {
 			u.up.write(u.up.path("var/lib/portal-red/config"), "CONFLICT\n", 0o600)
@@ -641,7 +641,7 @@ func TestRedUpgradeShow(t *testing.T) {
 	f := newFixture(t)
 	h := newFakeHost(t)
 	f.ssh = h.prog
-	r := f.must(0, "red", "upgrade", "r1", testLogin, "--show")
+	r := f.must(0, "gateway", "upgrade", "r1", testLogin, "--show")
 	if h.get("sessions") != "" {
 		t.Fatal("a session started")
 	}
@@ -657,7 +657,7 @@ func TestRedUpgradeShow(t *testing.T) {
 			t.Fatalf("--show leaves out %q", part)
 		}
 	}
-	if r := f.run("red", "upgrade", "r1", "INJECT;x", "--show"); r.code != 1 || strings.Contains(r.all(), "INJECT") {
+	if r := f.run("gateway", "upgrade", "r1", "INJECT;x", "--show"); r.code != 1 || strings.Contains(r.all(), "INJECT") {
 		t.Fatalf("--show with a bad login: %d %q", r.code, r.all())
 	}
 }
@@ -672,13 +672,13 @@ func TestRedUpgradeRefusesUnpreparedRed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Proves SPEC §9: an unknown red is refused.
-	if r := f.run("red", "upgrade", "INJECT", testLogin, "--binary", bin); r.code != 1 ||
+	if r := f.run("gateway", "upgrade", "INJECT", testLogin, "--binary", bin); r.code != 1 ||
 		!strings.Contains(r.err, "no such gateway") || strings.Contains(r.all(), "INJECT") {
 		t.Fatalf("unknown red: %d %q", r.code, r.all())
 	}
 	// Proves SPEC §9: a red recorded by hand, whose destination is not the locked account, is refused.
 	f.initRed(nil)
-	if r := f.run("red", "upgrade", "r1", testLogin, "--binary", bin); r.code != 1 || !strings.Contains(r.err, "was not prepared by `red init`") {
+	if r := f.run("gateway", "upgrade", "r1", testLogin, "--binary", bin); r.code != 1 || !strings.Contains(r.err, "was not prepared by `gateway add`") {
 		t.Fatalf("red by hand: %d %q", r.code, r.all())
 	}
 	// Proves SPEC §9: a red whose push host has no recorded SSH key is refused.
@@ -687,8 +687,8 @@ func TestRedUpgradeRefusesUnpreparedRed(t *testing.T) {
 	g.adminKey = g.adminKeyFromInit()
 	g.red = startRed(t, g.adminKey, g.clk)
 	g.tr.inner = g.red
-	g.must(0, "red", "init", "r1", "portal-push@"+testPushHost, "--zone", testZone, "--prepared", g.red.pub.String())
-	if r := g.run("red", "upgrade", "r1", testLogin, "--binary", bin); r.code != 1 || !strings.Contains(r.err, "was not prepared by `red init`") {
+	g.must(0, "gateway", "add", "r1", "portal-push@"+testPushHost, "--zone", testZone, "--prepared", g.red.pub.String())
+	if r := g.run("gateway", "upgrade", "r1", testLogin, "--binary", bin); r.code != 1 || !strings.Contains(r.err, "was not prepared by `gateway add`") {
 		t.Fatalf("no known host: %d %q", r.code, r.all())
 	}
 	if h.get("sessions") != "" {
@@ -704,19 +704,19 @@ func TestRedUpgradeUsage(t *testing.T) {
 		code int
 	}{
 		// Proves SPEC §9: --binary is needed.
-		{[]string{"red", "upgrade", "r1", testLogin}, 2},
+		{[]string{"gateway", "upgrade", "r1", testLogin}, 2},
 		// Proves SPEC §9: the login is needed.
-		{[]string{"red", "upgrade", "r1", "--binary", u.newPath}, 2},
+		{[]string{"gateway", "upgrade", "r1", "--binary", u.newPath}, 2},
 		// Proves SPEC §9: a third argument is refused.
-		{[]string{"red", "upgrade", "r1", testLogin, "INJECT", "--binary", u.newPath}, 2},
+		{[]string{"gateway", "upgrade", "r1", testLogin, "INJECT", "--binary", u.newPath}, 2},
 		// Proves SPEC §9: red init's options are not red upgrade's.
-		{[]string{"red", "upgrade", "r1", testLogin, "--binary", u.newPath, "--zone", "INJECT"}, 2},
+		{[]string{"gateway", "upgrade", "r1", testLogin, "--binary", u.newPath, "--zone", "INJECT"}, 2},
 		// Proves SPEC §9: a login that is not one this program gives to ssh is refused.
-		{[]string{"red", "upgrade", "r1", "admin@$(INJECT)", "--binary", u.newPath}, 1},
+		{[]string{"gateway", "upgrade", "r1", "admin@$(INJECT)", "--binary", u.newPath}, 1},
 		// Proves SPEC §9: a binary that is missing is refused.
-		{[]string{"red", "upgrade", "r1", testLogin, "--binary", filepath.Join(t.TempDir(), "INJECT")}, 1},
+		{[]string{"gateway", "upgrade", "r1", testLogin, "--binary", filepath.Join(t.TempDir(), "INJECT")}, 1},
 		// Proves SPEC §9: an SSH configuration file that is missing is refused.
-		{[]string{"red", "upgrade", "r1", testLogin, "--binary", u.newPath, "--ssh-config", filepath.Join(t.TempDir(), "INJECT")}, 1},
+		{[]string{"gateway", "upgrade", "r1", testLogin, "--binary", u.newPath, "--ssh-config", filepath.Join(t.TempDir(), "INJECT")}, 1},
 	}
 	for _, row := range rows {
 		r := u.run(row.args...)

@@ -100,7 +100,7 @@ func TestTPMSignerFirstUse(t *testing.T) {
 	if sg := f.signing(); sg.SignerKind != "tpm" || sg.SignerKey != f.adminKey.String() {
 		t.Fatalf("recorded: %+v", sg)
 	}
-	inv := f.must(0, "red", "show", "r1")
+	inv := f.must(0, "gateway", "show", "r1")
 	invite, err := pairing.ParseInvite(inv.out)
 	if err != nil || invite.AdminKey != f.adminKey.String() {
 		t.Fatalf("invite: %v", err)
@@ -108,9 +108,9 @@ func TestTPMSignerFirstUse(t *testing.T) {
 	// Later runs use what is recorded, without the flag.
 	f.signer = ""
 	f.addBlue("b1")
-	f.must(0, "name", "add", "app.example.test", "--blue", "b1", "--mode", "open", "--port", "8080")
+	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "app")
 	f.res.publish("app.example.test")
-	f.must(0, "name", "verify", "app.example.test")
+	f.must(0, "verify", "app.example.test")
 	p := f.red.open(f.adminKey)
 	if len(p.Grants) != 1 || len(p.Grants[0].Grant.Entries) != 1 {
 		t.Fatalf("grants on red: %+v", p.Grants)
@@ -126,7 +126,7 @@ func TestTPMSignerKeyFileRemoved(t *testing.T) {
 	}
 	for _, flag := range []string{"tpm", ""} {
 		f.signer = flag
-		r := f.run("red", "show", "r1")
+		r := f.run("gateway", "show", "r1")
 		if r.code != 1 || r.out != "" || r.err != "portalgun: "+errSignerMissing.Error()+"\n" {
 			t.Fatalf("%d %q", r.code, r.all())
 		}
@@ -158,7 +158,7 @@ func TestTPMSignerKindChange(t *testing.T) {
 			f.signer = c.first
 			f.initRed(nil)
 			f.signer = c.then
-			r := f.run("red", "show", "r1")
+			r := f.run("gateway", "show", "r1")
 			if r.code != 1 || r.out != "" || r.err != "portalgun: "+errSignerKindChanged.Error()+"\n" {
 				t.Fatalf("%d %q", r.code, r.all())
 			}
@@ -169,7 +169,7 @@ func TestTPMSignerKindChange(t *testing.T) {
 				t.Fatalf("recorded: %+v", sg)
 			}
 			f.signer = c.first
-			f.must(0, "red", "show", "r1")
+			f.must(0, "gateway", "show", "r1")
 		})
 	}
 }
@@ -183,7 +183,7 @@ func TestTPMSignerOtherTPM(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.tpm = startSoftTPM(t)
-	r := f.run("red", "show", "r1")
+	r := f.run("gateway", "show", "r1")
 	if r.code != 1 || r.out != "" || r.err != "portalgun: "+errSignerTPMLoad.Error()+"\n" {
 		t.Fatalf("%d %q", r.code, r.all())
 	}
@@ -196,7 +196,7 @@ func TestTPMSignerOtherTPM(t *testing.T) {
 	}
 	// Without a TPM at all, likewise.
 	f.tpm = filepath.Join(t.TempDir(), "no-tpm")
-	if r := f.run("red", "show", "r1"); r.code != 1 || r.err != "portalgun: "+errTPMOpen.Error()+"\n" {
+	if r := f.run("gateway", "show", "r1"); r.code != 1 || r.err != "portalgun: "+errTPMOpen.Error()+"\n" {
 		t.Fatalf("%d %q", r.code, r.all())
 	}
 }
@@ -249,7 +249,7 @@ func TestTPMSignerBothKeyFilesRefused(t *testing.T) {
 	if err := keys.WriteOnce(grantTPMFile, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--by-hand")
+	r := f.run("gateway", "add", "r1", testDest, "--zone", testZone, "--by-hand")
 	if r.code != 1 || !strings.Contains(r.err, errSignerBoth.Error()) {
 		t.Fatalf("%d %q", r.code, r.all())
 	}

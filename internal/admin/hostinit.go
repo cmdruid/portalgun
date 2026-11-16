@@ -27,7 +27,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// What `red init` installs on a public host, and the script that installs
+// What `gateway add` installs on a public host, and the script that installs
 // it (SPEC §9, "accounts and confinement"), which runs after the functions
 // it shares with `red upgrade`'s script (hostScript). The texts are
 // constant: what varies reaches a script as arguments that this program has
@@ -45,7 +45,7 @@ var (
 	firewallRules string
 )
 
-// The places on the public host that `red init` writes, as the script names
+// The places on the public host that `gateway add` writes, as the script names
 // them.
 const (
 	hostUnitPath         = "/etc/systemd/system/portal-red.service"
@@ -72,9 +72,9 @@ const (
 	tempPrefix = "/tmp/portal-red."
 )
 
-// The limits of `red init`.
+// The limits of `gateway add`.
 const (
-	// MaxBinary is the largest portal-red that `red init` copies.
+	// MaxBinary is the largest portal-red that `gateway add` copies.
 	MaxBinary = 100 << 20
 	// maxLogin is the longest login passed to ssh.
 	maxLogin = 255
@@ -303,7 +303,7 @@ func readBinary(path string) ([]byte, bool) {
 	return b, true
 }
 
-// redInitArgs is `red init` as the operator gave it, not yet checked.
+// redInitArgs is `gateway add` as the operator gave it, not yet checked.
 type redInitArgs struct {
 	name, login, zone, pushHost, binary, sshConfig string
 	wait                                           time.Duration
@@ -619,7 +619,7 @@ func (r *runner) checkRedSlot(name string, zn names.Name) (recorded bool, text s
 	return recorded, ""
 }
 
-// redInitHost is `red init` without --prepared: it prepares the public host
+// redInitHost is `gateway add` without --prepared: it prepares the public host
 // over the operator's own login and records it (SPEC §4, §9).
 func (r *runner) redInitHost(a redInitArgs) int {
 	// 1. What the operator typed, the signing key, and the zone's DNS.
@@ -738,6 +738,9 @@ func (r *runner) redInitHost(a redInitArgs) int {
 	// 7. The zone's two records.
 	if r.waitForRecords(s) != exitOK {
 		return exitPending
+	}
+	if code == exitOK {
+		r.sayGatewayNext(s.name)
 	}
 	return code
 }

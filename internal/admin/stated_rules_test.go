@@ -86,17 +86,17 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 		args []string
 		line string
 	}{
-		{[]string{"name", "add", "App.example.test", "--blue", "b1", "--mode", "open", "--port", "80"},
+		{[]string{"open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "App"},
 			"portalgun: refused: registry: invalid: a name must be valid and in canonical form\n"},
-		{[]string{"name", "add", "app.Example.test", "--blue", "b1", "--mode", "open", "--port", "80"},
+		{[]string{"open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "app.Wild"},
 			"portalgun: refused: registry: invalid: a name must be valid and in canonical form\n"},
-		{[]string{"blue", "add", "Bcap", "--red", "r1", "--pair", pair},
+		{[]string{"machine", "add", "Bcap", "--gateway", "r1", "--pair", pair},
 			"portalgun: refused: registry: invalid: a machine's name is one label in canonical form\n"},
-		{[]string{"red", "init", "Rcap", testDest, "--zone", testZone, "--prepared", prep},
+		{[]string{"gateway", "add", "Rcap", testDest, "--zone", testZone, "--prepared", prep},
 			"portalgun: refused: the gateway's name or its zone is not valid\n"},
-		{[]string{"red", "init", "r2", testDest, "--zone", "Other.test", "--prepared", prep},
+		{[]string{"gateway", "add", "r2", testDest, "--zone", "Other.test", "--prepared", prep},
 			"portalgun: refused: the gateway's name or its zone is not valid\n"},
-		{[]string{"red", "init", "Rcap", testDest, "--zone", "other.test", "--by-hand"},
+		{[]string{"gateway", "add", "Rcap", testDest, "--zone", "other.test", "--by-hand"},
 			"portalgun: refused: the gateway's name or its zone is not valid\n"},
 	}
 	for _, r := range rows {
@@ -111,7 +111,7 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 		}
 	}
 	// The same commands with the names in lower case are not refused for it.
-	if got := f.run("name", "add", "app.example.test", "--blue", "b1", "--mode", "open", "--port", "80"); got.code != 0 {
+	if got := f.run("open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "app"); got.code != 0 {
 		t.Errorf("the lower-case name: exit %d %q", got.code, got.err)
 	}
 }

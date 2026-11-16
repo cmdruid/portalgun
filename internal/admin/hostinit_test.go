@@ -180,7 +180,7 @@ func newHostFixture(t *testing.T) *hostFixture {
 
 func (f *hostFixture) init(extra ...string) result {
 	f.t.Helper()
-	args := append([]string{"red", "init", "r1", testLogin, "--zone", testZone, "--binary", f.binary, "--wait", "0"}, extra...)
+	args := append([]string{"gateway", "add", "r1", testLogin, "--zone", testZone, "--binary", f.binary, "--wait", "0"}, extra...)
 	return f.run(args...)
 }
 
@@ -212,7 +212,7 @@ func sshPublic(t *testing.T, private []byte) string {
 
 func (f *hostFixture) nothingRecorded() {
 	f.t.Helper()
-	if r := f.must(0, "red", "list"); r.out != "" {
+	if r := f.must(0, "gateway", "list"); r.out != "" {
 		f.t.Fatalf("something was recorded: %q", r.out)
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, knownHostsFile)); err == nil {
@@ -269,7 +269,7 @@ func TestRedInitHostFlow(t *testing.T) {
 		t.Fatalf("the fingerprint or the hash is not printed:\n%s", r.out)
 	}
 	// Recorded, pushed through the locked account, and red took it.
-	if l := f.must(0, "red", "list").out; !strings.HasPrefix(l, "r1\texample.test\tportal-push@host.example.test\tcurrent\t") {
+	if l := f.must(0, "gateway", "list").out; !strings.HasPrefix(l, "r1\texample.test\tportal-push@host.example.test\tcurrent\t") {
 		t.Fatalf("red list %q", l)
 	}
 	if len(f.rec.dests) != 1 || f.rec.dests[0] != "portal-push@"+testPushHost {
@@ -335,7 +335,7 @@ func TestRedInitBinaryPathIsOnlyRead(t *testing.T) {
 	if err := os.WriteFile(odd, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r := f.run("red", "init", "r1", testLogin, "--zone", testZone, "--binary", odd, "--wait", "0")
+	r := f.run("gateway", "add", "r1", testLogin, "--zone", testZone, "--binary", odd, "--wait", "0")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
 	}
@@ -361,7 +361,7 @@ func TestRedInitRefusesBeforeConnecting(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := func(login, zone string, extra ...string) []string {
-		return append([]string{"red", "init", "r1", login, "--zone", zone, "--binary", f.binary, "--wait", "0"}, extra...)
+		return append([]string{"gateway", "add", "r1", login, "--zone", zone, "--binary", f.binary, "--wait", "0"}, extra...)
 	}
 	rows := []struct {
 		args []string
@@ -380,7 +380,7 @@ func TestRedInitRefusesBeforeConnecting(t *testing.T) {
 		// Proves SPEC §9: a login that would be an ssh option is refused (as a flag this program does not know).
 		{base("-oProxyCommand=INJECT", testZone), 2},
 		// Proves SPEC §9: a login that would be an ssh option is refused, after "--" too.
-		{[]string{"red", "init", "r1", "--zone", testZone, "--binary", f.binary, "--", "-oProxyCommand=INJECT"}, 1},
+		{[]string{"gateway", "add", "r1", "--zone", testZone, "--binary", f.binary, "--", "-oProxyCommand=INJECT"}, 1},
 		// Proves SPEC §9: a login with a command substitution is refused.
 		{base("admin@$(INJECT)", testZone), 1},
 		// Proves SPEC §9: a login with a newline is refused.
@@ -400,15 +400,15 @@ func TestRedInitRefusesBeforeConnecting(t *testing.T) {
 		// Proves SPEC §9: a login whose host part is not a name, with no push host, is refused.
 		{base("admin@INJECT_host", testZone), 1},
 		// Proves SPEC §9: a missing binary is refused.
-		{[]string{"red", "init", "r1", testLogin, "--zone", testZone, "--binary", missing}, 1},
+		{[]string{"gateway", "add", "r1", testLogin, "--zone", testZone, "--binary", missing}, 1},
 		// Proves SPEC §9: a binary that is a directory is refused.
-		{[]string{"red", "init", "r1", testLogin, "--zone", testZone, "--binary", t.TempDir()}, 1},
+		{[]string{"gateway", "add", "r1", testLogin, "--zone", testZone, "--binary", t.TempDir()}, 1},
 		// Proves SPEC §9: a binary larger than 100 MB is refused.
-		{[]string{"red", "init", "r1", testLogin, "--zone", testZone, "--binary", big}, 1},
+		{[]string{"gateway", "add", "r1", testLogin, "--zone", testZone, "--binary", big}, 1},
 		// Proves SPEC §9: a configuration file that is missing is refused.
 		{base(testLogin, testZone, "--ssh-config", missing), 1},
 		// Proves SPEC §9: a red name that is not one label is refused.
-		{[]string{"red", "init", "INJECT;x", testLogin, "--zone", testZone, "--binary", f.binary}, 1},
+		{[]string{"gateway", "add", "INJECT;x", testLogin, "--zone", testZone, "--binary", f.binary}, 1},
 	}
 	for _, row := range rows {
 		r := f.run(row.args...)
@@ -536,7 +536,7 @@ func TestRedInitShow(t *testing.T) {
 	f := newFixture(t)
 	h := newFakeHost(t)
 	f.ssh = h.prog
-	r := f.must(0, "red", "init", "r1", testLogin, "--zone", testZone, "--show")
+	r := f.must(0, "gateway", "add", "r1", testLogin, "--zone", testZone, "--show")
 	if h.get("sessions") != "" {
 		t.Fatal("a session started")
 	}
@@ -555,7 +555,7 @@ func TestRedInitShow(t *testing.T) {
 			t.Fatal("--show leaves something out")
 		}
 	}
-	if r := f.run("red", "init", "r1", testLogin, "--zone", "INJECT;x", "--show"); r.code != 1 || strings.Contains(r.all(), "INJECT") {
+	if r := f.run("gateway", "add", "r1", testLogin, "--zone", "INJECT;x", "--show"); r.code != 1 || strings.Contains(r.all(), "INJECT") {
 		t.Fatalf("--show with a bad zone: %d %q", r.code, r.all())
 	}
 }
@@ -609,7 +609,7 @@ func TestRedInitAgainReplacesKey(t *testing.T) {
 	}
 	// Another zone for the same red is refused before anything connects.
 	f.host.reset()
-	if r := f.run("red", "init", "r1", testLogin, "--zone", "other.test", "--binary", f.binary); r.code != 1 || f.host.get("sessions") != "" {
+	if r := f.run("gateway", "add", "r1", testLogin, "--zone", "other.test", "--binary", f.binary); r.code != 1 || f.host.get("sessions") != "" {
 		t.Fatalf("another zone: %d %q", r.code, r.err)
 	}
 }
@@ -647,7 +647,7 @@ func TestRedInitAgainNewTunnelKey(t *testing.T) {
 	if p.Statement.TunnelKey != second.pub.String() {
 		t.Fatal("the statement does not name the new key")
 	}
-	if l := f.must(0, "red", "list").out; !strings.Contains(l, "\tcurrent\t") {
+	if l := f.must(0, "gateway", "list").out; !strings.Contains(l, "\tcurrent\t") {
 		t.Fatalf("red list %q", l)
 	}
 }
@@ -697,7 +697,7 @@ func TestRedInitWaitsForRecords(t *testing.T) {
 		t.Fatalf("never: %s", r.out)
 	}
 	// The red is recorded and the push went through all the same.
-	if l := f.must(0, "red", "list").out; !strings.Contains(l, "\tcurrent\t") {
+	if l := f.must(0, "gateway", "list").out; !strings.Contains(l, "\tcurrent\t") {
 		t.Fatalf("red list %q", l)
 	}
 
@@ -714,7 +714,7 @@ func TestRedInitWaitsForRecords(t *testing.T) {
 // Proves SPEC §9: a push host given as an address is the locked account's destination and known_hosts' host, and the tunnel's address record is printed with it.
 func TestRedInitAddressPushHost(t *testing.T) {
 	f := newHostFixture(t)
-	r := f.run("red", "init", "r1", "admin@192.0.2.10", "--zone", testZone, "--binary", f.binary, "--wait", "0")
+	r := f.run("gateway", "add", "r1", "admin@192.0.2.10", "--zone", testZone, "--binary", f.binary, "--wait", "0")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
 	}
@@ -729,7 +729,7 @@ func TestRedInitAddressPushHost(t *testing.T) {
 // Proves SPEC §8: red init tells the operator that red answers DNS only on an address it is given, and where to give it, naming the push host's address when it is one; and says nothing of ufw when the host reports nothing.
 func TestRedInitSaysDNSAddress(t *testing.T) {
 	f := newHostFixture(t)
-	r := f.run("red", "init", "r1", "admin@192.0.2.10", "--zone", testZone, "--binary", f.binary, "--wait", "0")
+	r := f.run("gateway", "add", "r1", "admin@192.0.2.10", "--zone", testZone, "--binary", f.binary, "--wait", "0")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
 	}
@@ -756,7 +756,7 @@ func TestRedInitSaysUFW(t *testing.T) {
 	if !strings.Contains(r.out, "the host's ufw is active and does not plainly allow port 53 over UDP and TCP: allow it there (ufw allow 53), or wildcards get no certificates\n") {
 		t.Fatalf("output:\n%s", r.out)
 	}
-	if l := f.must(0, "red", "list").out; !strings.HasPrefix(l, "r1\t") {
+	if l := f.must(0, "gateway", "list").out; !strings.HasPrefix(l, "r1\t") {
 		t.Fatalf("red list %q", l)
 	}
 }
@@ -831,7 +831,7 @@ func TestRedInitPushPending(t *testing.T) {
 	if r.code != 3 {
 		t.Fatalf("exit %d", r.code)
 	}
-	if l := f.must(0, "red", "list").out; !strings.Contains(l, "\tpending\t") {
+	if l := f.must(0, "gateway", "list").out; !strings.Contains(l, "\tpending\t") {
 		t.Fatalf("red list %q", l)
 	}
 }

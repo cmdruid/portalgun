@@ -70,7 +70,7 @@ func (f *fixture) portalsInRed() []string {
 // explained reports whether out tells the operator what a push refused
 // "held-differs" means, and how to take the host over.
 func explained(out string) bool {
-	return strings.Contains(out, "red r1: pending (red refused the file: held-differs)") &&
+	return strings.Contains(out, "gateway r1: pending (red refused the file: held-differs)") &&
 		strings.Contains(out, "this is what a registry restored from a backup looks like, or a public host that was set up again by other means") &&
 		strings.Contains(out, "`portalgun push --take-over r1` pushes regardless")
 }
@@ -87,7 +87,7 @@ func TestRestoredRegistryCannotPush(t *testing.T) {
 	backup := filepath.Join(t.TempDir(), "backup")
 	copyDir(t, f.dir, backup)
 	f.clk.Advance(time.Minute)
-	f.must(0, "blue", "rm", "b")
+	f.must(0, "machine", "rm", "b")
 	if got := f.portalsInRed(); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("red holds %v after b was removed", got)
 	}
@@ -99,7 +99,7 @@ func TestRestoredRegistryCannotPush(t *testing.T) {
 	before := f.red.pushes.Load()
 	r := restored.run("push")
 	if r.code != exitPending || !explained(r.out) ||
-		!strings.Contains(r.out, "red r1: the public host holds a statement this registry did not sign") {
+		!strings.Contains(r.out, "gateway r1: the public host holds a statement this registry did not sign") {
 		t.Fatalf("push from the backup: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	if n := f.red.pushes.Load() - before; n != 1 {
@@ -141,7 +141,7 @@ func TestRestoredRegistryCannotPush(t *testing.T) {
 	// The operator has settled by hand what differs, and takes the host
 	// over: what the restored registry says, b among it, is what red holds.
 	r = restored.runIn("take over\n", "push", "--take-over", "r1")
-	if r.code != exitOK || !strings.Contains(r.out, "red r1: accepted") ||
+	if r.code != exitOK || !strings.Contains(r.out, "gateway r1: accepted") ||
 		!strings.Contains(r.out, "Machines and names removed since a backup of this registry was taken would come back.") {
 		t.Fatalf("take over: exit %d\n%s%s", r.code, r.out, r.err)
 	}
@@ -178,7 +178,7 @@ func TestTakeOverUsage(t *testing.T) {
 		t.Errorf("an unknown red: exit %d", r.code)
 	}
 	// Without a red named, every red is taken over.
-	if r := f.runIn("take over\n", "push", "--take-over"); r.code != exitOK || !strings.Contains(r.out, "red r1: accepted") {
+	if r := f.runIn("take over\n", "push", "--take-over"); r.code != exitOK || !strings.Contains(r.out, "gateway r1: accepted") {
 		t.Fatalf("take over all: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 }
@@ -206,7 +206,7 @@ func TestLostAnswerIsSentAgain(t *testing.T) {
 	f.tr.inner = loseAnswer{f.red}
 	f.clk.Advance(time.Minute)
 	text, _ := f.pairString()
-	if r := f.run("blue", "add", "b", "--red", "r1", "--pair", text); r.code != exitPending || !strings.Contains(r.out, "red could not be reached") {
+	if r := f.run("machine", "add", "b", "--gateway", "r1", "--pair", text); r.code != exitPending || !strings.Contains(r.out, "red could not be reached") {
 		t.Fatalf("the lost push: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	// Red took it: it holds b, though the admin does not know.
@@ -217,7 +217,7 @@ func TestLostAnswerIsSentAgain(t *testing.T) {
 	f.clk.Advance(time.Minute)
 	before := f.red.pushes.Load()
 	r := f.runIn("", "push")
-	if r.code != exitOK || !strings.Contains(r.out, "red r1: accepted") || strings.Contains(r.out, "take-over") || strings.Contains(r.out, "held-differs") {
+	if r.code != exitOK || !strings.Contains(r.out, "gateway r1: accepted") || strings.Contains(r.out, "take-over") || strings.Contains(r.out, "held-differs") {
 		t.Fatalf("push after the lost answer: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	if n := f.red.pushes.Load() - before; n != 2 {
@@ -254,7 +254,7 @@ func TestSentAgainOnlyOnce(t *testing.T) {
 	f.clk.Advance(time.Minute)
 	r := f.run("push")
 	if r.code != exitPending || !explained(r.out) || calls != 2 ||
-		!strings.Contains(r.out, "red r1: the public host holds a statement this registry signed, but not the one it last pushed there") {
+		!strings.Contains(r.out, "gateway r1: the public host holds a statement this registry signed, but not the one it last pushed there") {
 		t.Fatalf("exit %d, %d calls\n%s%s", r.code, calls, r.out, r.err)
 	}
 }
@@ -281,7 +281,7 @@ func TestFreshRegistryOnUsedRed(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clk.Advance(time.Minute)
-	r := fresh.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
+	r := fresh.run("gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
 	if r.code != exitPending || !explained(r.out) || !bytes.Equal(f.red.pushedBytes(), held) {
 		t.Fatalf("red init on a used red: exit %d\n%s%s", r.code, r.out, r.err)
 	}
@@ -308,7 +308,7 @@ func TestRebuiltRedHoldsNone(t *testing.T) {
 	f.clk.Advance(time.Minute)
 	r := f.run("push")
 	if r.code != exitPending || !explained(r.out) || calls != 1 ||
-		!strings.Contains(r.out, "red r1: the public host holds no statement, where this registry expected the one it last pushed there") {
+		!strings.Contains(r.out, "gateway r1: the public host holds no statement, where this registry expected the one it last pushed there") {
 		t.Fatalf("push to a rebuilt red: exit %d, %d calls\n%s%s", r.code, calls, r.out, r.err)
 	}
 }

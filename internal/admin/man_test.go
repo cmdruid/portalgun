@@ -62,7 +62,7 @@ func usageCommands(usage, program string) []string {
 // page cannot fall behind the program.
 func TestManPageHoldsTheUsage(t *testing.T) {
 	page := manText(t, "portalgun.1")
-	commands := usageCommands(usageText, "portalgun")
+	commands := usageCommands(fullUsage(), "portalgun")
 	if len(commands) < 15 {
 		t.Fatalf("read only %d commands from the usage text: %q", len(commands), commands)
 	}
@@ -71,7 +71,7 @@ func TestManPageHoldsTheUsage(t *testing.T) {
 			t.Errorf("the page does not hold the command %q", c)
 		}
 	}
-	options := manOption.FindAllString(usageText, -1)
+	options := manOption.FindAllString(fullUsage(), -1)
 	if len(options) < 15 {
 		t.Fatalf("read only %d options from the usage text", len(options))
 	}

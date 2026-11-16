@@ -39,7 +39,7 @@ const (
 func (r *runner) regErr(err error) int {
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
-		return r.fail("refused: no such gateway, machine or name is registered")
+		return r.fail("refused: no such gateway, machine or portal is registered")
 	case errors.Is(err, registry.ErrInvalid):
 		return r.fail("refused: " + err.Error())
 	case errors.Is(err, registry.ErrExists):
@@ -75,10 +75,10 @@ func parseOne(rest []string, fn func(r *runner, arg string) int) parsed {
 	return parsed{act: func(r *runner) int { return fn(r, arg) }}
 }
 
-// ---- red ----
+// ---- gateway ----
 
-func parseRedInit(rest []string) parsed {
-	fs := newFlagSet("red init")
+func parseGatewayAdd(rest []string) parsed {
+	fs := newFlagSet("gateway add")
 	zone := fs.String("zone", "", "")
 	prepared := fs.String("prepared", "", "")
 	byHand := fs.Bool("by-hand", false, "")
@@ -128,7 +128,7 @@ func parseRedInit(rest []string) parsed {
 			}
 			r.say("To prepare the public host by hand, run this on it:")
 			r.say("portal-red init --zone %s --admin-key %s", zn.String(), signer.Public().String())
-			r.say("Then run the same `portalgun red init` again with --prepared <tunnel key>, the key that command prints.")
+			r.say("Then run the same `portalgun gateway add` again with --prepared <tunnel key>, the key that command prints.")
 			return exitOK
 		}}
 	}
@@ -159,12 +159,24 @@ func parseRedInit(rest []string) parsed {
 		r.say("tunnel.%s. A/AAAA <the public host's address; fill it in yourself>", red.Zone)
 		r.say("%s. CAA 0 issue \";\"", red.Zone)
 		r.logAction("red init " + red.Name)
-		return r.signAndPush(red.Name)
+		code := r.signAndPush(red.Name)
+		if code == exitOK {
+			r.sayGatewayNext(red.Name)
+		}
+		return code
 	}}
 }
 
-func parseRedUpgrade(rest []string) parsed {
-	fs := newFlagSet("red upgrade")
+// sayGatewayNext closes `gateway add` with what the operator does next
+// (L-13): the invite, the private machine's setup, and `machine add`.
+func (r *runner) sayGatewayNext(gateway string) {
+	r.say("The invite is shown by `portalgun gateway show %s`.", gateway)
+	r.say("On the private machine, `portal-blue setup <invite> --agree-tos` prints a pairing string.")
+	r.say("Next: portalgun machine add <machine> --gateway %s --pair <string>", gateway)
+}
+
+func parseGatewayUpgrade(rest []string) parsed {
+	fs := newFlagSet("gateway upgrade")
 	binary := fs.String("binary", "", "")
 	sshConfig := fs.String("ssh-config", "", "")
 	show := fs.Bool("show", false, "")
@@ -188,7 +200,7 @@ func parseRedUpgrade(rest []string) parsed {
 	return parsed{act: func(r *runner) int { return r.redUpgrade(a) }}
 }
 
-func parseRedShow(rest []string) parsed {
+func parseGatewayShow(rest []string) parsed {
 	return parseOne(rest, func(r *runner, arg string) int {
 		red, err := r.reg.GetRed(arg)
 		if err != nil {
@@ -208,7 +220,7 @@ func parseRedShow(rest []string) parsed {
 	})
 }
 
-func cmdRedList(r *runner) int {
+func cmdGatewayList(r *runner) int {
 	reds, err := r.reg.ListReds()
 	if err != nil {
 		return r.regErr(err)
@@ -227,7 +239,7 @@ func cmdRedList(r *runner) int {
 	return exitOK
 }
 
-func cmdRedRm(r *runner, arg string) int {
+func cmdGatewayRm(r *runner, arg string) int {
 	red, err := r.reg.GetRed(arg)
 	if err != nil {
 		return r.regErr(err)
@@ -236,15 +248,15 @@ func cmdRedRm(r *runner, arg string) int {
 		return r.regErr(err)
 	}
 	r.logAction("red rm " + red.Name)
-	r.say("red %s removed", red.Name)
+	r.say("gateway %s removed", red.Name)
 	return exitOK
 }
 
-// ---- blue ----
+// ---- machine ----
 
-func parseBlueAdd(rest []string) parsed {
-	fs := newFlagSet("blue add")
-	redName := fs.String("red", "", "")
+func parseMachineAdd(rest []string) parsed {
+	fs := newFlagSet("machine add")
+	redName := fs.String("gateway", "", "")
 	pairText := fs.String("pair", "", "")
 	pos, ok := parseMixed(fs, rest)
 	if !ok || len(pos) != 1 || *redName == "" || *pairText == "" {
@@ -272,12 +284,12 @@ func parseBlueAdd(rest []string) parsed {
 			return r.regErr(err)
 		}
 		r.logAction("blue add " + b.Name + " red " + b.Red)
-		r.say("blue %s added to red %s", b.Name, b.Red)
+		r.say("machine %s added to gateway %s", b.Name, b.Red)
 		return r.signAndPush(b.Red)
 	}}
 }
 
-func cmdBlueRm(r *runner, arg string) int {
+func cmdMachineRm(r *runner, arg string) int {
 	b, err := r.reg.GetBlue(arg)
 	if err != nil {
 		return r.regErr(err)
@@ -290,7 +302,7 @@ func cmdBlueRm(r *runner, arg string) int {
 		return r.regErr(err)
 	}
 	r.logAction("blue rm " + b.Name)
-	r.say("blue %s removed", b.Name)
+	r.say("machine %s removed", b.Name)
 	for _, n := range active {
 		switch n.Kind {
 		case registry.KindStatic:
@@ -305,7 +317,7 @@ func cmdBlueRm(r *runner, arg string) int {
 	return r.signAndPush(b.Red)
 }
 
-func cmdBlueList(r *runner) int {
+func cmdMachineList(r *runner) int {
 	blues, err := r.reg.ListBlues("")
 	if err != nil {
 		return r.regErr(err)
@@ -320,16 +332,14 @@ func cmdBlueList(r *runner) int {
 	return exitOK
 }
 
-// parseBlueWildcardAccount reads `blue wildcard-account <blue> --account
-// <line>`: the line is the one `portal-blue wildcard-authority` printed.
-func parseBlueWildcardAccount(rest []string) parsed {
-	fs := newFlagSet("blue wildcard-account")
-	line := fs.String("account", "", "")
-	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) != 1 || *line == "" {
+// parseIssuerAccount reads `machine issuer-account <machine> <line>`: the line
+// is the one `portal-blue wildcard-issuer` printed.
+func parseIssuerAccount(rest []string) parsed {
+	pos, ok := parseMixed(newFlagSet("machine issuer-account"), rest)
+	if !ok || len(pos) != 2 || pos[1] == "" {
 		return usageErr("")
 	}
-	name, text := pos[0], *line
+	name, text := pos[0], pos[1]
 	return parsed{act: func(r *runner) int {
 		w, err := pairing.ParseWildcardAccount(text)
 		switch {
@@ -351,8 +361,9 @@ func parseBlueWildcardAccount(rest []string) parsed {
 			return r.regErr(err)
 		}
 		r.logAction("blue wildcard-account " + b.Name)
-		r.say("blue %s: the wildcard is issued by %s under the account %s", b.Name, w.Authority, w.Account)
-		r.say("Next: add the wildcard with `portalgun name add '*.<label>.<zone>' --blue %s --account <account>:<number>`; its CAA record names this account. Under it only door names are allowed (`name add --door --blue %s ...`); static names keep the machine's first account.", b.Name, b.Name)
+		r.say("machine %s: the wildcard is issued by %s under the issuer account %s", b.Name, w.Authority, w.Account)
+		r.say("The wildcard's CAA record names this account. Under it only unlisted portals are allowed (`portalgun open --on %s` with no --name); named portals keep the machine's first account.", b.Name)
+		r.say("Next: portalgun machine wildcard %s --label <label> --account <name>:<number>", b.Name)
 		return exitOK
 	}}
 }
@@ -370,116 +381,9 @@ func caaLineFor(name string, p pairing.Pair, method string) string {
 	return fmt.Sprintf("%s. CAA 0 issue \"%s; accounturi=%s; validationmethods=%s\"", name, p.Authority, p.Account, method)
 }
 
-func parseNameAdd(rest []string) parsed {
-	fs := newFlagSet("name add")
-	blue := fs.String("blue", "", "")
-	mode := fs.String("mode", "", "")
-	port := fs.String("port", "", "")
-	socket := fs.String("socket", "", "")
-	account := fs.String("account", "", "")
-	random := fs.String("random", "", "")
-	ports := fs.String("ports", "", "")
-	route := fs.String("route", "", "")
-	methods := fs.String("methods", "", "")
-	maxBody := fs.String("max-body", "", "")
-	keyTTL := fs.String("key-max-ttl", "", "")
-	door := fs.Bool("door", false, "")
-	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) != btoi(!*door) {
-		return usageErr("")
-	}
-	var acct *grant.Account
-	if *account != "" {
-		an, num, found := strings.Cut(*account, ":")
-		if !found {
-			return usageErr("an account is given with its number, which `id` shows on the private machine: <account>:<number>")
-		}
-		uid, err := strconv.ParseUint(num, 10, 32)
-		if err != nil {
-			return usageErr("the account's number must be a number")
-		}
-		acct = &grant.Account{Name: an, UID: uint32(uid)}
-	}
-	name, blueName := "", *blue
-	if !*door {
-		name = pos[0]
-	}
-	keyFlags := *route != "" || *methods != "" || *maxBody != "" || *keyTTL != ""
-	if strings.HasPrefix(name, "*.") {
-		if *socket != "" || keyFlags {
-			return usageErr("a wildcard takes no --mode, no --port and no --socket")
-		}
-		return parseWildcardAdd(name, blueName, acct, *mode, *port, *random, *ports)
-	}
-	if *random != "" || *ports != "" {
-		return usageErr("--random and --ports are for a wildcard")
-	}
-	if *door && (blueName == "" || acct != nil) {
-		return usageErr("a door is made with --blue and no name and no --account")
-	}
-	if (*port == "") == (*socket == "") {
-		return usageErr("a name leads to exactly one of --port and --socket")
-	}
-	o := registry.NameOptions{Socket: *socket, Account: acct, Door: *door}
-	switch *mode {
-	case "open":
-		o.Mode = grant.ModeOpen
-	case "link":
-		o.Mode = grant.ModeLink
-	case "key":
-		o.Mode = grant.ModeKey
-	case "link,key":
-		o.Mode = grant.ModeLinkKey
-	default:
-		return usageErr("--mode is open, link, key or link,key")
-	}
-	if *port != "" {
-		p, err := strconv.Atoi(*port)
-		if err != nil {
-			return usageErr("the port must be a number")
-		}
-		o.Port = p
-	}
-	if keyFlags && !o.Mode.HasKey() {
-		return usageErr("--route, --methods, --max-body and --key-max-ttl go with a mode that has key")
-	}
-	if o.Mode.HasKey() {
-		if *route == "" || *methods == "" {
-			return usageErr("a mode that has key needs --route <path> and --methods <list>")
-		}
-		rt := grant.Route{Path: *route, Methods: strings.Split(*methods, ","), MaxBody: defaultMaxBody}
-		if *maxBody != "" {
-			n, err := strconv.ParseInt(*maxBody, 10, 64)
-			if err != nil {
-				return usageErr("--max-body is a number of bytes")
-			}
-			rt.MaxBody = n
-		}
-		o.Route = &rt
-		if *keyTTL != "" {
-			secs, err := parseLife(*keyTTL)
-			if err != nil {
-				return usageErr("--key-max-ttl is a duration such as 90m or 12h, or whole days such as 90d")
-			}
-			o.KeyMaxTTL = secs
-		}
-	}
-	if *door {
-		return parsed{act: func(r *runner) int { return r.addDoor(blueName, o) }}
-	}
-	return parsed{act: func(r *runner) int { return r.nameAdd(name, blueName, o) }}
-}
-
 // defaultMaxBody is the largest body a route allows when --max-body is not
 // given: one MiB.
 const defaultMaxBody = 1 << 20
-
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
 
 // parseLife reads a key's longest life: a Go duration of whole seconds (90m,
 // 12h), or whole days (90d). It is positive and not more than grant.MaxKeyTTL
@@ -502,55 +406,6 @@ func parseLife(s string) (int64, error) {
 		return 0, errors.New("bad")
 	}
 	return int64(d / time.Second), nil
-}
-
-// nameAdd is `name add` for a name that is not a wildcard. A name that stands
-// under a registered wildcard is a fixed name: the wildcard decides its
-// machine and its account, so none is given. Any other name is a static name
-// and needs its machine.
-func (r *runner) nameAdd(name, blueName string, o registry.NameOptions) int {
-	_, err := r.reg.WildcardFor(name)
-	switch {
-	case err == nil:
-		if blueName != "" || o.Account != nil {
-			return r.fail(msgFixedGiven)
-		}
-		return r.addFixed(name, o, "")
-	case !errors.Is(err, registry.ErrNotFound):
-		return r.regErr(err)
-	case blueName == "":
-		return r.fail(msgNoBlue)
-	}
-	return r.addName(name, blueName, o, "")
-}
-
-// addName is what `name add` does with its values, and what `request approve`
-// does with a request's: it registers the name as pending, records the action
-// (with via, if not empty, after it) and prints the DNS records and the
-// warning or the link-name line.
-func (r *runner) addName(name, blueName string, o registry.NameOptions, via string) int {
-	if err := r.reg.AddNameWith(name, blueName, o, r.now()); err != nil {
-		return r.regErr(err)
-	}
-	n, err := r.reg.GetName(name)
-	if err != nil {
-		return r.regErr(err)
-	}
-	b, err := r.reg.GetBlue(n.Blue)
-	if err != nil {
-		return r.regErr(err)
-	}
-	red, err := r.reg.GetRed(b.Red)
-	if err != nil {
-		return r.regErr(err)
-	}
-	r.logAction("name add " + n.Name + " blue " + b.Name + via)
-	r.say("Add these two records:")
-	r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
-	r.say("%s", caaLine(n.Name, b.Pair))
-	r.say("The name is pending until `portalgun name verify` finds them.")
-	r.modeNote(n, n.Account)
-	return exitOK
 }
 
 func sameAddrs(a, b []netip.Addr) bool {
@@ -631,181 +486,6 @@ func (r *runner) checkCAA(nm names.Name, p pairing.Pair, method string) string {
 		return msgWrongCAA
 	}
 	return ""
-}
-
-func cmdNameVerify(r *runner, arg string) int {
-	n, err := r.reg.GetName(arg)
-	if err != nil {
-		return r.regErr(err)
-	}
-	if n.State == registry.StateActive {
-		r.say("name %s is already active", n.Name)
-		return exitOK
-	}
-	b, err := r.reg.GetBlue(n.Blue)
-	if err != nil {
-		return r.regErr(err)
-	}
-	red, err := r.reg.GetRed(b.Red)
-	if err != nil {
-		return r.regErr(err)
-	}
-	switch n.Kind {
-	case registry.KindFixed, registry.KindRandom:
-		return r.fail(msgUnderWildcard)
-	}
-	check := r.checkStatic
-	if n.Kind == registry.KindWildcard {
-		check = r.checkWildcard
-	}
-	if why := check(n, b, red); why != "" {
-		r.unvouchedSaid = r.unvouchedSaid || why == msgUnvouched
-		r.fail("name " + n.Name + " stays pending: " + why)
-		fmt.Fprintln(r.env.Stderr, "portalgun: "+msgEarlyAnswer)
-		return exitFail
-	}
-	if err := r.reg.ActivateName(n.Name, r.now()); err != nil {
-		return r.regErr(err)
-	}
-	r.logAction("name verify " + n.Name)
-	r.say("name %s is active", n.Name)
-	if n.Kind == registry.KindWildcard {
-		under, err := r.under(n)
-		if err != nil {
-			return r.regErr(err)
-		}
-		r.say("%d names under it are active with it", len(under))
-	}
-	return r.signAndPush(red.Name)
-}
-
-func cmdNameRm(r *runner, arg string) int {
-	n, err := r.reg.GetName(arg)
-	if err != nil {
-		return r.regErr(err)
-	}
-	b, err := r.reg.GetBlue(n.Blue)
-	if err != nil {
-		return r.regErr(err)
-	}
-	under, err := r.under(n)
-	if err != nil {
-		return r.regErr(err)
-	}
-	if err := r.reg.RemoveName(n.Name, r.now()); err != nil {
-		return r.regErr(err)
-	}
-	r.logAction("name rm " + n.Name)
-	if n.State != registry.StateActive {
-		r.say("name %s was pending and is gone", n.Name)
-		if n.Kind == registry.KindWildcard {
-			r.say("%d names under it are gone with it", len(under))
-		}
-		return exitOK
-	}
-	r.say("name %s removed", n.Name)
-	switch n.Kind {
-	case registry.KindWildcard:
-		r.say("%d names under it are gone with it", len(under))
-		for _, line := range wildcardRecords(n, b) {
-			r.say("remove this record from DNS: %s", line)
-		}
-		r.say("%s", msgBackup)
-	case registry.KindStatic:
-		r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
-		r.say("%s", msgBackup)
-	}
-	return r.signAndPush(b.Red)
-}
-
-// parseLinkRevoke reads `link revoke --all <name>`. The admin cannot end a
-// single link; that is done on the private machine.
-func parseLinkRevoke(rest []string) parsed {
-	fs := newFlagSet("link revoke")
-	all := fs.Bool("all", false, "")
-	pos, ok := parseMixed(fs, rest)
-	if !ok || !*all || len(pos) != 1 {
-		return usageErr("")
-	}
-	name := pos[0]
-	return parsed{act: func(r *runner) int { return cmdLinkRevokeAll(r, name) }}
-}
-
-// parseKeyRevoke reads `key revoke --all <name>`.
-func parseKeyRevoke(rest []string) parsed {
-	fs := newFlagSet("key revoke")
-	all := fs.Bool("all", false, "")
-	pos, ok := parseMixed(fs, rest)
-	if !ok || !*all || len(pos) != 1 {
-		return usageErr("")
-	}
-	name := pos[0]
-	return parsed{act: func(r *runner) int { return cmdKeyRevokeAll(r, name) }}
-}
-
-// cmdLinkRevokeAll ends every link and session of a name whose mode has link
-// by raising its link generation (SPEC §6 "Making a link"), then pushes as
-// `name rm` does. Its keys are not touched.
-func cmdLinkRevokeAll(r *runner, arg string) int {
-	n, err := r.reg.GetName(arg)
-	if err != nil {
-		return r.regErr(err)
-	}
-	if !n.Mode.HasLink() {
-		return r.fail("refused: this name has no links to end")
-	}
-	b, err := r.reg.GetBlue(n.Blue)
-	if err != nil {
-		return r.regErr(err)
-	}
-	if _, err := r.reg.RaiseGeneration(n.Name, r.now()); err != nil {
-		return r.regErr(err)
-	}
-	r.logAction("link revoke --all " + n.Name)
-	r.say("every link and session of %s ends when the machine receives the grant", n.Name)
-	return r.signAndPush(b.Red)
-}
-
-// cmdKeyRevokeAll ends every key of a name whose mode has key by raising its
-// key generation (K-22), then pushes as `link revoke --all` does. Its links
-// are not touched.
-func cmdKeyRevokeAll(r *runner, arg string) int {
-	n, err := r.reg.GetName(arg)
-	if err != nil {
-		return r.regErr(err)
-	}
-	if !n.Mode.HasKey() {
-		return r.fail("refused: this name has no keys to end")
-	}
-	b, err := r.reg.GetBlue(n.Blue)
-	if err != nil {
-		return r.regErr(err)
-	}
-	if _, err := r.reg.RaiseKeyGeneration(n.Name, r.now()); err != nil {
-		return r.regErr(err)
-	}
-	r.logAction("key revoke --all " + n.Name)
-	r.say("every key of %s ends when the machine receives the grant", n.Name)
-	return r.signAndPush(b.Red)
-}
-
-func cmdNameList(r *runner) int {
-	all, err := r.reg.ListNames("")
-	if err != nil {
-		return r.regErr(err)
-	}
-	// A fixed or a random name is its wildcard's account's, and a random
-	// name leads into its wildcard's port block.
-	wild := map[string]registry.Name{}
-	for _, n := range all {
-		if n.Kind == registry.KindWildcard {
-			wild[n.Blue] = n
-		}
-	}
-	for _, n := range all {
-		r.say("%s", listLine(n, wild[n.Blue]))
-	}
-	return exitOK
 }
 
 // ---- push ----

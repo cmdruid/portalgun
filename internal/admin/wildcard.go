@@ -14,45 +14,60 @@ import (
 
 // The fixed texts of the wildcard commands (SPEC §8, names under a wildcard).
 const (
-	msgNoWildAddress   = "the wildcard has no address record: the probe name under it, probe, answered none"
-	msgWildDiffer      = "the wildcard's addresses differ from the tunnel's"
-	msgNoDelegation    = "the challenge name has no delegation to the tunnel name; an address record of the wildcard that answers for it is not one"
-	msgWrongDelegation = "the challenge name's name servers are not exactly the tunnel name"
-	msgUnderWildcard   = "refused: a name under a wildcard is active when its wildcard is; verify the wildcard"
-	msgFixedGiven      = "refused: a name under a wildcard takes no --blue and no --account: the wildcard decides both"
-	msgNoBlue          = "refused: a static name needs --blue; this name stands under no wildcard that is registered"
-	msgNoWildAccount   = "refused: a wildcard needs an account: --account <account>:<number>"
-	msgWildcardOther   = "refused: this wildcard is another machine's or has another account"
-	msgNoRandomName    = "a random name could not be made"
-	msgDoorNoWildcard  = "refused: a door is a name under the machine's wildcard, and this machine has none"
-	msgNoAccountSign   = "refused: this name is not open and has no account, so no grant is signed: remove it with `portalgun name rm` and add it again with --account <account>:<number>"
+	msgNoWildAddress      = "the wildcard has no address record: the probe name under it, probe, answered none"
+	msgWildDiffer         = "the wildcard's addresses differ from the tunnel's"
+	msgNoDelegation       = "the challenge name has no delegation to the tunnel name; an address record of the wildcard that answers for it is not one"
+	msgWrongDelegation    = "the challenge name's name servers are not exactly the tunnel name"
+	msgUnderWildcard      = "refused: a portal under a wildcard is active when its wildcard is; verify the wildcard"
+	msgFixedGiven         = "refused: a portal under a wildcard takes no --account: the wildcard decides it"
+	msgNoWildAccount      = "refused: a wildcard needs an account: --account <name>:<number>"
+	msgWildcardOther      = "refused: this wildcard is another machine's or has another account"
+	msgNoRandomName       = "a random name could not be made"
+	msgUnlistedNoWildcard = "refused: an unlisted portal is a name under the machine's wildcard, and this machine has none"
+	msgNoAccountSign      = "refused: this portal is not public and has no account, so no grant is signed: close it with `portalgun close` and open it again with --account <name>:<number>"
 )
 
-// parseWildcardAdd reads `name add '*.<label>.<zone>'`: it takes --blue and
-// --account, and with --random <n> also --ports <low>-<high> (given once;
-// a wildcard that has its block needs it no more). It takes no --mode and no
-// --port. An account is required, but a missing one is a refusal when the
-// command runs, not a usage error.
-func parseWildcardAdd(name, blue string, acct *grant.Account, mode, port, random, ports string) parsed {
-	if blue == "" {
+// parseMachineWildcard reads `machine wildcard <machine> --label <label>
+// --account <name>:<number> [--random <n> [--ports <low>-<high>]]`: the
+// wildcard `*.<label>.<zone>`, the zone that of the machine's gateway. With
+// --random <n> also --ports <low>-<high> (given once; a wildcard that has its
+// block needs it no more). An account is required, but a missing one is a
+// refusal when the command runs, not a usage error.
+func parseMachineWildcard(rest []string) parsed {
+	fs := newFlagSet("machine wildcard")
+	label := fs.String("label", "", "")
+	account := fs.String("account", "", "")
+	random := fs.String("random", "", "")
+	ports := fs.String("ports", "", "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 1 || *label == "" {
 		return usageErr("")
 	}
-	if mode != "" || port != "" {
-		return usageErr("a wildcard takes no --mode and no --port")
+	var acct *grant.Account
+	if *account != "" {
+		an, num, found := strings.Cut(*account, ":")
+		if !found {
+			return usageErr("an account is given with its number, which `id` shows on the private machine: <name>:<number>")
+		}
+		uid, err := strconv.ParseUint(num, 10, 32)
+		if err != nil {
+			return usageErr("the account's number must be a number")
+		}
+		acct = &grant.Account{Name: an, UID: uint32(uid)}
 	}
-	if ports != "" && random == "" {
+	if *ports != "" && *random == "" {
 		return usageErr("--ports goes with --random")
 	}
 	count, first, last := 0, 0, 0
-	if random != "" {
-		n, err := strconv.Atoi(random)
+	if *random != "" {
+		n, err := strconv.Atoi(*random)
 		if err != nil || n < 1 {
 			return usageErr("--random is a number of random names, at least 1")
 		}
 		count = n
 	}
-	if ports != "" {
-		lo, hi, ok := strings.Cut(ports, "-")
+	if *ports != "" {
+		lo, hi, ok := strings.Cut(*ports, "-")
 		f, err1 := strconv.Atoi(lo)
 		l, err2 := strconv.Atoi(hi)
 		if !ok || err1 != nil || err2 != nil || f == 0 && l == 0 {
@@ -60,7 +75,18 @@ func parseWildcardAdd(name, blue string, acct *grant.Account, mode, port, random
 		}
 		first, last = f, l
 	}
-	return parsed{act: func(r *runner) int { return r.addWildcard(name, blue, acct, count, first, last) }}
+	machine, lbl := pos[0], *label
+	return parsed{act: func(r *runner) int {
+		b, err := r.reg.GetBlue(machine)
+		if err != nil {
+			return r.regErr(err)
+		}
+		red, err := r.reg.GetRed(b.Red)
+		if err != nil {
+			return r.regErr(err)
+		}
+		return r.addWildcard("*."+lbl+"."+red.Zone, machine, acct, count, first, last)
+	}}
 }
 
 // randomNames makes count labels of names.RandomNameLen random characters
@@ -97,7 +123,7 @@ func (r *runner) randomNames(rest string, count int) ([]string, bool) {
 	return out, len(out) == want
 }
 
-// addWildcard is `name add '*.<label>.<zone>'`. A new wildcard is recorded
+// addWildcard is `machine wildcard`. A new wildcard is recorded
 // pending, with its random names if any, and the three records are printed.
 // Run again on a wildcard that exists with --random, it adds random names to
 // it and prints them, one a line.
@@ -146,8 +172,8 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 		for _, line := range wildcardRecords(n, b) {
 			r.say("%s", line)
 		}
-		r.say("The wildcard is pending until `portalgun name verify` finds them.")
-		r.say("Warning: once the wildcard is active, a service that trusts local callers is exposed to the whole internet through any open name under it.")
+		r.say("The wildcard is pending until `portalgun verify` finds them.")
+		r.say("Warning: once the wildcard is active, a service that trusts local callers is exposed to the whole internet through any public portal under it.")
 	}
 	for _, f := range fresh {
 		r.say("%s", f)
@@ -155,13 +181,16 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 	if n.State == registry.StateActive {
 		return r.signAndPush(red.Name)
 	}
+	if !again {
+		r.say("Next: portalgun verify '%s'", n.Name)
+	}
 	return exitOK
 }
 
 // wildcardRecords are the three records of a wildcard "*.<label>.<zone>": its
 // address, the delegation of its challenge name to red, and the CAA record at
 // its label that allows the wildcard's account (the machine's own unless
-// `blue wildcard-account` set another) and the one method.
+// `machine issuer-account` set another) and the one method.
 func wildcardRecords(n registry.Name, b registry.Blue) []string {
 	base := strings.TrimPrefix(n.Name, "*.")
 	_, zone, _ := strings.Cut(base, ".")
@@ -169,110 +198,6 @@ func wildcardRecords(n registry.Name, b registry.Blue) []string {
 		n.Name + ". A/AAAA <the same address records as tunnel." + zone + ".>",
 		"_acme-challenge." + base + ". NS tunnel." + zone + ".",
 		caaLineFor(base, b.WildcardPair(), "dns-01"),
-	}
-}
-
-// addFixed is what `name add <name>.<label>.<zone>` does with its values, and
-// what `request approve` does with a request's, for a name under a wildcard:
-// the wildcard decides the machine and the account. The name is active at once
-// if its wildcard is, and pending with it if not.
-func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
-	if err := r.reg.AddFixedWith(name, o, r.now()); err != nil {
-		return r.regErr(err)
-	}
-	n, err := r.reg.GetName(name)
-	if err != nil {
-		return r.regErr(err)
-	}
-	w, err := r.reg.WildcardFor(name)
-	if err != nil {
-		return r.regErr(err)
-	}
-	b, err := r.reg.GetBlue(n.Blue)
-	if err != nil {
-		return r.regErr(err)
-	}
-	r.logAction("name add " + n.Name + " blue " + b.Name + via)
-	if n.Door {
-		// On a line of its own, to copy.
-		r.say("%s", n.Name)
-	}
-	if n.State == registry.StateActive {
-		r.say("The name is active at once: its wildcard %s is active, and a name under it needs no DNS records.", w.Name)
-	} else {
-		r.say("The name is pending with its wildcard %s: it needs no DNS records, and is active when `portalgun name verify` activates the wildcard.", w.Name)
-	}
-	r.modeNote(n, w.Account)
-	if n.State == registry.StateActive {
-		return r.signAndPush(b.Red)
-	}
-	return exitOK
-}
-
-// addDoor is `name add --door --blue <machine> ...`: the admin makes the
-// label itself, names.DoorNameLen random characters, and registers a fixed
-// name under the machine's wildcard, marked as a door (K-54, K-55). The full
-// name is printed on a line of its own.
-func (r *runner) addDoor(blueName string, o registry.NameOptions) int {
-	w, err := r.reg.GetWildcard(blueName)
-	switch {
-	case errors.Is(err, registry.ErrNotFound):
-		return r.fail(msgDoorNoWildcard)
-	case err != nil:
-		return r.regErr(err)
-	}
-	src := r.env.Rand
-	if src == nil {
-		src = rand.Reader
-	}
-	rest := strings.TrimPrefix(w.Name, "*.")
-	name := ""
-	for tries := 0; tries < 8 && name == ""; tries++ {
-		l, err := names.RandomLabel(src, names.DoorNameLen)
-		if err != nil {
-			return r.fail(msgNoRandomName)
-		}
-		if _, err := r.reg.GetName(l + "." + rest); errors.Is(err, registry.ErrNotFound) {
-			name = l + "." + rest
-		} else if err != nil {
-			return r.regErr(err)
-		}
-	}
-	if name == "" {
-		return r.fail(msgNoRandomName)
-	}
-	o.Door = true
-	return r.addFixed(name, o, "")
-}
-
-// modeNote says what the mode of a name means for the service behind it;
-// owner is the account that owns the name, if any.
-func (r *runner) modeNote(n registry.Name, owner *grant.Account) {
-	who := "root"
-	if owner != nil {
-		who = "the account " + owner.Name
-	}
-	if n.Door {
-		r.say("A door name is unlisted, not secret: anyone who learns it can reach what it leads to, subject to its mode.")
-	}
-	switch {
-	case n.Mode.HasKey():
-		route := ""
-		if n.Route != nil {
-			route = n.Route.Path
-		}
-		if n.Mode.HasLink() {
-			r.say("A link and key name: once it is active, nobody reaches the service without a link or a key. %s makes a link with `portal-blue link new` and a key with `portal-blue key new %s` on the private machine.", who, n.Name)
-		} else {
-			r.say("A key name: once it is active, a program reaches the service only with a key. %s makes one with `portal-blue key new %s` on the private machine.", who, n.Name)
-		}
-		r.say("The client's address is https://%s/<key>%s. Keep that address out of logs.", n.Name, route)
-	case n.Mode == grant.ModeOpen:
-		r.say("Warning: once the name is active, a service that trusts local callers is exposed to the whole internet.")
-	case owner != nil:
-		r.say("A link name: once it is active, nobody reaches the service without a link, which the account %s makes on the private machine (`portal-blue link new`).", owner.Name)
-	default:
-		r.say("A link name with no account: once it is active, nobody reaches the service without a link, which only root makes on the private machine (`portal-blue link new`).")
 	}
 }
 
@@ -355,13 +280,13 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 	return r.checkCAA(base, b.WildcardPair(), "dns-01"), r.checkDelegation(base, red)
 }
 
-// listLine is a line of `name list`: the name, its machine, its mode, its port,
+// listLine is a line of `list`: the name, its machine, its access, its port,
 // its account and its state, tab-separated. A wildcard has no mode, shows its
 // port block, or "-" if it has none, and its account. A fixed name shows its
 // mode and port. A random name is open and shows its wildcard's port block.
 // A fixed or random name shows its wildcard's account, which owns it.
 func listLine(n, wild registry.Name) string {
-	mode, port, owner := string(n.Mode), "-", n.Account
+	mode, port, owner := accessWord(n.Mode), "-", n.Account
 	dest := func(n registry.Name) string {
 		if n.Dest.Kind == registry.DestSocket {
 			return "socket " + n.Socket
@@ -390,11 +315,11 @@ func listLine(n, wild registry.Name) string {
 		acct = owner.Name + ":" + strconv.FormatUint(uint64(owner.UID), 10)
 	}
 	if n.Kind == registry.KindStatic && n.Mode.Protected() && n.Account == nil {
-		acct = "- (needs an account: remove and add again with --account)"
+		acct = "- (needs an account: close and open again with --account)"
 	}
 	fields := []string{n.Name, n.Blue, mode, port, acct, string(n.State)}
 	if n.Door {
-		fields = append(fields, "door")
+		fields = append(fields, "unlisted")
 	}
 	return strings.Join(fields, "\t")
 }

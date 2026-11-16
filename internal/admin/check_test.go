@@ -93,7 +93,7 @@ func (w *world) addBlueKey(name string) *blueKey {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	w.must(0, "blue", "add", name, "--red", "r1", "--pair", text)
+	w.must(0, "machine", "add", name, "--gateway", "r1", "--pair", text)
 	k := &blueKey{name: name, pub: s.Public(), signer: s}
 	w.keys[name] = k
 	return k
@@ -511,7 +511,7 @@ func TestCheckReportRules(t *testing.T) {
 		{"push pending", func(w *world) {
 			w.far.pushFn = func([]byte) ([]byte, error) { return nil, errors.New("unreachable") }
 			text, _ := w.pairString()
-			w.must(3, "blue", "add", "b3", "--red", "r1", "--pair", text)
+			w.must(3, "machine", "add", "b3", "--gateway", "r1", "--pair", text)
 		}, []string{"red r1: a change is pending push", "red r1: the last push did not go through"}},
 		// Proves SPEC §9: a grant red left out of the last accepted push is a finding with red's reason.
 		{"left out", func(w *world) {
@@ -531,7 +531,7 @@ func TestCheckReportRules(t *testing.T) {
 				return a.Marshal()
 			}
 			text, _ := w.pairString()
-			w.must(3, "blue", "add", "b3", "--red", "r1", "--pair", text)
+			w.must(3, "machine", "add", "b3", "--gateway", "r1", "--pair", text)
 		}, []string{"red r1: a change is pending push", "red r1: the last push was refused, reported [busy]"}},
 	}
 	for _, row := range rows {
@@ -631,7 +631,7 @@ func TestStatus(t *testing.T) {
 	now := rfc3339(w.nowUnix())
 	g := w.held("b1")
 	for _, want := range []string{
-		"red r1: read back",
+		"gateway r1: read back",
 		"machine b1: red says connected, last connected " + now + ", displaced 2 times (red's word)",
 		"machine b1: newest report made " + now,
 		"machine b1: holds grant serial " + itoa(g.Serial) + ", the newest issued",
@@ -701,11 +701,11 @@ func TestStatusUnreadable(t *testing.T) {
 	}
 	w.statusErr = errors.New("unreachable")
 	r := w.run("status")
-	if r.code != 1 || !strings.Contains(r.out, "red r1: could not be read back") || !strings.Contains(r.out, "newest report made") {
+	if r.code != 1 || !strings.Contains(r.out, "gateway r1: could not be read back") || !strings.Contains(r.out, "newest report made") {
 		t.Fatalf("%d %s", r.code, r.out)
 	}
 	w.statusErr, w.raw = nil, []byte("garbage")
-	if r := w.run("status"); r.code != 1 || !strings.Contains(r.out, "red r1: gave no usable status") {
+	if r := w.run("status"); r.code != 1 || !strings.Contains(r.out, "gateway r1: gave no usable status") {
 		t.Fatalf("%d %s", r.code, r.out)
 	}
 }
@@ -730,11 +730,11 @@ func TestRedInitPreparedRefusals(t *testing.T) {
 			h := startRed(t, key, f.clk)
 			f.tr.inner = h
 			row.mut(f.res)
-			r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
+			r := f.run("gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
 			if r.code != 1 || !strings.Contains(r.err, row.want) || strings.Contains(r.all(), testDest) {
 				t.Fatalf("%d %q", r.code, r.all())
 			}
-			if l := f.must(0, "red", "list"); l.out != "" {
+			if l := f.must(0, "gateway", "list"); l.out != "" {
 				t.Fatalf("a red was recorded: %q", l.out)
 			}
 		})
@@ -764,11 +764,11 @@ func TestIssuedBeforePush(t *testing.T) {
 	h := startRed(t, key, f.clk)
 	down := func(context.Context, string, []byte) ([]byte, error) { return nil, errors.New("unreachable") }
 	f.tr.inner = transportFunc(down)
-	if r := f.run("red", "init", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String()); r.code != 3 {
+	if r := f.run("gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String()); r.code != 3 {
 		t.Fatalf("%d %s", r.code, r.all())
 	}
 	text, _ := f.pairString()
-	if r := f.run("blue", "add", "b1", "--red", "r1", "--pair", text); r.code != 3 {
+	if r := f.run("machine", "add", "b1", "--gateway", "r1", "--pair", text); r.code != 3 {
 		t.Fatalf("%d %s", r.code, r.all())
 	}
 	f.withReg(func(r *registry.Registry) {

@@ -349,7 +349,7 @@ func (f *fixture) must(want int, args ...string) result {
 // from the command it prints.
 func (f *fixture) adminKeyFromInit() signed.PublicKey {
 	f.t.Helper()
-	r := f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--by-hand")
+	r := f.must(0, "gateway", "add", "r1", testDest, "--zone", testZone, "--by-hand")
 	for _, l := range strings.Split(r.out, "\n") {
 		if strings.HasPrefix(l, "portal-red init ") {
 			fields := strings.Fields(l)
@@ -375,7 +375,7 @@ func (f *fixture) initRed(adminOverride *signed.PublicKey) {
 	}
 	f.red = startRed(f.t, key, f.clk)
 	f.tr.inner = f.red
-	f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
+	f.must(0, "gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
 }
 
 // pairString makes the pairing string of a new blue.
@@ -405,7 +405,7 @@ func (f *fixture) pairString() (string, ed25519.PublicKey) {
 func (f *fixture) addBlue(name string) signed.PublicKey {
 	f.t.Helper()
 	text, _ := f.pairString()
-	f.must(0, "blue", "add", name, "--red", "r1", "--pair", text)
+	f.must(0, "machine", "add", name, "--gateway", "r1", "--pair", text)
 	p, err := pairing.ParsePair(text)
 	if err != nil {
 		f.t.Fatal(err)
@@ -435,7 +435,7 @@ func (f *fixture) withReg(fn func(r *registry.Registry)) {
 // activeName adds name for blue and verifies it.
 func (f *fixture) activeName(name, blue string) {
 	f.t.Helper()
-	f.must(0, "name", "add", name, "--blue", blue, "--mode", "open", "--port", "8080")
+	f.must(0, "open", "--on", blue, "--to", "port:8080", "--access", "public", "--name", strings.TrimSuffix(name, "."+testZone))
 	f.res.publish(name)
 	f.withReg(func(r *registry.Registry) {
 		b, err := r.GetBlue(blue)
@@ -444,5 +444,5 @@ func (f *fixture) activeName(name, blue string) {
 		}
 		f.res.caa[name] = []CAARecord{{Tag: "issue", Value: testAuthority + "; accounturi=" + b.Pair.Account + "; validationmethods=tls-alpn-01"}}
 	})
-	f.must(0, "name", "verify", name)
+	f.must(0, "verify", name)
 }
