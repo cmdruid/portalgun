@@ -793,6 +793,53 @@ what a command decides:
   "portal" in the old sense; "door names" in the specification's prose
   of section 6.
 
+### Phase M, step by step
+
+Phase M is steps L7 and L8 of phase L taken together: parts B and C of
+`docs/proposals/cli.md`. B: an unlisted portal carries its own account.
+C: `portal-blue ask` covers sockets, key access and unlisted portals, and
+the admin approves. The rules were drawn up by a design agent from the
+code, read independently before any code was written, and kept as a
+digest for the implementing agents; the specification's text is §6, "An
+unlisted portal's own account, and asking for one".
+
+Found by the reading before any code: one format number must serve both
+parts, since each program reads the current format and the one before;
+the order of upgrading is admin, gateway, machine, since the gateway and
+the admin both read a machine's report; a push must never drop a machine
+for its format; formats are a matter for each kind of payload, so that
+the statement and the pushed file stay as they are.
+
+| Step | What | Who |
+|---|---|---|
+| M0 | The rules, and their independent reading | Opus designs; Opus reads |
+| M1 | `internal/grant`: both formats read, every new field and rule, today's bytes pinned | Opus |
+| M2 | Part B: registry schema 9; blue and the gateway (ownership, formats); the admin (which format, `open --account`) | Sonnet; Opus; Opus |
+| M3 | Part B together: two accounts under one wildcard end to end; a mixed-version smoke against the build before | Opus |
+| M4 | Part B read as a hostile local account, and as a hostile gateway and an operator in mid-upgrade | Opus, twice |
+| M5 | Part C, first layer: the request's rules and saved state; the control socket's messages; registry schema 10 | Sonnet, three in parallel |
+| M6 | Part C, second layer: blue's `Ask` and the proof of the socket; the admin's `requests` and `approve`; the commands | Opus; Opus; Sonnet |
+| M7 | Part C together: the whole flow end to end; a script for the real machines | Opus |
+| M8 | Part C read as a hostile local account, and as a hostile gateway and a compromised machine, with a reading of the code | Opus, twice |
+| M9 | The real machines | main session, with the owner |
+
+Deferred from phase M, none of them a fault in what is decided:
+
+- A key asked for with a life over the admin's limit is refused in
+  general words: blue's answer does not tell that cause from a malformed
+  payload.
+- The check of a port at ask time takes the time from the system and not
+  from blue's clock, as the serving path's dialer does.
+- Whether blue should drop a cookie set for a whole wildcard (§6 says
+  why it does not).
+- The swap of a link between blue's look at a socket's file and its
+  connection is closed by the kernel's setting, which blue now requires;
+  asking the kernel for the accepted socket's own file would close it
+  without the setting.
+- Two tests failed once each under load and passed alone
+  (`TestReportFollowsChanges`, `TestWildcardBackoffEndToEnd`); both are
+  in the tracker.
+
 ## Part 4. Testing strategy
 
 Checks run from cheapest to dearest and stop at the first failure.
@@ -993,3 +1040,5 @@ Phase B, step by step.
 | L4 Integration | done 2026-11-15. End-to-end tests, browser tests, smoke and real-machine scripts, deployment files, README, man pages and SPEC §9 follow the new commands; recorded actions, findings and refusals use the new words. `make check`, `make smoke`, `make units` and `make browsers` pass on the merged tree |
 | L5 Review | done 2026-11-15 (Opus). No security regression; nothing lost from the old commands. One fault fixed (an empty label in `--name` was accepted); the rest deferred above |
 | L6 The real machines | done 2026-11-15. `make check-slow` passed first (65 fuzz tests). Then: the admin from the new build; the gateway upgraded with `gateway upgrade` (down under a second); the jail's blue replaced and its unit changed from `--socket` to `--control` in one restart (the build before kept beside it). After it: every portal served, the consumer's unlisted portal with its key intact, `check` clean, and `real.sh` and `real-links.sh` (with both browsers) passed with the new commands. `real-wild.sh` and `real-keys.sh` were converted and not run: no test wildcard remains on these machines |
+| M0 to M4 Part B | done 2026-11-15. An unlisted portal has an account of its own (grant format 2, registry schema 9). The live shape of registry still signs, byte for byte, the grant the build before signed (pinned by a file made from the old code, and checked independently against the old admin). Read twice as an attacker: no way to another account's portal, keys or traffic; no downgrade, replay across formats or misreading by an older program. Faults found and fixed: the admin could be left unable to push after a gateway's host was replaced while a format-2 grant existed (it now asks the gateway what it reads); a refusal that told the operator to upgrade what was already upgraded. Accepted and written into §6: names under one wildcard share a parent name for cookies |
+| M5 to M8 Part C | done 2026-11-16. `portal-blue ask` for a socket, key access and an unlisted portal; `portalgun requests` and `approve` with the route, the body limit and the longest key life shown; cancel by identifier; registry schema 10. The whole flow runs end to end on loopback with the real kernel's answer about who accepts (the accounts are played). Read twice as an attacker. Faults found and fixed: a socket's name could be taken from an account whose name extends another's (`www` asking for `www-data`); eight digits of an identifier could be made to name a different request than the one last listed, and a dismissed request could be approved by them; a route's path past 200 characters was cut in what the operator saw; a request could be approved again after its portal was closed; the swap of a link under blue's connection was closed only by a kernel setting blue did not check. Decided by the owner on the way: a socket asked for is named after the asking account |

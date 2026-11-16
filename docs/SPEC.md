@@ -2813,6 +2813,162 @@ on staging.
 - *What binds issuance* is still the CAA record in the signed zone: the
   public host answers the challenge but holds neither account's key.
 
+### An unlisted portal's own account, and asking for one
+
+**Proposed for phase M (2026-11-15), built.** The owner approved the two
+changes in outline with `docs/proposals/cli.md` ("Both", 2026-11-15) and
+decided the rule for a socket's name ("Yes", 2026-11-15). The rest of
+this section is what the build had to settle; it stands as Proposed until
+the owner confirms it. "Unlisted portal" is what the older text of this
+document calls a door name.
+
+**Why.** Until now every name under a wildcard belonged to the wildcard's
+account, and a machine holds one wildcard: one account on a machine
+could have unlisted portals. A new service had to be added by hand on the
+admin host. Now each unlisted portal has an account of its own, and a
+service asks for its portal itself; the admin host still makes the one
+decision, and signs.
+
+**Formats.**
+
+- A grant and a report have a format, 1 or 2. Every program reads both.
+  A grant is written in the lowest format that carries it, so a grant
+  with nothing new in it is byte for byte what it was. The tunnel
+  statement and the pushed file stay format 1. Blue's report is format 2.
+- Format 2 of a grant adds: an account on an unlisted entry (required
+  there, refused on a chosen name under the wildcard); a wildcard without
+  an account, allowed only under an issuer of its own; the identifier of
+  the request an unlisted portal came from. An unlisted entry may not
+  have public access. A format-1 grant holding any of these is refused,
+  so the same bytes are never read under the other format's rule of
+  ownership.
+- An older program refuses a format-2 grant or report whole and keeps
+  what it holds. It never misreads one.
+- **The admin never sends what is not read.** It takes what a machine
+  reads from that machine's newest signed report (before any report, from
+  its pairing string), and what the gateway reads from the gateway's own
+  answer; when a grant needs format 2 and the gateway is not known to
+  read it, the admin asks the gateway once, with bytes that are not a
+  pushed file and that every gateway refuses while stating its formats.
+  A gateway that lies gains only refusals, or a grant it then leaves
+  out, which it could always do. When a needed format is not read, `open`,
+  `approve` and `machine wildcard` refuse before anything is recorded, and
+  `push` refuses whole and signs nothing: a machine is never dropped from
+  a gateway's file for its format, since the gateway would close its
+  tunnel at once.
+- **Order of upgrading: admin, then gateway, then machine.** After a
+  machine is upgraded the admin learns it at the next `status`, `check`,
+  `requests` or `approve`. `gateway upgrade` warns when a machine on that
+  gateway holds a format-2 grant, which an older `portal-red` cannot
+  read.
+
+**Whose an unlisted portal is.**
+
+- A name's owner is: for a name directly under the zone, its account;
+  for an unlisted portal, its own account; for a chosen name under the
+  wildcard and for a random name, the wildcard's account.
+- Everything that was the owner's stays the owner's: making, listing and
+  ending keys and links; the socket's file and the process that accepts
+  on it or on the port; the count of stray sockets.
+- On the machine an unlisted portal is shown to its owner, to root and to
+  blue's own account, and to no one else: the wildcard's account does not
+  see another account's unlisted portal, and what it is told about one is
+  what it is told about a name that does not exist.
+- A grant that names the same owner for an entry, by name and number,
+  keeps that portal's keys, links and sessions, whichever format it is
+  written in. A change of owner ends them.
+- The wildcard's account remains the one that maps random names and that
+  may ask for chosen names under the wildcard. A wildcard under an issuer
+  of its own, which holds unlisted portals only, needs no account.
+- `portalgun open` for an unlisted portal takes `--account`; without it
+  the wildcard's account, and it is refused when the wildcard has none.
+- **Names under one wildcard share a parent name.** A service of one
+  account can set a cookie for the whole wildcard, and a browser then
+  sends it to another account's portal under it. Blue's own session
+  cookie cannot be set that way (its `__Host-` prefix). A service behind
+  a portal must not trust a cookie it did not set with that prefix. Blue
+  does not remove such cookies: that would change ordinary traffic.
+
+**Asking for a portal** (`portal-blue ask`).
+
+- A local account may ask for: a name, as before, or no name, which asks
+  for an unlisted portal; a port, or a socket in the directory of
+  sockets; any access; with key access, a route (a path of at most 256
+  bytes, its methods, the largest body). An unlisted portal with public
+  access cannot be asked for.
+- **A socket asked for is named after the asking account**: the
+  account's name, or that name followed by `-` and more; and not after a
+  longer account's name on the machine as well (`www` may not ask for
+  `www-data` while an account `www-data` exists). Blue refuses before it
+  makes any connection. The report's rules and the admin's judging of a
+  request apply the first half again, since a machine signs its own
+  reports; only the machine knows its accounts.
+- **Blue proves the asker serves the socket** by the very check it makes
+  before it forwards: the directory passes; the file is a socket, the
+  asker's, with the directory's group and open to it and to no others;
+  blue connects, sends nothing, and the kernel says the process that
+  accepted is the asker's and not root's. Every failure is told to the
+  asker as one thing. This is a filter. The guard remains the same check
+  on every connection that is served: an account that takes a socket's
+  name after a portal was approved gets refusals, never traffic.
+- **The directory of sockets passes only where the kernel protects
+  symlinks in sticky directories** (`fs.protected_symlinks` is 1).
+  Without it an account could swap a link into the place of its own
+  socket between blue's look at the file and blue's connection.
+- A name with the shape of an unlisted portal's (26 characters of its
+  alphabet) cannot be asked for as a chosen name, and the answer is the
+  same whether or not such a portal exists.
+- An account has at most one pending request for a destination. The
+  limits stand: four pending requests for an account, sixteen for a
+  machine, seven days. Four accounts can fill a machine's sixteen; root
+  can withdraw any request.
+- A request has an identifier of 32 hex digits. It is withdrawn by its
+  identifier, by its account, root or blue's own account; anyone else is
+  told what is told of an identifier that does not exist. An account sees
+  its own pending requests only.
+
+**Approving** (`portalgun requests`, `approve`, `dismiss`).
+
+- `requests` shows each request's machine and identifier, name or
+  `unlisted`, destination, access, route, account and time. A route's
+  path and a name are shown whole; any other value from a report is cut
+  at 200 characters with the mark `[cut]`, which no valid value can hold,
+  so that two different requests never look the same.
+- `approve` shows every field it will sign, the longest life of the
+  portal's keys among them, and asks. The longest life is the admin's
+  alone (`--key-max-ttl`; without it keys do not expire); a request
+  cannot set it.
+- What is signed is what was listed: the admin remembers a digest of
+  every field of each request it has listed, and refuses a request whose
+  content changed under the same identifier.
+- An identifier may be given by its first digits, eight or more, when
+  they name one request among those in the report and all the admin
+  remembers having listed for that machine; `requests` prints more
+  digits where eight would not. A request that was dismissed is approved
+  only by its whole identifier.
+- A request is approved once, for good: not again after its portal was
+  closed.
+- For an unlisted request the admin makes the random name, gives the
+  portal the request's account, and writes the request's identifier on
+  the grant's entry. Blue drops a request when the grant holds its name,
+  or holds its identifier on an entry of the asker's own account, and
+  shows that identifier, beside the portal, to the portal's owner, root
+  and blue's own account. A named portal's entry carries no identifier.
+
+**Sizes.** The largest report in format 2, forty names and sixteen
+largest requests, is 239,526 bytes: under the limit of 256,000 and over
+the nine tenths of it that the report of format 1 is still held to.
+
+**Rolling back.** In the reverse order, after closing every portal that
+needs format 2 and pushing. Going back to the admin's earlier registry
+needs `push --take-over`, and portals opened since are lost with their
+keys.
+
+**Not done, and known.** A key asked for with a life longer than the
+admin's limit is refused in general words that do not name the limit.
+Two real accounts under the real kernel are shown only by
+`test/smoke/real-ask.sh` on real machines.
+
 ## 7. What each machine holds
 
 | | Admin host | Red | Blue |
@@ -3562,7 +3718,7 @@ portalgun gateway list | gateway rm <gateway>
 portalgun machine add <machine> --gateway <gateway> --pair <string>
 portalgun machine list | machine rm <machine>
 portalgun machine issuer-account <machine> <line>    record the second account for a wildcard certificate
-portalgun machine wildcard <machine> --label <label> --account <name>:<number> [--random <n> [--ports <low>-<high>]]
+portalgun machine wildcard <machine> --label <label> [--account <name>:<number>] [--random <n> [--ports <low>-<high>]]
                                                      a wildcard: prints its three DNS records; pending
 portalgun open --on <machine> --to port:<n>|socket:<name> --access public|link|key|link+key
         [--name <label>[.<wildcard label>]] [--account <name>:<number>]
@@ -3573,7 +3729,7 @@ portalgun close <portal>                             also removes one random nam
 portalgun list
 portalgun revoke <portal> --keys | --links | --all   end every key, every link and session, or both
 portalgun requests [<gateway>]                       what accounts on the private machines are asking for
-portalgun approve <machine>/<id> [--yes]             as `open` with the request's values and account
+portalgun approve <machine>/<id> [--yes] [--key-max-ttl <duration>|<days>d]   as `open` with the request's values and account
 portalgun dismiss <machine>/<id>                     stop showing it
 portalgun push [<gateway>]                           sign and send grants and tunnel statements
 portalgun push --reset-clock                         after the clock ran ahead: confirm, then reset the signing time and serial number
@@ -3624,9 +3780,9 @@ portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [...]
 portal-blue run [--state <dir>] [--control <path>] [--dial <host:port>] [--alarm <program>]
                                                      the service: dial the gateway and serve
 portal-blue portals [--control <path>]               tunnel state, portals, ports, certificate state, and your pending requests
-portal-blue ask --name <label>[.<wildcard label>] --to port:<n> --access public|link [--control <path>]
+portal-blue ask --to port:<n>|socket:<name> --access public|link|key|link+key [--name <label>[.<wildcard label>]] [--route <METHOD,...>:<path>] [--max-body <bytes>] [--control <path>]
                                                      ask the admin for a portal, owned by the calling account
-portal-blue ask --cancel <label>[.<wildcard label>]  withdraw the request
+portal-blue ask --cancel <id>                        withdraw the request (phase M: by its identifier)
 portal-blue key new <portal> [--ttl <duration>] [--payload <text> | --payload-file <path>]
 portal-blue key list <portal>
 portal-blue key revoke <portal> <id>|--all
