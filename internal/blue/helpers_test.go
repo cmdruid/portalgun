@@ -129,11 +129,7 @@ func statementWith(t testing.TB, admin signed.Signer, tunnelName string, key sig
 }
 
 func static(name string, mode grant.Mode, port int) grant.Entry {
-	e := grant.Entry{Kind: grant.KindStatic, Name: name, Mode: mode, Port: port}
-	if mode == grant.ModeLink {
-		e.Generation = 1
-	}
-	return e
+	return grant.Entry{Kind: grant.KindStatic, Name: name, Mode: mode, Port: port}
 }
 
 func fixedEntry(name string, port int) grant.Entry {
@@ -177,11 +173,6 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 		if g.CredentialsUntil == 0 {
 			g.CredentialsUntil = grant.CredentialsUntil(g.Signed, g.Expires)
 		}
-	}
-	// A format-2 grant may hold a wildcard with no account of its own, when
-	// it has an issuer of its own.
-	if g.Wildcard != "" && g.WildcardAccount == nil && (g.Format < 2 || g.WildcardIssuer == "") {
-		g.WildcardAccount = &grant.Account{Name: "hive", UID: 1100}
 	}
 	payload, err := g.Marshal()
 	if err != nil {

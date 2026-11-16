@@ -79,7 +79,7 @@ func TestKeysSurviveRestart(t *testing.T) {
 	c := testutil.NewClock(time.Now())
 	w := newKeyWorld(t)
 	w.startOn(s, c, nil)
-	w.sendAccepted(t, w.entries(w.socks.me), nil)
+	w.sendAccepted(t, w.entries(), nil)
 	kept := w.newKey(t, keyPort, 0, "kept")
 	gone := w.newKey(t, keyPort, 0, "gone")
 	w.dropKey(keyPort, gone.ID)
@@ -139,9 +139,9 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 	}{
 		{"no longer listed", func(_ *world, e *grant.Entry) { e.Keys = []grant.Key{} }, true, portRoute},
 		{"no longer listed, the mode key to link,key", func(_ *world, e *grant.Entry) {
-			e.Mode, e.Generation, e.Keys = grant.ModeLinkKey, 1, []grant.Key{}
+			e.Mode, e.Keys = grant.ModeLinkKey, []grant.Key{}
 		}, true, portRoute},
-		{"the mode, key to link,key", func(_ *world, e *grant.Entry) { e.Mode, e.Generation = grant.ModeLinkKey, 1 }, false, portRoute},
+		{"the mode, key to link,key", func(_ *world, e *grant.Entry) { e.Mode = grant.ModeLinkKey }, false, portRoute},
 		{"the port", func(w *world, e *grant.Entry) { e.Port = w.morePorts[0] }, false, portRoute},
 		{"the route's path", func(_ *world, e *grant.Entry) {
 			r := *e.Route
@@ -157,7 +157,7 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 			t.Cleanup(second.Close)
 			w.morePorts = []int{servicePort(t, second)}
 			w.startOn(s, c, nil)
-			base := keyedEntry(keyPort, grant.ModeKey, w.port, "", grant.Account{Name: "svc", UID: ownerUID}, portRoute)
+			base := keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute)
 			w.sendAccepted(t, []grant.Entry{base}, nil)
 			k := w.newKey(t, keyPort, 0, "")
 			next := base
@@ -233,7 +233,7 @@ func TestLinkKeyCleaning(t *testing.T) {
 	t.Cleanup(srv.Close)
 	w.morePorts = []int{servicePort(t, srv)}
 	w.fixture = startFixture(t, fixtureOpts{config: w.config})
-	both := keyedEntry(linkKey, grant.ModeLinkKey, w.morePorts[0], "", grant.Account{Name: "svc", UID: ownerUID}, sockRoute)
+	both := keyedEntry(linkKey, grant.ModeLinkKey, w.morePorts[0], "", sockRoute)
 	w.sendAccepted(t, []grant.Entry{both}, nil)
 	m, token := w.makeLink(t, linkKey, link.DefaultOptions())
 	cookie := w.confirm(t, linkKey, token)
@@ -401,11 +401,10 @@ func TestKeyRequestsLimit(t *testing.T) {
 		w.config(c)
 		c.MaxKeyRequests = limit
 	}})
-	svc := grant.Account{Name: "svc", UID: ownerUID}
-	held := keyedEntry(hold, grant.ModeKey, w.morePorts[0], "", svc, route)
+	held := keyedEntry(hold, grant.ModeKey, w.morePorts[0], "", route)
 	w.sendAccepted(t, []grant.Entry{
 		held,
-		keyedEntry(keyPort, grant.ModeKey, w.port, "", svc, portRoute),
+		keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute),
 		static(openFor, grant.ModeOpen, servicePort(t, openSvc)),
 	}, nil)
 	name := mustName(t, hold)

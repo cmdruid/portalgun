@@ -1,15 +1,14 @@
 // Package bluecmd is the portal-blue program (SPEC §9): `setup`,
-// `wildcard-issuer`, `run` and `portals`. It is a package so that tests can
-// run the program in-process. Keys and links are made by the admin and
-// listed in the grant (SPEC §6, "Proposed for phase N"); this program makes
-// none.
+// `wildcard-issuer` and `run`. It is a package so that tests can run the
+// program in-process. Keys and links are made by the admin and listed in the
+// grant (SPEC §6, "Proposed for phase N"); this program makes none, and
+// listens for no local command: what a machine serves is read with
+// `portalgun status`.
 //
 // Nothing it prints repeats an argument, a file's content or what the
-// authority said: errors are mapped to fixed lines. What `portals` prints came
-// from the service, and is printed with control characters removed. The one
-// exception is the address of an authority's terms of service, which
-// `wildcard-issuer` prints for the operator to read, and only if it is
-// plain printable text.
+// authority said: errors are mapped to fixed lines. The one exception is the
+// address of an authority's terms of service, which `wildcard-issuer` prints
+// for the operator to read, and only if it is plain printable text.
 package bluecmd
 
 import (
@@ -32,7 +31,6 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/blue"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/notify"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -41,12 +39,10 @@ import (
 // The places (SPEC §9, Proposed, "Places") and the authorities.
 const (
 	DefaultState   = "/var/lib/portal-blue"
-	DefaultSocket  = "/run/portal-blue/control.sock"
 	ProductionCA   = "https://acme-v02.api.letsencrypt.org/directory"
 	StagingCA      = "https://acme-staging-v02.api.letsencrypt.org/directory"
 	profile        = "shortlived"
 	maxRootsFile   = 1 << 20
-	namesTimeout   = 10 * time.Second
 	initTimeout    = 5 * time.Minute
 	exitOK         = 0
 	exitFailed     = 1
@@ -70,13 +66,9 @@ func MainContext(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	return MainOptions(ctx, Options{}, args, stdin, stdout, stderr)
 }
 
-// Options replace what `run` would otherwise take from the machine, so
-// that a test can run the program in one process as several accounts. The
+// Options replace what `run` would otherwise take from the machine. The
 // zero value is the program as installed.
 type Options struct {
-	// Caller names each caller of the control socket. Nil means the
-	// kernel (SO_PEERCRED).
-	Caller control.CallerFunc
 	// ConfirmAfter is blue's Config.ConfirmAfter: how long after serving a
 	// link's confirmation page a confirmation counts. Zero means blue's
 	// default, one second; a test sets it shorter so that it need not wait
@@ -99,8 +91,6 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 		return cmdWildcardIssuer(ctx, args[1:], stdout, stderr)
 	case "run":
 		return cmdRun(ctx, opts, args[1:], stderr)
-	case "portals":
-		return cmdPortals(ctx, args[1:], stdout, stderr)
 	default:
 		return usage(stderr)
 	}
@@ -273,7 +263,6 @@ func openState(path string, create bool) (*state.Dir, error) {
 func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) int {
 	fl := newFlags("run")
 	stateDir := fl.String("state", DefaultState, "")
-	socket := fl.String("control", DefaultSocket, "")
 	dial := fl.String("dial", "", "")
 	alarmProgram := fl.String("alarm", "", "")
 	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
@@ -360,24 +349,6 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	if err != nil {
 		return fail(stderr, message(err, "the machine cannot start from this state directory"))
 	}
-	srv, err := control.Listen(control.Config{
-		Path:    *socket,
-		Handler: controlHandler(b),
-		Caller:  opts.Caller,
-		Log:     logger,
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, control.ErrInUse):
-			return fail(stderr, "another service answers on the control socket")
-		case errors.Is(err, control.ErrNotSocket):
-			return fail(stderr, "the control socket's path holds something that is not a socket")
-		case errors.Is(err, control.ErrExposedDir):
-			return fail(stderr, "other accounts can write the control socket's directory")
-		}
-		return fail(stderr, "the control socket cannot be made")
-	}
-	defer srv.Close()
 	logger.Info("service started")
 	// Run keeps connecting to red until ctx ends, whether red can be
 	// reached at the start or not, and whenever the tunnel ends; it returns
@@ -414,76 +385,4 @@ type stdLogWriter struct{ log *slog.Logger }
 func (w stdLogWriter) Write(p []byte) (int, error) {
 	w.log.Warn(stdLogMessage)
 	return len(p), nil
-}
-
-// ControlHandler is the handler `run` serves the control socket with, for
-// b: a machine run some other way (a test's) answers the program's commands
-// exactly as the service does.
-func ControlHandler(b *blue.Blue) control.Handler { return controlHandler(b) }
-
-// controlHandler answers the control socket's one request: names, from the
-// machine's overview, for any caller the socket admits.
-func controlHandler(b *blue.Blue) control.Handler {
-	return func(c control.Caller, r control.Request) []byte {
-		switch r.Kind {
-		case control.RequestNames:
-			return answer(namesAnswer(b.Overview(), c.UID).Marshal())
-		}
-		return nil
-	}
-}
-
-// answer is an answer's bytes, or none if it could not be written.
-func answer(b []byte, err error) []byte {
-	if err != nil {
-		return nil
-	}
-	return b
-}
-
-// showsName says whether `names` tells the caller, an account number, of
-// the name s: every name but a door is shown to everyone; a door only to
-// root, to blue's own account (self) and to the name's account, as blue's
-// overview gives it (grant.Grant.Owner: an unlisted portal's own account
-// when it has one, so the wildcard's account does not see another
-// account's). It is a pure function.
-func showsName(caller, self uint32, s blue.NameState) bool {
-	if !s.Door {
-		return true
-	}
-	return caller == 0 || caller == self || (s.HasOwner && s.OwnerUID == caller)
-}
-
-// namesAnswer is the names answer for the caller, an account number: the
-// names showsName admits, and nothing in place of the others.
-func namesAnswer(o blue.Overview, caller uint32) *control.Names {
-	n := &control.Names{Tunnel: control.TunnelDown, Names: []control.Name{}}
-	if o.TunnelUp {
-		n.Tunnel = control.TunnelUp
-	}
-	if g := o.Grant; g != nil {
-		n.Grant = &control.Grant{Serial: g.Serial, Signed: g.Signed, Expires: g.Expires}
-	}
-	for _, s := range o.Names {
-		if !showsName(caller, o.Self, s) {
-			continue
-		}
-		e := control.Name{Name: s.Name, Mode: string(s.Mode), Port: s.Port, Socket: s.Socket, Served: s.Served, Certificate: control.CertificateNone, Unlisted: s.Door}
-		if s.CertificateExpires > 0 {
-			e.Certificate, e.Expires = control.CertificateValid, s.CertificateExpires
-		}
-		n.Names = append(n.Names, e)
-	}
-	return n
-}
-
-// clean removes control characters, so that nothing the service sent can
-// move the cursor or change the terminal.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == '\t' {
-			return -1
-		}
-		return r
-	}, s)
 }

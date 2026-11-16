@@ -6,7 +6,7 @@ import (
 )
 
 // Proves SPEC §9 ("Proposed for phase L"): with no command, or an unknown
-// one, the usage shows the commands in three groups, one line each and
+// one, the usage shows the commands in two groups, one line each and
 // without flags; it goes to standard error with exit 2 and repeats nothing
 // (L-20, L-1).
 func TestUsageIsGrouped(t *testing.T) {
@@ -17,7 +17,7 @@ func TestUsageIsGrouped(t *testing.T) {
 		}
 	}
 	last := -1
-	for _, group := range []string{"set-up, once", "every day", "upkeep"} {
+	for _, group := range []string{"set-up, once", "upkeep"} {
 		i := strings.Index(groupedUsage, "\n"+group+"\n")
 		if i <= last {
 			t.Fatalf("the group %q is missing or out of order", group)
@@ -37,13 +37,13 @@ func TestHelp(t *testing.T) {
 	if r.code != 0 || r.stdout != groupedUsage+"\n" || r.stderr != "" {
 		t.Fatalf("help: exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
-	for _, c := range []string{"setup", "wildcard-issuer", "run", "portals", "help"} {
+	for _, c := range []string{"setup", "wildcard-issuer", "run", "help"} {
 		r := runMain(t, "help", c)
 		if r.code != 0 || r.stdout != "usage: "+formsOf(c)+"\n" || r.stderr != "" || formsOf(c) == "" {
 			t.Errorf("help %s: exit %d, %q, %q", c, r.code, r.stdout, r.stderr)
 		}
 	}
-	for _, c := range []string{"key", "link"} {
+	for _, c := range []string{"key", "link", "portals"} {
 		if r := runMain(t, "help", c); r.code != 2 || r.stdout != "" || r.stderr != groupedUsage+"\n" {
 			t.Errorf("help %s: exit %d, %q, %q", c, r.code, r.stdout, r.stderr)
 		}
@@ -59,7 +59,7 @@ func TestOldWordsAreRefused(t *testing.T) {
 	id := "0123456789abcdef0123456789abcdef"
 	for _, args := range [][]string{
 		{"init"}, {"init", "x", "--agree-tos"}, {"wildcard-authority", "--production", "--agree-tos"},
-		{"names"}, {"register", "a.example.test", "--port", "8080", "--mode", "link"},
+		{"names"}, {"portals"}, {"portals", "--control", "x"}, {"register", "a.example.test", "--port", "8080", "--mode", "link"},
 		{"map", "a.w.example.test", "20001"}, {"unmap", "a.w.example.test"},
 		{"key"}, {"key", "new", "wiki.example.test"}, {"key", "list", "wiki.example.test"},
 		{"key", "revoke", "wiki.example.test", id}, {"key", "revoke", "wiki.example.test", "--all"},
@@ -72,11 +72,11 @@ func TestOldWordsAreRefused(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"portals", "--socket", "x"},
 		{"run", "--socket", "x"},
+		{"run", "--control", "x"},
 	} {
 		r := runMain(t, args...)
-		if r.code != 2 || r.stdout != "" || !strings.HasPrefix(r.stderr, "usage: ") || strings.Contains(r.stderr, "--socket") {
+		if r.code != 2 || r.stdout != "" || !strings.HasPrefix(r.stderr, "usage: ") || strings.Contains(r.stderr, "--socket") || strings.Contains(r.stderr, "--control") {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, r.code, r.stdout, r.stderr)
 		}
 	}
@@ -89,7 +89,6 @@ func TestUsageErrorShowsTheCommandsForms(t *testing.T) {
 		args []string
 		cmd  string
 	}{
-		{[]string{"portals", "extra"}, "portals"},
 		{[]string{"setup"}, "setup"},
 		{[]string{"wildcard-issuer"}, "wildcard-issuer"},
 		{[]string{"run", "extra"}, "run"},

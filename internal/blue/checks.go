@@ -114,8 +114,7 @@ func reason(err error) string {
 // modes, whose destination is a port or a socket. A protected name gets its
 // certificate as an open one does; what differs is its request path
 // (handler.linkName, handler.keyed). A fixed name is served with the
-// wildcard's certificate (subjectOf), and its account, for who may make its
-// links, is the wildcard's (grant.Grant.Owner).
+// wildcard's certificate (subjectOf).
 func servedInThisStep(e *grant.Entry) bool {
 	if e == nil {
 		return false

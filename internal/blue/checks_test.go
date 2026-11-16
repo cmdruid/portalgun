@@ -76,17 +76,14 @@ func TestCheckGrant(t *testing.T) {
 		}
 		return out
 	}
-	door := grant.Entry{Kind: grant.KindFixed, Name: doorFixed, Door: true, Mode: grant.ModeLink, Generation: 1, Port: 8080,
-		Account: &grant.Account{Name: "other", UID: 1002}}
+	door := grant.Entry{Kind: grant.KindFixed, Name: doorFixed, Door: true, Mode: grant.ModeLink, Port: 8080}
 	cases := []struct {
 		name string
 		env  []byte
 		want error
 	}{
-		// Proves SPEC §6 ("Proposed for phase M"): a format-2 grant (an unlisted portal with an account of its own) is accepted.
-		{"format 2", grantFor(t, admin, keys.Portal, 1, []grant.Entry{door}, func(g *grant.Grant) {
-			g.Format, g.WildcardAccount = 2, &grant.Account{Name: "hive", UID: 1100}
-		}), nil},
+		// Proves SPEC §6 ("Proposed for phase M"): a format-2 grant (an unlisted portal) is accepted.
+		{"format 2", grantFor(t, admin, keys.Portal, 1, []grant.Entry{door}, func(g *grant.Grant) { g.Format = 2 }), nil},
 		// Proves SPEC §6 ("Proposed for phase M"): a grant of a format blue does not read (3) is refused as before.
 		{"format 3", format3(), grant.ErrFormat},
 		// Proves SPEC §4: a grant that opens under the admin key, carries blue's key and names its tunnel is accepted.
@@ -164,7 +161,7 @@ func TestGate(t *testing.T) {
 		static("app.example.test", grant.ModeOpen, 8080),
 		static("secret.example.test", grant.ModeLink, 8081),
 		fixedEntry("grafana.hive.example.test", 3000),
-		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3001, Generation: 1},
+		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3001},
 	}, nil)
 	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
 	if err != nil {

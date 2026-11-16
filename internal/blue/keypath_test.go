@@ -39,28 +39,21 @@ type keyWorld struct {
 	morePorts []int
 }
 
-// keyedEntry is a static entry of mode with a key generation and a route
-// of GET and POST up to routeMaxBody bytes, to port or socket, owned by
-// account.
-func keyedEntry(name string, mode grant.Mode, port int, socket string, account grant.Account, path string) grant.Entry {
-	e := grant.Entry{
+// keyedEntry is a static entry of mode with a route of GET and POST up to
+// routeMaxBody bytes, to port or socket.
+func keyedEntry(name string, mode grant.Mode, port int, socket string, path string) grant.Entry {
+	return grant.Entry{
 		Kind: grant.KindStatic, Name: name, Mode: mode, Port: port, Socket: socket,
-		Account: &account, KeyGeneration: 1,
 		Route: &grant.Route{Path: path, Methods: []string{"GET", "POST"}, MaxBody: routeMaxBody},
 	}
-	if mode.HasLink() {
-		e.Generation = 1
-	}
-	return e
 }
 
-// entries are the world's grant entries, the socket's owned by sockOwner.
-func (w *keyWorld) entries(sockOwner uint32) []grant.Entry {
-	svc := grant.Account{Name: "svc", UID: ownerUID}
+// entries are the world's grant entries.
+func (w *keyWorld) entries() []grant.Entry {
 	return []grant.Entry{
-		keyedEntry(keySock, grant.ModeKey, 0, w.socks.path("svc"), grant.Account{Name: "pblue", UID: sockOwner}, sockRoute),
-		keyedEntry(keyPort, grant.ModeKey, w.port, "", svc, portRoute),
-		keyedEntry(linkKey, grant.ModeLinkKey, w.port, "", svc, sockRoute),
+		keyedEntry(keySock, grant.ModeKey, 0, w.socks.path("svc"), sockRoute),
+		keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute),
+		keyedEntry(linkKey, grant.ModeLinkKey, w.port, "", sockRoute),
 	}
 }
 
@@ -68,7 +61,7 @@ func startKeys(t *testing.T) *keyWorld {
 	t.Helper()
 	w := newKeyWorld(t)
 	w.fixture = startFixture(t, fixtureOpts{config: w.config})
-	w.sendGrant(w.entries(w.socks.me)...)
+	w.sendGrant(w.entries()...)
 	w.waitServing(keySock, keyPort, linkKey)
 	return w
 }
@@ -325,26 +318,6 @@ func TestKeyRefusals(t *testing.T) {
 	if !logged(w.log, "request answered by blue", "status=404", "rule="+ruleNoKey) ||
 		!logged(w.log, "request answered by blue", "status=404", "rule="+ruleKeyRoute) {
 		t.Fatal("the refusals are not logged by their rules")
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase N"): the grant's account of a socket
-// portal no longer has to own the socket: with the entry's account another
-// than the socket file's owner, a request with a live key is served, since
-// the rule of the socket's path alone decides; no alarm is raised.
-func TestKeySocketOwnerNotJudged(t *testing.T) {
-	w := startKeys(t)
-	w.sendGrant(w.entries(65000)...)
-	w.waitAccepted()
-	m := w.newKey(t, keySock, 0, "")
-	resp, _ := w.rawAnswer(t, keySock, request("GET", keySock, "/"+m.Key+sockRoute, ""), "GET")
-	if resp.StatusCode != http.StatusOK || w.sockSvc.count() != 1 {
-		t.Fatalf("another account's entry: %d, %d requests", resp.StatusCode, w.sockSvc.count())
-	}
-	for _, l := range w.log.all() {
-		if strings.Contains(l, "alarm raised") || strings.Contains(l, "socket refused") {
-			t.Fatalf("%q", l)
-		}
 	}
 }
 

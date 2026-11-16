@@ -84,7 +84,7 @@ func TestWildcardAuthorityPrintsAccountLine(t *testing.T) {
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--control", sockPath(t), "--dial", addr}, strings.NewReader(""), &out, &errb)
+		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--dial", addr}, strings.NewReader(""), &out, &errb)
 	}()
 	testutil.Eventually(t, within, "an attempt to reach red", func() bool {
 		select {
@@ -120,7 +120,7 @@ func TestWildcardAuthorityPrintsAccountLine(t *testing.T) {
 	if err := os.Remove(moved); err != nil {
 		t.Fatal(err)
 	}
-	rr := runMain(t, "run", "--state", other, "--control", sockPath(t))
+	rr := runMain(t, "run", "--state", other)
 	if rr.code != 1 || !strings.Contains(rr.stderr, "roots file") {
 		t.Fatalf("run: exit %d: %s", rr.code, rr.stderr)
 	}

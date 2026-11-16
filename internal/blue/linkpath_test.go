@@ -106,7 +106,6 @@ func startLinks(t *testing.T, more func(*fixtureOpts)) *linkWorld {
 	}
 	w.fixture = startFixture(t, o)
 	e := static(linkHost, grant.ModeLink, port)
-	e.Account = &grant.Account{Name: "svc", UID: ownerUID}
 	w.sendGrant(e, static(openHost, grant.ModeOpen, port))
 	w.waitServing(linkHost, openHost)
 	return w

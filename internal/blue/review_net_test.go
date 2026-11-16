@@ -52,7 +52,7 @@ func startKeysWith(t *testing.T, more func(*Config)) *keyWorld {
 	t.Helper()
 	w := newKeyWorld(t)
 	w.fixture = startFixture(t, fixtureOpts{config: func(c *Config) { w.config(c); more(c) }})
-	w.sendGrant(w.entries(w.socks.me)...)
+	w.sendGrant(w.entries()...)
 	w.waitServing(keySock, keyPort, linkKey)
 	return w
 }

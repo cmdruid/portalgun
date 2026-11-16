@@ -405,20 +405,17 @@ func TestStatementOnOpenTunnel(t *testing.T) {
 	f.waitServing("app.example.test")
 }
 
-// Proves SPEC §8: a report lists each name blue serves with where it leads
-// and its owner's number: the entry's own account for a static name, the
-// wildcard's for a fixed one of either mode, none if there is none; the
-// list is in order.
+// Proves SPEC §8: a report lists each name blue serves with where it leads,
+// in order.
 func TestMakeReportServed(t *testing.T) {
 	key := newUnit(t).keys.Portal.String()
-	alice := &grant.Account{Name: "alice", UID: 1000}
 	g := &grant.Grant{
-		Wildcard: "hive", WildcardAccount: &grant.Account{Name: "carol", UID: 1002},
+		Wildcard: "hive",
 		Entries: []grant.Entry{
-			{Kind: grant.KindStatic, Name: "web.example.test", Mode: grant.ModeOpen, Port: 3001, Account: alice},
-			{Kind: grant.KindStatic, Name: "app.example.test", Mode: grant.ModeLink, Port: 3000, Generation: 1},
+			{Kind: grant.KindStatic, Name: "web.example.test", Mode: grant.ModeOpen, Port: 3001},
+			{Kind: grant.KindStatic, Name: "app.example.test", Mode: grant.ModeLink, Port: 3000},
 			fixedEntry("grafana.hive.example.test", 3002),
-			{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3003, Generation: 1},
+			{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3003},
 			{Kind: grant.KindStatic, Name: "sock.example.test", Mode: grant.ModeOpen, Socket: "/run/s/s.sock"},
 		},
 	}
@@ -433,22 +430,20 @@ func TestMakeReportServed(t *testing.T) {
 	if _, err := r.Marshal(); err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
-	u := func(n uint32) *uint32 { return &n }
 	want := []grant.Served{
 		{Name: "app.example.test", To: grant.Destination{Kind: "port", Port: 3000}},
-		{Name: "grafana.hive.example.test", To: grant.Destination{Kind: "port", Port: 3002}, Owner: u(1002)},
+		{Name: "grafana.hive.example.test", To: grant.Destination{Kind: "port", Port: 3002}},
 		{Name: "sock.example.test", To: grant.Destination{Kind: "socket", Socket: "/run/s/s.sock"},
 			Path: grant.WordDirectoryWritable, Connect: grant.WordDirectoryWritable},
-		{Name: "web.example.test", To: grant.Destination{Kind: "port", Port: 3001}, Owner: u(1000)},
-		{Name: "wiki.hive.example.test", To: grant.Destination{Kind: "port", Port: 3003}, Owner: u(1002)},
+		{Name: "web.example.test", To: grant.Destination{Kind: "port", Port: 3001}},
+		{Name: "wiki.hive.example.test", To: grant.Destination{Kind: "port", Port: 3003}},
 	}
 	if len(r.Served) != len(want) {
 		t.Fatalf("served %+v", r.Served)
 	}
 	for i := range want {
 		got := r.Served[i]
-		if got.Name != want[i].Name || got.To != want[i].To || (got.Owner == nil) != (want[i].Owner == nil) ||
-			got.Owner != nil && *got.Owner != *want[i].Owner || got.Path != want[i].Path || got.Connect != want[i].Connect {
+		if got.Name != want[i].Name || got.To != want[i].To || got.Path != want[i].Path || got.Connect != want[i].Connect {
 			t.Fatalf("served[%d] = %+v; want %+v", i, got, want[i])
 		}
 	}

@@ -100,8 +100,7 @@ func makeReport(in reportInput) *grant.Report {
 }
 
 // servedList lists the names blue serves at v (view.lookup): the static and
-// fixed names of its grant, each with its destination, its owner's number
-// (the account the grant says owns the entry, grant.Grant.Owner) and, for a
+// fixed names of its grant, each with its destination and, for a
 // socket, the words of words: the last walk of its path and the last
 // connection to it (socketWords). It is nil for no grant.
 func servedList(v view, words func(socket string) socketWords) []grant.Served {
@@ -114,7 +113,7 @@ func servedList(v view, words func(socket string) socketWords) []grant.Served {
 		if !ok {
 			continue
 		}
-		s := grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}, Owner: ownerOf(d)}
+		s := grant.Served{Name: n.String(), To: grant.Destination{Kind: grant.DestPort, Port: d.port}}
 		if d.socket != "" {
 			s.To = grant.Destination{Kind: grant.DestSocket, Socket: d.socket}
 			w := words(d.socket)
@@ -123,16 +122,6 @@ func servedList(v view, words func(socket string) socketWords) []grant.Served {
 		out = append(out, s)
 	}
 	return out
-}
-
-// ownerOf is the owner of a served name, for the report: the one its
-// destination carries (view.lookup).
-func ownerOf(d dest) *uint32 {
-	if !d.owned {
-		return nil
-	}
-	uid := d.owner
-	return &uid
 }
 
 // currentReport takes the machine's state as it now stands and makes a

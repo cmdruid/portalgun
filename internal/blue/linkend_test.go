@@ -22,10 +22,6 @@ import (
 func entriesWith(entries []grant.Entry, name string, f func(*grant.Entry) bool) []grant.Entry {
 	var out []grant.Entry
 	for _, e := range entries {
-		if e.Account != nil {
-			a := *e.Account
-			e.Account = &a
-		}
 		if e.Name == name && !f(&e) {
 			continue
 		}
@@ -97,10 +93,10 @@ func TestGrantEndsLinks(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase N"): a link name gone from the grant loses its sessions and links.
 		{name: "name gone", to: func(*grant.Entry) bool { return false }, ends: true},
 		// Proves SPEC §6 ("Proposed for phase N"): a name whose mode changes from link to open loses its sessions and links.
-		{name: "mode link to open", to: func(e *grant.Entry) bool { e.Mode, e.Generation, e.Account = grant.ModeOpen, 0, nil; return true }, ends: true},
+		{name: "mode link to open", to: func(e *grant.Entry) bool { e.Mode = grant.ModeOpen; return true }, ends: true},
 		// Proves SPEC §6 ("Proposed for phase N"): a session ends when its name's mode changes, though its link is still listed.
 		{name: "mode link to link,key", to: func(e *grant.Entry) bool {
-			e.Mode, e.KeyGeneration = grant.ModeLinkKey, 1
+			e.Mode = grant.ModeLinkKey
 			e.Route = &grant.Route{Path: "/k", Methods: []string{"POST"}}
 			return true
 		}, ends: true, linkLives: true},
@@ -113,7 +109,7 @@ func TestGrantEndsLinks(t *testing.T) {
 		// Proves SPEC §6: a change of the grant's serial and dates alone ends nothing.
 		{name: "serial and dates", to: keep, edit: func(g *grant.Grant) { g.Signed--; g.Expires += 3600 }, linkLives: true},
 		// Proves SPEC §6: a change to another name's entry ends none of this name's sessions.
-		{name: "another name", to: keep, other: func(e *grant.Entry) bool { e.Account = nil; return true }, linkLives: true},
+		{name: "another name", to: keep, other: func(e *grant.Entry) bool { e.Port++; return true }, linkLives: true},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -437,7 +433,6 @@ func TestSessionsKeptByGrant(t *testing.T) {
 		{"link not listed", mk(func(e *grant.Entry) { e.Links = nil }), 1, false},
 		{"another link listed", mk(func(e *grant.Entry) { e.Links[0].ID = strings.Repeat("c", 32) }), 1, false},
 		{"another name", mk(func(e *grant.Entry) { e.Name = "other.example.test" }), 1, false},
-		{"the account changed", mk(func(e *grant.Entry) { e.Account = &grant.Account{Name: "x", UID: 7} }), 1, true},
 	} {
 		if got := indexOf(c.g).keeps(sess, c.now); got != c.want {
 			t.Errorf("%s: %v; want %v", c.name, got, c.want)

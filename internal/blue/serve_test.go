@@ -134,7 +134,7 @@ func TestHandshakeGate(t *testing.T) {
 		static("app.example.test", grant.ModeOpen, port),
 		static("secret.example.test", grant.ModeLink, port),
 		fixedEntry("grafana.hive.example.test", port),
-		grant.Entry{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: port, Generation: 1},
+		grant.Entry{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: port},
 	)
 	f.waitServing("app.example.test", "grafana.hive.example.test", "secret.example.test", "wiki.hive.example.test")
 	cases := []struct {

@@ -56,7 +56,7 @@ func usageCommands(usage, program string) []string {
 func TestManPageHoldsTheUsage(t *testing.T) {
 	page := manText(t, "portal-blue.1")
 	commands := usageCommands(usageLine, "portal-blue")
-	if len(commands) < 4 {
+	if len(commands) < 3 {
 		t.Fatalf("read only %d commands from the usage text: %q", len(commands), commands)
 	}
 	for _, c := range commands {
@@ -98,7 +98,7 @@ func TestManPageHoldsTheFullForms(t *testing.T) {
 	synopsis := strings.ReplaceAll(strings.Join(words, " "), `\-`, "-")
 	synopsis = manSpaces.ReplaceAllString(manFontEscape.ReplaceAllString(synopsis, ""), " ")
 	forms := strings.Split(strings.TrimPrefix(usageLine, "usage: "), "\n")
-	if len(forms) < 5 {
+	if len(forms) < 4 {
 		t.Fatalf("read only %d forms from the usage text", len(forms))
 	}
 	for _, f := range forms {

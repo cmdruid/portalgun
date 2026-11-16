@@ -14,14 +14,12 @@ import (
 )
 
 // servedAs is how a grant serves a name: whether it does, the port or
-// socket and the mode of its entry, and its owner, if it has one.
+// socket and the mode of its entry.
 type servedAs struct {
 	ok     bool
 	port   int
 	socket string
 	mode   grant.Mode
-	owner  uint32
-	owned  bool
 }
 
 // servedAsIn returns how v serves n; a view without a grant serves nothing.
@@ -30,17 +28,15 @@ func servedAsIn(v view, n names.Name) servedAs {
 	if !ok {
 		return servedAs{}
 	}
-	return servedAs{ok: true, port: d.port, socket: d.socket, mode: d.mode, owner: d.owner, owned: d.owned}
+	return servedAs{ok: true, port: d.port, socket: d.socket, mode: d.mode}
 }
 
 // stillServed is the rule for an open browser connection (SPEC §5,
 // "reconnection and displacement"): a connection opened for n while it was
 // served as was stays open only while what blue serves, v, serves n in the
-// same way: the name is in it, with the same port or socket, mode and owner. A grant
-// that removes the name, or changes its entry's port, socket, mode or account, a
-// grant in force that has expired (no grant), close it. A stream already open was
-// checked when it opened (SPEC §8, "Proposed: the owner is checked at every
-// connection"); it is closed when its name's account changes.
+// same way: the name is in it, with the same port or socket and mode. A grant
+// that removes the name, or changes its entry's port, socket or mode, a
+// grant in force that has expired (no grant), close it.
 func stillServed(was servedAs, v view, n names.Name) bool {
 	return was.ok && servedAsIn(v, n) == was
 }
@@ -260,8 +256,7 @@ func connFrom(ctx context.Context) (*tls.Conn, bool) {
 }
 
 // sweepConns closes the current tunnel's connections for names no longer
-// served as they were: by the grant in force, or a name's owner
-// (stillServed).
+// served as they were, by the grant in force (stillServed).
 func (p *portal) sweepConns() {
 	p.mu.Lock()
 	reg := p.conns

@@ -23,8 +23,8 @@ func recordedStatement(t *testing.T, p *portal) int64 {
 
 // Proves SPEC §6 ("Before phase B is built", item 9, as changed by the owner
 // on 2026-11-14): with nothing in the state directory writable, the shape of
-// the full-disk finding: the admin pushes (a new statement, and a grant that
-// raises a key name's generation, ending its keys), and red reconnects. The
+// the full-disk finding: the admin pushes (a new statement, and a grant
+// that takes a key out of its listing, ending it), and red reconnects. The
 // handshake with the newer statement succeeds, nothing is refused, "memory
 // unsaved" is raised, and the grant that follows takes effect: the ended
 // key is refused at the edge. A reconnection that presents a statement with
@@ -43,7 +43,7 @@ func TestStatementUnsavedHandshake(t *testing.T) {
 		also(func(c *Config) { c.LinksEvery = 10 * time.Millisecond })(o)
 	}
 	w.startOn(s, c, opts)
-	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", grant.Account{Name: "svc", UID: ownerUID}, portRoute)
+	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute)
 	w.sendAccepted(t, []grant.Entry{base}, nil)
 	k := w.newKey(t, keyPort, 0, "")
 	p := w.blue.impl

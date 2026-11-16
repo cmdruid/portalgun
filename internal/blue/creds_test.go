@@ -118,13 +118,13 @@ func TestKeyFromGrant(t *testing.T) {
 
 	// credentials_until.
 	now := w.blueTime().Unix()
-	w.sendAccepted(t, w.entries(w.socks.me), func(g *grant.Grant) { g.CredentialsUntil = now + 60 })
+	w.sendAccepted(t, w.entries(), func(g *grant.Grant) { g.CredentialsUntil = now + 60 })
 	ok("a key before credentials_until", k.Key)
 	w.clock.Advance(61 * time.Second)
 	refused("a key past credentials_until", k.Key)
 	w.clock.SetWall(start)
 	refused("a key past credentials_until, the wall clock set back", k.Key)
-	w.sendAccepted(t, w.entries(w.socks.me), nil)
+	w.sendAccepted(t, w.entries(), nil)
 	ok("a key under a new grant's credentials_until", k.Key)
 
 	w.dropKey(keyPort, k.ID)

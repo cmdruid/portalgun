@@ -121,8 +121,8 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		h.fwd.refuse(w, r, name, code, bodyBadRequest, ruleUpgrade)
 		return
 	}
-	// The owner is the one the request was routed by (view.lookup): the
-	// dialer judges the connection by it, never by the grant read again.
+	// The destination is the one the request was routed by (view.lookup),
+	// never the grant read again.
 	t := target{port: d.port, socket: d.socket, name: name, websocket: up == upgradeWebSocket}
 	// A link name's own paths and its sessions (SPEC §6). An open name's
 	// traffic is untouched: there /.portalgun/ is a path like any other.

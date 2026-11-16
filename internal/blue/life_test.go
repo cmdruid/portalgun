@@ -70,9 +70,7 @@ func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 	}
 	w.fixture = startFixture(t, o)
 	a := static(linkHost, grant.ModeLink, port)
-	a.Account = &grant.Account{Name: "svc", UID: ownerUID}
 	b := static(linkHostB, grant.ModeLink, portB)
-	b.Account = &grant.Account{Name: "other", UID: otherUID}
 	w.entries = []grant.Entry{a, b, static(openHost, grant.ModeOpen, port)}
 	w.sendGrant(w.entries...)
 	w.waitServing(linkHost, linkHostB, openHost)

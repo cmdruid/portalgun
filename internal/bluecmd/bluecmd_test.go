@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/blue"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -97,16 +96,6 @@ func pebbleRoots(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")
-}
-
-func sockPath(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "bluecmd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return filepath.Join(dir, "control.sock")
 }
 
 // Proves SPEC §4 "Pairing" step 2 and §9: `portal-blue setup <invite>
@@ -205,7 +194,7 @@ func TestUsage(t *testing.T) {
 		{"setup", "x", "--authority", "https://ca.example.test/", "--staging", "--agree-tos"},
 		{"run", "SECRET-arg"},
 		{"run", "--dial", "SECRET host:1"},
-		{"portals", "--control"},
+		{"run", "--control", "x"},
 	} {
 		r := runMain(t, args...)
 		if r.code != 2 || r.stdout != "" || strings.Contains(r.stderr, "SECRET") || !strings.HasPrefix(r.stderr, "usage: ") {
@@ -214,95 +203,11 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-func stubNames() *control.Names {
-	return &control.Names{
-		Tunnel: control.TunnelUp,
-		Grant:  &control.Grant{Serial: 7, Signed: 1_800_000_000, Expires: 1_802_592_000},
-		Names: []control.Name{
-			{Name: "app.example.test", Mode: "open", Port: 8080, Served: true, Certificate: control.CertificateValid, Expires: 1_800_518_400},
-			{Name: "wiki.example.test", Mode: "link", Port: 8081, Certificate: control.CertificateNone},
-			{Name: "zdoorzdoorzdoorzdoorzdoorz.example.test", Mode: "link,key", Socket: "/run/hidden.sock", Certificate: control.CertificateNone, Unlisted: true},
-		},
-	}
-}
-
-// Proves SPEC §9 ("Proposed for phase L"): `portal-blue portals` asks the
-// service over its control socket and prints the tunnel's state, the grant
-// and each portal, with the column headed ACCESS and the access words
-// public and link+key, an unlisted portal marked as such, and nothing after
-// the table (L-23).
-func TestPortalsPrintsTable(t *testing.T) {
-	path := sockPath(t)
-	s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
-		switch r.Kind {
-		case control.RequestNames:
-			b, _ := stubNames().Marshal()
-			return b
-		}
-		return nil
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	r := runMain(t, "portals", "--control", path)
-	if r.code != 0 {
-		t.Fatalf("exit %d: %s", r.code, r.stderr)
-	}
-	flat := strings.Join(strings.Fields(r.stdout), " ")
-	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE KIND",
-		"app.example.test public 8080 yes valid until 2027-01-21T", "wiki.example.test link 8081 no none",
-		"link+key socket /run/hidden.sock no none unlisted", "wiki.example.test link 8081 no none -"} {
-		if !strings.Contains(flat, want) {
-			t.Fatalf("output lacks %q:\n%s", want, r.stdout)
-		}
-	}
-	for _, old := range []string{"MODE", " open ", "link,key"} {
-		if strings.Contains(r.stdout, old) {
-			t.Fatalf("output holds the old word %q:\n%s", old, r.stdout)
-		}
-	}
-	if strings.Contains(r.stdout, "requests") {
-		t.Fatalf("output has a requests part:\n%s", r.stdout)
-	}
-}
-
-// Proves SPEC §9 ("Proposed for phase L"): the access words an operator
-// reads and types are public, link, key and link+key; open and link,key are
-// not words of the commands (L-7 and the table of words).
-func TestAccessWords(t *testing.T) {
-	for _, c := range []struct{ mode, word string }{
-		{control.ModeOpen, "public"}, {control.ModeLink, "link"}, {control.ModeKey, "key"}, {control.ModeLinkKey, "link+key"},
-	} {
-		if got := accessWord(c.mode); got != c.word {
-			t.Errorf("accessWord(%q) = %q; want %q", c.mode, got, c.word)
-		}
-		if m, ok := accessMode(c.word); !ok || m != c.mode {
-			t.Errorf("accessMode(%q) = %q, %v", c.word, m, ok)
-		}
-	}
-	for _, w := range []string{"open", "link,key", "", "Public", "public ", "static"} {
-		if _, ok := accessMode(w); ok {
-			t.Errorf("accessMode(%q) accepted", w)
-		}
-	}
-}
-
-// Proves SPEC §9: `portal-blue portals` with no service prints a fixed line
-// and exits non-zero.
-func TestNamesNoService(t *testing.T) {
-	path := sockPath(t)
-	r := runMain(t, "portals", "--control", path)
-	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "not running") || strings.Contains(r.stderr, path) {
-		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
-	}
-}
-
 // Proves SPEC §9: `portal-blue run` on a state directory that was never set
 // up exits non-zero with a fixed line, and makes no directory.
 func TestRunNotInitialised(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "state")
-	r := runMain(t, "run", "--state", missing, "--control", sockPath(t))
+	r := runMain(t, "run", "--state", missing)
 	if r.code != 1 || !strings.Contains(r.stderr, "run setup") || strings.Contains(r.stderr, missing) {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -313,7 +218,7 @@ func TestRunNotInitialised(t *testing.T) {
 	if err := os.Mkdir(empty, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r = runMain(t, "run", "--state", empty, "--control", sockPath(t))
+	r = runMain(t, "run", "--state", empty)
 	if r.code != 1 || !strings.Contains(r.stderr, "run setup") {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -322,7 +227,7 @@ func TestRunNotInitialised(t *testing.T) {
 // Proves SPEC §9 (proposed, "The notify command and blue's alarm command"):
 // `portal-blue run --alarm` with a program others could have changed, or one
 // not named by an absolute path, exits 1 with a fixed line that does not
-// repeat it, before anything is started: no state directory, no socket.
+// repeat it, before anything is started: no state directory.
 func TestRunAlarmProgramRefused(t *testing.T) {
 	dir := t.TempDir()
 	open := filepath.Join(dir, "alarm-open")
@@ -334,8 +239,7 @@ func TestRunAlarmProgramRefused(t *testing.T) {
 	}
 	for _, prog := range []string{open, "alarm-relative", filepath.Join(dir, "missing")} {
 		missing := filepath.Join(t.TempDir(), "state")
-		sock := sockPath(t)
-		r := runMain(t, "run", "--state", missing, "--control", sock, "--alarm", prog)
+		r := runMain(t, "run", "--state", missing, "--alarm", prog)
 		if r.code != 1 || !strings.Contains(r.stderr, "portal-blue: the alarm program cannot be used") || strings.Contains(r.stderr, prog) {
 			t.Fatalf("%s: exit %d, stderr %q", prog, r.code, r.stderr)
 		}
@@ -345,19 +249,15 @@ func TestRunAlarmProgramRefused(t *testing.T) {
 		if _, err := os.Lstat(missing); !os.IsNotExist(err) {
 			t.Fatal("run made the state directory")
 		}
-		if _, err := os.Lstat(sock); !os.IsNotExist(err) {
-			t.Fatal("run made the control socket")
-		}
 	}
 }
 
 // Proves SPEC §9 and §10: `portal-blue run` on a set-up state directory
-// serves its control socket while it tries to reach red; `names` reports
-// the tunnel down and no grant; what a library writes to the standard log
-// becomes one fixed line; the service stops cleanly when told to, and
-// removes its socket. (A run with a red and a grant is the integrator's
+// starts while it tries to reach red and listens on nothing; what a library
+// writes to the standard log becomes one fixed line; the service stops
+// cleanly when told to. (A run with a red and a grant is the integrator's
 // end-to-end test.)
-func TestRunServesControlSocket(t *testing.T) {
+func TestRunStartsAndStops(t *testing.T) {
 	p := startPebble(t)
 	stateDir := filepath.Join(t.TempDir(), "state")
 	if r := runMain(t, "setup", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
@@ -391,23 +291,17 @@ func TestRunServesControlSocket(t *testing.T) {
 		heldMu.Unlock()
 	}()
 
-	path := sockPath(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--control", path, "--dial", silent.Addr().String()}, strings.NewReader(""), &out, &errb)
+		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--dial", silent.Addr().String()}, strings.NewReader(""), &out, &errb)
 	}()
 
-	var names result
-	testutil.Eventually(t, within, "names answers", func() bool {
-		names = runMain(t, "portals", "--control", path)
-		return names.code == 0
+	testutil.Eventually(t, within, "the service started", func() bool {
+		return strings.Contains(errb.String(), "service started")
 	})
-	if !strings.Contains(names.stdout, "tunnel  down") || !strings.Contains(names.stdout, "grant   none") {
-		t.Fatalf("names:\n%s", names.stdout)
-	}
 
 	log.Print("SECRET from a library")
 	testutil.Eventually(t, within, "the standard log's line", func() bool {
@@ -426,14 +320,10 @@ func TestRunServesControlSocket(t *testing.T) {
 	case <-time.After(within):
 		t.Fatal("run did not stop")
 	}
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		t.Fatal("socket left after run stopped")
-	}
 }
 
 // Proves SPEC §4: a machine started before red can be reached does not exit:
-// it keeps trying until it is stopped, and serves `names`, with the tunnel
-// down, meanwhile.
+// it keeps trying until it is stopped.
 func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 	p := startPebble(t)
 	stateDir := filepath.Join(t.TempDir(), "state")
@@ -448,13 +338,12 @@ func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 	addr := ln.Addr().String()
 	ln.Close()
 
-	path := sockPath(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--control", path, "--dial", addr}, strings.NewReader(""), &out, &errb)
+		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--dial", addr}, strings.NewReader(""), &out, &errb)
 	}()
 
 	testutil.Eventually(t, within, "three attempts to reach red", func() bool {
@@ -464,10 +353,6 @@ func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 	case code := <-done:
 		t.Fatalf("run exited with %d while red could not be reached: %s", code, errb.String())
 	default:
-	}
-	names := runMain(t, "portals", "--control", path)
-	if names.code != 0 || !strings.Contains(names.stdout, "tunnel  down") {
-		t.Fatalf("names: exit %d:\n%s", names.code, names.stdout)
 	}
 
 	cancel()

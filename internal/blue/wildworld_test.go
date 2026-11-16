@@ -21,22 +21,20 @@ const (
 	fixedLink = "wiki.hive.example.test"
 )
 
-var svcAccount = grant.Account{Name: "svc", UID: ownerUID}
-
-// wildGrant is a grant with the wildcard hive, whose account is svc, and two
-// fixed names on fixedPort.
+// wildGrant is a grant with the wildcard hive and two fixed names on
+// fixedPort.
 func wildGrant(fixedPort int) *grant.Grant {
 	return &grant.Grant{
-		Wildcard: "hive", WildcardAccount: &svcAccount,
+		Wildcard: "hive",
 		Entries: []grant.Entry{
 			fixedEntry(fixedOpen, fixedPort),
-			{Kind: grant.KindFixed, Name: fixedLink, Mode: grant.ModeLink, Port: fixedPort, Generation: 1},
+			{Kind: grant.KindFixed, Name: fixedLink, Mode: grant.ModeLink, Port: fixedPort},
 		},
 	}
 }
 
 // wildWorld is a blue with played accounts (ownerWorld), holding the
-// wildcard hive whose account is svc, with two fixed names on one WebSocket
+// wildcard hive, with two fixed names on one WebSocket
 // service.
 type wildWorld struct {
 	*ownerWorld
@@ -61,7 +59,7 @@ func (w *wildWorld) sendWild(g *grant.Grant) {
 	w.t.Helper()
 	w.serial++
 	w.sendEnvelope(grantFor(w.t, w.admin, w.keys.Portal, w.serial, g.Entries, func(x *grant.Grant) {
-		x.Wildcard, x.WildcardAccount = g.Wildcard, g.WildcardAccount
+		x.Wildcard = g.Wildcard
 	}))
 }
 
@@ -126,26 +124,13 @@ func TestGrantDropsFixedNameClosesConnections(t *testing.T) {
 	wsEchoes(t, b)
 }
 
-// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a stream already open was checked when it opened, and is closed when a grant changes its name's account, as when its port or mode changes.
-func TestOwnerChangeClosesConnections(t *testing.T) {
-	w := startWild(t, nil)
-	fx := w.openOn(t, fixedOpen, w.fixedSvc)
-	g := wildGrant(w.fixedPort)
-	g.WildcardAccount = &grant.Account{Name: "other", UID: otherUID}
-	w.sendWild(g)
-	fx.closedNow(t)
-}
-
 // Proves SPEC §8: the report carries each name served with its destination
-// and owner, and the overview shows each fixed name with its port, as served.
+// and the overview shows each fixed name with its port, as served.
 func TestReportServedUnderWildcard(t *testing.T) {
 	w := startWild(t, nil)
 	r := w.waitReport("the names reported", func(r *grant.Report) bool { return len(r.Served) == 2 })
 	var got []string
 	for _, s := range r.Served {
-		if s.Owner == nil || *s.Owner != ownerUID {
-			t.Fatalf("served %+v without the wildcard's owner", s)
-		}
 		got = append(got, s.Name+":"+itoa(s.To.Port))
 	}
 	want := []string{fixedOpen + ":" + itoa(w.fixedPort), fixedLink + ":" + itoa(w.fixedPort)}

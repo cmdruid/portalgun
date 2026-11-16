@@ -169,7 +169,7 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 		also(func(c *Config) { c.LinksEvery = 10 * time.Millisecond })(o)
 	}
 	w.startOn(s, c, opts)
-	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", grant.Account{Name: "svc", UID: ownerUID}, portRoute)
+	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute)
 	w.sendAccepted(t, []grant.Entry{base}, nil)
 	k := w.newKey(t, keyPort, 0, "")
 	old := w.serial

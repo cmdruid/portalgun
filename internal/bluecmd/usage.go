@@ -10,11 +10,10 @@ import (
 // "usage: ", the others are indented to match. The man page's SYNOPSIS
 // lists the same forms.
 const (
-	formsSetup   = "portal-blue setup <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]"
-	formsIssuer  = "portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]"
-	formsRun     = "portal-blue run [--state <dir>] [--control <path>] [--dial <host:port>] [--alarm <program>]"
-	formsPortals = "portal-blue portals [--control <path>]"
-	formsHelp    = "portal-blue help [<command>]"
+	formsSetup  = "portal-blue setup <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]"
+	formsIssuer = "portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]"
+	formsRun    = "portal-blue run [--state <dir>] [--dial <host:port>] [--alarm <program>]"
+	formsHelp   = "portal-blue help [<command>]"
 )
 
 // usageLine is the full forms of every command, one after the other: what
@@ -23,7 +22,6 @@ const (
 const usageLine = "usage: " + formsSetup + "\n" +
 	"       " + formsIssuer + "\n" +
 	"       " + formsRun + "\n" +
-	"       " + formsPortals + "\n" +
 	"       " + formsHelp
 
 // groupedUsage is what no command, an unknown command and `help` print: the
@@ -34,11 +32,8 @@ set-up, once
   setup <invite>              pair this machine with a gateway
   wildcard-issuer             open the second account for a wildcard certificate
 
-every day
-  portals                     list the portals
-
 upkeep
-  run                         the service, with its control socket
+  run                         the service
 
 "portal-blue help <command>" shows a command's full forms.`
 
@@ -52,8 +47,6 @@ func formsOf(command string) string {
 		return formsIssuer
 	case "run":
 		return formsRun
-	case "portals":
-		return formsPortals
 	case "help":
 		return formsHelp
 	}
