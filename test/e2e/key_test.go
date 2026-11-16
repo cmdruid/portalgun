@@ -24,7 +24,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/hello"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/redcmd"
-	"github.com/cmdruid/portalgun/internal/sockpath"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
@@ -90,41 +89,21 @@ func TestKeyEndToEnd(t *testing.T) {
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
 
-	// The directory of sockets as the installation makes it, made by and
-	// for this test's account (as blue's socket_test.go does): owned by it,
-	// of mode 3733, its group the account's own. The account files are
-	// played so that the group has no member but blue's account, which is
-	// this test's account, "svc", in another primary group (the account
-	// file may not give two accounts one number: blue could not name its
-	// own).
-	sockDir, err := os.MkdirTemp("", "pgk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(sockDir) })
-	if err := os.Chmod(sockDir, sockpath.DirMode|os.ModeSetgid|os.ModeSticky); err != nil {
-		t.Fatal(err)
-	}
-	facts, err := sockpath.Lstat(sockDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if facts.Perm != sockpath.DirMode {
-		t.Skipf("the directory's mode cannot be set to 3733 here (%o)", facts.Perm)
-	}
-	other := int(facts.GID) + 1
+	// The account file is played so that blue's own account, this test's,
+	// is "svc", the wildcard's account, which makes the keys.
 	passwd := "root:x:0:0:root:/root:/bin/sh\n" +
-		"svc:x:" + strconv.Itoa(me) + ":" + strconv.Itoa(other) + "::/home/svc:/bin/sh\n" +
+		"svc:x:" + strconv.Itoa(me) + ":" + strconv.Itoa(me) + "::/home/svc:/bin/sh\n" +
 		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n"
-	group := "root:x:0:\nsock:x:" + strconv.Itoa(int(facts.GID)) + ":\nsvc:x:" + strconv.Itoa(other) + ":\n"
 
-	// The service, on the socket the unlisted portal names.
-	const socketName = "keyed"
+	// The service, on a port of its own: one account runs everything here,
+	// so a socket of this test's could only be blue's own, which blue
+	// refuses (proved below); a service that answers is on a port.
 	svc := &keyService{}
-	ln, err := hello.ListenSocket(filepath.Join(sockDir, socketName+".sock"))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	svcPort := ln.Addr().(*net.TCPAddr).Port
 	srv := &http.Server{Handler: svc}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { srv.Close() })
@@ -159,8 +138,6 @@ func TestKeyEndToEnd(t *testing.T) {
 			return control.PeerCaller(c)
 		},
 		AccountFile:  func() ([]byte, error) { return []byte(passwd), nil },
-		GroupFile:    func() ([]byte, error) { return []byte(group), nil },
-		SocketDir:    sockDir,
 		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {
@@ -242,7 +219,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	must(0, "verify", "*.keys.example.test")
 
 	// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal is made by `open` with no --name, the admin makes its label and prints its name on a line of its own.
-	out = must(0, "open", "--on", "private", "--to", "socket:"+socketName, "--access", "key",
+	out = must(0, "open", "--on", "private", "--to", "port:"+strconv.Itoa(svcPort), "--access", "key",
 		"--route", "GET,POST:/api/v1/call", "--max-body", "1024")
 	doorRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.keys\.example\.test)$`)
 	dm := doorRE.FindStringSubmatch(out)
@@ -413,9 +390,9 @@ func TestKeyEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Proves SPEC §6 ("Proposed for phase K"): `portal-blue portals` shows the unlisted portal to its account with its socket and access.
+	// Proves SPEC §6 ("Proposed for phase K"): `portal-blue portals` shows the unlisted portal to its account with its destination and access.
 	code, nout, nerr := portalBlue(int64(me), "portals", "--control", socket)
-	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+`\s+key\s+socket `+socketName+`\s.*\sunlisted$`).MatchString(nout) {
+	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+`\s+key\s+`+strconv.Itoa(svcPort)+`\s.*\sunlisted$`).MatchString(nout) {
 		t.Fatalf("portal-blue portals as the name's account: exit %d, %q, %q", code, nout, nerr)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): unlisted portals are left out of the list for other accounts.
@@ -466,5 +443,62 @@ func TestKeyEndToEnd(t *testing.T) {
 	// Proves AGENTS.md rule 2: blue's log holds neither key.
 	if l := blueLog.String(); strings.Contains(l, key) || strings.Contains(l, key2) {
 		t.Fatal("blue's log holds a key")
+	}
+
+	// Proves SPEC §6 ("Proposed for phase N"): a portal on a socket owned by blue's own account (one account runs everything here) is refused at every request with blue's 502, the service never reached, and `status` says "owned by portal-blue" for its path and its last connection.
+	sockDir := filepath.Join(tmp, "svc")
+	if err := os.Mkdir(sockDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	sockPath := filepath.Join(sockDir, "s.sock")
+	sockSvc := &keyService{}
+	sln, err := hello.ListenSocket(sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssrv := &http.Server{Handler: sockSvc}
+	go func() { _ = ssrv.Serve(sln) }()
+	t.Cleanup(func() { ssrv.Close() })
+	out = must(0, "open", "--on", "private", "--to", "socket:"+sockPath, "--access", "key", "--route", "GET:/api/v1/call")
+	sm := doorRE.FindStringSubmatch(out)
+	if sm == nil {
+		t.Fatalf("open printed no unlisted name:\n%s", out)
+	}
+	sdoor := sm[1]
+	testutil.Eventually(t, 60*time.Second, sdoor+" to be served", func() bool {
+		resp, err := browser.Get("https://" + sdoor + "/")
+		if err != nil {
+			browser.CloseIdleConnections()
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusNotFound
+	})
+	code, kout, kerr := portalBlue(int64(me), "key", "new", sdoor, "--control", socket)
+	km := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`).FindStringSubmatch(kout)
+	if code != 0 || km == nil {
+		t.Fatalf("key new: exit %d, %q, %q", code, kout, kerr)
+	}
+	for range 2 {
+		if resp, body := get("GET", "https://"+sdoor+"/"+km[1]+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("a socket of blue's own: %d %q", resp.StatusCode, body)
+		}
+	}
+	if sockSvc.count() != 0 {
+		t.Fatal("blue connected to a socket of its own account")
+	}
+	want := "machine private: serves " + sdoor + ": socket " + sockPath + ", path owned by portal-blue, last connection owned by portal-blue"
+	var status string
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the last status:\n%s", status)
+		}
+	})
+	testutil.Eventually(t, 60*time.Second, "status to say the socket is blue's own", func() bool {
+		status = must(0, "status")
+		return strings.Contains(status, want)
+	})
+	if strings.Contains(blueLog.String(), sockPath) {
+		t.Fatal("blue's log repeats the socket's path")
 	}
 }

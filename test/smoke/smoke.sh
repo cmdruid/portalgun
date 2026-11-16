@@ -311,5 +311,29 @@ out=$(portalgun push)
 printf '%s\n' "$out" | grep -q accepted
 ok "portalgun push exits 0 and says accepted"
 
+step "a socket of portal-blue's own account"
+# One account runs everything here, so a socket made here is portal-blue's
+# own, which portal-blue refuses (a socket that serves is proved on real
+# machines only).
+mkdir -m 0750 "$WORK/svc"
+SOCK_PATH=$WORK/svc/s.sock
+python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$SOCK_PATH"
+SOCK_NAME=sock.$ZONE
+out=$(portalgun open --on private --name sock --to "socket:$SOCK_PATH" --access public)
+caa=$(printf '%s\n' "$out" | sed -n "s/^$SOCK_NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
+[ -n "$caa" ]
+printf '%s %s\n' "$SOCK_NAME" "$caa" >>"$RECORDS"
+portalgun verify "$SOCK_NAME" >/dev/null
+refused=no
+for _ in $(seq 1 60); do
+	if portalgun status | grep -qF "serves $SOCK_NAME: socket $SOCK_PATH, path owned by portal-blue"; then
+		refused=yes
+		break
+	fi
+	sleep 1
+done
+[ "$refused" = yes ] || { portalgun status >&2; false; }
+ok "portalgun status says the socket is owned by portal-blue"
+
 PASSED=yes
 echo "smoke: passed"
