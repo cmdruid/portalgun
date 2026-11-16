@@ -52,8 +52,12 @@ type keyRequest struct {
 }
 
 // keyEntryOf is the key.Entry of an entry e of g that takes keys: its key
-// generation, its account (grant.Grant.Owner: a static entry's own, the
-// wildcard's for a fixed name), its mode and its destination's kind. A key
+// generation, its account (grant.Grant.Owner: a static entry's own, an
+// unlisted portal's own when the grant gives it one, else the wildcard's
+// for a fixed name), its mode and its destination's kind. The account is
+// compared by name and number only, so an unlisted portal that was the
+// wildcard's account's and becomes the same account's own keeps its keys
+// (SPEC §6 ("Proposed for phase M")). A key
 // made under another lives no longer (SPEC §6, K-6: a change of the mode,
 // of the destination's kind or of the account ends the name's keys; K-7: a
 // change of the port, of the socket's name or of the route does not).

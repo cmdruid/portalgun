@@ -199,7 +199,8 @@ func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial
 	if edit != nil {
 		edit(&g)
 	}
-	if g.Wildcard != "" && g.WildcardAccount == nil {
+	// A format-2 grant may hold a wildcard with no account of its own.
+	if g.Wildcard != "" && g.WildcardAccount == nil && g.Format < 2 {
 		g.WildcardAccount = &grant.Account{Name: "hive", UID: 1100}
 	}
 	payload, err := g.Marshal()

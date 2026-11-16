@@ -73,8 +73,9 @@ func sockFileName(file string) (string, bool) {
 }
 
 // sockOwners is, for each socket name of g's entries, the accounts that
-// own it (Grant.Owner: a fixed name's is the wildcard's; an entry with no account grants no one a socket). It is a pure
-// function.
+// own it (Grant.Owner: an unlisted portal's own account when it has one,
+// else the wildcard's for a fixed name; an entry with no account grants no
+// one a socket). It is a pure function.
 func sockOwners(g *grant.Grant) map[string][]uint32 {
 	out := make(map[string][]uint32)
 	if g == nil {

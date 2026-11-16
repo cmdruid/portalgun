@@ -43,10 +43,12 @@ type reportInput struct {
 // reports"): the whole of the machine's state as in says it. What the machine
 // has not accepted is absent; lists are empty, never nil. Nothing in it came
 // from red, a browser or the authority as free text: names come from the
-// grant, already checked, and error texts are blue's own fixed ones.
+// grant, already checked, and error texts are blue's own fixed ones. It is
+// written in the newest format blue reads (grant.NewestFormat), which is the
+// admin's evidence of the grant formats the machine reads.
 func makeReport(in reportInput) *grant.Report {
 	r := &grant.Report{
-		Format:       grant.Format,
+		Format:       grant.NewestFormat,
 		PortalKey:    in.portalKey,
 		Time:         in.now,
 		StateCreated: in.mem.StateCreated,

@@ -127,13 +127,14 @@ func FileHash(file []byte) string {
 	return signed.EncodeText(sum[:])
 }
 
-// SupportedFormats returns the grant formats this program reads: the ones
-// red states in its answers.
+// SupportedFormats returns the grant formats this program reads, from
+// grant.OldestFormat to grant.NewestFormat: the ones red states in its
+// answers, one format or two that follow each other (Answer.Validate).
 func SupportedFormats() []int {
-	if grant.OldestFormat == grant.Format {
-		return []int{grant.Format}
+	if grant.OldestFormat == grant.NewestFormat {
+		return []int{grant.NewestFormat}
 	}
-	return []int{grant.OldestFormat, grant.Format}
+	return []int{grant.OldestFormat, grant.NewestFormat}
 }
 
 // NewRefused returns the answer for a whole file refused for reason (one of
