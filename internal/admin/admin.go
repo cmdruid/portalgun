@@ -340,12 +340,6 @@ func parseCommand(args []string) parsed {
 		p = parseOpen(rest)
 	case "revoke":
 		p = parseRevoke(rest)
-	case "requests":
-		p = parseRequests(rest)
-	case "approve":
-		p = parseApprove(rest)
-	case "dismiss":
-		p = parseDismiss(rest)
 	case "gateway", "machine":
 		if len(rest) == 0 {
 			return parsed{cmd: cmd}

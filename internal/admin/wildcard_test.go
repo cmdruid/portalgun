@@ -459,50 +459,6 @@ func TestWildcardRemoval(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: approve of a name under the machine's wildcard works only for the wildcard's account, then does what open does for a fixed name, and the name is active at once; another account's request is not valid.
-func TestRequestUnderWildcard(t *testing.T) {
-	w := newWorld(t)
-	w.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
-	w.publishWildcard("apps", "b1")
-	w.must(0, "verify", wildName)
-	w.clk.Advance(60e9)
-	own := req(1, "x.apps.example.test", grant.ModeOpen, 8090, "svc", 1001)
-	linkOwn := req(2, "y.apps.example.test", grant.ModeLink, 8081, "svc", 1001)
-	stranger := req(3, "z.apps.example.test", grant.ModeOpen, 8082, "other", 1002)
-	deeper := req(4, "a.b.apps.example.test", grant.ModeOpen, 8083, "svc", 1001)
-	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{own, linkOwn, stranger, deeper} })
-	got := lines(w.must(0, "requests").out)
-	slices.Sort(got)
-	want := []string{
-		requestLine("b1", own, ""),
-		requestLine("b1", linkOwn, ""),
-		requestLine("b1", stranger, reasonNotWildcards),
-		requestLine("b1", deeper, "a fixed name must stand under a wildcard that is registered"),
-	}
-	slices.Sort(want)
-	// A name two labels under the wildcard is not under it: it is judged as a static name.
-	want[slices.Index(want, requestLine("b1", deeper, "a fixed name must stand under a wildcard that is registered"))] =
-		requestLine("b1", deeper, "a name is exactly one label directly under its gateway's zone")
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	r := w.must(0, "approve", "b1/"+reqID(1), "--yes")
-	if !strings.HasPrefix(r.out, strings.Join(approvalLines("b1", own, 0), "\n")+"\n") ||
-		!strings.Contains(r.out, "The portal is active at once: its wildcard *.apps.example.test is active") ||
-		!strings.Contains(r.out, "gateway r1: accepted") {
-		t.Fatalf("%q", r.out)
-	}
-	if l := w.must(0, "list").out; !strings.Contains(l, "x.apps.example.test\tb1\tpublic\tport 8090\tsvc:1001\tactive\n") {
-		t.Fatalf("%q", l)
-	}
-	r = w.must(0, "approve", "b1/"+reqID(2), "--yes")
-	if !strings.Contains(r.out, "the account svc makes") {
-		t.Fatalf("%q", r.out)
-	}
-	w.refusedUnchanged("portalgun: refused: the request is not valid: "+reasonNotWildcards+"\n", "b1", reqID(3))
-}
-
 // Proves SPEC §8: check compares, for each active wildcard, its CAA records and its delegation's name servers with what the registry expects, one finding for each difference.
 func TestCheckWildcardDNS(t *testing.T) {
 	setup := func() *world {

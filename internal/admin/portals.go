@@ -215,7 +215,7 @@ func parseOpen(rest []string) parsed {
 	}
 	machine := *on
 	if unlisted {
-		return parsed{act: func(r *runner) int { return r.addUnlisted(machine, o, "") }}
+		return parsed{act: func(r *runner) int { return r.addUnlisted(machine, o) }}
 	}
 	return parsed{act: func(r *runner) int { return r.openNamed(label, wildLabel, machine, o) }}
 }
@@ -247,18 +247,17 @@ func (r *runner) openNamed(label, wildLabel, machine string, o registry.NameOpti
 		if o.Account != nil {
 			return r.fail(msgFixedGiven)
 		}
-		return r.addFixed(name, o, "")
+		return r.addFixed(name, o)
 	case !errors.Is(err, registry.ErrNotFound):
 		return r.regErr(err)
 	}
-	return r.addName(name, machine, o, "")
+	return r.addName(name, machine, o)
 }
 
-// addName is what `open --name` does with its values, and what `approve`
-// does with a request's: it registers the portal as pending, records the
-// action (with via, if not empty, after it) and prints the DNS records, the
+// addName is what `open --name` does with its values: it registers the
+// portal as pending, records the action and prints the DNS records, the
 // warning or the key and link lines, and what is done next.
-func (r *runner) addName(name, blueName string, o registry.NameOptions, via string) int {
+func (r *runner) addName(name, blueName string, o registry.NameOptions) int {
 	if err := r.reg.AddNameWith(name, blueName, o, r.now()); err != nil {
 		return r.regErr(err)
 	}
@@ -274,7 +273,7 @@ func (r *runner) addName(name, blueName string, o registry.NameOptions, via stri
 	if err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("open " + n.Name + " on " + b.Name + via)
+	r.logAction("open " + n.Name + " on " + b.Name)
 	r.say("Add these two records:")
 	r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
 	r.say("%s", caaLine(n.Name, b.Pair))
@@ -333,15 +332,14 @@ func (r *runner) sayNextAccess(n registry.Name, machine string, owner *grant.Acc
 }
 
 // addFixed is what `open --name <label>.<wildcard label>` does with its
-// values, and what `approve` does with a request's, for a portal under a
-// wildcard: the wildcard decides the machine, and the account unless the
+// values, for a portal under a wildcard: the wildcard decides the machine, and the account unless the
 // portal is unlisted (an unlisted portal has its own, o.Account). The portal
 // is active at once if its wildcard is, and pending with it if not. Before
 // anything changes, the machine's grant with the portal in it must be in a
 // format that the machine and its gateway read (R-2).
-func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
+func (r *runner) addFixed(name string, o registry.NameOptions) int {
 	if w, err := r.reg.WildcardFor(name); err == nil {
-		row := registry.Name{Name: name, Blue: w.Blue, Kind: registry.KindFixed, Mode: o.Mode, Door: o.Door, Account: o.Account, RequestID: o.RequestID}
+		row := registry.Name{Name: name, Blue: w.Blue, Kind: registry.KindFixed, Mode: o.Mode, Door: o.Door, Account: o.Account}
 		why, err := r.refuseNewNeed(w.Blue, row)
 		if err != nil {
 			return r.regErr(err)
@@ -365,12 +363,8 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("open " + n.Name + " on " + b.Name + via)
+	r.logAction("open " + n.Name + " on " + b.Name)
 	if n.Door {
-		if n.RequestID != "" {
-			// Made by `approve` from an unlisted request (C-6).
-			r.say("opened %s", n.Name)
-		}
 		// On a line of its own, to copy.
 		r.say("%s", n.Name)
 	}
@@ -400,10 +394,8 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 // machine's wildcard, marked unlisted (K-54, K-55). The full name is printed
 // on a line of its own. The portal is of the account o names, or with none
 // named of the wildcard's account; a wildcard with no account leaves no
-// account to take (B-6). `approve` makes an unlisted portal from a request
-// here too, with the request's account and identifier in o, and via after
-// the action it records.
-func (r *runner) addUnlisted(blueName string, o registry.NameOptions, via string) int {
+// account to take (B-6).
+func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 	w, err := r.reg.GetWildcard(blueName)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
@@ -439,7 +431,7 @@ func (r *runner) addUnlisted(blueName string, o registry.NameOptions, via string
 		return r.fail(msgNoRandomName)
 	}
 	o.Door = true
-	return r.addFixed(name, o, via)
+	return r.addFixed(name, o)
 }
 
 // cmdVerify is `verify`: the argument is a full name, or a prefix of exactly
@@ -633,3 +625,5 @@ func cmdList(r *runner) int {
 	}
 	return exitOK
 }
+
+func (r *runner) warn(text string) { r.env.Stderr.Write([]byte(text + "\n")) }

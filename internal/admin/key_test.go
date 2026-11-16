@@ -230,15 +230,15 @@ func TestNameAddKeyRefusals(t *testing.T) {
 	if r.err != "portalgun: "+msgFixedGiven+"\n" {
 		t.Fatalf("%q", r.err)
 	}
-	// An approved request is held to the same rules: an open name on a protected name's port.
+	// The registry holds a name added directly to the same rules: an open name on a protected name's port.
 	add(0, "--name", "g", "--access", "link", "--to", "port:9000", "--account", "svc:1001")
-	if err := checkApprove(f, "h.example.test", 9000); err == nil {
+	if err := addOpenName(f, "h.example.test", 9000); err == nil {
 		t.Fatal("an open name on a protected name's port was added")
 	}
 }
 
-// checkApprove adds an open name as `approve` does, through addName.
-func checkApprove(f *fixture, name string, port int) error {
+// addOpenName adds an open name straight to the registry.
+func addOpenName(f *fixture, name string, port int) error {
 	var err error
 	f.withReg(func(r *registry.Registry) {
 		err = r.AddNameWith(name, "b1", registry.NameOptions{Mode: grant.ModeOpen, Port: port, Account: &grant.Account{Name: "svc", UID: 1001}}, 10)

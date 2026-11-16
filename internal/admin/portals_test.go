@@ -54,8 +54,8 @@ func TestUsageIsGrouped(t *testing.T) {
 		t.Fatalf("%q", r.out)
 	}
 	// A command's own usage error shows its full forms, on standard error.
-	r = f.run("approve")
-	if r.code != exitUsage || r.out != "" || !strings.Contains(r.err, "approve <machine>/<id> [--yes]") || strings.Contains(r.err, "set-up, once") {
+	r = f.run("close")
+	if r.code != exitUsage || r.out != "" || !strings.Contains(r.err, "close <portal>") || strings.Contains(r.err, "set-up, once") {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	r = f.run("machine", "wildcard")
@@ -75,7 +75,6 @@ func TestOldWordsAreUnknown(t *testing.T) {
 		{"name", "list"},
 		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "open", "--port", "80"},
 		{"request", "list"},
-		{"request", "approve", "b1", reqID(1)},
 		{"link", "revoke", "--all", "x.example.test"},
 		{"key", "revoke", "--all", "x.example.test"},
 		{"gateway", "init", "r2", testDest},

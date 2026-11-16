@@ -195,7 +195,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds unlisted portals only: it takes no random names (at its creation or later), no port block, and no named portal that is not unlisted, typed or approved from a request.
+// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds unlisted portals only: it takes no random names (at its creation or later), no port block, and no named portal that is not unlisted, or typed.
 func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
@@ -220,26 +220,4 @@ func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link")
-	// A request for a name under it is judged with the same sentence, and approval is refused.
-	if got := judgeRequest(req(1, "x.apps.example.test", grant.ModeOpen, 8090, "svc", 1001),
-		requestFacts{Zone: testZone, Now: jNow, Under: &grant.Account{Name: "svc", UID: 1001}, UnderOwnAuthority: true}); got != ownAuthRule {
-		t.Fatalf("%q", got)
-	}
-}
-
-// Proves SPEC §6 ("The consumer's certificate"): `approve` for a name under a wildcard with an authority of its own is refused with the unlisted-only sentence.
-func TestRequestUnderOwnAuthorityWildcard(t *testing.T) {
-	w := newWorld(t)
-	w.must(0, "machine", "issuer-account", "b1", w.accountLine("b1", wildAuthority, wildAcct1))
-	w.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
-	w.publishWildcard("apps", "b1")
-	w.res.caa["apps.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
-	w.must(0, "verify", wildName)
-	w.clk.Advance(60e9)
-	own := req(1, "x.apps.example.test", grant.ModeOpen, 8090, "svc", 1001)
-	w.refresh("b1", func(rp *grant.Report) { rp.Requests = []grant.Request{own} })
-	if got := lines(w.must(0, "requests").out); len(got) != 1 || got[0] != requestLine("b1", own, ownAuthRule) {
-		t.Fatalf("%q", got)
-	}
-	w.refusedUnchanged("portalgun: refused: the request is not valid: "+ownAuthRule+"\n", "b1", reqID(1))
 }

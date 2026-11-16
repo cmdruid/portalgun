@@ -61,8 +61,7 @@ func machineReads(paired []int, reported int) []int {
 
 // needsFormat2 reports whether the grant made from rows, a machine's names,
 // needs format 2: its wildcard has no account, or an unlisted portal under
-// it has an account other than the wildcard's or was made from a request.
-// rows without a wildcard need
+// it has an account other than the wildcard's. Rows without a wildcard need
 // format 1: a fixed name is under the wildcard and only in a grant with it.
 func needsFormat2(rows []registry.Name) bool {
 	var w *registry.Name
@@ -79,11 +78,6 @@ func needsFormat2(rows []registry.Name) bool {
 	}
 	for _, n := range rows {
 		if n.Kind == registry.KindFixed && n.Door && n.Account != nil && *n.Account != *w.Account {
-			return true
-		}
-		// An unlisted portal made from a request carries the request's
-		// identifier, a field of format 2 (R-3).
-		if n.Kind == registry.KindFixed && n.Door && n.RequestID != "" {
 			return true
 		}
 	}

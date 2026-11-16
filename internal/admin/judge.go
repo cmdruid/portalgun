@@ -134,21 +134,6 @@ func shown(s string) string {
 	return s
 }
 
-// shownWhole is the display rule's cleaning without the cut: printable ASCII
-// only, every byte of it kept. It is for the values of a request that are
-// signed and that validation keeps short (a route's path, at most
-// grant.MaxRoutePath bytes, and a portal's name, at most 253), so that what
-// approve signs is shown in full.
-func shownWhole(s string) string {
-	out := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c >= 0x20 && c <= 0x7e {
-			out = append(out, c)
-		}
-	}
-	return string(out)
-}
-
 // judgeFindings returns the findings, in order: for each red its own, then its zone's,
 // then for each of its machines theirs.
 func judgeFindings(in checkFacts) []string {

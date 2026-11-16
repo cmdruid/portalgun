@@ -2,7 +2,6 @@ package admin
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -10,27 +9,10 @@ import (
 
 const fullRule = "this machine already holds the most names a machine may (40)"
 
-// Proves SPEC §8 ("The most names a machine holds"): a request is judged
-// not valid, with a fixed reason, once its machine holds grant.MaxNames.
-func TestJudgeRequestPortalFull(t *testing.T) {
-	q := req(1, "a.example.test", grant.ModeOpen, 8080, "svc", 1001)
-	if got := judgeRequest(q, requestFacts{Zone: testZone, Held: grant.MaxNames - 1, Now: judgeNow}); got != "" {
-		t.Fatalf("one below the most: %q", got)
-	}
-	if got := judgeRequest(q, requestFacts{Zone: testZone, Held: grant.MaxNames, Now: judgeNow}); got != fullRule {
-		t.Fatalf("at the most: %q", got)
-	}
-	u := grant.Account{Name: "svc", UID: 1001}
-	f := requestFacts{Zone: testZone, Held: grant.MaxNames, Now: judgeNow, Under: &u}
-	if got := judgeRequest(req(2, "x.apps.example.test", grant.ModeOpen, 8080, "svc", 1001), f); got != fullRule {
-		t.Fatalf("under a wildcard: %q", got)
-	}
-}
-
 // Proves SPEC §8 ("The most names a machine holds"): `open` of a static
-// name and of a fixed name, and `approve` of each, are refused with a
-// fixed sentence once the machine holds grant.MaxNames, and change nothing.
-func TestNameAddAndApproveRefusedAtMaxNames(t *testing.T) {
+// name and of a fixed name is refused with a fixed sentence once the
+// machine holds grant.MaxNames, and changes nothing.
+func TestNameAddRefusedAtMaxNames(t *testing.T) {
 	w := newWorld(t)
 	w.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
 	w.publishWildcard("apps", "b1")
@@ -51,16 +33,4 @@ func TestNameAddAndApproveRefusedAtMaxNames(t *testing.T) {
 	if after := w.must(0, "list").out; after != before {
 		t.Fatalf("names changed:\n%s\nto\n%s", before, after)
 	}
-	w.refresh("b1", func(rp *grant.Report) {
-		rp.Requests = []grant.Request{
-			req(1, "asked.example.test", grant.ModeOpen, 4001, "svc", 1001),
-			req(2, "asked.apps.example.test", grant.ModeOpen, 4002, "svc", 1001),
-		}
-	})
-	if l := w.must(0, "requests").out; strings.Count(l, fullRule) != 2 {
-		t.Fatalf("request list: %q", l)
-	}
-	refusal := "portalgun: refused: the request is not valid: " + fullRule + "\n"
-	w.refusedUnchanged(refusal, "b1", reqID(1))
-	w.refusedUnchanged(refusal, "b1", reqID(2))
 }

@@ -704,3 +704,17 @@ func TestPushNamedAndAll(t *testing.T) {
 		t.Fatal("no file")
 	}
 }
+
+// actionCount is how many actions the registry has recorded.
+func (w *world) actionCount() int {
+	w.t.Helper()
+	n := 0
+	w.withReg(func(r *registry.Registry) {
+		acts, err := r.Actions(1000)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		n = len(acts)
+	})
+	return n
+}

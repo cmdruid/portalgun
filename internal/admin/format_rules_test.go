@@ -464,22 +464,18 @@ func TestUnlistedNeedsAccountFirst(t *testing.T) {
 	w.refused(msgMachineOld, "open", "--on", "b1", "--to", "port:8090", "--access", "link", "--account", "svc:1001")
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): the admin reads a machine's report in format 2 as in format 1: `status`, `check` and `requests` work with it, and it is the evidence that the machine reads format 2.
+// Proves SPEC §6 ("Proposed for phase M"): the admin reads a machine's report in format 2 as in format 1: `status` and `check` work with it, and it is the evidence that the machine reads format 2.
 func TestFormat2ReportIsRead(t *testing.T) {
 	w := newWorld(t)
 	w.wantCheck()
-	q := req(1, "x.example.test", grant.ModeOpen, 8090, "svc", 1001)
 	w.clk.Advance(time.Second)
-	w.refresh("b1", func(r *grant.Report) { r.Format = 2; r.Requests = []grant.Request{q} })
+	w.refresh("b1", func(r *grant.Report) { r.Format = 2 })
 	w.refresh("b2", func(r *grant.Report) { r.Format = 2 })
 	r := w.must(0, "status")
 	if strings.Contains(r.out, "not this machine's report") || strings.Contains(r.out, "no report") {
 		t.Fatalf("%q", r.out)
 	}
 	w.wantCheck()
-	if got := lines(w.must(0, "requests").out); len(got) != 1 || got[0] != requestLine("b1", q, "") {
-		t.Fatalf("%q", got)
-	}
 	var reads []int
 	w.withReg(func(reg *registry.Registry) {
 		b, _ := reg.GetBlue("b1")
