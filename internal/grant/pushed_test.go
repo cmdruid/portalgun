@@ -38,7 +38,7 @@ func grantFor(t testing.TB, key signed.PublicKey, portal string) *Grant {
 	g.PortalKey = key.String()
 	g.Portal = portal
 	if portal != "alpha" {
-		// A second portal holds names of its own: no two grants in a file
+		// A second machine holds names of its own: no two grants in a file
 		// may hold the same name or the same wildcard.
 		g.Wildcard, g.WildcardAccount = "", nil
 		g.Entries = []Entry{{Kind: KindStatic, Name: portal + ".example.test", Mode: ModeOpen, Port: 3000}}
@@ -266,8 +266,8 @@ func TestOpenPushedGrantRejected(t *testing.T) {
 		{"bad spelling", seal(t, signed.Grant, append(append([]byte(nil), f.grantBP...), '\n'), f.admin), ErrSpelling},
 		// Proves SPEC §10: a grant that is not an envelope is rejected.
 		{"not an envelope", []byte(`{}`), signed.ErrForm},
-		// Proves SPEC §10: a second grant for a portal key already taken is rejected.
-		{"same portal key", seal(t, signed.Grant, dupP, f.admin), ErrInvalid},
+		// Proves SPEC §10: a second grant for a machine key already taken is rejected.
+		{"same machine key", seal(t, signed.Grant, dupP, f.admin), ErrInvalid},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -287,7 +287,7 @@ func TestOpenPushedGrantRejected(t *testing.T) {
 			}
 		})
 	}
-	// Proves SPEC §10: a rejected grant does not take its portal key, so a later grant for it passes.
+	// Proves SPEC §10: a rejected grant does not take its machine key, so a later grant for it passes.
 	badForA := grantFor(t, f.portalA.Public(), "alpha")
 	badForA.Serial = 0
 	file := f.file(t, seal(t, signed.Grant, canonical(badForA), f.admin), f.grantA)

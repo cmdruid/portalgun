@@ -182,7 +182,7 @@ func TestAddLimits(t *testing.T) {
 			}
 		}
 	}
-	// Proves SPEC §6: a portal holds at most sixteen pending requests; the seventeenth is refused.
+	// Proves SPEC §6: a machine holds at most sixteen pending requests; the seventeenth is refused.
 	if err := add(grant.Account{Name: "late", UID: 3000}, "late.example.test"); err != ErrFull {
 		t.Fatalf("the seventeenth: %v", err)
 	}

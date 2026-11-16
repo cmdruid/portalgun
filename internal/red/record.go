@@ -13,7 +13,7 @@ import (
 )
 
 // statusDirName is the sub-directory of red's state that holds one record for
-// each blue portal (SPEC §7).
+// each blue (SPEC §7).
 const statusDirName = "status"
 
 // recordFormat is the format of a status record.
@@ -27,12 +27,12 @@ const maxRecord = push.MaxReportEnvelope + 200
 // rule. Its text holds none of the record.
 var errRecord = errors.New("red: a status record is not valid")
 
-// record is what red keeps on disk for one blue portal:
+// record is what red keeps on disk for one blue:
 //
 //	{"format":1,"last_connected":<n>,"report":<envelope>}
 //
 // on one line, with "report" absent if red has none. The file's name is the
-// SHA-256 of the portal key's text as lower-case hex (recordName), so the key
+// SHA-256 of the machine key's text as lower-case hex (recordName), so the key
 // is not repeated in it.
 type record struct {
 	Format        int             `json:"format"`
@@ -40,7 +40,7 @@ type record struct {
 	Report        json.RawMessage `json:"report,omitempty"`
 }
 
-// recordName is the name of the record of the portal with this key.
+// recordName is the name of the record of the machine with this key.
 func recordName(key signed.PublicKey) string {
 	sum := sha256.Sum256([]byte(key.String()))
 	return hex.EncodeToString(sum[:])
@@ -65,7 +65,7 @@ func (r *record) validate() error {
 }
 
 // parseRecord reads a record from disk strictly: the one spelling, nothing
-// else. It does not judge the report; the caller opens it with the portal's
+// else. It does not judge the report; the caller opens it with the machine's
 // key.
 func parseRecord(b []byte) (*record, error) {
 	if len(b) > maxRecord {

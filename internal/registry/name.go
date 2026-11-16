@@ -18,7 +18,7 @@ type Kind string
 const (
 	// KindStatic is a name of its own: one label directly under the zone.
 	KindStatic Kind = "static"
-	// KindWildcard is a portal's one wildcard, "*.<label>.<zone>". It has
+	// KindWildcard is a machine's one wildcard, "*.<label>.<zone>". It has
 	// an account, which owns everything under it, and the port block of
 	// its random names.
 	KindWildcard Kind = "wildcard"
@@ -26,7 +26,7 @@ const (
 	// the admin. It is the wildcard's account's, and has none of its own.
 	KindFixed Kind = "fixed"
 	// KindRandom is one random name under a wildcard: always open, leading
-	// to whatever port of the wildcard's block the portal maps it to.
+	// to whatever port of the wildcard's block the machine maps it to.
 	KindRandom Kind = "random"
 )
 
@@ -41,7 +41,7 @@ const (
 	// is the socket's name.
 	DestSocket DestKind = "socket"
 	// DestNone is no destination fixed by the admin: a wildcard, and a
-	// random name, which the portal maps to a port of the block.
+	// random name, which the machine maps to a port of the block.
 	DestNone DestKind = "none"
 )
 
@@ -64,10 +64,10 @@ const (
 
 // Name is a registered name.
 type Name struct {
-	// Name is the full name, exactly one label under its blue portal's red
-	// portal's zone, unique across the whole registry.
+	// Name is the full name, exactly one label under its blue's red
+	// machine's zone, unique across the whole registry.
 	Name string
-	// Blue is the blue portal that holds (or will hold) it.
+	// Blue is the blue that holds (or will hold) it.
 	Blue string
 	Kind Kind
 	// Mode is one of the four modes of grant.Mode.
@@ -280,7 +280,7 @@ func checkNameValues(name string, kind Kind, o NameOptions) (names.Name, error) 
 func checkNameZone(n, zone names.Name) error {
 	labels, ok := n.Below(zone)
 	if !ok || len(labels) != 1 {
-		return invalid("a name is exactly one label directly under its red portal's zone")
+		return invalid("a name is exactly one label directly under its gateway's zone")
 	}
 	if names.Reserved(labels[0]) {
 		return invalid("a reserved label cannot be a name")
@@ -290,7 +290,7 @@ func checkNameZone(n, zone names.Name) error {
 
 // CheckName applies, without touching any file, every rule AddName applies to
 // a name's own values and place: the name valid, in canonical form and
-// exactly one label under zone (a red portal's zone) and not reserved; the
+// exactly one label under zone (a red's zone) and not reserved; the
 // mode one of the four; the port 1 to 65535; the account, if any, as SPEC §6
 // says; and a name whose mode is not open has an account. It returns nil or
 // ErrInvalid wrapped with a fixed text that names the rule broken, never any
@@ -313,27 +313,27 @@ func CheckNameWith(name, zone string, o NameOptions) error {
 	return checkNameZone(n, z)
 }
 
-// AddName registers a static name for blue portal blue, as pending, at time
+// AddName registers a static name for blue blue, as pending, at time
 // at, leading to a port. See AddNameWith.
 func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account *grant.Account, at int64) error {
 	return r.AddNameWith(name, blue, NameOptions{Mode: mode, Port: port, Account: account}, at)
 }
 
-// AddNameWith registers a static name for blue portal blue, as pending, at
+// AddNameWith registers a static name for blue blue, as pending, at
 // time at. A name whose mode has link is given a link generation, and one
 // whose mode has key a key generation, each the time at in seconds since 1970,
 // or one above the highest generation of that kind the registry ever gave that
 // name if that is not smaller; an open name has none.
 //
 // Refused: ErrInvalid for a name that is not valid (names.Parse), is not
-// exactly one label under the zone of the blue portal's red portal, has a
+// exactly one label under the zone of the blue's red, has a
 // reserved label (names.Reserved), or options CheckOptions refuses; ErrNotFound
-// if the blue portal is not registered; ErrExists if the name is registered;
-// ErrHeldBack if the name was held and its last holder's portal key is not
-// this blue portal's, and Release has not been called for it; ErrInvalid also
-// if the portal holds grant.MaxNames static and fixed names already, if the
-// destination is inside the portal's random port block, or if another name of
-// the portal leads to it with another account or another openness (see
+// if the blue is not registered; ErrExists if the name is registered;
+// ErrHeldBack if the name was held and its last holder's machine key is not
+// this blue's, and Release has not been called for it; ErrInvalid also
+// if the machine holds grant.MaxNames static and fixed names already, if the
+// destination is inside the machine's random port block, or if another name of
+// the machine leads to it with another account or another openness (see
 // destFree).
 func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -478,7 +478,7 @@ func (t *tx) newGeneration(name string, current uint64, at int64, key bool) (uin
 // number and returns it (SPEC §6 "Making a link": a change to the name ends
 // its links): the time at in seconds since 1970, or one above the highest the
 // name ever had if that is not smaller. Its key generation is not touched. If
-// the name is active its red portal becomes pending. ErrNotFound if there is
+// the name is active its red becomes pending. ErrNotFound if there is
 // no such name; ErrInvalid if its mode has no link.
 func (r *Registry) RaiseGeneration(name string, at int64) (uint64, error) {
 	return r.raise(name, at, false)
@@ -538,19 +538,19 @@ func (r *Registry) GetName(name string) (Name, error) {
 	return out, err
 }
 
-// ListNames returns the names of blue portal blue, pending and active,
-// ascending by name; if blue is empty, every name. A blue portal that is not
+// ListNames returns the names of blue blue, pending and active,
+// ascending by name; if blue is empty, every name. A blue that is not
 // registered gives ErrNotFound.
 func (r *Registry) ListNames(blue string) ([]Name, error) {
 	return r.names(blue, false)
 }
 
-// ActiveNames returns the active names of blue portal blue, ascending by
-// name: the ones that belong in its grant. ErrNotFound if the blue portal is
+// ActiveNames returns the active names of blue blue, ascending by
+// name: the ones that belong in its grant. ErrNotFound if the blue is
 // not registered.
 func (r *Registry) ActiveNames(blue string) ([]Name, error) {
 	if blue == "" {
-		return nil, invalid("a blue portal is named")
+		return nil, invalid("a machine is named")
 	}
 	return r.names(blue, true)
 }
@@ -580,8 +580,8 @@ func (r *Registry) names(blue string, activeOnly bool) ([]Name, error) {
 }
 
 // ActivateName makes a pending name active at time at: it opens a history row
-// for the blue portal's present pairing, ends any hold-back on the name, and
-// makes the red portal pending. Activating a wildcard activates every fixed
+// for the blue's present pairing, ends any hold-back on the name, and
+// makes the red pending. Activating a wildcard activates every fixed
 // and random name under it; those cannot be activated on their own.
 // ErrNotFound if there is no such name; ErrInvalid if it is already active.
 func (r *Registry) ActivateName(name string, at int64) error {
@@ -624,11 +624,11 @@ func (r *Registry) ActivateName(name string, at int64) error {
 }
 
 // RemoveName deletes a name at time at. If it was active, its history row is
-// closed at at, the name is held back (see AddName) and the red portal becomes
+// closed at at, the name is held back (see AddName) and the red becomes
 // pending; a name that was only pending just goes. Removing a wildcard
 // removes every fixed and random name under it and holds the wildcard back as
 // a static name is held back; removing a fixed or a random name only removes
-// it, and makes the red portal pending if it was active. ErrNotFound if
+// it, and makes the red pending if it was active. ErrNotFound if
 // there is no such name.
 func (r *Registry) RemoveName(name string, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -684,7 +684,7 @@ func (r *Registry) RemoveName(name string, at int64) error {
 	})
 }
 
-// Release ends the hold-back on a name at time at, so that any blue portal may
+// Release ends the hold-back on a name at time at, so that any blue may
 // be given it (SPEC §5 "Held back"). The caller has already established that
 // DNS and certificates allow it. ErrNotFound if the name is not held back (it
 // was never held, or is already released).
@@ -707,8 +707,8 @@ func (r *Registry) Release(name string, at int64) error {
 	})
 }
 
-// heldBackFrom reports whether name is held back from blue portal b: its last
-// holder's portal key is not b's and it has not been released.
+// heldBackFrom reports whether name is held back from blue b: its last
+// holder's machine key is not b's and it has not been released.
 func (t *tx) heldBackFrom(name string, b Blue) (bool, error) {
 	var last string
 	var released int
@@ -722,9 +722,9 @@ func (t *tx) heldBackFrom(name string, b Blue) (bool, error) {
 	return released == 0 && last != b.Pair.PortalKey, nil
 }
 
-// HeldBackFor reports whether name is held back from blue portal blue: whether
-// AddName would refuse that portal the name with ErrHeldBack. ErrNotFound if
-// the blue portal is not registered.
+// HeldBackFor reports whether name is held back from blue blue: whether
+// AddName would refuse that machine the name with ErrHeldBack. ErrNotFound if
+// the blue is not registered.
 func (r *Registry) HeldBackFor(name, blue string) (bool, error) {
 	var out bool
 	err := r.do(false, func(t *tx) error {
@@ -749,14 +749,14 @@ func (r *Registry) HeldBack(name string) (bool, error) {
 	return out, err
 }
 
-// Holding is one period in which one blue portal, with one set of keys, held a
+// Holding is one period in which one blue, with one set of keys, held a
 // name (SPEC §8: "The registry keeps the history of who held each name").
 type Holding struct {
 	Name           string
 	Blue           string
 	PortalKey      string
 	CertificateKey string // fingerprint
-	Account        string // the portal's account address with its authority
+	Account        string // the machine's account address with its authority
 	// From is when the holding began, Unix seconds.
 	From int64
 	// To is when it ended; nil while the name is still held.
@@ -793,7 +793,7 @@ func (t *tx) openHolding(name, blue string, p pairing.Pair, at int64) error {
 }
 
 // closeHolding ends the open holding of a name, if any; with holdBack it
-// records the closed holder's portal key as the one the name is held back
+// records the closed holder's machine key as the one the name is held back
 // for.
 func (t *tx) closeHolding(name string, at int64, holdBack bool) error {
 	var key string

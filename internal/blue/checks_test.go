@@ -16,7 +16,7 @@ func TestCheckStatement(t *testing.T) {
 	other := newRedID(t)
 	tn := mustName(t, testTunnel)
 	good := statementEnv(t, admin, testTunnel, red.Public())
-	portal := newRedID(t).Public() // any Ed25519 key will do as a grant's portal key
+	portal := newRedID(t).Public() // any Ed25519 key will do as a grant's machine key
 	cases := []struct {
 		name string
 		env  []byte
@@ -74,8 +74,8 @@ func TestCheckGrant(t *testing.T) {
 		{"wrong signer", grantFor(t, newAdmin(t), keys.Portal, 1, entries, nil), errGrantOpen},
 		// Proves SPEC §4: a statement's envelope presented as a grant is refused.
 		{"statement as grant", statementEnv(t, admin, testTunnel, otherPortal), errGrantOpen},
-		// Proves SPEC §4: a grant for another portal's key is refused.
-		{"other portal", grantFor(t, admin, otherPortal, 1, entries, nil), errGrantPortal},
+		// Proves SPEC §4: a grant for another machine's key is refused.
+		{"other machine", grantFor(t, admin, otherPortal, 1, entries, nil), errGrantPortal},
 		// Proves SPEC §4: a grant naming another tunnel is refused.
 		{"other tunnel", grantFor(t, admin, keys.Portal, 1, nil, func(g *grant.Grant) { g.Tunnel = "tunnel.other.test" }), errGrantTunnel},
 	}

@@ -1,13 +1,13 @@
 // Package red is the public end: it accepts connections on port 443, reads
 // the name each asks for, and passes the connection, still encrypted, to the
-// blue portal that holds the name (SPEC §4, §10).
+// blue that holds the name (SPEC §4, §10).
 //
 // Red terminates TLS for nothing but the tunnel itself. It never sees a
 // browser's traffic in the clear and holds no key that could read it. What it
 // knows comes from the file the admin pushes: the tunnel statement for its
-// own key and the grants of its blue portals.
+// own key and the grants of its blue machines.
 //
-// Every connection is from a stranger and every blue portal may be hostile.
+// Every connection is from a stranger and every blue may be hostile.
 // Nothing a client sends is logged or used before it has been checked: a
 // server name is handled only as a names.Name.
 package red
@@ -27,10 +27,10 @@ import (
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
-// Config is what a red portal is started with.
+// Config is what a red is started with.
 type Config struct {
 	// TunnelName is the tunnel's own name, "tunnel.<zone>". A connection
-	// asking for it with the tunnel's protocol is a blue portal's.
+	// asking for it with the tunnel's protocol is a blue's.
 	TunnelName names.Name
 	// AdminKey verifies the statement and the grants.
 	AdminKey signed.PublicKey
@@ -39,19 +39,19 @@ type Config struct {
 	// HelloTimeout is how long a new connection has to send its TLS hello.
 	// Default 10 s (SPEC §11).
 	HelloTimeout time.Duration
-	// OpenTimeout is how long red waits for a blue portal to take the
+	// OpenTimeout is how long red waits for a blue to take the
 	// stream it opens for a browser's connection. A connection whose
 	// stream is not open in time is closed with nothing sent. Default 10 s.
 	OpenTimeout time.Duration
-	// SendTimeout is how long one grant or statement sent to a blue portal
-	// may take. A portal that does not take it in time has its tunnel
+	// SendTimeout is how long one grant or statement sent to a blue
+	// may take. A machine that does not take it in time has its tunnel
 	// closed; it reconnects and is sent what is current then. Default 10 s.
 	SendTimeout time.Duration
 
 	// The connection limits (SPEC §11, "A full house"). Each is the default
 	// when zero; none may be negative. A source is one IPv4 address or one
 	// IPv6 /64. A connection is waiting until its hello has been read; it
-	// is then a browser's connection, or a blue portal's tunnel in its
+	// is then a browser's connection, or a blue's tunnel in its
 	// handshake, and a tunnel that is up counts nowhere.
 	//
 	// MaxConns counts waiting connections and browsers' connections
@@ -90,7 +90,7 @@ type Config struct {
 	// logs names only after they have been checked, and never logs bytes a
 	// client sent.
 	Log *slog.Logger
-	// Clock gives the time for the notes red keeps about each portal (when
+	// Clock gives the time for the notes red keeps about each machine (when
 	// it was last connected). Nil is the system's.
 	Clock clock.Clock
 	// DNSAddr is the address, "host:port", on which red answers DNS questions
@@ -125,7 +125,7 @@ type Config struct {
 	// DNSTCPQuestions questions, default 8, whichever comes first.
 	DNSMaxTCP, DNSMaxTCPPerSource, DNSTCPQuestions int
 	DNSTCPFirst, DNSTCPLife                        time.Duration
-	// OnNote, if not nil, is called after the notes of a portal in the file
+	// OnNote, if not nil, is called after the notes of a machine in the file
 	// changed: its tunnel came up or ended, or a report was kept. It is
 	// called with no lock held, from the goroutine that saw the change, and
 	// must return quickly; the service uses it to note which records to
@@ -136,13 +136,13 @@ type Config struct {
 // ErrNoFile is returned by Serve if no pushed file has been loaded.
 var ErrNoFile = errors.New("red: no pushed file loaded")
 
-// Red is a running red portal. Its methods are safe for use by several
+// Red is a running red. Its methods are safe for use by several
 // goroutines.
 type Red struct {
 	impl *state
 }
 
-// New checks cfg and returns a red portal that holds no file yet.
+// New checks cfg and returns a red that holds no file yet.
 func New(cfg Config) (*Red, error) {
 	s, err := newState(cfg)
 	if err != nil {
@@ -157,10 +157,10 @@ func New(cfg Config) (*Red, error) {
 // one step, and Load returns what was taken from it, including the grants
 // left out.
 //
-// The change takes effect at once. A connected portal whose grant changed is
+// The change takes effect at once. A connected machine whose grant changed is
 // sent the new one, and the new statement if that changed. A tunnel whose
-// portal is no longer in the file is closed. Connections for a name its
-// portal's grant no longer covers are closed, and new ones refused.
+// machine is no longer in the file is closed. Connections for a name its
+// machine's grant no longer covers are closed, and new ones refused.
 //
 // Load judges form only: it applies no rule of time or order. The service
 // applies those (grant.AcceptPushed) and then calls LoadJudged.
@@ -197,13 +197,13 @@ func (r *Red) LoadJudged(p *grant.Pushed) error {
 //     red then completes the tunnel handshake (tunnel.Accept), accepting only
 //     a key that is the PortalKey of a grant in the file. A browser asking
 //     for the tunnel's name is closed. Once the tunnel is up red sends the
-//     portal its grant. A second tunnel from the same key replaces the first,
-//     which is closed. Red reads the portal's control messages for as long as
+//     machine its grant. A second tunnel from the same key replaces the first,
+//     which is closed. Red reads the machine's control messages for as long as
 //     the tunnel lives; a tunnel that ends, for any reason, takes its browser
 //     connections with it.
 //   - Otherwise red finds the grant that covers the name (Grant.Lookup). If
-//     none does, or its portal has no tunnel, the connection is closed. If
-//     one does, red opens a stream to that portal (Red.Open on the tunnel,
+//     none does, or its machine has no tunnel, the connection is closed. If
+//     one does, red opens a stream to that machine (Red.Open on the tunnel,
 //     with the client's address) and copies bytes both ways, starting with
 //     the hello it read, until either side closes; then it closes both.
 //
@@ -220,7 +220,7 @@ func (r *Red) Serve(ctx context.Context, ln net.Listener) error {
 	return r.impl.serve(ctx, ln)
 }
 
-// Connected reports whether the portal with this key has a tunnel up.
+// Connected reports whether the machine with this key has a tunnel up.
 func (r *Red) Connected(portal signed.PublicKey) bool {
 	return r.impl.connected(portal)
 }

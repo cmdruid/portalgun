@@ -1,6 +1,6 @@
 // Package notify runs the one program an operator has named for telling
 // them something needs attention: the admin's notify command and a blue
-// portal's alarm command (SPEC §4, §8, §9).
+// machine's alarm command (SPEC §4, §8, §9).
 //
 // The program is named on a command line that only root can write. This
 // package still checks, each time, that nobody else could have put the

@@ -107,7 +107,7 @@ func TestStalledHandshakesEvicted(t *testing.T) {
 	handshakes(3)
 }
 
-// Proves SPEC §11: a real portal gets through while the tunnel handshakes are full of stalled ones: it closes the oldest, and its tunnel comes up.
+// Proves SPEC §11: a real machine gets through while the tunnel handshakes are full of stalled ones: it closes the oldest, and its tunnel comes up.
 func TestPortalPassesStalledHandshakes(t *testing.T) {
 	f := newFixture(t, fixtureOpts{config: func(c *Config) {
 		slowHandshakes(c)
@@ -189,7 +189,7 @@ func TestStormWithEvictions(t *testing.T) {
 	f.waitLog("limit=" + evictedWaiting)
 	f.waitLog("limit=" + evictedHandshake)
 
-	// The portal still connects, and a browser still passes.
+	// The machine still connects, and a browser still passes.
 	f.mustBlue(p, nil)
 	f.echoFrom("127.0.5.1", "app."+zone)
 }

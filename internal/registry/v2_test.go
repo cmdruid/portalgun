@@ -170,11 +170,11 @@ func TestIssuedRefusals(t *testing.T) {
 		{"signed", "red1", 100, Issued{Held: heldOf(t, 1), Signed: 0, Expires: 5}, nil, ErrInvalid},
 		// Proves SPEC §9: a grant's expiry is after its signing.
 		{"grant expires", "red1", 100, good(), []IssuedGrant{{"blue1", Issued{Held: heldOf(t, 2), Signed: 9, Expires: 3}}}, ErrInvalid},
-		// Proves SPEC §9: a grant is for a blue portal of that red.
+		// Proves SPEC §9: a grant is for a blue of that red.
 		{"foreign blue", "red1", 100, good(), []IssuedGrant{{"blue2", good()}}, ErrInvalid},
-		// Proves SPEC §9: a grant is for a blue portal that exists.
+		// Proves SPEC §9: a grant is for a blue that exists.
 		{"no blue", "red1", 100, good(), []IssuedGrant{{"ghost", good()}}, ErrInvalid},
-		// Proves SPEC §9: the red portal must exist.
+		// Proves SPEC §9: the red must exist.
 		{"no red", "ghost", 100, good(), nil, ErrNotFound},
 	}
 	for _, c := range rows {
@@ -255,7 +255,7 @@ func TestIssuedOrderPruneAndDuplicates(t *testing.T) {
 }
 
 func TestIssuedAndReportsGoWithTheirOwners(t *testing.T) {
-	// Proves SPEC §9: what is held for a blue portal goes when the portal is removed or paired again, and for a red when it is removed.
+	// Proves SPEC §9: what is held for a blue goes when the machine is removed or paired again, and for a red when it is removed.
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
@@ -332,7 +332,7 @@ func TestSaveReport(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
-	// Proves SPEC §9: the admin keeps the newest report it has seen for each portal, by the report's own time.
+	// Proves SPEC §9: the admin keeps the newest report it has seen for each machine, by the report's own time.
 	steps := []struct {
 		env        string
 		time, seen int64
@@ -397,7 +397,7 @@ func TestCheckMemory(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
-	// Proves SPEC §9: check remembers what it saw of each blue portal.
+	// Proves SPEC §9: check remembers what it saw of each blue.
 	m := CheckMemory{GrantsRefused: 1, Displacements: 2, Alarms: 3, RedDisplaced: 1<<64 - 1, StateCreated: 77, At: 88}
 	if err := r.SetCheckMemory("blue1", m); err != nil {
 		t.Fatal(err)
@@ -413,7 +413,7 @@ func TestCheckMemory(t *testing.T) {
 	if got, _, _ := r.GetCheckMemory("blue1"); got != m {
 		t.Fatalf("not replaced: %+v", got)
 	}
-	// Proves SPEC §9: a check time is above zero, a state creation time is not negative, the blue portal exists.
+	// Proves SPEC §9: a check time is above zero, a state creation time is not negative, the blue exists.
 	if err := r.SetCheckMemory("blue1", CheckMemory{At: 0}); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
@@ -429,7 +429,7 @@ func TestCheckMemory(t *testing.T) {
 }
 
 func TestAddedTimes(t *testing.T) {
-	// Proves SPEC §9: the registry records when a blue portal was added.
+	// Proves SPEC §9: the registry records when a blue was added.
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	if err := r.AddBlueAt("blue1", "red1", newPair(t), 1234); err != nil {

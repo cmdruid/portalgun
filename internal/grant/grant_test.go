@@ -98,16 +98,16 @@ func TestGrantValidateRefusals(t *testing.T) {
 		{"oldest 0", func(g *Grant) { g.OldestFormat = 0 }, false, ruleOldestFormat},
 		// Proves SPEC §10: oldest_format is at most format.
 		{"oldest above format", func(g *Grant) { g.OldestFormat = 2 }, false, ruleOldestFormat},
-		// Proves SPEC §10: the portal is one label, so no dot.
-		{"portal with dot", func(g *Grant) { g.Portal = "a.b" }, false, rulePortal},
-		// Proves SPEC §10: the portal label has no capital letter.
-		{"portal capital", func(g *Grant) { g.Portal = "Alpha" }, false, rulePortal},
-		// Proves SPEC §10: the portal label is not empty.
-		{"portal empty", func(g *Grant) { g.Portal = "" }, false, rulePortal},
-		// Proves SPEC §10: the portal key is Ed25519, not P-256.
-		{"portal key p256", func(g *Grant) { g.PortalKey = newAdmin(t).Public().String() }, false, ruleKey},
-		// Proves SPEC §10: the portal key is in its accepted form.
-		{"portal key garbage", func(g *Grant) { g.PortalKey = "AAAA" }, false, ruleKey},
+		// Proves SPEC §10: the machine is one label, so no dot.
+		{"machine with dot", func(g *Grant) { g.Portal = "a.b" }, false, rulePortal},
+		// Proves SPEC §10: the machine label has no capital letter.
+		{"machine capital", func(g *Grant) { g.Portal = "Alpha" }, false, rulePortal},
+		// Proves SPEC §10: the machine label is not empty.
+		{"machine empty", func(g *Grant) { g.Portal = "" }, false, rulePortal},
+		// Proves SPEC §10: the machine key is Ed25519, not P-256.
+		{"machine key p256", func(g *Grant) { g.PortalKey = newAdmin(t).Public().String() }, false, ruleKey},
+		// Proves SPEC §10: the machine key is in its accepted form.
+		{"machine key garbage", func(g *Grant) { g.PortalKey = "AAAA" }, false, ruleKey},
 		// Proves SPEC §10: the tunnel's first label is "tunnel".
 		{"tunnel not tunnel", func(g *Grant) { g.Tunnel = "www.example.test" }, false, ruleTunnel},
 		// Proves SPEC §10: the tunnel has at least one more label than "tunnel".
@@ -394,7 +394,7 @@ func TestGrantSize(t *testing.T) {
 	for i := 0; i < 4000; i++ {
 		g.Entries = append(g.Entries, Entry{Kind: KindStatic, Name: fmt.Sprintf("s%05d.example.test", i), Mode: ModeOpen, Port: 80})
 	}
-	// Proves SPEC §8 ("The most names a portal holds"): Marshal refuses
+	// Proves SPEC §8 ("The most names a machine holds"): Marshal refuses
 	// more than MaxNames names, so no valid grant reaches MaxGrant.
 	if _, err := g.Marshal(); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Marshal: %v", err)

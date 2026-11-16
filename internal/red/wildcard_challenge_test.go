@@ -92,7 +92,7 @@ func (f *wildcardFixture) values(t testing.TB) []string {
 	return out
 }
 
-// holder loads a grant with the wildcard "w" for a new portal and a grant
+// holder loads a grant with the wildcard "w" for a new machine and a grant
 // without one for another, serves, and connects the holder.
 func (f *wildcardFixture) holder(t *testing.T) (holder, plain *testPortal, hb *blue) {
 	t.Helper()
@@ -105,7 +105,7 @@ func (f *wildcardFixture) holder(t *testing.T) (holder, plain *testPortal, hb *b
 	return holder, plain, f.mustBlue(holder, nil)
 }
 
-// Proves SPEC §8: red takes a challenge value from the portal whose grant holds a wildcard, answers TXT questions at the wildcard's challenge name with it over UDP and over TCP, answers with nothing else, and tells the portal it is served; its counts move.
+// Proves SPEC §8: red takes a challenge value from the machine whose grant holds a wildcard, answers TXT questions at the wildcard's challenge name with it over UDP and over TCP, answers with nothing else, and tells the machine it is served; its counts move.
 func TestChallengeServed(t *testing.T) {
 	f := newWildcardFixture(t)
 	_, _, hb := f.holder(t)
@@ -149,13 +149,13 @@ func TestChallengeServed(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: a challenge from a portal whose grant holds no wildcard closes its tunnel, and nothing is served for it.
+// Proves SPEC §8: a challenge from a machine whose grant holds no wildcard closes its tunnel, and nothing is served for it.
 func TestChallengeFromPortalWithoutWildcard(t *testing.T) {
 	f := newWildcardFixture(t)
 	holder, plain, _ := f.holder(t)
 	pb := f.mustBlue(plain, nil)
 	pb.send(t, tunnel.TypeChallenge, challengeValue(9))
-	testutil.Eventually(t, within, "the plain portal's tunnel closed", func() bool { return !f.r.Connected(plain.pub) })
+	testutil.Eventually(t, within, "the plain machine's tunnel closed", func() bool { return !f.r.Connected(plain.pub) })
 	if got := f.values(t); len(got) != 0 {
 		t.Fatalf("served %q", got)
 	}
@@ -179,7 +179,7 @@ func TestChallengeWithdrawn(t *testing.T) {
 	})
 }
 
-// Proves SPEC §8: red stops answering with a portal's values when its tunnel ends.
+// Proves SPEC §8: red stops answering with a machine's values when its tunnel ends.
 func TestChallengeEndsWithTunnel(t *testing.T) {
 	f := newWildcardFixture(t)
 	holder, _, hb := f.holder(t)
@@ -190,7 +190,7 @@ func TestChallengeEndsWithTunnel(t *testing.T) {
 	if got := f.values(t); len(got) != 0 {
 		t.Fatalf("still served %q", got)
 	}
-	// A new tunnel from the same portal starts with nothing.
+	// A new tunnel from the same machine starts with nothing.
 	hb2 := f.mustBlue(holder, nil)
 	_ = hb2
 	if got := f.values(t); len(got) != 0 {
@@ -198,7 +198,7 @@ func TestChallengeEndsWithTunnel(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: red stops answering with a portal's values when its grant no longer holds the wildcard, and does not answer with them if a later grant holds it again; with no wildcard left in the file the listener stays open, on the same address, and still answers the challenge name's delegation.
+// Proves SPEC §8: red stops answering with a machine's values when its grant no longer holds the wildcard, and does not answer with them if a later grant holds it again; with no wildcard left in the file the listener stays open, on the same address, and still answers the challenge name's delegation.
 func TestChallengeEndsWithWildcard(t *testing.T) {
 	f := newWildcardFixture(t)
 	holder, plain, hb := f.holder(t)
@@ -227,7 +227,7 @@ func TestChallengeEndsWithWildcard(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: with two wildcards held by two portals, a TXT question at each challenge name gets exactly its holder's values, never the other's, and one at a label nobody holds gets none.
+// Proves SPEC §8: with two wildcards held by two machines, a TXT question at each challenge name gets exactly its holder's values, never the other's, and one at a label nobody holds gets none.
 func TestChallengeValuesOnlyFromHolder(t *testing.T) {
 	f := newWildcardFixture(t)
 	hw, hv := newPortal(t, "holder-w"), newPortal(t, "holder-v")
@@ -283,7 +283,7 @@ func TestChallengeLife(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: red holds at most four values for a wildcard at once; a fifth is neither served nor confirmed, and costs the portal nothing else: its tunnel stays up. A value held is confirmed again when sent again.
+// Proves SPEC §8: red holds at most four values for a wildcard at once; a fifth is neither served nor confirmed, and costs the machine nothing else: its tunnel stays up. A value held is confirmed again when sent again.
 func TestChallengeFifthValueNotTaken(t *testing.T) {
 	f := newWildcardFixture(t)
 	holder, _, hb := f.holder(t)
@@ -461,7 +461,7 @@ func TestDNSListenerTryingEndsWithServe(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: a challenge value is served only at the wildcard it was taken for: when a pushed file moves a portal's grant from one wildcard label to another while the portal holds values, they are served at neither label.
+// Proves SPEC §8: a challenge value is served only at the wildcard it was taken for: when a pushed file moves a machine's grant from one wildcard label to another while the machine holds values, they are served at neither label.
 func TestChallengeValuesFollowTheLabel(t *testing.T) {
 	f := newWildcardFixture(t)
 	holder, plain, hb := f.holder(t)
@@ -470,7 +470,7 @@ func TestChallengeValuesFollowTheLabel(t *testing.T) {
 	if got := f.values(t); !slices.Equal(got, []string{challengeValue(1)}) {
 		t.Fatalf("at w before: %q", got)
 	}
-	// The same portal, the same tunnel, now granted the wildcard "v".
+	// The same machine, the same tunnel, now granted the wildcard "v".
 	f.load(f.goodStatement(1), f.grantFor(holder, 2, "a.v."+zone), f.grantFor(plain, 1, "static."+zone))
 	if !f.r.Connected(holder.pub) {
 		t.Fatal("the holder lost its tunnel")

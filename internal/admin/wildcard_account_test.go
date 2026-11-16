@@ -17,7 +17,7 @@ const (
 )
 
 // accountLine is the line `portal-blue wildcard-authority` prints, for blue
-// portal blue (its portal key from the registry) and the account.
+// machine blue (its machine key from the registry) and the account.
 func (f *fixture) accountLine(blue, authority, account string) string {
 	f.t.Helper()
 	var key string
@@ -39,7 +39,7 @@ func secondCAA(account, method string) CAARecord {
 	return CAARecord{Tag: "issue", Value: wildAuthority + "; accounturi=" + account + "; validationmethods=" + method}
 }
 
-// pushedGrant returns the newest pushed grant of portal blue.
+// pushedGrant returns the newest pushed grant of machine blue.
 func (f *fixture) pushedGrant(blue string) *grant.Grant {
 	f.t.Helper()
 	var g *grant.Grant
@@ -54,7 +54,7 @@ func (f *fixture) pushedGrant(blue string) *grant.Grant {
 	return g
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): a portal's wildcard may be issued under a second account that the admin records; the wildcard's CAA record names that authority and account with dns-01, `name verify` requires exactly it and refuses the record that names the first account, and a static name keeps the first.
+// Proves SPEC §6 ("The consumer's certificate"): a machine's wildcard may be issued under a second account that the admin records; the wildcard's CAA record names that authority and account with dns-01, `name verify` requires exactly it and refuses the record that names the first account, and a static name keeps the first.
 func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	f := wildFixture(t)
 	line := f.accountLine("b1", wildAuthority, wildAcct1)
@@ -112,7 +112,7 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): a portal with no wildcard account has its wildcard checked against its first account, its grant has no wildcard_issuer, and a record that names a second account is refused.
+// Proves SPEC §6 ("The consumer's certificate"): a machine with no wildcard account has its wildcard checked against its first account, its grant has no wildcard_issuer, and a record that names a second account is refused.
 func TestWildcardWithoutAccountUsesFirstPair(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "name", "add", wildName, "--blue", "b1", "--account", "svc:1001", "--random", "1", "--ports", "5000-5009")
@@ -128,7 +128,7 @@ func TestWildcardWithoutAccountUsesFirstPair(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): the grant's wildcard_issuer is empty while the portal holds no wildcard, though its wildcard account is set.
+// Proves SPEC §6 ("The consumer's certificate"): the grant's wildcard_issuer is empty while the machine holds no wildcard, though its wildcard account is set.
 func TestWildcardIssuerOnlyWithAWildcard(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "blue", "wildcard-account", "b1", "--account", f.accountLine("b1", wildAuthority, wildAcct1))
@@ -138,12 +138,12 @@ func TestWildcardIssuerOnlyWithAWildcard(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): the wildcard account is refused for a line of another portal's key, a line that is not one, an account that is any portal's account (first or wildcard's, its own first included), and while the portal holds a wildcard; the same values again are a no-op, and different values replace when no wildcard is held.
+// Proves SPEC §6 ("The consumer's certificate"): the wildcard account is refused for a line of another machine's key, a line that is not one, an account that is any machine's account (first or wildcard's, its own first included), and while the machine holds a wildcard; the same values again are a no-op, and different values replace when no wildcard is held.
 func TestWildcardAccountRefusals(t *testing.T) {
 	f := wildFixture(t)
 	other := f.accountLine("b2", wildAuthority, wildAcct1)
 	if r := f.run("blue", "wildcard-account", "b1", "--account", other); r.code != 1 ||
-		r.err != "portalgun: refused: the account line is from another portal: its portal key is not this portal's\n" {
+		r.err != "portalgun: refused: the account line is from another machine: its machine key is not this machine's\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	if r := f.run("blue", "wildcard-account", "b1", "--account", "portalgun-account.zzz"); r.code != 1 || !strings.Contains(r.err, "refused: the account line") {
@@ -152,19 +152,19 @@ func TestWildcardAccountRefusals(t *testing.T) {
 	if r := f.run("blue", "wildcard-account", "nope", "--account", other); r.code != 1 || !strings.Contains(r.err, "no such") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	// The portal's own first account, and another portal's first account.
+	// The machine's own first account, and another machine's first account.
 	for _, acct := range []string{f.accountOf("b1"), f.accountOf("b2")} {
 		if r := f.run("blue", "wildcard-account", "b1", "--account", f.accountLine("b1", testAuthority, acct)); r.code != 1 || !strings.Contains(r.err, "refused:") {
 			t.Fatalf("%d %q", r.code, r.err)
 		}
 	}
 	f.must(0, "blue", "wildcard-account", "b1", "--account", f.accountLine("b1", wildAuthority, wildAcct1))
-	// Another portal's wildcard account.
+	// Another machine's wildcard account.
 	if r := f.run("blue", "wildcard-account", "b2", "--account", f.accountLine("b2", wildAuthority, wildAcct1)); r.code != 1 ||
-		!strings.Contains(r.err, "another blue portal has this account") {
+		!strings.Contains(r.err, "another machine has this account") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	// And a new portal cannot be paired with an account that is a wildcard's.
+	// And a new machine cannot be paired with an account that is a wildcard's.
 	pair := pairing.Pair{Format: pairing.Format, Authority: wildAuthority, Account: wildAcct1, Formats: []int{1}}
 	f.withReg(func(r *registry.Registry) {
 		p, _ := f.pairString()

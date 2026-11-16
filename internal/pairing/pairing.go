@@ -1,5 +1,5 @@
 // Package pairing reads and writes the two strings an operator carries by
-// hand when a blue portal is paired (SPEC §4 "Pairing", §9): the invite,
+// hand when a blue is paired (SPEC §4 "Pairing", §9): the invite,
 // from the admin host to the private machine, and the pairing string, back.
 //
 // Neither is secret. Both must arrive intact, which this package cannot
@@ -32,7 +32,7 @@ const MaxLength = 2048
 const (
 	invitePrefix = "portalgun-invite."
 	pairPrefix   = "portalgun-pair."
-	// accountPrefix starts the line that carries a portal's second account.
+	// accountPrefix starts the line that carries a machine's second account.
 	accountPrefix = "portalgun-account."
 )
 
@@ -49,7 +49,7 @@ var (
 )
 
 // Invite is what `portalgun red show` prints: where the tunnel is and whose
-// signature to trust. It is the same for every blue portal of one red.
+// signature to trust. It is the same for every blue of one red.
 type Invite struct {
 	Format   int    `json:"format"`
 	Tunnel   string `json:"tunnel"`    // "tunnel.<zone>"
@@ -60,7 +60,7 @@ type Invite struct {
 // registers.
 type Pair struct {
 	Format int `json:"format"`
-	// PortalKey is the portal's Ed25519 key, as signed.PublicKey.String.
+	// PortalKey is the machine's Ed25519 key, as signed.PublicKey.String.
 	PortalKey string `json:"portal_key"`
 	// CertificateKey is the fingerprint of the certificate key: the SHA-256
 	// of its public half in SubjectPublicKeyInfo form, as base64url.
@@ -68,10 +68,10 @@ type Pair struct {
 	// Authority is the certificate authority's own name for itself in CAA
 	// records, such as "ca.example.test".
 	Authority string `json:"authority"`
-	// Account is the address of the portal's account with that authority,
+	// Account is the address of the machine's account with that authority,
 	// which a CAA record names as accounturi.
 	Account string `json:"account"`
-	// Formats are the grant formats the portal accepts: one, or two that
+	// Formats are the grant formats the machine accepts: one, or two that
 	// follow each other, ascending.
 	Formats []int `json:"formats"`
 }
@@ -181,18 +181,18 @@ func ParsePair(text string) (*Pair, error) {
 	return p, nil
 }
 
-// WildcardAccount is the line that carries the portal's second ACME account
-// from blue to the admin: the portal's key, the second authority's name in
+// WildcardAccount is the line that carries the machine's second ACME account
+// from blue to the admin: the machine's key, the second authority's name in
 // CAA records and the account's address there. It is neither secret nor
 // proof of anything; the admin decides whether to use it, in the grant.
 type WildcardAccount struct {
 	// Format is Format. Encode writes Format when it is left 0.
 	Format int `json:"format"`
-	// PortalKey is the portal's Ed25519 key, as signed.PublicKey.String.
+	// PortalKey is the machine's Ed25519 key, as signed.PublicKey.String.
 	PortalKey string `json:"portal_key"`
 	// Authority is the second authority's name in CAA records.
 	Authority string `json:"authority"`
-	// Account is the address of the portal's account with that authority.
+	// Account is the address of the machine's account with that authority.
 	Account string `json:"account"`
 }
 

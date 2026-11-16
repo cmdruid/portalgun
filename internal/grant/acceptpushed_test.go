@@ -112,7 +112,7 @@ func TestAcceptPushedOldGrantBesideNewStatement(t *testing.T) {
 // It is a subset of the very push red holds. Dropping a grant from a file is
 // not prevented: the statement does not list its grants, and closing that is
 // a change of format left for later (SPEC §10, "what remains"); check
-// reports the portal cut off.
+// reports the machine cut off.
 func TestAcceptPushedSubsetOfSamePush(t *testing.T) {
 	const signed = tNow - 10
 	whole := pushedAt(100, signed, tNow+1000, "statement 100", signed, signed)

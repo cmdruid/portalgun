@@ -20,7 +20,7 @@ import (
 // once and saved before it is answered (an ending change, endKeys).
 
 // accessKeysFile is the file of the state directory that holds the
-// portal's keys (key.Store's Encode): hashes, identifiers, payloads and the
+// machine's keys (key.Store's Encode): hashes, identifiers, payloads and the
 // entries keys were made under; never a key.
 const accessKeysFile = "access-keys"
 

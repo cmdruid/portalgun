@@ -16,7 +16,7 @@ var allAcceptErrors = []error{
 }
 
 // acceptCase is one row: the numbers of a grant or statement, what is held,
-// and the portal's time. Zero numbers take the defaults set in acceptRows.
+// and the machine's time. Zero numbers take the defaults set in acceptRows.
 type acceptCase struct {
 	name                    string
 	serial, signed, expires int64
@@ -381,11 +381,11 @@ func TestFloorHoldsAgainstClockSetBack(t *testing.T) {
 	if g.Value(c) != signed+90 {
 		t.Fatalf("lowered: %d", g.Value(c))
 	}
-	// Proves SPEC §4: raising with a signing time ahead of the portal's own time does not lift the floor past it.
+	// Proves SPEC §4: raising with a signing time ahead of the machine's own time does not lift the floor past it.
 	if h := f.Raise(signed+5000, c); h.Value(c) != signed+90 {
-		t.Fatalf("lifted past the portal's time: %d", h.Value(c))
+		t.Fatalf("lifted past the machine's time: %d", h.Value(c))
 	}
-	// Proves SPEC §4: raising with a newer signing time lifts the floor, as far as the portal's own time.
+	// Proves SPEC §4: raising with a newer signing time lifts the floor, as far as the machine's own time.
 	c.SetWall(time.Unix(signed+6000, 0))
 	h := f.Raise(signed+5000, c)
 	if h.Value(c) != signed+5000 {
@@ -488,7 +488,7 @@ func (c *tornClock) Read() clock.Reading {
 
 // Proves SPEC §4: the floor judges from one reading of the clock: a clock
 // moved between two reads cannot clear "the clock is behind", nor give the
-// portal's time, or a raised floor, from two different moments.
+// machine's time, or a raised floor, from two different moments.
 func TestFloorJudgesFromOneReading(t *testing.T) {
 	// floorAt returns a clock at epoch and a floor of value v on it; the
 	// clock is torn from then on.
@@ -563,7 +563,7 @@ func TestScenarioClockSetBack(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: the floor is raised only as far as the portal's own time,
+// Proves SPEC §4: the floor is raised only as far as the machine's own time,
 // so that something signed ahead of it cannot walk the floor forward.
 func TestFloorRaiseRule(t *testing.T) {
 	const w = int64(1_700_000_000)

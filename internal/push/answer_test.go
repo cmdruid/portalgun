@@ -151,7 +151,7 @@ func TestNewAnswerReasons(t *testing.T) {
 		}), g1}, []LeftOut{{0, GrantForm}}},
 		{"form: not a grant", [][]byte{w.grantEdit(w.admin, pk2, tunnelHost, "b.example.test", func([]byte) []byte { return []byte(`{"x":1}`) }), g1}, []LeftOut{{0, GrantForm}}},
 		{"tunnel", [][]byte{g1, w.grant(w.admin, pk2, "tunnel.other.test", "b.other.test")}, []LeftOut{{1, GrantTunnel}}},
-		{"portal key taken", [][]byte{g1, w.grant(w.admin, pk1, tunnelHost, "b.example.test")}, []LeftOut{{1, GrantPortalKey}}},
+		{"machine key taken", [][]byte{g1, w.grant(w.admin, pk1, tunnelHost, "b.example.test")}, []LeftOut{{1, GrantPortalKey}}},
 		{"name held", [][]byte{g1, w.grant(w.admin, pk2, tunnelHost, "a.example.test")}, []LeftOut{{1, GrantNameHeld}}},
 		{"several, in order", [][]byte{[]byte(`1`), g1, w.grant(w.admin, pk2, tunnelHost, "a.example.test"), w.grant(w.other, pk2, tunnelHost, "c.example.test")},
 			[]LeftOut{{0, GrantForm}, {2, GrantNameHeld}, {3, GrantSignature}}},

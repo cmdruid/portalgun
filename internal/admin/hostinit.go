@@ -330,7 +330,7 @@ type hostSetup struct {
 func checkInitArgs(a redInitArgs, withFiles bool) (hostSetup, string) {
 	zn, err := names.Parse(a.zone)
 	if !names.ValidLabel(a.name) || err != nil || len(zn.Labels()) < 2 {
-		return hostSetup{}, "refused: the red portal's name or its zone is not valid"
+		return hostSetup{}, "refused: the gateway's name or its zone is not valid"
 	}
 	if !validLogin(a.login) {
 		return hostSetup{}, "refused: the login is not one this program gives to ssh (letters, digits and . _ - @ : only, not beginning with -)"
@@ -574,14 +574,14 @@ func knownHosts(old []byte, host string, key ssh.PublicKey) []byte {
 func (r *runner) zoneSigned(zn names.Name) (ns, ds []string, text string) {
 	servers, err := r.env.Resolver.NameServers(r.ctx, zn)
 	if err != nil || len(servers) == 0 {
-		return nil, nil, "the zone's name servers could not be looked up; the red portal is not recorded"
+		return nil, nil, "the zone's name servers could not be looked up; the gateway is not recorded"
 	}
 	ds, err = r.env.Resolver.DS(r.ctx, zn)
 	if err != nil {
-		return nil, nil, "the zone's DS records could not be looked up; the red portal is not recorded"
+		return nil, nil, "the zone's DS records could not be looked up; the gateway is not recorded"
 	}
 	if len(ds) == 0 {
-		return nil, nil, "the zone is not signed (it has no DS record); the red portal is not recorded"
+		return nil, nil, "the zone is not signed (it has no DS record); the gateway is not recorded"
 	}
 	ns = make([]string, len(servers))
 	for i, n := range servers {
@@ -601,7 +601,7 @@ func (r *runner) checkRedSlot(name string, zn names.Name) (recorded bool, text s
 	for _, red := range reds {
 		if red.Name == name {
 			if red.Zone != zn.String() {
-				return true, "refused: this red portal is recorded for another zone"
+				return true, "refused: this gateway is recorded for another zone"
 			}
 			recorded = true
 			continue
@@ -613,7 +613,7 @@ func (r *runner) checkRedSlot(name string, zn names.Name) (recorded bool, text s
 		_, under := zn.Below(o)
 		_, above := o.Below(zn)
 		if zn == o || under || above {
-			return false, "refused: a zone may not equal, lie under or lie above another red portal's zone"
+			return false, "refused: a zone may not equal, lie under or lie above another gateway's zone"
 		}
 	}
 	return recorded, ""

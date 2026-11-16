@@ -34,9 +34,9 @@ func TestReconnectRule(t *testing.T) {
 		{"tunnel lasted a minute", retryState{delay: 32 * s}, attemptEnd{lasted: time.Minute}, s, retryState{delay: 2 * s}, false},
 		// Proves SPEC §5: a tunnel that ended within a minute does not put the delay back.
 		{"tunnel lasted less", retryState{delay: 32 * s}, attemptEnd{lasted: 59 * s}, 32 * s, retryState{delay: 60 * s}, false},
-		// Proves SPEC §5: a displaced portal waits the longest delay, whatever the delay was.
+		// Proves SPEC §5: a displaced machine waits the longest delay, whatever the delay was.
 		{"displaced", retryState{delay: 2 * s}, attemptEnd{displaced: true}, 60 * s, retryState{delay: 4 * s, displaced: 1}, false},
-		// Proves SPEC §5: a displaced portal waits the longest delay even after a tunnel that lasted.
+		// Proves SPEC §5: a displaced machine waits the longest delay even after a tunnel that lasted.
 		{"displaced after a minute", retryState{delay: 32 * s}, attemptEnd{lasted: time.Minute, displaced: true}, 60 * s, retryState{delay: 2 * s, displaced: 1}, false},
 		// Proves SPEC §5: two displacements in a row do not raise the alarm.
 		{"second displacement", retryState{delay: 4 * s, displaced: 1}, attemptEnd{displaced: true}, 60 * s, retryState{delay: 8 * s, displaced: 2}, false},
@@ -177,7 +177,7 @@ func TestReconnectAfterTunnelEnds(t *testing.T) {
 	f.stillRunning()
 }
 
-// Proves SPEC §4, §5: a portal that cannot reach red at the start keeps
+// Proves SPEC §4, §5: a machine that cannot reach red at the start keeps
 // trying, with a delay that doubles from the least to the longest, each wait
 // between half the delay and all of it, says the tunnel is down meanwhile,
 // and connects once red is there.
@@ -236,7 +236,7 @@ func TestStatementRefusedThenAccepted(t *testing.T) {
 	}
 }
 
-// Proves SPEC §10: a displaced portal counts the displacement, keeps the
+// Proves SPEC §10: a displaced machine counts the displacement, keeps the
 // count in its memory, reports it, and waits the longest delay before it
 // tries again.
 func TestDisplacedWaitsLongest(t *testing.T) {

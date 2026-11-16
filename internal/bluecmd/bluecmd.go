@@ -406,7 +406,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		ConfirmAfter: opts.ConfirmAfter,
 	})
 	if err != nil {
-		return fail(stderr, message(err, "the portal cannot start from this state directory"))
+		return fail(stderr, message(err, "the machine cannot start from this state directory"))
 	}
 	srv, err := control.Listen(control.Config{
 		Path:    *socket,
@@ -431,7 +431,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	// reached at the start or not, and whenever the tunnel ends; it returns
 	// an error only if it cannot run at all.
 	if err := b.Run(ctx); err != nil {
-		return fail(stderr, "the portal could not run")
+		return fail(stderr, "the machine could not run")
 	}
 	logger.Info("service stopped")
 	return exitOK
@@ -465,12 +465,12 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 }
 
 // ControlHandler is the handler `run` serves the control socket with, for
-// b: a portal run some other way (a test's) answers the program's commands
+// b: a machine run some other way (a test's) answers the program's commands
 // exactly as the service does.
 func ControlHandler(b *blue.Blue) control.Handler { return controlHandler(b) }
 
 // controlHandler answers the control socket's requests: names from the
-// portal's overview, for any caller the socket admits; link-new, link-list,
+// machine's overview, for any caller the socket admits; link-new, link-list,
 // link-revoke and link-revoke-all by blue's one rule of who may manage a
 // name's links, with the caller the kernel named; register and
 // register-cancel by blue's rules of a request, and map and unmap by its

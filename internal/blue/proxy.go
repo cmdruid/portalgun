@@ -101,7 +101,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	// Nothing here holds a place in MaxRequests: only forwarding does
 	// (forward), so that a browser that does not take blue's own answers
-	// cannot hold the portal's places with them.
+	// cannot hold the machine's places with them.
 	name, d, ok := h.p.route(r)
 	if !ok {
 		h.fwd.refuse(w, r, name, http.StatusMisdirectedRequest, bodyMisdirected, ruleMisdirected)
@@ -195,7 +195,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	h.forward(sw, r, t)
 }
 
-// forward forwards r to t, holding a place in the portal's MaxRequests
+// forward forwards r to t, holding a place in the machine's MaxRequests
 // from the moment blue decides to contact the service until the forwarding
 // ends: a WebSocket's place is held until it closes, and every place is
 // given back however the request ends, a panic (http.ErrAbortHandler)
@@ -425,7 +425,7 @@ type forwarder struct {
 	// Its zero value refuses every one.
 	sockets socketDialer
 	// ownerRefused, if set, is told of each request refused by that
-	// judgement, after it is answered (portal.ownerRefused: the alarms).
+	// judgement, after it is answered (machine.ownerRefused: the alarms).
 	ownerRefused func(name names.Name, reason string)
 	// slowLog keeps the refusals for a kernel too slow to answer about a
 	// socket to one log line every busyLogEvery.

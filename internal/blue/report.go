@@ -40,7 +40,7 @@ type reportInput struct {
 }
 
 // makeReport is the rule of what a report holds (SPEC §4, "blue signs its
-// reports"): the whole of the portal's state as in says it. What the portal
+// reports"): the whole of the machine's state as in says it. What the machine
 // has not accepted is absent; lists are empty, never nil. Nothing in it came
 // from red, a browser or the authority as free text: names come from the
 // grant, already checked, and error texts are blue's own fixed ones.
@@ -146,7 +146,7 @@ func mappedList(x *serveExtra) []grant.Mapped {
 	return out
 }
 
-// currentReport takes the portal's state as it now stands and makes a
+// currentReport takes the machine's state as it now stands and makes a
 // report of it. The grant it holds is the grant in force, not merely the
 // one last accepted: a grant that has expired, or that a restarted blue
 // could not read back, is not reported as held, so that `check` sees that

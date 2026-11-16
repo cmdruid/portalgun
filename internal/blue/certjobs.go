@@ -149,7 +149,7 @@ type nameJob struct {
 // library's delays from the start.
 //
 // Every start, the first or a restart, takes a place until the job's first
-// attempt ends: the three-at-once rule exists so that a portal that lost its
+// attempt ends: the three-at-once rule exists so that a machine that lost its
 // state does not ask for everything at once, and a tunnel coming back after
 // an outage, restarting every failing name, is the same burst. A restart
 // therefore waits its turn like a first start.
@@ -324,7 +324,7 @@ func (s *certJobs) restartChanged(reason string) {
 	s.admit()
 }
 
-// restartUrgent applies restartUrgent to every name kept. The portal's
+// restartUrgent applies restartUrgent to every name kept. The machine's
 // check loop calls it (through magic.tick) every Config.AlarmEvery, a minute
 // unless set otherwise, which is fine enough for a rule counted in hours.
 func (s *certJobs) restartUrgent() {

@@ -31,9 +31,9 @@ func TestChooseWildcardIssuer(t *testing.T) {
 		named, first, second string
 		want                 issuerChoice
 	}{
-		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the portal's first account, as before.
+		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the machine's first account, as before.
 		{"none named", "", first, second, issuerFirst},
-		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the portal's first account, as before.
+		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the machine's first account, as before.
 		{"none named, no second account", "", first, "", issuerFirst},
 		// Proves SPEC §6 ("The consumer's certificate"): the second account named is the second authority's.
 		{"second named", second, first, second, issuerSecond},
@@ -132,7 +132,7 @@ func (r *issuerRig) manageFor(s certSubject, until func() bool) {
 	<-done
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): with the grant naming the second account, the wildcard's order goes to the second authority and the static name's to the first; the configuration that issues it carries the second authority's directory as its only CA, retries included, its account key, the DNS challenge through the tunnel and the portal's certificate key.
+// Proves SPEC §6 ("The consumer's certificate"): with the grant naming the second account, the wildcard's order goes to the second authority and the static name's to the first; the configuration that issues it carries the second authority's directory as its only CA, retries included, its account key, the DNS challenge through the tunnel and the machine's certificate key.
 func TestWildcardOrderGoesToSecondAuthority(t *testing.T) {
 	r := newIssuerRig(t, true)
 	r.sendDoorGrant(secondAddr)
@@ -150,7 +150,7 @@ func TestWildcardOrderGoesToSecondAuthority(t *testing.T) {
 		t.Fatal("the second issuer's only challenge is not DNS through the tunnel")
 	}
 	if k, _ := r.m.wildCfg.KeySource.(keySource); k.key != r.p.keys.cert {
-		t.Fatal("the second issuer does not use the portal's certificate key")
+		t.Fatal("the second issuer does not use the machine's certificate key")
 	}
 	if r.m.configFor(wild) != r.m.wildCfg || r.m.configFor(nameSubject(mustName(t, "app.example.test"))) != r.m.cfg {
 		t.Fatal("the configurations chosen are not the second's for the wildcard and the first's for the static name")

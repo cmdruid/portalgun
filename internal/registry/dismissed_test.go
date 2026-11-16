@@ -69,7 +69,7 @@ func TestDismissRequest(t *testing.T) {
 	addBlue(t, r, "blue1", "red1")
 	addBlue(t, r, "blue2", "red1")
 	a, b := strings.Repeat("a", 32), strings.Repeat("0", 31)+"1"
-	// Proves SPEC §6: a request is dismissed by portal and identifier, twice is not an error, and what is remembered is listed in order.
+	// Proves SPEC §6: a request is dismissed by machine and identifier, twice is not an error, and what is remembered is listed in order.
 	for _, id := range []string{a, b, a} {
 		if err := r.DismissRequest("blue1", id, 10); err != nil {
 			t.Fatal(err)
@@ -78,11 +78,11 @@ func TestDismissRequest(t *testing.T) {
 	if got, err := r.DismissedRequests("blue1"); err != nil || !slices.Equal(got, []string{b, a}) {
 		t.Fatalf("%v %v", got, err)
 	}
-	// Proves SPEC §6: another portal's dismissals are its own.
+	// Proves SPEC §6: another machine's dismissals are its own.
 	if got, _ := r.DismissedRequests("blue2"); len(got) != 0 {
 		t.Fatalf("%v", got)
 	}
-	// Proves SPEC §6: an unknown portal is not found and an identifier of another form is invalid.
+	// Proves SPEC §6: an unknown machine is not found and an identifier of another form is invalid.
 	if err := r.DismissRequest("nosuch", a, 10); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestDismissRequest(t *testing.T) {
 	if _, err := r.DismissedRequests("nosuch"); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	// Proves SPEC §6: removing a portal removes its dismissals, and a portal of the same name added again starts with none.
+	// Proves SPEC §6: removing a machine removes its dismissals, and a machine of the same name added again starts with none.
 	if err := r.RemoveBlue("blue1", 20); err != nil {
 		t.Fatal(err)
 	}

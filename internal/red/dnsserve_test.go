@@ -124,7 +124,7 @@ func closedQuietly(t testing.TB, c net.Conn) bool {
 	return readTCP(t, c) == nil
 }
 
-// heldWith loads a wildcard and has its portal give red n values; it returns
+// heldWith loads a wildcard and has its machine give red n values; it returns
 // the listener's address.
 func (f *wildcardFixture) heldWith(t *testing.T, n int) string {
 	t.Helper()

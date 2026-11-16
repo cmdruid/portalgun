@@ -85,7 +85,7 @@ func (s *linkService) last(t *testing.T) seenRequest {
 	return s.seen[len(s.seen)-1]
 }
 
-// linkWorld is a blue portal serving linkHost as a link name and openHost
+// linkWorld is a blue serving linkHost as a link name and openHost
 // as an open one, from one service.
 type linkWorld struct {
 	*fixture

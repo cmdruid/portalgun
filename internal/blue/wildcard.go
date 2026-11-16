@@ -165,7 +165,7 @@ func certRoute(certNames []string) (wildcard bool, ok bool) {
 type issuerChoice int
 
 const (
-	// issuerFirst: the portal's own, first account, at the authority chosen
+	// issuerFirst: the machine's own, first account, at the authority chosen
 	// at init (magic.dnsCfg).
 	issuerFirst issuerChoice = iota
 	// issuerSecond: the second account, at the second authority

@@ -15,24 +15,24 @@ import (
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
-// portal is one live tunnel to a blue portal.
+// machine is one live tunnel to a blue.
 type portal struct {
 	key  signed.PublicKey
-	name string // the portal's name from its grant, for logs
+	name string // the machine's name from its grant, for logs
 	tun  *tunnel.Red
 
-	// wake asks the sender to bring the portal up to date; it holds at most
+	// wake asks the sender to bring the machine up to date; it holds at most
 	// one request.
 	wake chan struct{}
 
 	// Guarded by state.mu.
 	conns   map[*browserConn]struct{}
 	byName  map[names.Name]int // open connections for each name
-	formats []int              // from the portal's hello
+	formats []int              // from the machine's hello
 	values  []heldValue        // the challenge values held for its wildcard
 }
 
-// add and remove keep the portal's connections. The caller holds state.mu.
+// add and remove keep the machine's connections. The caller holds state.mu.
 func (pt *portal) add(c *browserConn) {
 	pt.conns[c] = struct{}{}
 	pt.byName[c.name]++
@@ -48,7 +48,7 @@ func (pt *portal) remove(c *browserConn) {
 	}
 }
 
-// kick asks the portal's sender to send whatever changed.
+// kick asks the machine's sender to send whatever changed.
 func (pt *portal) kick() {
 	select {
 	case pt.wake <- struct{}{}:
@@ -56,7 +56,7 @@ func (pt *portal) kick() {
 	}
 }
 
-// runTunnel completes a blue portal's tunnel on conn and serves it until it
+// runTunnel completes a blue's tunnel on conn and serves it until it
 // ends.
 //
 // The connection counts, in pl, toward the tunnel handshakes until the tunnel
@@ -109,11 +109,11 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	s.mu.Unlock()
 	if !ok {
 		_ = tun.Close()
-		s.log.Info("tunnel refused: portal left the file", "client", logClient)
+		s.log.Info("tunnel refused: machine left the file", "client", logClient)
 		return
 	}
 	if old != nil {
-		s.log.Info("tunnel replaced by a new one from the same portal", "portal", pt.name, "client", logClient)
+		s.log.Info("tunnel replaced by a new one from the same machine", "portal", pt.name, "client", logClient)
 		// The old tunnel is told, and closed, on a goroutine of its own:
 		// a slow or stalled old tunnel never holds up the new one.
 		srv.spawn(func() { displace(srv.ctx, old.tun) })
@@ -154,7 +154,7 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 }
 
 // displaceWait is the most time red gives a displaced tunnel: to take the
-// displaced message and, as a blue portal does on reading it, to close the
+// displaced message and, as a blue does on reading it, to close the
 // tunnel itself. Then red closes it anyway.
 const displaceWait = time.Second
 
@@ -193,9 +193,9 @@ func (s *state) changed(key signed.PublicKey) {
 	}
 }
 
-// sender brings the portal up to date whenever it is woken: the statement
+// sender brings the machine up to date whenever it is woken: the statement
 // first if it changed, then the grant if it changed. sent is the statement
-// tunnel.Accept sent. Only the sender sends, so what the portal receives is
+// tunnel.Accept sent. Only the sender sends, so what the machine receives is
 // always in the order the files were loaded.
 func (s *state) sender(pt *portal, sent []byte) {
 	var sentGrant []byte
@@ -225,10 +225,10 @@ func (s *state) sender(pt *portal, sent []byte) {
 	}
 }
 
-// send sends m to the portal within SendTimeout. A send that fails or is not
-// done in time closes the tunnel, and send returns false: a portal that
+// send sends m to the machine within SendTimeout. A send that fails or is not
+// done in time closes the tunnel, and send returns false: a machine that
 // keeps its tunnel alive but takes nothing must not stall every later
-// update. The portal reconnects and is sent what is current then.
+// update. The machine reconnects and is sent what is current then.
 func (s *state) send(pt *portal, m tunnel.Message) bool {
 	return s.sendBy(pt, func(ctx context.Context) error { return pt.tun.Send(ctx, m) })
 }
@@ -245,14 +245,14 @@ func (s *state) sendBy(pt *portal, send func(context.Context) error) bool {
 	}
 	_ = pt.tun.Close()
 	if errors.Is(err, context.DeadlineExceeded) {
-		s.log.Info("tunnel closed: the portal did not take an update in time", "portal", pt.name)
+		s.log.Info("tunnel closed: the machine did not take an update in time", "portal", pt.name)
 	}
 	return false
 }
 
-// receiver reads the portal's control messages until the tunnel ends. The
+// receiver reads the machine's control messages until the tunnel ends. The
 // tunnel bounds each message; red keeps one hello's formats and one report,
-// each replacing the last, so nothing the portal sends grows red's memory.
+// each replacing the last, so nothing the machine sends grows red's memory.
 func (s *state) receiver(pt *portal) {
 	for {
 		m, err := pt.tun.Receive(context.Background())
@@ -267,7 +267,7 @@ func (s *state) receiver(pt *portal) {
 			s.mu.Unlock()
 		case tunnel.TypeChallenge:
 			if s.challengeValue(pt, m.Value) {
-				s.log.Warn("tunnel closed: a challenge from a portal with no wildcard", "portal", pt.name)
+				s.log.Warn("tunnel closed: a challenge from a machine with no wildcard", "portal", pt.name)
 				_ = pt.tun.Close()
 				return
 			}
@@ -275,13 +275,13 @@ func (s *state) receiver(pt *portal) {
 			s.withdrawValue(pt, m.Value)
 		case tunnel.TypeReport:
 			if !reportFrom(m.Envelope, pt.key) {
-				s.log.Warn("report refused: it is not the portal's own", "portal", pt.name)
+				s.log.Warn("report refused: it is not the machine's own", "portal", pt.name)
 				continue
 			}
 			report := bytes.Clone(m.Envelope)
 			kept := false
 			s.mu.Lock()
-			// Only the portal's live tunnel, and only while the portal is
+			// Only the machine's live tunnel, and only while the machine is
 			// in the file, keeps a report: the newest replaces the last.
 			if n := s.notes[pt.key]; n != nil && s.portals[pt.key] == pt {
 				n.report = report

@@ -115,7 +115,7 @@ func worstSize(t testing.TB, n int) int {
 	return len(canonical(r))
 }
 
-// Proves SPEC §8 ("The most names a portal holds"): the largest valid report
+// Proves SPEC §8 ("The most names a machine holds"): the largest valid report
 // for a grant of MaxNames static names and 256 random names, every name and
 // field at its largest, fits in nine tenths of MaxReport, and MaxNames is the
 // largest round number (a multiple of 10) for which it does.
@@ -142,7 +142,7 @@ func TestWorstReportFitsAtMaxNames(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8 ("The most names a portal holds"): a grant holds at most
+// Proves SPEC §8 ("The most names a machine holds"): a grant holds at most
 // MaxNames static and fixed entries; one more is refused with a fixed text.
 func TestGrantMaxNames(t *testing.T) {
 	g := worstGrant(t, MaxNames)

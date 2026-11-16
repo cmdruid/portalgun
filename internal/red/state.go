@@ -22,10 +22,10 @@ const (
 	defaultSendTimeout  = 10 * time.Second
 )
 
-// state is a red portal: its configuration, the file in force, and the
+// state is a red: its configuration, the file in force, and the
 // tunnels and browser connections it holds.
 //
-// Locking: mu guards file and portals, and each portal's conns, byName and
+// Locking: mu guards file and machines, and each machine's conns, byName and
 // its other fields marked so. It is held only to look up or change these,
 // never while sending, copying bytes or closing a connection. loadMu
 // serialises Load, so that two files are never compared against each other
@@ -42,8 +42,8 @@ type state struct {
 
 	mu      sync.Mutex
 	file    *file                        // nil until the first Load
-	portals map[signed.PublicKey]*portal // the live tunnel of each portal
-	notes   map[signed.PublicKey]*note   // what red notes of each portal in the file
+	portals map[signed.PublicKey]*portal // the live tunnel of each machine
+	notes   map[signed.PublicKey]*note   // what red notes of each machine in the file
 	serving int                          // calls of Serve now running
 
 	// dnsMu guards dns, and is taken before mu. dns is the listener while it
@@ -71,8 +71,8 @@ type state struct {
 // file is a pushed file in force.
 type file struct {
 	statement []byte                            // the statement's envelope
-	grants    map[signed.PublicKey]*portalGrant // by portal key
-	// routes maps each name to the portal key of the first grant in the
+	grants    map[signed.PublicKey]*portalGrant // by machine key
+	// routes maps each name to the machine key of the first grant in the
 	// file that covers it. Grant.Lookup on that grant has the last word.
 	routes map[names.Name]signed.PublicKey
 	// challenges maps each wildcard's challenge name, fully qualified and in
@@ -246,7 +246,7 @@ func (s *state) install(p *grant.Pushed) {
 	s.file = nf
 	for key, pt := range s.portals {
 		// A challenge value is kept only for the wildcard it was taken
-		// for: a portal whose grant no longer holds it, or holds another,
+		// for: a machine whose grant no longer holds it, or holds another,
 		// loses what it had.
 		if pg := nf.grants[key]; pg == nil || pg.grant.Wildcard == "" || old.grantOf(key) == nil || old.grantOf(key).grant.Wildcard != pg.grant.Wildcard {
 			pt.values = nil
@@ -254,7 +254,7 @@ func (s *state) install(p *grant.Pushed) {
 	}
 	for key := range s.notes {
 		if nf.grants[key] == nil {
-			delete(s.notes, key) // a portal that leaves the file takes its notes with it
+			delete(s.notes, key) // a machine that leaves the file takes its notes with it
 		}
 	}
 	for key, pt := range s.portals {
@@ -263,8 +263,8 @@ func (s *state) install(p *grant.Pushed) {
 			tunnels = append(tunnels, pt)
 			continue
 		}
-		// The portal's sender compares with what it last sent, so a
-		// portal whose grant and statement are unchanged is sent nothing.
+		// The machine's sender compares with what it last sent, so a
+		// machine whose grant and statement are unchanged is sent nothing.
 		kicks = append(kicks, pt)
 		for c := range pt.conns {
 			if _, ok := pg.grant.Lookup(c.name); !ok {
@@ -275,7 +275,7 @@ func (s *state) install(p *grant.Pushed) {
 	s.mu.Unlock()
 
 	for _, pt := range tunnels {
-		s.log.Info("portal removed from the file; closing its tunnel", "portal", pt.name)
+		s.log.Info("machine removed from the file; closing its tunnel", "portal", pt.name)
 		_ = pt.tun.Close()
 	}
 	for _, c := range victims {
@@ -328,7 +328,7 @@ func grantReason(err error) string {
 	return "refused"
 }
 
-// statementAndGrant returns what portal key should hold now: the statement
+// statementAndGrant returns what machine key should hold now: the statement
 // in force and its grant's envelope, or false if it has no grant.
 func (s *state) statementAndGrant(key signed.PublicKey) ([]byte, []byte, bool) {
 	s.mu.Lock()
@@ -343,7 +343,7 @@ func (s *state) statementAndGrant(key signed.PublicKey) ([]byte, []byte, bool) {
 	return s.file.statement, pg.envelope, true
 }
 
-// known reports whether key is the portal key of a grant in force.
+// known reports whether key is the machine key of a grant in force.
 func (s *state) known(key signed.PublicKey) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

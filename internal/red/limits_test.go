@@ -96,7 +96,7 @@ func (f *fixture) waitLog(s string) {
 	testutil.Eventually(f.t, within, "the log line", func() bool { return strings.Contains(f.log.String(), s) })
 }
 
-// limitsFixture is red with two portals, alpha (app, web) and beta (other),
+// limitsFixture is red with two machines, alpha (app, web) and beta (other),
 // both connected with echo blues.
 func limitsFixture(t *testing.T, cfg func(*Config)) *fixture {
 	f := newFixture(t, fixtureOpts{config: cfg})
@@ -126,8 +126,8 @@ func TestConnectionLimits(t *testing.T) {
 		{"source", limitSource, func(c *Config) { c.MaxPerSource = 2 },
 			[]conn{{"127.0.0.1", "app"}, {"127.0.0.1", "web"}},
 			conn{"127.0.0.1", "other"}, []conn{{"127.0.0.2", "app"}}},
-		// Proves SPEC §11: red passes at most 1000 connections for one blue portal, and closes the next with nothing sent.
-		{"portal", limitPortal, func(c *Config) { c.MaxPerPortal = 2 },
+		// Proves SPEC §11: red passes at most 1000 connections for one blue, and closes the next with nothing sent.
+		{"machine", limitPortal, func(c *Config) { c.MaxPerPortal = 2 },
 			[]conn{{"127.0.0.1", "app"}, {"127.0.0.2", "web"}},
 			conn{"127.0.0.3", "app"}, []conn{{"127.0.0.3", "other"}}},
 		// Proves SPEC §11: red passes at most 200 connections for one name, and closes the next with nothing sent.
@@ -167,7 +167,7 @@ func TestConnectionLimits(t *testing.T) {
 
 // Proves SPEC §11: a name whose ordinary connections are at its limit still
 // passes challenge handshakes, eight at a time, which count toward neither
-// the name's, the name-and-source's nor the portal's limit; a ninth closes
+// the name's, the name-and-source's nor the machine's limit; a ninth closes
 // the name's oldest, and another name's are its own.
 func TestChallengeHandshakesCountApart(t *testing.T) {
 	f := limitsFixture(t, func(c *Config) { c.MaxPerPortal, c.MaxPerName, c.MaxPerNameSource = 2, 2, 1 })
@@ -189,7 +189,7 @@ func TestChallengeHandshakesCountApart(t *testing.T) {
 	f.waitTotal(2 + 8 + 1)
 }
 
-// Proves SPEC §11: a blue portal's tunnel, once up, holds no place in the
+// Proves SPEC §11: a blue's tunnel, once up, holds no place in the
 // total.
 func TestTunnelHoldsNoPlace(t *testing.T) {
 	f := limitsFixture(t, func(c *Config) { c.MaxConns, c.Reserve = 3, 1 })
@@ -201,8 +201,8 @@ func TestTunnelHoldsNoPlace(t *testing.T) {
 	f.refusedFrom("127.0.0.3", "web."+zone)
 }
 
-// Proves SPEC §11: a blue portal can connect while browser connections fill
-// its portal's and its name's limits.
+// Proves SPEC §11: a blue can connect while browser connections fill
+// its machine's and its name's limits.
 func TestTunnelPassesFullPortal(t *testing.T) {
 	f := newFixture(t, fixtureOpts{config: func(c *Config) { c.MaxPerPortal, c.MaxPerName = 1, 1 }})
 	p := newPortal(t, "alpha")
@@ -212,10 +212,10 @@ func TestTunnelPassesFullPortal(t *testing.T) {
 	old := f.echoFrom("127.0.0.2", "app."+zone)
 	f.refusedFrom("127.0.0.3", "app."+zone)
 
-	// A second tunnel from the same portal replaces the first, which takes
+	// A second tunnel from the same machine replaces the first, which takes
 	// its browser connections with it.
 	if _, err := f.dialBlue(p, nil); err != nil {
-		t.Fatalf("the portal could not connect: %v", err)
+		t.Fatalf("the machine could not connect: %v", err)
 	}
 	expectClosed(t, old)
 	f.waitTotal(0)
@@ -223,7 +223,7 @@ func TestTunnelPassesFullPortal(t *testing.T) {
 }
 
 // Proves SPEC §11: a source's hundred counts its browsers' connections, not
-// a tunnel in its handshake: a portal that shares an address with a hundred
+// a tunnel in its handshake: a machine that shares an address with a hundred
 // visitors can still be heard.
 func TestTunnelPassesFullSource(t *testing.T) {
 	f := newFixture(t, fixtureOpts{config: func(c *Config) { c.MaxPerSource = 2 }})
@@ -240,7 +240,7 @@ func TestTunnelPassesFullSource(t *testing.T) {
 }
 
 // Proves SPEC §11: with browsers' connections at their ceiling and the
-// waiting room full of silent connections, a blue portal's tunnel comes up:
+// waiting room full of silent connections, a blue's tunnel comes up:
 // its connection closes the one that has waited longest, and then leaves the
 // total.
 func TestTunnelPassesFullHouse(t *testing.T) {
@@ -275,7 +275,7 @@ func TestTunnelPassesFullHouse(t *testing.T) {
 
 // Proves SPEC §11: red's counts return to zero once every connection has
 // ended, whatever ended it: a hello too slow, a bad hello, a name no grant
-// holds, a portal offline, a limit, a client gone, a grant removing the
+// holds, a machine offline, a limit, a client gone, a grant removing the
 // name, a tunnel replaced, red stopping.
 func TestCountsReturnToZero(t *testing.T) {
 	f := newFixture(t, fixtureOpts{helloTimeout: 300 * time.Millisecond, config: func(c *Config) {

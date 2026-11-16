@@ -19,7 +19,7 @@ const (
 	mapNotAllowed  = "this account may not do that: only the wildcard's account maps its random names, and root and the service's own account may only unmap them"
 	mapNotRandom   = "that name is not a random name of this portal"
 	mapOutside     = "that port is outside the block of ports granted for the random names"
-	mapOtherName   = "another name of this portal already leads to that port"
+	mapOtherName   = "another name of this machine already leads to that port"
 	mapPortNotMine = "only the wildcard's account, when its service takes connections on that port, can map a random name to it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's"
 	mapNotSaved    = "the service could not save the mapping, so none was made"
 	unmapNotSaved  = "the mapping has ended, but the service could not save that: it would come back if the service restarted, and the service has raised its alarm"
@@ -48,7 +48,7 @@ func mapRefusal(reason string, unmap bool) string {
 }
 
 // cmdMap is `portal-blue map <random-name> <port>`, which serves a random
-// name of the portal's wildcard on a port of this account's service.
+// name of the machine's wildcard on a port of this account's service.
 func cmdMap(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("map")
 	socket := fl.String("socket", DefaultSocket, "")

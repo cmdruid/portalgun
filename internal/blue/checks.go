@@ -20,7 +20,7 @@ var (
 
 	errGrantOpen   = errors.New("blue: grant does not open under the admin key")
 	errGrantParse  = errors.New("blue: grant does not parse")
-	errGrantPortal = errors.New("blue: grant is for another portal key")
+	errGrantPortal = errors.New("blue: grant is for another machine key")
 	errGrantTunnel = errors.New("blue: grant names another tunnel")
 )
 
@@ -54,7 +54,7 @@ func checkStatement(envelope []byte, redKey, admin signed.PublicKey, tunnel name
 }
 
 // checkGrant is the whole of blue's judgement of a grant (SPEC §4): it opens
-// as a Grant under admin, parses, carries portal, blue's own key, names
+// as a Grant under admin, parses, carries machine, blue's own key, names
 // tunnel, and passes grant.AcceptGrant against held, the grant blue last
 // accepted, at now, blue's time. It returns the grant, what to remember of
 // it, and its serial number, which is set whenever the payload parsed,

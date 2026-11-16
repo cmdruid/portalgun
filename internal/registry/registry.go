@@ -1,5 +1,5 @@
 // Package registry is the admin's registry: one SQLite file that holds
-// everything the admin host knows about the red portals, the blue portals,
+// everything the admin host knows about the red gateways, the blue machines,
 // their names, who held each name, what the admin has signed and what it last
 // pushed (SPEC §4 "Administration on the admin host", §7, §9).
 //
@@ -26,9 +26,9 @@
 //
 // # Push state
 //
-// Each red portal has a pending flag. Every method that changes what the file
+// Each red has a pending flag. Every method that changes what the file
 // pushed to that red would contain sets it, in the same transaction: adding,
-// removing or re-pairing one of its blue portals, activating a name or
+// removing or re-pairing one of its blue machines, activating a name or
 // removing an active name of one of them, and replacing the red's tunnel key.
 // A newly added red is pending too. Only RecordPush with the outcome
 // OutcomeAccepted clears it.
@@ -59,18 +59,18 @@ const SchemaVersion = 8
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
 var (
-	// ErrNotFound: the red portal, blue portal or name asked for is not
+	// ErrNotFound: the red, blue or name asked for is not
 	// registered.
 	ErrNotFound = errors.New("registry: not found")
 	// ErrExists: the thing is already registered, or would collide with one
 	// that is. Wrapped with a fixed text that says which rule.
 	ErrExists = errors.New("registry: already exists")
-	// ErrInUse: a red portal that still has blue portals cannot be removed.
+	// ErrInUse: a red that still has blue machines cannot be removed.
 	ErrInUse = errors.New("registry: still in use")
 	// ErrInvalid: an argument breaks a rule. Always wrapped with a fixed text
 	// that names the rule.
 	ErrInvalid = errors.New("registry: invalid")
-	// ErrHeldBack: the name was held by another portal and has not been
+	// ErrHeldBack: the name was held by another machine and has not been
 	// released (SPEC §5 "Held back"); see AddName and Release.
 	ErrHeldBack = errors.New("registry: name is held back")
 	// ErrClockBehind: the caller's time is earlier than the newest signing
@@ -291,7 +291,7 @@ CREATE TABLE check_memory (
 
 // migrateV2toV3 takes a version-2 file to version 3: the registry remembers,
 // for each name, the highest generation it ever gave it, in a table that the
-// removal of a name or of its portal does not touch. The generations of the
+// removal of a name or of its machine does not touch. The generations of the
 // link names that exist seed the memory.
 const migrateV2toV3 = `
 CREATE TABLE name_generation (
@@ -302,7 +302,7 @@ INSERT INTO name_generation(name, highest) SELECT name, generation FROM name WHE
 `
 
 // migrateV3toV4 takes a version-3 file to version 4: the registry remembers
-// which requests of a blue portal's account the admin dismissed, by portal and
+// which requests of a blue's account the admin dismissed, by machine and
 // identifier.
 const migrateV3toV4 = `
 CREATE TABLE dismissed_request (
@@ -314,7 +314,7 @@ CREATE TABLE dismissed_request (
 `
 
 // migrateV4toV5 takes a version-4 file to version 5: the registry remembers
-// every request of a blue portal's account that the admin has seen, by portal
+// every request of a blue's account that the admin has seen, by machine
 // and identifier, with the hash of its content and whether `request list`
 // showed it.
 const migrateV4toV5 = `
@@ -359,10 +359,10 @@ ALTER TABLE name ADD COLUMN key_generation INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE name_generation ADD COLUMN highest_key INTEGER NOT NULL DEFAULT 0;
 `
 
-// migrateV7toV8 takes a version-7 file to version 8: a blue portal's wildcard
+// migrateV7toV8 takes a version-7 file to version 8: a blue's wildcard
 // may be issued by an authority of its own under an account of its own, each
-// recorded beside the portal's first pair. Both are empty until set, and an
-// empty one means the wildcard uses the portal's own authority and account.
+// recorded beside the machine's first pair. Both are empty until set, and an
+// empty one means the wildcard uses the machine's own authority and account.
 const migrateV7toV8 = `
 ALTER TABLE blue ADD COLUMN wildcard_authority TEXT NOT NULL DEFAULT '';
 ALTER TABLE blue ADD COLUMN wildcard_account TEXT NOT NULL DEFAULT '';

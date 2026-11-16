@@ -213,7 +213,7 @@ const (
 func keyAdmits(inFlight, max int) bool { return inFlight < max }
 
 // keyAdmission counts the requests by key in flight for each name of a
-// portal (SPEC §6, K-38). A name's count is forgotten when it falls to 0,
+// machine (SPEC §6, K-38). A name's count is forgotten when it falls to 0,
 // so that only names with a request in flight are held.
 type keyAdmission struct {
 	mu    sync.Mutex

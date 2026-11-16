@@ -69,9 +69,9 @@ func TestAddWildcardRules(t *testing.T) {
 		w.Dest.Kind != DestNone || w.Blue != "blue1" || w.BlockFirst != 0 {
 		t.Fatalf("%+v %v", w, err)
 	}
-	// Proves SPEC §8: a portal holds at most one wildcard.
+	// Proves SPEC §8: a machine holds at most one wildcard.
 	bad(ErrExists, "*.more.example.test", "blue1", wAcct)
-	// Proves SPEC §8: a wildcard is registered once, whichever portal asks.
+	// Proves SPEC §8: a wildcard is registered once, whichever machine asks.
 	bad(ErrExists, wName, "blue2", wAcct)
 	// Proves SPEC §8: a wildcard's label and a static name are never the same word, in either order.
 	if err := r.AddName("shop.example.test", "blue2", grant.ModeOpen, 8080, nil, 10); err != nil {
@@ -187,14 +187,14 @@ func TestPortBlockAndPorts(t *testing.T) {
 	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 5005, nil, 10); err != nil {
 		t.Fatal(err)
 	}
-	// Proves SPEC §8: a block holds no port that another entry of the same portal leads to.
+	// Proves SPEC §8: a block holds no port that another entry of the same machine leads to.
 	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 5000, 5009, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("%v", err)
 	}
 	if err := r.AddWildcard(wName, "blue1", wAcct, rndNames(1, 1), 5010, 5019, 10); err != nil {
 		t.Fatal(err)
 	}
-	// Proves SPEC §8: no later name of the portal may take a port inside the block.
+	// Proves SPEC §8: no later name of the machine may take a port inside the block.
 	if err := r.AddName("two.example.test", "blue1", grant.ModeOpen, 5015, nil, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("static: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestAddFixedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, err := r.GetName("x.apps.example.test")
-	// Proves SPEC §8: a fixed name has the wildcard's portal, no account of its own, a port and a mode, and is pending with its wildcard.
+	// Proves SPEC §8: a fixed name has the wildcard's machine, no account of its own, a port and a mode, and is pending with its wildcard.
 	if err != nil || n.Kind != KindFixed || n.Blue != "blue1" || n.Account != nil || n.Port != 8080 ||
 		n.Dest != (Dest{Kind: DestPort, Value: "8080"}) || n.State != StatePending || n.Generation == 0 {
 		t.Fatalf("%+v %v", n, err)
@@ -336,7 +336,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if ok, err := r.HeldBack(wName); err != nil || !ok {
 		t.Fatalf("%v %v", ok, err)
 	}
-	// Proves SPEC §8: a held wildcard can be added again only to the portal that held it.
+	// Proves SPEC §8: a held wildcard can be added again only to the machine that held it.
 	if err := r.AddWildcard(wName, "blue2", wAcct, nil, 0, 0, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatalf("%v", err)
 	}

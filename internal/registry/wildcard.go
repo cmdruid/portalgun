@@ -65,18 +65,18 @@ func CheckFixedWith(name string, o NameOptions) error {
 
 // sameOwner reports whether a and b are the same owner: both none, or both
 // the same account by name and number.
-// CheckNamesHeld is the rule of how many static and fixed names a portal may
+// CheckNamesHeld is the rule of how many static and fixed names a machine may
 // hold: held is how many it holds now, and one more is refused when that
-// would be more than grant.MaxNames (SPEC §8, "The most names a portal
+// would be more than grant.MaxNames (SPEC §8, "The most names a machine
 // holds"). It is pure.
 func CheckNamesHeld(held int) error {
 	if held >= grant.MaxNames {
-		return invalid(fmt.Sprintf("this portal already holds the most names a portal may (%d)", grant.MaxNames))
+		return invalid(fmt.Sprintf("this machine already holds the most names a machine may (%d)", grant.MaxNames))
 	}
 	return nil
 }
 
-// namesHeld counts the static and fixed names of the blue portal, in any
+// namesHeld counts the static and fixed names of the blue, in any
 // state: each is, or will be, an entry of its grant.
 func (t *tx) namesHeld(blue string) (int, error) {
 	var n int
@@ -88,8 +88,8 @@ func (t *tx) namesHeld(blue string) (int, error) {
 	return n, nil
 }
 
-// checkRoomFor refuses a new static or fixed name of the blue portal if it
-// already holds the most a portal may.
+// checkRoomFor refuses a new static or fixed name of the blue if it
+// already holds the most a machine may.
 func (t *tx) checkRoomFor(blue string) error {
 	n, err := t.namesHeld(blue)
 	if err != nil {
@@ -113,7 +113,7 @@ func (t *tx) setPendingOfBlue(blue string) error {
 	return t.setPending(red)
 }
 
-// wildcardOf returns the wildcard of blue portal blue, and whether it has
+// wildcardOf returns the wildcard of blue blue, and whether it has
 // one.
 func (t *tx) wildcardOf(blue string) (Name, bool, error) {
 	w, err := scanName(t.row(`SELECT `+nameCols+` FROM name WHERE blue = ? AND kind = ?`, blue, string(KindWildcard)))
@@ -124,7 +124,7 @@ func (t *tx) wildcardOf(blue string) (Name, bool, error) {
 }
 
 // freeOfWildcard refuses a static name that is the label of a wildcard, or of
-// a wildcard held back from blue portal b: a wildcard's label and a static
+// a wildcard held back from blue b: a wildcard's label and a static
 // name can never be the same word.
 func (t *tx) freeOfWildcard(name string, b Blue) error {
 	w := "*." + name
@@ -144,7 +144,7 @@ func (t *tx) freeOfWildcard(name string, b Blue) error {
 }
 
 // portOutsideBlock refuses a port inside the port block of the random names
-// of blue portal blue.
+// of blue blue.
 func (t *tx) portOutsideBlock(blue string, port int) error {
 	ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind = ? AND block_first > 0 AND ? BETWEEN block_first AND block_last`,
 		blue, string(KindWildcard), port)
@@ -152,13 +152,13 @@ func (t *tx) portOutsideBlock(blue string, port int) error {
 		return err
 	}
 	if ok {
-		return invalid("a port inside the port block of the portal's random names cannot be used")
+		return invalid("a port inside the port block of the machine's random names cannot be used")
 	}
 	return nil
 }
 
 // destFree applies the rules of one destination among the names of blue
-// portal blue, for a new static or fixed name of kind newKind, with options o
+// machine blue, for a new static or fixed name of kind newKind, with options o
 // and owner owner (a fixed name's owner is its wildcard's account): another
 // name that leads to the same port or socket must have the same owner (SPEC §8,
 // "Several names may lead to one destination only when they have the same
@@ -197,7 +197,7 @@ func (t *tx) destFree(blue string, o NameOptions, owner *grant.Account, newKind 
 		})
 }
 
-// CheckSharedDest is the rule of two names of one portal that lead to one
+// CheckSharedDest is the rule of two names of one machine that lead to one
 // destination: they have the same owner (the same account, or both none),
 // except that two static names may share one when either has no account; and
 // they are both open or both not open. It returns nil or ErrInvalid wrapped
@@ -205,10 +205,10 @@ func (t *tx) destFree(blue string, o NameOptions, owner *grant.Account, newKind 
 func CheckSharedDest(kindA Kind, modeA grant.Mode, accA *grant.Account, kindB Kind, modeB grant.Mode, accB *grant.Account) error {
 	if kindA == KindStatic && kindB == KindStatic {
 		if accA != nil && accB != nil && *accA != *accB {
-			return invalid("another name of this portal with another account leads to this destination")
+			return invalid("another name of this machine with another account leads to this destination")
 		}
 	} else if !sameOwner(accA, accB) {
-		return invalid("another name of this portal with another account leads to this destination")
+		return invalid("another name of this machine with another account leads to this destination")
 	}
 	if (modeA == grant.ModeOpen) != (modeB == grant.ModeOpen) {
 		return invalid("an open name and a name that is not open cannot lead to one destination")
@@ -216,7 +216,7 @@ func CheckSharedDest(kindA Kind, modeA grant.Mode, accA *grant.Account, kindB Ki
 	return nil
 }
 
-// AddWildcard registers the wildcard name, "*.<label>.<zone>", for blue portal
+// AddWildcard registers the wildcard name, "*.<label>.<zone>", for blue
 // blue, as pending at time at, with account as the one account that owns
 // every name under it. With random names (full names, each "<label of
 // names.RandomNameLen random characters>.<label>.<zone>") it adds them as
@@ -224,11 +224,11 @@ func CheckSharedDest(kindA Kind, modeA grant.Mode, accA *grant.Account, kindB Ki
 // transaction.
 //
 // Refused: ErrInvalid for a name that is not "*." then exactly one label
-// under the zone of the blue portal's red portal, a reserved label, an
+// under the zone of the blue's red, a reserved label, an
 // account that breaks SPEC §6, or random names that break AddRandom's rules;
-// ErrNotFound if the blue portal is not registered; ErrExists if the wildcard
-// is registered, the portal has one, or the label is a name's; ErrHeldBack
-// if the wildcard, or the label as a static name, was held by another portal
+// ErrNotFound if the blue is not registered; ErrExists if the wildcard
+// is registered, the machine has one, or the label is a name's; ErrHeldBack
+// if the wildcard, or the label as a static name, was held by another machine
 // and has not been released.
 func (r *Registry) AddWildcard(name, blue string, account grant.Account, random []string, first, last int, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -252,15 +252,15 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 		}
 		rest, ok := strings.CutPrefix(name, "*.")
 		if !ok {
-			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+			return invalid("a wildcard is *. and one label directly under its gateway's zone")
 		}
 		n, err := names.Parse(rest)
 		if err != nil {
-			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+			return invalid("a wildcard is *. and one label directly under its gateway's zone")
 		}
 		labels, ok := n.Below(zone)
 		if !ok || len(labels) != 1 {
-			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+			return invalid("a wildcard is *. and one label directly under its gateway's zone")
 		}
 		if names.Reserved(labels[0]) {
 			return invalid("a reserved label cannot be a wildcard's")
@@ -281,7 +281,7 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 			if err != nil {
 				return err
 			}
-			return exists("a portal holds at most one wildcard")
+			return exists("a machine holds at most one wildcard")
 		}
 		for _, held := range []string{name, rest} {
 			if h, err := t.heldBackFrom(held, b); err != nil || h {
@@ -315,16 +315,16 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 	})
 }
 
-// AddRandom adds random names to the wildcard of blue portal blue, in the
+// AddRandom adds random names to the wildcard of blue blue, in the
 // state of the wildcard (so they are active at once if it is). Each is a full
 // name, one label under the wildcard, made of names.RandomNameLen characters
 // of the random alphabet. The port block first to last, which CheckBlock
 // accepts, must be the one the wildcard has, or the wildcard has none yet; 0
 // and 0 stand for the block it has. The block holds no port that another
-// name of the portal leads to. A wildcard has at most grant.MaxRandomNames
+// name of the machine leads to. A wildcard has at most grant.MaxRandomNames
 // random names.
 //
-// ErrInvalid for a broken rule; ErrNotFound if the blue portal is not
+// ErrInvalid for a broken rule; ErrNotFound if the blue is not
 // registered; ErrExists if a name is registered.
 func (r *Registry) AddRandom(blue string, random []string, first, last int, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -340,7 +340,7 @@ func (r *Registry) AddRandom(blue string, random []string, first, last int, at i
 			return err
 		}
 		if !has {
-			return invalid("the portal has no wildcard")
+			return invalid("the machine has no wildcard")
 		}
 		if b.OwnAuthority() {
 			return invalid(ownAuthorityRule)
@@ -379,7 +379,7 @@ func (t *tx) addRandom(w Name, random []string, first, last int, at int64) error
 		if err != nil {
 			return err
 		}
-		return invalid("a port block holds a port that another name of this portal leads to")
+		return invalid("a port block holds a port that another name of this machine leads to")
 	}
 	suffix := "." + strings.TrimPrefix(w.Name, "*.")
 	seen := map[string]bool{}
@@ -422,7 +422,7 @@ func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) er
 
 // AddFixedWith registers a fixed name, "<label>.<wildcard label>.<zone>",
 // under the registered wildcard it stands under, as pending at time at, or
-// active if the wildcard is. It belongs to the wildcard's portal and account,
+// active if the wildcard is. It belongs to the wildcard's machine and account,
 // and has none of its own. Its generations are given as AddNameWith gives
 // them.
 //
@@ -499,7 +499,7 @@ func (r *Registry) WildcardFor(name string) (Name, error) {
 	return w, nil
 }
 
-// GetWildcard returns the wildcard of blue portal blue, or ErrNotFound if it
+// GetWildcard returns the wildcard of blue blue, or ErrNotFound if it
 // has none or is not registered.
 func (r *Registry) GetWildcard(blue string) (Name, error) {
 	var out Name

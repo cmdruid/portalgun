@@ -127,7 +127,7 @@ func TestHandshakeRefusals(t *testing.T) {
 			cfg.VerifyConnection = nil
 			return tls.Server(c, cfg).Handshake()
 		}},
-		// Proves SPEC §10: blue must present a certificate carrying its portal key.
+		// Proves SPEC §10: blue must present a certificate carrying its machine key.
 		{name: "blue presents no certificate", client: func(c net.Conn) error {
 			return tlsClient(c, blueID, func(cfg *tls.Config) {
 				cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &tls.Certificate{}, nil }
@@ -198,7 +198,7 @@ func TestProofOfPossession(t *testing.T) {
 	})
 }
 
-// Proves SPEC §10: red closes the connection to a portal whose key is in no
+// Proves SPEC §10: red closes the connection to a machine whose key is in no
 // grant, and sends it nothing after the handshake.
 func TestUnknownPortal(t *testing.T) {
 	blueID := newID(t)
@@ -216,7 +216,7 @@ func TestUnknownPortal(t *testing.T) {
 		t.Fatalf("got %v, want ErrUnknownPortal", err)
 	}
 	if len(after) != 0 {
-		t.Fatalf("red sent %d bytes to an unknown portal", len(after))
+		t.Fatalf("red sent %d bytes to an unknown machine", len(after))
 	}
 	_ = readErr
 }
@@ -225,7 +225,7 @@ func TestUnknownPortal(t *testing.T) {
 func TestKeysLearned(t *testing.T) {
 	p := newPair(t, pairOpts{cfg: fastConfig()})
 	if p.red.PortalKey() != p.blueID.Public() {
-		t.Fatal("red learned the wrong portal key")
+		t.Fatal("red learned the wrong machine key")
 	}
 	if p.blue.RedKey() != p.redID.Public() {
 		t.Fatal("blue learned the wrong red key")

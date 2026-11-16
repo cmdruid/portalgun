@@ -391,7 +391,7 @@ func TestRunServesControlSocket(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: a portal started before red can be reached does not exit:
+// Proves SPEC §4: a machine started before red can be reached does not exit:
 // it keeps trying until it is stopped, and serves `names`, with the tunnel
 // down, meanwhile.
 func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {

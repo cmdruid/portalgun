@@ -10,19 +10,19 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// Red is a red portal, the public host that takes the pushed file.
+// Red is a red, the public host that takes the pushed file.
 type Red struct {
-	// Name is one label, unique among red portals.
+	// Name is one label, unique among red gateways.
 	Name string
-	// Zone is the zone the red portal serves, at least two labels. No red's
+	// Zone is the zone the red serves, at least two labels. No red's
 	// zone equals, lies under or lies above another's (SPEC §4 "More than
-	// one portal": a name lies in exactly one zone).
+	// one machine": a name lies in exactly one zone).
 	Zone string
 	// Destination is the SSH destination: 1 to 255 printable ASCII bytes,
 	// no space, not beginning with a hyphen.
 	Destination string
 	// TunnelKey is red's Ed25519 key as signed.PublicKey.String; unique
-	// among red portals.
+	// among red gateways.
 	TunnelKey string
 	// Formats are the grant formats red last said it supports: one, or two
 	// that follow each other. It is [1] until a push is accepted, and again
@@ -102,13 +102,13 @@ func (t *tx) setPending(red string) error {
 	return err
 }
 
-// AddRed registers a red portal. It is pending (nothing has been pushed to
+// AddRed registers a red. It is pending (nothing has been pushed to
 // it) and its formats are [1].
 //
 // Refused: ErrInvalid for a name that is not one label (names.ValidLabel),
 // a zone that is not a valid name of at least two labels, a bad destination or
 // a bad tunnel key; ErrExists if the name or the tunnel key is registered, or
-// if the zone equals, lies under or lies above the zone of another red portal.
+// if the zone equals, lies under or lies above the zone of another red.
 //
 // A red added this way has no recorded name servers or DS records and Added is
 // 0; see AddSignedRed.
@@ -116,7 +116,7 @@ func (r *Registry) AddRed(name, zone, destination, tunnelKey string) error {
 	return r.addRed(name, zone, destination, tunnelKey, nil, nil, 0)
 }
 
-// AddSignedRed registers a red portal as AddRed does, with every rule of
+// AddSignedRed registers a red as AddRed does, with every rule of
 // AddRed, and records the zone's name servers and DS records and the time it
 // was added (Red.Added). at is Unix seconds above zero. nameServers is 1 to
 // 16 valid names (names.Parse), none twice; ds is 1 to 16 texts of 1 to 200
@@ -183,7 +183,7 @@ func encodeList(l []string) string {
 }
 
 // SetZoneRecords replaces the recorded name servers and DS records of red
-// portal red, for a later re-check, with the rules of AddSignedRed. It does
+// machine red, for a later re-check, with the rules of AddSignedRed. It does
 // not set the pending flag. ErrNotFound if red is not registered.
 func (r *Registry) SetZoneRecords(red string, nameServers, ds []string) error {
 	ns, dss, err := checkZoneRecords(nameServers, ds)
@@ -209,13 +209,13 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 			if err != nil {
 				return err
 			}
-			return exists("a red portal of this name is registered")
+			return exists("a gateway of this name is registered")
 		}
 		if ok, err := t.has(`SELECT 1 FROM red WHERE tunnel_key = ?`, key); err != nil || ok {
 			if err != nil {
 				return err
 			}
-			return exists("a red portal has this tunnel key")
+			return exists("a gateway has this tunnel key")
 		}
 		var zones []string
 		err := t.scanAll(`SELECT zone FROM red`, nil, func(rs *sql.Rows) error {
@@ -237,7 +237,7 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 			_, under := z.Below(o)
 			_, above := o.Below(z)
 			if z == o || under || above {
-				return exists("a zone may not equal, lie under or lie above another red portal's zone")
+				return exists("a zone may not equal, lie under or lie above another gateway's zone")
 			}
 		}
 		_, err = t.exec(`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added) VALUES(?,?,?,?,?,1,?,?,?)`,
@@ -248,7 +248,7 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 
 func checkRed(name, zone, destination, tunnelKey string) (names.Name, string, error) {
 	if !names.ValidLabel(name) {
-		return names.Name{}, "", invalid("a red portal's name is one label in canonical form")
+		return names.Name{}, "", invalid("a gateway's name is one label in canonical form")
 	}
 	z, err := names.Parse(zone)
 	if err != nil || len(z.Labels()) < 2 {
@@ -264,7 +264,7 @@ func checkRed(name, zone, destination, tunnelKey string) (names.Name, string, er
 	return z, key, nil
 }
 
-// GetRed returns the red portal of that name, or ErrNotFound.
+// GetRed returns the red of that name, or ErrNotFound.
 func (r *Registry) GetRed(name string) (Red, error) {
 	var out Red
 	err := r.do(false, func(t *tx) (err error) {
@@ -274,7 +274,7 @@ func (r *Registry) GetRed(name string) (Red, error) {
 	return out, err
 }
 
-// ListReds returns every red portal, ascending by name.
+// ListReds returns every red, ascending by name.
 func (r *Registry) ListReds() ([]Red, error) {
 	var out []Red
 	err := r.do(false, func(t *tx) error {
@@ -287,9 +287,9 @@ func (r *Registry) ListReds() ([]Red, error) {
 	return out, err
 }
 
-// RemoveRed removes a red portal, what is recorded of its pushes and the
+// RemoveRed removes a red, what is recorded of its pushes and the
 // statements issued for it. A red
-// portal that still has blue portals is refused with ErrInUse; ErrNotFound if
+// machine that still has blue machines is refused with ErrInUse; ErrNotFound if
 // there is none of that name.
 func (r *Registry) RemoveRed(name string) error {
 	return r.do(true, func(t *tx) error {
@@ -312,13 +312,13 @@ func (r *Registry) RemoveRed(name string) error {
 }
 
 // ReplaceRedHost replaces the tunnel key and the SSH destination of a red
-// portal, for a host that has been rebuilt (SPEC §4). The red becomes
+// machine, for a host that has been rebuilt (SPEC §4). The red becomes
 // pending, and its formats go back to [1]: what the old host stated says
 // nothing about the new one. The statement of the last accepted push is
 // forgotten (GetPush's Statement and StatementSigned become zero): the host
 // set up again holds none, and the next push names none (SPEC §10, "a push
 // says what it replaces"). The record of the last attempt is kept. The new
-// key must not belong to another red portal (ErrExists); it may equal the
+// key must not belong to another red (ErrExists); it may equal the
 // red's own.
 func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 	if !validDestination(destination) {
@@ -336,7 +336,7 @@ func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 			if err != nil {
 				return err
 			}
-			return exists("another red portal has this tunnel key")
+			return exists("another gateway has this tunnel key")
 		}
 		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ?, formats = ?,
 			push_stmt_serial = 0, push_stmt_hash = '', push_stmt_signed = 0 WHERE name = ?`,

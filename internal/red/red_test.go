@@ -20,8 +20,8 @@ import (
 )
 
 // Proves SPEC §4: red reads the server name and pipes the untouched bytes to
-// the blue portal granted that name, which ends TLS; the browser's address
-// reaches the portal.
+// the blue granted that name, which ends TLS; the browser's address
+// reaches the machine.
 func TestGrantedNameReachesPortal(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")
@@ -43,15 +43,15 @@ func TestGrantedNameReachesPortal(t *testing.T) {
 	select {
 	case got := <-b.addrs:
 		if got != want {
-			t.Fatalf("portal was told %v, want %v", got, want)
+			t.Fatalf("machine was told %v, want %v", got, want)
 		}
 	case <-time.After(within):
-		t.Fatal("no address at the portal")
+		t.Fatal("no address at the machine")
 	}
 }
 
-// Proves SPEC §4: each name goes to the portal granted it, and never to
-// another portal.
+// Proves SPEC §4: each name goes to the machine granted it, and never to
+// another machine.
 func TestTwoPortals(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
@@ -85,7 +85,7 @@ func TestCapitalsLowered(t *testing.T) {
 }
 
 // Proves SPEC §11: the certificate-challenge handshake for a granted name
-// reaches its portal like any other connection for the name.
+// reaches its machine like any other connection for the name.
 func TestACMEChallengeRouted(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")
@@ -100,7 +100,7 @@ func TestACMEChallengeRouted(t *testing.T) {
 
 // Proves SPEC §4, §5, §10: a connection is dropped, with nothing sent to it,
 // when its hello is not a TLS hello, names no server or no valid name, names
-// one no connected portal holds, or asks for the tunnel as a browser.
+// one no connected machine holds, or asks for the tunnel as a browser.
 func TestRefused(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")
@@ -139,8 +139,8 @@ func TestRefused(t *testing.T) {
 		{"ungranted", rawHello(t, "other."+zone, nil)},
 		// Proves SPEC §5: a name under a wildcard that is not provisioned is dropped.
 		{"unprovisioned under wildcard", rawHello(t, "zzz.w."+zone, nil)},
-		// Proves SPEC §10: a name whose portal has no tunnel is dropped.
-		{"portal not connected", rawHello(t, "idle."+zone, nil)},
+		// Proves SPEC §10: a name whose machine has no tunnel is dropped.
+		{"machine not connected", rawHello(t, "idle."+zone, nil)},
 		// Proves SPEC §10: a browser asking for the tunnel's name is dropped.
 		{"tunnel name, no protocol", rawHello(t, tunnelHost, nil)},
 		// Proves SPEC §10: the tunnel's name with another protocol is dropped.
@@ -156,7 +156,7 @@ func TestRefused(t *testing.T) {
 	}
 	f.t = t
 	if b.streams() != 1 {
-		t.Fatalf("portal was given %d streams; want only the routed one", b.streams())
+		t.Fatalf("machine was given %d streams; want only the routed one", b.streams())
 	}
 }
 
@@ -180,7 +180,7 @@ func TestHelloTimeout(t *testing.T) {
 	expectRefused(t, c2)
 }
 
-// Proves SPEC §10: a portal whose key is in a grant is sent the statement
+// Proves SPEC §10: a machine whose key is in a grant is sent the statement
 // first and then its grant, byte for byte; a key in no grant is refused;
 // Connected follows the tunnel.
 func TestTunnel(t *testing.T) {
@@ -201,7 +201,7 @@ func TestTunnel(t *testing.T) {
 	}
 	m := b.next(t)
 	if m.Type != tunnel.TypeGrant || !bytes.Equal(m.Envelope, g) {
-		t.Fatal("second message is not the portal's grant byte for byte")
+		t.Fatal("second message is not the machine's grant byte for byte")
 	}
 
 	if _, err := f.dialBlue(stranger, nil); err == nil {
@@ -212,7 +212,7 @@ func TestTunnel(t *testing.T) {
 	}
 
 	b.close()
-	testutil.Eventually(t, within, "portal disconnected", func() bool { return !f.r.Connected(p.pub) })
+	testutil.Eventually(t, within, "machine disconnected", func() bool { return !f.r.Connected(p.pub) })
 }
 
 // Proves SPEC §10: a second tunnel from the same key replaces the first,
@@ -241,7 +241,7 @@ func TestTunnelReplaced(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5: when a second tunnel arrives from a portal's key, red sends
+// Proves SPEC §5: when a second tunnel arrives from a machine's key, red sends
 // the first one a displaced message, and closes it only after that.
 func TestDisplacedToldBeforeClosed(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
@@ -303,7 +303,7 @@ func TestStalledOldTunnelDoesNotDelayNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stalled.Close()
-	testutil.Eventually(t, within, "portal connected", func() bool { return f.r.Connected(p.pub) })
+	testutil.Eventually(t, within, "machine connected", func() bool { return f.r.Connected(p.pub) })
 
 	start := time.Now()
 	second := f.mustBlue(p, nil)
@@ -342,7 +342,7 @@ func TestTunnelEnds(t *testing.T) {
 	b.close()
 	expectClosed(t, c1)
 	expectClosed(t, c2)
-	testutil.Eventually(t, within, "portal disconnected", func() bool { return !f.r.Connected(p.pub) })
+	testutil.Eventually(t, within, "machine disconnected", func() bool { return !f.r.Connected(p.pub) })
 	f.sendRefused(rawHello(t, "app."+zone, nil))
 
 	f.mustBlue(p, nil)
@@ -396,12 +396,12 @@ func TestLoadOneBadGrant(t *testing.T) {
 	f.mustBlue(pb, nil)
 	f.echoConn("web." + zone)
 	if _, err := f.dialBlue(pa, nil); err == nil {
-		t.Fatal("portal of the left-out grant set up a tunnel")
+		t.Fatal("machine of the left-out grant set up a tunnel")
 	}
 }
 
-// Proves SPEC §10: red sends a portal its grant and statement whenever they
-// change, and nothing to a portal whose grant did not change.
+// Proves SPEC §10: red sends a machine its grant and statement whenever they
+// change, and nothing to a machine whose grant did not change.
 func TestLoadSendsChanges(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
@@ -428,7 +428,7 @@ func TestLoadSendsChanges(t *testing.T) {
 		t.Fatal("beta was sent something other than its new grant")
 	}
 
-	// A new statement goes to every connected portal, before any grant.
+	// A new statement goes to every connected machine, before any grant.
 	st2 := f.goodStatement(2)
 	ga3 := f.grantFor(pa, 3, "app."+zone)
 	f.load(st2, ga3, gb2)
@@ -443,7 +443,7 @@ func TestLoadSendsChanges(t *testing.T) {
 	}
 }
 
-// Proves SPEC §10: a tunnel whose portal is no longer in the file is closed.
+// Proves SPEC §10: a tunnel whose machine is no longer in the file is closed.
 func TestLoadRemovesPortal(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
@@ -458,18 +458,18 @@ func TestLoadRemovesPortal(t *testing.T) {
 	select {
 	case <-ba.b.Done():
 	case <-time.After(within):
-		t.Fatal("removed portal's tunnel not closed")
+		t.Fatal("removed machine's tunnel not closed")
 	}
 	expectClosed(t, c)
-	testutil.Eventually(t, within, "portal disconnected", func() bool { return !f.r.Connected(pa.pub) })
+	testutil.Eventually(t, within, "machine disconnected", func() bool { return !f.r.Connected(pa.pub) })
 	if !f.r.Connected(pb.pub) {
-		t.Fatal("other portal disconnected")
+		t.Fatal("other machine disconnected")
 	}
 	f.sendRefused(rawHello(t, "app."+zone, nil))
 }
 
 // Proves SPEC §10: when a grant removes a name, red closes its connections
-// and refuses new ones; the portal's other names are untouched.
+// and refuses new ones; the machine's other names are untouched.
 func TestLoadRemovesName(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")
@@ -563,7 +563,7 @@ func TestSlowBrowser(t *testing.T) {
 	if _, err := slow.Write(rawHello(t, "app."+zone, nil)); err != nil {
 		t.Fatal(err)
 	}
-	testutil.Eventually(t, within, "portal wrote megabytes to the slow browser", func() bool {
+	testutil.Eventually(t, within, "machine wrote megabytes to the slow browser", func() bool {
 		return flooded.Load() >= 2<<20
 	})
 	start := time.Now()

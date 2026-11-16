@@ -245,7 +245,7 @@ func TestStoredGrantChecked(t *testing.T) {
 		{"other admin", func(u *unit, env []byte) []byte {
 			return grantFor(u.t, newAdmin(u.t), u.keys.Portal, 10, nil, nil)
 		}},
-		// Proves SPEC §4: a stored grant for another portal's key is ignored, even with the hash the memory records.
+		// Proves SPEC §4: a stored grant for another machine's key is ignored, even with the hash the memory records.
 		{"other key", func(u *unit, env []byte) []byte {
 			other := grantFor(u.t, u.admin, newRedID(u.t).Public(), 10, nil, nil)
 			m, err := readMemory(u.dir)
@@ -318,7 +318,7 @@ func TestStoredGrantExpired(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9 "Blue's alarm, exactly": a portal restarted with its grant fresh raises no grant-overdue alarm, however old its state.
+// Proves SPEC §9 "Blue's alarm, exactly": a machine restarted with its grant fresh raises no grant-overdue alarm, however old its state.
 func TestRestartRaisesNoOverdue(t *testing.T) {
 	s := newSameRed(t)
 	old := memory{StateCreated: time.Now().Unix() - 9*86400}

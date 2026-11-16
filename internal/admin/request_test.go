@@ -47,10 +47,10 @@ func TestJudgeRequest(t *testing.T) {
 		{"link", with(func(q *grant.Request) { q.Mode = grant.ModeLink }), false, ""},
 		// Proves SPEC §6: a name in another zone is not valid.
 		{"other zone", with(func(q *grant.Request) { q.Name = "a.example.org" }), false,
-			"a name is exactly one label directly under its red portal's zone"},
+			"a name is exactly one label directly under its gateway's zone"},
 		// Proves SPEC §6: two labels under the zone are not valid.
 		{"two labels", with(func(q *grant.Request) { q.Name = "a.b.example.test" }), false,
-			"a name is exactly one label directly under its red portal's zone"},
+			"a name is exactly one label directly under its gateway's zone"},
 		// Proves SPEC §6: a reserved label is not valid.
 		{"reserved", with(func(q *grant.Request) { q.Name = "tunnel.example.test" }), false,
 			"a reserved label cannot be a name"},
@@ -90,7 +90,7 @@ func TestJudgeRequestHeldBack(t *testing.T) {
 		f    requestFacts
 		want string
 	}{
-		// Proves SPEC §5 and §6: a name held back from the asking portal is not valid, in the registry's own words.
+		// Proves SPEC §5 and §6: a name held back from the asking machine is not valid, in the registry's own words.
 		{good, requestFacts{Zone: testZone, HeldBack: true, Now: judgeNow}, "name is held back"},
 		// Proves SPEC §6: a request that breaks a rule of a name is said to break it before being held back.
 		{bad, requestFacts{Zone: testZone, HeldBack: true, Now: judgeNow}, "a port is 1 to 65535"},
@@ -103,7 +103,7 @@ func TestJudgeRequestHeldBack(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5 and §6: request list marks a request for a name held back from the asking portal, and request approve refuses it with the same reason and changes nothing, while the portal that held the name may still be given it.
+// Proves SPEC §5 and §6: request list marks a request for a name held back from the asking machine, and request approve refuses it with the same reason and changes nothing, while the machine that held the name may still be given it.
 func TestRequestHeldBackName(t *testing.T) {
 	w := newWorld(t)
 	w.must(0, "name", "rm", "app.example.test")
@@ -159,7 +159,7 @@ func TestRequestLineDisplayRule(t *testing.T) {
 	}
 }
 
-// requestWorld is a world whose portal b1 reports requests.
+// requestWorld is a world whose machine b1 reports requests.
 func requestWorld(t *testing.T) (*world, []grant.Request) {
 	t.Helper()
 	w := newWorld(t)
@@ -187,7 +187,7 @@ func (w *world) again(mut func(r *grant.Report)) {
 func TestRequestList(t *testing.T) {
 	w, reqs := requestWorld(t)
 	made := func(i int) string { return "made " + rfc3339(reqs[i].Made) }
-	scope := "a name is exactly one label directly under its red portal's zone"
+	scope := "a name is exactly one label directly under its gateway's zone"
 	want := []string{
 		"b1\t" + reqID(1) + "\topen1.example.test\t8080\topen\tsvc:1001\t" + made(0),
 		"b1\t" + reqID(2) + "\tlink1.example.test\t8081\tlink\tweb:1002\t" + made(1),
@@ -218,7 +218,7 @@ func TestRequestList(t *testing.T) {
 	}
 	// Dismissing twice is not an error.
 	w.must(0, "request", "dismiss", "b1", reqID(1))
-	// Proves SPEC §9: a portal whose newest report holds no requests shows nothing and exits 0.
+	// Proves SPEC §9: a machine whose newest report holds no requests shows nothing and exits 0.
 	w.again(nil)
 	if r := w.must(0, "request", "list"); r.out != "" || r.err != "" {
 		t.Fatalf("%q %q", r.out, r.err)
@@ -261,7 +261,7 @@ func TestRequestApprove(t *testing.T) {
 			}
 			w.must(0, "request", "list")
 			got := w.must(0, "request", "approve", "b1", reqID(row.id))
-			// The same values by name add, in a second fixture whose portal b1 is paired alike.
+			// The same values by name add, in a second fixture whose machine b1 is paired alike.
 			w2 := newWorld(t)
 			want := w2.must(0, "name", "add", row.name, "--blue", "b1", "--mode", string(q.Mode),
 				"--port", itoa(int64(q.Port)), "--account", row.acct)
@@ -321,7 +321,7 @@ func TestRequestApprove(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: request approve refuses, with a fixed sentence and exit 1, a request that is not valid, one the newest report does not hold and a portal that is not registered, and changes nothing.
+// Proves SPEC §9: request approve refuses, with a fixed sentence and exit 1, a request that is not valid, one the newest report does not hold and a machine that is not registered, and changes nothing.
 func TestRequestApproveRefusals(t *testing.T) {
 	w, _ := requestWorld(t)
 	w.must(0, "request", "list")
@@ -330,13 +330,13 @@ func TestRequestApproveRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"b1", reqID(3)}, "refused: the request is not valid: a name is exactly one label directly under its red portal's zone"},
-		{[]string{"b1", reqID(4)}, "refused: the request is not valid: a name is exactly one label directly under its red portal's zone"},
+		{[]string{"b1", reqID(3)}, "refused: the request is not valid: a name is exactly one label directly under its gateway's zone"},
+		{[]string{"b1", reqID(4)}, "refused: the request is not valid: a name is exactly one label directly under its gateway's zone"},
 		{[]string{"b1", reqID(5)}, "refused: the request is not valid: a reserved label cannot be a name"},
 		{[]string{"b1", reqID(6)}, "refused: the request is not valid: the name exists"},
 		{[]string{"b1", reqID(7)}, "refused: the request is not valid: " + acctReason},
-		{[]string{"b1", reqID(15)}, "refused: the portal's newest report holds no such request"},
-		{[]string{"nosuch", reqID(1)}, "refused: that blue portal is not registered"},
+		{[]string{"b1", reqID(15)}, "refused: the machine's newest report holds no such request"},
+		{[]string{"nosuch", reqID(1)}, "refused: that machine is not registered"},
 	} {
 		r := w.must(1, append([]string{"request", "approve"}, row.args...)...)
 		if r.out != "" || r.err != "portalgun: "+row.want+"\n" {
@@ -353,7 +353,7 @@ func TestRequestApproveRefusals(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a portal with no report, or one whose report does not verify, shows nothing and approves nothing, and a dismissal of one of its requests is refused as well.
+// Proves SPEC §9: a machine with no report, or one whose report does not verify, shows nothing and approves nothing, and a dismissal of one of its requests is refused as well.
 func TestRequestUnverifiedReports(t *testing.T) {
 	other := func(t *testing.T) signed.Signer {
 		_, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -373,7 +373,7 @@ func TestRequestUnverifiedReports(t *testing.T) {
 		{"no report", func(t *testing.T, w *world) []byte { return nil }},
 		{"payload altered", func(t *testing.T, w *world) []byte { return tamper(t, w.entries["b1"].report) }},
 		{"other key", func(t *testing.T, w *world) []byte { return w.seal(w.report(w.keys["b1"], hold), other(t)) }},
-		{"other portal's report", func(t *testing.T, w *world) []byte {
+		{"other machine's report", func(t *testing.T, w *world) []byte {
 			return w.seal(w.report(w.keys["b2"], hold), w.keys["b2"].signer)
 		}},
 	}
@@ -387,7 +387,7 @@ func TestRequestUnverifiedReports(t *testing.T) {
 			}
 			for _, verb := range []string{"approve", "dismiss"} {
 				r := w.must(1, "request", verb, "b1", reqID(1))
-				if r.out != "" || r.err != "portalgun: refused: the portal has no valid report\n" {
+				if r.out != "" || r.err != "portalgun: refused: the machine has no valid report\n" {
 					t.Fatalf("%s: %q %q", verb, r.out, r.err)
 				}
 			}
@@ -409,13 +409,13 @@ func TestRequestDismissThenApprove(t *testing.T) {
 	if r := w.must(0, "request", "approve", "b1", reqID(1)); !strings.Contains(r.out, "Add these two records:") {
 		t.Fatalf("%q", r.out)
 	}
-	if r := w.must(1, "request", "dismiss", "b1", reqID(14)); r.err != "portalgun: refused: the portal's newest report holds no such request\n" {
+	if r := w.must(1, "request", "dismiss", "b1", reqID(14)); r.err != "portalgun: refused: the machine's newest report holds no such request\n" {
 		t.Fatalf("%q", r.err)
 	}
-	if r := w.must(1, "request", "dismiss", "nosuch", reqID(1)); r.err != "portalgun: refused: that blue portal is not registered\n" {
+	if r := w.must(1, "request", "dismiss", "nosuch", reqID(1)); r.err != "portalgun: refused: that machine is not registered\n" {
 		t.Fatalf("%q", r.err)
 	}
-	// Proves SPEC §9: removing a portal removes its dismissals.
+	// Proves SPEC §9: removing a machine removes its dismissals.
 	w.must(0, "blue", "rm", "b1")
 	w.withReg(func(r *registry.Registry) {
 		if _, err := r.DismissedRequests("b1"); err == nil {
@@ -450,8 +450,8 @@ func TestRequestUsage(t *testing.T) {
 
 const (
 	wantNotReadNow = "portalgun: refused: the public host could not be read back just now; a request is approved only from a report read at that moment\n"
-	wantNotNewest  = "portalgun: refused: the portal's report read just now is not its newest; a request is approved only from its newest report\n"
-	wantReportOld  = "portalgun: refused: the portal's report is more than an hour old\n"
+	wantNotNewest  = "portalgun: refused: the machine's report read just now is not its newest; a request is approved only from its newest report\n"
+	wantReportOld  = "portalgun: refused: the machine's report is more than an hour old\n"
 	wantLapsed     = "portalgun: refused: the request has lapsed; the account must ask again\n"
 )
 
@@ -478,7 +478,7 @@ func TestRequestApproveHostUnreadable(t *testing.T) {
 	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
 	w.statusErr, w.raw = nil, []byte("garbage")
 	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
-	// Proves SPEC §6: a portal red has no report for, or one whose relayed report does not verify, approves nothing either.
+	// Proves SPEC §6: a machine red has no report for, or one whose relayed report does not verify, approves nothing either.
 	w.raw = nil
 	w.entries["b1"].report = nil
 	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
@@ -486,7 +486,7 @@ func TestRequestApproveHostUnreadable(t *testing.T) {
 	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
 }
 
-// Proves SPEC §6: when the public host relays the portal's report from before the account withdrew its request, request approve refuses and changes nothing: forty days on the report is too old, and as soon as the admin has seen the newer report the old one is not the newest.
+// Proves SPEC §6: when the public host relays the machine's report from before the account withdrew its request, request approve refuses and changes nothing: forty days on the report is too old, and as soon as the admin has seen the newer report the old one is not the newest.
 func TestRequestApproveWithdrawnReport(t *testing.T) {
 	// The reviewer's case: the admin never saw the withdrawal.
 	w, _ := requestWorld(t)
@@ -611,9 +611,9 @@ func TestApproveRefusal(t *testing.T) {
 		{"failed", readFailed, fresh, notRead},
 		// Proves SPEC §6: a public host that gave no usable status approves nothing.
 		{"unusable", readUnusable, fresh, notRead},
-		// Proves SPEC §6: a portal red has no entry for approves nothing.
+		// Proves SPEC §6: a machine red has no entry for approves nothing.
 		{"no entry", readOK, with(func(p *portalRead) { p.entry = nil }), notRead},
-		// Proves SPEC §6: a portal whose entry relays no report approves nothing.
+		// Proves SPEC §6: a machine whose entry relays no report approves nothing.
 		{"no relayed report", readOK, with(func(p *portalRead) { p.entry = &push.PortalStatus{} }), notRead},
 		// Proves SPEC §6: a relayed report that does not verify approves nothing.
 		{"bad", readOK, with(func(p *portalRead) { p.relayBad, p.relayCurrent = true, false }), notRead},
@@ -638,7 +638,7 @@ const (
 	wantListFirst    = "portalgun: refused: run request list first; a request is approved as it was listed\n"
 )
 
-// Proves SPEC §6: when the portal's next report carries an identifier request list showed with other content (another port and account), request list marks it, and request approve and request dismiss refuse it and change nothing.
+// Proves SPEC §6: when the machine's next report carries an identifier request list showed with other content (another port and account), request list marks it, and request approve and request dismiss refuse it and change nothing.
 func TestRequestIDReusedAfterList(t *testing.T) {
 	w, reqs := requestWorld(t)
 	w.must(0, "request", "list")

@@ -128,7 +128,7 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 
 	hasLine := func(out, kind, name string) string {
 		for _, l := range strings.Split(out, "\n") {
-			if strings.HasPrefix(l, "portal private: "+kind+" "+name+":") {
+			if strings.HasPrefix(l, "machine private: "+kind+" "+name+":") {
 				return l
 			}
 		}
@@ -144,7 +144,7 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 		return out
 	}
 	// Proves SPEC §8: the admin sees which names a portal serves and from where, and which are mapped.
-	wantServes := "portal private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort) + ", owner " + strconv.Itoa(svcUID)
+	wantServes := "machine private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort) + ", owner " + strconv.Itoa(svcUID)
 	statusWait("status to show the fixed name served", func(o string) bool { return strings.Contains(o, wantServes) })
 
 	// From now on the kernel is played as a real one answers about a
@@ -153,7 +153,7 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 	// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a map succeeds though the service accepts blue's connection only after blue's first questions, and the mapping is kept.
 	k.unaccepted.Store(3)
 	blueRun("map", wnRandA, strconv.Itoa(port))
-	wantMaps := "portal private: maps " + wnRandA + ": port " + strconv.Itoa(port) + ", owner svc (" + strconv.Itoa(svcUID) + ")"
+	wantMaps := "machine private: maps " + wnRandA + ": port " + strconv.Itoa(port) + ", owner svc (" + strconv.Itoa(svcUID) + ")"
 	out = statusWait("status to show the mapped name", func(o string) bool { return strings.Contains(o, wantMaps) })
 	if hasLine(out, "maps", wnRandB) != "" {
 		t.Errorf("status shows an unmapped random name as mapped:\n%s", out)

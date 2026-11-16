@@ -56,7 +56,7 @@ func (f *fixture) sibling(dir string) *fixture {
 	return &fixture{t: f.t, dir: dir, clk: f.clk, res: f.res, tr: f.tr, red: f.red, adminKey: f.adminKey}
 }
 
-// portalsInRed returns the names of the portals in the file red holds.
+// portalsInRed returns the names of the machines in the file red holds.
 func (f *fixture) portalsInRed() []string {
 	f.t.Helper()
 	var out []string
@@ -142,7 +142,7 @@ func TestRestoredRegistryCannotPush(t *testing.T) {
 	// over: what the restored registry says, b among it, is what red holds.
 	r = restored.runIn("take over\n", "push", "--take-over", "r1")
 	if r.code != exitOK || !strings.Contains(r.out, "red r1: accepted") ||
-		!strings.Contains(r.out, "Portals and names removed since a backup of this registry was taken would come back.") {
+		!strings.Contains(r.out, "Machines and names removed since a backup of this registry was taken would come back.") {
 		t.Fatalf("take over: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	if got := f.portalsInRed(); !slices.Equal(got, []string{"a", "b"}) {

@@ -256,7 +256,7 @@ func TestRefusedByRed(t *testing.T) {
 	})
 }
 
-// Proves SPEC §9: a grant red leaves out is reported by portal name and its reason word.
+// Proves SPEC §9: a grant red leaves out is reported by machine name and its reason word.
 func TestLeftOutReported(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -270,7 +270,7 @@ func TestLeftOutReported(t *testing.T) {
 		return a.Marshal()
 	})
 	r := f.must(0, "push")
-	if !strings.Contains(r.out, "portal b2 was left out by red: name-held") || strings.Contains(r.out, "portal b1") {
+	if !strings.Contains(r.out, "machine b2 was left out by red: name-held") || strings.Contains(r.out, "machine b1") {
 		t.Fatalf("%q", r.out)
 	}
 	f.withReg(func(reg *registry.Registry) {
@@ -571,7 +571,7 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4 "after a restore": removing a portal or a name prints the record to remove and says a backup is due, and the push follows.
+// Proves SPEC §4 "after a restore": removing a machine or a name prints the record to remove and says a backup is due, and the push follows.
 func TestRemovals(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -689,7 +689,7 @@ func TestNameAddLink(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: with several red portals, push sends each and reports each separately.
+// Proves SPEC §9: with several red gateways, push sends each and reports each separately.
 func TestPushNamedAndAll(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)

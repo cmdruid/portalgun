@@ -120,7 +120,7 @@ func TestNameAddKeyUsage(t *testing.T) {
 		{"ttl without key", append(slices.Clone(base), "--mode", "link", "--port", "80", "--key-max-ttl", "1h")},
 		{"ttl spelling", append(append(slices.Clone(base), "--mode", "key", "--port", "80", "--key-max-ttl", "soon"), key...)},
 		{"door with a name", []string{"name", "add", "k.example.test", "--door", "--blue", "b1", "--mode", "open", "--port", "80"}},
-		{"door without a portal", []string{"name", "add", "--door", "--mode", "open", "--port", "80"}},
+		{"door without a machine", []string{"name", "add", "--door", "--mode", "open", "--port", "80"}},
 	} {
 		if r := f.run(row.args...); r.code != exitUsage {
 			t.Errorf("%s: exit %d %q %q", row.name, r.code, r.out, r.err)
@@ -150,7 +150,7 @@ func TestNameAddKeyRefusals(t *testing.T) {
 	}
 	add(0, append([]string{"a.example.test", "--blue", "b1", "--mode", "key", "--socket", "app", "--account", "svc:1001"}, key...)...)
 	r = add(1, append([]string{"b.example.test", "--blue", "b1", "--mode", "key", "--socket", "app", "--account", "other:1002"}, key...)...)
-	if !strings.Contains(r.err, "another name of this portal with another account") {
+	if !strings.Contains(r.err, "another name of this machine with another account") {
 		t.Fatalf("%q", r.err)
 	}
 	r = add(1, "c.example.test", "--blue", "b1", "--mode", "open", "--socket", "app")
@@ -184,7 +184,7 @@ func checkApprove(f *fixture, name string, port int) error {
 	return err
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-54, K-55: a door's label is made by the admin, 26 random characters of the alphabet under the wildcard, printed on a line of its own, marked in the list and in the grant, and two runs give two names; a portal with no wildcard is refused.
+// Proves SPEC §6 ("Proposed for phase K") K-54, K-55: a door's label is made by the admin, 26 random characters of the alphabet under the wildcard, printed on a line of its own, marked in the list and in the grant, and two runs give two names; a machine with no wildcard is refused.
 func TestNameAddDoor(t *testing.T) {
 	f := keyFixture(t)
 	f.addBlue("b2")
@@ -241,7 +241,7 @@ func TestKeyRevokeAll(t *testing.T) {
 	f.clk.Advance(time.Minute)
 	start := f.pushedEntry("lk.example.test")
 	r := f.must(0, "key", "revoke", "--all", "lk.example.test")
-	if !strings.Contains(r.out, "every key of lk.example.test ends when the portal receives the grant") {
+	if !strings.Contains(r.out, "every key of lk.example.test ends when the machine receives the grant") {
 		t.Fatalf("%q", r.out)
 	}
 	after := f.pushedEntry("lk.example.test")
@@ -328,10 +328,10 @@ func TestStatusSocketAndKeys(t *testing.T) {
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
 	for _, want := range []string{
-		"portal b1: serves a.example.test: socket app, owner 1001\n",
-		"portal b1: serves b.example.test: port 9090\n",
-		"portal b1: a.example.test: links 2, sessions 1, keys 3\n",
-		"portal b1: l.example.test: links 1, sessions 0\n",
+		"machine b1: serves a.example.test: socket app, owner 1001\n",
+		"machine b1: serves b.example.test: port 9090\n",
+		"machine b1: a.example.test: links 2, sessions 1, keys 3\n",
+		"machine b1: l.example.test: links 1, sessions 0\n",
 	} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("missing %q in\n%s", want, r.out)

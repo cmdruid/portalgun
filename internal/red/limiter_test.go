@@ -14,7 +14,7 @@ type lop struct {
 	do     string // wait, enter, challenge, handshake, up, release, check
 	id     string
 	src    string   // wait: a letter (192.0.2.n) or an IPv6 address
-	name   string   // enter, challenge: app, web, x, y, or other (portal beta's)
+	name   string   // enter, challenge: app, web, x, y, or other (machine beta's)
 	want   string   // the refusal expected, or "gone" for a place no longer waiting
 	evicts []string // the evictions expected, as "id:full", in order
 	view   lview    // check
@@ -128,8 +128,8 @@ func TestLimiterStages(t *testing.T) {
 			w("1", "A"), ch("1", "app", ""), w("2", "A"), ch("2", "web", ""), w("3", "A"), en("3", "app", ""),
 			w("4", "A"), en("4", "web", limitSource),
 		}},
-		// Proves SPEC §11: red passes at most so many connections for one portal.
-		{"portal", base, []lop{
+		// Proves SPEC §11: red passes at most so many connections for one machine.
+		{"machine", base, []lop{
 			w("1", "A"), en("1", "app", ""), w("2", "B"), en("2", "web", ""), w("3", "C"), en("3", "x", ""),
 			w("4", "D"), en("4", "y", limitPortal), w("5", "E"), en("5", "other", ""),
 		}},
@@ -143,7 +143,7 @@ func TestLimiterStages(t *testing.T) {
 			w("1", "A"), en("1", "app", ""), w("2", "A"), en("2", "app", limitNameSource),
 			en("2", "web", ""), w("3", "B"), en("3", "app", ""),
 		}},
-		// Proves SPEC §11: challenge handshakes count apart from the name's, the name-and-source's and the portal's limits, a few at a time.
+		// Proves SPEC §11: challenge handshakes count apart from the name's, the name-and-source's and the machine's limits, a few at a time.
 		{"challenges", wide, []lop{
 			w("1", "A"), en("1", "app", ""), w("2", "B"), en("2", "app", ""),
 			w("3", "A"), ch("3", "app", ""), w("4", "C"), ch("4", "app", ""), chk(4, 4, 0, 0),
@@ -337,7 +337,7 @@ func TestLimiterAcceptRefusesNew(t *testing.T) {
 	}
 }
 
-// Proves SPEC §11: with nothing configured red's limits are 2000 connections in total and 100 per source, 1000 per portal, 200 per name, 20 per name from one source.
+// Proves SPEC §11: with nothing configured red's limits are 2000 connections in total and 100 per source, 1000 per machine, 200 per name, 20 per name from one source.
 // Proves SPEC §11: and a reserve of 200, 8 waiting from one source, 64 tunnel handshakes and 4 from one source, 8 challenges for a name and 3 from one source.
 func TestLimitsOf(t *testing.T) {
 	cases := []struct {

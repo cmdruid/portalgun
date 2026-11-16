@@ -16,7 +16,7 @@ import (
 const (
 	ruleNil              = "no value"
 	ruleOldestFormat     = "oldest_format is not from 1 to format"
-	rulePortal           = "portal is not one label"
+	rulePortal           = "machine is not one label"
 	ruleKey              = "key is not an Ed25519 public key in its accepted form"
 	ruleTunnel           = "tunnel is not tunnel.<zone>"
 	ruleSerial           = "serial is below 1"
@@ -112,7 +112,7 @@ const (
 	ruleRequestMade      = "request made is below 1"
 	ruleRequestUID       = "more than four requests from one uid"
 	ruleTunnelStmt       = "grant tunnel differs from the statement's"
-	rulePortalKeyDup     = "portal key already taken by an earlier grant"
+	rulePortalKeyDup     = "machine key already taken by an earlier grant"
 	ruleNameHeld         = "a name or wildcard already held by an earlier grant"
 	ruleStmtKey          = "statement names another tunnel key"
 	ruleOtherPush        = "grant not signed with the file's statement"

@@ -1,4 +1,4 @@
-// Package blue is the private end: it dials its red portal, takes its grant,
+// Package blue is the private end: it dials its red, takes its grant,
 // obtains the certificates for its names, ends TLS for the browsers that red
 // passes on, and forwards their requests to services on the same machine
 // (SPEC §4, §5, §10).
@@ -37,9 +37,9 @@ type Authority struct {
 	Profile string
 }
 
-// Config is what a blue portal runs with.
+// Config is what a blue runs with.
 type Config struct {
-	// State is the portal's state directory. Init must have been run on it.
+	// State is the machine's state directory. Init must have been run on it.
 	State *state.Dir
 	// TunnelAddr is where to connect, "host:port". In ordinary use it is the
 	// tunnel's name and port 443.
@@ -216,7 +216,7 @@ type Config struct {
 	// the ping it sends after IdleLimit with nothing received; unanswered,
 	// the connection is closed. Zero means 15 seconds.
 	PingTimeout time.Duration
-	// MaxRequests is the most requests in flight in the portal at once,
+	// MaxRequests is the most requests in flight in the machine at once,
 	// across all names and connections; a WebSocket counts while it is
 	// open. One more is answered 503 by blue. Zero means 1000.
 	MaxRequests int
@@ -353,20 +353,20 @@ func (c Config) sendTimeout() time.Duration {
 	return orDefault(c.SendTimeout, defaultSendTimeout)
 }
 
-// Keys are a portal's public halves, which the admin registers at pairing.
+// Keys are a machine's public halves, which the admin registers at pairing.
 type Keys struct {
-	// Portal is the portal's key, which it proves to red.
+	// Machine is the machine's key, which it proves to red.
 	Portal signed.PublicKey
 	// CertificateKeyFingerprint is the SHA-256 of the certificate key's
 	// public half in its SubjectPublicKeyInfo form, as base64url. Every
-	// certificate the portal obtains carries this key.
+	// certificate the machine obtains carries this key.
 	CertificateKeyFingerprint string
 }
 
-// ErrNoKeys is returned when a state directory holds no portal keys.
+// ErrNoKeys is returned when a state directory holds no machine keys.
 var ErrNoKeys = errors.New("blue: state directory has no keys; run init")
 
-// Init makes a portal's keys in dir: its Ed25519 portal key and its ECDSA
+// Init makes a machine's keys in dir: its Ed25519 machine key and its ECDSA
 // P-256 certificate key, each written once, in a sub-directory apart from
 // state that changes. If the keys already exist Init changes nothing and
 // returns them. Opening the account with the certificate authority is left to
@@ -380,13 +380,13 @@ func LoadKeys(dir *state.Dir) (Keys, error) {
 	return loadKeys(dir)
 }
 
-// Blue is a running blue portal. Its methods are safe for use by several
+// Blue is a running blue. Its methods are safe for use by several
 // goroutines.
 type Blue struct {
 	impl *portal
 }
 
-// New checks cfg, loads the keys, and returns a portal that has not yet
+// New checks cfg, loads the keys, and returns a machine that has not yet
 // connected.
 func New(cfg Config) (*Blue, error) {
 	p, err := newPortal(cfg)
@@ -428,13 +428,13 @@ func New(cfg Config) (*Blue, error) {
 // requests in flight on them end. Other names' connections are untouched.
 //
 // Connecting. Blue dials TunnelAddr and sets up the tunnel (tunnel.Dial) with
-// its portal key. The statement red presents is accepted only if it opens as
+// its machine key. The statement red presents is accepted only if it opens as
 // a Statement under AdminKey, parses, names TunnelName as its address, names
 // as its key the very key red proved in the handshake, and passes
 // grant.AcceptStatement against the statement blue last accepted.
 //
 // The grant. Blue acts on a grant message only if it opens as a Grant under
-// AdminKey, parses, carries blue's own portal key, names TunnelName, and
+// AdminKey, parses, carries blue's own machine key, names TunnelName, and
 // passes grant.AcceptGrant against the grant blue last accepted. A grant that
 // fails is ignored and the one in force stays. An accepted grant replaces the
 // one in force in one step.
@@ -449,7 +449,7 @@ func New(cfg Config) (*Blue, error) {
 // format, and the grant's signing time), its time floor, the last refusal
 // and the count of refusals are kept in the state directory and written
 // before an acceptance takes effect, together with the accepted grant's or
-// statement's envelope, each in a file of its own. A portal that is stopped
+// statement's envelope, each in a file of its own. A machine that is stopped
 // and started again therefore still refuses a lower serial number, and puts
 // back in force the grant it last accepted, if it has not expired, without
 // waiting for red. If a file cannot be written, a grant or statement that
@@ -473,7 +473,7 @@ func New(cfg Config) (*Blue, error) {
 // time, by the first New on a state directory, or on one whose memory was
 // written before blue kept it) and how many alarms blue has raised.
 //
-// Reports. Blue sends red a report, signed with its portal key, of the whole
+// Reports. Blue sends red a report, signed with its machine key, of the whole
 // of its state (grant.Report): once when the tunnel is up, every ReportEvery,
 // and within ReportSoon of any change in what a report holds (a grant or a
 // statement accepted or refused, a certificate attempt begun, obtained or
@@ -568,7 +568,7 @@ func New(cfg Config) (*Blue, error) {
 // the tunnel and by no other route: blue opens no listener that anything
 // beyond its own machine can reach. Every certificate uses the certificate
 // key from Init. Certificates and the authority account are kept under the
-// state directory. Nothing shared between two portals in one process is used:
+// state directory. Nothing shared between two machines in one process is used:
 // no package-level defaults of the certificate library.
 //
 // Browsers. Each stream red opens is a browser's TLS connection. Blue reads
@@ -606,7 +606,7 @@ func New(cfg Config) (*Blue, error) {
 //
 // What a browser can make blue hold is bounded too: at most MaxStreams
 // streams on one HTTP/2 connection and MaxRequests requests in flight in the
-// portal (one more is answered 503, logged at most once a second); a
+// machine (one more is answered 503, logged at most once a second); a
 // response that makes no progress for WriteStall is ended (its stream reset,
 // its HTTP/1.1 connection closed); an HTTP/2 connection with nothing
 // received for IdleLimit is pinged, and closed if the ping is not answered
@@ -617,9 +617,9 @@ func (b *Blue) Run(ctx context.Context) error {
 	return b.impl.run(ctx)
 }
 
-// Status is what a portal remembers and would report.
+// Status is what a machine remembers and would report.
 type Status struct {
-	// Grant and Statement are what the portal last accepted of each, which
+	// Grant and Statement are what the machine last accepted of each, which
 	// orders what it accepts next; the zero value means none. The grant
 	// last accepted need not be in force (Overview says which is), and is
 	// not what a report holds when it is not.
@@ -635,15 +635,15 @@ type Status struct {
 	// Alarms counts the alarms raised since the state was created.
 	Alarms uint64
 	// Displacements counts the times red said, since the state was
-	// created, that another tunnel from this portal's key had replaced
-	// this portal's.
+	// created, that another tunnel from this machine's key had replaced
+	// this machine's.
 	Displacements uint64
 	// StateCreated is when the state was created, by blue's time, in
 	// seconds since 1970.
 	StateCreated int64
 }
 
-// Status returns the portal's memory as it now stands.
+// Status returns the machine's memory as it now stands.
 func (b *Blue) Status() Status {
 	return b.impl.status()
 }

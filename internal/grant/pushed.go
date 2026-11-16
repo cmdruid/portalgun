@@ -26,7 +26,7 @@ var (
 )
 
 // MarshalPushed builds the file pushed to red from a statement's envelope and
-// the envelopes of red's portals' grants, in the one accepted spelling:
+// the envelopes of red's machines' grants, in the one accepted spelling:
 //
 //	{"format":1,"statement":<envelope>,"grants":[<envelope>,...]}
 //
@@ -39,7 +39,7 @@ func MarshalPushed(statement []byte, grants [][]byte) ([]byte, error) {
 // Pushed is what red takes from a pushed file.
 type Pushed struct {
 	// Statement is the tunnel statement, and StatementEnvelope the envelope
-	// it came in, which red hands to portals as it is.
+	// it came in, which red hands to machines as it is.
 	Statement         *Statement
 	StatementEnvelope []byte
 	// StatementPayload is the statement's payload, whose Hash identifies
@@ -54,7 +54,7 @@ type Pushed struct {
 // PushedGrant is one grant of a pushed file that passed red's check.
 type PushedGrant struct {
 	Grant    *Grant
-	Envelope []byte // as it came, to hand to the portal
+	Envelope []byte // as it came, to hand to the machine
 	Hash     string // Hash of its payload
 }
 

@@ -170,7 +170,7 @@ func TestServicePush(t *testing.T) {
 	if !bytes.Equal(h.stored("pushed"), file1) || h.stored("pushed.prev") != nil {
 		t.Fatal("state after the first file")
 	}
-	// It takes effect: the portal's tunnel is accepted and the name routed.
+	// It takes effect: the machine's tunnel is accepted and the name routed.
 	h.mustTunnel(p)
 
 	if a := h.push(file2); a.Result != push.Accepted {
@@ -192,12 +192,12 @@ func TestServicePush(t *testing.T) {
 	}
 }
 
-// mustTunnel checks that red accepts the portal's tunnel now.
+// mustTunnel checks that red accepts the machine's tunnel now.
 func (h *host) mustTunnel(p *testPortal) {
 	h.t.Helper()
 	b, err := h.dialBlue(p, nil)
 	if err != nil {
-		h.t.Fatalf("the portal's tunnel was refused: %v", err)
+		h.t.Fatalf("the machine's tunnel was refused: %v", err)
 	}
 	_ = b
 }
@@ -257,7 +257,7 @@ func TestServiceLeavesOutOneGrant(t *testing.T) {
 	}
 	h.mustTunnel(good)
 	if _, err := h.dialBlue(bad, nil); err == nil {
-		t.Fatal("the portal whose grant was left out got a tunnel")
+		t.Fatal("the machine whose grant was left out got a tunnel")
 	}
 }
 

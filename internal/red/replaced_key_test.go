@@ -7,7 +7,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// Proves SPEC §4 "Pairing": replacing a portal's key is pairing again; the old key stops working at the push: its tunnel is closed, a new tunnel with it is refused, and the new key is accepted.
+// Proves SPEC §4 "Pairing": replacing a machine's key is pairing again; the old key stops working at the push: its tunnel is closed, a new tunnel with it is refused, and the new key is accepted.
 func TestReplacedKeyStopsWorkingAtThePush(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	oldKey := newPortal(t, "alpha")
@@ -15,7 +15,7 @@ func TestReplacedKeyStopsWorkingAtThePush(t *testing.T) {
 	f.serve()
 	b := f.mustBlue(oldKey, nil)
 
-	// The same portal, paired again: a new key in a new grant.
+	// The same machine, paired again: a new key in a new grant.
 	newKey := newPortal(t, "alpha")
 	f.load(f.goodStatement(2), f.grantFor(newKey, 2, "app."+zone))
 	select {

@@ -1,9 +1,9 @@
-// Package tunnel is the connection between a blue portal and its red portal
+// Package tunnel is the connection between a blue and its red
 // (SPEC §10, "Tunnel handshake" and "Inside the tunnel").
 //
 // Blue connects to red. Both present a self-made certificate whose only
 // purpose is to carry an Ed25519 key and prove possession of it in the
-// TLS 1.3 handshake: red's carries its tunnel key, blue's its portal key. No
+// TLS 1.3 handshake: red's carries its tunnel key, blue's its machine key. No
 // certificate authority is involved, and names in these certificates are
 // ignored. Each side learns the other's key from the handshake itself.
 //
@@ -15,7 +15,7 @@
 //
 // Neither side trusts the other. Red is assumed hostile by blue: everything
 // blue reads from the tunnel is bounded in size, in number and in time. A
-// blue portal is assumed hostile by red in the same way.
+// blue is assumed hostile by red in the same way.
 package tunnel
 
 import (
@@ -72,7 +72,7 @@ var (
 	// protocol, and an Ed25519 key from the other side.
 	ErrHandshake = errors.New("tunnel: handshake did not meet the tunnel's requirements")
 	// ErrUnknownPortal: red does not know the key blue presented.
-	ErrUnknownPortal = errors.New("tunnel: portal key is not in any grant")
+	ErrUnknownPortal = errors.New("tunnel: machine key is not in any grant")
 	// ErrStatement: red did not send its statement first, or the statement
 	// was refused by the check blue was given.
 	ErrStatement = errors.New("tunnel: no acceptable tunnel statement")
@@ -126,7 +126,7 @@ const (
 	// and displacement"). It carries nothing.
 	TypeDisplaced MessageType = "displaced"
 	// TypeChallenge, blue to red: one value (ValueLength characters of the
-	// base64url alphabet) for the portal's wildcard's challenge name.
+	// base64url alphabet) for the machine's wildcard's challenge name.
 	TypeChallenge MessageType = "challenge"
 	// TypeChallengeServed, red to blue: the same value, once red's responder
 	// answers with it.
@@ -170,7 +170,7 @@ func DecodeMessage(b []byte) (Message, error) {
 	return decodeMessage(b)
 }
 
-// Red is red's end of a tunnel to one blue portal. Its methods are safe for
+// Red is red's end of a tunnel to one blue. Its methods are safe for
 // use by several goroutines.
 type Red struct {
 	impl *redSession
@@ -183,7 +183,7 @@ type Red struct {
 // Accept completes the TLS handshake with id's certificate, requiring
 // TLS 1.3, the tunnel's Protocol and a certificate from blue carrying an
 // Ed25519 key (ErrHandshake otherwise). It then asks known whether that key
-// belongs to a portal, and closes the connection without sending anything
+// belongs to a machine, and closes the connection without sending anything
 // more if not (ErrUnknownPortal). Only then does it start the multiplexer,
 // open the control stream and send statement, the envelope of red's tunnel
 // statement, as the first message. Accept does not wait for blue's hello.

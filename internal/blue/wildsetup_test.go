@@ -39,7 +39,7 @@ func (f *fakeAuthority) wildOpts() WildcardOptions {
 	return WildcardOptions{Authority: Authority{DirectoryURL: o.Authority.DirectoryURL, Roots: o.Authority.Roots}, AgreeTOS: true}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): wildcard-authority opens a second account at a second authority with a key of its own, writes its key and record once in private files, and gives the line that carries the portal's key, the authority's CAA name and the account's address; nothing of the first account changes; run again with the same authority it gives the same line and changes nothing.
+// Proves SPEC §6 ("The consumer's certificate"): wildcard-authority opens a second account at a second authority with a key of its own, writes its key and record once in private files, and gives the line that carries the machine's key, the authority's CAA name and the account's address; nothing of the first account changes; run again with the same authority it gives the same line and changes nothing.
 func TestSetupWildcardOpensSecondAccount(t *testing.T) {
 	a := startFakeAuthority(t, firstAddr, false)
 	b := startFakeAuthority(t, secondAddr, false)
@@ -99,7 +99,7 @@ func TestSetupWildcardOpensSecondAccount(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): the second account is refused without consent, on a portal never set up, at the first authority, with another authority once one is opened, with a profile the authority does not offer, and with an address the line cannot carry or that is the first account's; and each refusal changes nothing.
+// Proves SPEC §6 ("The consumer's certificate"): the second account is refused without consent, on a machine never set up, at the first authority, with another authority once one is opened, with a profile the authority does not offer, and with an address the line cannot carry or that is the first account's; and each refusal changes nothing.
 func TestSetupWildcardRefusals(t *testing.T) {
 	type row struct {
 		what string
@@ -126,7 +126,7 @@ func TestSetupWildcardRefusals(t *testing.T) {
 			_, err := SetupWildcard(setupCtx(t), reopen(t, p), o)
 			return p, before, err
 		}, ErrNotAgreed},
-		// Proves SPEC §6 ("The consumer's certificate"): a portal never set up gets no second account.
+		// Proves SPEC §6 ("The consumer's certificate"): a machine never set up gets no second account.
 		{"never set up", func(t *testing.T) (string, map[string]string, error) {
 			d := newState(t)
 			b := startFakeAuthority(t, secondAddr, false)
@@ -134,7 +134,7 @@ func TestSetupWildcardRefusals(t *testing.T) {
 			_, err := SetupWildcard(setupCtx(t), d, b.wildOpts())
 			return d.Path(), before, err
 		}, ErrNoConfig},
-		// Proves SPEC §6 ("The consumer's certificate"): a portal with keys but no account gets no second account.
+		// Proves SPEC §6 ("The consumer's certificate"): a machine with keys but no account gets no second account.
 		{"keys only", func(t *testing.T) (string, map[string]string, error) {
 			d := newState(t)
 			if _, err := Init(d); err != nil {

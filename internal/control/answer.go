@@ -270,12 +270,12 @@ const (
 	ReasonPortNotYours = "port not yours"
 	// ReasonPortNotAllowed: the port is a privileged one.
 	ReasonPortNotAllowed = "port not allowed"
-	// ReasonNameNotAllowed: the name is not valid for this portal, is
+	// ReasonNameNotAllowed: the name is not valid for this machine, is
 	// reserved, or is already served.
 	ReasonNameNotAllowed = "name not allowed"
 	// ReasonNameAskedFor: the name already has a pending request.
 	ReasonNameAskedFor = "name already asked for"
-	// ReasonTooManyRequests: the caller, or the portal, has as many pending
+	// ReasonTooManyRequests: the caller, or the machine, has as many pending
 	// requests as it may.
 	ReasonTooManyRequests = "too many requests"
 	// ReasonNoSuchRequest: the caller has no pending request for that

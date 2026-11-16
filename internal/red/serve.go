@@ -196,7 +196,7 @@ func clientAddr(conn net.Conn) (netip.AddrPort, bool) {
 	return netip.AddrPortFrom(addr, ap.Port()), true
 }
 
-// browserConn is one browser connection routed to a portal.
+// browserConn is one browser connection routed to a machine.
 type browserConn struct {
 	name   names.Name
 	portal *portal
@@ -209,7 +209,7 @@ type browserConn struct {
 	stream net.Conn
 }
 
-// setStream attaches the stream to the portal, or closes it and returns false
+// setStream attaches the stream to the machine, or closes it and returns false
 // if the connection was closed meanwhile.
 func (c *browserConn) setStream(st net.Conn) bool {
 	c.mu.Lock()
@@ -239,8 +239,8 @@ func (c *browserConn) close() {
 	})
 }
 
-// runBrowser routes a browser's connection to the portal that holds name.
-// It counts the connection, in pl, toward its portal's, its name's and its
+// runBrowser routes a browser's connection to the machine that holds name.
+// It counts the connection, in pl, toward its machine's, its name's and its
 // name-and-source's limits, or toward its name's challenge handshakes, and
 // refuses it if one is full.
 func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.AddrPort, logClient string) {
@@ -261,7 +261,7 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	var evicted []eviction
 	if pt != nil {
 		// Counted under mu, so that a tunnel or a grant that ends meanwhile
-		// finds the connection among its portal's.
+		// finds the connection among its machine's.
 		if evicted, reason, waiting = pl.enter(pt.key, name, h.challenge); waiting && reason == "" {
 			c.portal = pt
 			pt.add(c)
@@ -275,7 +275,7 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	}
 	if pt == nil {
 		_ = conn.Close()
-		s.log.Info("connection refused: no connected portal holds the name", "name", name.String(), "client", logClient)
+		s.log.Info("connection refused: no connected machine holds the name", "name", name.String(), "client", logClient)
 		return
 	}
 	if reason != "" {
@@ -291,7 +291,7 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 
 	stop := context.AfterFunc(ctx, c.close)
 	defer stop()
-	// A portal that stops taking streams must not hold the browser's
+	// A machine that stops taking streams must not hold the browser's
 	// connection, unread, for ever.
 	octx, ocancel := context.WithTimeout(ctx, s.cfg.OpenTimeout)
 	st, err := pt.tun.Open(octx, client)
@@ -302,9 +302,9 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	if err != nil {
 		c.close()
 		if late {
-			s.log.Info("connection closed: the portal did not take its stream in time", "name", name.String(), "portal", pt.name, "client", logClient)
+			s.log.Info("connection closed: the machine did not take its stream in time", "name", name.String(), "portal", pt.name, "client", logClient)
 		} else {
-			s.log.Info("connection refused: no stream to the portal", "name", name.String(), "portal", pt.name, "client", logClient)
+			s.log.Info("connection refused: no stream to the machine", "name", name.String(), "portal", pt.name, "client", logClient)
 		}
 		return
 	}

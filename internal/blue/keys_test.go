@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Proves SPEC §4 "Pairing" and §5 "Certificates": init makes the portal key
+// Proves SPEC §4 "Pairing" and §5 "Certificates": init makes the machine key
 // and one long-lived certificate key, each written once; a second Init
 // changes nothing and gives the same public halves.
 func TestInitWritesOnce(t *testing.T) {
@@ -53,7 +53,7 @@ func TestInitWritesOnce(t *testing.T) {
 	}
 }
 
-// Proves SPEC §7: keys are private to the portal's account, in a
+// Proves SPEC §7: keys are private to the machine's account, in a
 // sub-directory apart from state that changes.
 func TestKeyFilesArePrivate(t *testing.T) {
 	dir := newState(t)
@@ -103,7 +103,7 @@ func TestFingerprintIsOfCertificateKey(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4 "Pairing": a portal that was never initialised has no keys,
+// Proves SPEC §4 "Pairing": a machine that was never initialised has no keys,
 // and blue will not start without them.
 func TestNoKeys(t *testing.T) {
 	dir := newState(t)
@@ -119,7 +119,7 @@ func TestNoKeys(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4 "Pairing": the portal key is never replaced quietly. If one
+// Proves SPEC §4 "Pairing": the machine key is never replaced quietly. If one
 // of the two key files is gone, Init refuses rather than pair a new key with
 // one the admin may already hold.
 func TestInitRefusesHalfAPair(t *testing.T) {

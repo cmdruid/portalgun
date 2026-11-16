@@ -256,7 +256,7 @@ func FuzzDecodeMappings(f *testing.F) {
 	})
 }
 
-// mapWorld is a blue portal with the request tests' accounts and played
+// mapWorld is a blue with the request tests' accounts and played
 // sockets (requestWorld), holding the wildcard hive whose account is svc: a
 // WebSocket service for the random names at port, the first of the block,
 // and another for the fixed names at fixedPort. svc listens on both. The

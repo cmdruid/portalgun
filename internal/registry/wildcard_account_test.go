@@ -27,7 +27,7 @@ func randomLabel(t *testing.T, n int) string {
 	return l
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): a registry of schema version 7 opens at version 8 with every blue portal kept and no wildcard authority or account.
+// Proves SPEC §6 ("The consumer's certificate"): a registry of schema version 7 opens at version 8 with every blue kept and no wildcard authority or account.
 func TestMigrationFromVersion7HasNoWildcardAccount(t *testing.T) {
 	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
 	if err != nil {
@@ -76,7 +76,7 @@ func TestMigrationFromVersion7HasNoWildcardAccount(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): the wildcard's account is set for a portal that exists, with an authority of two labels and an account address, is never an account another portal or the portal itself has, is a no-op when repeated, and replaces the one set when no wildcard is held.
+// Proves SPEC §6 ("The consumer's certificate"): the wildcard's account is set for a machine that exists, with an authority of two labels and an account address, is never an account another machine or the machine itself has, is a no-op when repeated, and replaces the one set when no wildcard is held.
 func TestSetWildcardAccount(t *testing.T) {
 	r := wildReg(t)
 	b2 := addBlue(t, r, "blue2", "red1")
@@ -85,11 +85,11 @@ func TestSetWildcardAccount(t *testing.T) {
 		proof, blue, authority, account string
 		want                            error
 	}{
-		{"a portal that is not registered", "nope", wcAuthority, wcAccount, ErrNotFound},
+		{"a machine that is not registered", "nope", wcAuthority, wcAccount, ErrNotFound},
 		{"an authority of one label", "blue1", "localhost", wcAccount, ErrInvalid},
 		{"an account that is not an address", "blue1", wcAuthority, "acct 1", ErrInvalid},
-		{"the portal's own first account", "blue1", wcAuthority, b1.Pair.Account, ErrExists},
-		{"another portal's first account", "blue1", wcAuthority, b2.Account, ErrExists},
+		{"the machine's own first account", "blue1", wcAuthority, b1.Pair.Account, ErrExists},
+		{"another machine's first account", "blue1", wcAuthority, b2.Account, ErrExists},
 	} {
 		if err := r.SetWildcardAccount(c.blue, c.authority, c.account); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", c.proof, err)
@@ -102,9 +102,9 @@ func TestSetWildcardAccount(t *testing.T) {
 		t.Fatalf("again: %v", err)
 	}
 	if err := r.SetWildcardAccount("blue2", wcAuthority, wcAccount); !errors.Is(err, ErrExists) {
-		t.Fatalf("another portal's wildcard account: %v", err)
+		t.Fatalf("another machine's wildcard account: %v", err)
 	}
-	// A portal cannot be paired with an account that is a wildcard's.
+	// A machine cannot be paired with an account that is a wildcard's.
 	p := newPair(t)
 	p.Account = wcAccount
 	if err := r.AddBlueAt("blue3", "red1", p, 1); !errors.Is(err, ErrExists) {
@@ -157,7 +157,7 @@ func TestCheckOwnAuthorityRules(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): the registry enforces them where names are added, and a portal with no wildcard account is not bound by them.
+// Proves SPEC §6 ("The consumer's certificate"): the registry enforces them where names are added, and a machine with no wildcard account is not bound by them.
 func TestOwnAuthorityWildcardNames(t *testing.T) {
 	r := wildReg(t)
 	addBlue(t, r, "blue2", "red1")
@@ -199,7 +199,7 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 			t.Fatalf("%s: %+v %v", n, h, err)
 		}
 	}
-	// A portal without a wildcard account takes random and typed fixed names as before.
+	// A machine without a wildcard account takes random and typed fixed names as before.
 	if err := r.AddWildcard("*.other.example.test", "blue2", wAcct, []string{randomLabel(t, names.RandomNameLen) + ".other.example.test"}, 6000, 6009, 10); err != nil {
 		t.Fatalf("no wildcard account: %v", err)
 	}

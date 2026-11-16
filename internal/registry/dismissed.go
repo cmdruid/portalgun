@@ -20,10 +20,10 @@ func ValidRequestID(id string) bool {
 }
 
 // DismissRequest records, at time at, that the admin dismissed the request
-// with identifier id (32 lower-case hex digits) of blue portal blue: it is no
+// with identifier id (32 lower-case hex digits) of blue blue: it is no
 // longer shown. Dismissing a request twice is not an error and keeps the first
-// time. Whether the portal's report holds the request is not the registry's
-// to know. ErrNotFound if the blue portal is not registered; ErrInvalid for an
+// time. Whether the machine's report holds the request is not the registry's
+// to know. ErrNotFound if the blue is not registered; ErrInvalid for an
 // identifier of another form.
 func (r *Registry) DismissRequest(blue, id string, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -42,7 +42,7 @@ func (r *Registry) DismissRequest(blue, id string, at int64) error {
 }
 
 // DismissedRequests returns the identifiers of the requests dismissed for
-// blue portal blue, ascending. ErrNotFound if the blue portal is not
+// blue blue, ascending. ErrNotFound if the blue is not
 // registered.
 func (r *Registry) DismissedRequests(blue string) ([]string, error) {
 	var out []string

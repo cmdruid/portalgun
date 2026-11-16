@@ -114,7 +114,7 @@ func TestRegisterRefusals(t *testing.T) {
 		{control.ReasonPortNotYours, false, "portal-blue: " + registerPortNotMe + "\n"},
 		{control.ReasonNotAllowed, false, "portal-blue: this account may not ask for a name: root, nobody, the service's own account and an account without exactly one entry in the account file cannot\n"},
 		{control.ReasonPortNotAllowed, false, "portal-blue: the port must be from 1024 to 65535: a privileged port cannot be asked for\n"},
-		{control.ReasonNameNotAllowed, false, "portal-blue: that name cannot be asked for: it must be one label directly under this portal's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the portal already has\n"},
+		{control.ReasonNameNotAllowed, false, "portal-blue: that name cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the machine already has\n"},
 		{control.ReasonNameAskedFor, false, "portal-blue: that name has already been asked for, and the request is pending\n"},
 		{control.ReasonTooManyRequests, false, "portal-blue: too many requests are pending: at most four for an account and sixteen in all\n"},
 		{control.ReasonNotSaved, false, "portal-blue: the service could not save the request, so none was made\n"},
@@ -150,7 +150,7 @@ func TestRequestRefusalFor(t *testing.T) {
 	}{
 		// Proves SPEC §6: a caller that may not ask is told only "not allowed".
 		{blue.ErrRequestNotAllowed, control.ReasonNotAllowed},
-		// Proves SPEC §6: a name not valid for the portal is "name not allowed".
+		// Proves SPEC §6: a name not valid for the machine is "name not allowed".
 		{blue.ErrRequestName, control.ReasonNameNotAllowed},
 		// Proves SPEC §6: a privileged port is "port not allowed".
 		{blue.ErrRequestPort, control.ReasonPortNotAllowed},

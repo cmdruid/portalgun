@@ -110,7 +110,7 @@ func TestClockBehindIsNotWaitedOut(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4 "serial numbers": one push gives its statement and every grant one serial number, so a burst of pushes to many portals keeps the serial number at the clock.
+// Proves SPEC §4 "serial numbers": one push gives its statement and every grant one serial number, so a burst of pushes to many machines keeps the serial number at the clock.
 func TestSerialsInABurst(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)

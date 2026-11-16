@@ -28,7 +28,7 @@ type heldValue struct {
 
 // heldValues returns the values now held for the challenge name name, fully
 // qualified and in lower case (as dnsanswer.Asked gives it): those of the
-// portals whose grants in force hold its wildcard. A value past its life is
+// machines whose grants in force hold its wildcard. A value past its life is
 // not given. It reads the grants of that one name alone; the DNS listener
 // calls it only for a question dnsanswer.Asked has found to be at a
 // challenge name, so that a question red refuses takes none of red's state.
@@ -80,9 +80,9 @@ func (f *file) anyWildcard() bool {
 }
 
 // challengeValue handles a challenge from pt, and reports whether the tunnel
-// must be closed: it must be if the portal's grant in force holds no
-// wildcard. The value is held, and red tells the portal it is served, unless
-// four are held already, in which case red does nothing: the portal's wait
+// must be closed: it must be if the machine's grant in force holds no
+// wildcard. The value is held, and red tells the machine it is served, unless
+// four are held already, in which case red does nothing: the machine's wait
 // ends by its own time limit. The value is never logged.
 func (s *state) challengeValue(pt *portal, value string) (closeTunnel bool) {
 	s.mu.Lock()
@@ -108,12 +108,12 @@ func (s *state) challengeValue(pt *portal, value string) (closeTunnel bool) {
 		pt.values = append(pt.values, heldValue{value: value, at: now})
 	}
 	s.mu.Unlock()
-	// A send that fails closes the tunnel, and ends the portal's values with it.
+	// A send that fails closes the tunnel, and ends the machine's values with it.
 	s.send(pt, tunnel.Message{Type: tunnel.TypeChallengeServed, Value: value})
 	return false
 }
 
-// withdrawValue drops a value the portal held. A value not held is ignored.
+// withdrawValue drops a value the machine held. A value not held is ignored.
 func (s *state) withdrawValue(pt *portal, value string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

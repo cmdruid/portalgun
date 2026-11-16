@@ -55,7 +55,7 @@ func (h *host) entry(p *testPortal) push.PortalStatus {
 			return e
 		}
 	}
-	h.t.Fatalf("portal %s is not in the status document", p.name)
+	h.t.Fatalf("machine %s is not in the status document", p.name)
 	return push.PortalStatus{}
 }
 
@@ -85,7 +85,7 @@ func (h *host) settle() {
 }
 
 // reportEnv returns the envelope of a report that signer signs, about the
-// portal key about.
+// machine key about.
 func reportEnv(t testing.TB, signer *testPortal, about string, when int64) []byte {
 	t.Helper()
 	r := &grant.Report{
@@ -143,7 +143,7 @@ func (h *host) waitRecord(p *testPortal, what string, cond func(r *record) bool)
 	return r
 }
 
-// twoPortals pushes a file with two portals, a and b.
+// twoPortals pushes a file with two machines, a and b.
 func (h *host) twoPortals() (a, b *testPortal) {
 	h.t.Helper()
 	a, b = newPortal(h.t, "alpha"), newPortal(h.t, "beta")
@@ -168,8 +168,8 @@ func TestStatusBeforeAnyPush(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4, §9: a report a portal sends up its tunnel comes back in the
-// status document byte for byte, as the portal sent it; a portal red has
+// Proves SPEC §4, §9: a report a machine sends up its tunnel comes back in the
+// status document byte for byte, as the machine sent it; a machine red has
 // never seen is listed with nothing.
 func TestStatusReportComesBack(t *testing.T) {
 	h, _ := statusHost(t)
@@ -192,13 +192,13 @@ func TestStatusReportComesBack(t *testing.T) {
 
 	other := h.entry(b)
 	if other.Connected || other.LastConnected != 0 || other.Displaced != 0 || len(other.Report) != 0 {
-		t.Fatalf("a portal red has not seen: %+v", other)
+		t.Fatalf("a machine red has not seen: %+v", other)
 	}
 	st, _ := h.status()
 	if len(st.Portals) != 2 || st.Portals[0].PortalKey >= st.Portals[1].PortalKey {
 		t.Fatalf("not in order: %+v", st.Portals)
 	}
-	// The admin opens the report with the portal's own key.
+	// The admin opens the report with the machine's own key.
 	if _, err := signed.Open(signed.Report, e.Report, a.pub, grant.MaxReport); err != nil {
 		t.Errorf("the report does not open: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestStatusConnectedFollowsTunnel(t *testing.T) {
 }
 
 // Proves SPEC §9: a second tunnel from the same key replaces the first and
-// raises displaced by one; the portal stays connected when the first ends.
+// raises displaced by one; the machine stays connected when the first ends.
 func TestStatusDisplaced(t *testing.T) {
 	h, _ := statusHost(t)
 	h.run()
@@ -269,7 +269,7 @@ func TestStatusDisplaced(t *testing.T) {
 	_, _ = second, third
 }
 
-// Proves SPEC §4, §9: a report not signed by the portal's own key, one about
+// Proves SPEC §4, §9: a report not signed by the machine's own key, one about
 // another key, one too large and one that is not a report are not kept; the
 // previous report stays.
 func TestStatusRefusesReports(t *testing.T) {
@@ -319,7 +319,7 @@ func TestStatusRefusesReports(t *testing.T) {
 }
 
 // Proves SPEC §7: after the service is stopped and started on the same state
-// directory, each portal's last report and last-connected time are still
+// directory, each machine's last report and last-connected time are still
 // returned; the displaced count starts again at 0 and nothing is connected.
 func TestStatusSurvivesRestart(t *testing.T) {
 	h, clk := statusHost(t)
@@ -347,11 +347,11 @@ func TestStatusSurvivesRestart(t *testing.T) {
 		t.Fatalf("after restart: %+v (want last_connected %d)", e, startTime+45)
 	}
 	if e := h.entry(b); e.LastConnected != 0 || len(e.Report) != 0 {
-		t.Fatalf("the portal red never saw: %+v", e)
+		t.Fatalf("the machine red never saw: %+v", e)
 	}
 }
 
-// Proves SPEC §7: a portal removed by a new pushed file disappears from the
+// Proves SPEC §7: a machine removed by a new pushed file disappears from the
 // document and its record is removed; put back, it starts with nothing.
 func TestStatusPortalRemoved(t *testing.T) {
 	h, _ := statusHost(t)
@@ -374,11 +374,11 @@ func TestStatusPortalRemoved(t *testing.T) {
 		t.Fatalf("%+v", st.Portals)
 	}
 	if h.record(a) != nil {
-		t.Fatal("the record of a portal no longer in the file is still there")
+		t.Fatal("the record of a machine no longer in the file is still there")
 	}
 	h.settle() // its tunnel ended, which must not bring the record back
 	if h.record(a) != nil {
-		t.Fatal("the end of the tunnel of a removed portal wrote its record")
+		t.Fatal("the end of the tunnel of a removed machine wrote its record")
 	}
 
 	again := h.file(h.goodStatement(3), h.grantFor(a, 3, "a.example.test"), h.grantFor(b, 3, "b.example.test"))
@@ -386,11 +386,11 @@ func TestStatusPortalRemoved(t *testing.T) {
 		t.Fatalf("answer %+v", r)
 	}
 	if e := h.entry(a); len(e.Report) != 0 || e.LastConnected != 0 || e.Connected {
-		t.Fatalf("a portal put back: %+v", e)
+		t.Fatalf("a machine put back: %+v", e)
 	}
 }
 
-// Proves SPEC §7, §8: a portal that reports, reconnects and displaces in a
+// Proves SPEC §7, §8: a machine that reports, reconnects and displaces in a
 // loop makes red write its record once at once and then at most once for each
 // StatusEvery, always the newest; at shutdown what waits is written.
 func TestStatusRecordWriteBudget(t *testing.T) {
@@ -467,7 +467,7 @@ func TestStatusRecordWriteBudget(t *testing.T) {
 }
 
 // Proves SPEC §7: a record that does not parse strictly, one whose report is
-// not the portal's own, and a stray file are ignored and removed when the
+// not the machine's own, and a stray file are ignored and removed when the
 // service starts.
 func TestStatusBadRecords(t *testing.T) {
 	h, _ := statusHost(t)
@@ -500,7 +500,7 @@ func TestStatusBadRecords(t *testing.T) {
 }
 
 // Proves SPEC §7: a record holds one report and a time in one spelling, and
-// its name is the SHA-256 of the portal key's text.
+// its name is the SHA-256 of the machine key's text.
 func TestRecordSpelling(t *testing.T) {
 	p := newPortal(t, "alpha")
 	if got := recordName(p.pub); len(got) != 64 || strings.Trim(got, "0123456789abcdef") != "" {
@@ -557,9 +557,9 @@ func FuzzParseRecord(f *testing.F) {
 	})
 }
 
-// Proves SPEC §7: Restore seeds what red does not know, only for a portal in
-// the file and only with a report that is the portal's own; Notes lists every
-// portal in the file in order, connected or not.
+// Proves SPEC §7: Restore seeds what red does not know, only for a machine in
+// the file and only with a report that is the machine's own; Notes lists every
+// machine in the file in order, connected or not.
 func TestNotesRestore(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	a, b, stranger := newPortal(t, "alpha"), newPortal(t, "beta"), newPortal(t, "gamma")
@@ -571,13 +571,13 @@ func TestNotesRestore(t *testing.T) {
 	}
 	for _, n := range notes {
 		if n.Connected || !n.LastConnected.IsZero() || n.Displaced != 0 || n.Report != nil {
-			t.Errorf("a portal never seen: %+v", n)
+			t.Errorf("a machine never seen: %+v", n)
 		}
 	}
 	when := time.Unix(startTime, 0)
 	env := reportEnv(t, a, a.pub.String(), 1)
 	if f.r.Restore(stranger.pub, when, nil) {
-		t.Error("restored a portal that is not in the file")
+		t.Error("restored a machine that is not in the file")
 	}
 	if f.r.Restore(a.pub, when, reportEnv(t, b, a.pub.String(), 1)) {
 		t.Error("restored another key's report")
@@ -601,6 +601,6 @@ func TestNotesRestore(t *testing.T) {
 		t.Error("a Note shares its report with red")
 	}
 	if _, ok := f.r.Note(stranger.pub); ok {
-		t.Error("a note for a portal not in the file")
+		t.Error("a note for a machine not in the file")
 	}
 }

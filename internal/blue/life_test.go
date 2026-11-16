@@ -37,7 +37,7 @@ const (
 	bystander = 1003
 )
 
-// lifeWorld is a blue portal serving the three names, with an alarm sink,
+// lifeWorld is a blue serving the three names, with an alarm sink,
 // its alarm's conditions looked at every few milliseconds, and the periodic
 // pass over the links every few milliseconds.
 type lifeWorld struct {
@@ -571,7 +571,7 @@ func TestConfirmationSaysReplaces(t *testing.T) {
 }
 
 // Proves SPEC §6: a session belongs to the name its link was made for: on
-// another link name of the same portal it is no session (401); two session
+// another link name of the same machine it is no session (401); two session
 // cookies, in one line or two, are no session.
 func TestSessionOnlyItsName(t *testing.T) {
 	w := startLife(t, nil)
@@ -580,7 +580,7 @@ func TestSessionOnlyItsName(t *testing.T) {
 	if s := w.statusWith(t, linkHost, "/", cookie); s != http.StatusOK {
 		t.Fatalf("on its own name: %d", s)
 	}
-	// Proves SPEC §6: a session presented on another link name of the same portal is no session.
+	// Proves SPEC §6: a session presented on another link name of the same machine is no session.
 	if s := w.statusWith(t, linkHostB, "/", cookie); s != http.StatusUnauthorized {
 		t.Fatalf("on another link name: %d", s)
 	}

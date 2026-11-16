@@ -165,7 +165,7 @@ func fixedEntry(name string, port int) grant.Entry {
 	return grant.Entry{Kind: grant.KindFixed, Name: name, Mode: grant.ModeOpen, Port: port}
 }
 
-// grantFor builds a grant for portal with entries (in any order), signed now
+// grantFor builds a grant for machine with entries (in any order), signed now
 // (by the machine's clock, which a fixture's test clock starts from) and
 // valid for 30 days, and lets edit change it before it is signed.
 func grantFor(t testing.TB, admin signed.Signer, portal signed.PublicKey, serial int64, entries []grant.Entry, edit func(*grant.Grant)) []byte {
@@ -335,7 +335,7 @@ func (ca *testCA) issueFor(name string, key *ecdsa.PrivateKey, life time.Duratio
 
 // fakeCerts is a certificate source without an authority: it issues from a
 // testCA at once for every name it is asked to keep. Tests install it with
-// portal.newCerts.
+// machine.newCerts.
 //
 // A failing fake obtains nothing: each name it is asked to keep counts one
 // failed attempt, and failAgain counts another for every name it keeps.
@@ -489,7 +489,7 @@ func (f *fakeCerts) counts() (issued, ups int) {
 	return f.issued, f.ups
 }
 
-// fixture is a blue portal running against a test red built on
+// fixture is a blue running against a test red built on
 // tunnel.Accept, with certificates from a testCA. Each time blue dials, the
 // test red accepts a new tunnel; the test takes them one by one
 // (nextTunnel), and f.red is the one taken last.
@@ -824,7 +824,7 @@ func (f *fixture) reportCount() int {
 }
 
 // reports returns the reports red has received so far, each opened under
-// blue's portal key and parsed as the admin would.
+// blue's machine key and parsed as the admin would.
 func (f *fixture) reports() []*grant.Report {
 	f.t.Helper()
 	f.rmu.Lock()
@@ -841,7 +841,7 @@ func (f *fixture) reports() []*grant.Report {
 		}
 		payload, err := signed.Open(signed.Report, m.Envelope, f.keys.Portal, grant.MaxReport)
 		if err != nil {
-			f.t.Fatalf("a report does not open under blue's portal key: %v", err)
+			f.t.Fatalf("a report does not open under blue's machine key: %v", err)
 		}
 		r, err := grant.ParseReport(payload)
 		if err != nil {

@@ -242,7 +242,7 @@ const (
 	stageClosed    = iota // released, or evicted: it holds nothing
 	stageHeld             // port 80: the total and its source's count
 	stageWaiting          // the total and the waiting queue
-	stageOrdinary         // the total, browsers, source, portal, name, name-source
+	stageOrdinary         // the total, browsers, source, machine, name, name-source
 	stageChallenge        // the total, browsers, source, the name's challenge queue
 	stageHandshake        // the handshake queue alone
 	stageUp               // nothing
@@ -333,9 +333,9 @@ func (l *limiter) dropWaitingLocked(p *place) {
 	p.stage = stageClosed
 }
 
-// enter makes the waiting place, whose hello asked for name held by portal,
+// enter makes the waiting place, whose hello asked for name held by machine,
 // a browser's connection. It counts it toward its source's count and the
-// portal's, the name's and the name-and-source's counts; or, for a challenge
+// machine's, the name's and the name-and-source's counts; or, for a challenge
 // handshake, toward its source's count and the name's challenge places. It
 // returns the reason if browsers' connections already fill the total short
 // of the reserve or if a count is full, and then counts nothing more: the

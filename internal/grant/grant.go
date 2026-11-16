@@ -1,10 +1,10 @@
-// Package grant defines what the admin signs and what a blue portal reports
+// Package grant defines what the admin signs and what a blue reports
 // (SPEC §10): the grant, the tunnel statement, the report, and the file
 // pushed to red. It reads and writes their payloads and checks their form.
 //
 // This package checks form only: that a payload is spelled the one accepted
 // way and that every field obeys the rules for its kind. Whether a grant is
-// fresh, in order and meant for this portal is decided elsewhere (SPEC §4),
+// fresh, in order and meant for this machine is decided elsewhere (SPEC §4),
 // with a clock.
 //
 // One spelling. A payload is accepted only if it is byte for byte what
@@ -93,9 +93,9 @@ type EntryKind string
 const (
 	// KindStatic is a name of its own: one label directly under the zone.
 	KindStatic EntryKind = "static"
-	// KindFixed is a name set by the admin under the portal's wildcard.
+	// KindFixed is a name set by the admin under the machine's wildcard.
 	KindFixed EntryKind = "fixed"
-	// KindRandom is the portal's list of random names under its wildcard,
+	// KindRandom is the machine's list of random names under its wildcard,
 	// with the block of ports they may be mapped to.
 	KindRandom EntryKind = "random"
 )
@@ -169,28 +169,28 @@ type Route struct {
 	MaxBody int64    `json:"max_body"` // 0 to MaxRouteBody
 }
 
-// Grant is the payload of a grant: what one blue portal may serve.
+// Grant is the payload of a grant: what one blue may serve.
 type Grant struct {
 	Format       int    `json:"format"`
-	OldestFormat int    `json:"oldest_format"` // the oldest format this portal may accept
-	Portal       string `json:"portal"`        // the portal's name, one label
+	OldestFormat int    `json:"oldest_format"` // the oldest format this machine may accept
+	Portal       string `json:"portal"`        // the machine's name, one label
 	PortalKey    string `json:"portal_key"`    // its Ed25519 key, as signed.PublicKey.String
 	Tunnel       string `json:"tunnel"`        // red's tunnel address, "tunnel.<zone>"
 	Serial       int64  `json:"serial"`
 	Signed       int64  `json:"signed"`  // seconds since 1970
 	Expires      int64  `json:"expires"` // seconds since 1970
-	// Wildcard is the label of the portal's wildcard, "*.<label>.<zone>", or
+	// Wildcard is the label of the machine's wildcard, "*.<label>.<zone>", or
 	// empty if it has none.
 	Wildcard string `json:"wildcard,omitempty"`
 	// WildcardAccount is the wildcard's one account, by name and number: it
 	// owns every name under the wildcard. Present if and only if Wildcard is.
 	WildcardAccount *Account `json:"wildcard_account,omitempty"`
 	// WildcardIssuer is the address (a URI) of the ACME account under which
-	// the portal's wildcard certificate is issued; empty means the portal's
+	// the machine's wildcard certificate is issued; empty means the machine's
 	// own, first account. Present only if Wildcard is, and then the wildcard
 	// holds door names only.
 	WildcardIssuer string `json:"wildcard_issuer,omitempty"`
-	// Entries is never nil in a valid Grant; a portal with no names has an
+	// Entries is never nil in a valid Grant; a machine with no names has an
 	// empty list, written as [].
 	Entries []Entry `json:"entries"`
 }
@@ -201,7 +201,7 @@ type Grant struct {
 //   - Format is between OldestFormat (the constant) and Format (the
 //     constant), else ErrFormat. The field OldestFormat is at least 1 and at
 //     most the field Format.
-//   - Portal is one label (names.ValidLabel). PortalKey is an Ed25519 public
+//   - Machine is one label (names.ValidLabel). PortalKey is an Ed25519 public
 //     key in its accepted form.
 //   - Tunnel is a name whose first label is "tunnel" and which has at least
 //     one more label. The rest of it is the zone.
