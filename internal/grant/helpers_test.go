@@ -24,7 +24,7 @@ func allRules() []string {
 		ruleReportTime, ruleHeldSerial, ruleHeldHash, ruleCertsNil, ruleCertName,
 		ruleCertNumber, ruleCertError, ruleCertDup, ruleCertOrder, ruleRefusalWhat,
 		ruleRefusalSerial, ruleRefusalReason, ruleRefusalTime, ruleLinksNil,
-		ruleLinkName, ruleLinkCount, ruleLinkDup, ruleLinkOrder, ruleRequestsNil,
+		ruleLinksReported, ruleLinkRowID, ruleLinkCount, ruleLinkDup, ruleLinkOrder, ruleLinksFrom, ruleRequestsNil,
 		ruleRequestsMany, ruleRequestID, ruleRequestDup, ruleRequestOrder,
 		ruleRequestName, ruleRequestPort, ruleRequestMode, ruleRequestMade,
 		ruleRequestUID, ruleTunnelStmt, rulePortalKeyDup, ruleStmtKey, ruleNameHeld,
@@ -38,6 +38,11 @@ func allRules() []string {
 		ruleEntryRequestDup, ruleEntryRequestPlace, ruleEntryRequestOld, ruleRequestOld,
 		ruleRequestDestOne, ruleRequestSocket, ruleRequestUnlistedOpen,
 		ruleRequestSocketAccount, ruleRequestDoorName,
+		ruleCredentialsOld, ruleCredentialsUntil, ruleCredentialsNoWindow, ruleCredentialsMany,
+		ruleCredentialIDDup, ruleCredentialHashDup, ruleCredentialID, ruleCredentialHash,
+		ruleKeysPlace, ruleLinksPlace, ruleKeysMany, ruleLinksMany, ruleKeysOrder, ruleLinksOrder,
+		ruleKeyExpires, rulePayload, ruleLinkSince, ruleLinkExpires, ruleLinkWindow,
+		ruleLinkUses, ruleLinkSession, ruleLinkIdle,
 	}
 }
 
@@ -165,10 +170,11 @@ func validReport(t testing.TB) *Report {
 			{Name: "w.example.test", Wildcard: true, LastAttempt: 900, Failures: 2, LastError: "challenge timed out"},
 		},
 		LastRefusal: &Refusal{What: "grant", Serial: 2, Reason: "serial too old", Time: 1400},
-		Links: []LinkCount{
-			{Name: "app.example.test", Links: 1, Sessions: 2},
-			{Name: "web.example.test"},
+		Links: []LinkUse{
+			{ID: hexID(10), Used: 1, Sessions: 2},
+			{ID: hexID(11)},
 		},
+		LinksFrom: 4,
 		Requests: []Request{
 			{ID: hexID(1), Name: "x.example.test", Port: 2000, Mode: ModeOpen, Account: Account{Name: "alice", UID: 1000}, Made: 1100},
 			{ID: hexID(2), Name: "y.example.test", Port: 2001, Mode: ModeLink, Account: Account{Name: "bob", UID: 1001}, Made: 1200},

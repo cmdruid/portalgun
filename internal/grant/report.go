@@ -20,9 +20,15 @@ type Report struct {
 
 	Certificates []Certificate `json:"certificates"` // never nil; ascending by Name, then Wildcard false before true
 	LastRefusal  *Refusal      `json:"last_refusal,omitempty"`
-	Links        []LinkCount   `json:"links"`    // never nil; one for each link name, ascending by Name
-	Requests     []Request     `json:"requests"` // never nil; ascending by ID
-	Counts       Counts        `json:"counts"`
+	// Links has a row for each link the grant in force lists, ascending by
+	// ID; never nil (SPEC §6, "Proposed for phase N").
+	Links []LinkUse `json:"links"`
+	// LinksFrom is the serial below which blue refuses links, because its
+	// record of links was lost: a link first listed by an earlier grant is
+	// refused. 0, and absent, for none.
+	LinksFrom int64     `json:"links_from,omitempty"`
+	Requests  []Request `json:"requests"` // never nil; ascending by ID
+	Counts    Counts    `json:"counts"`
 
 	// Served lists each name blue serves from the grant in force, with where
 	// it leads and whose it is; never nil; ascending by Name.
@@ -85,16 +91,16 @@ type Refusal struct {
 	Time   int64  `json:"time"`
 }
 
-// MaxKeysPerName is the most live keys a LinkCount may report for a name.
-const MaxKeysPerName = 64
+// MaxSessionsPerName is the most live sessions a name may have, and so the
+// most a LinkUse may report.
+const MaxSessionsPerName = 1024
 
-// LinkCount says how many links, sessions and keys are live: one for each
-// protected name.
-type LinkCount struct {
-	Name     string `json:"name"`
-	Links    int    `json:"links"`
-	Sessions int    `json:"sessions"`
-	Keys     int    `json:"keys,omitempty"` // live keys, 0 to MaxKeysPerName
+// LinkUse is what blue knows of a link the grant in force lists: how many
+// of its uses its record holds, and how many of its sessions are live.
+type LinkUse struct {
+	ID       string `json:"id"`       // the link's identifier
+	Used     int    `json:"used"`     // 0 to MaxLinkUses
+	Sessions int    `json:"sessions"` // 0 to MaxSessionsPerName
 }
 
 // Request is a local account's pending request for a name (SPEC §6). The
@@ -135,9 +141,9 @@ type Counts struct {
 //   - LastRefusal, if present: What is "grant" or "statement"; Serial not
 //     negative; Reason from 1 to 100 bytes of printable ASCII; Time at
 //     least 1.
-//   - Links not nil, in order, no Name twice; each Name a valid name; Links
-//     from 0 to 256, Sessions from 0 to 1024 and Keys from 0 to
-//     MaxKeysPerName.
+//   - Links not nil, at most MaxCredentials, ascending by ID with no ID
+//     twice; each ID 32 lower-case hex digits, Used from 0 to MaxLinkUses
+//     and Sessions from 0 to MaxSessionsPerName. LinksFrom not negative.
 //   - Requests not nil, at most 16, in order, no ID twice; each ID 32
 //     lower-case hex digits; Account as in a grant; Made at least 1; and no
 //     more than four with the same Account.UID. In format 1: no Socket and

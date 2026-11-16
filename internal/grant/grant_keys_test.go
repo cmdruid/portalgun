@@ -233,15 +233,14 @@ func TestValidSocketPath(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase K"): the report's destination is a port
-// or a socket, and a name's live keys are counted.
-func TestReportSocketsAndKeys(t *testing.T) {
+// or a socket.
+func TestReportSockets(t *testing.T) {
 	rows := []struct {
 		name   string
 		mutate func(r *Report)
 		rule   string
 	}{
 		{"socket ok", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/run/s/s.sock"} }, ""},
-		{"keys only", func(r *Report) { r.Links[0] = LinkCount{Name: r.Links[0].Name, Keys: MaxKeysPerName} }, ""},
 		{"socket with port", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 80, Socket: "/s"} }, ruleDestSocket},
 		{"socket empty", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket} }, ruleDestSocket},
 		// Proves SPEC §6 ("Proposed for phase N"): a served socket is a plain absolute path.
@@ -249,8 +248,6 @@ func TestReportSocketsAndKeys(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase N"): a served socket's path has no "..".
 		{"socket dot dot", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/a/../s"} }, ruleDestSocket},
 		{"port with socket", func(r *Report) { r.Served[0].To.Socket = "/s" }, ruleDestPort},
-		{"keys 65", func(r *Report) { r.Links[0].Keys = MaxKeysPerName + 1 }, ruleLinkCount},
-		{"keys negative", func(r *Report) { r.Links[0].Keys = -1 }, ruleLinkCount},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

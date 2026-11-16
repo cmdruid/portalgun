@@ -66,21 +66,27 @@ func (r *Report) validateLinks() error {
 	if r.Links == nil {
 		return invalid(ruleLinksNil)
 	}
+	if len(r.Links) > MaxCredentials {
+		return invalid(ruleLinksReported)
+	}
 	for i, l := range r.Links {
-		if _, err := names.Parse(l.Name); err != nil {
-			return invalid(ruleLinkName)
+		if !lowerHex32(l.ID) {
+			return invalid(ruleLinkRowID)
 		}
-		if l.Links < 0 || l.Links > 256 || l.Sessions < 0 || l.Sessions > 1024 || l.Keys < 0 || l.Keys > MaxKeysPerName {
+		if l.Used < 0 || l.Used > MaxLinkUses || l.Sessions < 0 || l.Sessions > MaxSessionsPerName {
 			return invalid(ruleLinkCount)
 		}
 		if i > 0 {
-			if l.Name == r.Links[i-1].Name {
+			if l.ID == r.Links[i-1].ID {
 				return invalid(ruleLinkDup)
 			}
-			if l.Name < r.Links[i-1].Name {
+			if l.ID < r.Links[i-1].ID {
 				return invalid(ruleLinkOrder)
 			}
 		}
+	}
+	if r.LinksFrom < 0 {
+		return invalid(ruleLinksFrom)
 	}
 	return nil
 }

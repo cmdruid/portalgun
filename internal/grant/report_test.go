@@ -30,7 +30,7 @@ func TestReportRoundTrip(t *testing.T) {
 // Proves SPEC §10: a report with nothing held and empty lists is valid and writes them as [].
 func TestReportEmpty(t *testing.T) {
 	r := &Report{Format: 1, PortalKey: newKeyText(t), Time: 5, StateCreated: 4,
-		Certificates: []Certificate{}, Links: []LinkCount{}, Requests: []Request{}, Served: []Served{}}
+		Certificates: []Certificate{}, Links: []LinkUse{}, Requests: []Request{}, Served: []Served{}}
 	p, err := r.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestReportBoundariesAccepted(t *testing.T) {
 	r.Certificates[0].LastError = strings.Repeat("e", 200)
 	r.Certificates[0].Failures = 1_000_000
 	r.LastRefusal.Reason = strings.Repeat("r", 100)
-	r.Links[0].Links, r.Links[0].Sessions = 256, 1024
+	r.Links[0].Used, r.Links[0].Sessions = MaxLinkUses, MaxSessionsPerName
 	r.Requests = nil
 	for i := 0; i < 16; i++ {
 		r.Requests = append(r.Requests, Request{ID: hexID(i + 1), Name: "x.example.test", Port: 1024, Mode: ModeOpen,
@@ -159,20 +159,31 @@ func TestReportValidateRefusals(t *testing.T) {
 		{"refusal time 0", func(r *Report) { r.LastRefusal.Time = 0 }, false, ruleRefusalTime},
 		// Proves SPEC §10: links is not nil.
 		{"links nil", func(r *Report) { r.Links = nil }, false, ruleLinksNil},
-		// Proves SPEC §10: a link's name is a valid name.
-		{"link name capital", func(r *Report) { r.Links[0].Name = "App.example.test" }, false, ruleLinkName},
-		// Proves SPEC §10: links is at least 0.
-		{"links negative", func(r *Report) { r.Links[0].Links = -1 }, false, ruleLinkCount},
-		// Proves SPEC §10: links is at most 256.
-		{"links 257", func(r *Report) { r.Links[0].Links = 257 }, false, ruleLinkCount},
-		// Proves SPEC §10: sessions is at least 0.
+		// Proves SPEC §6 ("Proposed for phase N"): a reported link's identifier is 32 lower-case hex digits.
+		{"link id capital", func(r *Report) { r.Links[0].ID = strings.Repeat("A", 32) }, false, ruleLinkRowID},
+		// Proves SPEC §6 ("Proposed for phase N"): a reported link's identifier has 32 digits, not 31.
+		{"link id 31", func(r *Report) { r.Links[0].ID = strings.Repeat("a", 31) }, false, ruleLinkRowID},
+		// Proves SPEC §6 ("Proposed for phase N"): a reported link's uses are at least 0.
+		{"used negative", func(r *Report) { r.Links[0].Used = -1 }, false, ruleLinkCount},
+		// Proves SPEC §6 ("Proposed for phase N"): a reported link's uses are at most 10.
+		{"used 11", func(r *Report) { r.Links[0].Used = 11 }, false, ruleLinkCount},
+		// Proves SPEC §6 ("Proposed for phase N"): a reported link's sessions are at least 0.
 		{"sessions negative", func(r *Report) { r.Links[0].Sessions = -1 }, false, ruleLinkCount},
-		// Proves SPEC §10: sessions is at most 1024.
+		// Proves SPEC §6 ("Proposed for phase N"): a reported link's sessions are at most 1024.
 		{"sessions 1025", func(r *Report) { r.Links[0].Sessions = 1025 }, false, ruleLinkCount},
-		// Proves SPEC §10: no link name appears twice.
-		{"link name twice", func(r *Report) { r.Links[1].Name = r.Links[0].Name }, false, ruleLinkDup},
-		// Proves SPEC §10: links are in ascending order of name.
+		// Proves SPEC §6 ("Proposed for phase N"): no reported link appears twice.
+		{"link id twice", func(r *Report) { r.Links[1].ID = r.Links[0].ID }, false, ruleLinkDup},
+		// Proves SPEC §6 ("Proposed for phase N"): reported links are in ascending order of identifier.
 		{"links out of order", func(r *Report) { r.Links[0], r.Links[1] = r.Links[1], r.Links[0] }, false, ruleLinkOrder},
+		// Proves SPEC §6 ("Proposed for phase N"): a report holds at most 300 links.
+		{"301 links", func(r *Report) {
+			r.Links = nil
+			for i := range MaxCredentials + 1 {
+				r.Links = append(r.Links, LinkUse{ID: hexID(i)})
+			}
+		}, false, ruleLinksReported},
+		// Proves SPEC §6 ("Proposed for phase N"): links_from is not negative.
+		{"links_from negative", func(r *Report) { r.LinksFrom = -1 }, false, ruleLinksFrom},
 		// Proves SPEC §10: requests is not nil.
 		{"requests nil", func(r *Report) { r.Requests = nil }, false, ruleRequestsNil},
 		// Proves SPEC §10: at most 16 requests.

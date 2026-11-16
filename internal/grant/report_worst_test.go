@@ -44,9 +44,9 @@ func worstGrant(t testing.TB, n int) *Grant {
 }
 
 // worstReport is the largest valid report for a grant of n static names and
-// the wildcard: every name 253 bytes, a served entry, a link count and a
-// certificate for each static name, the wildcard's certificate, every other
-// list and number at its largest.
+// the wildcard: every name 253 bytes, a served entry and a certificate for
+// each static name, the wildcard's certificate, a row for each of the most
+// links a grant lists, every other list and number at its largest.
 func worstReport(t testing.TB, n int) *Report {
 	t.Helper()
 	const big = int64(9223372036854775807)
@@ -56,8 +56,11 @@ func worstReport(t testing.TB, n int) *Report {
 		Statement:   &Held{Serial: big, Hash: Hash([]byte("a statement"))},
 		LastRefusal: &Refusal{What: "statement", Serial: big, Reason: strings.Repeat("r", 100), Time: big},
 		Counts:      Counts{GrantsRefused: 1<<64 - 1, Displacements: 1<<64 - 1, Alarms: 1<<64 - 1},
-		Links:       []LinkCount{}, Certificates: []Certificate{}, Requests: []Request{},
+		Links:       []LinkUse{}, LinksFrom: big, Certificates: []Certificate{}, Requests: []Request{},
 		Served: []Served{},
+	}
+	for i := range MaxCredentials {
+		r.Links = append(r.Links, LinkUse{ID: hexID(i), Used: MaxLinkUses, Sessions: MaxSessionsPerName})
 	}
 	cert := func(name string, wild bool) Certificate {
 		return Certificate{Name: name, Wildcard: wild, NotAfter: big, LastAttempt: big, Failures: 1_000_000, LastError: strings.Repeat("e", 200)}
@@ -65,7 +68,6 @@ func worstReport(t testing.TB, n int) *Report {
 	owner := uint32(4294967294)
 	for _, name := range worstStatic(n) {
 		r.Certificates = append(r.Certificates, cert(name, false))
-		r.Links = append(r.Links, LinkCount{Name: name, Links: 256, Sessions: 1024, Keys: MaxKeysPerName})
 		// A socket path of MaxSocketPath bytes, and the longest words.
 		sock := "/" + strings.Repeat("s", MaxSocketPath-1)
 		sock = sock[:128] + "/" + sock[129:]

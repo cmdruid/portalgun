@@ -122,6 +122,32 @@ func FuzzParseGrant(f *testing.F) {
 		mutate(g)
 		f.Add(canonical(g))
 	}
+	// Credentials (SPEC §6, "Proposed for phase N"): a grant that lists keys
+	// and links, and each of their refusals.
+	if p, err := credGrant(f).Marshal(); err == nil {
+		f.Add(p)
+		f.Add(bytes.Replace(p, []byte(`{"format":2,`), []byte(`{"format":1,`), 1))
+	} else {
+		f.Fatal(err)
+	}
+	for _, mutate := range []func(g *Grant){
+		func(g *Grant) { g.CredentialsUntil = 0 },
+		func(g *Grant) { g.CredentialsUntil = g.Signed + CredentialWindow + 1 },
+		func(g *Grant) { g.Entries[3].Links[0].ID = hexID(1) },
+		func(g *Grant) { g.Entries[3].Links[0].Hash = credHash(1) },
+		func(g *Grant) { g.Entries[1].Links[0].Since = g.Serial + 1 },
+		func(g *Grant) { g.Entries[1].Links[0].Expires = g.Signed + CredentialWindow + 1 },
+		func(g *Grant) { g.Entries[1].Links[0].Idle = g.Entries[1].Links[0].Session + 1 },
+		func(g *Grant) { g.Entries[0].Keys[0].Payload = strings.Repeat("\"", MaxPayload+1) },
+		func(g *Grant) { g.Entries[2].Keys = []Key{} },
+		func(g *Grant) {
+			g.Entries[0].Keys[0], g.Entries[0].Keys[1] = g.Entries[0].Keys[1], g.Entries[0].Keys[0]
+		},
+	} {
+		g := credGrant(f)
+		mutate(g)
+		f.Add(canonical(g))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g, err := ParseGrant(data)
 		if err != nil {
@@ -203,8 +229,11 @@ func FuzzParseReport(f *testing.F) {
 		},
 		func(r *Report) { r.Served[0].Path, r.Served[0].Connect = WordOK, WordNothingListening },
 		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 1, Socket: "s"} },
-		func(r *Report) { r.Links[0].Keys = MaxKeysPerName },
-		func(r *Report) { r.Links[0].Keys = MaxKeysPerName + 1 },
+		func(r *Report) { r.Links[0].Used = MaxLinkUses },
+		func(r *Report) { r.Links[0].Used = MaxLinkUses + 1 },
+		func(r *Report) { r.Links[1].ID = r.Links[0].ID },
+		func(r *Report) { r.LinksFrom = 0 },
+		func(r *Report) { r.LinksFrom = -1 },
 		func(r *Report) { r.Served[0].Owner = uidp(0) },
 		func(r *Report) { r.Served = servedN(MaxServed) },
 	} {

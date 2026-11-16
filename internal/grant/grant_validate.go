@@ -1,8 +1,11 @@
 package grant
 
 import (
+	"crypto/sha256"
+
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/pairing"
+	"github.com/cmdruid/portalgun/internal/signed"
 )
 
 func (g *Grant) validate() error {
@@ -99,6 +102,126 @@ func (g *Grant) validate() error {
 		default:
 			return invalid(ruleKind)
 		}
+	}
+	return g.validCredentials()
+}
+
+// validCredentials checks the credentials g lists, and its
+// CredentialsUntil (SPEC §6, "Proposed for phase N"). The entries' own
+// fields have been checked.
+func (g *Grant) validCredentials() error {
+	listed := false
+	for i := range g.Entries {
+		listed = listed || g.Entries[i].Keys != nil || g.Entries[i].Links != nil
+	}
+	if g.Format < 2 {
+		if g.CredentialsUntil != 0 || listed {
+			return invalid(ruleCredentialsOld)
+		}
+		return nil
+	}
+	if cu := g.CredentialsUntil; cu != 0 && (cu <= g.Signed || cu > g.Expires || cu-g.Signed > CredentialWindow) {
+		return invalid(ruleCredentialsUntil)
+	}
+	if listed && g.CredentialsUntil == 0 {
+		return invalid(ruleCredentialsNoWindow)
+	}
+	ids, hashes := map[string]bool{}, map[string]bool{}
+	seen := func(id, hash string) error {
+		if ids[id] {
+			return invalid(ruleCredentialIDDup)
+		}
+		if hashes[hash] {
+			return invalid(ruleCredentialHashDup)
+		}
+		ids[id], hashes[hash] = true, true
+		if len(ids) > MaxCredentials {
+			return invalid(ruleCredentialsMany)
+		}
+		return nil
+	}
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		if e.Keys != nil && !e.Mode.HasKey() {
+			return invalid(ruleKeysPlace)
+		}
+		if e.Links != nil && !e.Mode.HasLink() {
+			return invalid(ruleLinksPlace)
+		}
+		if len(e.Keys) > MaxKeysPerPortal {
+			return invalid(ruleKeysMany)
+		}
+		if len(e.Links) > MaxLinksPerPortal {
+			return invalid(ruleLinksMany)
+		}
+		for j, k := range e.Keys {
+			if err := validKeyListed(k); err != nil {
+				return err
+			}
+			if j > 0 && k.ID < e.Keys[j-1].ID {
+				return invalid(ruleKeysOrder)
+			}
+			if err := seen(k.ID, k.Hash); err != nil {
+				return err
+			}
+		}
+		for j, l := range e.Links {
+			if err := validLinkListed(l, g.Serial, g.Signed); err != nil {
+				return err
+			}
+			if j > 0 && l.ID < e.Links[j-1].ID {
+				return invalid(ruleLinksOrder)
+			}
+			if err := seen(l.ID, l.Hash); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validCredentialHash reports whether h is a credential's hash as a grant
+// spells it: base64url without padding of exactly 32 bytes, in its one
+// spelling.
+func validCredentialHash(h string) bool {
+	raw, ok := signed.DecodeText(h)
+	return ok && len(raw) == sha256.Size
+}
+
+func validKeyListed(k Key) error {
+	switch {
+	case !lowerHex32(k.ID):
+		return invalid(ruleCredentialID)
+	case !validCredentialHash(k.Hash):
+		return invalid(ruleCredentialHash)
+	case k.Expires < 0:
+		return invalid(ruleKeyExpires)
+	case !ValidPayload(k.Payload):
+		return invalid(rulePayload)
+	}
+	return nil
+}
+
+func validLinkListed(l Link, serial, signedAt int64) error {
+	switch {
+	case !lowerHex32(l.ID):
+		return invalid(ruleCredentialID)
+	case !validCredentialHash(l.Hash):
+		return invalid(ruleCredentialHash)
+	case l.Since < 1 || l.Since > serial:
+		return invalid(ruleLinkSince)
+	case l.Expires < 1:
+		return invalid(ruleLinkExpires)
+	case l.Expires-signedAt > CredentialWindow:
+		return invalid(ruleLinkWindow)
+	case l.Uses < 1 || l.Uses > MaxLinkUses:
+		return invalid(ruleLinkUses)
+	case l.Session < 1 || l.Session > MaxLinkSession:
+		return invalid(ruleLinkSession)
+	case l.Idle < 1 || l.Idle > l.Session:
+		return invalid(ruleLinkIdle)
+	case !ValidPayload(l.Payload):
+		return invalid(rulePayload)
 	}
 	return nil
 }

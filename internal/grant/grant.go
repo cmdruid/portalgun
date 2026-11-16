@@ -22,6 +22,7 @@ package grant
 import (
 	"crypto/sha256"
 	"errors"
+	"strings"
 
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -139,6 +140,69 @@ type Entry struct {
 	// Request is the id of the report's request this entry was approved
 	// from: format 2, unlisted entries only, never the same twice in a grant.
 	Request string `json:"request,omitempty"`
+	// Keys are the keys of a name whose mode has key, and Links the links of
+	// a name whose mode has link, each ascending by ID (SPEC §6, "Proposed
+	// for phase N"): format 2 only, absent for none.
+	Keys  []Key  `json:"keys,omitempty"`
+	Links []Link `json:"links,omitempty"`
+}
+
+// The limits of the credentials a grant lists (SPEC §6, "Proposed for phase
+// N"): a key or a link is a credential.
+const (
+	// MaxKeysPerPortal and MaxLinksPerPortal are the most keys, and the most
+	// links, one entry lists.
+	MaxKeysPerPortal  = 16
+	MaxLinksPerPortal = 16
+	// MaxCredentials is the most keys and links a grant lists together.
+	MaxCredentials = 300
+	// MaxPayload is the most bytes of a credential's payload (ValidPayload).
+	MaxPayload = 128
+	// CredentialWindow is the longest time, in seconds, after a grant's
+	// signing that its credentials may be used: seven days. A grant's
+	// CredentialsUntil, and a link's Expires, are at most this after Signed.
+	CredentialWindow = 7 * 24 * 3600
+	// MaxLinkUses is the most confirmations a link allows.
+	MaxLinkUses = 10
+	// MaxLinkSession is the longest life of a link's session, in seconds.
+	MaxLinkSession = 7 * 24 * 3600
+)
+
+// Key is a key as a grant lists it: a program's way in to the name of its
+// entry (SPEC §6, "Proposed for phase N"). The grant holds the key's hash,
+// never the key.
+type Key struct {
+	ID      string `json:"id"`                // 16 random bytes as 32 lower-case hex digits
+	Hash    string `json:"hash"`              // the tagged hash of the key (key.Hash.Text), base64url of 32 bytes
+	Expires int64  `json:"expires,omitempty"` // seconds since 1970; 0 for none
+	Payload string `json:"payload,omitempty"` // ValidPayload; told to the service with every request
+}
+
+// Link is a magic link as a grant lists it (SPEC §6, "Proposed for phase
+// N"). The grant holds the hash of the link's token, never the token.
+type Link struct {
+	ID      string `json:"id"`                // as a key's
+	Hash    string `json:"hash"`              // the tagged hash of the token (link.Hash.Text), base64url of 32 bytes
+	Since   int64  `json:"since"`             // the serial of the grant that first listed it, at most this grant's
+	Expires int64  `json:"expires"`           // seconds since 1970; at most Signed + CredentialWindow
+	Uses    int    `json:"uses"`              // how many confirmations it allows, 1 to MaxLinkUses
+	Session int64  `json:"session"`           // the life of each of its sessions, seconds, 1 to MaxLinkSession
+	Idle    int64  `json:"idle"`              // how long a session may go unused, seconds, 1 to Session
+	Payload string `json:"payload,omitempty"` // as a key's
+}
+
+// CredentialsUntil is the CredentialsUntil an admin writes in a grant signed
+// at signed that expires at expires: the earlier of expires and signed plus
+// CredentialWindow.
+func CredentialsUntil(signed, expires int64) int64 {
+	return min(signed+CredentialWindow, expires)
+}
+
+// ValidPayload reports whether p may be a credential's payload: at most
+// MaxPayload bytes, each from 0x20 to 0x7E, neither beginning nor ending with
+// a space.
+func ValidPayload(p string) bool {
+	return len(p) <= MaxPayload && printable(p) && !strings.HasPrefix(p, " ") && !strings.HasSuffix(p, " ")
 }
 
 // Limits of a key name's route and keys.
@@ -170,6 +234,12 @@ type Grant struct {
 	Serial       int64  `json:"serial"`
 	Signed       int64  `json:"signed"`  // seconds since 1970
 	Expires      int64  `json:"expires"` // seconds since 1970
+	// CredentialsUntil is when the keys and links the grant lists, and the
+	// sessions of its links, stop being usable, by blue's time: at most
+	// Expires and CredentialWindow after Signed (SPEC §6, "Proposed for phase
+	// N"). Format 2 only; 0, and absent, for none: then the grant lists no
+	// credential and no session is usable under it.
+	CredentialsUntil int64 `json:"credentials_until,omitempty"`
 	// Wildcard is the label of the machine's wildcard, "*.<label>.<zone>", or
 	// empty if it has none.
 	Wildcard string `json:"wildcard,omitempty"`
@@ -229,6 +299,19 @@ type Grant struct {
 //     other than open, and a fixed entry with Door false has no Account. A
 //     Request, if set, is on a fixed entry with Door true, is 32 lower-case
 //     hex digits, and is on no other entry of the grant.
+//   - CredentialsUntil, Keys and Links (the credentials, SPEC §6, "Proposed
+//     for phase N") are of format 2. CredentialsUntil is 0, or after Signed,
+//     at most Expires and at most CredentialWindow after Signed. An entry
+//     lists Keys only when its mode has key, at most MaxKeysPerPortal, and
+//     Links only when its mode has link, at most MaxLinksPerPortal, each
+//     list ascending by ID; a grant that lists any has a CredentialsUntil,
+//     and lists at most MaxCredentials in all. No ID and no Hash appears
+//     twice in the grant. A key's ID is 32 lower-case hex digits, its Hash
+//     base64url of exactly 32 bytes, its Expires 0 or at least 1, its
+//     Payload ValidPayload. A link's ID, Hash and Payload are as a key's;
+//     its Since is from 1 to Serial, its Expires from 1 to Signed plus
+//     CredentialWindow, its Uses from 1 to MaxLinkUses, its Session from 1
+//     to MaxLinkSession and its Idle from 1 to Session.
 //   - No more than MaxNames static and fixed entries.
 //   - No name appears twice in the grant, in any entry.
 //   - An entry of any other Kind is invalid.
@@ -269,18 +352,19 @@ func (g *Grant) MarshalAs(format int) ([]byte, error) {
 
 // LowestFormat returns the lowest format that can carry g: NewestFormat if g
 // uses a field or shape that only format 2 has (a wildcard without an
-// account, a fixed entry with an account of its own, or an entry with a
-// request id), else 1. It reads no other field and does not validate g.
+// account, a fixed entry with an account of its own, an entry with a request
+// id, a CredentialsUntil, or an entry with keys or links), else 1. It reads
+// no other field and does not validate g.
 func (g *Grant) LowestFormat() int {
 	if g == nil {
 		return 1
 	}
-	if g.Wildcard != "" && g.WildcardAccount == nil {
+	if g.Wildcard != "" && g.WildcardAccount == nil || g.CredentialsUntil != 0 {
 		return NewestFormat
 	}
 	for i := range g.Entries {
 		e := &g.Entries[i]
-		if e.Request != "" || (e.Kind == KindFixed && e.Account != nil) {
+		if e.Request != "" || (e.Kind == KindFixed && e.Account != nil) || e.Keys != nil || e.Links != nil {
 			return NewestFormat
 		}
 	}
