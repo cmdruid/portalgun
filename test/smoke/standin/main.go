@@ -190,6 +190,14 @@ func serveDoH(w http.ResponseWriter, r *http.Request, recordsPath string) {
 			A:   net.IPv4(127, 0, 0, 1),
 		})
 	case dns.TypeNS:
+		// A wildcard's challenge name is delegated to the tunnel name, as
+		// the operator's records for `machine wildcard` do.
+		if n := strings.ToLower(dns.Fqdn(qq.Name)); strings.HasPrefix(n, "_acme-challenge.") && strings.HasSuffix(n, ".example.test.") {
+			m.Answer = append(m.Answer, &dns.NS{
+				Hdr: dns.RR_Header{Name: qq.Name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60},
+				Ns:  "tunnel.example.test.",
+			})
+		}
 		if strings.EqualFold(dns.Fqdn(qq.Name), "example.test.") {
 			m.Answer = append(m.Answer, &dns.NS{
 				Hdr: dns.RR_Header{Name: qq.Name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60},
