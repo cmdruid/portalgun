@@ -19,7 +19,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// linksFile is the file of the state directory that holds the portal's
+// linksFile is the file of the state directory that holds the machine's
 // links and sessions (link.Store's Encode). It holds no token and no
 // cookie value.
 const linksFile = "links"

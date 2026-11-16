@@ -35,7 +35,7 @@ var (
 	errKeyPair = errors.New("blue: only some of the key files exist")
 )
 
-// privateKeys are a portal's private keys.
+// privateKeys are a machine's private keys.
 type privateKeys struct {
 	portal ed25519.PrivateKey
 	cert   *ecdsa.PrivateKey
@@ -128,7 +128,7 @@ func loadKeys(dir *state.Dir) (Keys, error) {
 	return priv.public()
 }
 
-// loadPrivate returns the portal's private keys and both of its certificate
+// loadPrivate returns the machine's private keys and both of its certificate
 // accounts. The second account's key without its record, or its record
 // without its key, is refused (ErrWildcardHalf): blue never runs with half
 // of it.
@@ -262,7 +262,7 @@ func loadPrivateBase(dir *state.Dir) (*privateKeys, error) {
 }
 
 // initAccountKey returns the certificate account key in dir's keys, making
-// it first if there is none. The portal key and the certificate key must
+// it first if there is none. The machine key and the certificate key must
 // exist already (Init). A missing account key is made only while no account
 // has been recorded: once Setup has recorded one, a new key would quietly
 // leave the account the admin registered.

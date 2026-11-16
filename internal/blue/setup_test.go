@@ -111,7 +111,7 @@ func sameSnapshot(t testing.TB, a, b map[string]string) {
 }
 
 // Proves SPEC §4 "Pairing": init makes the keys, opens the account with the
-// authority, and prints a pairing string that holds the portal's key, the
+// authority, and prints a pairing string that holds the machine's key, the
 // certificate key's fingerprint, the authority's CAA name and the address
 // of an account the authority knows, opened with the account key.
 func TestSetupOpensAccount(t *testing.T) {
@@ -293,7 +293,7 @@ func TestSetupNeedsCAAIdentity(t *testing.T) {
 
 // Proves SPEC §4 "Pairing": the account key is never replaced quietly. With
 // an account recorded and its key gone, init and the service refuse; with
-// only the account key left, Init makes no new portal keys beside it.
+// only the account key left, Init makes no new machine keys beside it.
 func TestAccountKeyNotReplaced(t *testing.T) {
 	p := startPebble(t, 1)
 	dir := newState(t)

@@ -150,7 +150,7 @@ func TestRequestRefusalFor(t *testing.T) {
 	}{
 		// Proves SPEC §6: a caller that may not ask is told only "not allowed".
 		{blue.ErrRequestNotAllowed, control.ReasonNotAllowed},
-		// Proves SPEC §6: a name not valid for the portal is "name not allowed".
+		// Proves SPEC §6: a name not valid for the machine is "name not allowed".
 		{blue.ErrRequestName, control.ReasonNameNotAllowed},
 		// Proves SPEC §6: a privileged port is "port not allowed".
 		{blue.ErrRequestPort, control.ReasonPortNotAllowed},

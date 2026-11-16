@@ -102,7 +102,7 @@ func TestRefusedGrantThroughTunnel(t *testing.T) {
 		func() { // another signer
 			f.sendEnvelope(grantFor(t, newAdmin(t), f.keys.Portal, 9, []grant.Entry{static("evil.example.test", grant.ModeOpen, 22)}, nil))
 		},
-		func() { // another portal's key
+		func() { // another machine's key
 			f.sendEnvelope(grantFor(t, f.admin, newRedID(t).Public(), 9, []grant.Entry{static("evil.example.test", grant.ModeOpen, 22)}, nil))
 		},
 		func() { // another tunnel

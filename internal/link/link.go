@@ -1,6 +1,6 @@
 // Package link holds the rules of magic links (SPEC §6) as functions with
 // no network, no disk and no clock: a link's token, the links and sessions
-// of a portal, and what makes each usable. Blue gives it the time and the
+// of a machine, and what makes each usable. Blue gives it the time and the
 // source of random bytes, saves what Encode returns, and does the rest.
 //
 // Nothing here logs. A Token and a session cookie's value are secrets:
@@ -314,7 +314,7 @@ var (
 // MaxState is the largest saved state Decode accepts, in bytes.
 const MaxState = 16 << 20
 
-// Store is every link and session of one portal. It is not safe for use
+// Store is every link and session of one machine. It is not safe for use
 // by more than one goroutine: blue holds a lock around it.
 //
 // Blue changes a store by copy: Clone, change the copy, save the copy's

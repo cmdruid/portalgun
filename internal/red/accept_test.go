@@ -27,7 +27,7 @@ func clockHost(t *testing.T) (*host, *testutil.Clock) {
 }
 
 // fileAt returns a file of the statement with serial and one grant for each
-// of portals, all signed at the time at.
+// of machines, all signed at the time at.
 func (h *host) fileAt(at, serial int64, hosts map[*testPortal]string, order ...*testPortal) []byte {
 	h.t.Helper()
 	keep := h.signedAt
@@ -128,9 +128,9 @@ func TestServiceSameFileTwice(t *testing.T) {
 	h.mustTunnel(a)
 }
 
-// Proves SPEC §10: a grant whose signing time is not the statement's is left out with "other-push", so an old grant put beside the newest statement cannot bring back a portal the admin removed; and the old file whole is refused as older.
+// Proves SPEC §10: a grant whose signing time is not the statement's is left out with "other-push", so an old grant put beside the newest statement cannot bring back a machine the admin removed; and the old file whole is refused as older.
 //
-// The story: push 1 holds portals A and B. Push 2 removes B. Someone who holds
+// The story: push 1 holds machines A and B. Push 2 removes B. Someone who holds
 // the locked account's SSH key, without the signing key, keeps push 1 and
 // wants B back.
 func TestServiceOldGrantBesideNewStatement(t *testing.T) {
@@ -210,7 +210,7 @@ func TestServiceStoredExpired(t *testing.T) {
 
 	clk.Advance(31 * day * time.Second)
 	h.run()
-	h.mustTunnel(a) // red serves it; each portal judges its expiry
+	h.mustTunnel(a) // red serves it; each machine judges its expiry
 	testutil.Eventually(t, within, "the expired statement logged", func() bool {
 		return bytes.Contains([]byte(h.log.String()), []byte("statement has expired"))
 	})

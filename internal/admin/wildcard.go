@@ -160,7 +160,7 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 
 // wildcardRecords are the three records of a wildcard "*.<label>.<zone>": its
 // address, the delegation of its challenge name to red, and the CAA record at
-// its label that allows the wildcard's account (the portal's own unless
+// its label that allows the wildcard's account (the machine's own unless
 // `blue wildcard-account` set another) and the one method.
 func wildcardRecords(n registry.Name, b registry.Blue) []string {
 	base := strings.TrimPrefix(n.Name, "*.")
@@ -174,7 +174,7 @@ func wildcardRecords(n registry.Name, b registry.Blue) []string {
 
 // addFixed is what `name add <name>.<label>.<zone>` does with its values, and
 // what `request approve` does with a request's, for a name under a wildcard:
-// the wildcard decides the portal and the account. The name is active at once
+// the wildcard decides the machine and the account. The name is active at once
 // if its wildcard is, and pending with it if not.
 func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 	if err := r.reg.AddFixedWith(name, o, r.now()); err != nil {
@@ -209,9 +209,9 @@ func (r *runner) addFixed(name string, o registry.NameOptions, via string) int {
 	return exitOK
 }
 
-// addDoor is `name add --door --blue <portal> ...`: the admin makes the
+// addDoor is `name add --door --blue <machine> ...`: the admin makes the
 // label itself, names.DoorNameLen random characters, and registers a fixed
-// name under the portal's wildcard, marked as a door (K-54, K-55). The full
+// name under the machine's wildcard, marked as a door (K-54, K-55). The full
 // name is printed on a line of its own.
 func (r *runner) addDoor(blueName string, o registry.NameOptions) int {
 	w, err := r.reg.GetWildcard(blueName)
@@ -355,7 +355,7 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 	return r.checkCAA(base, b.WildcardPair(), "dns-01"), r.checkDelegation(base, red)
 }
 
-// listLine is a line of `name list`: the name, its portal, its mode, its port,
+// listLine is a line of `name list`: the name, its machine, its mode, its port,
 // its account and its state, tab-separated. A wildcard has no mode, shows its
 // port block, or "-" if it has none, and its account. A fixed name shows its
 // mode and port. A random name is open and shows its wildcard's port block.

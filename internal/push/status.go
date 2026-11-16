@@ -16,7 +16,7 @@ const StatusFormat = 1
 // MaxStatus is the longest status document, in bytes.
 const MaxStatus = 16_000_000
 
-// MaxStatusPortals is the most portals a status document lists.
+// MaxStatusPortals is the most machines a status document lists.
 const MaxStatusPortals = 4096
 
 // MaxDisplaced is the largest displaced count a document may state.
@@ -28,13 +28,13 @@ const envelopeFixed = len(`{"payload":"`) + len(`","signature":"`) + len(`"}`) +
 
 // MaxReportEnvelope is the length of the largest envelope that holds a
 // payload of grant.MaxReport bytes: the most a status document embeds for one
-// portal.
+// machine.
 const MaxReportEnvelope = envelopeFixed + grant.MaxReport/3*4 + (grant.MaxReport%3*4+2)/3
 
 // reportKey is the text a document spends on a report besides the envelope.
 const reportKey = len(`,"report":`)
 
-// Status is red's status document: red's notes about every portal in the file
+// Status is red's status document: red's notes about every machine in the file
 // in force, as JSON in its one accepted spelling:
 //
 //	{"format":1,"time":<n>,"portals":[{"portal_key":"<key>","connected":true,
@@ -42,7 +42,7 @@ const reportKey = len(`,"report":`)
 //
 // (on one line) with those fields in that order and no other bytes. Nothing
 // in it is signed except the embedded reports, and red cannot alter those; the
-// admin opens each with the portal's key, which red does not choose (SPEC §9).
+// admin opens each with the machine's key, which red does not choose (SPEC §9).
 // Everything else is what red says, to be believed only as far as red is.
 type Status struct {
 	// Format is the format of this document, always StatusFormat.
@@ -50,24 +50,24 @@ type Status struct {
 	// Time is red's clock when the document was made, in seconds since 1970,
 	// at least 1.
 	Time int64 `json:"time"`
-	// Portals is never nil: one entry for each portal in red's file, in
+	// Machines is never nil: one entry for each machine in red's file, in
 	// ascending order of PortalKey, no key twice, at most MaxStatusPortals.
 	Portals []PortalStatus `json:"portals"`
 }
 
-// PortalStatus is red's notes about one portal.
+// PortalStatus is red's notes about one machine.
 type PortalStatus struct {
-	// PortalKey is the portal's Ed25519 public key, in its accepted form.
+	// PortalKey is the machine's Ed25519 public key, in its accepted form.
 	PortalKey string `json:"portal_key"`
-	// Connected says whether the portal's tunnel is up.
+	// Connected says whether the machine's tunnel is up.
 	Connected bool `json:"connected"`
 	// LastConnected is when the tunnel was last up, in seconds since 1970; 0
 	// if red has never seen it. At least 1 if Connected.
 	LastConnected int64 `json:"last_connected"`
 	// Displaced counts how many times a second tunnel from the same key has
-	// replaced a tunnel of this portal since red started, 0 to MaxDisplaced.
+	// replaced a tunnel of this machine since red started, 0 to MaxDisplaced.
 	Displaced int `json:"displaced"`
-	// Report is the newest report's envelope exactly as the portal sent it,
+	// Report is the newest report's envelope exactly as the machine sent it,
 	// embedded as a JSON object; empty if red has none. This package does not
 	// open it.
 	Report json.RawMessage `json:"report,omitempty"`
@@ -168,7 +168,7 @@ func ParseStatus(b []byte) (*Status, error) {
 }
 
 // FitStatus returns s's document. If it would exceed MaxStatus it leaves out
-// reports, largest first, until it fits; a portal whose report is left out is
+// reports, largest first, until it fits; a machine whose report is left out is
 // listed with none. s is not changed. It returns Marshal's errors other than
 // ErrSize, and ErrSize only if the document does not fit even with no report.
 func FitStatus(s *Status) ([]byte, error) {

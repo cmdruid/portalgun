@@ -309,7 +309,7 @@ func TestPingSilentPeer(t *testing.T) {
 	})
 }
 
-// Proves SPEC §11: at most MaxRequests requests are in flight in a portal at once, across its connections; one more gets blue's fixed 503, logged at most once a second.
+// Proves SPEC §11: at most MaxRequests requests are in flight in a machine at once, across its connections; one more gets blue's fixed 503, logged at most once a second.
 func TestMaxRequests(t *testing.T) {
 	ws := newWSService()
 	svc := httptest.NewServer(ws)

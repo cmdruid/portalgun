@@ -24,7 +24,7 @@ import (
 // down with it.
 //
 //   - MaxStreams (100) bounds the streams of one HTTP/2 connection, and
-//     MaxRequests (1000) the requests being forwarded in the whole portal,
+//     MaxRequests (1000) the requests being forwarded in the whole machine,
 //     WebSocket connections included while they are open. An answer blue
 //     writes itself holds no place, and has ownStall in place of WriteStall.
 //   - WriteStall (30 s) ends a response that cannot make progress: each
@@ -257,7 +257,7 @@ func (w *stallWriter) setStall(stall time.Duration) {
 
 func (w *stallWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// admission counts the requests being forwarded in a portal, across its
+// admission counts the requests being forwarded in a machine, across its
 // names, connections and tunnels, and keeps them to a limit (MaxRequests). A
 // request holds its place from the moment blue decides to contact the
 // service until the forwarding ends (handler.forward).

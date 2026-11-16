@@ -197,7 +197,7 @@ func (p *portal) alarmActive(word string) bool {
 	return p.alarmStates[alarmCertificate+" "+word].state.active
 }
 
-// Proves SPEC §9: a wildcard's certificate that has failed three attempts in a row raises the certificate alarm for "*.<label>.<zone>", once, and again each day it lasts; when it recovers the alarm clears, and a later trouble raises it afresh; the portal's report carries the failures for the admin's check.
+// Proves SPEC §9: a wildcard's certificate that has failed three attempts in a row raises the certificate alarm for "*.<label>.<zone>", once, and again each day it lasts; when it recovers the alarm clears, and a later trouble raises it afresh; the machine's report carries the failures for the admin's check.
 func TestWildcardAlarmOverTime(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink), fake: func(fc *fakeCerts) { fc.failing = true }})

@@ -141,7 +141,7 @@ type accountJSON struct {
 }
 
 // Setup is `portal-blue init` (SPEC §4 "Pairing", §9): it records the
-// invite and the authority, makes the portal's three keys, opens the
+// invite and the authority, makes the machine's three keys, opens the
 // certificate account, and returns the pairing string's content.
 //
 // It refuses without opts.AgreeTOS, and then creates nothing. The
@@ -338,7 +338,7 @@ type wildcardAccountJSON struct {
 
 // SetupWildcard is `portal-blue wildcard-authority` (SPEC §6, "The
 // consumer's certificate"): it opens a second certificate account, at a
-// second authority, under which the admin may have the portal's wildcard
+// second authority, under which the admin may have the machine's wildcard
 // certificate issued (grant.Grant.WildcardIssuer), and returns the line that
 // carries it to the admin. Nothing of the first authority, its account, its
 // key or its certificates changes.

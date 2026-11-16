@@ -398,7 +398,7 @@ func (s *ruleService) last(t *testing.T) seenRequest {
 	return s.seen[len(s.seen)-1]
 }
 
-// startRules is a blue portal serving linkHost as a link name and openHost
+// startRules is a blue serving linkHost as a link name and openHost
 // as an open one, both on a ruleService.
 func startRules(t *testing.T) (*fixture, *ruleService) {
 	t.Helper()

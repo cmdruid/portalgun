@@ -21,7 +21,7 @@ type Issued struct {
 	Signed, Expires int64
 }
 
-// IssuedGrant is a grant the admin signed for blue portal Blue.
+// IssuedGrant is a grant the admin signed for blue Blue.
 type IssuedGrant struct {
 	Blue string
 	Issued
@@ -37,17 +37,17 @@ func checkIssued(i Issued) error {
 	return nil
 }
 
-// RecordIssued remembers a tunnel statement for red portal red and grants for
-// its blue portals, all signed by the admin, at time at (Unix seconds above
+// RecordIssued remembers a tunnel statement for red red and grants for
+// its blue machines, all signed by the admin, at time at (Unix seconds above
 // zero). Call it before the push that carries them is sent. In the same
-// transaction every issued row of that red and of its blue portals whose
+// transaction every issued row of that red and of its blue machines whose
 // Expires is more than ExpiryMargin (one day) before at is deleted, so a row
 // is kept while Expires >= at - ExpiryMargin.
 //
 // The same (blue, hash) or (red, hash) recorded again is one row. Refused with
 // ErrInvalid: a held value that is not valid (serial above zero, hash as
 // grant.Hash writes it), an Expires not after Signed, a Signed not above zero,
-// a grant for a blue portal that is not a blue portal of red. ErrNotFound if
+// a grant for a blue that is not a blue of red. ErrNotFound if
 // red is not registered. Nothing is recorded on error.
 func (r *Registry) RecordIssued(red string, at int64, statement Issued, grants []IssuedGrant) error {
 	if err := checkTime(at); err != nil {
@@ -106,9 +106,9 @@ func (t *tx) issued(q, key string) ([]Issued, error) {
 	return out, err
 }
 
-// IssuedGrants returns the grants recorded by RecordIssued for blue portal
+// IssuedGrants returns the grants recorded by RecordIssued for blue
 // blue that have not been pruned, newest first (by Signed, then serial). The
-// list is empty for a blue portal with none. ErrNotFound if it is not
+// list is empty for a blue with none. ErrNotFound if it is not
 // registered.
 func (r *Registry) IssuedGrants(blue string) ([]Issued, error) {
 	var out []Issued
@@ -123,7 +123,7 @@ func (r *Registry) IssuedGrants(blue string) ([]Issued, error) {
 }
 
 // IssuedStatements returns the tunnel statements recorded by RecordIssued for
-// red portal red that have not been pruned, newest first (by Signed, then
+// red red that have not been pruned, newest first (by Signed, then
 // serial). ErrNotFound if it is not registered.
 func (r *Registry) IssuedStatements(red string) ([]Issued, error) {
 	var out []Issued
@@ -137,7 +137,7 @@ func (r *Registry) IssuedStatements(red string) ([]Issued, error) {
 	return out, err
 }
 
-// StoredReport is the newest report the admin has seen for a blue portal.
+// StoredReport is the newest report the admin has seen for a blue.
 type StoredReport struct {
 	// Envelope is the report as received; the registry does not read it.
 	Envelope []byte
@@ -146,7 +146,7 @@ type StoredReport struct {
 	Time, Seen int64
 }
 
-// SaveReport keeps envelope as the report of blue portal blue if the registry
+// SaveReport keeps envelope as the report of blue blue if the registry
 // holds none for it, or reportTime is later than the stored report's time;
 // otherwise it changes nothing and returns kept == false. seen is the
 // admin's clock: a report dated more than MaxReportAhead after seen is never
@@ -194,8 +194,8 @@ func (r *Registry) SaveReport(blue string, envelope []byte, reportTime, seen int
 	return kept, nil
 }
 
-// Report returns the newest report kept for blue portal blue, and whether
-// there is one. ErrNotFound if the blue portal is not registered.
+// Report returns the newest report kept for blue blue, and whether
+// there is one. ErrNotFound if the blue is not registered.
 func (r *Registry) Report(blue string) (StoredReport, bool, error) {
 	var out StoredReport
 	var ok bool
@@ -220,12 +220,12 @@ func (r *Registry) Report(blue string) (StoredReport, bool, error) {
 // admin's clock and still be kept as the newest (SPEC §9).
 const MaxReportAhead = 120
 
-// ReportAt returns the newest report kept for blue portal blue as Report does,
+// ReportAt returns the newest report kept for blue blue as Report does,
 // read at time now (the admin's clock, Unix seconds): a stored report dated
 // more than MaxReportAhead after now is treated as absent, so that one report
 // from a clock that was once far ahead does not stand for ever (SaveReport
 // replaces it with the next report that is not). ErrNotFound if the blue
-// portal is not registered.
+// machine is not registered.
 func (r *Registry) ReportAt(blue string, now int64) (StoredReport, bool, error) {
 	rep, ok, err := r.Report(blue)
 	if err != nil || !ok || rep.Time-now > MaxReportAhead {
@@ -234,9 +234,9 @@ func (r *Registry) ReportAt(blue string, now int64) (StoredReport, bool, error) 
 	return rep, true, nil
 }
 
-// CheckMemory is what check saw of a blue portal the last time it looked: the
+// CheckMemory is what check saw of a blue the last time it looked: the
 // counts it reported (grants refused, displacements, alarms, and red's count
-// of displacements), the creation time of the portal's state, and when check
+// of displacements), the creation time of the machine's state, and when check
 // looked (Unix seconds).
 type CheckMemory struct {
 	GrantsRefused, Displacements, Alarms, RedDisplaced uint64
@@ -244,7 +244,7 @@ type CheckMemory struct {
 	At                                                 int64
 }
 
-// SetCheckMemory replaces what check remembers of blue portal blue. At must be
+// SetCheckMemory replaces what check remembers of blue blue. At must be
 // above zero and StateCreated not negative (ErrInvalid); ErrNotFound if blue
 // is not registered. Counts above 2^63-1 are kept exactly.
 func (r *Registry) SetCheckMemory(blue string, m CheckMemory) error {
@@ -267,8 +267,8 @@ func (r *Registry) SetCheckMemory(blue string, m CheckMemory) error {
 	})
 }
 
-// GetCheckMemory returns what check remembers of blue portal blue, and whether
-// it remembers anything. ErrNotFound if the blue portal is not registered.
+// GetCheckMemory returns what check remembers of blue blue, and whether
+// it remembers anything. ErrNotFound if the blue is not registered.
 func (r *Registry) GetCheckMemory(blue string) (CheckMemory, bool, error) {
 	var m CheckMemory
 	var ok bool

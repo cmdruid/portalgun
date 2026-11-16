@@ -15,7 +15,7 @@ const (
 	jLife = 30 * jDay
 )
 
-// healthy is facts that give no finding: one red, one portal, one name.
+// healthy is facts that give no finding: one red, one machine, one name.
 func healthy() checkFacts {
 	ns := []string{"ns1.example.test", "ns2.example.test"}
 	ds := []string{"12345 13 2 ABCD"}
@@ -101,31 +101,31 @@ func TestJudgeFindings(t *testing.T) {
 		{"nothing recorded", func(f *checkFacts) {
 			f.Reds[0].NameServers, f.Reds[0].DS = nil, nil
 		}, []string{"zone example.test: no name servers and DS records are recorded"}},
-		// Proves SPEC §9: a report that red relayed and that is not the portal's is a finding.
+		// Proves SPEC §9: a report that red relayed and that is not the machine's is a finding.
 		{"relay bad", func(f *checkFacts) { f.Reds[0].Blues[0].RelayBad = true },
 			[]string{"portal b1: red relayed something that is not this portal's report"}},
 		// Proves SPEC §9: a report older than one already seen is a finding.
 		{"relay old", func(f *checkFacts) { f.Reds[0].Blues[0].RelayOld = true },
 			[]string{"portal b1: red relayed a report older than one already seen"}},
-		// Proves SPEC §9: a portal whose grant red took but that has no entry in red's status is a finding.
+		// Proves SPEC §9: a machine whose grant red took but that has no entry in red's status is a finding.
 		{"no entry", func(f *checkFacts) { f.Reds[0].Blues[0].Entry = false },
 			[]string{"portal b1: red's status has no entry for this portal, though its grant was accepted"}},
-		// Proves SPEC §9: nothing is judged from red for its portals when red could not be read.
+		// Proves SPEC §9: nothing is judged from red for its machines when red could not be read.
 		{"no entry, red unreadable", func(f *checkFacts) {
 			f.Reds[0].Read = readFailed
 			f.Reds[0].Blues[0].Entry = false
 		}, []string{"red r1: could not be read back"}},
-		// Proves SPEC §9: a portal with no report that was paired more than a day ago is a finding.
+		// Proves SPEC §9: a machine with no report that was paired more than a day ago is a finding.
 		{"no report, old pairing", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Report = nil
 			f.Reds[0].Blues[0].Added = jNow - jDay - 1
 		}, []string{"portal b1: has no report and was paired more than a day ago"}},
-		// Proves SPEC §9: a portal paired less than a day ago needs no report yet.
+		// Proves SPEC §9: a machine paired less than a day ago needs no report yet.
 		{"no report, new pairing", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Report = nil
 			f.Reds[0].Blues[0].Added = jNow - jDay
 		}, nil},
-		// Proves SPEC §9: a portal whose pairing time was not recorded and has no report is a finding.
+		// Proves SPEC §9: a machine whose pairing time was not recorded and has no report is a finding.
 		{"no report, pairing unknown", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Report = nil
 			f.Reds[0].Blues[0].Added = 0
@@ -143,7 +143,7 @@ func TestJudgeFindings(t *testing.T) {
 		// Proves SPEC §4: a grant the registry never issued fails check whatever its serial number.
 		{"grant never issued", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Grant.Hash = "other" },
 			[]string{"portal b1: holds a grant the registry never issued"}},
-		// Proves SPEC §9: with nothing issued yet for the portal there is nothing to hold it to.
+		// Proves SPEC §9: with nothing issued yet for the machine there is nothing to hold it to.
 		{"nothing issued", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Issued = nil
 			f.Reds[0].Statements = nil
@@ -152,7 +152,7 @@ func TestJudgeFindings(t *testing.T) {
 		// Proves SPEC §9: a grant issued but not the newest, in a report made more than ten minutes after the newest was signed, is a finding.
 		{"older grant, 601 s", func(f *checkFacts) { olderGrant(f, 601) },
 			[]string{"portal b1: has not taken its newest grant"}},
-		// Proves SPEC §9: a report made within ten minutes of the newest grant's signing is not held against the portal.
+		// Proves SPEC §9: a report made within ten minutes of the newest grant's signing is not held against the machine.
 		{"older grant, 600 s", func(f *checkFacts) { olderGrant(f, 600) }, nil},
 		// Proves SPEC §9: a report that holds no grant is judged against the newest grant the same way.
 		{"no grant held", func(f *checkFacts) {
@@ -212,22 +212,22 @@ func TestJudgeFindings(t *testing.T) {
 			f.Reds[0].Blues[0].Displaced = 1
 			f.Reds[0].Blues[0].Memory.RedDisplaced = 5
 		}, nil},
-		// Proves SPEC §9: red saying a portal has been disconnected for more than three days is a finding.
+		// Proves SPEC §9: red saying a machine has been disconnected for more than three days is a finding.
 		{"disconnected", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
 			b.Connected, b.LastConnected = false, jNow-3*jDay-1
 		}, []string{"portal b1: red says it has been disconnected for more than three days"}},
-		// Proves SPEC §9: a portal disconnected for less than three days is not a finding.
+		// Proves SPEC §9: a machine disconnected for less than three days is not a finding.
 		{"disconnected briefly", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
 			b.Connected, b.LastConnected = false, jNow-3*jDay
 		}, nil},
-		// Proves SPEC §9: a portal added more than three days ago that red has never seen connected is a finding.
+		// Proves SPEC §9: a machine added more than three days ago that red has never seen connected is a finding.
 		{"never connected", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
 			b.Connected, b.LastConnected, b.Added = false, 0, jNow-3*jDay-1
 		}, []string{"portal b1: red says it has been disconnected for more than three days"}},
-		// Proves SPEC §9: a portal added less than three days ago that red has never seen is not a finding yet.
+		// Proves SPEC §9: a machine added less than three days ago that red has never seen is not a finding yet.
 		{"never connected, new", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
 			b.Connected, b.LastConnected, b.Added = false, 0, jNow-3*jDay
@@ -255,7 +255,7 @@ func TestJudgeFindings(t *testing.T) {
 		// Proves SPEC §9: an active name whose records are not the ones printed is a finding that says which check failed.
 		{"name records", func(f *checkFacts) { f.Reds[0].Blues[0].Names[0].Failure = msgWrongCAA },
 			[]string{"name app.example.test: " + msgWrongCAA}},
-		// Proves SPEC §9: an active name for which the portal's report lists no certificate is a finding.
+		// Proves SPEC §9: an active name for which the machine's report lists no certificate is a finding.
 		{"nothing served", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates = nil },
 			[]string{"name app.example.test: its portal reports no certificate for it"}},
 		// Proves SPEC §9: a certificate for another name does not serve this one.
@@ -340,7 +340,7 @@ func TestOutside(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: the memory check keeps is the report's counts and state time, and red's count when red had an entry; a portal with no report is not remembered.
+// Proves SPEC §9: the memory check keeps is the report's counts and state time, and red's count when red had an entry; a machine with no report is not remembered.
 func TestMemoryAfter(t *testing.T) {
 	b := healthy().Reds[0].Blues[0]
 	b.Report.Counts = grant.Counts{GrantsRefused: 1, Displacements: 2, Alarms: 3}

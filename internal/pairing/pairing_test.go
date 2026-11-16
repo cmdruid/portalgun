@@ -71,7 +71,7 @@ func TestInviteRoundTrip(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a pairing string carries the portal's key, the certificate
+// Proves SPEC §9: a pairing string carries the machine's key, the certificate
 // key's fingerprint, the authority's name, the account's address and the
 // formats, and reads back as what was written.
 func TestPairRoundTrip(t *testing.T) {
@@ -149,7 +149,7 @@ func TestPairRefusals(t *testing.T) {
 	}{
 		// Proves SPEC §10: a format a program does not support is refused.
 		{"format 0", func(p *Pair) { p.Format = 0 }, ErrFormat},
-		// Proves SPEC §10: a blue portal's key is Ed25519, in one form.
+		// Proves SPEC §10: a blue's key is Ed25519, in one form.
 		{"portal key empty", func(p *Pair) { p.PortalKey = "" }, ErrInvalid},
 		{"portal key is an admin key", func(p *Pair) { p.PortalKey = adminKey(t) }, ErrInvalid},
 		// Proves SPEC §9: the certificate key's fingerprint is 32 bytes in base64url.
@@ -167,7 +167,7 @@ func TestPairRefusals(t *testing.T) {
 		{"account with a line break", func(p *Pair) { p.Account = "https://ca.example.test/acct/1\n" }, ErrInvalid},
 		{"account too long", func(p *Pair) { p.Account = "https://" + strings.Repeat("a", 501) }, ErrInvalid},
 		{"account empty", func(p *Pair) { p.Account = "https://" }, ErrInvalid},
-		// Proves SPEC §10: a portal states the formats it supports, the current one and the one before it.
+		// Proves SPEC §10: a machine states the formats it supports, the current one and the one before it.
 		{"no formats", func(p *Pair) { p.Formats = nil }, ErrInvalid},
 		{"three formats", func(p *Pair) { p.Formats = []int{1, 2, 3} }, ErrInvalid},
 		{"formats apart", func(p *Pair) { p.Formats = []int{1, 3} }, ErrInvalid},

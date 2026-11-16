@@ -11,7 +11,7 @@ import (
 )
 
 // RequestMemory is what the registry remembers of a request of a blue
-// portal's account, by portal and identifier (SPEC §6, "A name's account").
+// machine's account, by machine and identifier (SPEC §6, "A name's account").
 type RequestMemory int
 
 const (
@@ -53,7 +53,7 @@ func requestDigest(q grant.Request) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// recallRequest is what the registry remembers of q for blue portal blue, inside a
+// recallRequest is what the registry remembers of q for blue blue, inside a
 // transaction.
 func (t *tx) recallRequest(blue string, q grant.Request) (RequestMemory, error) {
 	var digest string
@@ -72,9 +72,9 @@ func (t *tx) recallRequest(blue string, q grant.Request) (RequestMemory, error) 
 	return RequestSeen, nil
 }
 
-// RecallRequest says what the registry remembers of request q of blue portal
+// RecallRequest says what the registry remembers of request q of blue
 // blue, by its identifier and its content, and records nothing. ErrNotFound if
-// the blue portal is not registered; ErrInvalid for an identifier that is not
+// the blue is not registered; ErrInvalid for an identifier that is not
 // 32 lower-case hex digits.
 func (r *Registry) RecallRequest(blue string, q grant.Request) (RequestMemory, error) {
 	if !ValidRequestID(q.ID) {
@@ -92,13 +92,13 @@ func (r *Registry) RecallRequest(blue string, q grant.Request) (RequestMemory, e
 }
 
 // RememberRequest records, at time at, that the admin has seen request q of
-// blue portal blue, and with listed that `request list` showed it. The first
+// blue blue, and with listed that `request list` showed it. The first
 // content seen for an identifier is the one kept: a request whose identifier
 // is remembered with other content changes nothing and gives RequestOther.
 // It returns what is remembered after the call. ErrNotFound if the blue
-// portal is not registered; ErrInvalid for an identifier of another form or a
-// time not above zero. What is remembered of a portal's requests goes when
-// the portal is removed.
+// machine is not registered; ErrInvalid for an identifier of another form or a
+// time not above zero. What is remembered of a machine's requests goes when
+// the machine is removed.
 func (r *Registry) RememberRequest(blue string, q grant.Request, listed bool, at int64) (RequestMemory, error) {
 	if err := checkTime(at); err != nil {
 		return 0, err

@@ -14,7 +14,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// portalKeys returns n distinct portal keys in ascending order of their text,
+// portalKeys returns n distinct machine keys in ascending order of their text,
 // with a signer for each.
 func portalKeys(t testing.TB, n int) ([]string, map[string]signed.Signer) {
 	t.Helper()
@@ -143,7 +143,7 @@ func TestStatusRules(t *testing.T) {
 		{"nil list", with(func(s *Status) { s.Portals = nil }), ErrInvalid},
 		{"4096 entries", &Status{Format: 1, Time: 1, Portals: many[:MaxStatusPortals]}, nil},
 		{"4097 entries", &Status{Format: 1, Time: 1, Portals: many}, ErrInvalid},
-		// Proves SPEC §9: a portal key is an Ed25519 public key in its accepted form.
+		// Proves SPEC §9: a machine key is an Ed25519 public key in its accepted form.
 		{"key empty", with(func(s *Status) { s.Portals[0].PortalKey = "" }), ErrInvalid},
 		{"key garbage", with(func(s *Status) { s.Portals[0].PortalKey = "not a key" }), ErrInvalid},
 		{"key padded", with(func(s *Status) { s.Portals[1].PortalKey += "=" }), ErrInvalid},
@@ -245,7 +245,7 @@ func TestParseStatusRefusals(t *testing.T) {
 }
 
 // Proves SPEC §9: when the document would exceed 16 MB, reports are left out,
-// largest first, until it fits; the rest of each portal's entry stays.
+// largest first, until it fits; the rest of each machine's entry stays.
 func TestFitStatus(t *testing.T) {
 	keys, _ := portalKeys(t, 60)
 	s := &Status{Format: 1, Time: 9, Portals: make([]PortalStatus, len(keys))}

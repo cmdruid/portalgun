@@ -179,7 +179,7 @@ func (f transportFunc) Status(context.Context, string) ([]byte, error) {
 	return nil, errors.New("no status")
 }
 
-// redHost is a red portal running in this process: the real service and the
+// redHost is a red running in this process: the real service and the
 // real receiving end.
 type redHost struct {
 	t     *testing.T
@@ -287,14 +287,14 @@ type fixture struct {
 	// between looks at a zone's records.
 	ssh  string
 	wait func(ctx context.Context, d time.Duration) error
-	// accounts counts the authority accounts handed out: each new portal
+	// accounts counts the authority accounts handed out: each new machine
 	// has its own, and the first is testAccount.
 	accounts int
 	// rng is passed as Env.Rand; nil is the system's.
 	rng io.Reader
 }
 
-// nextAccount is the authority account of the next portal.
+// nextAccount is the authority account of the next machine.
 func (f *fixture) nextAccount() string {
 	f.accounts++
 	return fmt.Sprintf("https://ca.example.test/acct/%d", f.accounts)
@@ -378,7 +378,7 @@ func (f *fixture) initRed(adminOverride *signed.PublicKey) {
 	f.must(0, "red", "init", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
 }
 
-// pairString makes the pairing string of a new blue portal.
+// pairString makes the pairing string of a new blue.
 func (f *fixture) pairString() (string, ed25519.PublicKey) {
 	f.t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

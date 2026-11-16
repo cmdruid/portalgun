@@ -19,13 +19,13 @@ import (
 const defaultStatusEvery = time.Minute
 
 // recorder owns the status records on disk (SPEC §7): one bounded file for
-// each blue portal in the file in force, named by recordName. Red itself
+// each blue in the file in force, named by recordName. Red itself
 // (the router) never touches the disk; it reports changes through mark and
 // gives its notes when asked.
 //
-// A hostile portal can make its notes change as often as it can open a tunnel
+// A hostile machine can make its notes change as often as it can open a tunnel
 // or send a report, so every reason to write shares one budget for each
-// portal: a record is written at once if none was written in the last
+// machine: a record is written at once if none was written in the last
 // `every`, and otherwise not until that time has passed, when what is
 // written is the newest. Changes that arrive in between cost nothing. At
 // shutdown every record with a change waiting is written once.
@@ -79,7 +79,7 @@ func (w *recorder) flush(force bool) {
 }
 
 // write writes the record of key from red's notes now, or removes it if the
-// portal is no longer in the file.
+// machine is no longer in the file.
 func (w *recorder) write(key signed.PublicKey) {
 	n, ok := w.r.Note(key)
 	if !ok {
@@ -99,9 +99,9 @@ func (w *recorder) write(key signed.PublicKey) {
 	}
 }
 
-// sync restores the notes of portals whose record has not been looked at yet,
-// and removes the records of portals that are no longer in the file in force.
-// A record that does not parse strictly, or whose report is not its portal's
+// sync restores the notes of machines whose record has not been looked at yet,
+// and removes the records of machines that are no longer in the file in force.
+// A record that does not parse strictly, or whose report is not its machine's
 // own, is ignored and removed. The service calls it when it starts and after
 // each file is loaded.
 func (w *recorder) sync() {
@@ -168,7 +168,7 @@ func (w *recorder) restore(key signed.PublicKey) {
 	}
 }
 
-// statusDocument builds the answer to a status request: red's notes about every portal in
+// statusDocument builds the answer to a status request: red's notes about every machine in
 // the file in force (none before a first file has been loaded), with the time
 // from its clock.
 func (s *service) statusDocument() ([]byte, error) {
@@ -176,7 +176,7 @@ func (s *service) statusDocument() ([]byte, error) {
 	st := push.Status{Format: push.StatusFormat, Time: max(s.cfg.Clock.Now().Unix(), 1), Portals: []push.PortalStatus{}}
 	for _, n := range notes {
 		if len(st.Portals) == push.MaxStatusPortals {
-			// The document lists at most MaxStatusPortals portals, the ones
+			// The document lists at most MaxStatusPortals machines, the ones
 			// whose keys come first.
 			s.log.Warn("the status document leaves out portals beyond its limit")
 			break
@@ -184,7 +184,7 @@ func (s *service) statusDocument() ([]byte, error) {
 		st.Portals = append(st.Portals, statusOf(n))
 	}
 	// If the document would exceed MaxStatus, FitStatus leaves out reports,
-	// largest first, until it fits: the admin sees those portals as having
+	// largest first, until it fits: the admin sees those machines as having
 	// no report.
 	return push.FitStatus(&st)
 }

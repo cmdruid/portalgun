@@ -8,32 +8,32 @@ import (
 	"github.com/cmdruid/portalgun/internal/pairing"
 )
 
-// Blue is a blue portal, a service host on a private machine.
+// Blue is a blue, a service host on a private machine.
 type Blue struct {
-	// Name is one label, unique among all blue portals of all red portals.
+	// Name is one label, unique among all blue machines of all red gateways.
 	Name string
-	// Red is the name of the red portal it is paired to.
+	// Red is the name of the red it is paired to.
 	Red string
-	// Pair holds what its pairing string carried: portal key (unique among
-	// blue portals), certificate key fingerprint, authority, account address
+	// Pair holds what its pairing string carried: machine key (unique among
+	// blue machines), certificate key fingerprint, authority, account address
 	// and the formats it accepts.
 	Pair pairing.Pair
-	// Added is when the blue portal was added, Unix seconds. 0 means "before
-	// this was recorded": blue portals that came from a version-1 file.
+	// Added is when the blue was added, Unix seconds. 0 means "before
+	// this was recorded": blue machines that came from a version-1 file.
 	Added int64
 	// WildcardAuthority and WildcardAccount are the authority (its CAA
-	// identity) and the account address that issue the portal's wildcard,
-	// when they are not the portal's own. Both are empty, or both are set.
+	// identity) and the account address that issue the machine's wildcard,
+	// when they are not the machine's own. Both are empty, or both are set.
 	WildcardAuthority string
 	WildcardAccount   string
 }
 
-// OwnAuthority reports whether the portal's wildcard is issued under an
+// OwnAuthority reports whether the machine's wildcard is issued under an
 // account of its own.
 func (b Blue) OwnAuthority() bool { return b.WildcardAccount != "" }
 
 // WildcardPair is the pair a wildcard's CAA record names: the wildcard's own
-// authority and account when set, the portal's first pair otherwise. A static
+// authority and account when set, the machine's first pair otherwise. A static
 // name always uses Pair.
 func (b Blue) WildcardPair() pairing.Pair {
 	p := b.Pair
@@ -44,7 +44,7 @@ func (b Blue) WildcardPair() pairing.Pair {
 }
 
 // pairFor is the pair that issues a name of kind: the wildcard's pair for a
-// wildcard, the portal's own for any other.
+// wildcard, the machine's own for any other.
 func (b Blue) pairFor(kind Kind) pairing.Pair {
 	if kind == KindWildcard {
 		return b.WildcardPair()
@@ -88,9 +88,9 @@ func checkPair(p pairing.Pair) error {
 	return nil
 }
 
-// pairTaken refuses with ErrExists a pair whose portal key, certificate key or
-// account belongs to a blue portal other than except. Each is unique: two
-// portals sharing a certificate key or an account would each be allowed by
+// pairTaken refuses with ErrExists a pair whose machine key, certificate key or
+// account belongs to a blue other than except. Each is unique: two
+// machines sharing a certificate key or an account would each be allowed by
 // the other's CAA records. It is enforced by these queries, not by an index,
 // so that a file that already holds such a pair still opens.
 func (t *tx) pairTaken(p pairing.Pair, except string) error {
@@ -110,15 +110,15 @@ func (t *tx) pairTaken(p pairing.Pair, except string) error {
 	return nil
 }
 
-// AddBlueAt registers a blue portal paired to red portal red, at time at
-// (Unix seconds above zero, kept as Blue.Added). The red portal's pending flag
+// AddBlueAt registers a blue paired to red red, at time at
+// (Unix seconds above zero, kept as Blue.Added). The red's pending flag
 // is set.
 //
 // Refused: ErrInvalid for a name that is not one label, a pair that fails
 // pairing.Pair.Validate, or a pair whose formats include none that this
 // program signs (grant.OldestFormat to grant.Format); ErrNotFound if the red
-// portal is not registered; ErrExists if a blue portal of that name (under any
-// red) is registered or another blue portal has the portal key, the
+// machine is not registered; ErrExists if a blue of that name (under any
+// red) is registered or another blue has the machine key, the
 // certificate key or the account.
 func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -152,7 +152,7 @@ func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) erro
 	})
 }
 
-// GetBlue returns the blue portal of that name, or ErrNotFound.
+// GetBlue returns the blue of that name, or ErrNotFound.
 func (r *Registry) GetBlue(name string) (Blue, error) {
 	var out Blue
 	err := r.do(false, func(t *tx) (err error) {
@@ -162,7 +162,7 @@ func (r *Registry) GetBlue(name string) (Blue, error) {
 	return out, err
 }
 
-// ListBlues returns the blue portals of red portal red, ascending by name; if
+// ListBlues returns the blue machines of red red, ascending by name; if
 // red is empty, all of them. A red that is not registered gives ErrNotFound.
 func (r *Registry) ListBlues(red string) ([]Blue, error) {
 	var out []Blue
@@ -183,10 +183,10 @@ func (r *Registry) ListBlues(red string) ([]Blue, error) {
 	return out, err
 }
 
-// RemoveBlue removes a blue portal at time at. In the same transaction its
+// RemoveBlue removes a blue at time at. In the same transaction its
 // names are removed, each name that was active has its holding closed at at
 // and is held back (see AddName), the record of its last grant, every grant issued for it, its stored
-// report and what check remembered of it are dropped, and its red portal becomes pending. ErrNotFound if there is no such portal.
+// report and what check remembered of it are dropped, and its red becomes pending. ErrNotFound if there is no such machine.
 func (r *Registry) RemoveBlue(name string, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -252,15 +252,15 @@ func CheckOwnAuthorityFixed(door bool) error {
 }
 
 // SetWildcardAccount records the authority (CAA identity) and the account
-// address under which blue portal blue's wildcard is issued, beside its first
+// address under which blue blue's wildcard is issued, beside its first
 // pair. Setting the values it has is a no-op. It is set before the wildcard
 // is added, so that the wildcard's CAA record names it from the start.
 //
-// Refused: ErrNotFound if the portal is not registered; ErrInvalid for an
+// Refused: ErrNotFound if the machine is not registered; ErrInvalid for an
 // authority that is not a name of two labels or more, an address that is not
-// an account address, or while the portal holds a wildcard (remove the
-// wildcard first); ErrExists if the address is any portal's account, first
-// or wildcard's, the portal's own first account included. With a different
+// an account address, or while the machine holds a wildcard (remove the
+// wildcard first); ErrExists if the address is any machine's account, first
+// or wildcard's, the machine's own first account included. With a different
 // pair already set and no wildcard held, the new one replaces it.
 func (r *Registry) SetWildcardAccount(blue, authority, account string) error {
 	if a, err := names.Parse(authority); err != nil || len(a.Labels()) < 2 {
@@ -296,13 +296,13 @@ func (r *Registry) SetWildcardAccount(blue, authority, account string) error {
 	})
 }
 
-// RePair replaces the pairing fields of an existing blue portal, as when its
+// RePair replaces the pairing fields of an existing blue, as when its
 // private machine has been set up again (SPEC §4 "Replacing its key is
-// pairing again"). The same rules apply as for AddBlue, except that the portal
+// pairing again"). The same rules apply as for AddBlue, except that the machine
 // key, the certificate key and the account may be its own. Each active name's holding is closed at time at and
 // reopened with the new fields (a new key does not hold the name back: it is
-// the same blue portal), the grants issued for the old key, its stored report
-// and what check remembered of it are deleted, and the red portal becomes
+// the same blue), the grants issued for the old key, its stored report
+// and what check remembered of it are deleted, and the red becomes
 // pending.
 func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 	if err := checkTime(at); err != nil {

@@ -35,7 +35,7 @@ var (
 	// ErrNameAskedFor: the name already has a pending request.
 	ErrNameAskedFor = errors.New("blue: the name already has a pending request")
 	// ErrTooManyRequests: the caller has four pending requests, or the
-	// portal sixteen.
+	// machine sixteen.
 	ErrTooManyRequests = errors.New("blue: as many requests are pending as may be")
 	// ErrRequestNotSaved: the change could not be saved, and so did not
 	// happen.
@@ -77,7 +77,7 @@ const (
 //     also when nothing takes the connection, it is not accepted within a
 //     second, or the kernel cannot be asked);
 //   - a name with a pending request (ErrNameAskedFor);
-//   - a caller with four pending requests, or a portal with sixteen
+//   - a caller with four pending requests, or a machine with sixteen
 //     (ErrTooManyRequests).
 //
 // The port is judged with no lock held; the name is judged again, and the
@@ -116,7 +116,7 @@ func (p *portal) asker(uid uint32) (grant.Account, bool) {
 	return a, true
 }
 
-// requestable reports whether asker may ask for name on this portal: one
+// requestable reports whether asker may ask for name on this machine: one
 // label directly under the zone of the tunnel's name, not reserved, not the
 // wildcard label of g, and not a name g holds; or, if asker is g's
 // wildcard's account by name and number (SPEC §8: only that account may

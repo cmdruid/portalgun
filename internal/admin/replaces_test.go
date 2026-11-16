@@ -56,7 +56,7 @@ func (f *fixture) sibling(dir string) *fixture {
 	return &fixture{t: f.t, dir: dir, clk: f.clk, res: f.res, tr: f.tr, red: f.red, adminKey: f.adminKey}
 }
 
-// portalsInRed returns the names of the portals in the file red holds.
+// portalsInRed returns the names of the machines in the file red holds.
 func (f *fixture) portalsInRed() []string {
 	f.t.Helper()
 	var out []string

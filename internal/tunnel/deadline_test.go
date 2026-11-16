@@ -26,7 +26,7 @@ func unexpiredAt(d time.Time) context.Context {
 
 // Proves SPEC §10: a send that is not done by its deadline says so itself,
 // whether or not its context has yet noticed the deadline passing, so that
-// red can close the tunnel of a portal that does not take a grant in time and
+// red can close the tunnel of a machine that does not take a grant in time and
 // say why.
 func TestSendDeadlineReported(t *testing.T) {
 	t.Run("deadline already passed", func(t *testing.T) {
@@ -64,7 +64,7 @@ func TestSendDeadlineReported(t *testing.T) {
 
 // Proves SPEC §10: opening a stream that is not done by its deadline says so
 // itself, whether or not its context has yet noticed the deadline passing, so
-// that red can close a browser's connection to a portal that does not take
+// that red can close a browser's connection to a machine that does not take
 // its stream in time and say why.
 func TestOpenDeadlineReported(t *testing.T) {
 	p := newPair(t, pairOpts{cfg: fastConfig()})

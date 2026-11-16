@@ -130,11 +130,11 @@ func TestRememberRequest(t *testing.T) {
 			t.Fatalf("first content: %v", m)
 		}
 	}
-	// Proves SPEC §6: another portal's memory is its own.
+	// Proves SPEC §6: another machine's memory is its own.
 	if m := recall("blue2", q); m != RequestUnseen {
 		t.Fatalf("%v", m)
 	}
-	// Proves SPEC §6: an unknown portal is not found, and an identifier of another form or a time not above zero is invalid.
+	// Proves SPEC §6: an unknown machine is not found, and an identifier of another form or a time not above zero is invalid.
 	if _, err := r.RememberRequest("nosuch", q, true, 10); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestRememberRequest(t *testing.T) {
 	if _, err := r.RememberRequest("blue1", q, true, 0); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
-	// Proves SPEC §6: removing a portal removes what is remembered of its requests, and a portal of the same name added again starts with nothing.
+	// Proves SPEC §6: removing a machine removes what is remembered of its requests, and a machine of the same name added again starts with nothing.
 	if err := r.RemoveBlue("blue1", 20); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestRememberRequest(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5: a name is held back from a blue portal exactly when AddName would refuse it that portal as held back: held by another portal and not released; never for the portal that held it, nor for a name never held.
+// Proves SPEC §5: a name is held back from a blue exactly when AddName would refuse it that machine as held back: held by another machine and not released; never for the machine that held it, nor for a name never held.
 func TestHeldBackFor(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")

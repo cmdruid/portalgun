@@ -8,16 +8,16 @@ import (
 	"github.com/cmdruid/portalgun/internal/clock"
 )
 
-// The limits a blue portal holds a grant or a statement to (SPEC §4), in
+// The limits a blue holds a grant or a statement to (SPEC §4), in
 // seconds.
 const (
 	// MaxLifetime is the longest a grant or statement may be valid for, from
 	// signing to expiry: 35 days.
 	MaxLifetime = 35 * 24 * 3600
-	// FutureSkew is how far ahead of the portal's time a signing time may
+	// FutureSkew is how far ahead of the machine's time a signing time may
 	// be: two minutes.
 	FutureSkew = 120
-	// SerialAhead is how far ahead of the portal's time a serial number may
+	// SerialAhead is how far ahead of the machine's time a serial number may
 	// be: a day. The admin never makes a serial number above the time it was
 	// made, so one further ahead was not made by the admin's rule.
 	SerialAhead = 24 * 3600
@@ -40,7 +40,7 @@ var (
 // ErrClockBehind is returned by CheckSigningClock.
 var ErrClockBehind = errors.New("grant: the clock is earlier than the newest signing time on record")
 
-// Accepted is what a portal remembers of the grant, or of the statement, it
+// Accepted is what a machine remembers of the grant, or of the statement, it
 // last accepted. The zero value means it has accepted none.
 type Accepted struct {
 	Serial int64  `json:"serial"`
@@ -51,9 +51,9 @@ type Accepted struct {
 }
 
 // AcceptGrant decides whether g, a grant that has already passed its
-// signature and its form (ParseGrant), may replace what the portal holds.
-// payload is g's payload, held is what the portal last accepted, and now is
-// the portal's time in seconds since 1970, which the caller takes from its
+// signature and its form (ParseGrant), may replace what the machine holds.
+// payload is g's payload, held is what the machine last accepted, and now is
+// the machine's time in seconds since 1970, which the caller takes from its
 // time floor (Floor.Now) and not from the clock alone.
 //
 // The checks, in this order, each with its own error:
@@ -81,7 +81,7 @@ func AcceptGrant(g *Grant, payload []byte, held Accepted, now int64) (Accepted, 
 // AcceptStatement decides the same for a tunnel statement, by the same checks
 // in the same order, except that a statement has no oldest format and
 // ErrFormatRetired does not arise. held is the statement last accepted, which
-// a portal keeps apart from its grant.
+// a machine keeps apart from its grant.
 func AcceptStatement(s *Statement, payload []byte, held Accepted, now int64) (Accepted, error) {
 	if s == nil {
 		return held, ErrExpired
@@ -110,9 +110,9 @@ func CheckSigningClock(now, newestSigned int64) error {
 	return nil
 }
 
-// Floor is a portal's time floor (SPEC §4, "blue's clock is not taken on
+// Floor is a machine's time floor (SPEC §4, "blue's clock is not taken on
 // trust"): the newest signing time it has accepted, plus the time it has
-// measured since. The portal judges every expiry by the later of its floor
+// measured since. The machine judges every expiry by the later of its floor
 // and its wall clock, so that a clock set back cannot keep an old grant
 // alive. The zero Floor is no floor: time is then the wall clock's.
 //
@@ -123,10 +123,10 @@ type Floor struct {
 	set  bool
 }
 
-// FloorFrom returns the floor a portal starts with after reading saved, the
+// FloorFrom returns the floor a machine starts with after reading saved, the
 // floor's value it last wrote to disk, in seconds since 1970. Time that
-// passed while the portal was not running is not counted, since nothing
-// measured it. A portal that writes the floor's value at a regular interval
+// passed while the machine was not running is not counted, since nothing
+// measured it. A machine that writes the floor's value at a regular interval
 // while it runs, and once more when it stops, therefore loses across a
 // restart at most the time it was down plus that interval. A saved value of
 // zero or less gives the zero Floor.
@@ -139,7 +139,7 @@ func FloorFrom(saved int64, c clock.Clock) Floor {
 
 // Value returns the floor itself at this moment, in seconds since 1970: what
 // it was set to plus the whole seconds measured since. The zero Floor gives
-// 0. It is what a portal writes to disk.
+// 0. It is what a machine writes to disk.
 func (f Floor) Value(c clock.Clock) int64 {
 	return f.valueAt(c.Elapsed())
 }
@@ -164,7 +164,7 @@ func (f Floor) valueAt(elapsed time.Duration) int64 {
 	return f.base + secs
 }
 
-// Now returns the portal's time, in seconds since 1970: the later of the
+// Now returns the machine's time, in seconds since 1970: the later of the
 // floor's Value and the wall clock, both from one reading of c.
 func (f Floor) Now(c clock.Clock) int64 {
 	return f.NowAt(clock.Read(c))
@@ -175,22 +175,22 @@ func (f Floor) NowAt(r clock.Reading) int64 {
 	return max(f.ValueAt(r), r.Wall.Unix())
 }
 
-// Raise returns the floor after the portal accepted something signed at
+// Raise returns the floor after the machine accepted something signed at
 // signed: RaisedFloor of signed, the floor's present Value and the wall
 // clock, measured from this moment, all from one reading of c. It never
-// lowers the floor, and never lifts it past the portal's own time (Now).
+// lowers the floor, and never lifts it past the machine's own time (Now).
 func (f Floor) Raise(signed int64, c clock.Clock) Floor {
 	r := clock.Read(c)
 	return Floor{base: RaisedFloor(signed, f.ValueAt(r), r.Wall.Unix()), at: r.Elapsed, set: true}
 }
 
 // RaisedFloor is the rule of Raise (SPEC §4): the floor's value after the
-// portal accepted something signed at signed, when the floor stood at floor
+// machine accepted something signed at signed, when the floor stood at floor
 // and the wall clock read wall, all in seconds since 1970. It is the later of
-// floor and signed, but never later than the portal's own time, the later of
+// floor and signed, but never later than the machine's own time, the later of
 // floor and wall. Something signed up to FutureSkew ahead is accepted, for
 // clocks that differ a little; were the floor raised to its signing time,
-// each such object would move the portal's time ahead by up to FutureSkew,
+// each such object would move the machine's time ahead by up to FutureSkew,
 // and a chain of them signed with a stolen key would walk it out of the
 // admin's reach.
 func RaisedFloor(signed, floor, wall int64) int64 {
@@ -260,14 +260,14 @@ func accept(serial, signed, expires int64, payload []byte, held Accepted, now in
 // zero Accepted if it holds none, and now is red's time in seconds since
 // 1970.
 //
-// The file's statement is judged by AcceptStatement, the rules a blue portal
+// The file's statement is judged by AcceptStatement, the rules a blue
 // applies: a refusal is returned as AcceptStatement's error (ErrLifetime,
 // ErrFuture, ErrExpired, ErrSerialAhead, ErrSerialLower, ErrSerialReused),
 // with held, and p is left as it was. Otherwise the grants that were not
 // signed with the statement are left out (KeepSamePush), and AcceptPushed
 // returns what to hold from now on: the statement's Accepted.
 //
-// It checks nothing else about the grants' times: each portal judges its own
+// It checks nothing else about the grants' times: each machine judges its own
 // grant.
 func AcceptPushed(p *Pushed, held Accepted, now int64) (Accepted, error) {
 	if p == nil {

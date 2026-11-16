@@ -13,8 +13,8 @@ import (
 const (
 	reportMaxAge     = 86_400                  // a report older than this is stale
 	reportMaxAhead   = registry.MaxReportAhead // a report dated further ahead than this
-	pairedGrace      = 86_400                  // how long a new portal may go without a report
-	takeGrace        = 600                     // how long a portal may take to take a new grant
+	pairedGrace      = 86_400                  // how long a new machine may go without a report
+	takeGrace        = 600                     // how long a machine may take to take a new grant
 	disconnectedFor  = 259_200                 // red's word: disconnected this long
 	certMinLeft      = 172_800                 // a certificate with less left than this
 	certMaxFailures  = 3
@@ -39,8 +39,8 @@ type checkFacts struct {
 	Reds []redFacts
 }
 
-// redFacts is what was gathered about one red portal, in ascending order of
-// Name, with its blue portals in ascending order of Name.
+// redFacts is what was gathered about one red, in ascending order of
+// Name, with its blue machines in ascending order of Name.
 type redFacts struct {
 	Name, Zone string
 	Pending    bool
@@ -65,7 +65,7 @@ type redFacts struct {
 	Blues        []blueFacts
 }
 
-// blueFacts is what was gathered about one blue portal.
+// blueFacts is what was gathered about one blue.
 type blueFacts struct {
 	Name string
 	// Added is when it was added, 0 if not recorded.
@@ -85,9 +85,9 @@ type blueFacts struct {
 	LastConnected int64
 	Displaced     int
 	// RelayBad: red relayed something as the report that is not this
-	// portal's. RelayOld: red relayed a report older than one already seen.
+	// machine's. RelayOld: red relayed a report older than one already seen.
 	RelayBad, RelayOld bool
-	// RelayAhead: red relayed a report of this portal dated more than
+	// RelayAhead: red relayed a report of this machine dated more than
 	// reportMaxAhead ahead of the admin's clock, which was not kept.
 	RelayAhead bool
 	// Report is the newest report the registry holds, or nil.
@@ -103,9 +103,9 @@ type blueFacts struct {
 type nameFacts struct {
 	Name    string
 	Failure string
-	// Wildcard: the name is a wildcard, whose certificate the portal reports
+	// Wildcard: the name is a wildcard, whose certificate the machine reports
 	// under a name this program does not know; it is not held to the rule
-	// that a portal reports a certificate for each name.
+	// that a machine reports a certificate for each name.
 	Wildcard bool
 	// Active is when the name's current holding began, Unix seconds.
 	Active int64
@@ -129,7 +129,7 @@ func shown(s string) string {
 }
 
 // judgeFindings returns the findings, in order: for each red its own, then its zone's,
-// then for each of its portals theirs.
+// then for each of its machines theirs.
 func judgeFindings(in checkFacts) []string {
 	var out []string
 	for _, red := range in.Reds {
@@ -163,7 +163,7 @@ func judgeFindings(in checkFacts) []string {
 	return out
 }
 
-// judgeZone judges the DNS records of a red portal's zone.
+// judgeZone judges the DNS records of a red's zone.
 func judgeZone(red redFacts) []string {
 	var out []string
 	add := func(text string) { out = append(out, "zone "+red.Zone+": "+text) }
@@ -216,7 +216,7 @@ func findIssued(list []registry.Issued, h grant.Held) int {
 	return slices.IndexFunc(list, func(i registry.Issued) bool { return i.Held.Hash == h.Hash })
 }
 
-// judgeBlue judges one portal.
+// judgeBlue judges one machine.
 func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	var out []string
 	add := func(text string) { out = append(out, "portal "+b.Name+": "+text) }
@@ -351,7 +351,7 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 }
 
 // servesNothing reports whether an active name has been active for more than
-// nameGrace, the portal's newest report was made more than nameGrace after
+// nameGrace, the machine's newest report was made more than nameGrace after
 // it became active (a report from before cannot know the name), and that
 // report lists no certificate for it that expires after now.
 func servesNothing(now int64, rep *grant.Report, n nameFacts) bool {
@@ -366,8 +366,8 @@ func servesNothing(now int64, rep *grant.Report, n nameFacts) bool {
 	return true
 }
 
-// memoryAfter is what check remembers of a portal once it has judged it; ok
-// is false for a portal with no report, which is left as it was.
+// memoryAfter is what check remembers of a machine once it has judged it; ok
+// is false for a machine with no report, which is left as it was.
 func memoryAfter(now int64, b blueFacts) (registry.CheckMemory, bool) {
 	if b.Report == nil {
 		return registry.CheckMemory{}, false

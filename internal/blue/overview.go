@@ -78,7 +78,7 @@ type WildcardState struct {
 	LastError string
 }
 
-// Overview returns the portal's tunnel state, grant in force and names as
+// Overview returns the machine's tunnel state, grant in force and names as
 // they now stand.
 func (b *Blue) Overview() Overview {
 	return b.impl.overview()

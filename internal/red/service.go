@@ -60,10 +60,10 @@ type ServiceConfig struct {
 	// Log receives fixed lines with no input in them. Nil discards it.
 	Log *slog.Logger
 	// Clock gives the time for judging a pushed file, for sweeping the
-	// spool, for the notes about each portal and for the status document.
+	// spool, for the notes about each machine and for the status document.
 	// Nil is the system's.
 	Clock clock.Clock
-	// StatusEvery is the least time between two writes of one portal's
+	// StatusEvery is the least time between two writes of one machine's
 	// status record, whatever the reason to write. Default one minute.
 	StatusEvery time.Duration
 }
@@ -76,7 +76,7 @@ type ServiceConfig struct {
 // holds the statement it can still read from it, or else from
 // "pushed.prev", and logs one line saying which (loadStored). A stored
 // file is not judged by the rules of time again (it was when it arrived, and
-// each portal judges what red hands it), but its grants not signed with its
+// each machine judges what red hands it), but its grants not signed with its
 // statement are left out again (grant.KeepSamePush), and its statement is
 // what red holds: a file pushed later must not be older (SPEC §10, "what red
 // accepts"). One line is logged if that statement has expired.
@@ -487,7 +487,7 @@ func (s *service) take(expect string, file []byte) push.Answer {
 	}
 	s.held = held
 	s.loaded = true
-	s.rec.sync() // restores the records of portals new to the file, removes the rest
+	s.rec.sync() // restores the records of machines new to the file, removes the rest
 	a := push.NewAnswer(file, p, nil, s.held.Hash)
 	s.log.Info("a pushed file was accepted", "grants", len(p.Grants), "left_out", len(a.LeftOut))
 	return a

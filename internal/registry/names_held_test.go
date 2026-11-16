@@ -8,8 +8,8 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 )
 
-// Proves SPEC §8 ("The most names a portal holds"): one more static or fixed
-// name is refused once a portal holds grant.MaxNames.
+// Proves SPEC §8 ("The most names a machine holds"): one more static or fixed
+// name is refused once a machine holds grant.MaxNames.
 func TestCheckNamesHeld(t *testing.T) {
 	for _, c := range []struct {
 		held int
@@ -27,8 +27,8 @@ func TestCheckNamesHeld(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8 ("The most names a portal holds"): AddName and AddFixed
-// refuse a name beyond grant.MaxNames for the portal, and save nothing.
+// Proves SPEC §8 ("The most names a machine holds"): AddName and AddFixed
+// refuse a name beyond grant.MaxNames for the machine, and save nothing.
 func TestAddRefusedAtMaxNames(t *testing.T) {
 	r := wildReg(t)
 	if err := r.AddWildcard(wName, "blue1", wAcct, nil, 0, 0, 10); err != nil {
@@ -56,7 +56,7 @@ func TestAddRefusedAtMaxNames(t *testing.T) {
 			t.Fatalf("%s was saved: %v", n, err)
 		}
 	}
-	// Another portal is not affected.
+	// Another machine is not affected.
 	addBlue(t, r, "blue2", "red1")
 	if err := r.AddName("other.example.test", "blue2", grant.ModeOpen, 4000, nil, 10); err != nil {
 		t.Fatalf("another portal: %v", err)

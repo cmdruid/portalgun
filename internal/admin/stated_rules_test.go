@@ -116,7 +116,7 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4 "Pairing": replacing a portal's key is pairing again; after the push the file red holds carries only the new key, and red refuses the old one (the tunnel half is TestReplacedKeyStopsWorkingAtThePush in internal/red).
+// Proves SPEC §4 "Pairing": replacing a machine's key is pairing again; after the push the file red holds carries only the new key, and red refuses the old one (the tunnel half is TestReplacedKeyStopsWorkingAtThePush in internal/red).
 func TestRePairedKeyReachesRedAndTheOldOneIsGone(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)

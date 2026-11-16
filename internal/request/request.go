@@ -1,6 +1,6 @@
 // Package request holds the rules of a local account's request for a name
 // (SPEC §6, "A name's account") as functions with no network, no disk and
-// no clock: the pending requests of one portal, what may be asked, who may
+// no clock: the pending requests of one machine, what may be asked, who may
 // withdraw a request, when one lapses and when one has arrived. Blue gives
 // it the time and the source of random bytes, saves what Encode returns,
 // and does the rest.
@@ -22,7 +22,7 @@ import (
 
 // The limits of SPEC §6.
 const (
-	// MaxPending is the most requests pending on a portal.
+	// MaxPending is the most requests pending on a machine.
 	MaxPending = 16
 	// MaxPerAccount is the most requests pending for one account, counted
 	// by its number.
@@ -53,7 +53,7 @@ var (
 	ErrNameAsked = errors.New("request: the name already has a pending request")
 	// ErrAccountFull: the asker has MaxPerAccount pending requests.
 	ErrAccountFull = errors.New("request: the account has as many pending requests as it may")
-	// ErrFull: the portal has MaxPending pending requests.
+	// ErrFull: the machine has MaxPending pending requests.
 	ErrFull = errors.New("request: the portal has as many pending requests as it may")
 	// ErrTime: the time given is before 1970.
 	ErrTime = errors.New("request: the time is not after 1970")
@@ -63,7 +63,7 @@ var (
 	ErrState = errors.New("request: saved state not valid")
 )
 
-// Store is the pending requests of one portal. It is not safe for use by
+// Store is the pending requests of one machine. It is not safe for use by
 // more than one goroutine: blue holds a lock around it.
 //
 // Blue changes a store by copy, as it does the links: Clone, change the
@@ -100,7 +100,7 @@ func ValidAsker(a grant.Account) bool {
 // link (ErrMode); a port outside 1024 to 65535 (ErrPort); an asker that
 // cannot be a name's account (ErrAccount); the zero Name (ErrName); a name that already has a
 // pending request, whoever asked (ErrNameAsked); an asker with
-// MaxPerAccount pending (ErrAccountFull); a portal with MaxPending pending
+// MaxPerAccount pending (ErrAccountFull); a machine with MaxPending pending
 // (ErrFull); a time before 1970 (ErrTime). The identifier is 16 bytes from
 // rand as 32 lower-case hexadecimal digits, never one already in the store
 // (ErrRandom if rand fails, or gives only identifiers in use).

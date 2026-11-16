@@ -465,12 +465,12 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 }
 
 // ControlHandler is the handler `run` serves the control socket with, for
-// b: a portal run some other way (a test's) answers the program's commands
+// b: a machine run some other way (a test's) answers the program's commands
 // exactly as the service does.
 func ControlHandler(b *blue.Blue) control.Handler { return controlHandler(b) }
 
 // controlHandler answers the control socket's requests: names from the
-// portal's overview, for any caller the socket admits; link-new, link-list,
+// machine's overview, for any caller the socket admits; link-new, link-list,
 // link-revoke and link-revoke-all by blue's one rule of who may manage a
 // name's links, with the caller the kernel named; register and
 // register-cancel by blue's rules of a request, and map and unmap by its

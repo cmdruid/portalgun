@@ -220,7 +220,7 @@ func (w *fakeWork) endFirst(ctx context.Context) {
 	w.mu.Unlock()
 }
 
-// magicRig is a portal, not running, with certmagic's source whose jobs are
+// magicRig is a machine, not running, with certmagic's source whose jobs are
 // a fakeWork, and a test clock.
 type magicRig struct {
 	t     *testing.T

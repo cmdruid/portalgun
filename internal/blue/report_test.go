@@ -19,7 +19,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
-// sendRefused sends a grant blue must refuse: it is for another portal key.
+// sendRefused sends a grant blue must refuse: it is for another machine key.
 func (f *fixture) sendRefused() {
 	f.t.Helper()
 	f.sendEnvelope(grantFor(f.t, f.admin, f.redID.Public(), f.serial+100, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, nil))
@@ -74,7 +74,7 @@ func certFor(r *grant.Report, name string) (grant.Certificate, bool) {
 }
 
 // Proves SPEC §4: a report arrives when the tunnel comes up; it opens under
-// blue's portal key as a report, parses, names blue's key, carries blue's
+// blue's machine key as a report, parses, names blue's key, carries blue's
 // own time and when its state was created, and holds the statement blue
 // accepted and nothing it has not.
 func TestReportWhenTunnelUp(t *testing.T) {
@@ -195,7 +195,7 @@ func TestPeriodicReport(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: a report holds when the portal's state was created, which
+// Proves SPEC §4: a report holds when the machine's state was created, which
 // is set the first time and is the same after blue is stopped and started
 // on the same state directory, by a later clock.
 func TestStateCreatedKept(t *testing.T) {

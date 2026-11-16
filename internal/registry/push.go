@@ -7,7 +7,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// Outcome is how the last attempt to push to a red portal ended.
+// Outcome is how the last attempt to push to a red ended.
 type Outcome string
 
 // The outcomes of a push.
@@ -21,7 +21,7 @@ const (
 // MaxDetail is the longest detail or reason text, in bytes.
 const MaxDetail = 200
 
-// Push is the record of the last attempt to push to one red portal.
+// Push is the record of the last attempt to push to one red.
 type Push struct {
 	// Attempted is false until the first RecordPush; the other fields are
 	// then zero.
@@ -39,10 +39,10 @@ type Push struct {
 	StatementSigned int64
 }
 
-// PushedGrant is what is recorded of one blue portal's grant in the last
+// PushedGrant is what is recorded of one blue's grant in the last
 // accepted push.
 type PushedGrant struct {
-	// Blue is the blue portal's name.
+	// Blue is the blue's name.
 	Blue string
 	// Held is the serial number and hash of the grant just signed.
 	Held grant.Held
@@ -61,7 +61,7 @@ type Accepted struct {
 	// Statement and StatementSigned describe the tunnel statement pushed.
 	Statement       grant.Held
 	StatementSigned int64
-	// Grants has one entry for each blue portal of the red portal that was
+	// Grants has one entry for each blue of the red that was
 	// in the file, each blue at most once.
 	Grants []PushedGrant
 }
@@ -74,7 +74,7 @@ func validHeld(h grant.Held) bool {
 	return ok && len(b) == 32
 }
 
-// RecordPush records the last attempt to push to red portal red, at time at.
+// RecordPush records the last attempt to push to red red, at time at.
 //
 // outcome is one of the four Outcome values. detail is text the caller has
 // already cleaned: at most MaxDetail bytes of printable ASCII, or ErrInvalid.
@@ -82,9 +82,9 @@ func validHeld(h grant.Held) bool {
 // otherwise). Not accepted: only the attempt (time, outcome, detail) is
 // recorded and the pending flag stays as it is, true if it was. Accepted: the
 // pending flag is cleared, red's formats, the statement and the signing time
-// are stored, and the record of the blue portals' grants is replaced by
+// are stored, and the record of the blue machines' grants is replaced by
 // acc.Grants. Within acc: formats are valid; held serials above zero and
-// hashes as grant.Hash writes them; each grant names a blue portal of this
+// hashes as grant.Hash writes them; each grant names a blue of this
 // red, once; Expires is after Signed; a reason is only given with LeftOut and
 // obeys the same text rule as detail. ErrNotFound if red is not registered.
 func (r *Registry) RecordPush(red string, at int64, outcome Outcome, detail string, acc *Accepted) error {
@@ -183,7 +183,7 @@ func checkAccepted(a *Accepted) error {
 	return nil
 }
 
-// GetPush returns the record of the last push attempt to red portal red.
+// GetPush returns the record of the last push attempt to red red.
 // ErrNotFound if it is not registered.
 func (r *Registry) GetPush(red string) (Push, error) {
 	var p Push
@@ -201,9 +201,9 @@ func (r *Registry) GetPush(red string) (Push, error) {
 	return p, err
 }
 
-// PushedGrants returns what is recorded of the grants in red portal red's last
-// accepted push, ascending by blue portal. A blue portal added since has none.
-// ErrNotFound if the red portal is not registered.
+// PushedGrants returns what is recorded of the grants in red red's last
+// accepted push, ascending by blue. A blue added since has none.
+// ErrNotFound if the red is not registered.
 func (r *Registry) PushedGrants(red string) ([]PushedGrant, error) {
 	var out []PushedGrant
 	err := r.do(false, func(t *tx) error {

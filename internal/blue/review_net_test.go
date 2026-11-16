@@ -89,15 +89,15 @@ func (c *h2Conn) waitHeads(ids ...uint32) {
 	}
 }
 
-// A client with no key could take every place of the portal's own limit
+// A client with no key could take every place of the machine's own limit
 // (MaxRequests) and so shut out every holder of a live key, cheaply: an
 // HTTP/2 connection whose window is zero, and requests on a key name that
 // carry no key, each answered with blue's fixed 404 whose body cannot be
 // sent. SPEC §6 (K-38) counts the per-name limit after the key "so that
-// requests without a key take none of them", and says the portal's own
+// requests without a key take none of them", and says the machine's own
 // limit stands above it. Here MaxRequests is 4.
 //
-// Proves SPEC §6 ("Proposed for phase K"): a request holds a place in the portal's limit only while it is forwarded; blue's own answers to requests without a key, stalled, hold none, and a live key on its route is served.
+// Proves SPEC §6 ("Proposed for phase K"): a request holds a place in the machine's limit only while it is forwarded; blue's own answers to requests without a key, stalled, hold none, and a live key on its route is served.
 func TestKeylessAnswersHoldNoPortalPlace(t *testing.T) {
 	w := startKeysWith(t, func(c *Config) { c.MaxRequests = 4 })
 	k := w.newKey(t, keyPort, 0, "")

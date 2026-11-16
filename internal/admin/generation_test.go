@@ -63,7 +63,7 @@ func (f *fixture) wantNewGeneration(g uint64, earlier []uint64, at int64) {
 	}
 }
 
-// Proves SPEC §6: a link name removed and added again comes back with a generation it never had, so the private portal ends its links.
+// Proves SPEC §6: a link name removed and added again comes back with a generation it never had, so the private machine ends its links.
 func TestNameReAddedGetsNewGeneration(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -231,7 +231,7 @@ func (f *fixture) backupDir() string {
 	return to
 }
 
-// Proves SPEC §6: after the admin directory is restored from a backup taken before `link revoke --all`, revoking again and taking over pushes a generation above the one pushed before the restore, so the private portal ends every link as the command says.
+// Proves SPEC §6: after the admin directory is restored from a backup taken before `link revoke --all`, revoking again and taking over pushes a generation above the one pushed before the restore, so the private machine ends every link as the command says.
 func TestRestoredRegistryRevokeAgain(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)

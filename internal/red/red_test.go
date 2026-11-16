@@ -20,8 +20,8 @@ import (
 )
 
 // Proves SPEC §4: red reads the server name and pipes the untouched bytes to
-// the blue portal granted that name, which ends TLS; the browser's address
-// reaches the portal.
+// the blue granted that name, which ends TLS; the browser's address
+// reaches the machine.
 func TestGrantedNameReachesPortal(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")
@@ -50,8 +50,8 @@ func TestGrantedNameReachesPortal(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: each name goes to the portal granted it, and never to
-// another portal.
+// Proves SPEC §4: each name goes to the machine granted it, and never to
+// another machine.
 func TestTwoPortals(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
@@ -85,7 +85,7 @@ func TestCapitalsLowered(t *testing.T) {
 }
 
 // Proves SPEC §11: the certificate-challenge handshake for a granted name
-// reaches its portal like any other connection for the name.
+// reaches its machine like any other connection for the name.
 func TestACMEChallengeRouted(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")
@@ -100,7 +100,7 @@ func TestACMEChallengeRouted(t *testing.T) {
 
 // Proves SPEC §4, §5, §10: a connection is dropped, with nothing sent to it,
 // when its hello is not a TLS hello, names no server or no valid name, names
-// one no connected portal holds, or asks for the tunnel as a browser.
+// one no connected machine holds, or asks for the tunnel as a browser.
 func TestRefused(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")
@@ -139,7 +139,7 @@ func TestRefused(t *testing.T) {
 		{"ungranted", rawHello(t, "other."+zone, nil)},
 		// Proves SPEC §5: a name under a wildcard that is not provisioned is dropped.
 		{"unprovisioned under wildcard", rawHello(t, "zzz.w."+zone, nil)},
-		// Proves SPEC §10: a name whose portal has no tunnel is dropped.
+		// Proves SPEC §10: a name whose machine has no tunnel is dropped.
 		{"portal not connected", rawHello(t, "idle."+zone, nil)},
 		// Proves SPEC §10: a browser asking for the tunnel's name is dropped.
 		{"tunnel name, no protocol", rawHello(t, tunnelHost, nil)},
@@ -180,7 +180,7 @@ func TestHelloTimeout(t *testing.T) {
 	expectRefused(t, c2)
 }
 
-// Proves SPEC §10: a portal whose key is in a grant is sent the statement
+// Proves SPEC §10: a machine whose key is in a grant is sent the statement
 // first and then its grant, byte for byte; a key in no grant is refused;
 // Connected follows the tunnel.
 func TestTunnel(t *testing.T) {
@@ -241,7 +241,7 @@ func TestTunnelReplaced(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5: when a second tunnel arrives from a portal's key, red sends
+// Proves SPEC §5: when a second tunnel arrives from a machine's key, red sends
 // the first one a displaced message, and closes it only after that.
 func TestDisplacedToldBeforeClosed(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
@@ -400,8 +400,8 @@ func TestLoadOneBadGrant(t *testing.T) {
 	}
 }
 
-// Proves SPEC §10: red sends a portal its grant and statement whenever they
-// change, and nothing to a portal whose grant did not change.
+// Proves SPEC §10: red sends a machine its grant and statement whenever they
+// change, and nothing to a machine whose grant did not change.
 func TestLoadSendsChanges(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
@@ -428,7 +428,7 @@ func TestLoadSendsChanges(t *testing.T) {
 		t.Fatal("beta was sent something other than its new grant")
 	}
 
-	// A new statement goes to every connected portal, before any grant.
+	// A new statement goes to every connected machine, before any grant.
 	st2 := f.goodStatement(2)
 	ga3 := f.grantFor(pa, 3, "app."+zone)
 	f.load(st2, ga3, gb2)
@@ -443,7 +443,7 @@ func TestLoadSendsChanges(t *testing.T) {
 	}
 }
 
-// Proves SPEC §10: a tunnel whose portal is no longer in the file is closed.
+// Proves SPEC §10: a tunnel whose machine is no longer in the file is closed.
 func TestLoadRemovesPortal(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	pa, pb := newPortal(t, "alpha"), newPortal(t, "beta")
@@ -469,7 +469,7 @@ func TestLoadRemovesPortal(t *testing.T) {
 }
 
 // Proves SPEC §10: when a grant removes a name, red closes its connections
-// and refuses new ones; the portal's other names are untouched.
+// and refuses new ones; the machine's other names are untouched.
 func TestLoadRemovesName(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")

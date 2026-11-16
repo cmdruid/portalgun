@@ -13,7 +13,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/push"
 )
 
-// Transport carries a pushed file to a red portal and brings back the bytes
+// Transport carries a pushed file to a red and brings back the bytes
 // of red's answer. Whatever it returns is hostile input.
 type Transport interface {
 	// Push sends file, naming expect as what it replaces (SPEC §10, "a push

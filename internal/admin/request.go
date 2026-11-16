@@ -25,14 +25,14 @@ const (
 	msgListFirst   = "refused: run request list first; a request is approved as it was listed"
 	reasonLapsed   = "the request has lapsed"
 	reasonReused   = "the identifier was used before for another request"
-	// reasonNotWildcards: a name under the portal's wildcard may be asked
+	// reasonNotWildcards: a name under the machine's wildcard may be asked
 	// for only by the wildcard's own account.
 	reasonNotWildcards = "the name stands under the portal's wildcard, which belongs to another account"
 )
 
 const (
 	// requestLapse is how long after it was made a request lapses on the
-	// portal (SPEC §6, "A name's account"), in seconds.
+	// machine (SPEC §6, "A name's account"), in seconds.
 	requestLapse = 7 * 86400
 	// approveMaxAge is how far, in seconds, the report a request is approved
 	// from may be behind the admin's clock.
@@ -40,19 +40,19 @@ const (
 )
 
 // requestFacts is what the admin knows of a request beyond the request
-// itself: the zone of the portal's red portal, whether the name exists
-// already, whether it is held back from the asking portal, whether the
-// registry saw the request's identifier for that portal with other content,
-// how many names the portal holds, and the admin's clock (Unix seconds).
+// itself: the zone of the machine's red, whether the name exists
+// already, whether it is held back from the asking machine, whether the
+// registry saw the request's identifier for that machine with other content,
+// how many names the machine holds, and the admin's clock (Unix seconds).
 type requestFacts struct {
 	Zone     string
 	Exists   bool
 	HeldBack bool
 	Reused   bool
 	Now      int64
-	// Held is how many static and fixed names the asking portal holds.
+	// Held is how many static and fixed names the asking machine holds.
 	Held int
-	// Under is the account of the asking portal's wildcard if the request's
+	// Under is the account of the asking machine's wildcard if the request's
 	// name stands under it, else nil.
 	Under *grant.Account
 	// UnderOwnAuthority is whether that wildcard has an authority of its
@@ -70,7 +70,7 @@ func lapsed(made, now int64) bool { return made <= now-requestLapse }
 // lapsed; then it applies the rules `name add` applies to what an operator
 // types, by the registry's own check of a name's values and place, then
 // whether the name exists already, and then whether it is held back from the
-// asking portal, in the registry's own words. It is pure: it looks at no
+// asking machine, in the registry's own words. It is pure: it looks at no
 // file, and the reason never holds any part of the request.
 func judgeRequest(q grant.Request, f requestFacts) string {
 	if f.Reused {
@@ -81,7 +81,7 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 	}
 	acct := q.Account
 	if f.Under != nil {
-		// A name under the portal's wildcard: only the wildcard's account
+		// A name under the machine's wildcard: only the wildcard's account
 		// may ask for it, and it is then added as `name add` adds a fixed
 		// name, with the wildcard's account and no account of its own.
 		if acct != *f.Under {
@@ -110,7 +110,7 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 	return fullReason(f.Held)
 }
 
-// fullReason is the reason a portal that holds held static and fixed names
+// fullReason is the reason a machine that holds held static and fixed names
 // may not have another (registry.CheckNamesHeld), or "".
 func fullReason(held int) string {
 	if err := registry.CheckNamesHeld(held); err != nil {
@@ -120,7 +120,7 @@ func fullReason(held int) string {
 }
 
 // requestFactsOf gathers from the registry what judgeRequest needs to know of
-// request q of blue portal blue, beyond zone, reused and now.
+// request q of blue blue, beyond zone, reused and now.
 func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool, now int64) (requestFacts, error) {
 	exists, err := r.nameExists(q.Name)
 	if err != nil {
@@ -156,9 +156,9 @@ func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool,
 }
 
 // approveRefusal says whether a request may be approved from what reading
-// the public host back gave just now (state, and p for the portal), at the
+// the public host back gave just now (state, and p for the machine), at the
 // admin's clock now: "" if it may, else the fixed refusal. Only a report that
-// red relayed in this very reading, that was accepted as the portal's newest,
+// red relayed in this very reading, that was accepted as the machine's newest,
 // and that is no more than an hour behind the clock will do. It is pure.
 func approveRefusal(state readState, p portalRead, now int64) string {
 	switch {
@@ -230,11 +230,11 @@ func parseRequest(rest []string) parsed {
 	return usageErr("")
 }
 
-// cmdRequestList shows, for each portal, the pending requests of its newest
+// cmdRequestList shows, for each machine, the pending requests of its newest
 // valid report that the admin has not dismissed. The reports are read back as
 // `status` reads them. What `status` says on its standard output about a red
-// portal that cannot be read back (exit status 1), about a portal with no
-// report, and about something red relayed that is not the portal's report, is
+// machine that cannot be read back (exit status 1), about a machine with no
+// report, and about something red relayed that is not the machine's report, is
 // said here on the standard error, so that standard output holds only
 // requests; the exit status is `status`'s.
 func (r *runner) cmdRequestList(pos []string) int {
@@ -326,12 +326,12 @@ func (r *runner) nameExists(name string) (bool, error) {
 }
 
 // requestOf reads the public host back, as `status` does, and finds the
-// request with identifier id in the newest valid report of blue portal blue.
+// request with identifier id in the newest valid report of blue blue.
 // With fresh (for `request approve`) that report must be the one red relayed
 // in this very reading, accepted as the newest and no more than an hour old
 // (approveRefusal); without, the stored report will do, and a public host
 // that could not be read back is said on standard error, as `request list`
-// says it, with exit status 1. It returns the request, the red portal and
+// says it, with exit status 1. It returns the request, the red and
 // that exit status, or the exit status of the refusal it printed and ok
 // false.
 func (r *runner) requestOf(blue, id string, fresh bool) (q grant.Request, red registry.Red, code int, ok bool) {

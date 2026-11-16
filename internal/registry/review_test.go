@@ -10,7 +10,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/pairing"
 )
 
-// Proves SPEC §4: a rebuilt red portal is a new host, so the formats the old one stated are forgotten: they go back to the default.
+// Proves SPEC §4: a rebuilt red is a new host, so the formats the old one stated are forgotten: they go back to the default.
 func TestReplaceRedHostResetsFormats(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
@@ -115,9 +115,9 @@ func TestSharedCertificateKeyOrAccount(t *testing.T) {
 		proof string
 		mut   func(p *pairing.Pair)
 	}{
-		// Proves SPEC §5: two portals may not share a certificate key: each would be allowed by the other's CAA records.
+		// Proves SPEC §5: two machines may not share a certificate key: each would be allowed by the other's CAA records.
 		{"certificate key", func(p *pairing.Pair) { p.CertificateKey = first.CertificateKey }},
-		// Proves SPEC §5: two portals may not share an account with the authority: each would be allowed by the other's CAA records.
+		// Proves SPEC §5: two machines may not share an account with the authority: each would be allowed by the other's CAA records.
 		{"account", func(p *pairing.Pair) { p.Account = first.Account }},
 	}
 	for _, row := range rows {
@@ -133,7 +133,7 @@ func TestSharedCertificateKeyOrAccount(t *testing.T) {
 	if b, _ := r.GetBlue("blue2"); b.Pair.CertificateKey != second.CertificateKey || b.Pair.Account != second.Account {
 		t.Fatal("a refused re-pair changed the portal")
 	}
-	// Proves SPEC §4: re-pairing a portal with its own certificate key and account is allowed.
+	// Proves SPEC §4: re-pairing a machine with its own certificate key and account is allowed.
 	own := newPair(t)
 	own.CertificateKey, own.Account = second.CertificateKey, second.Account
 	if err := r.RePair("blue2", own, 3); err != nil {
@@ -141,7 +141,7 @@ func TestSharedCertificateKeyOrAccount(t *testing.T) {
 	}
 }
 
-// Proves SPEC §7: a registry written before the rule, holding two portals with one certificate key and account, still opens and works, and refuses a third.
+// Proves SPEC §7: a registry written before the rule, holding two machines with one certificate key and account, still opens and works, and refuses a third.
 func TestSharedKeysFromBeforeStillOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "admin")
 	r, _ := openDir(t, path)

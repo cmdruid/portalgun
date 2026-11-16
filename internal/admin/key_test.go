@@ -184,7 +184,7 @@ func checkApprove(f *fixture, name string, port int) error {
 	return err
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-54, K-55: a door's label is made by the admin, 26 random characters of the alphabet under the wildcard, printed on a line of its own, marked in the list and in the grant, and two runs give two names; a portal with no wildcard is refused.
+// Proves SPEC §6 ("Proposed for phase K") K-54, K-55: a door's label is made by the admin, 26 random characters of the alphabet under the wildcard, printed on a line of its own, marked in the list and in the grant, and two runs give two names; a machine with no wildcard is refused.
 func TestNameAddDoor(t *testing.T) {
 	f := keyFixture(t)
 	f.addBlue("b2")

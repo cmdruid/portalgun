@@ -29,7 +29,7 @@ func initAt(t *testing.T, a *testutil.Pebble) (string, *pairing.Pair) {
 	return stateDir, pair
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): `portal-blue wildcard-authority --authority <url> --agree-tos` on a portal set up at a first authority opens an account at the second, prints the authority's terms on standard error, one line on standard output that carries the portal's key, the second authority's CAA name and the new account's address, and what to do next; run again it prints the same line; the first account's files are untouched.
+// Proves SPEC §6 ("The consumer's certificate"): `portal-blue wildcard-authority --authority <url> --agree-tos` on a machine set up at a first authority opens an account at the second, prints the authority's terms on standard error, one line on standard output that carries the machine's key, the second authority's CAA name and the new account's address, and what to do next; run again it prints the same line; the first account's files are untouched.
 func TestWildcardAuthorityPrintsAccountLine(t *testing.T) {
 	a, b := startPebble(t), startPebble(t)
 	stateDir, pair := initAt(t, a)
@@ -126,7 +126,7 @@ func TestWildcardAuthorityPrintsAccountLine(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): wildcard-authority refuses, with a fixed line and nothing made: without --agree-tos (after printing the terms), --staging, the first authority again, another authority once one is opened, and a portal never set up.
+// Proves SPEC §6 ("The consumer's certificate"): wildcard-authority refuses, with a fixed line and nothing made: without --agree-tos (after printing the terms), --staging, the first authority again, another authority once one is opened, and a machine never set up.
 func TestWildcardAuthorityRefusals(t *testing.T) {
 	a, b, c := startPebble(t), startPebble(t), startPebble(t)
 	stateDir, _ := initAt(t, a)

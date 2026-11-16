@@ -6,15 +6,15 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// Report is the payload of a blue portal's report: a snapshot of the whole of
+// Report is the payload of a blue's report: a snapshot of the whole of
 // its state (SPEC §4). The admin reads it as hostile input.
 type Report struct {
 	Format       int    `json:"format"`
-	PortalKey    string `json:"portal_key"`    // the portal's Ed25519 key
-	Time         int64  `json:"time"`          // the portal's clock, seconds since 1970
+	PortalKey    string `json:"portal_key"`    // the machine's Ed25519 key
+	Time         int64  `json:"time"`          // the machine's clock, seconds since 1970
 	StateCreated int64  `json:"state_created"` // when its state was created
 
-	// Grant and Statement say what the portal holds; nil if it holds none.
+	// Grant and Statement say what the machine holds; nil if it holds none.
 	Grant     *Held `json:"grant,omitempty"`
 	Statement *Held `json:"statement,omitempty"`
 
@@ -66,7 +66,7 @@ type Mapped struct {
 	Owner Account `json:"owner"`
 }
 
-// Held identifies a grant or statement a portal holds.
+// Held identifies a grant or statement a machine holds.
 type Held struct {
 	Serial int64  `json:"serial"`
 	Hash   string `json:"hash"` // as Hash returns it
@@ -82,7 +82,7 @@ type Certificate struct {
 	LastError   string `json:"last_error,omitempty"`   // the last error, as a short text
 }
 
-// Refusal is the last grant or statement a portal refused.
+// Refusal is the last grant or statement a machine refused.
 type Refusal struct {
 	What   string `json:"what"`             // "grant" or "statement"
 	Serial int64  `json:"serial,omitempty"` // its serial number, if it could be read
@@ -112,7 +112,7 @@ type Request struct {
 	Made    int64   `json:"made"`
 }
 
-// Counts are running counts since the portal's state was created.
+// Counts are running counts since the machine's state was created.
 type Counts struct {
 	GrantsRefused uint64 `json:"grants_refused"`
 	Displacements uint64 `json:"displacements"`

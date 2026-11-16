@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Proves SPEC §8: refusals are uniform: for a name with no grant, a name whose portal is offline and a name that does not exist, red closes the connection the same way.
+// Proves SPEC §8: refusals are uniform: for a name with no grant, a name whose machine is offline and a name that does not exist, red closes the connection the same way.
 func TestRefusalsLookAlike(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	p := newPortal(t, "alpha")

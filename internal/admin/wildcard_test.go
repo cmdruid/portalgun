@@ -30,7 +30,7 @@ func (p *pcg) Read(b []byte) (int, error) {
 
 var _ io.Reader = (*pcg)(nil)
 
-// accountOf is the authority account of blue portal b.
+// accountOf is the authority account of blue b.
 func (f *fixture) accountOf(b string) string {
 	f.t.Helper()
 	var acct string
@@ -61,7 +61,7 @@ func (f *fixture) publishWildcard(label, blue string) {
 	f.res.caa[base] = []CAARecord{wildcardCAA(f.accountOf(blue))}
 }
 
-// wildFixture is a red and two blue portals, b1 and b2, with a wildcard
+// wildFixture is a red and two blue machines, b1 and b2, with a wildcard
 // of b1 that has been added but not verified.
 func wildFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -117,7 +117,7 @@ func TestWildcardAddPrintsThreeRecords(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: run again on a wildcard, --random adds names to its block and prints the new ones, one a line; the block may be repeated but not changed, and the portal and account must be the wildcard's.
+// Proves SPEC §8: run again on a wildcard, --random adds names to its block and prints the new ones, one a line; the block may be repeated but not changed, and the machine and account must be the wildcard's.
 func TestWildcardAddMoreRandomNames(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "name", "add", wildName, "--blue", "b1", "--account", "svc:1001", "--random", "2", "--ports", "5000-5009")
@@ -163,7 +163,7 @@ func TestWildcardAddRefusals(t *testing.T) {
 		code int
 		want string
 	}{
-		// Proves SPEC §8: a portal holds at most one wildcard.
+		// Proves SPEC §8: a machine holds at most one wildcard.
 		{"second wildcard", []string{"*.more.example.test", "--blue", "b1", "--account", "svc:1001"}, 1,
 			exists + "a portal holds at most one wildcard\n"},
 		// Proves SPEC §8: a wildcard's label is never a static name's word, in either order.
@@ -191,7 +191,7 @@ func TestWildcardAddRefusals(t *testing.T) {
 			inv + "a port block's first port is not above its last\n"},
 		{"block holding a name's port", []string{"*.other.example.test", "--blue", "b2", "--account", "svc:1001", "--random", "1", "--ports", "5000-5009"}, 1,
 			inv + "a port block holds a port that another name of this portal leads to\n"},
-		// Proves SPEC §8: no later name of the portal may take a port inside the block.
+		// Proves SPEC §8: no later name of the machine may take a port inside the block.
 		{"static port in the block", []string{"late.example.test", "--blue", "b1", "--mode", "open", "--port", "5105"}, 1,
 			inv + "a port inside the port block of the portal's random names cannot be used\n"},
 		{"fixed port in the block", []string{"late.apps.example.test", "--mode", "open", "--port", "5100"}, 1,
@@ -202,7 +202,7 @@ func TestWildcardAddRefusals(t *testing.T) {
 		// Proves SPEC §8: a fixed name takes neither --blue nor --account: the wildcard decides.
 		{"fixed with account", []string{"late.apps.example.test", "--mode", "open", "--port", "80", "--account", "svc:1001"}, 1, "portalgun: " + msgFixedGiven + "\n"},
 		{"fixed with blue", []string{"late.apps.example.test", "--blue", "b1", "--mode", "open", "--port", "80"}, 1, "portalgun: " + msgFixedGiven + "\n"},
-		// Proves SPEC §8: a fixed name stands under a label the portal holds.
+		// Proves SPEC §8: a fixed name stands under a label the machine holds.
 		{"fixed under a label not held", []string{"late.other.example.test", "--mode", "open", "--port", "80"}, 1, "portalgun: " + msgNoBlue + "\n"},
 		{"fixed twice", []string{"known.apps.example.test", "--mode", "open", "--port", "8081"}, 1, "portalgun: " + "refused: registry: already exists: this name is registered\n"},
 		{"fixed in a mode of no phase", []string{"late.apps.example.test", "--mode", "key", "--port", "80"}, 2, ""},
@@ -378,7 +378,7 @@ func TestWildcardGrantAndActivation(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: name rm takes a random name in full, a fixed name by its name, and a wildcard with everything under it, which holds the label back as a static name is held back and narrows it to the portal that held it.
+// Proves SPEC §8: name rm takes a random name in full, a fixed name by its name, and a wildcard with everything under it, which holds the label back as a static name is held back and narrows it to the machine that held it.
 func TestWildcardRemoval(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "name", "add", wildName, "--blue", "b1", "--account", "svc:1001", "--random", "2", "--ports", "5000-5009")
@@ -440,7 +440,7 @@ func TestWildcardRemoval(t *testing.T) {
 	if l := f.must(0, "name", "list").out; l != "" {
 		t.Fatalf("%q", l)
 	}
-	// Held back: only the portal that held it may have the label again.
+	// Held back: only the machine that held it may have the label again.
 	if r := f.run("name", "add", wildName, "--blue", "b2", "--account", "svc:1001"); r.code != 1 ||
 		r.err != "portalgun: refused: this name was held by another portal and is held back\n" {
 		t.Fatalf("%d %q", r.code, r.err)
@@ -457,7 +457,7 @@ func TestWildcardRemoval(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: request approve of a name under the portal's wildcard works only for the wildcard's account, then does what name add does for a fixed name, and the name is active at once; another account's request is not valid.
+// Proves SPEC §8: request approve of a name under the machine's wildcard works only for the wildcard's account, then does what name add does for a fixed name, and the name is active at once; another account's request is not valid.
 func TestRequestUnderWildcard(t *testing.T) {
 	w := newWorld(t)
 	w.must(0, "name", "add", wildName, "--blue", "b1", "--account", "svc:1001")

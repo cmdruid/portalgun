@@ -78,7 +78,7 @@ func TestGenerationNeverRepeats(t *testing.T) {
 	add(grant.ModeLink, 18)
 	wantNewGeneration(t, genOf(t, r, nm), seen, 18)
 	seen = append(seen, genOf(t, r, nm))
-	// Proves SPEC §6: removing the name's portal and pairing a new one does not reset the counter.
+	// Proves SPEC §6: removing the name's machine and pairing a new one does not reset the counter.
 	if err := r.RemoveBlue("blue1", 19); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestRaiseGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantNewGeneration(t, genOf(t, r, "a.example.test"), seen, 13)
-	// Proves SPEC §6: raising an active name's generation makes its red portal pending.
+	// Proves SPEC §6: raising an active name's generation makes its red pending.
 	if err := r.ActivateName("a.example.test", 14); err != nil {
 		t.Fatal(err)
 	}

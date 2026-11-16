@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// testHandler is blue's request handler for f's portal, as a tunnel makes
+// testHandler is blue's request handler for f's machine, as a tunnel makes
 // it, with clock as its steady clock and reg as its registry of browser
 // connections (nil for none). Its timers never fire.
 func testHandler(f *fixture, clock func() time.Time, reg *browserConns) *handler {

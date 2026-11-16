@@ -6,7 +6,7 @@
 // so a grant can never be accepted as a statement or a report. The signature
 // algorithm also depends on the kind and on nothing inside the envelope: what
 // the admin signs (grants and statements) is ECDSA on P-256 with SHA-256; a
-// blue portal's report is Ed25519.
+// blue's report is Ed25519.
 //
 // Everything has one spelling. An envelope is exactly
 //
@@ -42,7 +42,7 @@ type Kind int
 const (
 	Grant     Kind = iota + 1 // signed by the admin
 	Statement                 // the tunnel statement, signed by the admin
-	Report                    // signed by a blue portal
+	Report                    // signed by a blue
 )
 
 // Algorithm is a signature algorithm.
@@ -130,7 +130,7 @@ func (k PublicKey) IsZero() bool {
 
 // Signer signs with one private key. The admin's signer is a key in a file
 // in tests and on a machine without a TPM, and a key held by the TPM
-// otherwise; a blue portal's is its portal key.
+// otherwise; a blue's is its machine key.
 type Signer interface {
 	// Public returns the key that verifies this signer's signatures.
 	Public() PublicKey

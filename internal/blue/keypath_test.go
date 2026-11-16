@@ -32,7 +32,7 @@ const (
 	routeMaxBody = 64
 )
 
-// keyWorld is a blue portal serving the three names above.
+// keyWorld is a blue serving the three names above.
 type keyWorld struct {
 	*fixture
 	socks            *testSockets

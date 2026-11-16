@@ -22,7 +22,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// far is the programmable far end: pushes go to the real red portal in this
+// far is the programmable far end: pushes go to the real red in this
 // process unless pushFn takes them, and status documents are the test's own.
 type far struct {
 	real     *redHost
@@ -45,7 +45,7 @@ type blueKey struct {
 	signer signed.Signer
 }
 
-// entry is what the test makes red say about one portal.
+// entry is what the test makes red say about one machine.
 type entry struct {
 	key       *blueKey
 	report    []byte
@@ -54,8 +54,8 @@ type entry struct {
 	displaced int
 }
 
-// world is a registry with one red, two portals and a name, whose far end
-// gives status documents the test builds from reports it signs as the portals.
+// world is a registry with one red, two machines and a name, whose far end
+// gives status documents the test builds from reports it signs as the machines.
 type world struct {
 	*fixture
 	far       *far
@@ -123,7 +123,7 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-// held returns the newest grant the registry issued for a blue portal.
+// held returns the newest grant the registry issued for a blue.
 func (w *world) held(blue string) grant.Held {
 	w.t.Helper()
 	var h grant.Held
@@ -164,7 +164,7 @@ func (w *world) seal(rep grant.Report, by signed.Signer) []byte {
 	return env
 }
 
-// report is a healthy report of the portal at the clock's time, holding the
+// report is a healthy report of the machine at the clock's time, holding the
 // newest grant and statement, changed by mut.
 func (w *world) report(b *blueKey, mut func(r *grant.Report)) grant.Report {
 	g, s := w.held(b.name), w.heldStatement()
@@ -183,7 +183,7 @@ func (w *world) report(b *blueKey, mut func(r *grant.Report)) grant.Report {
 	return rep
 }
 
-// refresh makes red relay a fresh report of the portal, connected now.
+// refresh makes red relay a fresh report of the machine, connected now.
 func (w *world) refresh(name string, mut func(r *grant.Report)) {
 	w.t.Helper()
 	b := w.keys[name]
@@ -260,15 +260,15 @@ func TestCheckHealthy(t *testing.T) {
 	w.wantCheck()
 }
 
-// Proves SPEC §4: a grant red withholds is found when the portal's report, made more than ten minutes after a newer grant was signed, still holds the older one.
+// Proves SPEC §4: a grant red withholds is found when the machine's report, made more than ten minutes after a newer grant was signed, still holds the older one.
 func TestCheckWithheldGrant(t *testing.T) {
 	for _, row := range []struct {
 		wait time.Duration
 		want []string
 	}{
-		// Proves SPEC §9: at 11 minutes the portal has not taken its newest grant.
+		// Proves SPEC §9: at 11 minutes the machine has not taken its newest grant.
 		{11 * time.Minute, []string{"portal b1: has not taken its newest grant"}},
-		// Proves SPEC §9: at 9 minutes the portal is not held to it.
+		// Proves SPEC §9: at 9 minutes the machine is not held to it.
 		{9 * time.Minute, nil},
 	} {
 		t.Run(row.wait.String(), func(t *testing.T) {
@@ -284,7 +284,7 @@ func TestCheckWithheldGrant(t *testing.T) {
 	}
 }
 
-// Proves SPEC §4: a report that was altered, signed by another key, or of another portal presented under this portal's key is not blue's word, and the finding is made.
+// Proves SPEC §4: a report that was altered, signed by another key, or of another machine presented under this machine's key is not blue's word, and the finding is made.
 func TestCheckAlteredReports(t *testing.T) {
 	const want = "portal b1: red relayed something that is not this portal's report"
 	other := func(t *testing.T) signed.Signer {
@@ -305,9 +305,9 @@ func TestCheckAlteredReports(t *testing.T) {
 		{"other key", func(t *testing.T, w *world) []byte {
 			return w.seal(w.report(w.keys["b1"], nil), other(t))
 		}},
-		// Proves SPEC §4: another registered portal's report presented under this portal's key.
+		// Proves SPEC §4: another registered machine's report presented under this machine's key.
 		{"other portal's report", func(t *testing.T, w *world) []byte { return w.entries["b2"].report }},
-		// Proves SPEC §4: a report signed by this portal's key that names another portal's key.
+		// Proves SPEC §4: a report signed by this machine's key that names another machine's key.
 		{"names another key", func(t *testing.T, w *world) []byte {
 			rep := w.report(w.keys["b1"], func(r *grant.Report) { r.PortalKey = w.keys["b2"].pub.String() })
 			return w.seal(rep, w.keys["b1"].signer)
@@ -342,7 +342,7 @@ func TestCheckReplay(t *testing.T) {
 	w.wantCheck()
 }
 
-// Proves SPEC §9: a portal whose newest report is more than a day old, or that has no report a day after pairing, fails check.
+// Proves SPEC §9: a machine whose newest report is more than a day old, or that has no report a day after pairing, fails check.
 func TestCheckStalePortal(t *testing.T) {
 	t.Run("stale", func(t *testing.T) {
 		w := newWorld(t)
@@ -476,19 +476,19 @@ func TestCheckReportRules(t *testing.T) {
 			"portal b1: the certificate for *.app.example.test has less than two days left",
 			"portal b1: the certificate for *.app.example.test has failed three attempts or more in a row, reported [the challenge failed]",
 		}},
-		// Proves SPEC §9: red's word that a portal has been disconnected for four days is a finding.
+		// Proves SPEC §9: red's word that a machine has been disconnected for four days is a finding.
 		{"disconnected", func(w *world) {
 			w.entries["b2"].connected = false
 			w.entries["b2"].last = w.nowUnix() - 4*86400
 		}, []string{"portal b2: red says it has been disconnected for more than three days"}},
-		// Proves SPEC §9: a rise in red's count of a portal's displacements is a finding, once.
+		// Proves SPEC §9: a rise in red's count of a machine's displacements is a finding, once.
 		{"red displaced", func(w *world) {
 			w.entries["b2"].displaced = 2
 			w.wantCheck("portal b2: red says second tunnels have displaced it more often since the last check")
 			w.wantCheck()
 			w.entries["b2"].displaced = 0 // red restarted: no finding
 		}, nil},
-		// Proves SPEC §9: a registered portal with no entry in red's status, after an accepted push that listed its grant, is a finding.
+		// Proves SPEC §9: a registered machine with no entry in red's status, after an accepted push that listed its grant, is a finding.
 		{"no entry", func(w *world) { delete(w.entries, "b2") },
 			[]string{"portal b2: red's status has no entry for this portal, though its grant was accepted"}},
 		// Proves SPEC §9: a red that cannot be asked for status is a finding, and the stored reports are still judged.
@@ -654,7 +654,7 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: the admin sees which names a portal serves and which are mapped.
+// Proves SPEC §8: the admin sees which names a machine serves and which are mapped.
 func TestStatusServedAndMapped(t *testing.T) {
 	w := newWorld(t)
 	owner := uint32(1001)
@@ -677,7 +677,7 @@ func TestStatusServedAndMapped(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: the admin sees which names a portal serves and which are mapped; a portal with no report shows none.
+// Proves SPEC §8: the admin sees which names a machine serves and which are mapped; a machine with no report shows none.
 func TestStatusServedNoReport(t *testing.T) {
 	w := newWorld(t)
 	w.raw = []byte("garbage")

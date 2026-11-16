@@ -48,7 +48,7 @@ func mapRefusal(reason string, unmap bool) string {
 }
 
 // cmdMap is `portal-blue map <random-name> <port>`, which serves a random
-// name of the portal's wildcard on a port of this account's service.
+// name of the machine's wildcard on a port of this account's service.
 func cmdMap(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := newFlags("map")
 	socket := fl.String("socket", DefaultSocket, "")

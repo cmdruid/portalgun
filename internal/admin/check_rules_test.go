@@ -42,7 +42,7 @@ func TestCheckHealsReportAhead(t *testing.T) {
 	w.wantCheck()
 }
 
-// Proves SPEC §9: an active name for which its portal's report lists no certificate is a finding, once the name has been active for an hour and the report was made an hour after.
+// Proves SPEC §9: an active name for which its machine's report lists no certificate is a finding, once the name has been active for an hour and the report was made an hour after.
 func TestCheckNothingServed(t *testing.T) {
 	w := newWorld(t)
 	w.clk.Advance(2 * time.Hour)

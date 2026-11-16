@@ -20,9 +20,9 @@ const (
 )
 
 // cmdWildcardAuthority is `portal-blue wildcard-authority` (SPEC §6, "The
-// consumer's certificate"): it opens the portal's second certificate
+// consumer's certificate"): it opens the machine's second certificate
 // account, at a second authority, under which the admin may have the
-// portal's wildcard certificate issued, and prints the line that carries it
+// machine's wildcard certificate issued, and prints the line that carries it
 // to the admin. The first authority, its account and the other names'
 // certificates are untouched.
 //
@@ -61,7 +61,7 @@ func cmdWildcardAuthority(ctx context.Context, args []string, stdout, stderr io.
 			return fail(stderr, "the authority roots file cannot be used: it must be a readable PEM file of certificates")
 		}
 	}
-	// The portal must have been set up; nothing is made before that.
+	// The machine must have been set up; nothing is made before that.
 	dir, err := openState(*stateDir, false)
 	if err != nil {
 		return fail(stderr, message(err, "the state directory cannot be used"))

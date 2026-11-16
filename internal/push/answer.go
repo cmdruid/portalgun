@@ -56,7 +56,7 @@ const (
 	GrantSignature = "signature"        // the signature does not verify
 	GrantForm      = "form"             // not in the accepted form, size or format
 	GrantTunnel    = "tunnel"           // names another tunnel than the statement
-	GrantPortalKey = "portal-key-taken" // an earlier grant has the same portal key
+	GrantPortalKey = "portal-key-taken" // an earlier grant has the same machine key
 	GrantNameHeld  = "name-held"        // an earlier grant holds a name or wildcard
 	GrantOtherPush = "other-push"       // not signed with the file's statement
 	GrantOther     = "other"            // any other reason
@@ -88,14 +88,14 @@ type LeftOut struct {
 //	 "reason":"","held":"<43 chars>","left_out":[{"index":2,"reason":"signature"}]}
 //
 // (on one line) with those fields in that order and no other bytes. Admin
-// side: believe it only as far as you believe red (SPEC §9); what a portal
+// side: believe it only as far as you believe red (SPEC §9); what a machine
 // really holds is known from its signed reports.
 type Answer struct {
 	// Format is the format of this answer, always Format.
 	Format int `json:"format"`
 	// Formats are the grant formats red supports: one, or two that follow
 	// each other, ascending. Sign grants in a format that is in this list
-	// and in the portal's.
+	// and in the machine's.
 	Formats []int `json:"formats"`
 	// File is the SHA-256 of the file the answer is about, as
 	// signed.EncodeText writes it (43 characters). See FileHash: compare it
@@ -154,7 +154,7 @@ func NewRefused(file []byte, reason, held string) Answer {
 // the file is accepted and each p.Rejected becomes a LeftOut: a signature
 // that does not verify gives "signature"; an envelope, size, spelling,
 // format or other rule of the grant "form"; a grant naming another tunnel
-// than the statement "tunnel"; a portal key already taken "portal-key-taken";
+// than the statement "tunnel"; a machine key already taken "portal-key-taken";
 // a name or wildcard already held "name-held"; a grant not signed with the
 // statement "other-push"; anything else "other". A nil p with a nil err
 // counts as a refused file ("spelling").

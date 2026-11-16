@@ -120,7 +120,7 @@ func (r *runner) waitPastNewest() error {
 	return nil
 }
 
-// signAndPush signs the tunnel statement and the grants of one red portal,
+// signAndPush signs the tunnel statement and the grants of one red,
 // pushes them and records what came of it, printing one result line (SPEC
 // §9). It returns the exit status: 0 accepted, 1 refused or failed before
 // anything was pushed, 3 the change is kept but the push did not go through.
@@ -203,7 +203,7 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	}
 	now := r.now()
 	// One serial number for the statement and every grant: a serial only
-	// has to rise for each portal, and one for each keeps it at the clock.
+	// has to rise for each machine, and one for each keeps it at the clock.
 	serials, err := r.reg.Allocate(now, 1)
 	if err != nil {
 		if errors.Is(err, registry.ErrClockBehind) {
@@ -337,7 +337,7 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	return exitPending
 }
 
-// grantEntries turns a portal's active names into the entries of its grant,
+// grantEntries turns a machine's active names into the entries of its grant,
 // and returns the wildcard's label and account too: static and fixed names
 // in ascending order (a fixed name has no account of its own, and its
 // generation as a link name has), then, if there are any active random names,
@@ -402,7 +402,7 @@ func (r *runner) heldIsOurs(redName, expect string, v verdict) (string, bool, er
 }
 
 // issuedHere reports whether hash is that of a statement this registry
-// signed for red portal redName.
+// signed for red redName.
 func (r *runner) issuedHere(redName, hash string) (bool, error) {
 	if hash == "" {
 		return false, nil

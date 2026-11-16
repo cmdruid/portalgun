@@ -63,7 +63,7 @@ func TestRequestable(t *testing.T) {
 		asker grant.Account
 		want  bool
 	}{
-		// Proves SPEC §8: the wildcard's account may ask for a fixed name under its portal's wildcard.
+		// Proves SPEC §8: the wildcard's account may ask for a fixed name under its machine's wildcard.
 		{"under wildcard", "new.w.example.test", g, svc, true},
 		// Proves SPEC §8: only the wildcard's account may ask for a fixed name under it.
 		{"under wildcard, another account", "new.w.example.test", g, other, false},
@@ -109,7 +109,7 @@ func TestRequestable(t *testing.T) {
 // The accounts of the request tests: svc (1001) and other (1002) as in
 // passwdSample; 1600 carried by two entries; twin, a name on two entries;
 // Bad, a name outside the pattern; and 13 more accounts u1 to u13 for the
-// limit of the portal.
+// limit of the machine.
 const (
 	twoEntries = 1600
 	twinUID    = 1700
@@ -131,7 +131,7 @@ func requestPasswd() string {
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
-// requestWorld is a blue portal with the request tests' accounts, whose
+// requestWorld is a blue with the request tests' accounts, whose
 // listening sockets the test sets, serving app.example.test. The test
 // plays the kernel: a connection blue makes to 127.0.0.1 on a port, to
 // judge a register or a map, is taken by the listener there (on 127.0.0.1,
@@ -443,7 +443,7 @@ func TestRegisterMade(t *testing.T) {
 }
 
 // Proves SPEC §6: the fifth request of an account is refused, and the
-// seventeenth of the portal.
+// seventeenth of the machine.
 func TestRegisterLimits(t *testing.T) {
 	w := startRequests(t, nil)
 	w.listen(8080, ownerUID)

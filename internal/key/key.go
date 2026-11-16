@@ -1,5 +1,5 @@
 // Package key holds the rules of keys as functions with no network, no disk
-// and no clock: a key's secret, the keys of a portal, what makes each usable,
+// and no clock: a key's secret, the keys of a machine, what makes each usable,
 // and how a request-target is split into the characters that may be a key and
 // the rest. A key is the machine counterpart of a magic link (package link).
 // Blue gives it the time and the source of random bytes, saves what Encode
@@ -162,7 +162,7 @@ var (
 	ErrState = errors.New("key: saved state not valid")
 )
 
-// Store is every key of one portal. It is not safe for use by more than one
+// Store is every key of one machine. It is not safe for use by more than one
 // goroutine: blue holds a lock around it, and changes a store by copy as it
 // does link's (Clone, change the copy, save its Encode, then put it in force).
 type Store struct {

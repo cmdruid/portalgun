@@ -8,7 +8,7 @@
 // link-revoke-all (SPEC §6, "Making a link"); register and
 // register-cancel, which ask for a name for a service the caller runs and
 // withdraw that request (SPEC §6, "A name's account"); and map and unmap,
-// which serve a random name of the portal's wildcard on a port and stop
+// which serve a random name of the machine's wildcard on a port and stop
 // serving it (SPEC §5, §8 "Standing rules"). The socket admits root, the
 // service's own account and the members of the service's own group (SPEC §6,
 // "Before phase B is built", item 1): its file's mode is the gate. Each

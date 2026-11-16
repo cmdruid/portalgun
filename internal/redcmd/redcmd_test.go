@@ -325,7 +325,7 @@ func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []by
 
 // Proves SPEC §9: `receive` with the command status, against a running
 // service, prints a document ParseStatus accepts: an empty list before a
-// file is pushed, and the file's portal after; it reads nothing from standard
+// file is pushed, and the file's machine after; it reads nothing from standard
 // input and prints nothing to standard error.
 func TestReceiveStatus(t *testing.T) {
 	admin := newAdmin(t)

@@ -11,7 +11,7 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// Proves SPEC §6 ("Proposed for phase K"): on an open name, blue's own answers (421 for another name, 405 for CONNECT), stalled, hold no place in the portal's limit; a request to the service is still served.
+// Proves SPEC §6 ("Proposed for phase K"): on an open name, blue's own answers (421 for another name, 405 for CONNECT), stalled, hold no place in the machine's limit; a request to the service is still served.
 func TestOwnAnswersHoldNoPortalPlaceOpen(t *testing.T) {
 	f, _ := startData(t, func(c *Config) { c.MaxRequests = 4 }, okHandler())
 	c := f.rawH2With(t, zeroWindow)
@@ -28,7 +28,7 @@ func TestOwnAnswersHoldNoPortalPlaceOpen(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): requests being forwarded still hold the portal's places, a stalled one included; the next forwarded request gets blue's fixed 503 with the key's referrer policy, and requests without a key are still answered.
+// Proves SPEC §6 ("Proposed for phase K"): requests being forwarded still hold the machine's places, a stalled one included; the next forwarded request gets blue's fixed 503 with the key's referrer policy, and requests without a key are still answered.
 func TestForwardedRequestsHoldPortalPlaces(t *testing.T) {
 	w := startKeysWith(t, func(c *Config) { c.MaxRequests = 4 })
 	k := w.newKey(t, keyPort, 0, "")

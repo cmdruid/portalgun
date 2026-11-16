@@ -11,7 +11,7 @@ import (
 
 // keyFile is a file whose grants hold a key name, a link,key name, a link
 // name, an open name, a fixed key name under a wildcard, a random name, and,
-// in a second grant, another portal's key name.
+// in a second grant, another machine's key name.
 func keyFile(t *testing.T) *file {
 	t.Helper()
 	g1 := &grant.Grant{Wildcard: "hive", Entries: []grant.Entry{
@@ -64,7 +64,7 @@ func TestKeyNameHost(t *testing.T) {
 		{"amberotterk7m2xyz.hive.example.test", false},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: a name in no grant is handled as before.
 		{"nobody.example.test", false},
-		// Proves SPEC §6 ("Proposed for phase K") K-80: a key name in another portal's grant is refused too.
+		// Proves SPEC §6 ("Proposed for phase K") K-80: a key name in another machine's grant is refused too.
 		{"other.example.test", true},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: the port-80 suffix does not slip a key name past.
 		{"keyname.example.test:80", true},

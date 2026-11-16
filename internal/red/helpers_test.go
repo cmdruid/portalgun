@@ -58,7 +58,7 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// testPortal is a blue portal's keys.
+// testPortal is a blue's keys.
 type testPortal struct {
 	name string
 	key  ed25519.PrivateKey
@@ -91,7 +91,7 @@ func newAdmin(t testing.TB) signed.Signer {
 	return s
 }
 
-// fixture is a red portal under test, with the admin who signs its files.
+// fixture is a red under test, with the admin who signs its files.
 type fixture struct {
 	t      *testing.T
 	admin  signed.Signer
@@ -294,7 +294,7 @@ func (f *fixture) dial() net.Conn {
 	return c
 }
 
-// blue plays a blue portal over a real tunnel.
+// blue plays a blue over a real tunnel.
 type blue struct {
 	b         *tunnel.Blue
 	statement []byte
@@ -346,7 +346,7 @@ func (f *fixture) dialBlue(p *testPortal, h handler) (*blue, error) {
 			}
 			bl.msgs <- m
 			if m.Type == tunnel.TypeDisplaced {
-				// As a blue portal does: a displaced tunnel is closed.
+				// As a blue does: a displaced tunnel is closed.
 				_ = b.Close()
 			}
 		}

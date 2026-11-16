@@ -17,7 +17,7 @@ func goodAccount(t testing.TB) WildcardAccount {
 }
 
 // Proves SPEC §6 ("The consumer's certificate"): the line that carries a
-// portal's second account is one line, a fixed word and the base64url of
+// machine's second account is one line, a fixed word and the base64url of
 // its content in the order format, portal_key, authority, account, and
 // reads back as what was written.
 func TestWildcardAccountRoundTrip(t *testing.T) {
@@ -79,7 +79,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 		{"too long", accountPrefix + strings.Repeat("A", MaxLength), ErrSpelling},
 		// Proves SPEC §10: a format a program does not support is refused.
 		{"format 2", respell(strings.Replace(string(raw), `"format":1`, `"format":2`, 1)), ErrFormat},
-		// Proves SPEC §6 ("The consumer's certificate"): the portal's key is Ed25519, in one form.
+		// Proves SPEC §6 ("The consumer's certificate"): the machine's key is Ed25519, in one form.
 		{"portal key of another kind", respell(strings.Replace(string(raw), good.PortalKey, adminKey(t), 1)), ErrInvalid},
 		{"portal key empty", respell(strings.Replace(string(raw), good.PortalKey, "", 1)), ErrInvalid},
 		// Proves SPEC §6 ("The consumer's certificate"): the authority is a name of two labels or more.

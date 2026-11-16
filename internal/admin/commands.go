@@ -363,7 +363,7 @@ func caaLine(name string, p pairing.Pair) string {
 	return caaLineFor(name, p, "tls-alpn-01")
 }
 
-// caaLineFor is the CAA record that lets the portal's own account, and no
+// caaLineFor is the CAA record that lets the machine's own account, and no
 // other, obtain a certificate for name by the one challenge method given: a
 // static name's is tls-alpn-01 and a wildcard's is dns-01.
 func caaLineFor(name string, p pairing.Pair, method string) string {
@@ -506,8 +506,8 @@ func parseLife(s string) (int64, error) {
 
 // nameAdd is `name add` for a name that is not a wildcard. A name that stands
 // under a registered wildcard is a fixed name: the wildcard decides its
-// portal and its account, so none is given. Any other name is a static name
-// and needs its portal.
+// machine and its account, so none is given. Any other name is a static name
+// and needs its machine.
 func (r *runner) nameAdd(name, blueName string, o registry.NameOptions) int {
 	_, err := r.reg.WildcardFor(name)
 	switch {
@@ -575,7 +575,7 @@ func (r *runner) checkStatic(n registry.Name, b registry.Blue, red registry.Red)
 	return r.checkCAA(nm, b.Pair, "tls-alpn-01")
 }
 
-// checkAddresses looks up the address records of nm and of the red portal's
+// checkAddresses looks up the address records of nm and of the red's
 // tunnel name and returns the fixed text of the first check that fails, or
 // "" if nm has some and they are the tunnel's.
 func (r *runner) checkAddresses(nm names.Name, red registry.Red, none, differ string) string {
@@ -838,7 +838,7 @@ func parsePush(rest []string) parsed {
 // takeOver is `push --take-over [<red>]` (SPEC §10, "a push says what it
 // replaces"): it says what taking over means, and only when the words
 // "take over" are typed on standard input does it push to red, or to every
-// red portal if red is empty, naming "any". Anything else: nothing is signed
+// red if red is empty, naming "any". Anything else: nothing is signed
 // or sent, and the status is 1.
 func (r *runner) takeOver(red string) int {
 	if red != "" {
@@ -861,7 +861,7 @@ func (r *runner) takeOver(red string) int {
 	return r.pushEach(func(name string) int { return r.signAndPushNaming(name, true) })
 }
 
-// pushAll signs and pushes every red portal, in ascending order. The status
+// pushAll signs and pushes every red, in ascending order. The status
 // is 1 if any failed before a push, else 3 if any is not accepted, else 0.
 func (r *runner) pushAll() int {
 	return r.pushEach(r.signAndPush)

@@ -18,8 +18,8 @@ import (
 
 const day = 24 * time.Hour
 
-// unit is a blue portal that is not running, judged through its methods,
-// with a test clock and a state directory a second portal can be opened on.
+// unit is a blue that is not running, judged through its methods,
+// with a test clock and a state directory a second machine can be opened on.
 type unit struct {
 	t     *testing.T
 	admin signed.Signer
@@ -42,7 +42,7 @@ func newUnit(t *testing.T) *unit {
 	return u
 }
 
-// open starts a portal on u's state directory with clock c.
+// open starts a machine on u's state directory with clock c.
 func (u *unit) open(c *testutil.Clock) *portal {
 	u.t.Helper()
 	p, err := newPortal(u.config(c))
@@ -60,7 +60,7 @@ func (u *unit) config(c *testutil.Clock) Config {
 	}
 }
 
-// grantEnv is a grant for u's portal signed at the unit clock's wall time,
+// grantEnv is a grant for u's machine signed at the unit clock's wall time,
 // valid for 30 days, which edit may change.
 func (u *unit) grantEnv(serial int64, edit func(*grant.Grant)) []byte {
 	u.t.Helper()
@@ -400,7 +400,7 @@ func TestTimeFromFloor(t *testing.T) {
 
 // Proves SPEC §4: blue's memory survives a restart: a lower serial number is
 // still refused, the floor does not go back with a clock set back, and the
-// restarted portal holds the grant it last accepted (SPEC §7) before red
+// restarted machine holds the grant it last accepted (SPEC §7) before red
 // sends one.
 func TestMemorySurvivesRestart(t *testing.T) {
 	u := newUnit(t)

@@ -14,34 +14,34 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// portalRead is what reading back one blue portal gave.
+// portalRead is what reading back one blue gave.
 type portalRead struct {
 	blue registry.Blue
-	// entry is red's entry for the portal, nil if red has none or could not
+	// entry is red's entry for the machine, nil if red has none or could not
 	// be read.
 	entry              *push.PortalStatus
 	relayBad, relayOld bool
-	// relayAhead: what red relayed is the portal's report but is dated
+	// relayAhead: what red relayed is the machine's report but is dated
 	// more than reportMaxAhead ahead of the admin's clock; it was not kept.
 	relayAhead bool
-	// relayCurrent: what red relayed in this reading is the portal's report,
+	// relayCurrent: what red relayed in this reading is the machine's report,
 	// was accepted, and is the newest kept: the one in report.
 	relayCurrent bool
 	// report is the newest stored report that opens under the registry's
-	// key for the portal, nil if there is none.
+	// key for the machine, nil if there is none.
 	report *grant.Report
 	// seen is when the admin saw it.
 	seen int64
 }
 
-// redRead is what reading back one red portal gave.
+// redRead is what reading back one red gave.
 type redRead struct {
 	red     registry.Red
 	state   readState
 	portals []portalRead
 }
 
-// openReport opens an envelope under the portal key the registry holds and
+// openReport opens an envelope under the machine key the registry holds and
 // checks that the report names that key.
 func openReport(envelope []byte, b registry.Blue) (*grant.Report, bool) {
 	key, err := signed.ParsePublicKey(signed.Ed25519, b.Pair.PortalKey)
@@ -59,7 +59,7 @@ func openReport(envelope []byte, b registry.Blue) (*grant.Report, bool) {
 	return rep, true
 }
 
-// readBack reads one red portal's status and keeps the reports that are
+// readBack reads one red's status and keeps the reports that are
 // blue's own. Only a registry failure is an error.
 func (r *runner) readBack(red registry.Red) (redRead, error) {
 	rr := redRead{red: red}
@@ -131,7 +131,7 @@ func (r *runner) readBack(red registry.Red) (redRead, error) {
 	return rr, nil
 }
 
-// readAll reads back the given red portals.
+// readAll reads back the given red gateways.
 func (r *runner) readAll(reds []registry.Red) ([]redRead, error) {
 	var out []redRead
 	for _, red := range reds {
@@ -366,7 +366,7 @@ func (r *runner) cmdCheck(program string) int {
 	return exitFail
 }
 
-// gather collects the facts about one red portal, doing the DNS lookups.
+// gather collects the facts about one red, doing the DNS lookups.
 func (r *runner) gather(rr redRead) (redFacts, error) {
 	red := rr.red
 	lastPush, err := r.reg.GetPush(red.Name)

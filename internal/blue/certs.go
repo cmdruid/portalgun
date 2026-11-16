@@ -24,8 +24,8 @@ import (
 
 // certSource keeps the certificates for the names blue serves and answers
 // the authority's TLS-ALPN challenges. Run uses certmagic (newMagic); tests
-// that need certificates without an authority give the portal another source
-// through portal.newCerts.
+// that need certificates without an authority give the machine another source
+// through machine.newCerts.
 type certSource interface {
 	// certificate answers a hello that has passed the gate, for the checked
 	// name n, which the certificate of s serves: the challenge certificate
@@ -47,7 +47,7 @@ type certSource interface {
 	// for the whole of Run, across tunnels; the authority's challenge can
 	// only reach blue while a tunnel is up.
 	tunnelUp()
-	// tick is called by the portal's check loop, every Config.AlarmEvery and
+	// tick is called by the machine's check loop, every Config.AlarmEvery and
 	// whenever something nudges it, for the rules that depend on time
 	// passing.
 	tick()
@@ -56,7 +56,7 @@ type certSource interface {
 }
 
 // certAttempts is what a certificate source knows of its attempts for one
-// certificate. A source calls portal.certChanged whenever it changes.
+// certificate. A source calls machine.certChanged whenever it changes.
 type certAttempts struct {
 	// last is blue's time when an attempt last began; zero if none has in
 	// this run.
@@ -117,7 +117,7 @@ func problemText(t string) string {
 	return certErrRefused
 }
 
-// certSourceFactory makes a portal's certificate source for one Run.
+// certSourceFactory makes a machine's certificate source for one Run.
 type certSourceFactory func(p *portal) (certSource, error)
 
 // acmeTLS1 is the protocol name of the TLS-ALPN challenge (RFC 8737).
@@ -147,7 +147,7 @@ var (
 // configuration: cfg, whose issuer's only challenge is TLS-ALPN, for a
 // name's own certificate, and dnsCfg, whose issuer's only challenge is DNS,
 // solved through the tunnel (challengeSolver), for the wildcard's; both
-// under the portal's first account, at the first authority. If the state
+// under the machine's first account, at the first authority. If the state
 // directory holds a second account (SetupWildcard), wildCfg is a third:
 // DNS like dnsCfg, but at the second authority under the second account,
 // for the wildcard's certificate when the grant names that account
@@ -193,7 +193,7 @@ type magic struct {
 	held *heldPort
 }
 
-// keySource gives certmagic the portal's one certificate key every time.
+// keySource gives certmagic the machine's one certificate key every time.
 type keySource struct{ key crypto.Signer }
 
 func (k keySource) GenerateKey() (crypto.PrivateKey, error) { return k.key, nil }
@@ -289,7 +289,7 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 	})
 	// certmagic.New fills every zero field from its package-level Default;
 	// put back the ones that would change behaviour, so that nothing set
-	// there by other code reaches this portal.
+	// there by other code reaches this machine.
 	cfg.OnDemand = nil
 	cfg.MustStaple = false
 	cfg.DefaultServerName = ""
@@ -324,7 +324,7 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 	if accountPEM != nil {
 		// The account Setup (or SetupWildcard) opened: certmagic looks it
 		// up by its key and never makes one of its own
-		// (ACMEIssuer.GetAccount). A portal set up by Init alone, without an
+		// (ACMEIssuer.GetAccount). A machine set up by Init alone, without an
 		// account key, still lets certmagic make its account on first use;
 		// the two issuers share one storage, whose lock on the account's
 		// registration makes it once.
@@ -579,7 +579,7 @@ func (m *magic) attempts(n certSubject) certAttempts {
 }
 
 // cacheRenewed loads n's renewed certificate from storage into the cache, in
-// a goroutine of its own, and then tells the portal, so that a report holds
+// a goroutine of its own, and then tells the machine, so that a report holds
 // its expiry. The library's maintenance, once its renewal call returns,
 // replaces the old certificate with the new one in the cache too; served
 // chooses the new one in the meantime.
@@ -759,7 +759,7 @@ func (m *magic) dropOthers(n certSubject, cfg *certmagic.Config) {
 func (m *magic) tunnelUp() { m.jobs.restartChanged("tunnel up") }
 
 // tick starts again the renewal of each certificate with less than two days
-// left that is still failing (restartUrgent). The portal's check loop calls
+// left that is still failing (restartUrgent). The machine's check loop calls
 // it, every Config.AlarmEvery (a minute) and on each nudge, which is fine
 // enough for a rule counted in hours.
 func (m *magic) tick() { m.jobs.restartUrgent() }

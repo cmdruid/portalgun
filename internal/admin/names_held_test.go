@@ -10,8 +10,8 @@ import (
 
 const fullRule = "this portal already holds the most names a portal may (40)"
 
-// Proves SPEC §8 ("The most names a portal holds"): a request is judged
-// not valid, with a fixed reason, once its portal holds grant.MaxNames.
+// Proves SPEC §8 ("The most names a machine holds"): a request is judged
+// not valid, with a fixed reason, once its machine holds grant.MaxNames.
 func TestJudgeRequestPortalFull(t *testing.T) {
 	q := req(1, "a.example.test", grant.ModeOpen, 8080, "svc", 1001)
 	if got := judgeRequest(q, requestFacts{Zone: testZone, Held: grant.MaxNames - 1, Now: judgeNow}); got != "" {
@@ -27,9 +27,9 @@ func TestJudgeRequestPortalFull(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8 ("The most names a portal holds"): `name add` of a static
+// Proves SPEC §8 ("The most names a machine holds"): `name add` of a static
 // name and of a fixed name, and `request approve` of each, are refused with a
-// fixed sentence once the portal holds grant.MaxNames, and change nothing.
+// fixed sentence once the machine holds grant.MaxNames, and change nothing.
 func TestNameAddAndApproveRefusedAtMaxNames(t *testing.T) {
 	w := newWorld(t)
 	w.must(0, "name", "add", wildName, "--blue", "b1", "--account", "svc:1001")

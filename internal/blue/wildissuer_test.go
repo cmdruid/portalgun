@@ -31,9 +31,9 @@ func TestChooseWildcardIssuer(t *testing.T) {
 		named, first, second string
 		want                 issuerChoice
 	}{
-		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the portal's first account, as before.
+		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the machine's first account, as before.
 		{"none named", "", first, second, issuerFirst},
-		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the portal's first account, as before.
+		// Proves SPEC §6 ("The consumer's certificate"): a grant naming no issuer has the wildcard issued under the machine's first account, as before.
 		{"none named, no second account", "", first, "", issuerFirst},
 		// Proves SPEC §6 ("The consumer's certificate"): the second account named is the second authority's.
 		{"second named", second, first, second, issuerSecond},
@@ -132,7 +132,7 @@ func (r *issuerRig) manageFor(s certSubject, until func() bool) {
 	<-done
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): with the grant naming the second account, the wildcard's order goes to the second authority and the static name's to the first; the configuration that issues it carries the second authority's directory as its only CA, retries included, its account key, the DNS challenge through the tunnel and the portal's certificate key.
+// Proves SPEC §6 ("The consumer's certificate"): with the grant naming the second account, the wildcard's order goes to the second authority and the static name's to the first; the configuration that issues it carries the second authority's directory as its only CA, retries included, its account key, the DNS challenge through the tunnel and the machine's certificate key.
 func TestWildcardOrderGoesToSecondAuthority(t *testing.T) {
 	r := newIssuerRig(t, true)
 	r.sendDoorGrant(secondAddr)

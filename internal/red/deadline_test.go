@@ -121,7 +121,7 @@ func (f *fixture) dialPatient(p *testPortal, addr string, read bool) *tunnel.Blu
 	return b
 }
 
-// Proves SPEC §11: red waits a bounded time to open a browser's stream to a blue portal that stops taking streams; the browser's connection is then closed with nothing sent and one fixed log line.
+// Proves SPEC §11: red waits a bounded time to open a browser's stream to a blue that stops taking streams; the browser's connection is then closed with nothing sent and one fixed log line.
 func TestOpenStreamDeadline(t *testing.T) {
 	f := newFixture(t, fixtureOpts{config: func(c *Config) {
 		c.Tunnel.MaxStreams = 1 // two streams may wait unanswered; a third waits for a place
@@ -183,7 +183,7 @@ func bigHosts(n int, tag string) []string {
 	return hosts
 }
 
-// Proves SPEC §10: a blue portal that keeps its tunnel alive but takes no update on its control stream has its tunnel closed once one send is not done in time, with one fixed log line, instead of stalling every later update.
+// Proves SPEC §10: a blue that keeps its tunnel alive but takes no update on its control stream has its tunnel closed once one send is not done in time, with one fixed log line, instead of stalling every later update.
 func TestSendDeadline(t *testing.T) {
 	f := newFixture(t, fixtureOpts{config: func(c *Config) { c.SendTimeout = 300 * time.Millisecond }})
 	p := newPortal(t, "alpha")
@@ -201,7 +201,7 @@ func TestSendDeadline(t *testing.T) {
 	f.waitLog("tunnel closed: the portal did not take an update in time")
 }
 
-// Proves SPEC §10: a portal that does not take an update in time has its
+// Proves SPEC §10: a machine that does not take an update in time has its
 // tunnel closed with one fixed log line, judged by what the tunnel's send
 // reports and not by whether red's own timer for the same moment has run yet.
 func TestSendLateByTheTunnelsWord(t *testing.T) {

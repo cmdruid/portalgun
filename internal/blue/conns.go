@@ -90,7 +90,7 @@ const (
 //
 // The registry also records the sessions each connection has carried a
 // request of (see), so that the connections of an ended session can be
-// closed (closeSessions). Its mu is taken before the portal's mu (blue's
+// closed (closeSessions). Its mu is taken before the machine's mu (blue's
 // time is read under it) and so before lmu, and never while lmu is held.
 type browserConns struct {
 	mu    sync.Mutex

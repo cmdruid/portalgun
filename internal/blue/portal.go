@@ -35,7 +35,7 @@ var (
 	errMemoryWrite  = errors.New("blue: the memory file in the state directory cannot be written")
 )
 
-// portal is the implementation of Blue.
+// machine is the implementation of Blue.
 type portal struct {
 	cfg  Config
 	keys *privateKeys
@@ -149,7 +149,7 @@ type portal struct {
 	amu         sync.Mutex
 	alarmStates map[string]alarmEntry
 
-	// lmu guards links, every link and session of the portal, and
+	// lmu guards links, every link and session of the machine, and
 	// linksSaved. It comes after the others in the order judge, wmu, mu,
 	// lmu (rmu, below, is never taken with it): while it
 	// is held none of the others is taken (blue's time is read before it
@@ -226,7 +226,7 @@ type portal struct {
 	// sockets holds (sockStraysLook), or nil. Guarded by judge.
 	straysSaid *sockLook
 
-	// kmu guards accessKeys, every key of the portal for programs (SPEC
+	// kmu guards accessKeys, every key of the machine for programs (SPEC
 	// §6, "Proposed for phase K"), and keysSaved. It is a leaf: nothing
 	// else is taken while it is held (blue's time is read before it). The
 	// one thing done under it besides the store's own work is the write of
@@ -347,7 +347,7 @@ func (p *portal) dial(ctx context.Context) (net.Conn, error) {
 // source (and with it the held loopback port), the alarm's deliveries and
 // checks, the reporting goroutine and the loop that closes connections of
 // names no longer served. The grant in force and the memory live in the
-// portal itself. Everything that belongs to one tunnel is made and ended by
+// machine itself. Everything that belongs to one tunnel is made and ended by
 // serveTunnel, once for each tunnel, inside reconnect.
 func (p *portal) run(ctx context.Context) error {
 	if !p.ran.CompareAndSwap(false, true) {
