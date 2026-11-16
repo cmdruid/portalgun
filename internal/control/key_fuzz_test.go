@@ -3,6 +3,8 @@ package control
 import (
 	"bytes"
 	"testing"
+
+	"github.com/cmdruid/portalgun/internal/grant"
 )
 
 // Proves SPEC §6 ("Proposed for phase K"), digest rules K-18, K-70 and AGENTS.md rule 2: a key-new answer, whatever its
@@ -12,6 +14,9 @@ func FuzzParseKeyMade(f *testing.F) {
 	b, _ := sampleKeyMade().Marshal()
 	f.Add(b)
 	f.Add([]byte(`{"id":"` + sampleID + `","key":"` + sampleToken + `=","expires":0}`))
+	f.Add([]byte(`{"id":"` + sampleID + `","key":"` + sampleToken + `","expires":0,"path":"/v1/"}`))
+	f.Add([]byte(`{"id":"` + sampleID + `","key":"` + sampleToken + `","expires":0,"path":"/a/../b"}`))
+	f.Add([]byte(`{"id":"` + sampleID + `","key":"` + sampleToken + `","expires":0,"path":""}`))
 	f.Add([]byte(`{"refused":"too many keys"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		m, err := ParseKeyMade(b)
@@ -19,7 +24,7 @@ func FuzzParseKeyMade(f *testing.F) {
 			return
 		}
 		again, err := m.Marshal()
-		if err != nil || !bytes.Equal(again, b) || len(m.Key) != 43 {
+		if err != nil || !bytes.Equal(again, b) || len(m.Key) != 43 || (m.Path != "" && !grant.PlainPath(m.Path)) {
 			t.Fatal("accepted an answer Marshal would not write")
 		}
 	})

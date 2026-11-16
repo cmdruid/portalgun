@@ -158,6 +158,46 @@ func requestable(name names.Name, tunnel names.Name, g *grant.Grant, asker grant
 	return true
 }
 
+// requestZone is the zone requestable judges a name against: the tunnel's
+// name without its first label, "tunnel", written as names.Parse gives it
+// back; empty when the tunnel's name is not "tunnel.<zone>".
+func requestZone(tunnel names.Name) string {
+	labels := tunnel.Labels()
+	if len(labels) < 2 || labels[0] != "tunnel" {
+		return ""
+	}
+	zone, err := names.Parse(strings.Join(labels[1:], "."))
+	if err != nil {
+		return ""
+	}
+	return zone.String()
+}
+
+// MyRequests returns the pending requests the account numbered caller (as
+// the kernel reported it) may see: its own, or all of them for root and
+// blue's own account, who may withdraw all (CancelRequest). At most sixteen
+// are pending in all, which bounds the answer.
+func (b *Blue) MyRequests(caller uint32) []grant.Request {
+	return b.impl.myRequests(caller)
+}
+
+func (p *portal) myRequests(caller uint32) []grant.Request {
+	return visibleRequests(p.requestList(), caller, p.selfUID())
+}
+
+// visibleRequests is the requests of all that the caller may see: all of
+// them for root and self, the caller's own for any other account. It is a
+// pure function; the order of all is kept.
+func visibleRequests(all []grant.Request, caller, self uint32) []grant.Request {
+	out := []grant.Request{}
+	for _, q := range all {
+		if caller == 0 || caller == self || q.Account.UID == caller {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
 func (p *portal) register(caller uint32, name names.Name, port int, mode grant.Mode) (string, error) {
 	refuse := func(reason string, err error) (string, error) {
 		p.log.Warn("request refused", "uid", caller, "name", name.String(), "port", port, "reason", reason)

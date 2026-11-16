@@ -24,6 +24,9 @@ type Overview struct {
 	// Self is the account number blue runs as: with root, one of the
 	// accounts that may see a door name.
 	Self uint32
+	// Zone is the zone blue judges a request's name by (the tunnel's name
+	// without its first label), or empty when the tunnel's name has none.
+	Zone string
 }
 
 // GrantSummary identifies a grant. Times are seconds since 1970.
@@ -85,7 +88,7 @@ func (b *Blue) Overview() Overview {
 }
 
 func (p *portal) overview() Overview {
-	o := Overview{TunnelUp: p.up.Load(), Names: []NameState{}, Self: p.selfUID()}
+	o := Overview{TunnelUp: p.up.Load(), Names: []NameState{}, Self: p.selfUID(), Zone: requestZone(p.cfg.TunnelName)}
 	v := p.currentView()
 	g := v.g
 	if g == nil {

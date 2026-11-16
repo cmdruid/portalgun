@@ -63,6 +63,9 @@ type KeyMade struct {
 	// Expires is when the key ends, by blue's time; the zero time for a
 	// key that lives until it is revoked.
 	Expires time.Time
+	// Path is the path of the name's route, which follows the key in the
+	// address; empty if the entry has no route.
+	Path string
 }
 
 // KeysRevoked is what a revocation of keys ended.
@@ -172,6 +175,9 @@ func (p *portal) newKey(caller uint32, name names.Name, ttl time.Duration, paylo
 	p.log.Info("key made", "name", name.String(), "key", k.ID)
 	p.nudgeReport()
 	m := KeyMade{ID: k.ID, Key: sec.Reveal()}
+	if e.Route != nil {
+		m.Path = e.Route.Path
+	}
 	if k.Expires != 0 {
 		m.Expires = time.Unix(k.Expires, 0)
 	}

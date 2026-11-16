@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 )
@@ -53,6 +54,9 @@ type Names struct {
 	// Names are the names of the grant in force, strictly ascending. Never
 	// nil in a valid answer; written as [] when empty.
 	Names []Name `json:"names"`
+	// Zone is the zone blue judges a request's name by: a valid name in its
+	// one spelling. Optional: left out by an older daemon (phase L, L-27).
+	Zone string `json:"zone,omitempty"`
 }
 
 // Grant identifies the grant in force. Times are seconds since 1970.
@@ -81,6 +85,9 @@ type Name struct {
 	// Expires is when a valid certificate expires, in seconds since 1970;
 	// 0, and left out, for none.
 	Expires int64 `json:"expires,omitempty"`
+	// Unlisted is true for a name that is not listed to other accounts.
+	// Optional: left out when false, and by an older daemon (L-27).
+	Unlisted bool `json:"unlisted,omitempty"`
 }
 
 // Validate checks n: Tunnel is up or down; a grant has a serial number of
@@ -89,11 +96,18 @@ type Name struct {
 // valid name in its one spelling, Mode is open, link, key or link,key,
 // at most one of Port (1 to 65535) and Socket (a label of lower-case
 // letters, digits and hyphens, at most 63 bytes, not starting or ending
-// with a hyphen) is set, and Certificate is valid with an expiry time after 0, or none
+// with a hyphen) is set, a Zone that is present is a valid name in its one
+// spelling, and Certificate is valid with an expiry time after 0, or none
 // without one.
 func (n *Names) Validate() error {
 	if n == nil || (n.Tunnel != TunnelUp && n.Tunnel != TunnelDown) || n.Names == nil {
 		return ErrAnswer
+	}
+	if n.Zone != "" {
+		z, err := names.Parse(n.Zone)
+		if err != nil || z.String() != n.Zone {
+			return ErrAnswer
+		}
 	}
 	if g := n.Grant; g != nil {
 		if g.Serial < 1 || g.Signed < 0 || g.Expires <= g.Signed {
@@ -596,6 +610,10 @@ type KeyMade struct {
 	ID      string `json:"id"`
 	Key     string `json:"key"`
 	Expires int64  `json:"expires"`
+	// Path is the path of the name's route, which follows the key in the
+	// address (L-25). Optional: left out by an older daemon; when present
+	// it is a grant.PlainPath.
+	Path string `json:"path,omitempty"`
 }
 
 func keyOK(s string) bool {
@@ -604,10 +622,13 @@ func keyOK(s string) bool {
 }
 
 // Validate checks m: the identifier is 32 lower-case hexadecimal digits,
-// the key is 43 characters of the base64url alphabet, and the expiry is not
-// negative.
+// the key is 43 characters of the base64url alphabet, the expiry is not
+// negative, and a path, if present, is a grant.PlainPath.
 func (m *KeyMade) Validate() error {
 	if m == nil || !hexID(m.ID) || !keyOK(m.Key) || m.Expires < 0 {
+		return ErrAnswer
+	}
+	if m.Path != "" && !grant.PlainPath(m.Path) {
 		return ErrAnswer
 	}
 	return nil
@@ -787,4 +808,73 @@ func parseStrict(b []byte, v any) error {
 		return ErrAnswer
 	}
 	return nil
+}
+
+// MaxPending is the most requests a pending answer holds: blue holds at
+// most sixteen in all.
+const MaxPending = 16
+
+// PendingInfo is one of the caller's pending requests in a pending answer.
+// Expires is when it lapses, in seconds since 1970.
+type PendingInfo struct {
+	Name string `json:"name"`
+	Port int    `json:"port"`
+	// Mode is ModeOpen or ModeLink.
+	Mode    string `json:"mode"`
+	Expires int64  `json:"expires"`
+}
+
+// Pending is the answer to the pending request: the caller's own pending
+// requests, or all of them for root and blue's own account (L-24).
+type Pending struct {
+	// Requests are strictly ascending by name; never nil in a valid
+	// answer, written as [] when empty; at most MaxPending.
+	Requests []PendingInfo `json:"requests"`
+}
+
+// Validate checks p: Requests is not nil and has at most MaxPending
+// entries, strictly ascending by name; each name is valid in its one
+// spelling, each port is 1 to 65535, each mode is open or link and each
+// lapse time is after 0.
+func (p *Pending) Validate() error {
+	if p == nil || p.Requests == nil || len(p.Requests) > MaxPending {
+		return ErrAnswer
+	}
+	prev := ""
+	for i, q := range p.Requests {
+		n, err := names.Parse(q.Name)
+		if err != nil || n.String() != q.Name {
+			return ErrAnswer
+		}
+		if i > 0 && q.Name <= prev {
+			return ErrAnswer
+		}
+		prev = q.Name
+		if q.Port < 1 || q.Port > 65535 || (q.Mode != ModeOpen && q.Mode != ModeLink) || q.Expires <= 0 {
+			return ErrAnswer
+		}
+	}
+	return nil
+}
+
+// Marshal validates p and returns it in its one spelling.
+func (p *Pending) Marshal() ([]byte, error) {
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	return marshal(p)
+}
+
+// ParsePending reads a pending answer, accepting it only if it is at most
+// MaxAnswer bytes, valid, and byte for byte what Marshal writes.
+func ParsePending(b []byte) (*Pending, error) {
+	p := new(Pending)
+	if err := parseStrict(b, p); err != nil {
+		return nil, err
+	}
+	again, err := p.Marshal()
+	if err != nil || !bytes.Equal(again, b) {
+		return nil, ErrAnswer
+	}
+	return p, nil
 }

@@ -76,11 +76,15 @@ const (
 	RequestKeyRevoke
 	// RequestKeyRevokeAll asks to end every key of a name.
 	RequestKeyRevokeAll
+	// RequestPending asks for the caller's own pending requests for names
+	// (phase L, L-24).
+	RequestPending
 )
 
 // The request words.
 const (
 	namesRequest      = `{"request":"names"}`
+	pendingRequest    = `{"request":"pending"}`
 	linkNewKind       = "link-new"
 	linkListKind      = "link-list"
 	linkRevokeKind    = "link-revoke"
@@ -112,6 +116,10 @@ const (
 
 // NamesRequest returns the names request as a caller sends it.
 func NamesRequest() []byte { return []byte(namesRequest) }
+
+// PendingListRequest returns the request for the caller's own pending
+// requests as a caller sends it: exactly {"request":"pending"}.
+func PendingListRequest() []byte { return []byte(pendingRequest) }
 
 // linkNewRequest is the link-new request's one spelling, in field order.
 type linkNewRequest struct {
@@ -268,7 +276,8 @@ func KeyRevokeAllRequest(n names.Name) []byte {
 // Request is a request that has been accepted.
 type Request struct {
 	Kind RequestKind
-	// Name is the name of every request but names; zero for names.
+	// Name is the name of every request but names and pending; zero for
+	// those.
 	Name names.Name
 	// TTL, Uses, Session and Idle are a link-new request's options, each
 	// from 1 to 2147483647: seconds, except Uses. A key-new request's TTL is
@@ -321,6 +330,9 @@ func ParseRequest(b []byte) (Request, error) {
 	}
 	if bytes.Equal(b, []byte(namesRequest)) {
 		return Request{Kind: RequestNames}, nil
+	}
+	if bytes.Equal(b, []byte(pendingRequest)) {
+		return Request{Kind: RequestPending}, nil
 	}
 	var u union
 	dec := json.NewDecoder(bytes.NewReader(b))

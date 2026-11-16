@@ -12,6 +12,9 @@ import (
 // spelling of each request is accepted.
 func FuzzParseRequest(f *testing.F) {
 	f.Add([]byte(`{"request":"names"}`))
+	f.Add([]byte(`{"request":"pending"}`))
+	f.Add([]byte(`{"request":"pending","name":"wiki.example.test"}`))
+	f.Add([]byte(`{"request": "pending"}`))
 	f.Add([]byte(`{"request": "names"}`))
 	f.Add([]byte(`{"request":"n` + `\` + `u0061mes"}`))
 	f.Add([]byte(`{}`))
@@ -59,6 +62,12 @@ func FuzzParseRequest(f *testing.F) {
 		r, err := ParseRequest(b)
 		if bytes.Equal(b, []byte(`{"request":"names"}`)) {
 			if err != nil || r.Kind != RequestNames {
+				t.Fatal("the accepted spelling was refused")
+			}
+			return
+		}
+		if bytes.Equal(b, []byte(`{"request":"pending"}`)) {
+			if err != nil || r.Kind != RequestPending {
 				t.Fatal("the accepted spelling was refused")
 			}
 			return
@@ -128,6 +137,11 @@ func FuzzParseNames(f *testing.F) {
 	f.Add([]byte(`{"tunnel":"down","grant":null,"names":[]}`))
 	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"link,key","socket":"door","served":true,"certificate":"none"}]}`))
 	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"key","port":8080,"socket":"door","served":true,"certificate":"none"}]}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[],"zone":"example.test"}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"link","port":8080,"served":true,"certificate":"none","unlisted":true}],"zone":"example.test"}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[],"zone":"Example.Test"}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[],"zone":""}`))
+	f.Add([]byte(`{"tunnel":"up","grant":null,"names":[{"name":"a.example.test","mode":"link","port":8080,"served":true,"certificate":"none","unlisted":false}]}`))
 	f.Add([]byte(`{"refused":"no answer"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		n, err := ParseNames(b)
