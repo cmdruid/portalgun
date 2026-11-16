@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
-	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 // The names of the wildcard tests, under the wildcard *.hive.example.test:
@@ -38,9 +36,9 @@ func wildGrant(fixedPort int) *grant.Grant {
 	}
 }
 
-// wildWorld is a blue with played accounts and sockets (ownerWorld), holding
-// the wildcard hive whose account is svc, with two fixed names on one
-// WebSocket service that svc listens on.
+// wildWorld is a blue with played accounts (ownerWorld), holding the
+// wildcard hive whose account is svc, with two fixed names on one WebSocket
+// service.
 type wildWorld struct {
 	*ownerWorld
 	fixedSvc  *wsService
@@ -54,7 +52,6 @@ func startWild(t *testing.T, more func(*fixtureOpts)) *wildWorld {
 	t.Cleanup(fsrv.Close)
 	w.fixedPort = servicePort(t, fsrv)
 	w.ownerWorld = startOwners(t, more)
-	w.listen(w.fixedPort, ownerUID)
 	w.sendWild(wildGrant(w.fixedPort))
 	w.waitServing(fixedOpen, fixedLink)
 	return w
@@ -67,47 +64,6 @@ func (w *wildWorld) sendWild(g *grant.Grant) {
 	w.sendEnvelope(grantFor(w.t, w.admin, w.keys.Portal, w.serial, g.Entries, func(x *grant.Grant) {
 		x.Wildcard, x.WildcardAccount = g.Wildcard, g.WildcardAccount
 	}))
-}
-
-// waitAccepted waits until the grant in force has the fixture's last serial
-// number.
-func (w *wildWorld) waitAccepted() {
-	w.t.Helper()
-	testutil.Eventually(w.t, within, "the grant accepted", func() bool {
-		g := w.blue.impl.inForce()
-		return g != nil && g.Serial == w.serial
-	})
-}
-
-// getOK fails the test unless GET / on name answers 200 "ok".
-func (w *wildWorld) getOK(t *testing.T, name string) {
-	t.Helper()
-	if code, body := w.bodyOf(t, name); code != http.StatusOK || body != "ok" {
-		t.Fatalf("%s: %d %q", name, code, body)
-	}
-}
-
-// bodyOf is what GET / on name answers through blue.
-func (w *wildWorld) bodyOf(t *testing.T, name string) (int, string) {
-	t.Helper()
-	rc := w.rawTo(t, name)
-	rc.write(request("GET", name, "/", ""))
-	resp, body := rc.response("GET")
-	return resp.StatusCode, body
-}
-
-// refusedAsNotOwners fails the test unless GET / on name is refused with
-// blue's fixed 502, and logged under the owner's rule with reason.
-func (w *wildWorld) refusedAsNotOwners(t *testing.T, name, reason string) {
-	t.Helper()
-	if code, body := w.bodyOf(t, name); code != http.StatusBadGateway || body != bodyBadGateway {
-		t.Fatalf("%s: %d %q; want blue's 502", name, code, body)
-	}
-	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
-		return strings.Contains(l, "its connection was not accepted by the name's account") && strings.Contains(l, name) && strings.Contains(l, reason)
-	}) {
-		t.Fatalf("%s: the log does not say %q: %q", name, reason, w.log.all())
-	}
 }
 
 // openedOn is what a test holds open on one name: a WebSocket and a
@@ -169,85 +125,6 @@ func TestGrantDropsFixedNameClosesConnections(t *testing.T) {
 	w.sendWild(g)
 	a.closedNow(t)
 	wsEchoes(t, b)
-}
-
-// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): the
-// owner of a port is the account whose process accepts blue's own connection
-// to 127.0.0.1 on it: a bystander listening on another address of a port
-// (127.0.0.2, ::1, 0.0.0.0 beside the owner's 127.0.0.1) does not refuse a
-// request.
-func TestBystanderOnAnotherAddress(t *testing.T) {
-	w := startWild(t, nil)
-	more := append([]playedSocket{}, *w.socks.Load()...)
-	more = append(more, listening("127.0.0.2", w.fixedPort, otherUID), listening("::1", w.fixedPort, otherUID), listening("0.0.0.0", w.fixedPort, otherUID))
-	w.socks.Store(&more)
-	w.getOK(t, fixedOpen)
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 0 {
-		t.Fatalf("an alarm for a bystander: %q", w.log.all())
-	}
-}
-
-// Proves SPEC §8 ("Proposed: the owner is checked at every connection"):
-// each request to a name with an owner is judged on its own connection: one
-// whose connection another account accepted is refused with a fixed 502, and
-// raises "owner taken <name>" once however many are refused; the name stays
-// served; when the owner accepts again the name is served again. A kernel
-// that cannot be asked refuses each request and raises "owner unknown";
-// nothing ends.
-func TestOwnerCheckedAtEachConnection(t *testing.T) {
-	w := startWild(t, nil)
-	w.getOK(t, fixedOpen)
-	// Another account accepts on the fixed names' port.
-	w.listen(w.fixedPort, otherUID)
-	for range 2 {
-		w.refusedAsNotOwners(t, fixedOpen, ownedReasonNotYours)
-	}
-	if !w.servingIs(fixedOpen, fixedLink) {
-		t.Fatalf("a name ended or held by what the kernel shows: %v", w.blue.Serving())
-	}
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 1 {
-		t.Fatalf("the alarm for %s: %q", fixedOpen, w.log.all())
-	}
-	// The owner back: served again.
-	w.listen(w.fixedPort, ownerUID)
-	w.getOK(t, fixedOpen)
-	// The kernel cannot be asked: refused, nothing ends.
-	w.fail.Store(true)
-	w.refusedAsNotOwners(t, fixedOpen, ownedReasonUnasked)
-	if raised(w.log, alarmOwner, ownerWordUnknown) != 1 {
-		t.Fatalf("the alarm for unknown owners: %q", w.log.all())
-	}
-	if !w.servingIs(fixedOpen, fixedLink) {
-		t.Fatalf("the kernel unasked: %v", w.blue.Serving())
-	}
-	w.fail.Store(false)
-	w.getOK(t, fixedOpen)
-	// A name with no owner is not judged.
-	w.fail.Store(true)
-	defer w.fail.Store(false)
-	g := wildGrant(w.fixedPort)
-	g.Entries = append(g.Entries, static("plain.example.test", grant.ModeOpen, w.fixedPort))
-	w.sendWild(g)
-	w.waitAccepted()
-	w.getOK(t, "plain.example.test")
-}
-
-// Proves SPEC §8 ("Proposed: the owner is checked at every connection"):
-// a connection not yet accepted is waited for, with nothing sent: accepted
-// after a few questions, the request is served; never accepted within the
-// second, the request is refused as not accepted in time, never as another
-// account's.
-func TestUnacceptedConnection(t *testing.T) {
-	w := startWild(t, nil)
-	w.unaccepted.Store(3)
-	w.getOK(t, fixedOpen)
-	w.unaccepted.Store(1000)
-	w.refusedAsNotOwners(t, fixedOpen, ownedReasonUnaccepted)
-	if raised(w.log, alarmOwner, ownerWordTaken+" "+fixedOpen) != 0 {
-		t.Fatalf("an alarm of a port taken: %q", w.log.all())
-	}
-	w.unaccepted.Store(0)
-	w.getOK(t, fixedOpen)
 }
 
 // Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a stream already open was checked when it opened, and is closed when a grant changes its name's account, as when its port or mode changes.

@@ -21,7 +21,6 @@ import (
 	"log"
 	"log/slog"
 	"net"
-	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -80,25 +79,15 @@ type Options struct {
 	// AccountFile returns the machine's account file. Nil means
 	// /etc/passwd.
 	AccountFile func() ([]byte, error)
-	// PeerOf answers, for blue's connection from local to remote, what the
-	// kernel says of the socket at its other end (blue's Config.PeerOf).
-	// Nil means the kernel.
-	PeerOf func(local, remote netip.AddrPort) (blue.Peer, error)
-	// SocketDir, GroupFile and UnixPeerOf are blue's Config fields of the
-	// same names, for a test that serves a socket destination: the
-	// directory of sockets, the group file, and the kernel's answer about
-	// a Unix connection. Zero values mean the machine's.
-	SocketDir  string
-	GroupFile  func() ([]byte, error)
-	UnixPeerOf func(ino uint32, limit time.Duration) (blue.UnixSocket, error)
+	// SocketDir and GroupFile are blue's Config fields of the same names,
+	// for a test that serves a socket destination: the directory of
+	// sockets and the group file. Zero values mean the machine's.
+	SocketDir string
+	GroupFile func() ([]byte, error)
 	// ProtectedSymlinks is blue's Config field of the same name: the
 	// kernel's fs.protected_symlinks, which must be 1 for the directory of
 	// sockets to pass. Nil means the machine's.
 	ProtectedSymlinks func() ([]byte, error)
-	// SocketUIDs is blue's Config field of the same name: a test's way to
-	// play a second account's socket with one real account. Nil means the
-	// numbers as the machine reports them.
-	SocketUIDs func(uid uint32) uint32
 	// ConfirmAfter is blue's Config.ConfirmAfter: how long after serving a
 	// link's confirmation page a confirmation counts. Zero means blue's
 	// default, one second; a test sets it shorter so that it need not wait
@@ -380,12 +369,9 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		Log:               logger,
 		Alarm:             alarm,
 		AccountFile:       opts.AccountFile,
-		PeerOf:            opts.PeerOf,
 		SocketDir:         opts.SocketDir,
 		GroupFile:         opts.GroupFile,
-		UnixPeerOf:        opts.UnixPeerOf,
 		ProtectedSymlinks: opts.ProtectedSymlinks,
-		SocketUIDs:        opts.SocketUIDs,
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,
 	})

@@ -6,9 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,14 +36,9 @@ type keyWorld struct {
 	socks            *testSockets
 	sockSvc, portSvc *linkService
 	port             int
-	// unixPeer, if set, plays the kernel's answers about Unix sockets.
-	unixPeer atomic.Pointer[func(uint32, time.Duration) (UnixSocket, error)]
 	// morePorts are other ports whose services are svc's, set before blue
 	// is started.
 	morePorts []int
-	// foreign, while set, has the kernel say another account (65000)
-	// accepted every connection to morePorts.
-	foreign atomic.Bool
 }
 
 // keyedEntry is a static entry of mode with a key generation and a route
@@ -87,9 +80,6 @@ func startKeys(t *testing.T) *keyWorld {
 // same state) with the configuration w.config.
 func newKeyWorld(t *testing.T) *keyWorld {
 	t.Helper()
-	if _, err := kernelUnixPeer(time.Now)(1, peerAskLimit); errors.Is(err, errPeerAsk) {
-		t.Skipf("the kernel cannot be asked here: %v", err)
-	}
 	w := &keyWorld{socks: newTestSockets(t), sockSvc: &linkService{}, portSvc: &linkService{}}
 	ln := w.socks.listen(t, "svc", 0o660)
 	srv := &http.Server{Handler: w.sockSvc}
@@ -103,27 +93,8 @@ func newKeyWorld(t *testing.T) *keyWorld {
 
 // config is the world's configuration of blue.
 func (w *keyWorld) config(c *Config) {
-	real := kernelUnixPeer(time.Now)
 	w.socks.config(c)
 	c.ReportSoon = 10 * time.Millisecond
-	// The ports' services run in this test's account; the grant gives
-	// them to svc.
-	c.PeerOf = func(local, remote netip.AddrPort) (Peer, error) {
-		owners := map[int]uint32{w.port: ownerUID}
-		for _, p := range w.morePorts {
-			owners[p] = ownerUID
-			if w.foreign.Load() {
-				owners[p] = 65000
-			}
-		}
-		return ownedPorts(owners)(local, remote)
-	}
-	c.UnixPeerOf = func(ino uint32, limit time.Duration) (UnixSocket, error) {
-		if f := w.unixPeer.Load(); f != nil {
-			return (*f)(ino, limit)
-		}
-		return real(ino, limit)
-	}
 }
 
 // newKey makes a key for host as blue's own account.
@@ -371,7 +342,7 @@ func TestKeyRefusals(t *testing.T) {
 // another account than the one whose socket it is, every request is refused
 // with blue's 502, the service never contacted, and "owner taken <name>"
 // raised; the account changed ends the name's keys; with the right account
-// it is served; and a kernel that says another account accepted refuses.
+// it is served.
 func TestKeySocketOwner(t *testing.T) {
 	w := startKeys(t)
 	name := mustName(t, keySock)
@@ -391,7 +362,7 @@ func TestKeySocketOwner(t *testing.T) {
 	if w.sockSvc.count() != 0 {
 		t.Fatal("the service was contacted for another account")
 	}
-	if !logged(w.log, "its connection was not accepted by the name's account", "name="+keySock, sockReasonNotYours) {
+	if !logged(w.log, "its socket was not the name's account's", "name="+keySock, sockReasonNotYours) {
 		t.Fatalf("the reason is not logged: %q", w.log.all())
 	}
 	if raised(w.log, alarmOwner, ownerWordTaken+" "+keySock) != 1 {
@@ -408,26 +379,6 @@ func TestKeySocketOwner(t *testing.T) {
 	resp, _ := w.rawAnswer(t, keySock, request("GET", keySock, "/"+k+sockRoute, ""), "GET")
 	if resp.StatusCode != http.StatusOK || w.sockSvc.count() != 1 {
 		t.Fatalf("the owner's socket: %d, %d requests", resp.StatusCode, w.sockSvc.count())
-	}
-
-	// The kernel says the peer is another account's.
-	real := kernelUnixPeer(time.Now)
-	var mine atomic.Uint32
-	played := func(ino uint32, limit time.Duration) (UnixSocket, error) {
-		u, err := real(ino, limit)
-		if mine.CompareAndSwap(0, ino) || ino == mine.Load() {
-			return u, err
-		}
-		u.UID = 65000
-		return u, err
-	}
-	w.unixPeer.Store(&played)
-	resp, body := w.rawAnswer(t, keySock, request("GET", keySock, "/"+k+sockRoute, ""), "GET")
-	if resp.StatusCode != http.StatusBadGateway || body != bodyBadGateway || w.sockSvc.count() != 1 {
-		t.Fatalf("accepted by another account: %d %q, %d requests", resp.StatusCode, body, w.sockSvc.count())
-	}
-	if !logged(w.log, "its connection was not accepted by the name's account", "name="+keySock, ownedReasonNotYours) {
-		t.Fatalf("the reason is not logged: %q", w.log.all())
 	}
 }
 

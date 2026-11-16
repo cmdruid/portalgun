@@ -706,11 +706,6 @@ func TestKeyRequestsLimit(t *testing.T) {
 			srvMu.Unlock()
 			go func() { _ = s.Serve(l) }()
 		}},
-		{what: "the owner check refused", setup: func() { w.foreign.Store(true) }, once: func() {
-			if resp, body := w.keyStatus(t, hold, k.Key, route); resp.StatusCode != http.StatusBadGateway {
-				t.Fatalf("the owner check: %d %q", resp.StatusCode, body)
-			}
-		}, after: func() { w.foreign.Store(false) }},
 		{what: "the client gone", once: func() {
 			rc := raw(request("GET", hold, "/"+k.Key+route+"?hang", ""))
 			hs.wait(t, 1)
@@ -726,7 +721,7 @@ func TestKeyRequestsLimit(t *testing.T) {
 		if kind.setup != nil {
 			kind.setup()
 		}
-		for range 43 {
+		for range 50 {
 			kind.once()
 			free(kind.what)
 			total++

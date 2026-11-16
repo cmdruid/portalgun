@@ -189,9 +189,6 @@ type portal struct {
 	// sockSaid is what the log last said of the directory of sockets, or
 	// nil. Guarded by judge.
 	sockSaid *socketDir
-	// straysSaid is the trouble the log last said the directory of
-	// sockets holds (sockStraysLook), or nil. Guarded by judge.
-	straysSaid *sockLook
 
 	// kmu guards accessKeys, every key of the machine for programs (SPEC
 	// §6, "Proposed for phase K"), and keysSaved. It is a leaf: nothing
@@ -416,9 +413,9 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	// The data path's limits are kept by the network's deadlines, which run
 	// on the machine's clock; so they are measured on it too, not on
 	// Config.Clock, which only blue's rules about grants read.
-	fwd := newForwarder(p.log, lim, time.Now, machineAfter, p.peerOf())
+	fwd := newForwarder(p.log, lim, time.Now, machineAfter)
 	fwd.ownerRefused = p.ownerRefused
-	fwd.sockets = p.socketDialer(time.Now, machineAfter)
+	fwd.sockets = p.socketDialer()
 	h := &handler{p: p, fwd: fwd, conns: reg}
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{

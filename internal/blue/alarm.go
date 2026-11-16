@@ -28,18 +28,11 @@ const (
 	// not be read at start ("keys unread": blue started with no keys) or a
 	// change to the keys could not be saved ("keys unsaved").
 	alarmKeys = "keys"
-	// alarmOwner is raised when another account accepts a connection to
-	// the port of a served name that has an owner ("owner taken <name>"), and when the kernel could
-	// not be asked, or the account file read, to know ("owner unknown").
-	// Nothing is ended or held by it: each such connection is refused.
+	// alarmOwner is raised when the socket file of a served name is another
+	// account's ("owner taken <name>"), and when the directory of sockets
+	// cannot be judged or a file looked at ("owner unknown"). Nothing is
+	// ended or held by it: each such connection is refused.
 	alarmOwner = "owner"
-	// alarmKernel is raised when a request to a socket was refused because
-	// the kernel did not answer blue's question about who accepted its
-	// connection within the connection's wait ("kernel slow"). Nothing is
-	// wrong with any owner. The kernel answers that question by walking
-	// every Unix socket on the machine: look for an account holding very
-	// many Unix sockets (`ss -x | wc -l` counts them, `ss -xp` says whose).
-	alarmKernel = "kernel"
 	// alarmMemory is raised while what blue acts on is not recorded
 	// ("memory unsaved"): the grant in force, or the statement held, that
 	// blue accepted but could not write, or record in its memory file, in
@@ -53,26 +46,6 @@ const (
 // The details of the memory alarm, the word after its kind.
 const (
 	memoryUnsaved = "unsaved" // the grant in force or the statement held is not recorded
-)
-
-// alarmSockets is raised while the directory of sockets holds the file of
-// a granted socket name that is not its owner's (another account made it
-// first: the owner's service cannot bind), more than strayAllowance files
-// that are no granted name's socket, or more names than blue reads at one
-// look ("sockets strays"). Blue removes nothing. What to do: as root, list
-// the directory (ls -la /run/portal-blue-sockets) and remove what is not a
-// granted name's socket owned by that name's account. It clears at the
-// first look that finds none of this.
-const alarmSockets = "sockets"
-
-// The details of the sockets alarm, the word after its kind.
-const (
-	socketsStrays = "strays" // files in the directory of sockets that do not belong there
-)
-
-// The details of the kernel alarm, the word after its kind.
-const (
-	kernelSlow = "slow" // the kernel did not answer about a socket in time
 )
 
 // The details of the links alarm, the word after its kind. linksAccount is
@@ -92,8 +65,8 @@ const (
 // The details of the owner alarm, the word after its kind. ownerWordTaken is
 // followed by the name.
 const (
-	ownerWordTaken   = "taken"   // another account accepted a connection to a name's port
-	ownerWordUnknown = "unknown" // the kernel could not be asked, or the account file read, to know whose a connection is
+	ownerWordTaken   = "taken"   // the socket file of a name is another account's
+	ownerWordUnknown = "unknown" // the directory of sockets or a socket file cannot be judged
 )
 
 // The words that follow a kind on an alarm's line, where one applies. A
@@ -547,7 +520,6 @@ func (p *portal) checkAlarms() {
 	p.alarmPokeLinks()
 	p.alarmPokeKind(alarmOwner)
 	p.alarmPokeKind(alarmKeys)
-	p.alarmPokeKind(alarmKernel)
 
 	if certs == nil {
 		// Not running: nothing is known of certificates.

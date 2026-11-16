@@ -10,7 +10,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
-	"github.com/cmdruid/portalgun/internal/sockpath"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
@@ -161,9 +160,7 @@ func TestUnlistedRefusalsAlike(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase M"): the owner a connection to an
 // unlisted portal is judged by (view.lookup) and the owner the report shows
-// are the portal's own account when it has one, the wildcard's otherwise;
-// the stray-socket check counts the portal's own account as its socket's
-// owner, so the wildcard's account's file there is misplaced.
+// are the portal's own account when it has one, the wildcard's otherwise.
 func TestUnlistedOwnerJudged(t *testing.T) {
 	n := mustName(t, doorFixed)
 	for _, c := range []struct {
@@ -182,23 +179,6 @@ func TestUnlistedOwnerJudged(t *testing.T) {
 		if o := ownerOf(d); o == nil || *o != c.want {
 			t.Errorf("%s: the report's owner is not %d", c.what, c.want)
 		}
-	}
-
-	e := doorEntry(grant.ModeLink, 0, &doorAcct)
-	e.Socket = "other"
-	owners := sockOwners(doorGrant(&wildAcct, e))["other"]
-	if !slices.Equal(owners, []uint32{doorAcct.UID}) {
-		t.Fatalf("owners of the unlisted portal's socket: %v; want [%d]", owners, doorAcct.UID)
-	}
-	const gid = 4000
-	sock := func(uid uint32) sockpath.Facts {
-		return sockpath.Facts{Type: sockpath.Socket, UID: uid, GID: gid, Perm: 0o660}
-	}
-	if got := sockClassOf(sock(doorAcct.UID), owners, gid); got != sockExpected {
-		t.Errorf("the portal's own account's file: %d; want expected", got)
-	}
-	if got := sockClassOf(sock(wildAcct.UID), owners, gid); got != sockMisplaced {
-		t.Errorf("the wildcard's account's file: %d; want misplaced", got)
 	}
 }
 
@@ -300,37 +280,5 @@ func TestUnlistedKeepsKeysAndLinks(t *testing.T) {
 	lives("another account its own", false)
 	if !logged(w.log, "keys ended: their name's entry changed", "keys=1") {
 		t.Fatalf("the keys' ending is not logged: %q", w.log.all())
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): each connection to an unlisted
-// portal is judged by the portal's own account: one whose port the
-// wildcard's account's service holds is refused with blue's fixed 502 when
-// the portal is another account's, and served when it is the wildcard's
-// account's own.
-func TestUnlistedOwnerAtTheEdge(t *testing.T) {
-	s := newSameRed(t)
-	c := testutil.NewClock(time.Now())
-	w := newKeyWorld(t)
-	w.startOn(s, c, nil)
-	a := wildAcct // the port's service is a's (keyWorld.config)
-	w.sendAccepted(t, []grant.Entry{doorEntry(grant.ModeKey, w.port, &a)}, asFormat(&a))
-	k := w.newKey(t, doorFixed, 0, "")
-	if resp, body := w.keyStatus(t, doorFixed, k.Key, portRoute); resp.StatusCode != http.StatusOK || body != "from the service" {
-		t.Fatalf("its own account's portal: %d %q", resp.StatusCode, body)
-	}
-	w.sendAccepted(t, []grant.Entry{doorEntry(grant.ModeKey, w.port, &doorAcct)}, asFormat(&a))
-	k = w.newKey(t, doorFixed, 0, "")
-	before := w.portSvc.count()
-	if resp, body := w.keyStatus(t, doorFixed, k.Key, portRoute); resp.StatusCode != http.StatusBadGateway || body != bodyBadGateway {
-		t.Fatalf("another account's portal on the wildcard account's port: %d %q; want blue's 502", resp.StatusCode, body)
-	}
-	if w.portSvc.count() != before {
-		t.Fatal("the wildcard account's service was sent the request")
-	}
-	if !slices.ContainsFunc(w.log.all(), func(l string) bool {
-		return strings.Contains(l, "its connection was not accepted by the name's account") && strings.Contains(l, doorFixed)
-	}) {
-		t.Fatalf("the refusal is not logged: %q", w.log.all())
 	}
 }

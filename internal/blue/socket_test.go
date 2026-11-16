@@ -2,7 +2,6 @@ package blue
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"os"
@@ -88,15 +87,11 @@ func (s *testSockets) config(c *Config) {
 }
 
 // dialer is the forwarder's socketDialer for the directory, with the real
-// lstat, connection and kernel, unless ask replaces the kernel.
-func (s *testSockets) dialer(ask func(uint32, time.Duration) (UnixSocket, error)) socketDialer {
-	if ask == nil {
-		ask = kernelUnixPeer(time.Now)
-	}
+// lstat and connection.
+func (s *testSockets) dialer() socketDialer {
 	d := &socketDir{ok: true, gid: s.gid}
 	return socketDialer{
 		path: s.dir, dir: func() *socketDir { return d }, lstat: sockpath.Lstat, dial: dialUnix,
-		inode: unixInode, unixPeerOf: ask, now: time.Now, after: machineAfter,
 	}
 }
 
@@ -226,7 +221,7 @@ func TestSocketDirProtectedSymlinks(t *testing.T) {
 		if ok, why := socketYours(p, "svc", s.me); ok || why != sockReasonDir {
 			t.Errorf("%s: socketYours %v, %q", tc.what, ok, why)
 		}
-		if c, why := p.socketDialer(time.Now, machineAfter).open(context.Background(), "svc", s.me, true); c != nil || why != sockReasonDir {
+		if c, why := p.socketDialer().open(context.Background(), "svc", s.me, true); c != nil || why != sockReasonDir {
 			t.Errorf("%s: open %v, %q", tc.what, c != nil, why)
 		}
 	}
@@ -239,24 +234,20 @@ func TestSocketDirProtectedSymlinks(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"), against the kernel of this
-// machine: a connection to a socket of the name's account, accepted by its
-// process, is returned with nothing sent; the file of another account,
+// Proves SPEC §6 ("Proposed for phase K"): a connection to a socket of the
+// name's account is returned with nothing sent; the file of another account,
 // open to others, or of another group than the directory's, is refused
 // before any connection; so is every socket while the directory has not
 // passed, a name without an owner, a file that is not there or not a
 // socket.
 func TestSocketDialerFile(t *testing.T) {
 	s := newTestSockets(t)
-	if _, err := kernelUnixPeer(time.Now)(1, peerAskLimit); errors.Is(err, errPeerAsk) {
-		t.Skipf("the kernel cannot be asked here: %v", err)
-	}
 	ctx := context.Background()
 	ln := s.listen(t, "svc", 0o660)
 
-	// Proves SPEC §6 ("Proposed for phase K"): accepted by a process of the name's account, the connection is returned unwritten.
+	// Proves SPEC §6 ("Proposed for phase K"): a socket of the name's account is connected to, and the connection is returned unwritten.
 	got := acceptOne(ln)
-	c, why := s.dialer(nil).open(ctx, "svc", s.me, true)
+	c, why := s.dialer().open(ctx, "svc", s.me, true)
 	if c == nil {
 		t.Fatalf("refused: %s", why)
 	}
@@ -266,23 +257,23 @@ func TestSocketDialerFile(t *testing.T) {
 	}
 
 	// Proves SPEC §6 ("Proposed for phase K"): the socket of another account than the name's is refused at its file.
-	if c, why := s.dialer(nil).open(ctx, "svc", 65000, true); c != nil || why != sockReasonNotYours {
+	if c, why := s.dialer().open(ctx, "svc", 65000, true); c != nil || why != sockReasonNotYours {
 		t.Errorf("for account 65000: %v, %q", c != nil, why)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): root's or nobody's name never owns a socket.
 	for _, owner := range []uint32{0, 65534} {
-		if c, why := s.dialer(nil).open(ctx, "svc", owner, true); c != nil || why != sockReasonNotYours {
+		if c, why := s.dialer().open(ctx, "svc", owner, true); c != nil || why != sockReasonNotYours {
 			t.Errorf("for account %d: %v, %q", owner, c != nil, why)
 		}
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): a socket open to others is refused.
 	s.listen(t, "open", 0o666)
-	if c, why := s.dialer(nil).open(ctx, "open", s.me, true); c != nil || why != sockReasonOpenToOthers {
+	if c, why := s.dialer().open(ctx, "open", s.me, true); c != nil || why != sockReasonOpenToOthers {
 		t.Errorf("mode 0666: %v, %q", c != nil, why)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): a socket closed to blue's group is refused.
 	s.listen(t, "closed", 0o600)
-	if c, why := s.dialer(nil).open(ctx, "closed", s.me, true); c != nil || why != sockReasonClosedToBlue {
+	if c, why := s.dialer().open(ctx, "closed", s.me, true); c != nil || why != sockReasonClosedToBlue {
 		t.Errorf("mode 0600: %v, %q", c != nil, why)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): a file that is not a socket, a link among them, is refused.
@@ -293,21 +284,21 @@ func TestSocketDialerFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"plain", "link"} {
-		if c, why := s.dialer(nil).open(ctx, n, s.me, true); c != nil || why != sockReasonNotSocket {
+		if c, why := s.dialer().open(ctx, n, s.me, true); c != nil || why != sockReasonNotSocket {
 			t.Errorf("%s: %v, %q", n, c != nil, why)
 		}
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): no file of the name is no such socket.
-	if c, why := s.dialer(nil).open(ctx, "absent", s.me, true); c != nil || why != sockReasonMissing {
+	if c, why := s.dialer().open(ctx, "absent", s.me, true); c != nil || why != sockReasonMissing {
 		t.Errorf("absent: %v, %q", c != nil, why)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): [K-52] a name whose owner cannot be named is refused.
-	if c, why := s.dialer(nil).open(ctx, "svc", 0, false); c != nil || why != sockReasonNoOwner {
+	if c, why := s.dialer().open(ctx, "svc", 0, false); c != nil || why != sockReasonNoOwner {
 		t.Errorf("no owner: %v, %q", c != nil, why)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): [standing rule 8] while the directory has not passed, every socket is refused.
 	for _, d := range []*socketDir{nil, {reason: "x"}} {
-		sd := s.dialer(nil)
+		sd := s.dialer()
 		sd.dir = func() *socketDir { return d }
 		if c, why := sd.open(ctx, "svc", s.me, true); c != nil || why != sockReasonDir {
 			t.Errorf("directory %+v: %v, %q", d, c != nil, why)
@@ -334,80 +325,7 @@ func TestSocketDialerFile(t *testing.T) {
 	if err := os.Chown(s.path("group"), -1, int(otherGID)); err != nil {
 		t.Fatal(err)
 	}
-	if c, why := s.dialer(nil).open(ctx, "group", s.me, true); c != nil || why != sockReasonGroup {
+	if c, why := s.dialer().open(ctx, "group", s.me, true); c != nil || why != sockReasonGroup {
 		t.Errorf("another group: %v, %q", c != nil, why)
 	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): [K-49, K-50] against the kernel
-// of this machine, a service that listens but does not accept is waited
-// for, within the port's wait, and then refused with nothing written on
-// the connection; the kernel's word that another account accepted, or that
-// the accepted socket is the peer of another, refuses.
-func TestSocketDialerKernel(t *testing.T) {
-	s := newTestSockets(t)
-	if _, err := kernelUnixPeer(time.Now)(1, peerAskLimit); errors.Is(err, errPeerAsk) {
-		t.Skipf("the kernel cannot be asked here: %v", err)
-	}
-	ctx := context.Background()
-	ln := s.listen(t, "svc", 0o660)
-
-	// Proves SPEC §6 ("Proposed for phase K"): not accepted, refused within the wait and nothing written.
-	start := time.Now()
-	c, why := s.dialer(nil).open(ctx, "svc", s.me, true)
-	took := time.Since(start)
-	if c != nil || why != ownedReasonUnaccepted {
-		t.Fatalf("unaccepted: %v, %q", c != nil, why)
-	}
-	if took > peerAcceptWait+defaultConnectWait {
-		t.Errorf("the wait took %v", took)
-	}
-	if b := <-acceptOne(ln); len(b) != 0 {
-		t.Fatalf("blue wrote %d bytes on a connection it refused", len(b))
-	}
-
-	// The kernel played: the peer's owner, or its peer, changed.
-	real := kernelUnixPeer(time.Now)
-	played := func(edit func(*UnixSocket)) func(uint32, time.Duration) (UnixSocket, error) {
-		var mine uint32
-		return func(ino uint32, limit time.Duration) (UnixSocket, error) {
-			u, err := real(ino, limit)
-			if mine == 0 {
-				mine = ino
-				return u, err
-			}
-			if err == nil && ino != mine {
-				edit(&u)
-			}
-			return u, err
-		}
-	}
-	for _, tc := range []struct {
-		what string
-		edit func(*UnixSocket)
-		why  string
-	}{
-		// Proves SPEC §6 ("Proposed for phase K"): accepted by another account, refused.
-		{"another account", func(u *UnixSocket) { u.UID = 65000 }, ownedReasonNotYours},
-		// Proves SPEC §6 ("Proposed for phase K"): accepted by root, refused.
-		{"root", func(u *UnixSocket) { u.UID = 0 }, ownedReasonNotYours},
-		// Proves SPEC §6 ("Proposed for phase K"): a peer whose own peer is not blue's end, refused.
-		{"peer of another", func(u *UnixSocket) { u.Peer++ }, ownedReasonOtherSocket},
-	} {
-		got := acceptOne(ln)
-		c, why := s.dialer(played(tc.edit)).open(ctx, "svc", s.me, true)
-		if c != nil || why != tc.why {
-			t.Errorf("%s: %v, %q; want %q", tc.what, c != nil, why, tc.why)
-		}
-		if b := <-got; len(b) != 0 {
-			t.Errorf("%s: blue wrote %d bytes", tc.what, len(b))
-		}
-	}
-	// Proves SPEC §6 ("Proposed for phase K"): [standing rule 8] a kernel that cannot be asked refuses.
-	got := acceptOne(ln)
-	c, why = s.dialer(func(uint32, time.Duration) (UnixSocket, error) { return UnixSocket{}, errPeerAsk }).open(ctx, "svc", s.me, true)
-	if c != nil || why != ownedReasonUnasked {
-		t.Errorf("no kernel: %v, %q", c != nil, why)
-	}
-	<-got
 }

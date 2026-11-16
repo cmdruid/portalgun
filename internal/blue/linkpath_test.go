@@ -105,8 +105,6 @@ func startLinks(t *testing.T, more func(*fixtureOpts)) *linkWorld {
 		c.UID = func() uint32 { return selfUID }
 		c.AccountFile = func() ([]byte, error) { return []byte(*w.accounts.Load()), nil }
 		c.ReportSoon = 10 * time.Millisecond
-		// The service runs in this test's account; the grant gives it to svc.
-		c.PeerOf = ownedPorts(map[int]uint32{port: ownerUID})
 	}}
 	if more != nil {
 		more(&o)

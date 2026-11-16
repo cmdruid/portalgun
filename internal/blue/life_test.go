@@ -69,9 +69,6 @@ func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 		withAlarm(w.sink)(c)
 		c.ReportSoon = 10 * time.Millisecond
 		c.LinksEvery = 10 * time.Millisecond
-		// The services run in this test's account; the grant gives them to
-		// svc and other.
-		c.PeerOf = ownedPorts(map[int]uint32{port: ownerUID, portB: otherUID})
 	}}
 	if more != nil {
 		more(&o)

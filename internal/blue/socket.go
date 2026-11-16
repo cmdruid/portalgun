@@ -29,8 +29,7 @@ import (
 const groupFilePath = "/etc/group"
 
 // The reasons a connection to a socket is refused, for the log; fixed
-// words, never a path or a name. Those of the kernel's answer are the
-// port's (ownedReason...).
+// words, never a path or a name.
 const (
 	// sockReasonDir: the directory of sockets did not pass at its last
 	// look, or has not been looked at. Raises "owner unknown".
@@ -213,14 +212,11 @@ func (p *portal) socketsLook(passwd []byte, passwdOK bool) {
 	p.sockDir.Store(&next)
 	p.judge.Lock()
 	said := p.sockSaid
-	g := p.accepted
-	tell := hasSocket(g) && (said == nil || *said != next)
+	tell := hasSocket(p.accepted) && (said == nil || *said != next)
 	if tell {
 		p.sockSaid = &next
 	}
 	p.judge.Unlock()
-	// What lies in the directory is looked at with it (sockStraysLook).
-	defer p.sockStraysLook(g, next.ok, next.gid)
 	if !tell {
 		return
 	}
@@ -233,18 +229,13 @@ func (p *portal) socketsLook(passwd []byte, passwdOK bool) {
 
 // socketDialer opens connections to the sockets of blue's directory, and
 // judges each before it is returned. Its pieces are given by its caller: the
-// directory and what blue knows of it, the look at a file, the opening of a
-// connection, the inode of blue's end, the kernel's question, and the clock
-// the wait runs on (now and after, the data path's).
+// directory and what blue knows of it, the look at a file, and the opening
+// of a connection.
 type socketDialer struct {
 	path        string
 	dir         func() *socketDir
 	lstat       func(path string) (sockpath.Facts, error)
 	dial        func(ctx context.Context, path string) (net.Conn, error)
-	inode       func(c net.Conn) (uint32, bool)
-	unixPeerOf  func(ino uint32, limit time.Duration) (UnixSocket, error)
-	now         func() time.Time
-	after       afterFunc
 	connectWait time.Duration
 }
 
@@ -253,11 +244,9 @@ type socketDialer struct {
 // passed at its last look (sockReasonDir); the name has an owner
 // (sockReasonNoOwner); the file of the socket's name, looked at without
 // following a link, is a socket of the owner's, in the directory's group,
-// open to its group and closed to others (sockpath.CheckFile); the
-// connection opens within the dialer's connectWait; and the kernel shows it
-// accepted by a process of the owner's, root never (judge). It returns the
-// connection with nothing sent on it, or nil and the reason; a connection
-// refused is closed.
+// open to its group and closed to others (sockpath.CheckFile); and the
+// connection opens within the dialer's connectWait. It returns the
+// connection with nothing sent on it, or nil and the reason.
 func (s socketDialer) open(ctx context.Context, name string, owner uint32, owned bool) (net.Conn, string) {
 	var d *socketDir
 	if s.dir != nil {
@@ -291,72 +280,9 @@ func (s socketDialer) open(ctx context.Context, name string, owner uint32, owned
 	c, err := s.dial(dctx, path)
 	cancel()
 	if err != nil {
-		return nil, ownedReasonNoTaker
-	}
-	if why, ok := s.judge(ctx, c, owner); !ok {
-		c.Close()
-		return nil, why
+		return nil, reasonNoTaker
 	}
 	return c, ""
-}
-
-// judge is the rule of the kernel's answers about c (unixMineVerdict, then
-// unixPeerVerdict), with the wait of a port's connection (waitAccepted):
-// while blue's end has no accepted peer it asks again, sending nothing on c.
-// A question that fails refuses (ownedReasonGone when the kernel knows no
-// such socket, ownedReasonKernelSlow when it did not answer in time, else
-// ownedReasonUnasked).
-//
-// Each question may take what is left of the whole wait (unixAskLimit), not
-// the port's peerAskLimit: the kernel answers it by walking every Unix
-// socket on the machine, which an account holding very many of them makes
-// slow, and a fixed tenth of a second would then refuse every connection to
-// every socket. The wait still bounds the whole: one connection takes at
-// most peerAcceptWait and one question's floor more, besides the kernel's
-// own time on a question it has begun (it is not interrupted).
-func (s socketDialer) judge(ctx context.Context, c net.Conn, owner uint32) (string, bool) {
-	mine, ok := s.inode(c)
-	if !ok || s.unixPeerOf == nil {
-		return ownedReasonUnasked, false
-	}
-	return waitAccepted(ctx, s.now, s.after, func(left func() time.Duration) (peerAnswer, string) {
-		m, err := s.unixPeerOf(mine, unixAskLimit(left()))
-		if err != nil {
-			return peerRefuse, questionFailed(err)
-		}
-		ans, why := unixMineVerdict(m, mine)
-		if ans != peerPass {
-			return ans, why
-		}
-		p, err := s.unixPeerOf(m.Peer, unixAskLimit(left()))
-		if err != nil {
-			return peerRefuse, questionFailed(err)
-		}
-		return unixPeerVerdict(p, m.Peer, mine, owner)
-	})
-}
-
-// unixAskLimit is how long one question about a Unix socket may take, with
-// left of the connection's wait: all of it, and never less than
-// peerAskLimit, so that a question asked as the wait ends (the second of a
-// pair) still has the time a kernel ordinarily needs. It is a pure
-// function.
-func unixAskLimit(left time.Duration) time.Duration {
-	return max(left, peerAskLimit)
-}
-
-// questionFailed is the reason for a question to the kernel that failed.
-// A question that ran out of time (errPeerSlow, or any error that wraps
-// os.ErrDeadlineExceeded, as a seam of Config.UnixPeerOf may give) is told
-// apart from one that could not be asked. It is a pure function.
-func questionFailed(err error) string {
-	switch {
-	case errors.Is(err, errPeerGone):
-		return ownedReasonGone
-	case errors.Is(err, errPeerSlow), errors.Is(err, os.ErrDeadlineExceeded):
-		return ownedReasonKernelSlow
-	}
-	return ownedReasonUnasked
 }
 
 // dialUnix connects to the socket at path, as the forwarder does.
@@ -365,53 +291,13 @@ func dialUnix(ctx context.Context, path string) (net.Conn, error) {
 	return d.DialContext(ctx, "unix", path)
 }
 
-// unixPeerOf is Config.UnixPeerOf, or the kernel's own answer, with the
-// owner's number passed through Config.SocketUIDs when one is given.
-func (p *portal) unixPeerOf() func(ino uint32, limit time.Duration) (UnixSocket, error) {
-	ask := p.cfg.UnixPeerOf
-	if ask == nil {
-		ask = kernelUnixPeer(time.Now)
-	}
-	if uids := p.cfg.SocketUIDs; uids != nil {
-		return func(ino uint32, limit time.Duration) (UnixSocket, error) {
-			s, err := ask(ino, limit)
-			if err == nil && s.HasUID {
-				s.UID = uids(s.UID)
-			}
-			return s, err
-		}
-	}
-	return ask
-}
-
-// socketLstat is the look at a socket's file for socketDialer: lstat, with
-// the owner's number passed through Config.SocketUIDs when one is given.
-func (p *portal) socketLstat() func(path string) (sockpath.Facts, error) {
-	uids := p.cfg.SocketUIDs
-	if uids == nil {
-		return sockpath.Lstat
-	}
-	return func(path string) (sockpath.Facts, error) {
-		f, err := sockpath.Lstat(path)
-		if err == nil {
-			f.UID = uids(f.UID)
-		}
-		return f, err
-	}
-}
-
 // socketDialer is the forwarder's socketDialer: the configured directory
-// and what blue last found of it, a real lstat, connection and descriptor,
-// the kernel's answer (unixPeerOf), and the data path's clock.
-func (p *portal) socketDialer(now func() time.Time, after afterFunc) socketDialer {
+// and what blue last found of it, a real lstat and a real connection.
+func (p *portal) socketDialer() socketDialer {
 	return socketDialer{
-		path:       p.cfg.socketsDir(),
-		dir:        p.sockDir.Load,
-		lstat:      p.socketLstat(),
-		dial:       dialUnix,
-		inode:      unixInode,
-		unixPeerOf: p.unixPeerOf(),
-		now:        now,
-		after:      after,
+		path:  p.cfg.socketsDir(),
+		dir:   p.sockDir.Load,
+		lstat: sockpath.Lstat,
+		dial:  dialUnix,
 	}
 }

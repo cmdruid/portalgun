@@ -43,8 +43,8 @@ const (
 	ruleBadAnswer   = "service answer refused"
 	ruleServiceWait = "service did not answer in time"
 	ruleBusy        = "too many requests in flight"
-	// ruleOwner: the connection to a port with an owner was not accepted
-	// by the owner's service (ownedDialer; the log gives the reason).
+	// ruleOwner: the connection to a socket was refused by the look at its
+	// file (socketDialer; the log gives the reason).
 	ruleOwner = "connection not accepted by the name's account"
 )
 
@@ -62,9 +62,8 @@ var (
 	errBodyEnded = errors.New("blue: request body read after the request ended")
 )
 
-// ownerRefusal is the dial's error for a connection to a port with an
-// owner that the rule refused (ownedDialer): reason is one of its fixed
-// words.
+// ownerRefusal is the dial's error for a connection to a socket that the
+// rule refused (socketDialer): reason is one of its fixed words.
 type ownerRefusal struct{ reason string }
 
 func (e *ownerRefusal) Error() string { return "blue: the connection is not the name's account's" }
@@ -418,41 +417,15 @@ type forwarder struct {
 	now func() time.Time
 	// after runs a function once a time has passed, by the same clock.
 	after afterFunc
-	// dialer opens each connection to a service, and judges one to a port
-	// with an owner before the transport has it (ownedDialer).
-	dialer ownedDialer
+	// connectWait is how long the opening of a connection to a port may
+	// take; zero means defaultConnectWait.
+	connectWait time.Duration
 	// sockets opens and judges each connection to a socket (socketDialer).
 	// Its zero value refuses every one.
 	sockets socketDialer
 	// ownerRefused, if set, is told of each request refused by that
 	// judgement, after it is answered (machine.ownerRefused: the alarms).
 	ownerRefused func(name names.Name, reason string)
-	// slowLog keeps the refusals for a kernel too slow to answer about a
-	// socket to one log line every busyLogEvery.
-	slowLog logGate
-}
-
-// logGate lets a kind of log line through at most once every busyLogEvery,
-// and counts those held back since the last one through.
-type logGate struct {
-	mu       sync.Mutex
-	logged   time.Time
-	everLog  bool
-	unlogged uint64
-}
-
-// due reports whether a line is to be logged at now, by the caller's clock,
-// and if so how many were held back before it.
-func (g *logGate) due(now time.Time) (bool, uint64) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.everLog && now.Sub(g.logged) < busyLogEvery {
-		g.unlogged++
-		return false, 0
-	}
-	n := g.unlogged
-	g.logged, g.everLog, g.unlogged = now, true, 0
-	return true, n
 }
 
 // target is where a request that passed the rules goes.
@@ -510,47 +483,46 @@ func loopback(port int) string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 
-func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after afterFunc,
-	peerOf func(local, remote netip.AddrPort) (Peer, error)) *forwarder {
-	f := &forwarder{log: lg, lim: lim, now: now, after: after, dialer: connOwnerDialer(peerOf, now, after)}
+func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after afterFunc) *forwarder {
+	f := &forwarder{log: lg, lim: lim, now: now, after: after}
 	t := &http.Transport{
 		Proxy: nil, // never a proxy from the environment
 		// The address handed in is ignored: blue dials the literal
 		// loopback address and the entry's port, never a name.
 		//
-		// The owner's check (SPEC §8, "Proposed: the owner is checked at
-		// every connection") is here, inside the dial: the connection is
-		// opened within its own limit (two seconds; the transport does not
-		// cancel a dial when the request goes, so the request's context
-		// cannot be relied on), and to a port with an owner it is returned
-		// only once the kernel shows it accepted by that owner. The
-		// transport writes nothing on a connection before its dial returns,
-		// and upstream is plain HTTP/1.1, with no preface. That this judges
-		// every request rests on DisableKeepAlives below: a connection is
-		// dialled for one request and never handed to another, and the
-		// transport retries a request only on a reused connection, which
-		// there never is (TestForwarderKeepsNoConnection).
+		// A socket's file is judged here, inside the dial, and a connection
+		// is opened within its own limit (two seconds; the transport does
+		// not cancel a dial when the request goes, so the request's context
+		// cannot be relied on). The transport writes nothing on a
+		// connection before its dial returns, and upstream is plain
+		// HTTP/1.1, with no preface. That this judges every request rests
+		// on DisableKeepAlives below: a connection is dialled for one
+		// request and never handed to another, and the transport retries a
+		// request only on a reused connection, which there never is
+		// (TestForwarderKeepsNoConnection).
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			var c net.Conn
 			var why string
 			if ex := exchangeFrom(ctx); ex != nil && ex.socket != "" {
-				// A socket's connection is judged as a port's is, by the
-				// file first (socketDialer.open).
+				// A socket's file is judged first (socketDialer.open).
 				c, why = f.sockets.open(ctx, ex.socket, ex.owner, ex.owned)
 				if why == sockReasonMissing {
-					why = ownedReasonNoTaker
+					why = reasonNoTaker
 				}
 			} else {
 				port, ok := portFrom(ctx)
 				if !ok {
 					return nil, errNoPort
 				}
-				c, why = f.dialer.open(ctx, port, ex.owner, ex.owned)
+				c = f.dialPort(ctx, port)
+				if c == nil {
+					why = reasonNoTaker
+				}
 			}
 			switch {
 			case c != nil:
 				return c, nil
-			case why == ownedReasonNoTaker:
+			case why == reasonNoTaker:
 				return nil, errUnreachable
 			}
 			return nil, &ownerRefusal{reason: why}
@@ -791,21 +763,7 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, new(*ownerRefusal)):
 		var ref *ownerRefusal
 		errors.As(err, &ref)
-		if ref.reason == ownedReasonKernelSlow {
-			// Every request to every socket meets a slow kernel at once:
-			// logged at most once every busyLogEvery, with the count of
-			// those not logged.
-			if due, unlogged := f.slowLog.due(f.now()); due {
-				f.log.Warn("request refused: the kernel did not say in time who accepted its connection", "name", ex.name.String(), "reason", ref.reason, "not_logged", unlogged)
-				f.logAnswer(ex.name, http.StatusBadGateway, ruleOwner)
-			}
-			fixed(w, http.StatusBadGateway, bodyBadGateway)
-			if f.ownerRefused != nil {
-				f.ownerRefused(ex.name, ref.reason)
-			}
-			return
-		}
-		f.log.Warn("request refused: its connection was not accepted by the name's account", "name", ex.name.String(), "reason", ref.reason)
+		f.log.Warn("request refused: its socket was not the name's account's", "name", ex.name.String(), "reason", ref.reason)
 		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleOwner)
 		if f.ownerRefused != nil {
 			f.ownerRefused(ex.name, ref.reason)
@@ -876,4 +834,41 @@ func (f *forwarder) serve(w http.ResponseWriter, r *http.Request, t target, own 
 		}
 	}()
 	f.proxy.ServeHTTP(w, out)
+}
+
+// reasonNoTaker is the reason of a connection that nothing took: a fixed
+// word.
+const reasonNoTaker = "nothing takes connections on the port"
+
+// defaultConnectWait is how long the opening of a connection to a service
+// may take when nothing else is given.
+const defaultConnectWait = 2 * time.Second
+
+// dialPort connects to 127.0.0.1:port within the forwarder's connectWait
+// (its own limit, whatever ctx allows: a dial the caller cannot cancel is
+// still bounded) and asks nothing of who listens. It returns nil if the
+// connection could not be made.
+func (f *forwarder) dialPort(ctx context.Context, port int) net.Conn {
+	wait := f.connectWait
+	if wait <= 0 {
+		wait = defaultConnectWait
+	}
+	dctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	c, err := dialLoopback(dctx, port)
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
+// dialLoopback connects to 127.0.0.1:port, as the forwarder does.
+func dialLoopback(ctx context.Context, port int) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp4", loopback(port))
+}
+
+// machineAfter runs f once d has passed on the machine's clock.
+func machineAfter(d time.Duration, f func()) func() bool {
+	return time.AfterFunc(d, f).Stop
 }

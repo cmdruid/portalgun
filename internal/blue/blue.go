@@ -14,7 +14,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/netip"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
@@ -228,22 +227,9 @@ type Config struct {
 	// by its ordinary rule. Zero means 10 seconds.
 	SendTimeout time.Duration
 
-	// The owner of a destination (SPEC §8, "Proposed: the owner is checked
-	// at every connection"): before blue sends anything on a connection to
-	// a port with an owner, forwarded or opened to judge a register or a
-	// map, it asks the kernel for the socket at the other end of that very
-	// connection.
-
-	// PeerOf answers that question for blue's connection from local (its
-	// own end) to remote (127.0.0.1 and the port). Nil means this
-	// machine's kernel, asked by netlink (NETLINK_SOCK_DIAG); an error
-	// refuses the connection.
-	PeerOf func(local, remote netip.AddrPort) (Peer, error)
-
 	// Sockets (SPEC §6, "Proposed for phase K"): a name's destination may be
 	// a Unix socket, <name>.sock in blue's directory of sockets. Before blue
-	// sends anything on a connection to one, it looks at the file and asks
-	// the kernel who accepted the connection.
+	// sends anything on a connection to one, it looks at the file.
 
 	// SocketDir is the directory of sockets. Empty means
 	// /run/portal-blue-sockets (sockpath.DefaultDir).
@@ -261,24 +247,6 @@ type Config struct {
 	// directory from being followed. Nil means that file itself. It is read
 	// with GroupFile.
 	ProtectedSymlinks func() ([]byte, error)
-	// UnixPeerOf answers the kernel's question about the Unix socket whose
-	// inode is ino: its state, the inode of its peer and its owner's
-	// number. Nil means this machine's kernel, asked by netlink
-	// (NETLINK_SOCK_DIAG); an error refuses the connection. limit is how
-	// long the question may take, by the machine's clock: what is left of
-	// the connection's wait for acceptance, and never less than a tenth of
-	// a second. A question not answered within it must return an error
-	// that wraps os.ErrDeadlineExceeded: the connection is refused with its
-	// own reason and raises "kernel slow" rather than "owner unknown".
-	UnixPeerOf func(ino uint32, limit time.Duration) (UnixSocket, error)
-	// SocketUIDs, for a test only, plays a second account with one real
-	// one, as a user namespace would: each account number that blue reads
-	// of a socket destination, the file's owner (lstat) and the owner of
-	// the process accepting on it (UnixPeerOf), is passed through it before
-	// it is judged. The directory of sockets and blue's own account are
-	// read as they are. Nil means the numbers as read.
-	SocketUIDs func(uid uint32) uint32
-
 	// ConfirmAfter is how long after blue last served a link's
 	// confirmation page a confirmation of it counts. One that comes sooner,
 	// or for a link whose page blue has not served since it started, is
@@ -528,8 +496,7 @@ func New(cfg Config) (*Blue, error) {
 // they do not pass every request to a socket is refused with 502 and "owner
 // unknown" is raised. Each connection to a socket is made only once its file
 // is a socket of the name's account, in the directory's group, closed to
-// others, and is used only once the kernel shows it accepted by a process of
-// that account, as for a port.
+// others, and is used as it is.
 //
 // Link names (SPEC §6). On a static link name every path under
 // /.portalgun/ is blue's own and never reaches the service: GET or HEAD of

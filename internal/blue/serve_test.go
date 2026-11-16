@@ -129,9 +129,7 @@ func TestRefusedGrantThroughTunnel(t *testing.T) {
 func TestHandshakeGate(t *testing.T) {
 	svc := okService(t)
 	port := servicePort(t, svc)
-	// The service runs in this test's account; the grant gives the fixed
-	// names to the wildcard's account.
-	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.PeerOf = ownedPorts(map[int]uint32{port: 1100}) }})
+	f := startFixture(t, fixtureOpts{})
 	f.sendGrant(
 		static("app.example.test", grant.ModeOpen, port),
 		static("secret.example.test", grant.ModeLink, port),
