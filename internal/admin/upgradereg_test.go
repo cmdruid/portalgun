@@ -274,7 +274,7 @@ func TestUpgradeRegistryThenPush(t *testing.T) {
 	found := false
 	for _, e := range g.Entries {
 		if e.Name == unlisted {
-			found = e.Door && e.Socket == upgradedSocket && e.Route != nil && e.Route.Path == "/api/"
+			found = e.Unlisted && e.Socket == upgradedSocket && e.Route != nil && e.Route.Path == "/api/"
 		}
 	}
 	if !found || len(g.Entries) != 3 {
