@@ -344,9 +344,9 @@ func (r *reqWorld) refused(what string, as int64, stderr string, args ...string)
 // The sentences of the refusals, as portal-blue prints them.
 const (
 	reqPortNotYours = "portal-blue: only the account whose service takes connections on that port can ask for a portal for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's\n"
-	reqNameTaken    = "portal-blue: that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a portal the machine already has\n"
+	reqNameTaken    = "portal-blue: that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, not shaped like an unlisted portal's name, and not a portal the machine already has\n"
 	reqAskedFor     = "portal-blue: that portal has already been asked for, and the request is pending\n"
-	reqNoSuch       = "portal-blue: this account has no pending request for that portal\n"
+	reqNoSuch       = "portal-blue: no single pending request of this account matches that: give 8 or more digits of its identifier as `portal-blue portals` prints them\n"
 )
 
 // Proves SPEC §6 ("A name's account": Asking, Travelling, Approving,
@@ -384,11 +384,11 @@ func TestRequestEndToEnd(t *testing.T) {
 	r.refused("a second request", svcUID, reqAskedFor, "ask", "--name", label(reqName), "--to", "port:"+strconv.Itoa(r.port), "--access", "public")
 	r.refused("a second request by another", bystanderUID, reqAskedFor, "ask", "--name", label(reqName), "--to", "port:"+strconv.Itoa(other), "--access", "public")
 	// Proves SPEC §6: a bystander cannot withdraw another account's request, and learns nothing of it.
-	r.refused("a bystander's withdrawal", bystanderUID, reqNoSuch, "ask", "--cancel", label(reqName))
+	r.refused("a bystander's withdrawal", bystanderUID, reqNoSuch, "ask", "--cancel", id[:8])
 
 	// b. Travelling: the request in blue's signed report, as the admin reads it.
 	// Proves SPEC §6 and §9: `requests` shows the request with its name, port, mode and the account's name and number.
-	r.waitListed("the request listed", `^private/`+id[:8]+`\t`+regexp.QuoteMeta(reqName)+`\t`+strconv.Itoa(r.port)+`\tlink\tsvc:`+strconv.Itoa(svcUID)+`\tmade \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`)
+	r.waitListed("the request listed", `^private/`+id[:8]+`\t`+regexp.QuoteMeta(reqName)+`\tport `+strconv.Itoa(r.port)+`\tlink\t-\tsvc:`+strconv.Itoa(svcUID)+`\tmade \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`)
 
 	// c. Approving.
 	code, out, errs := r.admin("approve", "private/"+id, "--yes")
@@ -446,7 +446,7 @@ func TestRequestEndToEnd(t *testing.T) {
 		t.Fatalf("requests after the dismissal: %q", lines)
 	}
 	// Proves SPEC §6: the account withdraws its request with `ask --cancel`.
-	if code, out, errs := r.blue(svcUID, "ask", "--cancel", label(reqSecond)); code != 0 || out != "request for "+reqSecond+" withdrawn\n" || errs != "" {
+	if code, out, errs := r.blue(svcUID, "ask", "--cancel", id2[:8]); code != 0 || out != "request "+id2[:8]+" withdrawn\n" || errs != "" {
 		t.Fatalf("ask --cancel: exit %d, %q, %q", code, out, errs)
 	}
 	// Proves SPEC §6: a withdrawn name can be asked for again, under a new identifier.
