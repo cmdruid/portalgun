@@ -84,14 +84,14 @@ func needsFormat2(rows []registry.Name) bool {
 }
 
 // formatRefusal is the fixed text for gap on machine machine: "refused:
-// portal-blue on <machine> does not read this yet; upgrade it first", or
+// portal-blue on <machine> does not read this yet: upgrade it, then run portalgun status", or
 // msgGatewayOld.
 func formatRefusal(gap formatGap, machine string) string {
 	switch gap {
 	case gapGateway:
 		return msgGatewayOld
 	case gapMachine:
-		return "refused: portal-blue on " + machine + " does not read this yet; upgrade it first"
+		return "refused: portal-blue on " + machine + " does not read this yet: upgrade it, then run portalgun status"
 	}
 	return ""
 }

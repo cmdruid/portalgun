@@ -38,7 +38,7 @@ func TestGrantFormat(t *testing.T) {
 			t.Errorf("%s: format %d gap %d, want %d %d", row.name, f, gap, row.want, row.gap)
 		}
 	}
-	if got := formatRefusal(gapMachine, "b1"); got != "refused: portal-blue on b1 does not read this yet; upgrade it first" {
+	if got := formatRefusal(gapMachine, "b1"); got != "refused: portal-blue on b1 does not read this yet: upgrade it, then run portalgun status" {
 		t.Errorf("%q", got)
 	}
 	if got := formatRefusal(gapGateway, "b1"); got != "refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade" {
@@ -251,7 +251,7 @@ func (w *fmtWorld) refused(want string, args ...string) {
 	}
 }
 
-const msgMachineOld = "refused: portal-blue on b1 does not read this yet; upgrade it first"
+const msgMachineOld = "refused: portal-blue on b1 does not read this yet: upgrade it, then run portalgun status"
 
 // Proves SPEC §6 ("Proposed for phase M"): an unlisted portal of an account other than its wildcard's is refused, with nothing recorded and nothing signed, while the gateway's last answer or the machine's newest report does not show format 2; once both do, it is opened, its grant is format 2 with oldest format 1, every unlisted portal in it carries its own account, the statement and the pushed file stay format 1, and `list` and the next-step line name its own account.
 func TestUnlistedOfAnotherAccount(t *testing.T) {
