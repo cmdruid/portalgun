@@ -3,8 +3,6 @@ package bluecmd
 import (
 	"strings"
 	"testing"
-
-	"github.com/cmdruid/portalgun/internal/control"
 )
 
 // Proves SPEC §9 ("Proposed for phase L"): with no command, or an unknown
@@ -39,47 +37,46 @@ func TestHelp(t *testing.T) {
 	if r.code != 0 || r.stdout != groupedUsage+"\n" || r.stderr != "" {
 		t.Fatalf("help: exit %d, %q, %q", r.code, r.stdout, r.stderr)
 	}
-	for _, c := range []string{"setup", "wildcard-issuer", "run", "portals", "key", "link", "help"} {
+	for _, c := range []string{"setup", "wildcard-issuer", "run", "portals", "help"} {
 		r := runMain(t, "help", c)
 		if r.code != 0 || r.stdout != "usage: "+formsOf(c)+"\n" || r.stderr != "" || formsOf(c) == "" {
 			t.Errorf("help %s: exit %d, %q, %q", c, r.code, r.stdout, r.stderr)
 		}
 	}
-	if !strings.Contains(formsOf("key"), "key revoke <portal> --all [--control <path>]") {
-		t.Fatal("help key lacks the full forms")
+	for _, c := range []string{"key", "link"} {
+		if r := runMain(t, "help", c); r.code != 2 || r.stdout != "" || r.stderr != groupedUsage+"\n" {
+			t.Errorf("help %s: exit %d, %q, %q", c, r.code, r.stdout, r.stderr)
+		}
 	}
 }
 
 // Proves SPEC §9 ("Proposed for phase L"): the old command words init,
 // wildcard-authority, names, register, map and unmap are unknown commands, with no
 // alias, and --socket is an unknown flag of every command that took it
-// (L-20).
+// (L-20). Proves SPEC §6 ("Proposed for phase N"): key and link, whose keys
+// and links the admin now makes, are unknown commands too.
 func TestOldWordsAreRefused(t *testing.T) {
+	id := "0123456789abcdef0123456789abcdef"
 	for _, args := range [][]string{
 		{"init"}, {"init", "x", "--agree-tos"}, {"wildcard-authority", "--production", "--agree-tos"},
 		{"names"}, {"register", "a.example.test", "--port", "8080", "--mode", "link"},
 		{"map", "a.w.example.test", "20001"}, {"unmap", "a.w.example.test"},
+		{"key"}, {"key", "new", "wiki.example.test"}, {"key", "list", "wiki.example.test"},
+		{"key", "revoke", "wiki.example.test", id}, {"key", "revoke", "wiki.example.test", "--all"},
+		{"link"}, {"link", "new", "wiki.example.test"}, {"link", "list", "wiki.example.test"},
+		{"link", "revoke", "wiki.example.test", id}, {"link", "revoke", "wiki.example.test", "--all"},
 	} {
 		r := runMain(t, args...)
 		if r.code != 2 || r.stdout != "" || r.stderr != groupedUsage+"\n" {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, r.code, r.stdout, r.stderr)
 		}
 	}
-	id := "0123456789abcdef0123456789abcdef"
 	for _, args := range [][]string{
 		{"portals", "--socket", "x"},
 		{"run", "--socket", "x"},
-		{"key", "new", "wiki.example.test", "--socket", "x"},
-		{"key", "list", "wiki.example.test", "--socket", "x"},
-		{"key", "revoke", "wiki.example.test", id, "--socket", "x"},
-		{"link", "new", "wiki.example.test", "--socket", "x"},
-		{"link", "list", "wiki.example.test", "--socket", "x"},
-		{"link", "revoke", "wiki.example.test", "--all", "--socket", "x"},
 	} {
-		path, got := stubLinks(t, func(control.Request) []byte { return nil })
-		_ = path
 		r := runMain(t, args...)
-		if r.code != 2 || r.stdout != "" || !strings.HasPrefix(r.stderr, "usage: ") || len(got()) != 0 || strings.Contains(r.stderr, "--socket") {
+		if r.code != 2 || r.stdout != "" || !strings.HasPrefix(r.stderr, "usage: ") || strings.Contains(r.stderr, "--socket") {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, r.code, r.stdout, r.stderr)
 		}
 	}
@@ -93,10 +90,6 @@ func TestUsageErrorShowsTheCommandsForms(t *testing.T) {
 		cmd  string
 	}{
 		{[]string{"portals", "extra"}, "portals"},
-		{[]string{"key"}, "key"},
-		{[]string{"key", "frobnicate"}, "key"},
-		{[]string{"link"}, "link"},
-		{[]string{"link", "new"}, "link"},
 		{[]string{"setup"}, "setup"},
 		{[]string{"wildcard-issuer"}, "wildcard-issuer"},
 		{[]string{"run", "extra"}, "run"},

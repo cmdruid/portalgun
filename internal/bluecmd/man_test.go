@@ -56,7 +56,7 @@ func usageCommands(usage, program string) []string {
 func TestManPageHoldsTheUsage(t *testing.T) {
 	page := manText(t, "portal-blue.1")
 	commands := usageCommands(usageLine, "portal-blue")
-	if len(commands) < 8 {
+	if len(commands) < 4 {
 		t.Fatalf("read only %d commands from the usage text: %q", len(commands), commands)
 	}
 	for _, c := range commands {
@@ -98,7 +98,7 @@ func TestManPageHoldsTheFullForms(t *testing.T) {
 	synopsis := strings.ReplaceAll(strings.Join(words, " "), `\-`, "-")
 	synopsis = manSpaces.ReplaceAllString(manFontEscape.ReplaceAllString(synopsis, ""), " ")
 	forms := strings.Split(strings.TrimPrefix(usageLine, "usage: "), "\n")
-	if len(forms) < 13 {
+	if len(forms) < 5 {
 		t.Fatalf("read only %d forms from the usage text", len(forms))
 	}
 	for _, f := range forms {
@@ -117,7 +117,8 @@ func TestManPageHoldsTheFullForms(t *testing.T) {
 // Proves SPEC §5 and §6: the page of portal-blue gives a service the exact
 // names it relies on: the three request headers, the header that marks
 // blue's own answer with both its values, the session cookie, the two
-// paths, and each option of `link new`.
+// paths, and the window of its credentials (SPEC §6, "Proposed for phase
+// N").
 func TestManPageHoldsWhatAServiceRelaysOn(t *testing.T) {
 	page := manText(t, "portal-blue.1")
 	for _, want := range []string{
@@ -130,7 +131,7 @@ func TestManPageHoldsWhatAServiceRelaysOn(t *testing.T) {
 		"__Host-portalgun.session",
 		"/.portalgun/link",
 		"/.portalgun/logout",
-		"--ttl", "--uses", "--session", "--idle", "--payload",
+		"credentials_until",
 		"FOR SERVICES BEHIND A LINK PORTAL",
 		"FOR SITES BEHIND A PUBLIC PORTAL",
 		"frame-ancestors 'self'",

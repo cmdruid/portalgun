@@ -2,6 +2,7 @@ package bluecmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -54,10 +55,25 @@ func accessMode(word string) (string, bool) {
 	return "", false
 }
 
+// callService sends request and returns the answer, or, when the call
+// failed and its line is printed, the exit code (otherwise -1).
+func callService(ctx context.Context, socket string, request []byte, stderr io.Writer) ([]byte, int) {
+	ctx, cancel := context.WithTimeout(ctx, namesTimeout)
+	defer cancel()
+	out, err := control.Call(ctx, socket, request)
+	if err != nil {
+		if errors.Is(err, control.ErrNoService) {
+			return nil, fail(stderr, "the service is not running, or its control socket cannot be reached")
+		}
+		return nil, fail(stderr, "the service did not answer")
+	}
+	return out, -1
+}
+
 // fetchPortals asks the service for its portals and returns the answer, or
 // the exit code after printing the fixed line for what went wrong.
 func fetchPortals(ctx context.Context, socket string, stderr io.Writer) (*control.Names, int) {
-	out, code := callLink(ctx, socket, control.NamesRequest(), stderr)
+	out, code := callService(ctx, socket, control.NamesRequest(), stderr)
 	if code >= 0 {
 		return nil, code
 	}

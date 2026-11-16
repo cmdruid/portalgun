@@ -131,8 +131,16 @@ func TestParseRequest(t *testing.T) {
 		{`{"request":"names","x":1}`, false},
 		// Proves SPEC §10: a repeated field is refused.
 		{`{"request":"names","request":"names"}`, false},
-		// Proves SPEC §10 (Proposed, §9): no request but names and the link requests exist.
+		// Proves SPEC §10: no request but names exists.
 		{`{"request":"map"}`, false},
+		// Proves SPEC §6 ("Proposed for phase N"): blue makes no link: the link requests are gone.
+		{`{"request":"link-new","name":"wiki.example.test","ttl":1,"uses":1,"session":43200,"idle":7200,"payload":""}`, false},
+		{`{"request":"link-list","name":"wiki.example.test"}`, false},
+		{`{"request":"link-revoke-all","name":"wiki.example.test"}`, false},
+		// Proves SPEC §6 ("Proposed for phase N"): blue makes no key: the key requests are gone.
+		{`{"request":"key-new","name":"wiki.example.test","ttl":0,"payload":""}`, false},
+		{`{"request":"key-list","name":"wiki.example.test"}`, false},
+		{`{"request":"key-revoke-all","name":"wiki.example.test"}`, false},
 		// Proves SPEC §10: an empty request is refused.
 		{``, false},
 		// Proves SPEC §10: a request over 4 KiB is refused.

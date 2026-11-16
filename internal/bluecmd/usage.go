@@ -14,15 +14,7 @@ const (
 	formsIssuer  = "portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]"
 	formsRun     = "portal-blue run [--state <dir>] [--control <path>] [--dial <host:port>] [--alarm <program>]"
 	formsPortals = "portal-blue portals [--control <path>]"
-	formsKey     = "portal-blue key new <portal> [--ttl <duration>] [--payload <text> | --payload-file <path>] [--control <path>]\n" +
-		"       portal-blue key list <portal> [--control <path>]\n" +
-		"       portal-blue key revoke <portal> <id> [--control <path>]\n" +
-		"       portal-blue key revoke <portal> --all [--control <path>]"
-	formsLink = "portal-blue link new <portal> [--ttl 24h] [--uses 1] [--session 12h] [--idle 2h] [--payload <text> | --payload-file <path>] [--control <path>]\n" +
-		"       portal-blue link list <portal> [--control <path>]\n" +
-		"       portal-blue link revoke <portal> <id> [--control <path>]\n" +
-		"       portal-blue link revoke <portal> --all [--control <path>]"
-	formsHelp = "portal-blue help [<command>]"
+	formsHelp    = "portal-blue help [<command>]"
 )
 
 // usageLine is the full forms of every command, one after the other: what
@@ -32,8 +24,6 @@ const usageLine = "usage: " + formsSetup + "\n" +
 	"       " + formsIssuer + "\n" +
 	"       " + formsRun + "\n" +
 	"       " + formsPortals + "\n" +
-	"       " + formsKey + "\n" +
-	"       " + formsLink + "\n" +
 	"       " + formsHelp
 
 // groupedUsage is what no command, an unknown command and `help` print: the
@@ -46,8 +36,6 @@ set-up, once
 
 every day
   portals                     list the portals
-  key new|list|revoke         make, list and end keys of a portal
-  link new|list|revoke        make, list and end links of a portal
 
 upkeep
   run                         the service, with its control socket
@@ -66,10 +54,6 @@ func formsOf(command string) string {
 		return formsRun
 	case "portals":
 		return formsPortals
-	case "key":
-		return formsKey
-	case "link":
-		return formsLink
 	case "help":
 		return formsHelp
 	}

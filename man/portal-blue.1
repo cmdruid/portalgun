@@ -14,19 +14,6 @@ portal\-blue \- the private machine's program for portalgun
 .B portal\-blue run [\-\-state \fIdir\fB] [\-\-control \fIpath\fB]
 .B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
 .B portal\-blue portals [\-\-control \fIpath\fB]
-.B portal\-blue key new \fIportal\fB [\-\-ttl \fIduration\fB]
-.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB]"
-.B "           [\-\-control \fIpath\fB]"
-.B portal\-blue key list \fIportal\fB [\-\-control \fIpath\fB]
-.B portal\-blue key revoke \fIportal id\fB [\-\-control \fIpath\fB]
-.B portal\-blue key revoke \fIportal\fB \-\-all [\-\-control \fIpath\fB]
-.B portal\-blue link new \fIportal\fB [\-\-ttl 24h] [\-\-uses 1]
-.B "           [\-\-session 12h] [\-\-idle 2h]"
-.B "           [\-\-payload \fItext\fB | \-\-payload\-file \fIpath\fB]"
-.B "           [\-\-control \fIpath\fB]"
-.B portal\-blue link list \fIportal\fB [\-\-control \fIpath\fB]
-.B portal\-blue link revoke \fIportal id\fB [\-\-control \fIpath\fB]
-.B portal\-blue link revoke \fIportal\fB \-\-all [\-\-control \fIpath\fB]
 .B portal\-blue help [\fIcommand\fB]
 .fi
 .SH DESCRIPTION
@@ -49,20 +36,15 @@ Everything it knows about what it may serve comes from a grant signed on the
 admin host.
 The gateway cannot alter a grant.
 .PP
-Every other command talks to the running service over its control socket,
-and each is judged by who runs it.
+.B portals
+talks to the running service over its control socket.
 The kernel tells the service who is calling; the caller cannot say.
 The socket admits root, the service's own account and the members of the
 group
 .BR portal\-blue .
-Within that,
-.B portals
-works for any caller admitted, and the
-.B link
-and
-.B key
-commands work for the account that owns the portal, and for root and the
-service's own account.
+Keys and links are not made here: the admin makes them, on the admin host,
+and lists them in the grant (see FOR SERVICES BEHIND A LINK PORTAL and FOR
+PROGRAMS BEHIND A KEY PORTAL).
 .PP
 In these pages a
 .I portal
@@ -96,7 +78,7 @@ three groups, one line each, on standard error and exits with status 2:
 .B "set\-up, once"
 (setup and wildcard\-issuer),
 .B "every day"
-(portals, key and link) and
+(portals) and
 .B upkeep
 (run).
 .B help
@@ -212,106 +194,6 @@ It prints
 .B no portals
 when there are none.
 .TP
-.B link new \fIportal
-Makes a link for a portal with
-.B link
-access and prints it, alone, on standard output.
-It prints the link's identifier and expiry on standard error, as
-.BR "link \fIid\fB, expires \fItime" ,
-so that a program can read the link and a person can read both.
-The options are described under FOR SERVICES BEHIND A LINK PORTAL.
-.TP
-.B link list \fIportal
-Prints one line for each link of the portal and then one for each of its
-sessions, the fields separated by tabs.
-A link's line reads
-.BR "link \fIid\fB expires \fItime\fB uses\-left \fIn\fB \
-session \fIduration\fB idle \fIduration" .
-A session's reads
-.BR "session \fIid\fB link \fIlink\-id\fB made \fItime\fB \
-expires \fItime\fB last \fItime" .
-Payloads are left out.
-A session whose link is spent is still listed, under that link's identifier.
-.TP
-.B link revoke \fIportal id
-Ends one link and its sessions at once, and prints
-.BR "revoked; \fIn\fB sessions ended" .
-The identifier is 32 lower-case hexadecimal digits.
-It also works with the identifier of a spent link, to end its sessions.
-.TP
-.B link revoke \fIportal\fB \-\-all
-Ends every link and every session of the portal.
-.PP
-If a revocation is in force but could not be saved, the command says so on
-standard error and exits with status 1, because a restart of the service
-would bring the link back.
-An account that asks about a portal it does not own is told only that it may
-not.
-Root and the service's own account are told when the portal does not have
-link access in force.
-.TP
-.B key new \fIportal
-Makes a key for a portal whose access holds
-.BR key ,
-and prints the whole address, alone, on the first line of standard output:
-.B https://\fIportal\fB/\fIkey\fIroute\fR,
-where \fIroute\fR is the route's path that the admin set.
-This is the only time the key is shown.
-If the service is an older version and does not tell the route's path, the
-command prints the key alone, and says so on standard error.
-It prints the key's identifier and expiry on standard error, as
-.BR "key \fIid\fB, expires \fItime" ,
-with
-.B until revoked
-when it has none, and then advice: the address is the credential, so keep it
-out of logs and out of files other accounts can read; the service is told the
-identifier in
-.BR X\-Portalgun\-Key ,
-never the key.
-.B \-\-ttl
-is a whole number and one unit, s, m, h or d, and may not exceed the longest
-life the admin set for the portal.
-.B \-\-payload
-and
-.B \-\-payload\-file
-are as for
-.BR "link new" .
-.TP
-.B key list \fIportal
-Prints one line for each key of the portal, the fields separated by tabs:
-.BR "key \fIid\fB made \fItime\fB expires \fItime\fB payload \fItext" .
-A key is never printed.
-.TP
-.B key revoke \fIportal id
-Ends one key at once, and prints
-.BR "revoked 1 key" .
-.TP
-.B key revoke \fIportal\fB \-\-all
-Ends every key of the portal, and prints how many.
-If a revocation is in force but could not be saved, the command says so and
-exits with status 1.
-.PP
-.I portal
-in a
-.B key
-or
-.B link
-command is a full name, as
-.B portals
-prints it; or the start of exactly one name; or the end of the path of the
-socket, after a
-.BR / ,
-or the port, that exactly one name leads to.
-It is looked for only among the portals that
-.B portals
-shows the caller, and the full name wins over a start.
-When a short form was used, the command prints the full name on standard
-error before it acts.
-A short form that matches none or more than one is refused with one fixed
-line that does not say which.
-.B revoke \fIportal\fB \-\-all
-takes a full name only.
-.TP
 .B help \fR[\fIcommand\fR]
 Prints the commands in groups, or one command's full forms, on standard
 output.
@@ -336,95 +218,34 @@ A link suits dashboards and read\-mostly pages.
 It is the wrong control for anything that grants a shell or administrative
 power.
 Do not put such a service behind a link.
-.SS How the service's account makes links
-The admin gives each
-.B link
-portal an account: the user account on this machine that owns the service.
-Only that account, root and the account that portal\-blue itself runs as
-can make, list and revoke links for the name.
-Run these commands as the account:
-.PP
-.nf
-.B portal\-blue link new app.example.test
-.B portal\-blue link list app.example.test
-.B portal\-blue link revoke app.example.test \fIid\fB
-.B portal\-blue link revoke app.example.test \-\-all
-.fi
-.PP
-A program that needs a link runs
-.B link new
-and reads the link, alone on the first line, from its standard output.
-.PP
-.B link new
-takes these options:
-.TP
-.BI \-\-ttl " duration"
-How long the link can be used to start a session.
-The default is 24h; the most is 7d.
-.TP
-.BI \-\-uses " count"
-How many sessions the link can start.
-The default is 1; the most is 10.
-With one use, the link is in effect tied to the first browser that confirms
-it.
-.TP
-.BI \-\-session " duration"
-How long a session lasts.
-The default is 12h; the most is 7d.
+.SS How links are made
+The admin makes a link on the admin host and lists it in the grant it signs
+for this machine: its identifier, a hash of its token, when it expires, how
+many sessions it can start (1 to 10), how long each session lasts (at most
+7 days) and may go unused, and its payload.
+Blue makes no link.
 A session can outlive its link's expiry.
-.TP
-.BI \-\-idle " duration"
-How long a session may go unused before it ends.
 A session is in use while a request of it is being answered, so an open
 WebSocket or an answer still streaming keeps it from going idle; the time
 runs from the moment nothing of the session is in flight.
-The default is 2h, or the session's lifetime if that is shorter.
-It cannot be longer than the session's lifetime.
-.TP
-.BI \-\-payload " text"
-Up to 1024 bytes of printable ASCII that does not begin or end with a space.
-The default is none.
-.TP
-.BI \-\-payload\-file " path"
-The payload is the content of the file at
-.IR path ,
-or of standard input if
-.I path
-is
-.BR \- ,
-with one trailing newline removed if there is one, so that a file written
-by
-.B echo
-works.
-The same rule applies as to
-.BR \-\-payload ,
-which cannot be given with it.
 .PP
-A duration is a whole number and one unit: s, m, h or d, as in
-.BR 90m ,
-.B 24h
-or
-.BR 7d .
-A name has at most 256 live links and 1024 live sessions.
-Past the first,
-.B link new
-is refused and says so; past the second, a visitor who confirms a link is
-told to try later, and the link's use is not counted.
-Nothing is ended to make room, but links that are spent or expired and
-sessions that are over do not count.
+Links, and the sessions they start, are good only while the grant in force
+says so: at most seven days after the admin signed it
+.RB ( credentials_until ).
+The admin signs a new grant every day, so this is unseen while the admin
+host runs; a grant that does not arrive ends them.
+A portal lists at most 16 links, and has at most 1024 live sessions; past
+that, a visitor who confirms a link is told to try later, and the link's use
+is not counted.
 .PP
-The payload is yours.
-Whoever makes the link chooses it, blue stores it and hands it back to the
-service on every request of the link's sessions, and blue never interprets
-it.
+The payload is yours: at most 128 bytes of printable ASCII.
+Whoever makes the link chooses it, the grant carries it, and blue hands it
+back to the service on every request of the link's sessions; blue never
+interprets it.
 Put there whatever tells your service who the visitor is or what they may
 do, and read it with your own software.
 It is not in the link, so the visitor never sees it and cannot change it.
-A payload given on the command line with
-.B \-\-payload
-can be seen by every other account on this machine while the command runs;
-.B \-\-payload\-file
-keeps it off the command line.
+The gateway can read it, as it can read the grant: put no secret in it.
 .PP
 A link's identifier and a session's identifier are each 128 random bits,
 written as 32 lower\-case hexadecimal digits, never used twice and unrelated
@@ -434,12 +255,14 @@ You may keep state under them without fear that a later link inherits it.
 A link is
 .B https://\fIname\fB/.portalgun/link?t=\fItoken
 where the token is 43 characters.
-Blue keeps only a hash of the token, so reading blue's state does not give
-a link.
-Blue accepts a link only on the name it was made for, and only while that
-name is a
+Neither the grant nor blue's state holds the token, only its hash, so
+reading them does not give a link.
+Blue accepts a link only on the name the grant lists it under, and only
+while that name is a
 .B link
 portal in its grant.
+Blue counts each use in its own record, by the token's hash, until the
+link's expiry, whatever later grants say: a link used up stays used up.
 .PP
 Opening the link (a GET) shows a confirmation page: a plain form with one
 button.
@@ -638,19 +461,21 @@ The line can only narrow what you sent.
 .SS When a session ends
 Ending a session closes its connections, including WebSockets and answers
 still streaming.
-A session ends by sign\-out, expiry, idleness or revocation, and when the
-same browser confirms another link, which replaces it.
-Revocation, sign\-out and replacement take effect at once.
+A session ends by sign\-out, expiry or idleness, when the same browser
+confirms another link, which replaces it, and when a grant arrives that no
+longer lists its link under its name.
+Sign\-out, replacement and a grant take effect at once.
 Expiry and idleness are found by a pass every fifteen seconds, so a session
 that has run out may keep a connection open that long; a request made in
 that time is still refused.
 .PP
-All of a name's links and sessions end when the admin runs
-.B "portalgun link revoke \-\-all"
-and its grant reaches blue,
-when a grant arrives in which the name is gone or its access, its account or
-its generation number differs from before, and when blue loses its state.
-A name that returns starts with no links.
+All of a name's sessions end when a grant arrives in which the name is
+gone, or its access or its destination differs from when they started.
+A session is not served at or after the grant's
+.BR credentials_until ,
+and is served again if a later grant arrives in time.
+If blue loses its record of links, every link listed before the next grant
+is refused.
 .SS What a service must not take from this
 .IP \(bu 3
 A link identifies whoever holds the address, not a person.
@@ -683,9 +508,8 @@ on a portal whose access holds
 .BR key .
 .SS Keys
 A key is for a program.
-It is a bearer secret of 43 characters, shown once by
-.B key new
-and kept by blue only as a hash.
+It is a bearer secret of 43 characters, made and shown once on the admin
+host, and listed in the grant only as a hash.
 The program carries it as the first segment of the request path:
 .BI https:// portal /\fIkey\fB/\fIroute .
 Blue removes the segment before the service sees the request.
@@ -696,21 +520,18 @@ and the key's payload in
 and never the key.
 A key opens one path, set by the admin, for the methods the admin set, and a
 request body may declare a length up to the largest the admin set.
-A name has at most 64 live keys.
+A portal lists at most 16 keys.
 .PP
-.B \-\-ttl
-may be up to the longest life the admin set for the name.
-Without it, the key lives that long, or until revoked if the admin set none.
-.B key revoke
-ends a key at once; a change by the admin to the name's entry ends its keys.
-Keys are kept in the state directory, as hashes only, and outlive a restart
-of the service.
+A key works while the grant in force lists it: until its expiry, if it has
+one, and at most until the grant's
+.BR credentials_until ,
+seven days after the admin signed it.
+A key the admin ends stops working when the grant without it reaches blue.
+Blue keeps nothing of keys itself.
 A portal whose access is
 .B link+key
 serves browsers by link and programs by key.
 .PP
-The same accounts make keys as make links: the name's account, root and the
-service's own account.
 Bind the service's own tokens to the key's identifier, which is never used
 twice, so that ending the key ends what hangs on it.
 .SS A service on a socket
@@ -962,7 +783,7 @@ Nothing else needs doing; blue tries again by itself.
 .TP
 .I /var/lib/portal\-blue
 The state directory: the keys, the certificates, the grant in force, the
-links and sessions.
+record of the links' uses and the sessions.
 It belongs to the service's account alone, mode 0700.
 Links are kept as hashes, so reading it does not give a link.
 .TP

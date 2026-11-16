@@ -1,6 +1,8 @@
 // Package bluecmd is the portal-blue program (SPEC §9): `setup`,
-// `wildcard-issuer`, `run`, `portals`, and the `link` and `key` commands. It
-// is a package so that tests can run the program in-process.
+// `wildcard-issuer`, `run` and `portals`. It is a package so that tests can
+// run the program in-process. Keys and links are made by the admin and
+// listed in the grant (SPEC §6, "Proposed for phase N"); this program makes
+// none.
 //
 // Nothing it prints repeats an argument, a file's content or what the
 // authority said: errors are mapped to fixed lines. What `portals` prints came
@@ -31,7 +33,6 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/control"
-	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/notify"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -76,9 +77,6 @@ type Options struct {
 	// Caller names each caller of the control socket. Nil means the
 	// kernel (SO_PEERCRED).
 	Caller control.CallerFunc
-	// AccountFile returns the machine's account file. Nil means
-	// /etc/passwd.
-	AccountFile func() ([]byte, error)
 	// ConfirmAfter is blue's Config.ConfirmAfter: how long after serving a
 	// link's confirmation page a confirmation counts. Zero means blue's
 	// default, one second; a test sets it shorter so that it need not wait
@@ -88,8 +86,7 @@ type Options struct {
 
 // MainOptions is MainContext with opts.
 func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	// Only `link new --payload-file -` and `key new --payload-file -` read
-	// standard input.
+	// No command reads standard input.
 	if len(args) == 0 {
 		return usage(stderr)
 	}
@@ -104,10 +101,6 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 		return cmdRun(ctx, opts, args[1:], stderr)
 	case "portals":
 		return cmdPortals(ctx, args[1:], stdout, stderr)
-	case "link":
-		return cmdLink(ctx, args[1:], stdin, stdout, stderr)
-	case "key":
-		return cmdKey(ctx, args[1:], stdin, stdout, stderr)
 	default:
 		return usage(stderr)
 	}
@@ -359,7 +352,6 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		WildcardAuthority: wildAuthority,
 		Log:               logger,
 		Alarm:             alarm,
-		AccountFile:       opts.AccountFile,
 		// Blue's own account, from the process alone: nothing else sets it.
 		OwnUID: uint32(os.Geteuid()),
 		// A test's, to confirm a link without waiting a real second.
@@ -429,68 +421,13 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 // exactly as the service does.
 func ControlHandler(b *blue.Blue) control.Handler { return controlHandler(b) }
 
-// controlHandler answers the control socket's requests: names from the
-// machine's overview, for any caller the socket admits; link-new, link-list,
-// link-revoke and link-revoke-all by blue's one rule of who may manage a
-// name's links, and key-new, key-list, key-revoke and key-revoke-all by its
-// rules of a name's keys, with that caller too.
+// controlHandler answers the control socket's one request: names, from the
+// machine's overview, for any caller the socket admits.
 func controlHandler(b *blue.Blue) control.Handler {
 	return func(c control.Caller, r control.Request) []byte {
 		switch r.Kind {
 		case control.RequestNames:
 			return answer(namesAnswer(b.Overview(), c.UID).Marshal())
-		case control.RequestLinkNew:
-			return linkNewAnswer(b, c, r)
-		case control.RequestLinkList:
-			l, err := b.Links(c.UID, r.Name)
-			if err != nil {
-				return refusalFor(err)
-			}
-			return answer(linkListAnswer(l).Marshal())
-		case control.RequestLinkRevoke:
-			v, err := b.RevokeLink(c.UID, r.Name, link.ID(r.ID))
-			if err != nil {
-				return refusalFor(err)
-			}
-			return answer((&control.LinkRevoked{Revoked: true, Sessions: v.Sessions, Saved: v.Saved}).Marshal())
-		case control.RequestLinkRevokeAll:
-			v, err := b.RevokeLinks(c.UID, r.Name)
-			if err != nil {
-				return refusalFor(err)
-			}
-			return answer((&control.LinkRevoked{Revoked: true, Sessions: v.Sessions, Saved: v.Saved}).Marshal())
-		case control.RequestKeyNew:
-			m, err := b.NewKey(c.UID, r.Name, time.Duration(r.TTL)*time.Second, r.Payload)
-			if err != nil {
-				return keyRefusalFor(err)
-			}
-			exp := int64(0)
-			if !m.Expires.IsZero() {
-				exp = m.Expires.Unix()
-			}
-			return answer((&control.KeyMade{ID: m.ID, Key: m.Key, Expires: exp, Path: m.Path}).Marshal())
-		case control.RequestKeyList:
-			ks, err := b.Keys(c.UID, r.Name)
-			if err != nil {
-				return keyRefusalFor(err)
-			}
-			out := &control.KeyList{Keys: []control.KeyInfo{}}
-			for _, k := range ks {
-				out.Keys = append(out.Keys, control.KeyInfo{ID: k.ID, Made: k.Made, Expires: k.Expires, Payload: k.Payload})
-			}
-			return answer(out.Marshal())
-		case control.RequestKeyRevoke:
-			v, err := revokeOneKey(b, c.UID, r)
-			if err != nil {
-				return keyRefusalFor(err)
-			}
-			return answer(v.Marshal())
-		case control.RequestKeyRevokeAll:
-			v, err := revokeAllKeys(b, c.UID, r)
-			if err != nil {
-				return keyRefusalFor(err)
-			}
-			return answer(v.Marshal())
 		}
 		return nil
 	}
@@ -504,106 +441,6 @@ func answer(b []byte, err error) []byte {
 	return b
 }
 
-// linkOptions are a link-new request's options as blue takes them: whole
-// seconds, and the payload.
-func linkOptions(r control.Request) link.Options {
-	return link.Options{
-		TTL:     time.Duration(r.TTL) * time.Second,
-		Uses:    int(r.Uses),
-		Session: time.Duration(r.Session) * time.Second,
-		Idle:    time.Duration(r.Idle) * time.Second,
-		Payload: r.Payload,
-	}
-}
-
-// linkNewAnswer makes a link and answers with it, or with the refusal that
-// blue's error maps to.
-func linkNewAnswer(b *blue.Blue, c control.Caller, r control.Request) []byte {
-	m, err := b.NewLink(c.UID, r.Name, linkOptions(r))
-	if err != nil {
-		return refusalFor(err)
-	}
-	return answer((&control.LinkMade{ID: m.ID, Link: m.URL, Expires: m.Expires.Unix()}).Marshal())
-}
-
-// refusalFor is the refusal that an error of blue's link requests maps
-// to; an error it does not know gets no answer.
-func refusalFor(err error) []byte {
-	switch {
-	case errors.Is(err, blue.ErrLinkNotAllowed):
-		return refusal(control.ReasonNotAllowed)
-	case errors.Is(err, blue.ErrNotLinkName):
-		return refusal(control.ReasonNotLinkName)
-	case errors.Is(err, blue.ErrLinkNotSaved):
-		return refusal(control.ReasonNotSaved)
-	case errors.Is(err, blue.ErrLinkOptions):
-		return refusal(control.ReasonOptionsNotAllowed)
-	case errors.Is(err, blue.ErrLinksFull):
-		return refusal(control.ReasonTooManyLinks)
-	case errors.Is(err, blue.ErrNoSuchLink):
-		return refusal(control.ReasonNoSuchLink)
-	}
-	return nil
-}
-
-// linkListAnswer is the link-list answer for l: times in seconds since
-// 1970, lifetimes in seconds, and both arrays present even when empty.
-func linkListAnswer(l link.Listing) *control.LinkList {
-	out := &control.LinkList{Links: []control.LinkInfo{}, Sessions: []control.SessionInfo{}}
-	for _, k := range l.Links {
-		out.Links = append(out.Links, control.LinkInfo{
-			ID: string(k.ID), Made: k.Made.Unix(), Expires: k.Expires.Unix(), UsesLeft: k.UsesLeft,
-			Session: int64(k.Session / time.Second), Idle: int64(k.Idle / time.Second),
-		})
-	}
-	for _, s := range l.Sessions {
-		out.Sessions = append(out.Sessions, control.SessionInfo{
-			ID: string(s.ID), Link: string(s.Link), Made: s.Made.Unix(), Expires: s.Expires.Unix(), Last: s.Last.Unix(),
-		})
-	}
-	return out
-}
-
-// revokeOneKey and revokeAllKeys are the only places that call blue's key
-// revocations and turn the result into the answer's count and Saved flag.
-// With blue's present signatures, keys are in memory, so Saved is true.
-func revokeOneKey(b *blue.Blue, uid uint32, r control.Request) (*control.KeysRevoked, error) {
-	done, err := b.RevokeKey(uid, r.Name, r.ID)
-	if err != nil {
-		return nil, err
-	}
-	return &control.KeysRevoked{Revoked: done.Keys, Saved: done.Saved}, nil
-}
-
-func revokeAllKeys(b *blue.Blue, uid uint32, r control.Request) (*control.KeysRevoked, error) {
-	done, err := b.RevokeKeys(uid, r.Name)
-	if err != nil {
-		return nil, err
-	}
-	return &control.KeysRevoked{Revoked: done.Keys, Saved: done.Saved}, nil
-}
-
-// keyRefusalFor is the refusal that an error of blue's key requests maps
-// to, with the reasons the link requests use; an error it does not know
-// gets no answer.
-func keyRefusalFor(err error) []byte {
-	switch {
-	case errors.Is(err, blue.ErrKeyNotAllowed):
-		return refusal(control.ReasonNotAllowed)
-	case errors.Is(err, blue.ErrNotKeyName):
-		return refusal(control.ReasonNotLinkName)
-	case errors.Is(err, blue.ErrKeyNotMade), errors.Is(err, blue.ErrKeyNotSaved):
-		return refusal(control.ReasonNotSaved)
-	case errors.Is(err, blue.ErrKeyOptions):
-		return refusal(control.ReasonOptionsNotAllowed)
-	case errors.Is(err, blue.ErrKeysFull):
-		return refusal(control.ReasonTooManyKeys)
-	case errors.Is(err, blue.ErrNoSuchKey):
-		return refusal(control.ReasonNoSuchKey)
-	}
-	return nil
-}
-
 // showsName says whether `names` tells the caller, an account number, of
 // the name s: every name but a door is shown to everyone; a door only to
 // root, to blue's own account (self) and to the name's account, as blue's
@@ -615,14 +452,6 @@ func showsName(caller, self uint32, s blue.NameState) bool {
 		return true
 	}
 	return caller == 0 || caller == self || (s.HasOwner && s.OwnerUID == caller)
-}
-
-func refusal(reason string) []byte {
-	out, err := (&control.Refusal{Refused: reason}).Marshal()
-	if err != nil {
-		return nil
-	}
-	return out
 }
 
 // namesAnswer is the names answer for the caller, an account number: the
