@@ -14,19 +14,19 @@ portal\-red \- the public host of portalgun
 .B portal\-red
 is the public host of portalgun, the program called red.
 It runs as a service on the one machine that has a public address.
-Each private machine runs a portal (portal\-blue) that dials red and keeps
+Each private machine runs portal\-blue, which dials red and keeps
 one tunnel open.
 When a browser connects, red reads the server name in the TLS handshake and
-pipes the still encrypted bytes to the portal that holds that name.
-A name that no portal holds is dropped.
+pipes the still encrypted bytes to the machine that holds that name.
+A name that no machine holds is dropped.
 Red never ends TLS for a name and never holds a name's certificate.
 .PP
 Red decides nothing.
 Everything it knows arrives by push: the admin host signs the grants and
 the tunnel statement and sends them to red, and red hands each grant down to
-its portal.
-Red cannot alter a grant, and a portal checks the signature itself.
-Red also relays each portal's signed report back to the admin host, which
+its machine.
+Red cannot alter a grant, and a machine checks the signature itself.
+Red also relays each machine's signed report back to the admin host, which
 reads it with
 .BR "portalgun status" .
 The operator runs no command on red in daily use.
@@ -71,7 +71,7 @@ verified before the wildcard is granted.
 Each challenge name is answered as the apex of a zone of its own: NS with
 .BI tunnel. zone ,
 SOA with the zone's SOA, TXT with the values held for a wildcard a connected
-portal's grant holds (for any other label, an empty answer), and any other
+machine's grant holds (for any other label, an empty answer), and any other
 question with an empty answer that carries the SOA.
 Every other name is refused.
 There is no default, and the unspecified address is refused: a local

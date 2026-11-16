@@ -1,7 +1,7 @@
 .TH PORTAL-BLUE 1 "2026-11-12" "portalgun" "User Commands"
 .nh
 .SH NAME
-portal\-blue \- the private machine's portal for portalgun
+portal\-blue \- the private machine's program for portalgun
 .SH SYNOPSIS
 .nf
 .B portal\-blue init \fIinvite\fB \-\-agree\-tos [\-\-state \fIdir\fB]
@@ -30,7 +30,7 @@ portal\-blue \- the private machine's portal for portalgun
 .fi
 .SH DESCRIPTION
 .B portal\-blue
-is the portal that runs on a private machine.
+is the program that runs on a private machine.
 The service
 .RB ( "portal\-blue run" )
 dials the public host (red) over TLS on port 443 and keeps one tunnel open.
@@ -64,7 +64,7 @@ and
 commands work for the account that owns the name, and for root and the
 service's own account.
 .B map
-works for the account of the portal's wildcard alone, and
+works for the account of the machine's wildcard alone, and
 .B unmap
 for that account, root and the service's own account.
 .PP
@@ -83,7 +83,7 @@ It is accepted by every command except
 .SH COMMANDS
 .TP
 .B init \fIinvite\fB \-\-agree\-tos
-Makes the portal's keys and a certificate account, and prints the pairing
+Makes the machine's keys and a certificate account, and prints the pairing
 string on standard output.
 Take the string to the admin host and give it to
 .BR "portalgun blue add" .
@@ -113,9 +113,9 @@ authority whose directory does not give one.
 .TP
 .B wildcard\-authority (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos
 Opens a second certificate account, at a second certificate authority, for
-the portal's wildcard certificate, and prints on standard output one line,
+the machine's wildcard certificate, and prints on standard output one line,
 .BR portalgun\-account. \fI...\fR,
-that carries the portal's key, the authority's name in CAA records and the
+that carries the machine's key, the authority's name in CAA records and the
 account's address.
 See
 .B A SECOND AUTHORITY FOR THE WILDCARD
@@ -257,7 +257,7 @@ Asks the admin for a name.
 It is described under ASKING FOR A NAME.
 .TP
 .B map \fIrandom\-name port
-Serves a random name of the portal's wildcard on a port, and
+Serves a random name of the machine's wildcard on a port, and
 .B unmap \fIrandom\-name
 stops serving it.
 They are described under RANDOM NAMES.
@@ -809,10 +809,10 @@ long as it is served: see
 .BR "THE OWNER OF A PORT" .
 The port must be from 1024 to 65535.
 .PP
-The name must be one label directly under this portal's zone, and not
-reserved, not the label of the portal's wildcard and not a name the portal
+The name must be one label directly under this machine's zone, and not
+reserved, not the label of the machine's wildcard and not a name the machine
 already holds.
-The account of the portal's wildcard may also ask for a fixed name under it,
+The account of the machine's wildcard may also ask for a fixed name under it,
 one label directly under the wildcard's label, such as
 .BR new.apps.example.test ;
 no other account may.
@@ -853,10 +853,10 @@ name it can make links with
 .BR "link new" .
 A request the admin does not want is left alone or dismissed, and lapses.
 .SH A SECOND AUTHORITY FOR THE WILDCARD
-A portal has one certificate authority and one account there, chosen at
+A machine has one certificate authority and one account there, chosen at
 .BR init ,
 for example the staging service.
-The admin may have the portal's wildcard certificate, and that alone, come
+The admin may have the machine's wildcard certificate, and that alone, come
 from a second authority, such as the production service, so that a door
 name under a wildcard of its own has a certificate every browser trusts.
 Every other name keeps the first authority and the first account, and
@@ -884,7 +884,7 @@ When the grant names another account than before, the certificate in hand
 is served until the newly named account's is obtained, and is never
 renewed under the old one.
 .SH RANDOM NAMES
-A portal with a wildcard, such as
+A machine with a wildcard, such as
 .BR *.apps.example.test ,
 may be granted random names under it, each sixteen characters long, with a
 block of ports.
@@ -902,7 +902,7 @@ which its own service takes connections, by the port rule of
 .BR register :
 blue connects to 127.0.0.1 on the port and sends nothing, and the socket
 that takes the connection must be that account's.
-A port that another name of the portal leads to is refused.
+A port that another name of the machine leads to is refused.
 Several random names may be mapped to one port.
 A random name is always
 .BR open .

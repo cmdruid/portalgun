@@ -200,7 +200,7 @@ account.
 It prints the old and the new binary's SHA\-256, how long after the restart
 the service answered (it was down for at most that long), and whether red's
 state holds the tunnel key the registry records.
-The blue portals reconnect by themselves.
+The machines reconnect by themselves.
 If the new binary does not answer, the old one is put back and restarted,
 and the command fails.
 If the host's units or firewall rules are not the ones this version of
@@ -236,20 +236,20 @@ It refuses while blues are still recorded under it.
 .SS Private machines
 .TP
 .B blue add \fIblue\fB \-\-red \fIred\fB \-\-pair \fIstring
-Adds a private machine's portal under a red, from the pairing string that
+Adds a private machine under a red, from the pairing string that
 .B "portal\-blue init"
 printed, and pushes.
 It refuses a pairing string in a format it does not read, one with a bad
 field, and a name that already exists.
 .TP
 .B blue rm \fIblue
-Removes the portal and its names.
+Removes the machine and its names.
 For each active name it prints the CAA record to remove from DNS, says a new
 backup of the admin directory is due, and pushes.
 .TP
 .B blue list
 Prints one line for each blue, the fields separated by tabs: its name, red,
-portal key, certificate authority and account address.
+key, certificate authority and account address.
 A blue whose wildcard has an authority of its own has a last field, the word
 .B wildcard
 and that authority and account address.
@@ -259,7 +259,7 @@ Records that the blue's wildcard is issued by a second certificate authority
 under a second account, from the line
 .B "portal\-blue wildcard\-authority"
 printed.
-It refuses a line that is not read, one whose portal key is not the blue's, an
+It refuses a line that is not read, one whose key is not the blue's, an
 account address that is any blue's account already (first or wildcard's), and
 any change while the blue holds a wildcard: remove the wildcard first, set the
 account, then add the wildcard, so that its CAA record names the account from
@@ -485,7 +485,7 @@ followed by
 .BR "(needs an account: remove and add again with \-\-account)" ;
 no grant is signed until it is fixed.
 .SS Modes
-A name has one of four modes, which say what the portal checks before a
+A name has one of four modes, which say what the machine checks before a
 request reaches the service:
 .TP
 .B open
@@ -521,10 +521,10 @@ does not.
 .PP
 A key is made on the private machine by the name's account, with
 .BR "portal\-blue key new" ,
-and shown once; the portal keeps only a hash.
+and shown once; the machine keeps only a hash.
 A client carries it as the first segment of the path:
 .BI https:// name / key route\fR.
-The portal looks the key up among the keys of that name, removes it from the
+The machine looks the key up among the keys of that name, removes it from the
 path, and tells the service the key's identifier, in a header, never the key.
 It removes the
 .B Referer
@@ -624,7 +624,7 @@ certificates, which a certificate for the name itself would not.
 Ends every link and every session of a
 .B link
 name, by raising the name's generation number and pushing at once.
-They end when the portal receives the grant.
+They end when the machine receives the grant.
 A single link is ended on the private machine, by
 .BR "portal\-blue link revoke" .
 It refuses a name that has no
@@ -636,7 +636,7 @@ Ends every key of a name that has
 .BR key ,
 by raising the name's key generation, separate from its link generation, and
 pushing at once.
-They end when the portal receives the grant.
+They end when the machine receives the grant.
 It does not end the name's links.
 A single key is ended on the private machine, by
 .BR "portal\-blue key revoke" .
@@ -646,7 +646,7 @@ It refuses a name that has no
 .TP
 .B push [\fIred\fB]
 Signs and sends the grants and tunnel statement to one red, or to each.
-It reports each red's verdict: accepted, with any portal that red left out
+It reports each red's verdict: accepted, with any machine that red left out
 and why, or pending with the cause.
 .TP
 .B push \-\-reset\-clock
@@ -668,9 +668,9 @@ Otherwise it signs and sends nothing and exits with status 1.
 .SS Requests
 .TP
 .B request list [\fIred\fB]
-Reads back each portal's newest report and prints one line for each pending
+Reads back each machine's newest report and prints one line for each pending
 request for a name that has not been dismissed.
-The fields are separated by tabs: the portal, the request's identifier, the
+The fields are separated by tabs: the machine, the request's identifier, the
 name, the port, the mode, the account as
 .IR account : number
 and
@@ -699,10 +699,10 @@ It first prints one line with what it approves, the name, the port, the
 mode, the account and its number, and then does what
 .B name add
 does with those values and prints what it prints.
-It goes on only from the portal's newest report, read from red at that
+It goes on only from the machine's newest report, read from red at that
 moment and no more than an hour old.
-It refuses a portal that is not registered, a red that cannot be read back
-just then, a report that is not the portal's newest or is more than an hour
+It refuses a machine that is not registered, a red that cannot be read back
+just then, a report that is not the machine's newest or is more than an hour
 old, a request the report does not hold, a request that
 .B request list
 has not shown, one whose identifier was used before for another request,
@@ -718,11 +718,11 @@ and exits with status 1.
 .SS Watching
 .TP
 .B status [\fIred\fB]
-Reads back from red what each portal last reported and prints it: whether
-red says the portal is connected and when it last was, the newest report's
-times, which grant and tunnel statement the portal holds and whether the
+Reads back from red what each machine last reported and prints it: whether
+red says the machine is connected and when it last was, the newest report's
+times, which grant and tunnel statement the machine holds and whether the
 registry issued them, the counts of refusals, displacements and alarms,
-each certificate's expiry, each name the portal serves with its destination,
+each certificate's expiry, each name the machine serves with its destination,
 written
 .BI "port " N
 or
@@ -740,7 +740,7 @@ Prints one line for each thing that needs attention, or
 .B nothing needs attention
 and exits with status 0.
 It looks at pushes that are pending or refused, grants past half their life,
-reports that are missing, old or not the portal's, portals that have been
+reports that are missing, old or not the machine's, machines that have been
 disconnected for more than three days, certificates near their end, and the
 DNS records of the zone and of each active name.
 For an active wildcard these are the CAA records at its label and the

@@ -164,7 +164,7 @@ set-id or sticky bit; socket closed to blue.
   `portal-blue-sock` and the mount unit of `/run/portal-blue-sockets`
   (still mounted), and says so. `--remove --purge` removes those too: the
   mount unit (and the mount), the group, the account and the state. After removing it, delete the
-  portal on the admin host with `portalgun blue rm`.
+  machine on the admin host with `portalgun blue rm`.
 - Admin host: `./install-admin.sh --remove` disables the timers and removes
   the units and the binary. It leaves `/var/lib/portalgun` (the registry and
   keys) and the notify program.

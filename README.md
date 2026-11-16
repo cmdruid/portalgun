@@ -52,12 +52,12 @@ browser ══TLS══▶ portal-red ◀══outbound, 443══ portal-blue �
 
 | Piece | Where | Job |
 |---|---|---|
-| `portalgun` | a machine you trust | Portals, names, access modes, who owns each name, the audit record |
+| `portalgun` | a machine you trust | Machines, names, access modes, who owns each name, the audit record |
 | `portal-red` | a rented public host | Reads the name a connection asks for and pipes the encrypted bytes to the right private machine |
 | `portal-blue` | each private machine | Dials out, ends TLS, holds the certificates, applies the access mode, makes magic links for the services that own a name, forwards to a local port |
 
 Neither end of the tunnel can administer anything: a compromised public host
-or private machine cannot create names or enrol portals, and the admin machine
+or private machine cannot create names or enrol machines, and the admin machine
 never accepts a connection from either. The public host never sees traffic
 in the clear and holds no key that could read it.
 
