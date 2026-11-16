@@ -58,7 +58,7 @@ esac
 [ -f "$ENV_FILE" ] || not_ready "$ENV_FILE does not exist; copy real.env.example to real.env and fill it in"
 # shellcheck disable=SC1090
 . "$ENV_FILE"
-for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL WILD_ACCOUNT WILD_FIXED_NAME WILD_FIXED_NAME_B WILD_FIXED_PORT; do
+for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL WILD_FIXED_NAME WILD_FIXED_NAME_B WILD_FIXED_PORT; do
 	[ -n "${!v:-}" ] || not_ready "$v is not set in $ENV_FILE"
 done
 CONNECT_IP=${CONNECT_IP:-}
@@ -140,11 +140,8 @@ in_list "$WILD" || not_ready "$WILD is not in list; add and verify it first"
 
 if [ "$MODE" = prepare ]; then
 	step "the test service on the private machine"
-	jail "set -e
-id $WILD_ACCOUNT >/dev/null 2>&1 || { echo 'no account $WILD_ACCOUNT here' >&2; exit 1; }
-usermod -aG portal-blue $WILD_ACCOUNT
-systemctl is-active --quiet $FIXED_UNIT.service || systemd-run --quiet --unit $FIXED_UNIT -p User=$WILD_ACCOUNT -p Restart=always $HELLO --port $WILD_FIXED_PORT"
-	ok "the test service runs as $WILD_ACCOUNT on $WILD_FIXED_PORT"
+	jail "systemctl is-active --quiet $FIXED_UNIT.service || systemd-run --quiet --unit $FIXED_UNIT -p DynamicUser=yes -p Restart=always $HELLO --port $WILD_FIXED_PORT"
+	ok "the test service listens on $WILD_FIXED_PORT"
 
 	step "the chosen names"
 	for n in "$WILD_FIXED_NAME" "$WILD_FIXED_NAME_B"; do

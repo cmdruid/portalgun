@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -78,7 +77,6 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
-	me := os.Getuid()
 
 	// Step 1. Two authorities, the three programs, a static name.
 	// Proves SPEC §6 ("The consumer's certificate"): the two authorities are distinct, each with its own issuing root.
@@ -105,10 +103,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
-	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	blueState := filepath.Join(tmp, "blue")
 	dns := &records{}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{dns}, Transport: &receiver{spool: spool}}
 	must := func(want int, args ...string) string {
@@ -182,7 +177,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
+		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -210,7 +205,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	// Step 2: the second account is recorded before the wildcard is added.
 	// Proves SPEC §6 ("The consumer's certificate"): `machine issuer-account` records the line, and the wildcard's CAA record then names the second authority and the second account, not the first.
 	must(0, "machine", "issuer-account", "private", line)
-	out = must(0, "machine", "wildcard", "private", "--label", label, "--account", "svc:"+strconv.Itoa(me))
+	out = must(0, "machine", "wildcard", "private", "--label", label)
 	wildCAA, wildLine := caaValue(out, wildBase)
 	t.Logf("printed CAA record: %s", wildLine)
 	secondAccount := accountURI.FindStringSubmatch(wildCAA)

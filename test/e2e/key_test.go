@@ -13,14 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/hello"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/redcmd"
@@ -91,8 +89,7 @@ func adminSplit(ctx context.Context, env admin.Env, args ...string) (int, string
 // the one fixed refusal and the service hears nothing of it; revoking one
 // key, and every key, ends them.
 func TestKeyEndToEnd(t *testing.T) {
-	me := os.Getuid()
-	if me == 0 {
+	if os.Getuid() == 0 {
 		t.Skip("the socket's owner must not be root")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -114,10 +111,7 @@ func TestKeyEndToEnd(t *testing.T) {
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
-	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	blueState := filepath.Join(tmp, "blue")
 	far := &receiver{spool: spool}
 	dns := &records{}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{dns}, Transport: far}
@@ -132,21 +126,9 @@ func TestKeyEndToEnd(t *testing.T) {
 		return out.String()
 	}
 
-	var playing atomic.Int64
-	playing.Store(-1)
-	opts := bluecmd.Options{
-		Caller: func(c *net.UnixConn) (control.Caller, bool) {
-			if v := playing.Load(); v >= 0 {
-				return control.Caller{UID: uint32(v)}, true
-			}
-			return control.PeerCaller(c)
-		},
-		ConfirmAfter: quickConfirm,
-	}
-	portalBlue := func(as int64, args ...string) (int, string, string) {
+	opts := bluecmd.Options{ConfirmAfter: quickConfirm}
+	portalBlue := func(args ...string) (int, string, string) {
 		t.Helper()
-		playing.Store(as)
-		defer playing.Store(-1)
 		var out, errs bytes.Buffer
 		code := bluecmd.MainOptions(ctx, opts, args, strings.NewReader(""), &out, &errs)
 		return code, out.String(), errs.String()
@@ -192,7 +174,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
@@ -202,12 +184,12 @@ func TestKeyEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
 	// The wildcard, with its records published as the operator does.
-	out = must(0, "machine", "wildcard", "private", "--label", "keys", "--account", "svc:"+strconv.Itoa(me))
+	out = must(0, "machine", "wildcard", "private", "--label", "keys")
 	const caaPrefix = "keys.example.test. CAA 0 issue "
 	caa := ""
 	for _, line := range strings.Split(out, "\n") {
@@ -398,15 +380,10 @@ func TestKeyEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Proves SPEC §6 ("Proposed for phase K"): `portal-blue portals` shows the unlisted portal to its account with its destination and access.
-	code, nout, nerr := portalBlue(int64(me), "portals", "--control", socket)
-	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+`\s+key\s+`+strconv.Itoa(svcPort)+`\s.*\sunlisted$`).MatchString(nout) {
-		t.Fatalf("portal-blue portals as the name's account: exit %d, %q, %q", code, nout, nerr)
-	}
-	// Proves SPEC §6 ("Proposed for phase K"): unlisted portals are left out of the list for other accounts.
-	if code, nout, _ = portalBlue(bystanderUID, "portals", "--control", socket); code != 0 || strings.Contains(nout, door) {
-		t.Fatalf("portal-blue portals as another account: exit %d, %q", code, nout)
-	}
+	// Proves SPEC §6 ("Proposed for phase N"): what the machine serves is read with `portalgun status`: the unlisted portal and its port.
+	testutil.Eventually(t, 60*time.Second, "status to show the unlisted portal and its port", func() bool {
+		return strings.Contains(must(0, "status"), "serves "+door+": port "+strconv.Itoa(svcPort))
+	})
 
 	// Proves SPEC §6 ("Proposed for phase K"): port 80 answers a key's address with 403 and no Location: the key is never redirected, never sent in clear.
 	{

@@ -16,8 +16,8 @@
 #                                       the test service, remove the socket
 #
 # The wildcard is the operator's (see real-wild.sh): it was added and verified
-# with `portalgun machine wildcard ...` before this script runs, and its
-# account WILD_ACCOUNT exists on the private machine. The script never adds the
+# with `portalgun machine wildcard ...` before this script runs, and the account
+# SERVICE_ACCOUNT, which runs the test service, exists on the private machine. The script never adds the
 # wildcard and never touches DNS. The unlisted portal it opens is under the wildcard's
 # certificate, so it needs no record of its own. It reaches the private machine
 # over SSH as a login that may use sudo there. It never prints a key: the key is
@@ -79,17 +79,17 @@ esac
 [ -f "$ENV_FILE" ] || not_ready "$ENV_FILE does not exist; copy real.env.example to real.env and fill it in"
 # shellcheck disable=SC1090
 . "$ENV_FILE"
-for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL WILD_ACCOUNT KEY_SOCKET KEY_ROUTE; do
+for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL SERVICE_ACCOUNT KEY_SOCKET KEY_ROUTE; do
 	[ -n "${!v:-}" ] || not_ready "$v is not set in $ENV_FILE"
 done
 CONNECT_IP=${CONNECT_IP:-}
-KEY_BYSTANDER=${KEY_BYSTANDER:-pg-bystander}
+KEY_BYSTANDER=${KEY_BYSTANDER:-nobody}
 [ -f "$CA_ROOT" ] || not_ready "CA_ROOT names no file: $CA_ROOT"
 read -r -a PG <<<"$PORTALGUN"
 command -v "${PG[0]}" >/dev/null 2>&1 || not_ready "PORTALGUN names no program: ${PG[0]}"
 command -v curl >/dev/null 2>&1 || not_ready "curl is not installed"
 case "$KEY_ROUTE" in /*) ;; *) not_ready "KEY_ROUTE must start with /" ;; esac
-[ "$KEY_BYSTANDER" != "$WILD_ACCOUNT" ] || not_ready "KEY_BYSTANDER must not be WILD_ACCOUNT"
+[ "$KEY_BYSTANDER" != "$SERVICE_ACCOUNT" ] || not_ready "KEY_BYSTANDER must not be SERVICE_ACCOUNT"
 
 SUFFIX=".$WILD_LABEL.$ZONE"
 # The socket lives in a directory of the service's own (deploy/README.md, "A
@@ -98,7 +98,6 @@ SOCKDIR=/run/$KEY_SOCKET
 SOCKPATH=$SOCKDIR/$KEY_SOCKET.sock
 SOCKGROUP=$KEY_SOCKET-sock
 UNIT=pg-key-hello
-BLUE=/usr/local/bin/portal-blue
 HELLO=/usr/local/bin/portal-hello
 
 portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
@@ -116,18 +115,6 @@ jail() {
 	*) ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(sq "$1")" ;;
 	esac
 }
-# as ACCOUNT ARGS...: run portal-blue on the private machine as that account;
-# each argument reaches it as one argument.
-# Prints standard output and standard error together, then "exit=N".
-as() {
-	local who=$1 cmd a
-	shift
-	cmd="sudo -u $(sq "$who") $(sq "$BLUE")"
-	for a in "$@"; do
-		cmd+=" $(sq "$a")"
-	done
-	jail "$cmd 2>&1; echo exit=\$?"
-}
 # door: the unlisted portal's name, from list: the line marked unlisted, of
 # this machine, access key, on this socket, under the wildcard. Prints nothing if there is none;
 # fails if list fails. The listing is read whole first: no pipe is cut
@@ -136,7 +123,7 @@ door() {
 	local list
 	list=$(portalgun list) || { echo "smoke: list failed" >&2; return 1; }
 	awk -F'\t' -v blue="$BLUE_NAME" -v sock="socket $SOCKPATH" -v suf="$SUFFIX" '
-		$7 == "unlisted" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
+		$6 == "unlisted" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
 }
 # wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
 wait_for() {
@@ -181,7 +168,7 @@ if [ "$MODE" = remove ]; then
 	step "stop the test service and remove the socket"
 	stop_unit "$UNIT"
 	jail "rm -f $SOCKPATH"
-	ok "keys revoked, portal closed, test service stopped, $SOCKPATH removed; $SOCKDIR, the group $SOCKGROUP and portal-blue's membership stay (remove them by hand: rmdir $SOCKDIR; groupdel $SOCKGROUP; systemctl restart portal-blue), and so does $KEY_BYSTANDER"
+	ok "keys revoked, portal closed, test service stopped, $SOCKPATH removed; $SOCKDIR, the group $SOCKGROUP and portal-blue's membership stay (remove them by hand: rmdir $SOCKDIR; groupdel $SOCKGROUP; systemctl restart portal-blue)"
 	PASSED=yes
 	exit 0
 fi
@@ -196,28 +183,28 @@ if [ "$MODE" = prepare ]; then
 	stop_unit "$UNIT"
 	out=$(jail "set -eu
 id portal-blue >/dev/null 2>&1 || { echo 'no account portal-blue here: install blue first' >&2; exit 1; }
-id $WILD_ACCOUNT >/dev/null 2>&1 || { echo 'no account $WILD_ACCOUNT here' >&2; exit 1; }
+id $SERVICE_ACCOUNT >/dev/null 2>&1 || { echo 'no account $SERVICE_ACCOUNT here' >&2; exit 1; }
 getent group $SOCKGROUP >/dev/null 2>&1 || groupadd --system $SOCKGROUP
 changed=no
 if ! id -nG portal-blue | tr ' ' '\n' | grep -qx $SOCKGROUP; then usermod -aG $SOCKGROUP portal-blue; changed=yes; fi
 if [ \$changed = yes ] && systemctl is-active --quiet portal-blue.service; then systemctl restart portal-blue.service; echo restarted; fi
-install -d -o $WILD_ACCOUNT -g $SOCKGROUP -m 0750 $SOCKDIR
+install -d -o $SERVICE_ACCOUNT -g $SOCKGROUP -m 0750 $SOCKDIR
 echo members=\$(getent group $SOCKGROUP | cut -d: -f4)
 stat -c 'dir=%U:%G:%a' $SOCKDIR
 sudo -u portal-blue test -x $SOCKDIR && echo searchable")
 	case "$out" in *"members=portal-blue"$'\n'*) ;; *) fail "the group $SOCKGROUP must have no member but portal-blue: $out" ;; esac
-	case "$out" in *"dir=$WILD_ACCOUNT:$SOCKGROUP:750"*) ;; *) fail "$SOCKDIR is not $WILD_ACCOUNT:$SOCKGROUP mode 750: $out" ;; esac
+	case "$out" in *"dir=$SERVICE_ACCOUNT:$SOCKGROUP:750"*) ;; *) fail "$SOCKDIR is not $SERVICE_ACCOUNT:$SOCKGROUP mode 750: $out" ;; esac
 	case "$out" in *searchable*) ;; *) fail "portal-blue cannot search $SOCKDIR (it has a new group only after a restart): $out" ;; esac
-	case "$out" in *restarted*) ok "portal-blue joined $SOCKGROUP and was restarted; $SOCKDIR is $WILD_ACCOUNT:$SOCKGROUP 750" ;; *) ok "$SOCKGROUP has portal-blue and no one else; $SOCKDIR is $WILD_ACCOUNT:$SOCKGROUP 750" ;; esac
+	case "$out" in *restarted*) ok "portal-blue joined $SOCKGROUP and was restarted; $SOCKDIR is $SERVICE_ACCOUNT:$SOCKGROUP 750" ;; *) ok "$SOCKGROUP has portal-blue and no one else; $SOCKDIR is $SERVICE_ACCOUNT:$SOCKGROUP 750" ;; esac
 
 	step "the test service on the socket"
-	jail "id $KEY_BYSTANDER >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin $KEY_BYSTANDER
+	jail "id $KEY_BYSTANDER >/dev/null 2>&1 || { echo 'no account $KEY_BYSTANDER here' >&2; exit 1; }
 rm -f $SOCKPATH"
-	start_unit "$UNIT" "$WILD_ACCOUNT"
+	start_unit "$UNIT" "$SERVICE_ACCOUNT"
 	wait_for 20 "the socket made" socket_is_there
 	out=$(jail "stat -c '%U:%G:%a' $SOCKPATH; sudo -u portal-blue test -w $SOCKPATH && echo writable")
-	case "$out" in "$WILD_ACCOUNT:$SOCKGROUP:660"$'\n'writable) ;; *) fail "the socket is $out, want $WILD_ACCOUNT:$SOCKGROUP:660 and writable by portal-blue" ;; esac
-	ok "$SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660, writable by portal-blue; $KEY_BYSTANDER exists"
+	case "$out" in "$SERVICE_ACCOUNT:$SOCKGROUP:660"$'\n'writable) ;; *) fail "the socket is $out, want $SERVICE_ACCOUNT:$SOCKGROUP:660 and writable by portal-blue" ;; esac
+	ok "$SOCKPATH is $SERVICE_ACCOUNT:$SOCKGROUP:660, writable by portal-blue"
 
 	step "the unlisted portal"
 	DOOR=$(door)
@@ -231,13 +218,6 @@ rm -f $SOCKPATH"
 		[ -n "$DOOR" ] || { printf '%s\n' "$out" >&2; fail "open printed no unlisted portal that list shows"; }
 		ok "the unlisted portal $DOOR opened and pushed"
 	fi
-	served() {
-		local o
-		o=$(as "$WILD_ACCOUNT" portals)
-		grep -Eq "^$DOOR[[:space:]]+key[[:space:]]+socket $SOCKPATH[[:space:]]+yes.*[[:space:]]unlisted$" <<<"$o"
-	}
-	wait_for 180 "the portal shown as served by portal-blue portals" served
-	ok "portal-blue portals shows $DOOR served"
 	path_ok() { path_word ok; }
 	wait_for 180 "portalgun status saying path ok" path_ok
 	PASSED=yes
@@ -303,9 +283,9 @@ refused() {
 step "the portal answers, and the socket's path passes"
 fixed_up() { req GET "$URL/"; [ "$HTTP_CODE" = 404 ]; }
 wait_for 120 "the portal answering 404 to a request with no key" fixed_up
-[ "$(jail "stat -c '%U:%G:%a' $SOCKPATH")" = "$WILD_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is not $WILD_ACCOUNT:$SOCKGROUP:660; run --prepare"
+[ "$(jail "stat -c '%U:%G:%a' $SOCKPATH")" = "$SERVICE_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is not $SERVICE_ACCOUNT:$SOCKGROUP:660; run --prepare"
 path_word ok || fail "portalgun status does not say path ok for $SOCKPATH; run --prepare"
-ok "$DOOR answers 404 with no key; $SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660 and its path is ok"
+ok "$DOOR answers 404 with no key; $SOCKPATH is $SERVICE_ACCOUNT:$SOCKGROUP:660 and its path is ok"
 
 step "a) key new, on the admin host"
 mkkey
@@ -363,7 +343,7 @@ jail "chown $KEY_BYSTANDER $SOCKDIR"
 before=$(echo_count)
 req GET "$URL/$KEY$KEY_ROUTE"
 code=$HTTP_CODE
-jail "chown $WILD_ACCOUNT $SOCKDIR"
+jail "chown $SERVICE_ACCOUNT $SOCKDIR"
 [ "$code" = 502 ] || fail "status $code with $SOCKDIR the bystander's, want 502"
 [ "$(echo_count)" = "$before" ] || fail "the service heard a request through a directory of another account"
 owner_word() { path_word "directory owner" || portalgun status | grep -qF "serves $DOOR: socket $SOCKPATH, path ok, last connection directory owner"; }

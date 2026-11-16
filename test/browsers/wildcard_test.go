@@ -61,7 +61,7 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 	linkFixed := serve(gate, fixed)
 	fixedPort := strconv.Itoa(fixed)
 
-	out := must(0, "machine", "wildcard", "private", "--label", wildLabel, "--account", "svc:"+strconv.Itoa(svcUID))
+	out := must(0, "machine", "wildcard", "private", "--label", wildLabel)
 	prefix := wildBase + ". CAA 0 issue "
 	var caaValue string
 	for _, line := range strings.Split(out, "\n") {

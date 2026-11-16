@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # The smoke script for magic links on real machines (plan step B8): the
 # commands an operator types, with links made on the admin host by `portalgun
-# link new`, and a service run by an account made for the test on the private
-# machine. See README.md and real.env.example.
+# link new`, and a test service run on the private machine. See README.md and
+# real.env.example.
 #
-#   test/smoke/real-links.sh --prepare   make the accounts and the test service,
-#                                        open the owner's portal and a sibling,
-#                                        and print the DNS records to publish
+#   test/smoke/real-links.sh --prepare   start the test service, open the link
+#                                        portal and a sibling, and print the
+#                                        DNS records to publish
 #   test/smoke/real-links.sh             verify the names, then make, use and
 #                                        end links
-#   test/smoke/real-links.sh --remove    remove the names, the accounts and the
-#                                        test service again
+#   test/smoke/real-links.sh --remove    remove the names and the test service
+#                                        again
 #
 # It assumes the public host is recorded and the machine paired and running the
 # build under test. It reaches the private machine over SSH as a login that may
@@ -67,23 +67,12 @@ command -v curl >/dev/null 2>&1 || not_ready "curl is not installed"
 
 LINK_LABEL=${LINK_NAME%."$ZONE"}
 SIBLING_LABEL=${SIBLING_NAME%."$ZONE"}
-OWNER=pg-owner
-BYSTANDER=pg-bystander
-OUTSIDER=pg-outsider
-UNIT=pg-owner-hello
-BLUE=/usr/local/bin/portal-blue
+UNIT=pg-link-hello
 HELLO=/usr/local/bin/portal-hello
 
 portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
 # jail COMMAND: run one shell command on the private machine, as root.
 jail() { ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(printf '%q' "$1")"; }
-# as ACCOUNT ARGS...: run portal-blue on the private machine as that account.
-# Prints standard output and standard error together, then "exit=N".
-as() {
-	local who=$1
-	shift
-	jail "sudo -u $who $BLUE $* 2>&1; echo exit=\$?"
-}
 CURL=(curl --silent --show-error --max-time 15 --cacert "$CA_ROOT")
 if [ -n "$CONNECT_IP" ]; then
 	CURL+=(--resolve "$LINK_NAME:443:$CONNECT_IP" --resolve "$SIBLING_NAME:443:$CONNECT_IP")
@@ -120,33 +109,20 @@ if [ "$MODE" = remove ]; then
 	for n in "$LINK_NAME" "$SIBLING_NAME"; do
 		portalgun close "$n" || echo "smoke: close $n did not succeed (it may not exist)" >&2
 	done
-	step "remove the accounts and the test service"
-	jail "systemctl stop $UNIT.service 2>/dev/null || true; systemctl reset-failed $UNIT.service 2>/dev/null || true
-for a in $OWNER $BYSTANDER $OUTSIDER; do if id \$a >/dev/null 2>&1; then userdel \$a; fi; done"
-	ok "names, accounts and test service removed; delete the names' DNS records"
+	step "remove the test service"
+	jail "systemctl stop $UNIT.service 2>/dev/null || true; systemctl reset-failed $UNIT.service 2>/dev/null || true"
+	ok "names and test service removed; delete the names' DNS records"
 	PASSED=yes
 	exit 0
 fi
 
 if [ "$MODE" = prepare ]; then
-	step "accounts and the test service on the private machine"
-	jail "set -e
-for a in $OWNER $BYSTANDER $OUTSIDER; do id \$a >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin \$a; done
-usermod -aG portal-blue $BYSTANDER
-systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p User=$OWNER -p Restart=always $HELLO --port $LINK_PORT"
-	owner_uid=$(jail "id -u $OWNER")
-	ok "accounts made; the owner's number is $owner_uid; its service listens on $LINK_PORT"
+	step "the test service on the private machine"
+	jail "systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p DynamicUser=yes -p Restart=always $HELLO --port $LINK_PORT"
+	ok "the test service listens on $LINK_PORT"
 
-	step "an account outside the group cannot reach the socket"
-	out=$(as "$OUTSIDER" portals)
-	case "$out" in *"cannot be reached"*"exit=1"*) ok "outside the group: the socket cannot be reached" ;; *) fail "got: $out" ;; esac
-
-	step "a member of the group may use the control socket"
-	out=$(as "$BYSTANDER" portals)
-	case "$out" in *"exit=0"*) ok "a member of the group is answered" ;; *) fail "got: $out" ;; esac
-
-	step "open the owner's portal and the sibling portal"
-	portalgun open --on "$BLUE_NAME" --name "$LINK_LABEL" --to "port:$LINK_PORT" --access link --account "$OWNER:$owner_uid"
+	step "open the link portal and the sibling portal"
+	portalgun open --on "$BLUE_NAME" --name "$LINK_LABEL" --to "port:$LINK_PORT" --access link
 	portalgun open --on "$BLUE_NAME" --name "$SIBLING_LABEL" --to "port:$SIBLING_PORT" --access public || true
 	PASSED=notready
 	echo "smoke: publish the DNS records printed above, then run real-links.sh" >&2

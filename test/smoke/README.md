@@ -13,8 +13,3 @@ the test certificate authority and its DNS, a DNS-over-HTTPS resolver with a "pu
 file, a fake `ssh` that runs `portal-red receive`, and a local web service on loopback.
 Later steps replace them with real SSH and the locked account, a public resolver, the
 authority's staging service, and real browsers; the operator's commands do not change.
-
-`mixed.sh <dir>` is not run by `make`: it runs this tree's `portalgun` against a previous build's
-`portal-red` and `portal-blue` (in `<dir>`, driven with their own command words), then replaces
-the gateway and the machine in upgrade order, and checks that a portal needing grant format 2 is
-refused with the right sentence until both read it. `MIXED_LOGS=<dir>` keeps the logs.

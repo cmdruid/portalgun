@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -52,10 +51,7 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
-	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	blueState := filepath.Join(tmp, "blue")
 	far := &receiver{spool: spool}
 	dns := &records{}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: dns, Transport: far}
@@ -120,11 +116,11 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
-	out = must(0, "open", "--name", "life", "--on", "private", "--to", "port:"+port, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+	out = must(0, "open", "--name", "life", "--on", "private", "--to", "port:"+port, "--access", "link")
 	prefix, value := lifeName+". CAA 0 issue ", ""
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, prefix) {

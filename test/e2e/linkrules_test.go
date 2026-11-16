@@ -155,7 +155,7 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: now + 1, Signed: now, Expires: now + 30*24*3600,
 		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600),
 		Entries: []grant.Entry{
-			{Kind: grant.KindStatic, Name: rulesLink, Mode: grant.ModeLink, Port: port, Generation: 1, Links: []grant.Link{l}},
+			{Kind: grant.KindStatic, Name: rulesLink, Mode: grant.ModeLink, Port: port, Links: []grant.Link{l}},
 			{Kind: grant.KindStatic, Name: rulesOpen, Mode: grant.ModeOpen, Port: port},
 		}}
 	payload, err := g.Marshal()

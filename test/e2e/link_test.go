@@ -28,10 +28,6 @@ import (
 const (
 	linkName     = "link.example.test"
 	linkOpenName = "plain.example.test"
-	// The accounts the caller function plays: svc owns the link names, and
-	// the bystander owns nothing.
-	svcUID       = 4321
-	bystanderUID = 4322
 )
 
 // heard is what the test service received of one request.
@@ -75,7 +71,7 @@ func (s *recordingService) last(t *testing.T) heard {
 }
 
 // Proves SPEC §15 (phase B, step B2): one link, end to end, by commands. A
-// link name is added with its account and pushed; the admin makes a link
+// link name is added and pushed; the admin makes a link
 // with `portalgun link new`; opening it shows the confirmation page and
 // uses nothing; confirming sets the session cookie; the session reaches the
 // service with blue's three headers and none the client forged; without it
@@ -91,10 +87,7 @@ func TestLinkEndToEnd(t *testing.T) {
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
-	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	blueState := filepath.Join(tmp, "blue")
 	far := &receiver{spool: spool}
 	dns := &records{}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: dns, Transport: far}
@@ -166,7 +159,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -189,7 +182,7 @@ func TestLinkEndToEnd(t *testing.T) {
 		dns.publish(name, value)
 		must(0, "verify", name)
 	}
-	addName(linkName, port, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+	addName(linkName, port, "--access", "link")
 	addName(linkOpenName, openPort, "--access", "public")
 
 	w := &world{t: t}

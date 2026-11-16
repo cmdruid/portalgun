@@ -20,7 +20,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// A wildcard with an account and a fixed name; `portalgun status` is asked
+// A wildcard and a fixed name; `portalgun status` is asked
 // what the portal serves.
 func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
@@ -83,7 +83,7 @@ func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	must("machine", "add", "private", "--gateway", "red1", "--pair", pair)
 
 	// Proves SPEC §8: the admin sees which names a machine serves and from where.
-	wantServes := "machine private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort) + ", owner " + strconv.Itoa(svcUID)
+	wantServes := "machine private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort)
 	testutil.Eventually(t, 30*time.Second, "status to show the fixed name served", func() bool {
 		_, out := portalgun("status")
 		return strings.Contains(out, wantServes)

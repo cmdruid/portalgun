@@ -7,68 +7,29 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/control"
-	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/redcmd"
-	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// otherUID is the account x of TestUnlistedOwnersEndToEnd: an account other
-// than the wildcard's, which the test plays.
-const otherUID = 4323
-
-// keptReceiver is a receiver that keeps every file pushed through it.
-type keptReceiver struct {
-	*receiver
-	mu    sync.Mutex
-	files [][]byte
-}
-
-func (r *keptReceiver) Push(ctx context.Context, dest, expect string, file []byte) ([]byte, error) {
-	r.mu.Lock()
-	r.files = append(r.files, bytes.Clone(file))
-	r.mu.Unlock()
-	return r.receiver.Push(ctx, dest, expect, file)
-}
-
-func (r *keptReceiver) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.files)
-}
-
-func (r *keptReceiver) last() []byte {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.files) == 0 {
-		return nil
-	}
-	return r.files[len(r.files)-1]
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): two unlisted portals under one
-// wildcard, of two accounts, end to end by commands. The wildcard is the
-// account w's (svc); one unlisted portal is w's and the other is account
-// x's. Blue runs as the test's own account, which sees every portal, so w
-// and x are played: each portal leads to a port of its own. The machine was paired
-// by a program that stated format 1 and has since been upgraded, so the
-// admin learns that it reads format 2 only from a report.
-func TestUnlistedOwnersEndToEnd(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase N"): two unlisted portals under one
+// wildcard, each leading to a port of its own, end to end by commands: each
+// is served with its own keys and refuses the other's, `status` shows what
+// the machine serves, and closing one leaves the other's key working. The
+// machine was paired by a program that stated format 1 and has since been
+// upgraded, so the admin learns that it reads format 2 only from a report.
+func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
@@ -82,11 +43,8 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
-	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	far := &keptReceiver{receiver: &receiver{spool: spool}}
+	blueState := filepath.Join(tmp, "blue")
+	far := &receiver{spool: spool}
 	dns := &records{}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{dns}, Transport: far}
 	run := func(args ...string) (int, string) {
@@ -105,21 +63,9 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 		return out
 	}
 
-	var playing atomic.Int64
-	playing.Store(-1)
-	opts := bluecmd.Options{
-		Caller: func(c *net.UnixConn) (control.Caller, bool) {
-			if v := playing.Load(); v >= 0 {
-				return control.Caller{UID: uint32(v)}, true
-			}
-			return control.PeerCaller(c)
-		},
-		ConfirmAfter: quickConfirm,
-	}
-	portalBlue := func(as int64, args ...string) (int, string, string) {
+	opts := bluecmd.Options{ConfirmAfter: quickConfirm}
+	portalBlue := func(args ...string) (int, string, string) {
 		t.Helper()
-		playing.Store(as)
-		defer playing.Store(-1)
 		var out, errs bytes.Buffer
 		code := bluecmd.MainOptions(ctx, opts, args, strings.NewReader(""), &out, &errs)
 		return code, out.String(), errs.String()
@@ -141,14 +87,6 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 		t.Fatalf("portal-red init: exit %d: %s", code, redErr.String())
 	}
 	tunnelKey := strings.TrimSpace(redOut.String())
-	adminKey, err := signed.ParsePublicKey(signed.ECDSAP256, adminText)
-	if err != nil {
-		t.Fatal(err)
-	}
-	redKey, err := signed.ParsePublicKey(signed.Ed25519, tunnelKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var redLog, blueLog syncBuffer
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -168,7 +106,7 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pairText, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
+	code, pairText, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
@@ -189,12 +127,12 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
-	// The wildcard, w's, with its records published as the operator does.
-	out = must(0, "machine", "wildcard", "private", "--label", "owners", "--account", "svc:"+strconv.Itoa(svcUID))
+	// The wildcard, with its records published as the operator does.
+	out = must(0, "machine", "wildcard", "private", "--label", "owners")
 	const caaPrefix = "owners.example.test. CAA 0 issue "
 	caa := ""
 	for _, line := range strings.Split(out, "\n") {
@@ -208,35 +146,16 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 	dns.publish("owners.example.test", caa)
 	must(0, "verify", "*.owners.example.test")
 
-	// lastGrant is the machine's grant in the last file pushed.
-	lastGrant := func() *grant.Grant {
-		t.Helper()
-		p, err := grant.OpenPushed(far.last(), adminKey, redKey)
-		if err != nil {
-			t.Fatalf("the last pushed file: %v", err)
-		}
-		for _, pg := range p.Grants {
-			if pg.Grant.Portal == "private" {
-				return pg.Grant
-			}
-		}
-		t.Fatal("the last pushed file has no grant of the machine")
-		return nil
-	}
 	doorRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.owners\.example\.test)$`)
 	const route = "GET,POST:/api/v1/call"
 
-	// w's unlisted portal, with no --account: the wildcard's account.
+	// w's unlisted portal.
 	out = must(0, "open", "--on", "private", "--to", "port:"+strconv.Itoa(wPort), "--access", "key", "--route", route, "--max-body", "1024")
 	dm := doorRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
 	}
 	wDoor := dm[1]
-	// Proves SPEC §6 ("Proposed for phase M"): a grant whose unlisted portals are all the wildcard's account's is written in format 1, with no account on the entry.
-	if g := lastGrant(); g.Format != 1 {
-		t.Fatalf("the grant with w's portal alone is format %d", g.Format)
-	}
 
 	browser := (&world{t: t}).browser()
 	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -291,51 +210,31 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 		return km[1]
 	}
 
-	// x's unlisted portal, before the admin has seen a report of the
-	// machine: it holds only the pairing string's format 1.
+	// x's unlisted portal. `status` keeps the machine's newest report, which
+	// is format 2, so that keys can be made.
 	xOpen := []string{"open", "--on", "private", "--to", "port:" + strconv.Itoa(xPort), "--access", "key",
-		"--route", route, "--max-body", "1024", "--account", "xacct:" + strconv.Itoa(otherUID)}
-	listBefore, pushesBefore := must(0, "list"), far.count()
-	// Proves SPEC §6 ("Proposed for phase M"): an `open` that would make the machine's grant need format 2 while the admin knows only that the machine reads format 1 is refused with the fixed words naming the machine, and nothing is recorded or pushed.
-	if code, out := run(xOpen...); code != 1 || out != "portalgun: refused: portal-blue on private does not read this yet: upgrade it, then run portalgun status\n" {
-		t.Fatalf("open for x before status: exit %d, %q", code, out)
-	}
-	if l := must(0, "list"); l != listBefore || far.count() != pushesBefore {
-		t.Fatalf("a refused open changed something: pushes %d to %d, list\n%s\nwas\n%s", pushesBefore, far.count(), l, listBefore)
-	}
-
-	// `status` keeps the machine's newest report, which is format 2.
+		"--route", route, "--max-body", "1024"}
 	testutil.Eventually(t, 60*time.Second, "status to keep a report of the machine", func() bool {
 		_, out := run("status")
 		return strings.Contains(out, "machine private: newest report made")
 	})
-	// Proves SPEC §6 ("Proposed for phase M"): once `status` has kept the machine's format-2 report, the same `open` is accepted, and the grant becomes format 2 with x's account on x's entry and none on w's.
 	out = must(0, xOpen...)
 	dm = doorRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
 	}
 	xDoor := dm[1]
-	g := lastGrant()
-	accounts := map[string]*grant.Account{}
-	for _, e := range g.Entries {
-		accounts[e.Name] = e.Account
-	}
-	if g.Format != 2 || g.OldestFormat != 1 || accounts[xDoor] == nil || accounts[xDoor].UID != otherUID || accounts[xDoor].Name != "xacct" ||
-		accounts[wDoor] == nil || accounts[wDoor].UID != svcUID {
-		t.Fatalf("the grant with x's portal: format %d, oldest %d, entries %+v", g.Format, g.OldestFormat, g.Entries)
-	}
 	if fixed := servedAs404(xDoor); fixed != fixed404 {
 		t.Fatalf("x's portal's refusal %q differs from w's %q", fixed, fixed404)
 	}
 
-	// Proves SPEC §6 ("Proposed for phase M"): keys are made once the admin knows the machine reads format 2, and w's key opens w's portal under the format-2 grant.
+	// Proves SPEC §6 ("Proposed for phase N"): keys are made once the admin knows the machine reads format 2, and w's key opens w's portal.
 	wKey := newKey(wDoor)
 	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
 		t.Fatalf("w's key on w's portal: %d %q", status, body)
 	}
 	xKey := newKey(xDoor)
-	// Proves SPEC §6 ("Proposed for phase M"): each unlisted portal is served with its own account's key and refuses the other's with the fixed refusal, and the other service hears nothing.
+	// Proves SPEC §6 ("Proposed for phase N"): each unlisted portal is served with its own key and refuses the other's with the fixed refusal, and the other service hears nothing.
 	if status, body := get("https://" + xDoor + "/" + xKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" || xSvc.count() == 0 {
 		t.Fatalf("x's key on x's portal: %d %q, x's service heard %d", status, body, xSvc.count())
 	}
@@ -350,19 +249,15 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 		t.Fatal("a service heard a request with the other portal's key")
 	}
 
-	// Proves SPEC §6 ("Proposed for phase M"): `portal-blue portals` shows each unlisted portal to its own account only: the wildcard's account does not see x's, and x does not see w's.
-	if code, pout, perr := portalBlue(svcUID, "portals", "--control", socket); code != 0 || !strings.Contains(pout, wDoor) || strings.Contains(pout, xDoor) {
-		t.Fatalf("portals as w: exit %d, %q, %q", code, pout, perr)
-	}
-	if code, pout, perr := portalBlue(otherUID, "portals", "--control", socket); code != 0 || !strings.Contains(pout, xDoor) || strings.Contains(pout, wDoor) {
-		t.Fatalf("portals as x: exit %d, %q, %q", code, pout, perr)
-	}
+	// Proves SPEC §6 ("Proposed for phase N"): `status` shows each unlisted portal and the port it leads to.
+	testutil.Eventually(t, 60*time.Second, "status to show both unlisted portals", func() bool {
+		_, out := run("status")
+		return strings.Contains(out, "serves "+wDoor+": port "+strconv.Itoa(wPort)) &&
+			strings.Contains(out, "serves "+xDoor+": port "+strconv.Itoa(xPort))
+	})
 
-	// Proves SPEC §6 ("Proposed for phase M"): closing x's portal leaves w's key opening w's portal, in a grant that stays format 2 while it lists a key.
+	// Proves SPEC §6 ("Proposed for phase N"): closing x's portal leaves w's key opening w's portal.
 	must(0, "close", xDoor)
-	if g := lastGrant(); g.Format != 2 {
-		t.Fatalf("the grant after x's portal closed, with w's key in it, is format %d", g.Format)
-	}
 	testutil.Eventually(t, 60*time.Second, "x's portal to be no longer served", func() bool {
 		resp, err := browser.Get("https://" + xDoor + "/" + xKey + "/api/v1/call")
 		if err != nil {
@@ -375,11 +270,7 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
 		t.Fatalf("w's key after x's portal closed: %d %q", status, body)
 	}
-	// Proves SPEC §6 ("Proposed for phase M"): with x's portal closed and no key listed, the grant returns to format 1.
 	must(0, "revoke", wDoor, "--keys")
-	if g := lastGrant(); g.Format != 1 {
-		t.Fatalf("the grant after x's portal closed and w's keys ended is format %d", g.Format)
-	}
 	testutil.Eventually(t, 60*time.Second, "w's key to end", func() bool {
 		status, _ := get("https://" + wDoor + "/" + wKey + "/api/v1/call")
 		return status == http.StatusNotFound

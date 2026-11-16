@@ -34,12 +34,11 @@ import (
 
 const (
 	gateName = "gate.example.test"
-	// linkGateName is served in link mode, for the account svc.
+	// linkGateName is served in link mode.
 	linkGateName = "links.example.test"
 	// siblingName is served in open mode: the page of it that an attacker
 	// has taken over, in the same zone as the others.
 	siblingName = "sibling.example.test"
-	svcUID      = 4321
 )
 
 var (
@@ -225,10 +224,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
-	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	blueState := filepath.Join(tmp, "blue")
 	far := &receiver{spool: spool}
 	dns := &records{}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: dns, Transport: far}
@@ -334,7 +330,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &w.blueLog)
 	}()
 
@@ -365,7 +361,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	if o.wildcard {
 		addWildcard(t, w, must, dns, port)
 	} else {
-		addName(linkGateName, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+		addName(linkGateName, "--access", "link")
 		addName(siblingName, "--access", "public")
 	}
 

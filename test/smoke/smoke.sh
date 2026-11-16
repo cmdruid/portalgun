@@ -213,9 +213,7 @@ portalgun machine add private --gateway red1 --pair "$PAIR" >/dev/null
 ok "portalgun machine add"
 
 step "portal-blue run"
-mkdir -m 0700 "$WORK/run"
-SOCKET=$WORK/run/control.sock
-background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --control "$SOCKET" --dial "$RED_LISTEN"
+background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --dial "$RED_LISTEN"
 ok "portal-blue is running"
 
 step "open"
@@ -247,10 +245,18 @@ done
 [ "$served" = yes ]
 ok "https://$NAME/$KNOWN returned the service's file"
 
-step "portal-blue portals"
-out=$("$BIN/portal-blue" portals --control "$SOCKET")
-printf '%s\n' "$out" | grep -q "$NAME"
-ok "portal-blue portals shows $NAME"
+step "status shows what the machine serves"
+# Blue's report with its grant arrives within some seconds.
+shown=no
+for _ in $(seq 1 60); do
+	if portalgun status | grep -qF "serves $NAME: port $SERVICE_PORT"; then
+		shown=yes
+		break
+	fi
+	sleep 1
+done
+[ "$shown" = yes ] || { portalgun status >&2; false; }
+ok "portalgun status shows $NAME served on port $SERVICE_PORT"
 
 step "list"
 out=$(portalgun list)
@@ -308,7 +314,7 @@ ok "after close the name is no longer served"
 
 step "key new, on the admin host"
 KEY_NAME=keyed.$ZONE
-out=$(portalgun open --on private --name keyed --to "port:$SERVICE_PORT" --access key --route "GET:/$KNOWN" --account svc:1001)
+out=$(portalgun open --on private --name keyed --to "port:$SERVICE_PORT" --access key --route "GET:/$KNOWN")
 caa=$(printf '%s\n' "$out" | sed -n "s/^$KEY_NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$caa" ]
 printf '%s %s\n' "$KEY_NAME" "$caa" >>"$RECORDS"

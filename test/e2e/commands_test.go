@@ -136,11 +136,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	blueState, socket := filepath.Join(tmp, "blue"), filepath.Join(tmp, "run", "control.sock")
-	// Blue refuses a socket directory that other accounts can write.
-	if err := os.Mkdir(filepath.Join(tmp, "run"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	blueState := filepath.Join(tmp, "blue")
 	far := &receiver{spool: spool}
 	dns := &records{}
 	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: dns, Transport: far}
@@ -243,7 +239,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
+		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -286,11 +282,6 @@ func TestCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("the service answered %q", body)
 	}
 
-	// Proves SPEC §9: `portal-blue portals` shows the tunnel, the name, its port and its certificate.
-	code, out = portalBlue("portals", "--control", socket)
-	if code != 0 || !strings.Contains(out, cmdName) || !strings.Contains(out, port) || !strings.Contains(out, "up") {
-		t.Fatalf("portal-blue portals: exit %d:\n%s", code, out)
-	}
 	if out := must(0, "list"); !strings.Contains(out, cmdName) || !strings.Contains(out, "active") {
 		t.Fatalf("name list:\n%s", out)
 	}
@@ -306,13 +297,15 @@ func TestCommandsEndToEnd(t *testing.T) {
 	if !strings.Contains(checked, "nothing needs attention") {
 		t.Fatalf("check:\n%s", checked)
 	}
+	// Proves SPEC §6 ("Proposed for phase N"): what a machine serves is read with `portalgun status`: the name and its port.
 	// The report that holds the grant and the certificate follows the first
 	// one by ten seconds or so; a report made sooner is not held against the
 	// portal, which is why `check` was already content.
 	var shown string
 	testutil.Eventually(t, 40*time.Second, "status to show the portal's grant and its certificate", func() bool {
 		shown = must(0, "status")
-		return strings.Contains(shown, "private") && strings.Contains(shown, cmdName) && strings.Contains(shown, "the newest")
+		return strings.Contains(shown, "private") && strings.Contains(shown, cmdName) && strings.Contains(shown, "the newest") &&
+			strings.Contains(shown, "serves "+cmdName+": port "+port)
 	})
 	if strings.Contains(shown, "not the newest") {
 		t.Fatalf("the portal's newest report does not hold what the admin last signed:\n%s", shown)
