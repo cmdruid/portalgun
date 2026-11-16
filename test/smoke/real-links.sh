@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # The smoke script for magic links on real machines (plan step B8): the
-# commands an operator and a service's account type, under real accounts
-# made for the test on the private machine. See README.md and real.env.example.
+# commands an operator types, with links made on the admin host by `portalgun
+# link new`, and a service run by an account made for the test on the private
+# machine. See README.md and real.env.example.
 #
 #   test/smoke/real-links.sh --prepare   make the accounts and the test service,
 #                                        open the owner's portal and a sibling,
 #                                        and print the DNS records to publish
 #   test/smoke/real-links.sh             verify the names, then make, use and
-#                                        end links as each account
+#                                        end links
 #   test/smoke/real-links.sh --remove    remove the names, the accounts and the
 #                                        test service again
 #
 # It assumes the public host is recorded and the machine paired and running the
 # build under test. It reaches the private machine over SSH as a login that may
-# use sudo there. Exit status: 0 passed, 1 a step failed, 2 not set up, 3 the
-# DNS records must be published first.
+# use sudo there. A link is only ever in a shell variable of this script and
+# in curl's arguments; it is never printed. Exit status: 0 passed, 1 a step
+# failed, 2 not set up, 3 the DNS records must be published first.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -86,6 +88,22 @@ CURL=(curl --silent --show-error --max-time 15 --cacert "$CA_ROOT")
 if [ -n "$CONNECT_IP" ]; then
 	CURL+=(--resolve "$LINK_NAME:443:$CONNECT_IP" --resolve "$SIBLING_NAME:443:$CONNECT_IP")
 fi
+# newlink [ARGS...]: `portalgun link new` on the admin host. Sets LINK_URL
+# (standard output, which is the link alone; empty if none came) and LINK_ID
+# (from standard error, which never holds the link).
+newlink() {
+	local errf
+	errf=$(mktemp)
+	LINK_URL=$(portalgun link new "$LINK_NAME" "$@" 2>"$errf") || LINK_URL=
+	case "$LINK_URL" in "https://$LINK_NAME/.portalgun/link?t="*) ;; *) LINK_URL= ;; esac
+	LINK_ID=$(sed -n "s/^link \([0-9a-f]\{32\}\) of $LINK_NAME expires .*/\1/p" "$errf")
+	LINK_ID=${LINK_ID%%$'\n'*}
+	rm -f "$errf"
+	[ -n "$LINK_URL" ] || fail "link new gave no link"
+	[ -n "$LINK_ID" ] || fail "link new printed no identifier"
+}
+# page_is URL CODE: opening the link (which uses nothing) answers CODE.
+page_is() { [ "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)" = "$2" ]; }
 # wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
 wait_for() {
 	local limit=$1 what=$2 i=0
@@ -114,7 +132,6 @@ if [ "$MODE" = prepare ]; then
 	step "accounts and the test service on the private machine"
 	jail "set -e
 for a in $OWNER $BYSTANDER $OUTSIDER; do id \$a >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin \$a; done
-usermod -aG portal-blue $OWNER
 usermod -aG portal-blue $BYSTANDER
 systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p User=$OWNER -p Restart=always $HELLO --port $LINK_PORT"
 	owner_uid=$(jail "id -u $OWNER")
@@ -151,27 +168,22 @@ wait_for 180 "the link name served, answering 401 without a session" link_up
 hdr=$("${CURL[@]}" -o /dev/null -D - "https://$LINK_NAME/echo")
 case "$hdr" in *[Xx]-[Pp]ortalgun-[Aa]nswer:\ session-required*) ok "no session: 401 with X-Portalgun-Answer: session-required" ;; *) fail "no X-Portalgun-Answer on the 401" ;; esac
 
-step "only the owner makes links"
-out=$(as "$BYSTANDER" link new "$LINK_NAME")
-case "$out" in *"may not manage links"*"exit=1"*) ok "the bystander may not make a link" ;; *) fail "bystander got: $out" ;; esac
-out=$(as "$OWNER" link new "$LINK_NAME" --uses 2 --payload smoke-payload)
-link=$(printf '%s\n' "$out" | grep -m1 "^https://$LINK_NAME/.portalgun/link?t=" || true)
-[ -n "$link" ] || fail "the owner got no link: ${out//t=*/t=…}"
-link_id=$(printf '%s\n' "$out" | sed -n 's/^link \([0-9a-f]\{32\}\), expires .*/\1/p')
-[ -n "$link_id" ] || fail "no identifier printed"
-ok "the owner made link $link_id"
-out=$(as root link list "$LINK_NAME")
-case "$out" in *"link	$link_id	"*"exit=0"*) ok "root can list it" ;; *) fail "root's list: $out" ;; esac
-out=$(as "$BYSTANDER" link list "$LINK_NAME")
-case "$out" in *"may not manage links"*"exit=1"*) ok "the bystander may not list" ;; *) fail "bystander's list: $out" ;; esac
-out=$(as "$BYSTANDER" link revoke "$LINK_NAME" "$link_id")
-case "$out" in *"may not manage links"*"exit=1"*) ok "the bystander may not revoke" ;; *) fail "bystander's revoke: $out" ;; esac
+step "link new on the admin host"
+newlink --uses 2 --payload smoke-payload
+link=$LINK_URL
+link_id=$LINK_ID
+ok "made link $link_id"
+out=$(portalgun link list "$LINK_NAME")
+grep -q "^$link_id made .* uses 2 " <<<"$out" || fail "link list does not show $link_id with its uses"
+grep -qF "${link##*t=}" <<<"$out" && fail "link list shows the token"
+ok "link list shows $link_id, and not the token"
 
 step "the exchange over the internet"
 jar=$(mktemp)
 trap 'rm -f "$jar"; cleanup' EXIT
-code=$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$link")
-[ "$code" = 200 ] || fail "opening the link answered $code"
+# The gateway took the grant before link new printed; the machine has it once
+# it fetches it, within seconds.
+wait_for 120 "the link's page shown once the machine has the grant" page_is "$link" 200
 code=$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$link")
 [ "$code" = 200 ] || fail "opening the link again answered $code: opening must use nothing"
 token=${link##*t=}
@@ -194,39 +206,21 @@ case "$echo_out" in *__Host-portalgun.session*) fail "the service received blue'
 ok "the service received the link's identifier and payload, no forged header and not blue's cookie"
 
 step "revoking ends the session"
-out=$(as "$OWNER" link revoke "$LINK_NAME" "$link_id")
-case "$out" in *"revoked; 1 sessions ended"*"exit=0"*) ;; *) fail "revoke: $out" ;; esac
-code=$("${CURL[@]}" -o /dev/null -w '%{http_code}' -b "$jar" "https://$LINK_NAME/echo")
-[ "$code" = 401 ] || fail "after revocation the cookie answered $code, not 401"
+out=$(portalgun link revoke "$LINK_NAME" "${link_id:0:8}")
+case "$out" in "link $link_id of $LINK_NAME ends with its sessions when the machine receives the grant"*) ;; *) fail "revoke: $out" ;; esac
+session_dead() { [ "$("${CURL[@]}" -o /dev/null -w '%{http_code}' -b "$jar" "https://$LINK_NAME/echo" 2>/dev/null)" = 401 ]; }
+wait_for 120 "the session ended once the machine has the grant" session_dead
 code=$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$link")
 [ "$code" = 403 ] || fail "after revocation the link answered $code, not 403"
 ok "revoked: the session and the link are dead"
 
 step "the admin ends every link"
-out=$(as "$OWNER" link new "$LINK_NAME")
-link2=$(printf '%s\n' "$out" | grep -m1 "^https://$LINK_NAME/.portalgun/link?t=" || true)
-[ -n "$link2" ] || fail "no second link"
+newlink
+link2=$LINK_URL
+wait_for 120 "the second link's page shown" page_is "$link2" 200
 portalgun revoke "$LINK_NAME" --links
-dead() { [ "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$link2" 2>/dev/null)" = 403 ]; }
-wait_for 60 "the link dead after revoke --links" dead
+wait_for 120 "the link dead after revoke --links" page_is "$link2" 403
 ok "portalgun revoke --links ended the name's links on the private machine"
-
-step "an account's number given to another account"
-owner_uid=$(jail "id -u $OWNER")
-jail "set -e
-systemctl stop $UNIT.service
-userdel $OWNER
-useradd --system --no-create-home --shell /usr/sbin/nologin -u $owner_uid pg-impostor
-usermod -aG portal-blue pg-impostor"
-out=$(as pg-impostor link new "$LINK_NAME")
-jail "set -e
-userdel pg-impostor
-useradd --system --no-create-home --shell /usr/sbin/nologin -u $owner_uid $OWNER
-usermod -aG portal-blue $OWNER
-systemd-run --quiet --unit $UNIT -p User=$OWNER -p Restart=always $HELLO --port $LINK_PORT"
-case "$out" in *"may not manage links"*"exit=1"*) ok "the number under another name is refused" ;; *) fail "the impostor got: ${out//t=*/t=…}" ;; esac
-out=$(as "$OWNER" link new "$LINK_NAME")
-case "$out" in *"https://$LINK_NAME/.portalgun/link?t="*"exit=0"*) ok "the owner, restored, makes links again" ;; *) fail "the restored owner got: ${out//t=*/t=…}" ;; esac
 
 step "headless browsers over the internet"
 # The walk of test/browsers (go test -tags realbrowsers): in Chromium and in
@@ -242,22 +236,15 @@ else
 	# both names are served by the one program installed at $HELLO.
 	[ "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "https://$SIBLING_NAME/count" 2>/dev/null)" = 200 ] ||
 		fail "https://$SIBLING_NAME/count is not answered 200: install the portal-hello of this build at $HELLO on the private machine and restart both services"
-	# A link has one use: each browser has one of its own, made by the owner.
-	make_link() {
-		local out
-		out=$(as "$OWNER" link new "$LINK_NAME")
-		link_url=$(printf '%s\n' "$out" | grep -m1 "^https://$LINK_NAME/.portalgun/link?t=" || true)
-		[ -n "$link_url" ] || fail "the owner got no link for a browser: ${out//t=*/t=…}"
-		link_ident=$(printf '%s\n' "$out" | sed -n 's/^link \([0-9a-f]\{32\}\), expires .*/\1/p')
-		[ -n "$link_ident" ] || fail "no identifier printed for a browser's link"
-	}
-	make_link
-	browser_url=$link_url
-	browser_id=$link_ident
-	make_link
-	browser_url_2=$link_url
-	browser_id_2=$link_ident
-	ok "the owner made two links for the browsers: $browser_id and $browser_id_2"
+	# A link has one use: each browser has one of its own.
+	newlink
+	browser_url=$LINK_URL
+	browser_id=$LINK_ID
+	newlink
+	browser_url_2=$LINK_URL
+	browser_id_2=$LINK_ID
+	wait_for 120 "the browsers' links shown" page_is "$browser_url_2" 200
+	ok "made two links for the browsers: $browser_id and $browser_id_2"
 	log=$(mktemp)
 	trap 'rm -f "$jar" "$log"; cleanup' EXIT
 	if (cd "$HERE/../.." && env REAL_LINK_URL="$browser_url" REAL_LINK_ID="$browser_id" \

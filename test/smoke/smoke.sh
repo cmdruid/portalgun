@@ -306,6 +306,54 @@ done
 [ "$gone" = yes ]
 ok "after close the name is no longer served"
 
+step "key new, on the admin host"
+KEY_NAME=keyed.$ZONE
+out=$(portalgun open --on private --name keyed --to "port:$SERVICE_PORT" --access key --route "GET:/$KNOWN" --account svc:1001)
+caa=$(printf '%s\n' "$out" | sed -n "s/^$KEY_NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
+[ -n "$caa" ]
+printf '%s %s\n' "$KEY_NAME" "$caa" >>"$RECORDS"
+portalgun verify "$KEY_NAME" >/dev/null
+# The address is the one line on standard output; the key is kept in this
+# variable only.
+address=$(portalgun key new "$KEY_NAME" 2>"$WORK/key.err")
+[ "$(printf '%s\n' "$address" | wc -l)" -eq 1 ]
+printf '%s\n' "$address" | grep -Eq "^https://$KEY_NAME/[A-Za-z0-9_-]{43}/$KNOWN\$"
+key_id=$(sed -n "s/^key \\([0-9a-f]\\{32\\}\\) of $KEY_NAME expires never\$/\\1/p" "$WORK/key.err")
+[ -n "$key_id" ]
+key=${address#"https://$KEY_NAME/"}
+key=${key%"/$KNOWN"}
+if grep -qF "$key" "$WORK/key.err"; then false; fi
+keyfetch() {
+	curl --silent --fail --max-time 5 --cacert "$AUTHORITY_ISSUER_ROOT" \
+		--connect-to "$KEY_NAME:443:127.0.0.1:$TLS_PORT" "$1"
+}
+served=no
+for _ in $(seq 1 60); do
+	if body=$(keyfetch "$address" 2>/dev/null) && [ "$body" = "smoke service content" ]; then
+		served=yes
+		break
+	fi
+	sleep 1
+done
+[ "$served" = yes ]
+if keyfetch "https://$KEY_NAME/$KNOWN" >/dev/null 2>&1; then false; fi
+portalgun key list "$KEY_NAME" | grep -q "^$key_id made .* expires never payload -\$"
+ok "key new printed the address alone and the key's identifier apart; the key reaches the service, no key does not"
+
+step "key revoke"
+portalgun key revoke "$KEY_NAME" "$key_id" >/dev/null
+ended=no
+for _ in $(seq 1 60); do
+	if ! keyfetch "$address" >/dev/null 2>&1; then
+		ended=yes
+		break
+	fi
+	sleep 1
+done
+[ "$ended" = yes ]
+portalgun close "$KEY_NAME" >/dev/null
+ok "after key revoke the key no longer reaches the service"
+
 step "push"
 out=$(portalgun push)
 printf '%s\n' "$out" | grep -q accepted

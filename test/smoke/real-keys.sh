@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The smoke script for a key portal on a Unix socket on real machines: an
-# unlisted portal under a wildcard, a service on a socket, a key made by the wildcard's
-# account, and what the gateway and the machine do with requests that carry it and requests
-# that do not. It checks on the real machines what test/e2e/key_test.go
+# unlisted portal under a wildcard, a service on a socket, a key made on the
+# admin host with `portalgun key new`, and what the gateway and the machine do
+# with requests that carry it and requests that do not. It checks on the real machines what test/e2e/key_test.go
 # (TestKeyEndToEnd) checks on loopback. See README.md and real.env.example.
 #
 #   test/smoke/real-keys.sh --prepare   on the private machine: the socket's
@@ -20,8 +20,9 @@
 # account WILD_ACCOUNT exists on the private machine. The script never adds the
 # wildcard and never touches DNS. The unlisted portal it opens is under the wildcard's
 # certificate, so it needs no record of its own. It reaches the private machine
-# over SSH as a login that may use sudo there. It never prints a key. Exit
-# status: 0 passed, 1 a step failed, 2 not set up.
+# over SSH as a login that may use sudo there. It never prints a key: the key is
+# only ever in a shell variable of this script and in curl's standard input.
+# Exit status: 0 passed, 1 a step failed, 2 not set up.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -38,16 +39,15 @@ DOOR=
 KEYMADE=no
 
 # cleanup: runs on every exit. A key made in this run (mkkey ran) and a run
-# that did not reach its passing end: the owner's keys of the portal are all
-# revoked, so no live key stays on the machines; failure there is ignored. It
-# never prints a key: the output of the revoke is dropped.
+# that did not reach its passing end: every key of the portal is revoked on the
+# admin host, so no live key stays on the machines; failure there is ignored.
 cleanup() {
 	local rc=$?
 	trap - EXIT INT TERM
 	rm -f "$BODY" "$BIG"
 	if [ "$KEYMADE" = yes ] && [ "$PASSED" != yes ] && [ -n "$DOOR" ]; then
-		as "$WILD_ACCOUNT" key revoke "$DOOR" --all >/dev/null 2>&1 || true
-		echo "smoke: a key was made in this run and the run did not end: revoked all keys of $DOOR as $WILD_ACCOUNT (failure ignored)" >&2
+		portalgun key revoke "$DOOR" --all >/dev/null 2>&1 || true
+		echo "smoke: a key was made in this run and the run did not end: revoked all keys of $DOOR (failure ignored)" >&2
 	fi
 	if [ "$PASSED" = no ]; then
 		echo "smoke: FAILED at $STEP" >&2
@@ -118,8 +118,7 @@ jail() {
 }
 # as ACCOUNT ARGS...: run portal-blue on the private machine as that account;
 # each argument reaches it as one argument.
-# Prints standard output and standard error together, then "exit=N". Not for
-# `key new`: that one's standard output is the key.
+# Prints standard output and standard error together, then "exit=N".
 as() {
 	local who=$1 cmd a
 	shift
@@ -173,8 +172,8 @@ if [ "$MODE" = remove ]; then
 	step "revoke the keys and close the unlisted portal"
 	DOOR=$(door)
 	if [ -n "$DOOR" ]; then
-		out=$(as "$WILD_ACCOUNT" key revoke "$DOOR" --all || true)
-		case "$out" in *"revoked "*) echo "smoke: ${out%%$'\n'*}" ;; *) echo "smoke: key revoke --all got: $out" >&2 ;; esac
+		out=$(portalgun key revoke "$DOOR" --all 2>&1 || true)
+		echo "smoke: key revoke --all: ${out%%$'\n'*}"
 		portalgun close "$DOOR"
 	else
 		echo "smoke: no unlisted portal for socket $SOCKPATH in list" >&2
@@ -213,13 +212,12 @@ sudo -u portal-blue test -x $SOCKDIR && echo searchable")
 
 	step "the test service on the socket"
 	jail "id $KEY_BYSTANDER >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin $KEY_BYSTANDER
-usermod -aG portal-blue $KEY_BYSTANDER
 rm -f $SOCKPATH"
 	start_unit "$UNIT" "$WILD_ACCOUNT"
 	wait_for 20 "the socket made" socket_is_there
 	out=$(jail "stat -c '%U:%G:%a' $SOCKPATH; sudo -u portal-blue test -w $SOCKPATH && echo writable")
 	case "$out" in "$WILD_ACCOUNT:$SOCKGROUP:660"$'\n'writable) ;; *) fail "the socket is $out, want $WILD_ACCOUNT:$SOCKGROUP:660 and writable by portal-blue" ;; esac
-	ok "$SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660, writable by portal-blue; $KEY_BYSTANDER may reach blue's control socket"
+	ok "$SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660, writable by portal-blue; $KEY_BYSTANDER exists"
 
 	step "the unlisted portal"
 	DOOR=$(door)
@@ -271,23 +269,23 @@ req() {
 }
 # body_lacks TEXT: TEXT is not in the last body.
 body_lacks() { ! grep -qF -f <(printf '%s' "$1") "$BODY"; }
-# mkkey ACCOUNT: `key new` as ACCOUNT. Sets NEWADDR (the first line of standard
-# output: the whole address), NEWKEY (the key in it; empty if none came), NEWID
-# and NEWRC. Standard output and standard error are kept apart on the private
-# machine; nothing is printed here, and no file holds the key.
+# mkkey: `portalgun key new` on the admin host. Sets NEWADDR (standard
+# output, which is the whole address alone), NEWKEY (the key in it; empty if
+# none came), NEWID (from standard error) and NEWRC. Nothing is printed here,
+# and no file holds the key: standard error, which never holds it, goes to a
+# file of its own.
 mkkey() {
-	local res
+	local errf
 	KEYMADE=yes
-	res=$(jail "e=\$(mktemp); o=\$(sudo -u $1 $BLUE key new $DOOR --payload smoke 2>\$e); rc=\$?
-printf 'out=%s\\n' \"\$o\"; echo exit=\$rc; sed 's/^/err=/' \$e; rm -f \$e")
-	NEWADDR=$(printf '%s\n' "$res" | sed -n 's/^out=//p')
+	errf=$(mktemp)
+	NEWRC=0
+	NEWADDR=$(portalgun key new "$DOOR" --payload smoke 2>"$errf") || NEWRC=$?
 	NEWADDR=${NEWADDR%%$'\n'*}
 	NEWKEY=${NEWADDR#"https://$DOOR/"}
 	NEWKEY=${NEWKEY%"$KEY_ROUTE"}
-	NEWRC=$(printf '%s\n' "$res" | sed -n 's/^exit=//p')
-	NEWRC=${NEWRC%%$'\n'*}
-	NEWID=$(printf '%s\n' "$res" | sed -n 's/^err=key \([0-9a-f]*\), expires .*/\1/p')
+	NEWID=$(sed -n "s/^key \([0-9a-f]\{32\}\) of $DOOR expires .*/\1/p" "$errf")
 	NEWID=${NEWID%%$'\n'*}
+	rm -f "$errf"
 }
 # refused WHAT STATUS METHOD ADDRESS [CURL ARGS...]: the status is STATUS and
 # the service on the socket heard nothing.
@@ -309,8 +307,8 @@ wait_for 120 "the portal answering 404 to a request with no key" fixed_up
 path_word ok || fail "portalgun status does not say path ok for $SOCKPATH; run --prepare"
 ok "$DOOR answers 404 with no key; $SOCKPATH is $WILD_ACCOUNT:$SOCKGROUP:660 and its path is ok"
 
-step "a) key new, as the account"
-mkkey "$WILD_ACCOUNT"
+step "a) key new, on the admin host"
+mkkey
 { [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]] && [ "$NEWADDR" = "https://$DOOR/$NEWKEY$KEY_ROUTE" ]; } || fail "key new gave no address of https://name/key/route with a key of 43 characters (exit ${NEWRC:-?})"
 [ -n "$NEWID" ] || fail "key new printed no identifier on standard error"
 KEY=$NEWKEY
@@ -318,6 +316,10 @@ KEYID=$NEWID
 ok "key new: the address is the one line on standard output; identifier $KEYID"
 
 step "b) a request with the key reaches the service"
+# The gateway took the grant before key new printed; the machine has it once
+# it fetches it, within seconds.
+works() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
+wait_for 120 "the key working once the machine has the grant" works
 before=$(echo_count)
 req GET "$URL/$KEY$KEY_ROUTE?x=1"
 [ "$HTTP_CODE" = 200 ] || fail "status $HTTP_CODE, want 200"
@@ -339,15 +341,11 @@ refused "DELETE" 404 DELETE "$URL/$KEY$KEY_ROUTE"
 refused "a body over 1024 bytes" 413 POST "$URL/$KEY$KEY_ROUTE" --data-binary "@$BIG"
 refused "a chunked body" 411 POST "$URL/$KEY$KEY_ROUTE" -H 'Transfer-Encoding: chunked' --data-binary 'x'
 
-step "d) another account"
-mkkey "$KEY_BYSTANDER"
-{ [ -z "$NEWADDR" ] && [ "$NEWRC" != 0 ]; } || fail "key new as $KEY_BYSTANDER gave a key or exit 0 (exit ${NEWRC:-?})"
-out=$(as "$KEY_BYSTANDER" portals)
-case "$out" in *"exit=0"*) ;; *) fail "portals as $KEY_BYSTANDER got: $out" ;; esac
-case "$out" in *"$DOOR"*) fail "portals as $KEY_BYSTANDER shows the portal" ;; esac
-out=$(as "$WILD_ACCOUNT" portals)
-case "$out" in *"$DOOR"*) ;; *) fail "portals as $WILD_ACCOUNT does not show the portal" ;; esac
-ok "key new as $KEY_BYSTANDER: refused, no key; portals shows the portal to $WILD_ACCOUNT and not to $KEY_BYSTANDER"
+step "d) key list"
+out=$(portalgun key list "$DOOR")
+grep -q "^$KEYID made .* payload \"smoke\"\$" <<<"$out" || fail "key list does not show $KEYID with its payload"
+grep -qF "$KEY" <<<"$out" && fail "key list shows the key"
+ok "key list shows $KEYID and its payload, and not the key"
 
 step "e) port 80"
 code=$(printf 'url = "http://%s/%s%s"\n' "$DOOR" "$KEY" "$KEY_ROUTE" |
@@ -371,22 +369,21 @@ jail "chown $WILD_ACCOUNT $SOCKDIR"
 owner_word() { path_word "directory owner" || portalgun status | grep -qF "serves $DOOR: socket $SOCKPATH, path ok, last connection directory owner"; }
 wait_for 120 "portalgun status saying directory owner" owner_word
 ok "502 with the directory the bystander's; the service heard nothing; status says directory owner"
-works() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
 wait_for 60 "the key working again with the directory the owner's" works
 ok "the directory the owner's again: the key answers 200"
 
 step "g) key revoke, and revoke --keys"
-out=$(as "$WILD_ACCOUNT" key revoke "$DOOR" "$KEYID")
-case "$out" in *"revoked 1 key"*"exit=0"*) ;; *) fail "key revoke got: $out" ;; esac
-req GET "$URL/$KEY$KEY_ROUTE"
-[ "$HTTP_CODE" = 404 ] || fail "the revoked key: status $HTTP_CODE, want 404"
-ok "key revoke by the owner: the key now gets 404"
-mkkey "$WILD_ACCOUNT"
+out=$(portalgun key revoke "$DOOR" "${KEYID:0:8}")
+case "$out" in "key $KEYID of $DOOR ends when the machine receives the grant"*) ;; *) fail "key revoke got: $out" ;; esac
+revoked() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
+wait_for 120 "the revoked key getting 404 once the machine has the grant" revoked
+ok "key revoke on the admin host: the key now gets 404"
+mkkey
 { [ "$NEWRC" = 0 ] && [ -n "$NEWKEY" ]; } || fail "key new gave no address"
 KEY2=$NEWKEY
 KEY2ID=$NEWID
-req GET "$URL/$KEY2$KEY_ROUTE"
-[ "$HTTP_CODE" = 200 ] || fail "the second key: status $HTTP_CODE, want 200"
+second() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
+wait_for 120 "the second key working" second
 portalgun revoke "$DOOR" --keys
 ended() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
 wait_for 120 "the second key ended by revoke --keys and a push" ended
