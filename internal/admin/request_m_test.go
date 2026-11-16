@@ -2,6 +2,7 @@ package admin
 
 import (
 	"crypto/rand"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -253,29 +254,39 @@ func (w *fmtWorld) againM(qs ...grant.Request) {
 func TestApproveUnlistedSocketKey(t *testing.T) {
 	q := unlistedReq(1)
 	w := reqWorld(t, true, q)
-	if got := lines(w.must(0, "requests").out); !slices.Equal(got, []string{requestLine("b1", q, "")}) {
+	if got := w.must(0, "requests").out; got != "b1/10000000\tunlisted\tsocket web-api\tkey\tGET,POST /api\tweb:1002\tmade 2027-01-15T07:43:21Z\n" {
 		t.Fatalf("%q", got)
 	}
 	r := w.must(0, "approve", "b1/"+reqID(1)[:8], "--key-max-ttl", "90d", "--yes")
-	t.Logf("approve printed:\n%s", r.out)
 	out := lines(r.out)
-	shown := approvalLines("b1", q, 90*86400)
-	if !slices.Equal(out[:len(shown)], shown) {
+	if len(out) < 10 {
 		t.Fatalf("%q", r.out)
 	}
-	opened, ok := strings.CutPrefix(out[len(shown)], "opened ")
-	if !ok || out[len(shown)+1] != opened || !strings.HasSuffix(opened, ".apps.example.test") {
-		t.Fatalf("%q", r.out)
+	opened, ok := strings.CutPrefix(out[9], "opened ")
+	label, zone, _ := strings.Cut(opened, ".")
+	if !ok || zone != "apps.example.test" || !names.IsRandomLabel(label, names.DoorNameLen) {
+		t.Fatalf("not an unlisted name: %q", out[9])
 	}
-	label, _, _ := strings.Cut(opened, ".")
-	if !names.IsRandomLabel(label, names.DoorNameLen) {
-		t.Fatalf("not an unlisted name: %q", opened)
-	}
-	if got := lastLines(r.out, 1)[0]; got != "Next, on b1 as web: portal-blue key new "+opened {
-		t.Fatalf("%q", got)
-	}
-	if !strings.Contains(r.out, "the account web makes one with `portal-blue key new "+opened+"`") {
-		t.Fatalf("the access note: %q", r.out)
+	want := strings.ReplaceAll(`machine: b1
+request: 10000000000000000000000000000000, made 2027-01-15T07:43:21Z
+account: web (1002)
+leads to: socket web-api
+portal: unlisted (a random name will be made)
+access: key
+route: GET,POST /api
+body limit: 1048576 bytes
+longest key life: 90d
+opened NAME
+NAME
+The portal is active at once: its wildcard *.apps.example.test is active, and a portal under it needs no DNS records.
+An unlisted portal is not secret: anyone who learns its name can reach what it leads to, subject to its access.
+Key access: once the portal is active, a program reaches the service only with a key. The account web makes one with `+"`portal-blue key new NAME`"+` on the private machine.
+The client's address is https://NAME/<key>/api. Keep that address out of logs.
+gateway r1: accepted
+Next, on b1 as web: portal-blue key new NAME
+`, "NAME", opened)
+	if r.out != want || r.err != "" {
+		t.Fatalf("approve printed\n%s\nwant\n%s\nstderr %q", r.out, want, r.err)
 	}
 	g, _ := w.lastGrant("b1")
 	if g.Format != 2 || g.LowestFormat() != 2 || g.OldestFormat != 1 {
@@ -428,10 +439,10 @@ func TestApproveUnlistedOnce(t *testing.T) {
 	w := reqWorld(t, true, q)
 	w.must(0, "approve", "b1/"+reqID(1), "--yes")
 	w.againM(q)
-	if got := lines(w.must(0, "requests").out); !slices.Equal(got, []string{requestLine("b1", q, reasonApproved)}) {
+	if got := w.must(0, "requests").out; got != "b1/10000000\tunlisted\tsocket web-api\tkey\tGET,POST /api\tweb:1002\tmade 2027-01-15T07:43:21Z\tnot valid: the request was approved already\n" {
 		t.Fatalf("%q", got)
 	}
-	w.refused(msgReqNotValid+reasonApproved, "approve", "b1/"+reqID(1), "--yes")
+	w.refused("refused: the request is not valid: the request was approved already", "approve", "b1/"+reqID(1), "--yes")
 }
 
 // Proves SPEC §6 ("Proposed for phase M"): an unlisted request is approved only from the machine's newest report: one older than a report already seen is refused, and a request of another machine never resolves under this one.
@@ -487,15 +498,85 @@ func TestGrantCarriesRequest(t *testing.T) {
 	}
 }
 
+// validShownRequest is whether q passes the checks a report applies to each
+// of its requests in format 2, by the exported rules: only such a request is
+// ever shown.
+func validShownRequest(q grant.Request) bool {
+	if !registry.ValidRequestID(q.ID) || q.Made < 1 || grant.ValidAccount(q.Account) != nil || !q.Mode.Known() {
+		return false
+	}
+	if q.Name != "" {
+		if _, err := names.Parse(q.Name); err != nil || grant.DoorShaped(q.Name) {
+			return false
+		}
+	} else if q.Mode == grant.ModeOpen {
+		return false
+	}
+	if q.Socket != "" {
+		if q.Port != 0 || !grant.ValidSocketName(q.Socket) || !grant.SocketNamedAfter(q.Socket, q.Account.Name) {
+			return false
+		}
+	} else if q.Port < 1024 || q.Port > 65535 {
+		return false
+	}
+	return grant.CheckRoute(q.Mode, q.Route) == nil
+}
+
 // Proves SPEC §6 ("Proposed for phase M"): whatever a report's request holds, requests prints it on one line of printable ASCII in its columns, approve's lines are printable ASCII, and judging it never fails and never repeats it.
+// Proves SPEC §6 ("Proposed for phase M"): two valid requests that differ in any field approve signs never give both the same requests row and the same approval lines.
 func FuzzRequestShown(f *testing.F) {
-	f.Add("", "web-api", 0, "key", "/api", "GET,POST", int64(1<<20), "web", uint32(1002))
-	f.Add("a\x1b[2J.example.test", "", 8080, "link", "", "", int64(0), "s\tv", uint32(0))
-	f.Fuzz(func(t *testing.T, name, socket string, port int, mode, path, methods string, body int64, acct string, uid uint32) {
+	f.Add("", "web-api", 0, "key", "/api", "GET,POST", int64(1<<20), "web", uint32(1002), uint8(4), "/api/", int64(0))
+	f.Add("a\x1b[2J.example.test", "", 8080, "link", "", "", int64(0), "s\tv", uint32(0), uint8(0), "b.example.test", int64(1))
+	f.Add("", "web-api", 0, "key", "/"+strings.Repeat("a", 199)+"/public", "GET", int64(0), "web", uint32(1002), uint8(4), "/"+strings.Repeat("a", 199)+"/admin", int64(0))
+	f.Add("n.example.test", "", 8080, "link", "", "", int64(0), "web", uint32(1002), uint8(2), "", int64(8081))
+	f.Add("", "web-api", 0, "link+key", "/", "GET", int64(5), "web", uint32(1002), uint8(6), "", int64(6))
+	f.Add("", "web-api", 0, "key", "/", "GET", int64(5), "web", uint32(1002), uint8(9), "10000000f", int64(0))
+	f.Fuzz(func(t *testing.T, name, socket string, port int, mode, path, methods string, body int64, acct string, uid uint32, field uint8, alt string, altN int64) {
 		q := grant.Request{ID: reqID(1), Name: name, Port: port, Socket: socket, Mode: grant.Mode(mode),
 			Account: grant.Account{Name: acct, UID: uid}, Made: judgeNow - 60}
 		if path != "" || methods != "" {
 			q.Route = &grant.Route{Path: path, Methods: strings.Split(methods, ","), MaxBody: body}
+		}
+		// p is q with one field changed: the two must not show alike.
+		p := q
+		if q.Route != nil {
+			rt := *q.Route
+			rt.Methods = slices.Clone(rt.Methods)
+			p.Route = &rt
+		}
+		switch field % 10 {
+		case 0:
+			p.Name = alt
+		case 1:
+			p.Socket = alt
+		case 2:
+			p.Port = int(altN)
+		case 3:
+			p.Mode = grant.Mode(alt)
+		case 4:
+			if p.Route != nil {
+				p.Route.Path = alt
+			}
+		case 5:
+			if p.Route != nil {
+				p.Route.Methods = strings.Split(alt, ",")
+			}
+		case 6:
+			if p.Route != nil {
+				p.Route.MaxBody = altN
+			}
+		case 7:
+			p.Account.Name = alt
+		case 8:
+			p.Account.UID = uint32(altN)
+		case 9:
+			p.ID = (alt + reqID(1))[:32]
+		}
+		if validShownRequest(q) && validShownRequest(p) && !reflect.DeepEqual(q, p) {
+			if requestLine("b1", q, "") == requestLine("b1", p, "") &&
+				slices.Equal(approvalLines("b1", q, 0), approvalLines("b1", p, 0)) {
+				t.Fatalf("%+v and %+v show alike", q, p)
+			}
 		}
 		line := requestLine("b1", q, "x")
 		if n := len(strings.Split(line, "\t")); n != 8 {

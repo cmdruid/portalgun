@@ -325,13 +325,25 @@ func olderGrant(f *checkFacts, secs int64) {
 }
 
 // Proves SPEC §9: text from outside is cut to 200 characters, stripped of everything but printable ASCII and put in brackets after the word reported.
+// Proves SPEC §6 ("Proposed for phase M"): a value the display rule cuts ends with the marker [cut], and one it does not cut never does past 200 characters.
 func TestOutside(t *testing.T) {
 	got := outside("bad\x1b[2J\x00line\nbreak\té" + strings.Repeat("x", 300))
 	if !strings.HasPrefix(got, "reported [bad[2Jlinebreak") || !strings.HasSuffix(got, "]") {
 		t.Fatalf("%q", got)
 	}
-	if inner := got[len("reported [") : len(got)-1]; len(inner) != 200 {
-		t.Fatalf("length %d", len(inner))
+	inner := got[len("reported [") : len(got)-1]
+	if len(inner) != 205 || !strings.HasSuffix(inner, "x[cut]") {
+		t.Fatalf("length %d: %q", len(inner), inner)
+	}
+	if s := shown(strings.Repeat("y", 200)); s != strings.Repeat("y", 200) {
+		t.Fatalf("200 characters cut: %q", s)
+	}
+	if s := shown(strings.Repeat("y", 201)); s != strings.Repeat("y", 200)+"[cut]" {
+		t.Fatalf("201 characters: %q", s)
+	}
+	// A value that looks cut is longer once it is.
+	if a, b := shown(strings.Repeat("y", 195)+"[cut]"), shown(strings.Repeat("y", 200)+"[cut]"); a == b {
+		t.Fatalf("%q", a)
 	}
 	for _, c := range got {
 		if c < 0x20 || c > 0x7e {

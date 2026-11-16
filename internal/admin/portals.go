@@ -287,9 +287,10 @@ func (r *runner) addName(name, blueName string, o registry.NameOptions, via stri
 // accessNote says what the access of a portal means for the service behind
 // it; owner is the account that owns the portal, if any.
 func (r *runner) accessNote(n registry.Name, owner *grant.Account) {
-	who := "root"
+	// who begins a sentence.
+	who := "Root"
 	if owner != nil {
-		who = "the account " + owner.Name
+		who = "The account " + owner.Name
 	}
 	if n.Door {
 		r.say("An unlisted portal is not secret: anyone who learns its name can reach what it leads to, subject to its access.")

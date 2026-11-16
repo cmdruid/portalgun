@@ -60,9 +60,52 @@ func TestMatchRequest(t *testing.T) {
 		{"abcd", -1, msgManyRequest, "more than one"},
 		{"12345678", -1, msgNoRequest, "none"},
 	} {
-		at, why := matchRequest(row.id, ids)
+		at, why := matchRequest(row.id, ids, nil)
 		if at != row.at || why != row.why {
 			t.Errorf("%s: %d %q", row.note, at, why)
+		}
+	}
+	// Proves SPEC §6 ("Proposed for phase M"): a prefix must start one identifier among the report's and those the admin remembers for the machine: one that starts a remembered identifier besides the report's is more than one, one that starts only a remembered identifier is none, and the report's own identifiers remembered again count once.
+	gone := "abcd0000" + strings.Repeat("e", 24)
+	for _, row := range []struct {
+		id         string
+		remembered []string
+		at         int
+		why        string
+	}{
+		{"abcd0000", []string{gone}, -1, msgManyRequest},
+		{"abcd0000", []string{ids[0], ids[1]}, 0, ""},
+		{"abcd0000e", []string{gone}, -1, msgNoRequest},
+		{ids[0], []string{gone}, 0, ""},
+		{"ffff0000", []string{gone, ids[2]}, 2, ""},
+	} {
+		at, why := matchRequest(row.id, ids, row.remembered)
+		if at != row.at || why != row.why {
+			t.Errorf("%s with %v: %d %q", row.id, row.remembered, at, why)
+		}
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): requests prints as many digits of an identifier as start no other identifier of the report or remembered for the machine, and never fewer than 8.
+func TestUniquePrefix(t *testing.T) {
+	a := "abcd1234" + strings.Repeat("0", 24)
+	b := "abcd1234" + strings.Repeat("e", 24)
+	c := "abcd12340" + strings.Repeat("f", 23)
+	for _, row := range []struct {
+		id     string
+		others []string
+		want   string
+	}{
+		{a, nil, "abcd1234"},
+		{a, []string{a}, "abcd1234"},
+		{a, []string{"abcd1235" + strings.Repeat("0", 24)}, "abcd1234"},
+		{a, []string{b}, "abcd12340"},
+		{b, []string{a, c}, "abcd1234e"},
+		{a, []string{b, c}, "abcd123400"},
+		{c, []string{a}, "abcd12340f"},
+	} {
+		if got := uniquePrefix(row.id, row.others); got != row.want {
+			t.Errorf("%s among %v: %q, want %q", row.id, row.others, got, row.want)
 		}
 	}
 }
