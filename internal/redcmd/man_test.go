@@ -85,7 +85,7 @@ func TestManPageResponderAlwaysAnswers(t *testing.T) {
 		"whether or not any grant holds a wildcard",
 		"_acme-challenge.label.zone for every label",
 		"so that the delegation can be verified before the wildcard is granted",
-		"TXT with the values held for a wildcard a connected portal's grant holds",
+		"TXT with the values held for a wildcard a connected machine's grant holds",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page does not hold %q", want)

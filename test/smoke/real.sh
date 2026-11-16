@@ -146,7 +146,7 @@ seen=no
 out=
 for _ in $(seq 1 15); do
 	out=$(portalgun status 2>&1) || true
-	if printf '%s\n' "$out" | grep "portal $BLUE_NAME: certificate $NAME" >/dev/null; then
+	if printf '%s\n' "$out" | grep "machine $BLUE_NAME: certificate $NAME" >/dev/null; then
 		seen=yes
 		break
 	fi
