@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The smoke script for real machines: the commands an operator types, run
-# against a portal that is already set up. See README.md and real.env.example.
+# against a machine that is already set up. See README.md and real.env.example.
 #
 #   test/smoke/real.sh            publish the name and check that it is served
 #   test/smoke/real.sh --remove   remove the name again
 #
-# It assumes the public host is recorded and the portal paired. It changes
+# It assumes the public host is recorded and the machine paired. It changes
 # nothing else, removes nothing but with --remove, and downloads nothing: the
 # authority's root is a file the operator supplies. Exit status: 0 passed,
 # 1 a step failed, 2 not set up, 3 the DNS records must be published first.
@@ -88,7 +88,7 @@ portalgun machine list | awk -v n="$BLUE_NAME" '$1 == n { f = 1 } END { exit !f 
 	not_ready "no private machine named $BLUE_NAME is paired; run 'portalgun machine add' first"
 ok "private machine $BLUE_NAME is paired"
 
-# ------------------------------------------------------------------ the portal
+# ------------------------------------------------------------------ the machine
 
 step "open"
 if portalgun list | awk -v n="$NAME" '$1 == n { f = 1 } END { exit !f }'; then
@@ -153,7 +153,7 @@ for _ in $(seq 1 15); do
 	sleep 20
 done
 [ "$seen" = yes ] || { printf '%s\n' "$out" >&2; false; }
-ok "portalgun status shows the portal with a certificate for $NAME"
+ok "portalgun status shows the machine with a certificate for $NAME"
 
 step "check"
 healthy=no

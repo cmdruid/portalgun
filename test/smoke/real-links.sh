@@ -11,7 +11,7 @@
 #   test/smoke/real-links.sh --remove    remove the names, the accounts and the
 #                                        test service again
 #
-# It assumes the public host is recorded and the portal paired and running the
+# It assumes the public host is recorded and the machine paired and running the
 # build under test. It reaches the private machine over SSH as a login that may
 # use sudo there. Exit status: 0 passed, 1 a step failed, 2 not set up, 3 the
 # DNS records must be published first.

@@ -133,7 +133,7 @@ SSH_ORIGINAL_COMMAND="\$*" exec "$BIN/portal-red" receive --spool "$SPOOL"
 FAKE
 chmod 0700 "$WORK/fake-ssh"
 
-# The service the portal will publish: a directory with one known file.
+# The service the machine will publish: a directory with one known file.
 SERVICE_PORT=$(freeport)
 mkdir "$WORK/www"
 KNOWN=hello.txt
@@ -260,7 +260,7 @@ ok "portalgun list shows $NAME active"
 step "status"
 out=$(portalgun status)
 printf '%s\n' "$out" | grep -q "private"
-ok "portalgun status shows the portal"
+ok "portalgun status shows the machine"
 
 step "check (healthy)"
 # The zone's own CAA record, which forbids all issuance; on a real zone it
