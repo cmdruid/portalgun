@@ -117,7 +117,7 @@ func printPortals(w io.Writer, n *control.Names) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PORTAL\tACCESS\tDESTINATION\tSERVED\tCERTIFICATE")
+	fmt.Fprintln(tw, "PORTAL\tACCESS\tDESTINATION\tSERVED\tCERTIFICATE\tKIND")
 	for _, e := range n.Names {
 		port := "-"
 		if e.Port > 0 {
@@ -134,11 +134,12 @@ func printPortals(w io.Writer, n *control.Names) {
 		if e.Certificate == control.CertificateValid {
 			cert += " until " + when(e.Expires)
 		}
-		portal := clean(e.Name)
+		// An older daemon's answer has no such field: the kind is "-".
+		kind := "-"
 		if e.Unlisted {
-			portal += " (unlisted)"
+			kind = "unlisted"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", portal, accessWord(e.Mode), port, served, cert)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", clean(e.Name), accessWord(e.Mode), port, served, cert, kind)
 	}
 	_ = tw.Flush()
 }

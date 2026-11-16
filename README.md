@@ -20,9 +20,11 @@ service, dials out, and answers for the portals it was granted.
 >   and revokes links, a browser confirms one and gets a session, and the
 >   service is told which link each request came by;
 > - an account on the private machine asking for a portal (`portal-blue ask`), and the admin
->   approving it.
+>   approving it;
+> - portals under a wildcard: random names, chosen names, and unlisted
+>   portals, with keys and Unix sockets.
 >
-> Not built yet: portals under a wildcard, the commands for rebuilding a host
+> Not built yet: the commands for rebuilding a host
 > and rotating keys, the load tests, and the review of the whole that comes
 > before any production certificate. The design and every decision are in
 > [docs/SPEC.md](docs/SPEC.md); the order of work and where it stands are in

@@ -3749,7 +3749,8 @@ that carries its rule as `// Proves SPEC §9 ("Proposed for phase L"): ...`.
   the command prints the full name it resolved to on standard error before
   acting.
 - **L-23, `portals`.** It prints the portals with the column headed `ACCESS`
-  and the access words, an unlisted portal marked as such, and after them the
+  and the access words, and a last column headed `KIND` that holds `unlisted`
+  for an unlisted portal and `-` for any other, and after them the
   caller's own pending requests (name, destination, access, when it lapses),
   or nothing when there are none.
 - **L-24, the caller's requests.** For L-23 blue's control socket has a way

@@ -254,9 +254,9 @@ func TestPortalsPrintsTable(t *testing.T) {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
 	flat := strings.Join(strings.Fields(r.stdout), " ")
-	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE",
+	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE KIND",
 		"app.example.test public 8080 yes valid until 2027-01-21T", "wiki.example.test link 8081 no none",
-		"(unlisted) link+key socket hidden no none"} {
+		"link+key socket hidden no none unlisted", "wiki.example.test link 8081 no none -"} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("output lacks %q:\n%s", want, r.stdout)
 		}

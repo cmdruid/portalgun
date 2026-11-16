@@ -211,10 +211,16 @@ the portal, its access (public, link, key or link+key), its destination (a
 port, or
 .BR "socket \fIname" ),
 whether it is served, and its certificate.
-An unlisted portal is marked
-.B (unlisted)
-and is left out for every account but its own, root and the service's own
-account.
+The last column, headed
+.BR KIND ,
+holds
+.B unlisted
+for an unlisted portal and
+.B \-
+for any other (and for every portal of an older service, which does not
+tell).
+An unlisted portal is left out for every account but its own, root and the
+service's own account.
 It prints
 .B no portals
 when there are none.

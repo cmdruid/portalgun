@@ -330,7 +330,7 @@ func TestPortalsUnlistedAndDestinations(t *testing.T) {
 		if got := strings.Contains(r.stdout, "zdoor"); got != c.door {
 			t.Errorf("uid %d: door shown %v; want %v\n%s", c.uid, got, c.door, r.stdout)
 		}
-		if strings.Contains(r.stdout, "(unlisted)") != c.door {
+		if strings.Contains(r.stdout, "unlisted") != c.door {
 			t.Errorf("uid %d: the unlisted mark is wrong\n%s", c.uid, r.stdout)
 		}
 		if strings.Contains(r.stdout, "hidden") != c.door {

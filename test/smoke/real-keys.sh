@@ -247,7 +247,7 @@ rm -f $SOCKPATH"
 	served() {
 		local o
 		o=$(as "$WILD_ACCOUNT" portals)
-		grep -Eq "^$DOOR( \(unlisted\))?[[:space:]]+key[[:space:]]+socket $KEY_SOCKET[[:space:]]+yes" <<<"$o"
+		grep -Eq "^$DOOR[[:space:]]+key[[:space:]]+socket $KEY_SOCKET[[:space:]]+yes.*[[:space:]]unlisted$" <<<"$o"
 	}
 	wait_for 180 "the portal shown as served by portal-blue portals" served
 	PASSED=yes
