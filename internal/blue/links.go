@@ -167,8 +167,10 @@ func mayManageWay(g *grant.Grant, now int64, n names.Name, caller, self uint32, 
 	case privileged:
 		return linkAllowed, e
 	}
-	// The name's account: a static entry's own, the wildcard's for a fixed
-	// name under it (grant.Grant.Owner).
+	// The name's account (grant.Grant.Owner): a static entry's own, an
+	// unlisted portal's own when it has one, else the wildcard's for a fixed
+	// name under it. The wildcard's account is refused another account's
+	// unlisted portal with the answer for a name that is not there.
 	owner := g.Owner(e)
 	switch {
 	case owner == nil || owner.UID != caller:
@@ -551,9 +553,12 @@ func linkEntryOf(g *grant.Grant, n names.Name) *grant.Entry {
 }
 
 // entryOf is the link.Entry of a link entry e of the grant g: its
-// generation and its account (grant.Grant.Owner: a static entry's own, the
-// wildcard's for a fixed name), or none. A fixed name's links end when the
-// wildcard's account changes.
+// generation and its account (grant.Grant.Owner: a static entry's own, an
+// unlisted portal's own when it has one, else the wildcard's for a fixed
+// name), or none, by name and number. A fixed name's links end when its
+// owner changes: the wildcard's account, for a name that has none of its
+// own; an unlisted portal that takes as its own the account that was the
+// wildcard's keeps them.
 func entryOf(g *grant.Grant, e *grant.Entry) link.Entry {
 	x := link.Entry{Generation: e.Generation}
 	if a := g.Owner(e); a != nil {

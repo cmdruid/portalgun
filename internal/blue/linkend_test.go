@@ -428,8 +428,9 @@ func TestLinkEntries(t *testing.T) {
 		{"account name", base, mk(func(e *grant.Entry) { e.Account.Name = "newcomer" }), []names.Name{a}},
 		// Proves SPEC §6: an account removed ends the name.
 		{"no account", base, mk(func(e *grant.Entry) { e.Account = nil }), []names.Name{a}},
-		// Proves SPEC §6: a fixed entry is not a static link entry, and ends the name.
-		// In format 1 a fixed entry has no account of its own: it is the wildcard's (here none).
+		// Proves SPEC §6: a static entry that becomes a fixed one takes the wildcard's account (here none), and ends the name.
+		// A format-1 fixed entry has no account of its own (the grant refuses one), so the row drops it;
+		// the table does not record the kind, only generation and owner (TestUnlistedKeepsKeysAndLinks).
 		{"fixed", base, mk(func(e *grant.Entry) { e.Kind, e.Account = grant.KindFixed, nil }), []names.Name{a}},
 		// Proves SPEC §6: a name that becomes open ends.
 		{"now open", base, mk(func(e *grant.Entry) { e.Mode, e.Generation, e.Account = grant.ModeOpen, 0, nil }), []names.Name{a}},
