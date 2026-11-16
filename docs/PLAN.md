@@ -743,6 +743,36 @@ binding of its own token to a key, which is the consumer's to build;
   specification is changed first, with its draft number raised. No agent
   edits text marked **Decided** on its own.
 
+### Phase L, step by step
+
+Phase L makes the commands easier to use. It builds
+`docs/proposals/cli.md`, which the owner approved on 2026-11-15 after an
+independent review: the words (gateway, machine, portal, unlisted, access,
+ask, issuer account), parts A, B and C, and the programs' names left as
+they are. Decided with it: old command words are removed, not kept as
+aliases.
+
+The check that proves part A: every flow in the proposal's "before and
+after" that part A covers runs as written against the built programs
+(`make smoke`), the end-to-end tests pass using only the new commands, and
+no old command word is accepted by any program.
+
+| Step | What | Who | Check |
+|---|---|---|---|
+| L0 | The exact surface as numbered rules (a digest for the agents), reviewed independently before any code | main session; Opus reads | findings answered |
+| L1 | "Portal" stops meaning a red or a blue: in code texts and tests it becomes "gateway" or "machine"; in the specification and other documents "red", "blue", "gateway" or "machine" by sense. No behaviour changes | two Sonnet agents (code; documents) | `go build`, `go vet`, every package's tests; the main session reads the diff |
+| L2 | `portalgun`: the new commands (rules L-1 to L-15), its tests and man page | Sonnet, own worktree | the package's tests |
+| L3 | `portal-blue`: the new commands (L-20 to L-26), the two additions to the control socket, tests and man page | Sonnet, own worktree; Opus reads the control-socket change | the packages' tests, the fuzz tests touched |
+| L4 | Integration: end-to-end tests, smoke and real-machine scripts, deployment files, README, SPEC §9 as Proposed text | Sonnet after L2 and L3 merge | `make check`, `make smoke`, `make units`, `make browsers` once |
+| L5 | Code review of L2 to L4 against the rules; `make check-slow` | Opus; main session | findings fixed or deferred here |
+| L6 | The real machines: the three programs replaced, the sheepdog portal still served, `status` and `check` clean | main session | by hand, with the owner |
+| L7 | Part B (an unlisted portal carries its own account): planned and reviewed as a phase of its own | — | — |
+| L8 | Part C (`ask` covers sockets, keys and unlisted portals): the same | — | — |
+
+Left out of part A on purpose, to be taken up with B and C or phase D:
+`show <portal>`; changing a portal in place; the words in the daemon's log
+lines and alarms and in the texts visitors are sent.
+
 ## Part 4. Testing strategy
 
 Checks run from cheapest to dearest and stop at the first failure.
