@@ -304,7 +304,7 @@ push_accepted
 ok "the wildcard of $W_ACCOUNT is active and pushed in format 1, accepted by the old gateway"
 
 step "an unlisted portal for another account (old gateway)"
-refused_unchanged "refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade"
+refused_unchanged "refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade, then run portalgun push"
 ok "open --account $X_ACCOUNT is refused with the gateway's sentence and changes nothing"
 
 # ------------------------------------------------- the gateway is replaced
