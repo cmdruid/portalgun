@@ -38,7 +38,7 @@ Set\-up, once:
 Every day:
 .PP
 .nf
-.B open \-\-on \fImachine\fB \-\-to port:\fIn\fB|socket:\fIname\fB
+.B open \-\-on \fImachine\fB \-\-to port:\fIn\fB|socket:\fIpath\fB
 .B "         \-\-access public|link|key|link+key"
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
 .B "         [\-\-account \fIname\fB:\fInumber\fB]"
@@ -362,7 +362,7 @@ is always required, and names the machine.
 is
 .BI port: n
 or
-.BI socket: name\fR;
+.BI socket: path\fR;
 see
 .BR Destinations .
 .B \-\-access
@@ -662,28 +662,47 @@ and opened again with
 A portal leads to a port on 127.0.0.1 of the private machine, given with
 .BI \-\-to " port:" n\fR,
 or to a Unix socket, given with
-.BI \-\-to " socket:" name
-as a name.
+.BI \-\-to " socket:" path
+by its absolute path.
 A portal leads to one of them, never both, and anything else after
 .B \-\-to
 is refused.
-The socket's name is one label of lower\-case letters, digits and hyphens, at
-most 63 bytes.
-It stands for the file
-.IB name .sock
-in the machine's directory of sockets on the private machine, by default
-.IR /run/portal\-blue\-sockets .
-The service creates the file there, with mode 0660; only the portal's account
-and portal\-blue can open it.
-The socket's name is public on the private machine, where every account can
-read the kernel's list of sockets; do not reuse an unlisted portal's label for
-it.
+The path begins with
+.BR / ,
+is at most 256 bytes, and each part between two
+.B /
+is 1 to 255 bytes of
+.BR "A\-Z a\-z 0\-9 . _ \- @ +" ,
+never
+.B .
+or
+.BR .. ;
+any other is refused with
+.BR "a socket is named by its plain absolute path, at most 256 bytes" .
+The socket lives in a directory of its service's own on the private
+machine, such as
+.IR /run/svc/svc.sock ;
+there is no shared directory of sockets.
+Before every connection portal\-blue walks the path and connects only to the
+socket it judged: every directory on the way root's or the socket's owner's
+and writable by neither group nor others, no symbolic link, the socket owned
+neither by root nor by portal\-blue.
+.BR portal\-blue (1)
+gives the whole rule, and
+.I deploy/README.md
+the recipe that gives portal\-blue the socket: a group whose other member is
+portal\-blue.
+.B status
+shows the word of portal\-blue's last walk of the path and of its last
+connection.
+A socket's path is not secret: the gateway reads it in the grant, and every
+account on the private machine can read the kernel's list of sockets; do not
+put an unlisted portal's label in it.
 .PP
 A socket is safer than a port.
 Any account on the private machine can connect to a port, and so pass
-portal\-blue by, going straight to the service; portal\-blue checks at every
-connection that a socket belongs to the portal's account, and no other
-account can open it.
+portal\-blue by, going straight to the service; a socket can be opened only by
+the accounts its directory and its mode admit.
 .SS Unlisted portals
 An unlisted portal is a name under the wildcard whose label the admin draws:
 26 random letters and digits, made by
@@ -809,7 +828,12 @@ alarms, each certificate's expiry, each portal the machine serves with its
 destination, written
 .BI "port " N
 or
-.BI "socket " name\fR,
+.BI "socket " path
+with
+.BI "path " word
+for portal\-blue's last walk of the path, and
+.BI "last connection " word
+once one was tried,
 and its owner's number, how many links and sessions each portal has, and, for
 a portal with
 .BR key ,

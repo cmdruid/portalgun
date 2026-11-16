@@ -196,7 +196,7 @@ Prints the tunnel's state, the grant in force with its serial number and
 times, and a table of the portals this machine holds:
 the portal, its access (public, link, key or link+key), its destination (a
 port, or
-.BR "socket \fIname" ),
+.BR "socket \fIpath" ),
 whether it is served, and its certificate.
 The last column, headed
 .BR KIND ,
@@ -298,8 +298,10 @@ or
 .B link
 command is a full name, as
 .B portals
-prints it; or the start of exactly one name; or the name of the socket, or the
-port, that exactly one name leads to.
+prints it; or the start of exactly one name; or the end of the path of the
+socket, after a
+.BR / ,
+or the port, that exactly one name leads to.
 It is looked for only among the portals that
 .B portals
 shows the caller, and the full name wins over a start.
@@ -712,33 +714,89 @@ service's own account.
 Bind the service's own tokens to the key's identifier, which is never used
 twice, so that ending the key ends what hangs on it.
 .SS A service on a socket
-The admin may give a name a socket instead of a port.
-The service creates
-.B \fIname\fB.sock
-in
-.B /run/portal\-blue\-sockets
-with mode 0660, so that only the name's account and blue can open it.
-Blue checks the file at each connection: it must be a socket of the name's
-account, in the directory's group, open to its group and closed to others.
+The admin may give a name a socket instead of a port, by its absolute path:
+it begins with
+.BR / ,
+is at most 256 bytes, and each part between two
+.B /
+is 1 to 255 bytes of
+.BR "A\-Z a\-z 0\-9 . _ \- @ +" ,
+never
+.B .
+or
+.BR .. .
+There is no shared directory of sockets: the socket lives in a directory of
+its service's own, such as
+.BR /run/\fIsvc\fB/\fIsvc\fB.sock .
+Not under
+.BR /home ,
+.B /root
+or
+.B /run/user
+(the unit hides them from blue), nor under
+.B /tmp
+or
+.B /var/tmp
+(blue has its own), nor under
+.B /var/lib/portal\-blue
+or
+.B /run/portal\-blue
+(blue's own: refused).
+.PP
+Before every connection, and once a minute without connecting, blue walks the
+path from
+.BR / ,
+opening each part relative to the one before and never following a symbolic
+link, and judges what it opened.
+It passes when no part is a symbolic link; every part exists, each before
+the last is a directory blue may search, and none is one of blue's own; the
+last is a socket owned neither by root nor by
+.BR portal\-blue ;
+and every directory from
+.B /
+down is owned by root or by the socket's owner and writable by neither its
+group nor others.
+Blue then connects to the very file it opened, through
+.BR /proc/self/fd ,
+and never by the path: a socket put in the place of the one judged is not
+reached.
+Without
+.B /proc/self/fd
+no socket is served; blue says so once when it starts.
+.PP
+Each outcome is one fixed word, shown by
+.B "portalgun status"
+for the last walk and the last connection:
+.BR ok ,
+.BR missing ,
+.BR "not reachable" ,
+.BR "symbolic link" ,
+.BR "not a directory" ,
+.BR "blue's own directory" ,
+.BR "not a socket" ,
+.BR "owned by root" ,
+.BR "owned by portal\-blue" ,
+.BR "directory owner" ,
+.BR "directory writable" ,
+.BR "nothing listening" ,
+.BR "timed out" ,
+.BR failed .
+A refused request is answered 502 and logged as
+.B socket refused
+with the portal and the word, never the path.
+No alarm is raised.
+.PP
+To give blue the socket: a group for the socket, whose other member is
+.B portal\-blue
+and nobody else (every member can reach the service directly), as the group
+of the socket's directory (mode 0750) and of the socket (mode 0660).
+Blue has a new group only after a restart.
+.I deploy/README.md
+gives the commands and a unit for the service.
 .IP \(bu 3
-A socket's name is public on the machine: every account can read
-the kernel's list of sockets.
-Never use an unlisted portal's label, or anything secret, for it.
-.IP \(bu 3
-The directory is a small tmpfs mount of its own (1 MB, 1024 files), so that an
-account that fills it does not fill the machine's
-.BR /run .
-.IP \(bu 3
-The kernel must protect links in sticky directories:
-.B fs.protected_symlinks
-must be 1
-.RB ( "sysctl fs.protected_symlinks" ,
-the default of most distributions).
-Blue looks at a socket's file and then connects to it, and the connection
-follows a link; the setting keeps blue from following a link another account
-puts in the file's place.
-While it is anything else, or cannot be read, the directory does not pass
-and no socket destination is served.
+A socket's path is not secret: the gateway sees it in the grant, and every
+account can read the kernel's list of sockets.
+Never use an unlisted portal's label, or anything secret, in it.
 .PP
 .SS Unlisted portals
 An unlisted portal is not listed:
@@ -900,21 +958,6 @@ On the public host, red must run with
 .B \-\-listen\-dns
 and port 53 must be open over UDP and TCP.
 Nothing else needs doing; blue tries again by itself.
-.TP
-.B owner taken \fIname
-The socket file of a name that has an owner belongs to another account, and
-the request was refused.
-The name stays served, and each request whose socket is not its owner's is
-refused.
-Find out who made the file in the directory of sockets and have the owner's
-service bind its own.
-.TP
-.B owner unknown
-Blue could not judge the directory of sockets or look at a socket's file, and
-refused the request; or the account file could not be read.
-Look at
-.I /etc/passwd
-and at the service's log.
 .SH FILES
 .TP
 .I /var/lib/portal\-blue

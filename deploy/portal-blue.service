@@ -7,12 +7,6 @@ Description=portal-blue, the private end of portalgun
 Documentation=https://example.test/portalgun
 After=network-online.target
 Wants=network-online.target
-# The directory of sockets is a mount of its own (install-blue.sh writes the
-# unit). After= and Wants=, not RequiresMountsFor=: blue starts even if the
-# mount failed, and then refuses socket destinations (the directory does not
-# pass its check) while ports go on being served.
-After=run-portal\x2dblue\x2dsockets.mount
-Wants=run-portal\x2dblue\x2dsockets.mount
 
 [Service]
 Type=simple

@@ -172,8 +172,22 @@ func TestManPagesArePlain(t *testing.T) {
 // added, by the words on its line.
 func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 	page := manText(t, "portal-blue.1")
+	for _, want := range []string{"certificate name"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+	// Proves SPEC §6 ("Proposed for phase N"): the owner alarms of the shared directory of sockets are gone from the page with the program.
+	for _, gone := range []string{"owner taken", "owner unknown", "portal-blue-sockets", "protected_symlinks"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still holds %q", gone)
+		}
+	}
+	// Proves SPEC §6 ("Proposed for phase N"): the page gives every word of a socket's walk and connection.
 	for _, want := range []string{
-		"owner taken", "owner unknown", "certificate name",
+		"blue's own directory", "missing", "not reachable", "symbolic link", "not a directory", "failed",
+		"not a socket", "owned by root", "owned by portal-blue", "directory owner", "directory writable",
+		"nothing listening", "timed out", "/proc/self/fd",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page does not hold %q", want)

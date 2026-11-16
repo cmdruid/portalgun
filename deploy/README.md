@@ -27,18 +27,16 @@ Nothing for the public host is here: `portalgun gateway add` installs
    `systemctl restart portal-red`. Without it red answers no DNS. If the
    host runs `ufw`, `gateway add` says when port 53 is not allowed there; allow
    it over UDP and TCP (`ufw allow 53`), as 80 and 443 must be.
-3. On the private machine: copy `portal-blue`, `install-blue.sh`,
-   `portal-blue-sockets-mount.sh` and `portal-blue.service` there, with the invite from `portalgun gateway show`.
-   As root, run `./install-blue.sh ./portal-blue`. It also makes the group
-   `portal-blue-sock` (with the account `portal-blue` as its only member)
-   and writes and enables a systemd mount unit that mounts a small tmpfs of
-   its own on `/run/portal-blue-sockets`, the directory where socket
-   destinations live (see "A service behind a socket"); it restarts blue only if blue
-   was running and the account just joined the group. It prints the binary's
-   SHA-256; compare it with the one from step 1. It does not start the
-   service. Then, as the `portal-blue` account, run
-   `portal-blue setup <invite> --agree-tos` (add `--staging` while trying
-   things). It prints a pairing string.
+3. On the private machine: copy `portal-blue`, `install-blue.sh` and
+   `portal-blue.service` there, with the invite from `portalgun gateway show`.
+   As root, run `./install-blue.sh ./portal-blue`. It makes the account
+   `portal-blue` and its state directory, installs the binary, the manual
+   page and the unit, and removes what an older install made for a shared
+   directory of sockets once no socket remains there (see "A service behind
+   a socket"). It prints the binary's SHA-256; compare it with the one from
+   step 1. It does not start or restart the service. Then, as the
+   `portal-blue` account, run `portal-blue setup <invite> --agree-tos` (add
+   `--staging` while trying things). It prints a pairing string.
 4. Back on the admin host: `portalgun machine add <machine> --gateway <gateway> --pair <string>`.
 5. On the private machine: `systemctl enable --now portal-blue`.
 6. When the owner decides, on the admin host, as root:
@@ -59,119 +57,126 @@ and run `test/smoke/real.sh`.
 
 ## A service behind a socket
 
-A portal whose destination is a socket (`portalgun open ... --to socket:<name>`)
-is served from `/run/portal-blue-sockets/<name>.sock`. `install-blue.sh` makes
-the group, the membership and the directory. The directory is a mount of its
-own, a small tmpfs, and not a plain directory on the machine's `/run`: every
-account may create a file in it, so if it were on `/run` any account could
-fill `/run` (space and inodes) and break systemd, logins and `sudo`. As a
-mount of its own it can be filled only up to its own limits: 1 MB and 1024
-files. The installer writes the unit
-`/etc/systemd/system/run-portal\x2dblue\x2dsockets.mount` (the escaped path),
-with the numbers of the account and the group looked up at that moment:
+A portal whose destination is a socket names it by its absolute path:
+`portalgun open ... --to socket:<path>`. The path is plain: it begins with
+`/`, is at most 256 bytes, and each part between two `/` is 1 to 255 bytes
+of `A-Z a-z 0-9 . _ - @ +`, never `.` or `..`; so no empty part, no `/` at
+the end and no repeated `/`. `portalgun` refuses any other path with "a
+socket is named by its plain absolute path, at most 256 bytes".
+
+There is no shared directory of sockets. The socket lives in a directory of
+its service's own, for example `/run/<svc>/<svc>.sock`. Not anywhere:
+
+- not under `/home`, `/root` or `/run/user`: `portal-blue.service` has
+  `ProtectHome=yes`, so blue cannot see them (the word is `missing`);
+- not under `/tmp` or `/var/tmp`: `PrivateTmp=yes` gives blue a `/tmp` of its
+  own (`missing`), and those directories are writable by every account
+  anyway (`directory writable`);
+- not under `/var/lib/portal-blue` or `/run/portal-blue`, blue's own
+  directories, by any path that leads to them (`blue's own directory`).
+
+`ProtectSystem=strict` makes the rest of the machine read-only to blue, which
+does not keep it from connecting to a socket there. Nothing in the unit hides
+`/proc/self/fd`, which blue needs (below): the unit has no `ProtectProc=` and
+no `ProcSubset=`; do not add them.
+
+Before every connection to the socket, and once a minute without connecting,
+blue walks the path from `/`: it opens each part on its own, relative to the
+one before, never following a symbolic link, and looks at what it opened.
+The path passes when:
+
+- no part is a symbolic link (`symbolic link`), each part before the last is
+  a directory (`not a directory`), each part exists (`missing`) and blue may
+  search each directory (`not reachable`);
+- no directory on the way is one of blue's own (`blue's own directory`);
+- the last part is a socket (`not a socket`), owned neither by root
+  (`owned by root`) nor by `portal-blue` (`owned by portal-blue`);
+- every directory from `/` down is owned by root or by the socket's owner
+  (`directory owner`), and none is writable by its group or by others
+  (`directory writable`; an ACL shows in the group bits and is refused alike).
+
+Blue then connects to the file it opened, through `/proc/self/fd/<n>`, and to
+nothing else: if the path is changed between the walk and the connection,
+the connection still reaches the socket that was judged, or fails. If
+`/proc/self/fd` cannot be used, blue says so once when it starts ("/proc/self/fd
+cannot be used; no socket destination can be served") and every connection to a
+socket fails with `failed`; it never connects by the path. A connection
+that the socket refuses is `nothing listening`; one blue may not make (it may
+not write the socket) is `not reachable`; one that takes too long is `timed
+out`.
+
+`portalgun status` shows, for each socket portal, the word of the last walk
+and of the last connection: `serves <portal>: socket <path>, path <word>,
+last connection <word>`. Blue's log says `socket path refused` with the
+portal and the word when the minute's walk changes to a refusal (`socket
+path passes` when it passes again), and `socket refused` with the portal and
+the word when a request's connection is refused (at most once every few
+seconds for a portal). The visitor gets 502. Nothing raises an alarm. No log
+line holds the path.
+
+To give blue the socket, with `<svc>` the service's account: a group for
+the socket whose other member is `portal-blue`, and nobody else, since every
+member may connect to the service directly; that group on the socket's
+directory and on the socket; the directory searchable by the group (0750)
+and the socket writable by it (0660):
 
 ```
-[Mount]
-What=tmpfs
-Where=/run/portal-blue-sockets
-Type=tmpfs
-Options=mode=3733,uid=<portal-blue>,gid=<portal-blue-sock>,size=1m,nr_inodes=1024,nosuid,nodev,noexec
-
-[Install]
-WantedBy=multi-user.target
+groupadd --system <svc>-sock
+usermod -aG <svc>-sock portal-blue
+systemctl restart portal-blue      # blue has a new group only after a restart
 ```
 
-and runs `systemctl enable --now` on it. Running the installer again changes
-nothing if the unit is as it should be and mounted; if the numbers changed
-(the group was made again) it writes the unit again and mounts again, and the
-sockets in the old mount are gone. It removes the `tmpfiles.d` line an older
-install left. If the old install left `/run/portal-blue-sockets` a plain
-directory with sockets in it, the installer says on standard error that
-services with sockets there must be restarted to bind in the new mount (the
-mount hides what was in the directory). `portal-blue.service` has `After=` and
-`Wants=` for the mount, so it is mounted before blue starts. These are not
-`RequiresMountsFor=`, so a failed mount does not keep blue from running for
-ports: blue's check of the directory fails and no socket destination is
-served. Blue looks at the directory every 15 seconds, so a late mount is
-noticed. A service that binds a socket there at boot needs the mount before it
-starts: its unit should carry `RequiresMountsFor=/run/portal-blue-sockets`
-(a socket unit too).
-
-The directory must be owned by `portal-blue`, group `portal-blue-sock` (a
-group whose only member is `portal-blue`, and that is nobody's primary
-group), mode 3733. `findmnt -n -o FSTYPE /run/portal-blue-sockets` says
-`tmpfs`.
-
-The kernel must protect links in sticky directories: `fs.protected_symlinks`
-must be 1 (`sysctl fs.protected_symlinks`; it is the default of most
-distributions, and `/etc/sysctl.d/` keeps it so). Blue looks at a socket's
-file and then connects to its path, and the connection follows a link; with
-the setting at 1 the kernel refuses to follow a link that another account put
-in the file's place in this sticky, world-writable directory. Blue reads
-`/proc/sys/fs/protected_symlinks` with the account files; while it is not 1,
-or cannot be read, the directory does not pass, with the reason "the kernel
-does not protect symlinks in sticky directories (fs.protected_symlinks is not
-1)", and no socket destination is served or can be asked for.
-
-If an account fills it, no new socket can be created until root removes the
-junk: as root, `ls -la /run/portal-blue-sockets`, then remove what is not a
-service's socket. `/run` itself is not touched.
-
-The socket group must be a local group, in `/etc/group`, with no member but
-`portal-blue`. Members given by a directory service (LDAP, SSSD) or by a
-unit's `SupplementaryGroups=` are not seen by blue's check, and would open
-every socket to them.
-
-The names of sockets are public on the machine: every account can read
-`/proc/net/unix`. So a socket's name must never be an unlisted portal's label, or
-anything else that is secret.
-
-The service runs as the portal's account and creates
-`/run/portal-blue-sockets/<name>.sock` with mode 0660. Its group is then
-`portal-blue-sock` (the directory's set-group-ID bit), so only the account and
-blue can open it. For a systemd service, `UMask=0007` is not enough by itself
-if the program sets its own mode: the program must `chmod` the socket to 0660
-after it listens (as `portal-hello --socket` does), or leave the mode to the
-umask and have the umask give 0660 (`UMask=0117`). The file must not be
-set-id or sticky, and not open to others. With socket activation, the socket
-unit has:
+and in the service's unit:
 
 ```
-ListenStream=/run/portal-blue-sockets/<name>.sock
-SocketUser=<account>
-SocketGroup=portal-blue-sock
+User=<svc>
+Group=<svc>-sock
+RuntimeDirectory=<svc>
+RuntimeDirectoryMode=0750
+UMask=0117
+```
+
+so that `/run/<svc>` is `<svc>:<svc>-sock` mode 0750 and the socket the
+program makes there is mode 0660 in that group (a program that sets its own
+mode must leave it 0660, as `portal-hello --socket` does). With socket
+activation, the socket unit has:
+
+```
+ListenStream=/run/<svc>/<svc>.sock
+SocketUser=<svc>
+SocketGroup=<svc>-sock
 SocketMode=0660
+DirectoryMode=0755
 Accept=no
-RequiresMountsFor=/run/portal-blue-sockets
 ```
 
-Blue looks at the socket's file at each connection: it must be a socket of
-the name's account (`User=<account>` in the service unit), in the directory's
-group, closed to others.
+(the directory it makes is root's, which passes). Check it:
 
-Blue checks `/etc/passwd` and `/etc/group` every 15 seconds and logs its
-verdict: `journalctl -u portal-blue | grep -i socket`. Either "the directory of
-sockets passes; socket destinations are served" or "the directory of sockets
-does not pass; no socket destination is served" with one reason, one of:
-the directory of sockets cannot be looked at; the account files cannot be
-read; the directory of sockets is not a directory; is not blue's; is not in
-the socket group; does not have mode 3733; blue's account cannot be named;
-the socket group has a member other than blue's account; the account files
-cannot be read as expected. A request to a socket is refused, and the log says why, with one of:
-the name has no account to own its socket; no such socket; the socket cannot
-be looked at; the file is not a socket; socket is not the name's account's;
-socket is not in the directory's group; socket open to others; socket has a
-set-id or sticky bit; socket closed to blue.
+```
+namei -l /run/<svc>/<svc>.sock            # each directory root's or <svc>'s, none group- or other-writable
+sudo -u portal-blue test -x /run/<svc> && echo searchable
+sudo -u portal-blue test -w /run/<svc>/<svc>.sock && echo writable
+portalgun status                           # path ok
+```
+
+Socket paths are not secret: the gateway sees them in the grant, and every
+account on the machine can read `/proc/net/unix`. A path must never hold an
+unlisted portal's label, or anything else that is secret.
+
+An older install made a shared directory, `/run/portal-blue-sockets`, with a
+mount unit and the group `portal-blue-sock`. Move each service out of it
+first (above), and open its portal on the new path; then `install-blue.sh`
+removes the mount, its unit, its `tmpfiles.d` line and the group, and says
+which step is left while a socket remains there.
 
 ## Undoing
 
 - Private machine: `./install-blue.sh --remove` stops the service and removes
   the unit and the binary. It leaves `/var/lib/portal-blue` and the
-  account, because the keys are in that directory, and the group
-  `portal-blue-sock` and the mount unit of `/run/portal-blue-sockets`
-  (still mounted), and says so. `--remove --purge` removes those too: the
-  mount unit (and the mount), the group, the account and the state. After removing it, delete the
-  machine on the admin host with `portalgun machine rm`.
+  account, because the keys are in that directory, and says so.
+  `--remove --purge` removes those too, with what an older install left for
+  a shared directory of sockets. After removing it, delete the machine on
+  the admin host with `portalgun machine rm`.
 - Admin host: `./install-admin.sh --remove` disables the timers and removes
   the units and the binary. It leaves `/var/lib/portalgun` (the registry and
   keys) and the notify program.

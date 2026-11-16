@@ -2,12 +2,13 @@
 # Install portal-blue on a private machine. Run as root.
 #   install-blue.sh <path to portal-blue binary>
 #   install-blue.sh --remove [--purge]
-# Safe to run again. It does not enable or start the service, but it
-# restarts a running one when the account's group list changed (the group
-# portal-blue-sock, for the directory of sockets) or when the mount of that
-# directory was replaced. The directory of sockets,
-# /run/portal-blue-sockets, is a small tmpfs mount of its own, from a mount
-# unit this script writes.
+# Safe to run again. It does not enable, start or restart the service.
+#
+# A socket that portal-blue leads to lives in a directory of its service's
+# own (deploy/README.md); there is no shared directory of sockets any more.
+# What an older install made for one (the mount of /run/portal-blue-sockets,
+# its unit, its tmpfiles line and the group portal-blue-sock) is removed
+# here once no socket remains in that directory.
 set -eu
 
 ACCOUNT=portal-blue
@@ -16,11 +17,47 @@ UNIT=/etc/systemd/system/portal-blue.service
 MANDIR=/usr/local/share/man/man1
 MAN=$MANDIR/portal-blue.1
 STATE=/var/lib/portal-blue
-SOCKGROUP=portal-blue-sock
 HERE=$(cd "$(dirname "$0")" && pwd)
 PAGE=$HERE/../man/portal-blue.1
 
+# What older installs made for the shared directory of sockets.
+OLDDIR=/run/portal-blue-sockets
+OLDMOUNT='run-portal\x2dblue\x2dsockets.mount'
+OLDTMPFILES=/etc/tmpfiles.d/portal-blue-sockets.conf
+OLDGROUP=portal-blue-sock
+
 die() { echo "install-blue: $1" >&2; exit 1; }
+
+# remove_old_sockets: the old shared directory of sockets, its mount unit,
+# its tmpfiles line and its group go, but only once no socket remains in the
+# directory; else it says which step is left and changes nothing.
+remove_old_sockets() {
+	if [ -d "$OLDDIR" ] && [ -n "$(find "$OLDDIR" -mindepth 1 -maxdepth 1 -type s -print 2>/dev/null | head -n 1)" ]; then
+		echo "install-blue: a socket remains in $OLDDIR: give its service a directory of its own (deploy/README.md), open its portal on the new path, and run this again to remove the old mount, its unit and the group $OLDGROUP" >&2
+		return 0
+	fi
+	if [ -f "/etc/systemd/system/$OLDMOUNT" ] || mountpoint -q "$OLDDIR" 2>/dev/null; then
+		systemctl disable --now "$OLDMOUNT" >/dev/null 2>&1 || true
+		rm -f "/etc/systemd/system/$OLDMOUNT"
+		systemctl daemon-reload
+		echo "removed the old mount of $OLDDIR and its unit"
+	fi
+	if [ -f "$OLDTMPFILES" ]; then
+		rm -f "$OLDTMPFILES"
+		echo "removed $OLDTMPFILES"
+	fi
+	if [ -d "$OLDDIR" ] && ! mountpoint -q "$OLDDIR" 2>/dev/null; then
+		if rmdir "$OLDDIR" 2>/dev/null; then
+			echo "removed $OLDDIR"
+		else
+			echo "install-blue: $OLDDIR still holds files that are not sockets; look at them and remove the directory by hand" >&2
+		fi
+	fi
+	if getent group "$OLDGROUP" >/dev/null 2>&1; then
+		groupdel "$OLDGROUP"
+		echo "removed the group $OLDGROUP (portal-blue drops it at its next restart)"
+	fi
+}
 
 [ "$(id -u)" -eq 0 ] || die "run this as root"
 command -v systemctl >/dev/null 2>&1 || die "systemctl is not here; this needs systemd"
@@ -37,18 +74,13 @@ if [ "${1:-}" = "--remove" ]; then
 	rm -f "$UNIT" "$BIN" "$MAN"
 	systemctl daemon-reload
 	if [ "$purge" = yes ]; then
-		. "$HERE/portal-blue-sockets-mount.sh"
-		systemctl disable --now "$MOUNTUNIT" >/dev/null 2>&1 || true
-		rm -f "/etc/systemd/system/$MOUNTUNIT" /etc/tmpfiles.d/portal-blue-sockets.conf
-		systemctl daemon-reload
+		remove_old_sockets
 		rm -rf "$STATE"
 		if id "$ACCOUNT" >/dev/null 2>&1; then userdel "$ACCOUNT" || true; fi
-		if getent group "$SOCKGROUP" >/dev/null 2>&1; then groupdel "$SOCKGROUP" || true; fi
-		echo "removed the service, the binary, the manual page, the account, the group $SOCKGROUP, the mount of $SOCKDIR and $STATE"
+		echo "removed the service, the binary, the manual page, the account and $STATE"
 	else
 		echo "removed the service, the binary and the manual page."
 		echo "left in place: $STATE and the account $ACCOUNT. The keys live in $STATE;"
-		echo "also left: the group $SOCKGROUP and the mount unit of /run/portal-blue-sockets, still mounted (remove them by hand if no service uses them)"
 		echo "to remove them too, run: install-blue.sh --remove --purge"
 	fi
 	exit 0
@@ -57,24 +89,12 @@ fi
 [ $# -eq 1 ] || die "usage: install-blue.sh <path to portal-blue binary>"
 [ -f "$1" ] || die "the binary named is not a file"
 [ -f "$HERE/portal-blue.service" ] || die "portal-blue.service is not next to this script"
-[ -f "$HERE/portal-blue-sockets-mount.sh" ] || die "portal-blue-sockets-mount.sh is not next to this script"
 
 if ! id "$ACCOUNT" >/dev/null 2>&1; then
 	nologin=/usr/sbin/nologin
 	[ -x "$nologin" ] || nologin=/bin/false
 	useradd --system --user-group --home-dir "$STATE" --no-create-home --shell "$nologin" "$ACCOUNT"
 fi
-
-# The group of the directory of sockets: no member but the account, and
-# nobody's primary group. Blue is restarted below if it has to learn it.
-regroup=no
-getent group "$SOCKGROUP" >/dev/null 2>&1 || groupadd --system "$SOCKGROUP"
-if ! id -nG "$ACCOUNT" | tr ' ' '\n' | grep -qx "$SOCKGROUP"; then
-	usermod -aG "$SOCKGROUP" "$ACCOUNT"
-	regroup=yes
-fi
-members=$(getent group "$SOCKGROUP" | cut -d: -f4)
-[ "$members" = "$ACCOUNT" ] || echo "install-blue: the group $SOCKGROUP has members '$members'; it must have no member but $ACCOUNT" >&2
 
 install -o root -g root -m 0755 "$1" "$BIN"
 echo "installed $BIN"
@@ -92,10 +112,6 @@ fi
 
 install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$STATE"
 
-# The directory of sockets: a small tmpfs mount of its own, before the service unit that names it.
-. "$HERE/portal-blue-sockets-mount.sh"
-sockets_mount_make || die "the directory of sockets is not in order; stopped"
-
 install -o root -g root -m 0644 "$HERE/portal-blue.service" "$UNIT"
 if command -v systemd-analyze >/dev/null 2>&1; then
 	out=$(systemd-analyze verify "$UNIT" 2>&1) || true
@@ -106,24 +122,13 @@ if command -v systemd-analyze >/dev/null 2>&1; then
 fi
 systemctl daemon-reload
 
-if [ "$regroup" = yes ] && systemctl is-active --quiet portal-blue.service; then
-	systemctl restart portal-blue.service
-	echo "restarted portal-blue: its account is now in the group $SOCKGROUP"
-	restarted=yes
-else
-	restarted=no
-fi
-if [ "$SOCKETS_MOUNT_REPLACED" = yes ]; then
-	if [ "$restarted" = no ] && systemctl is-active --quiet portal-blue.service; then
-		systemctl restart portal-blue.service
-		echo "restarted portal-blue: the mount of $SOCKDIR was replaced"
-	fi
-	echo "install-blue: the mount of $SOCKDIR was replaced and its sockets are gone: every service with a socket in that directory must be restarted to bind in the new mount" >&2
-fi
+remove_old_sockets
 
 cat <<NEXT
 
-Not started. Next, with the invite from the admin host:
+Not started, and not restarted if it was running: a new binary or unit
+takes effect at: systemctl restart portal-blue
+For a new install, with the invite from the admin host:
   sudo -u $ACCOUNT $BIN setup <invite> --agree-tos --state $STATE
 Take the pairing string it prints to the admin host (portalgun machine add), then:
   systemctl enable --now portal-blue

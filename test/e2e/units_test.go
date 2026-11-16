@@ -54,4 +54,16 @@ func TestBlueUnitConfinement(t *testing.T) {
 			t.Errorf("%s is set: blue's writes go only to its state and runtime directories", k)
 		}
 	}
+	// Proves SPEC §6 ("Proposed for phase N", V-5): nothing in blue's unit hides /proc/self/fd, through which alone blue connects to a socket.
+	for _, k := range []string{"ProtectProc", "ProcSubset", "TemporaryFileSystem"} {
+		if len(d[k]) != 0 {
+			t.Errorf("%s is set: it may hide /proc/self/fd", k)
+		}
+	}
+	// Proves SPEC §6 ("Proposed for phase N", N-45): blue's unit no longer waits for a shared directory of sockets.
+	for _, v := range append(d["After"], d["Wants"]...) {
+		if strings.Contains(v, "sockets") {
+			t.Errorf("the unit still names the mount of the shared directory of sockets: %q", v)
+		}
+	}
 }
