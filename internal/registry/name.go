@@ -19,15 +19,11 @@ const (
 	// KindStatic is a name of its own: one label directly under the zone.
 	KindStatic Kind = "static"
 	// KindWildcard is a machine's one wildcard, "*.<label>.<zone>". It has
-	// an account, which owns everything under it, and the port block of
-	// its random names.
+	// an account, which owns everything under it.
 	KindWildcard Kind = "wildcard"
 	// KindFixed is a name under a wildcard, with a port and a mode set by
 	// the admin. It is the wildcard's account's, and has none of its own.
 	KindFixed Kind = "fixed"
-	// KindRandom is one random name under a wildcard: always open, leading
-	// to whatever port of the wildcard's block the machine maps it to.
-	KindRandom Kind = "random"
 )
 
 // DestKind says what a name's destination is.
@@ -40,8 +36,7 @@ const (
 	// DestSocket is a Unix socket in blue's directory of sockets; the value
 	// is the socket's name.
 	DestSocket DestKind = "socket"
-	// DestNone is no destination fixed by the admin: a wildcard, and a
-	// random name, which the machine maps to a port of the block.
+	// DestNone is no destination: a wildcard.
 	DestNone DestKind = "none"
 )
 
@@ -79,8 +74,7 @@ type Name struct {
 	// Socket is the destination's socket name if Dest is a socket, else "".
 	Socket string
 	// Account is the owning account, or nil. A wildcard's is the account
-	// that owns every name under it; a fixed or random name has none of its
-	// own.
+	// that owns every name under it; a fixed name has none of its own.
 	Account *grant.Account
 	State   State
 	// Generation is, for a name whose mode has link, a number the registry
@@ -98,12 +92,9 @@ type Name struct {
 	Door bool
 	// Added is the time it was added, Unix seconds.
 	Added int64
-	// BlockFirst and BlockLast are, for a wildcard, the port block of its
-	// random names, both ends included; 0 and 0 while it has none.
-	BlockFirst, BlockLast int
 }
 
-const nameCols = `name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, block_first, block_last, route_path, route_methods, route_max_body, key_max_ttl, door, key_generation`
+const nameCols = `name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, route_path, route_methods, route_max_body, key_max_ttl, door, key_generation`
 
 func scanName(s scanner) (Name, error) {
 	var n Name
@@ -112,7 +103,7 @@ func scanName(s scanner) (Name, error) {
 	var door int
 	var an sql.NullString
 	var au sql.NullInt64
-	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &dk, &dv, &an, &au, &st, &n.Generation, &n.Added, &n.BlockFirst, &n.BlockLast,
+	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &dk, &dv, &an, &au, &st, &n.Generation, &n.Added,
 		&rpath, &rmeth, &rbody, &ttl, &door, &keygen); err != nil {
 		return Name{}, err
 	}
@@ -308,10 +299,9 @@ func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, account
 // if the blue is not registered; ErrExists if the name is registered;
 // ErrHeldBack if the name was held and its last holder's machine key is not
 // this blue's, and Release has not been called for it; ErrInvalid also
-// if the machine holds grant.MaxNames static and fixed names already, if the
-// destination is inside the machine's random port block, or if another name of
-// the machine leads to it with another account or another openness (see
-// destFree).
+// if the machine holds grant.MaxNames static and fixed names already, or if
+// another name of the machine leads to its destination with another account
+// or another openness (see destFree).
 func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -346,9 +336,6 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 			return err
 		}
 		if err := t.freeOfWildcard(name, b); err != nil {
-			return err
-		}
-		if err := t.portOutsideBlock(b.Name, o.Port); err != nil {
 			return err
 		}
 		if err := t.destFree(b.Name, o, o.Account, KindStatic); err != nil {
@@ -405,9 +392,9 @@ func (t *tx) insertName(n Name) error {
 	if n.Door {
 		door = 1
 	}
-	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		n.Name, n.Blue, string(n.Kind), string(n.Mode), string(n.Dest.Kind), n.Dest.Value, an, au,
-		string(n.State), n.Generation, n.Added, n.BlockFirst, n.BlockLast,
+		string(n.State), n.Generation, n.Added,
 		rpath, rmeth, rbody, n.KeyMaxTTL, door, n.KeyGeneration)
 	return err
 }
@@ -559,7 +546,7 @@ func (r *Registry) names(blue string, activeOnly bool) ([]Name, error) {
 // ActivateName makes a pending name active at time at: it opens a history row
 // for the blue's present pairing, ends any hold-back on the name, and
 // makes the red pending. Activating a wildcard activates every fixed
-// and random name under it; those cannot be activated on their own.
+// name under it; those cannot be activated on their own.
 // ErrNotFound if there is no such name; ErrInvalid if it is already active.
 func (r *Registry) ActivateName(name string, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -573,7 +560,7 @@ func (r *Registry) ActivateName(name string, at int64) error {
 		if n.State != StatePending {
 			return invalid("only a pending name can be activated")
 		}
-		if n.Kind == KindFixed || n.Kind == KindRandom {
+		if n.Kind == KindFixed {
 			return invalid("a name under a wildcard is active when its wildcard is")
 		}
 		b, err := t.blue(n.Blue)
@@ -585,8 +572,8 @@ func (r *Registry) ActivateName(name string, at int64) error {
 		}
 		if n.Kind == KindWildcard {
 			// Everything under the wildcard is active with it.
-			if _, err := t.exec(`UPDATE name SET state = ? WHERE blue = ? AND kind IN (?, ?)`,
-				string(StateActive), n.Blue, string(KindFixed), string(KindRandom)); err != nil {
+			if _, err := t.exec(`UPDATE name SET state = ? WHERE blue = ? AND kind = ?`,
+				string(StateActive), n.Blue, string(KindFixed)); err != nil {
 				return err
 			}
 		}
@@ -603,8 +590,8 @@ func (r *Registry) ActivateName(name string, at int64) error {
 // RemoveName deletes a name at time at. If it was active, its history row is
 // closed at at, the name is held back (see AddName) and the red becomes
 // pending; a name that was only pending just goes. Removing a wildcard
-// removes every fixed and random name under it and holds the wildcard back as
-// a static name is held back; removing a fixed or a random name only removes
+// removes every fixed name under it and holds the wildcard back as
+// a static name is held back; removing a fixed name only removes
 // it, and makes the red pending if it was active. ErrNotFound if
 // there is no such name.
 func (r *Registry) RemoveName(name string, at int64) error {
@@ -618,26 +605,13 @@ func (r *Registry) RemoveName(name string, at int64) error {
 		}
 		switch n.Kind {
 		case KindWildcard:
-			if _, err := t.exec(`DELETE FROM name WHERE blue = ? AND kind IN (?, ?)`,
-				n.Blue, string(KindFixed), string(KindRandom)); err != nil {
+			if _, err := t.exec(`DELETE FROM name WHERE blue = ? AND kind = ?`,
+				n.Blue, string(KindFixed)); err != nil {
 				return err
 			}
-		case KindFixed, KindRandom:
+		case KindFixed:
 			if _, err := t.exec(`DELETE FROM name WHERE name = ?`, name); err != nil {
 				return err
-			}
-			if n.Kind == KindRandom {
-				// A block is kept only while random names lead into it.
-				left, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind = ?`, n.Blue, string(KindRandom))
-				if err != nil {
-					return err
-				}
-				if !left {
-					if _, err := t.exec(`UPDATE name SET block_first = 0, block_last = 0 WHERE blue = ? AND kind = ?`,
-						n.Blue, string(KindWildcard)); err != nil {
-						return err
-					}
-				}
 			}
 			if n.State == StateActive {
 				return t.setPendingOfBlue(n.Blue)

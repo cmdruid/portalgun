@@ -117,7 +117,7 @@ func TestSetWildcardAccount(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	// While a wildcard is held: the same values are a no-op, others refused, and removing the wildcard frees it.
-	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.SetWildcardAccount("blue1", wcAuthority, wcAccount2); err != nil {
@@ -134,21 +134,8 @@ func TestSetWildcardAccount(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): the rules for names under a wildcard with an authority of its own are pure: no random names and no port block, and a fixed name must be a door.
+// Proves SPEC §6 ("The consumer's certificate"): the rule for names under a wildcard with an authority of its own is pure: a fixed name must be a door.
 func TestCheckOwnAuthorityRules(t *testing.T) {
-	for _, c := range []struct {
-		proof         string
-		random, f, l  int
-		wantRandomErr bool
-	}{
-		{"no random names and no block is allowed", 0, 0, 0, false},
-		{"one random name is refused", 1, 0, 0, true},
-		{"a port block is refused", 0, 5000, 5009, true},
-	} {
-		if err := CheckOwnAuthorityRandom(c.random, c.f, c.l); (err != nil) != c.wantRandomErr || (err != nil && !errors.Is(err, ErrInvalid)) {
-			t.Errorf("%s: %v", c.proof, err)
-		}
-	}
 	if err := CheckOwnAuthorityFixed(true); err != nil {
 		t.Errorf("a door: %v", err)
 	}
@@ -164,18 +151,8 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 	if err := r.SetWildcardAccount("blue1", wcAuthority, wcAccount); err != nil {
 		t.Fatal(err)
 	}
-	rnd := randomLabel(t, names.RandomNameLen) + ".apps.example.test"
-	if err := r.AddWildcard(wName, "blue1", &wAcct, []string{rnd}, 5000, 5009, 10); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("random at creation: %v", err)
-	}
-	if _, err := r.GetName(wName); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a refused wildcard was saved: %v", err)
-	}
-	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
 		t.Fatal(err)
-	}
-	if err := r.AddRandom("blue1", []string{rnd}, 5000, 5009, 11); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("random later: %v", err)
 	}
 	if err := r.AddFixed("www.apps.example.test", grant.ModeOpen, 8080, 12); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("typed fixed: %v", err)
@@ -199,8 +176,8 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 			t.Fatalf("%s: %+v %v", n, h, err)
 		}
 	}
-	// A machine without a wildcard account takes random and typed fixed names as before.
-	if err := r.AddWildcard("*.other.example.test", "blue2", &wAcct, []string{randomLabel(t, names.RandomNameLen) + ".other.example.test"}, 6000, 6009, 10); err != nil {
+	// A machine without a wildcard account takes typed fixed names as before.
+	if err := r.AddWildcard("*.other.example.test", "blue2", &wAcct, 10); err != nil {
 		t.Fatalf("no wildcard account: %v", err)
 	}
 	if err := r.AddFixed("www.other.example.test", grant.ModeOpen, 8080, 12); err != nil {

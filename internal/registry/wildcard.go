@@ -23,22 +23,6 @@ func WildcardLabel(name string) string {
 	return l
 }
 
-// CheckBlock applies the rules of a port block that need nothing else (SPEC
-// §8): both ends from grant.MinBlockPort to grant.MaxBlockPort, the first not
-// above the last, at most grant.MaxPortBlock ports. It returns nil or
-// ErrInvalid wrapped with a fixed text that names the rule broken.
-func CheckBlock(first, last int) error {
-	switch {
-	case first < grant.MinBlockPort || last > grant.MaxBlockPort || last < grant.MinBlockPort || first > grant.MaxBlockPort:
-		return invalid("a port block is within 1024 to 65535")
-	case first > last:
-		return invalid("a port block's first port is not above its last")
-	case last-first+1 > grant.MaxPortBlock:
-		return invalid("a port block holds at most 1024 ports")
-	}
-	return nil
-}
-
 // CheckFixed applies the rules of a fixed name's own values, which need no
 // zone and no wildcard: the name valid and in canonical form, the mode one of
 // the four, the port 1 to 65535. A mode that has key needs CheckFixedWith,
@@ -143,20 +127,6 @@ func (t *tx) freeOfWildcard(name string, b Blue) error {
 	return nil
 }
 
-// portOutsideBlock refuses a port inside the port block of the random names
-// of blue blue.
-func (t *tx) portOutsideBlock(blue string, port int) error {
-	ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind = ? AND block_first > 0 AND ? BETWEEN block_first AND block_last`,
-		blue, string(KindWildcard), port)
-	if err != nil {
-		return err
-	}
-	if ok {
-		return invalid("a port inside the port block of the machine's random names cannot be used")
-	}
-	return nil
-}
-
 // destFree applies the rules of one destination among the names of blue
 // machine blue, for a new static or fixed name of kind newKind, with options o
 // and owner owner (a fixed name's owner is its own account if it has one, else its wildcard's): another
@@ -218,19 +188,16 @@ func CheckSharedDest(kindA Kind, modeA grant.Mode, accA *grant.Account, kindB Ki
 
 // AddWildcard registers the wildcard name, "*.<label>.<zone>", for blue
 // blue, as pending at time at, with account as the one account that owns
-// every name under it. With random names (full names, each "<label of
-// names.RandomNameLen random characters>.<label>.<zone>") it adds them as
-// AddRandom does, with the port block first to last, in the same
-// transaction.
+// every name under it.
 //
 // Refused: ErrInvalid for a name that is not "*." then exactly one label
-// under the zone of the blue's red, a reserved label, an
-// account that breaks SPEC §6, or random names that break AddRandom's rules;
+// under the zone of the blue's red, a reserved label, or an
+// account that breaks SPEC §6;
 // ErrNotFound if the blue is not registered; ErrExists if the wildcard
 // is registered, the machine has one, or the label is a name's; ErrHeldBack
 // if the wildcard, or the label as a static name, was held by another machine
 // and has not been released.
-func (r *Registry) AddWildcard(name, blue string, account *grant.Account, random []string, first, last int, at int64) error {
+func (r *Registry) AddWildcard(name, blue string, account *grant.Account, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
 	}
@@ -294,131 +261,14 @@ func (r *Registry) AddWildcard(name, blue string, account *grant.Account, random
 				return ErrHeldBack
 			}
 		}
-		if b.OwnAuthority() {
-			if err := CheckOwnAuthorityRandom(len(random), first, last); err != nil {
-				return err
-			}
-		}
 		var acct *grant.Account
 		if account != nil {
 			a := *account
 			acct = &a
 		}
-		if err := t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Mode: grant.ModeOpen,
-			Dest: Dest{Kind: DestNone}, Account: acct, State: StatePending, Added: at}); err != nil {
-			return err
-		}
-		if len(random) == 0 {
-			if first != 0 || last != 0 {
-				return invalid("a port block is given with random names")
-			}
-			return nil
-		}
-		w, err := t.name(name)
-		if err != nil {
-			return err
-		}
-		return t.addRandom(w, random, first, last, at)
+		return t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Mode: grant.ModeOpen,
+			Dest: Dest{Kind: DestNone}, Account: acct, State: StatePending, Added: at})
 	})
-}
-
-// AddRandom adds random names to the wildcard of blue blue, in the
-// state of the wildcard (so they are active at once if it is). Each is a full
-// name, one label under the wildcard, made of names.RandomNameLen characters
-// of the random alphabet. The port block first to last, which CheckBlock
-// accepts, must be the one the wildcard has, or the wildcard has none yet; 0
-// and 0 stand for the block it has. The block holds no port that another
-// name of the machine leads to. A wildcard has at most grant.MaxRandomNames
-// random names.
-//
-// ErrInvalid for a broken rule; ErrNotFound if the blue is not
-// registered; ErrExists if a name is registered.
-func (r *Registry) AddRandom(blue string, random []string, first, last int, at int64) error {
-	if err := checkTime(at); err != nil {
-		return err
-	}
-	return r.do(true, func(t *tx) error {
-		b, err := t.blue(blue)
-		if err != nil {
-			return err
-		}
-		w, has, err := t.wildcardOf(blue)
-		if err != nil {
-			return err
-		}
-		if !has {
-			return invalid("the machine has no wildcard")
-		}
-		if b.OwnAuthority() {
-			return invalid(ownAuthorityRule)
-		}
-		return t.addRandom(w, random, first, last, at)
-	})
-}
-
-func (t *tx) addRandom(w Name, random []string, first, last int, at int64) error {
-	if len(random) == 0 {
-		return invalid("random names are asked for by number, at least one")
-	}
-	switch {
-	case first == 0 && last == 0:
-		if w.BlockFirst == 0 {
-			return invalid("a port block is needed for the first random names")
-		}
-		first, last = w.BlockFirst, w.BlockLast
-	default:
-		if err := CheckBlock(first, last); err != nil {
-			return err
-		}
-		if w.BlockFirst != 0 && (w.BlockFirst != first || w.BlockLast != last) {
-			return invalid("the wildcard's port block is another one")
-		}
-	}
-	var have int
-	if err := t.row(`SELECT count(*) FROM name WHERE blue = ? AND kind = ?`, w.Blue, string(KindRandom)).Scan(&have); err != nil {
-		return err
-	}
-	if have+len(random) > grant.MaxRandomNames {
-		return invalid("a wildcard has at most 256 random names")
-	}
-	if ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind IN (?, ?) AND dest_kind = ? AND CAST(dest_value AS INTEGER) BETWEEN ? AND ?`,
-		w.Blue, string(KindStatic), string(KindFixed), string(DestPort), first, last); err != nil || ok {
-		if err != nil {
-			return err
-		}
-		return invalid("a port block holds a port that another name of this machine leads to")
-	}
-	suffix := "." + strings.TrimPrefix(w.Name, "*.")
-	seen := map[string]bool{}
-	for _, full := range random {
-		label, ok := strings.CutSuffix(full, suffix)
-		if !ok || !names.IsRandomLabel(label, names.RandomNameLen) {
-			return invalid("a random name is one label of sixteen random characters under the wildcard")
-		}
-		if seen[full] {
-			return invalid("a random name is listed once")
-		}
-		seen[full] = true
-		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, full); err != nil || ok {
-			if err != nil {
-				return err
-			}
-			return exists("this name is registered")
-		}
-	}
-	for _, full := range random {
-		if err := t.insertName(Name{Name: full, Blue: w.Blue, Kind: KindRandom, Mode: grant.ModeOpen,
-			Dest: Dest{Kind: DestNone}, State: w.State, Added: at}); err != nil {
-			return err
-		}
-	}
-	if _, err := t.exec(`UPDATE name SET block_first = ?, block_last = ? WHERE name = ?`, first, last, w.Name); err != nil {
-		return err
-	}
-	if w.State == StateActive {
-		return t.setPendingOfBlue(w.Blue)
-	}
-	return nil
 }
 
 // AddFixed registers a fixed name, "<label>.<wildcard label>.<zone>", under the
@@ -436,8 +286,7 @@ func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) er
 //
 // Refused: ErrInvalid for a name that is not valid and canonical, options
 // CheckFixedWith refuses, a name that stands under no registered wildcard, a
-// destination inside the wildcard's port block, or another name's with
-// another owner or another openness (destFree); ErrExists if the name is
+// or another name's with another owner or another openness (destFree); ErrExists if the name is
 // registered.
 func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 	if err := checkTime(at); err != nil {
@@ -472,9 +321,6 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 			}
 		}
 		if err := t.checkRoomFor(w.Blue); err != nil {
-			return err
-		}
-		if err := t.portOutsideBlock(w.Blue, o.Port); err != nil {
 			return err
 		}
 		owner := w.Account

@@ -142,10 +142,10 @@ func TestAddWildcardWithoutAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Proves SPEC §6 ("Proposed for phase M"): a wildcard has no account only when its machine has an issuer account.
-	if err := r.AddWildcard(wName, "blue1", nil, nil, 0, 0, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddWildcard(wName, "blue1", nil, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("no issuer account: %v", err)
 	}
-	if err := r.AddWildcard("*.other.example.test", "blue2", nil, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard("*.other.example.test", "blue2", nil, 10); err != nil {
 		t.Fatalf("issuer account: %v", err)
 	}
 	w, err := r.GetWildcard("blue2")
@@ -163,7 +163,7 @@ func TestAddWildcardWithoutAccount(t *testing.T) {
 
 func TestAddFixedWithAccountRules(t *testing.T) {
 	r := wildReg(t)
-	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
 		t.Fatal(err)
 	}
 	door := func() string { return randomLabel(t, names.DoorNameLen) + ".apps.example.test" }
@@ -203,7 +203,7 @@ func TestAddFixedWithAccountRules(t *testing.T) {
 
 func TestSharedDestinationUsesOwnAccount(t *testing.T) {
 	r := wildReg(t)
-	if err := r.AddWildcard(wName, "blue1", &wAcct, nil, 0, 0, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
 		t.Fatal(err)
 	}
 	door := func() string { return randomLabel(t, names.DoorNameLen) + ".apps.example.test" }

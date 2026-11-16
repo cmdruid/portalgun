@@ -230,16 +230,6 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 // under a wildcard that has an authority of its own.
 const ownAuthorityRule = "a wildcard with an issuer of its own holds unlisted portals only"
 
-// CheckOwnAuthorityRandom is the rule for random names under a wildcard that
-// has an authority of its own: it takes none, and no port block, which only
-// random names use. random is how many are asked for.
-func CheckOwnAuthorityRandom(random, first, last int) error {
-	if random > 0 || first != 0 || last != 0 {
-		return invalid(ownAuthorityRule)
-	}
-	return nil
-}
-
 // CheckOwnAuthorityFixed is the rule for a fixed name under a wildcard that
 // has an authority of its own: it must be a door.
 func CheckOwnAuthorityFixed(door bool) error {

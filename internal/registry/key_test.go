@@ -160,7 +160,7 @@ func TestAddKeyName(t *testing.T) {
 
 func TestAddKeyNameRefusals(t *testing.T) {
 	r := wildReg(t)
-	if err := r.AddWildcard(wName, "blue1", &wAcct, rndNames(1, 1), 5000, 5009, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
 		t.Fatal(err)
 	}
 	other := &grant.Account{Name: "other", UID: 1002}

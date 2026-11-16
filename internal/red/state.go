@@ -105,7 +105,7 @@ func (f *file) lookup(n names.Name) (signed.PublicKey, *portalGrant, bool) {
 
 // takesKey reports whether n is a static or fixed name, in a grant in force,
 // whose entry's mode has a key (K-80). It reads the file under mu, as the
-// port-443 path does, through file.lookup. A random name never takes keys.
+// port-443 path does, through file.lookup.
 func (s *state) takesKey(n names.Name) bool {
 	s.mu.Lock()
 	f := s.file
@@ -123,7 +123,7 @@ func (f *file) takesKey(n names.Name) bool {
 		return false
 	}
 	e, ok := pg.grant.Lookup(n)
-	return ok && e.Kind != grant.KindRandom && e.Mode.HasKey()
+	return ok && e.Mode.HasKey()
 }
 
 func newState(cfg Config) (*state, error) {
@@ -220,18 +220,12 @@ func (s *state) install(p *grant.Pushed) {
 		}
 		nf.grants[key] = &portalGrant{grant: pg.Grant, envelope: pg.Envelope}
 		for _, e := range pg.Grant.Entries {
-			list := e.Names
-			if e.Kind != grant.KindRandom {
-				list = []string{e.Name}
+			n, err := names.Parse(e.Name)
+			if err != nil {
+				continue
 			}
-			for _, text := range list {
-				n, err := names.Parse(text)
-				if err != nil {
-					continue
-				}
-				if _, taken := nf.routes[n]; !taken {
-					nf.routes[n] = key
-				}
+			if _, taken := nf.routes[n]; !taken {
+				nf.routes[n] = key
 			}
 		}
 	}

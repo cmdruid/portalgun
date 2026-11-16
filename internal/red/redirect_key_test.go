@@ -10,7 +10,7 @@ import (
 )
 
 // keyFile is a file whose grants hold a key name, a link,key name, a link
-// name, an open name, a fixed key name under a wildcard, a random name, and,
+// name, an open name, a fixed key name under a wildcard, and,
 // in a second grant, another machine's key name.
 func keyFile(t *testing.T) *file {
 	t.Helper()
@@ -20,7 +20,6 @@ func keyFile(t *testing.T) *file {
 		{Kind: grant.KindStatic, Name: "linked.example.test", Mode: grant.ModeLink},
 		{Kind: grant.KindStatic, Name: "open.example.test", Mode: grant.ModeOpen},
 		{Kind: grant.KindFixed, Name: "door.hive.example.test", Mode: grant.ModeKey},
-		{Kind: grant.KindRandom, Names: []string{"amberotterk7m2xyz.hive.example.test"}},
 	}}
 	g2 := &grant.Grant{Entries: []grant.Entry{
 		{Kind: grant.KindStatic, Name: "other.example.test", Mode: grant.ModeKey},
@@ -32,13 +31,7 @@ func keyFile(t *testing.T) *file {
 	}
 	for k, pg := range f.grants {
 		for _, e := range pg.grant.Entries {
-			if e.Kind != grant.KindRandom {
-				f.routes[mustName(t, e.Name)] = k
-				continue
-			}
-			for _, r := range e.Names {
-				f.routes[mustName(t, r)] = k
-			}
+			f.routes[mustName(t, e.Name)] = k
 		}
 	}
 	return f
@@ -60,8 +53,6 @@ func TestKeyNameHost(t *testing.T) {
 		{"open.example.test", false},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: a fixed name under a wildcard with mode key is refused.
 		{"door.hive.example.test", true},
-		// Proves SPEC §6 ("Proposed for phase K") K-80: a random name never takes keys.
-		{"amberotterk7m2xyz.hive.example.test", false},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: a name in no grant is handled as before.
 		{"nobody.example.test", false},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: a key name in another machine's grant is refused too.

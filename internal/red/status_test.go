@@ -90,7 +90,7 @@ func reportEnv(t testing.TB, signer *testPortal, about string, when int64) []byt
 	t.Helper()
 	r := &grant.Report{
 		Format: 1, PortalKey: about, Time: when, StateCreated: 1,
-		Certificates: []grant.Certificate{}, Links: []grant.LinkCount{}, Requests: []grant.Request{}, Served: []grant.Served{}, Mapped: []grant.Mapped{},
+		Certificates: []grant.Certificate{}, Links: []grant.LinkCount{}, Requests: []grant.Request{}, Served: []grant.Served{},
 	}
 	payload, err := r.Marshal()
 	if err != nil {
