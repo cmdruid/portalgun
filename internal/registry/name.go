@@ -187,6 +187,12 @@ type NameOptions struct {
 	// RequestID is the identifier of the request an unlisted portal is made
 	// from: 32 lower-case hex digits or "", and only with Door.
 	RequestID string
+	// Approves is the identifier of the request of the machine that this name
+	// is made by approving, 32 lower-case hex digits, or "". The request must
+	// be remembered as listed and never approved before; it is marked
+	// approved in the same transaction that adds the name, and the mark stays
+	// after the name is closed. It is not stored on the name.
+	Approves string
 }
 
 // routeMethods are the methods a route may allow, ascending.
@@ -274,6 +280,9 @@ func CheckOptions(kind Kind, o NameOptions) error {
 		if !ValidRequestID(o.RequestID) {
 			return invalid("a request's identifier is 32 lower-case hex digits")
 		}
+	}
+	if o.Approves != "" && !ValidRequestID(o.Approves) {
+		return invalid("a request's identifier is 32 lower-case hex digits")
 	}
 	return nil
 }
@@ -406,6 +415,11 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 // insertOptions gives a new static or fixed name its generations, which need
 // the memory of the generations given before, and stores it.
 func (t *tx) insertOptions(name, blue string, kind Kind, o NameOptions, account *grant.Account, st State, at int64) error {
+	if o.Approves != "" {
+		if err := t.markApproved(blue, o.Approves); err != nil {
+			return err
+		}
+	}
 	n := Name{Name: name, Blue: blue, Kind: kind, Mode: o.Mode, Account: account, State: st, Added: at,
 		KeyMaxTTL: o.KeyMaxTTL, Door: o.Door, RequestID: o.RequestID}
 	if o.Socket != "" {

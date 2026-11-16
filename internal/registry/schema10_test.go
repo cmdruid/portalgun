@@ -50,6 +50,7 @@ func TestMigrationFromVersion9AddsRequestID(t *testing.T) {
 		{`INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added) VALUES('*.apps.example.test','blue1','wildcard','open','none','','svc',991,'active',0,100)`, nil},
 		{`INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, route_path, route_methods, route_max_body, key_max_ttl, door, key_generation) VALUES(?,'blue1','fixed','key','socket','app','svc',991,'active',0,101,'/api','GET,POST',4096,3600,1,7)`, []any{door}},
 		{`INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added) VALUES('a.example.test','blue1','static','link','port','8080','svc',991,'active',3,102)`, nil},
+		{`INSERT INTO seen_request(blue, id, hash, listed, at) VALUES('blue1',?,'h',1,103)`, []any{rid2}},
 	} {
 		if _, err := db.Exec(q.sql, q.args...); err != nil {
 			t.Fatal(err)
@@ -74,6 +75,13 @@ func TestMigrationFromVersion9AddsRequestID(t *testing.T) {
 		if n.Name == door && (!n.Door || n.Route == nil || n.Route.Path != "/api" || n.KeyGeneration != 7 || n.KeyMaxTTL != 3600) {
 			t.Errorf("unlisted changed: %+v", n)
 		}
+	}
+	// Proves SPEC §6 ("Proposed for phase M"): a request remembered at schema 9 is kept and is not marked approved.
+	if ids, err := r.RememberedRequests("blue1"); err != nil || len(ids) != 1 || ids[0] != rid2 {
+		t.Fatalf("remembered %v %v", ids, err)
+	}
+	if ok, err := r.HasRequest("blue1", rid2); err != nil || ok {
+		t.Fatalf("approved %v %v", ok, err)
 	}
 	// Two rows with no request identifier do not meet in the unique index,
 	// and a new unlisted portal can record one.

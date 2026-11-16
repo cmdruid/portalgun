@@ -152,10 +152,16 @@ func TestRequestLineDisplayRule(t *testing.T) {
 			t.Fatalf("%q", line)
 		}
 	}
+	// Proves SPEC §6 ("Proposed for phase M"): a portal's name, which validation keeps to 253 characters, is shown whole; any other value longer than 200 characters is cut and marked.
 	long := q
-	long.Name = strings.Repeat("n", 300)
-	if f := strings.Split(requestLine("b1", long, ""), "\t"); len(f[1]) != 200 {
-		t.Fatalf("name field %d", len(f[1]))
+	long.Name = strings.Repeat(strings.Repeat("n", 62)+".", 3) + strings.Repeat("e", 59) + ".test"
+	long.Mode = grant.Mode(strings.Repeat("m", 300))
+	f := strings.Split(requestLine("b1", long, ""), "\t")
+	if len(long.Name) != 253 || f[1] != long.Name {
+		t.Fatalf("name field %d: %q", len(f[1]), f[1])
+	}
+	if f[3] != strings.Repeat("m", 200)+"[cut]" {
+		t.Fatalf("access field %q", f[3])
 	}
 }
 

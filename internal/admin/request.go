@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,8 +34,11 @@ const (
 	msgReportOld   = "refused: the machine's report is more than an hour old"
 	msgLapsed      = "refused: the request has lapsed; the account must ask again"
 	msgListFirst   = "refused: run `portalgun requests` first; a request is approved as it was listed"
-	reasonLapsed   = "the request has lapsed"
-	reasonReused   = "the identifier was used before for another request"
+	// msgDismissedPrefix: a dismissed request is approved only by its full
+	// identifier, never by a prefix.
+	msgDismissedPrefix = "refused: that request was dismissed; a dismissed request is approved only by its full identifier"
+	reasonLapsed       = "the request has lapsed"
+	reasonReused       = "the identifier was used before for another request"
 	// reasonNotWildcards: a name under the machine's wildcard may be asked
 	// for only by the wildcard's own account.
 	reasonNotWildcards = "the name stands under the machine's wildcard, which belongs to another account"
@@ -84,8 +88,9 @@ type requestFacts struct {
 	// BlockLast are its random names' port block, 0 and 0 for none.
 	Wildcard              bool
 	BlockFirst, BlockLast int
-	// Approved is whether a portal of the machine was made from a request
-	// with this identifier (registry.HasRequest).
+	// Approved is whether a request of the machine with this identifier was
+	// ever approved, also if its portal was closed since
+	// (registry.HasRequest).
 	Approved bool
 	// Dests are the machine's other static and fixed names that lead to the
 	// request's destination.
@@ -104,8 +109,9 @@ type destFact struct {
 // requestOptions are the options a request asks for, as `open` would give
 // them: account is the portal's own account (nil for a chosen name under the
 // wildcard), and an unlisted request is a door that records the request.
+// Adding the name marks the request approved, for good.
 func requestOptions(q grant.Request, account *grant.Account, keyTTL int64) registry.NameOptions {
-	o := registry.NameOptions{Mode: q.Mode, Port: q.Port, Socket: q.Socket, Account: account, KeyMaxTTL: keyTTL}
+	o := registry.NameOptions{Mode: q.Mode, Port: q.Port, Socket: q.Socket, Account: account, KeyMaxTTL: keyTTL, Approves: q.ID}
 	if q.Route != nil {
 		o.Route = &grant.Route{Path: q.Route.Path, Methods: slices.Clone(q.Route.Methods), MaxBody: q.Route.MaxBody}
 	}
@@ -190,6 +196,9 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 		if f.Exists {
 			return msgNameExists
 		}
+		if f.Approved {
+			return reasonApproved
+		}
 		if why := placeReason(q, registry.KindFixed, &acct, f); why != "" {
 			return why
 		}
@@ -200,6 +209,9 @@ func judgeRequest(q grant.Request, f requestFacts) string {
 	}
 	if f.Exists {
 		return msgNameExists
+	}
+	if f.Approved {
+		return reasonApproved
 	}
 	if f.HeldBack {
 		return strings.TrimPrefix(registry.ErrHeldBack.Error(), "registry: ")
@@ -276,11 +288,11 @@ func (r *runner) requestFactsOf(q grant.Request, blue, zone string, reused bool,
 		}
 		f.Dests = append(f.Dests, destFact{Kind: n.Kind, Mode: n.Mode, Owner: owner})
 	}
+	if f.Approved, err = r.reg.HasRequest(blue, q.ID); err != nil {
+		return requestFacts{}, err
+	}
 	if q.Name == "" {
 		// An unlisted request: its name is made on approval.
-		if f.Approved, err = r.reg.HasRequest(blue, q.ID); err != nil {
-			return requestFacts{}, err
-		}
 		return f, nil
 	}
 	if f.Exists, err = r.nameExists(q.Name); err != nil {
@@ -334,10 +346,36 @@ func idPrefix(id string) string {
 	return id[:8]
 }
 
-// requestLine is one line of `requests`: every field that came from a
-// report goes through the display rule.
+// uniquePrefix is the shortest start of id, of at least 8 digits, that
+// starts no other identifier of others: what `requests` prints, so that what
+// it prints names one request among all the admin remembers of the machine.
+// It is pure.
+func uniquePrefix(id string, others []string) string {
+	n := min(8, len(id))
+	for _, o := range others {
+		if o == id {
+			continue
+		}
+		common := 0
+		for common < len(id) && common < len(o) && id[common] == o[common] {
+			common++
+		}
+		n = max(n, min(common+1, len(id)))
+	}
+	return id[:n]
+}
+
+// requestLine is one line of `requests`, with the first 8 digits of the
+// identifier (requestLineAs).
 func requestLine(blue string, q grant.Request, reason string) string {
-	name, route := shown(q.Name), "-"
+	return requestLineAs(blue, idPrefix(q.ID), q, reason)
+}
+
+// requestLineAs is one line of `requests`, with id the start of the
+// identifier to print: every field that came from a report goes through the
+// display rule, and a name and a route's path are shown whole.
+func requestLineAs(blue, id string, q grant.Request, reason string) string {
+	name, route := shownWhole(q.Name), "-"
 	if q.Name == "" {
 		name = "unlisted"
 	}
@@ -345,7 +383,7 @@ func requestLine(blue string, q grant.Request, reason string) string {
 		route = routeWords(*q.Route)
 	}
 	line := strings.Join([]string{
-		blue + "/" + idPrefix(q.ID), name, leadsTo(q), shown(accessWord(q.Mode)), route,
+		blue + "/" + shownWhole(id), name, leadsTo(q), shown(accessWord(q.Mode)), route,
 		shown(q.Account.Name) + ":" + strconv.FormatUint(uint64(q.Account.UID), 10),
 		"made " + rfc3339(q.Made),
 	}, "\t")
@@ -364,9 +402,9 @@ func leadsTo(q grant.Request) string {
 }
 
 // routeWords is a route as `requests` and `approve` print it, cleaned: its
-// methods separated by commas, a space, and its path.
+// methods separated by commas, a space, and its path, never cut.
 func routeWords(rt grant.Route) string {
-	return shown(strings.Join(rt.Methods, ",")) + " " + shown(rt.Path)
+	return shown(strings.Join(rt.Methods, ",")) + " " + shownWhole(rt.Path)
 }
 
 // lifeWords is the longest life of a key as `approve` prints it: whole days
@@ -387,7 +425,7 @@ func lifeWords(secs int64) string {
 // goes through the display rule, and every field that will be signed is
 // shown.
 func approvalLines(blue string, q grant.Request, keyTTL int64) []string {
-	portal := "portal: " + shown(q.Name)
+	portal := "portal: " + shownWhole(q.Name)
 	if q.Name == "" {
 		portal = "portal: unlisted (a random name will be made)"
 	}
@@ -436,19 +474,25 @@ func lowerHex(s string) bool {
 	return s != ""
 }
 
-// matchRequest finds the request whose identifier id starts, among ids: the
-// index, or the fixed refusal for none and for more than one.
-func matchRequest(id string, ids []string) (int, string) {
-	at := -1
-	for i, c := range ids {
-		if strings.HasPrefix(c, id) {
-			if at >= 0 {
-				return -1, msgManyRequest
-			}
-			at = i
+// matchRequest finds the request whose identifier id starts, among the
+// identifiers of the report, ids: the index, or the fixed refusal for none
+// and for more than one. An identifier the admin remembers for the machine,
+// in remembered, counts too, so that a prefix that once named one request
+// never names another: more than one distinct identifier that id starts, in
+// either, is refused, and one that only remembered holds is none. It is pure.
+func matchRequest(id string, ids, remembered []string) (int, string) {
+	match := ""
+	for _, c := range slices.Concat(ids, remembered) {
+		if !strings.HasPrefix(c, id) || c == match {
+			continue
 		}
+		if match != "" {
+			return -1, msgManyRequest
+		}
+		match = c
 	}
-	if at < 0 {
+	at := slices.Index(ids, match)
+	if match == "" || at < 0 {
 		return -1, msgNoRequest
 	}
 	return at, ""
@@ -554,6 +598,11 @@ func (r *runner) cmdRequests(pos []string) int {
 			if err != nil {
 				return r.regErr(err)
 			}
+			type row struct {
+				q      grant.Request
+				reason string
+			}
+			var rows []row
 			for _, q := range p.report.Requests {
 				m, err := r.reg.RecallRequest(p.blue.Name, q)
 				if err != nil {
@@ -572,7 +621,20 @@ func (r *runner) cmdRequests(pos []string) int {
 						return r.regErr(err)
 					}
 				}
-				r.say("%s", requestLine(p.blue.Name, q, judgeRequest(q, f)))
+				rows = append(rows, row{q, judgeRequest(q, f)})
+			}
+			// Each row's identifier is printed as far as it must be to start
+			// no other identifier of the report or remembered for the
+			// machine (matchRequest).
+			ids, err := r.reg.RememberedRequests(p.blue.Name)
+			if err != nil {
+				return r.regErr(err)
+			}
+			for _, q := range p.report.Requests {
+				ids = append(ids, q.ID)
+			}
+			for _, w := range rows {
+				r.say("%s", requestLineAs(p.blue.Name, uniquePrefix(w.q.ID, ids), w.q, w.reason))
 			}
 		}
 	}
@@ -608,7 +670,9 @@ func (r *runner) nameExists(name string) (bool, error) {
 }
 
 // requestOf reads the public host back, as `status` does, and finds the
-// request with identifier id in the newest valid report of blue blue.
+// request with identifier id in the newest valid report of blue blue; a
+// prefix must start no other identifier of that report or of those the
+// registry remembers for the machine (matchRequest).
 // With fresh (for `approve`) that report must be the one red relayed
 // in this very reading, accepted as the newest and no more than an hour old
 // (approveRefusal); without, the stored report will do, and a public host
@@ -650,7 +714,11 @@ func (r *runner) requestOf(blue, id string, fresh bool) (q grant.Request, red re
 		for _, q := range p.report.Requests {
 			ids = append(ids, q.ID)
 		}
-		i, why := matchRequest(id, ids)
+		remembered, err := r.reg.RememberedRequests(b.Name)
+		if err != nil {
+			return q, red, r.regErr(err), false
+		}
+		i, why := matchRequest(id, ids, remembered)
 		if why != "" {
 			return q, red, r.fail(why), false
 		}
@@ -674,6 +742,17 @@ func (r *runner) cmdApprove(blue, id string, fl approveFlags) int {
 	q, red, code, ok := r.requestOf(blue, id, true)
 	if !ok {
 		return code
+	}
+	if len(id) < len(q.ID) {
+		// A request listed before it was dismissed is approved only by its
+		// full identifier, never by a prefix (L-11).
+		dismissed, err := r.reg.DismissedRequests(blue)
+		if err != nil {
+			return r.regErr(err)
+		}
+		if slices.Contains(dismissed, q.ID) {
+			return r.fail(msgDismissedPrefix)
+		}
 	}
 	m, err := r.reg.RecallRequest(blue, q)
 	if err != nil {
@@ -722,8 +801,14 @@ func (r *runner) cmdApprove(blue, id string, fl approveFlags) int {
 	}
 	if !fl.skip {
 		io.WriteString(r.env.Stdout, msgQuestion)
-		if !isYes(r.readAnswer()) {
+		answer := r.readAnswer()
+		if !strings.HasSuffix(answer, "\n") || !r.stdinTerminal() {
+			// A terminal echoes a line typed and its end; nothing else does,
+			// nor the end of input, and what follows begins on a line of
+			// its own.
 			io.WriteString(r.env.Stdout, "\n")
+		}
+		if !isYes(answer) {
 			r.warn(msgNotApproved)
 			return exitFail
 		}
@@ -745,6 +830,17 @@ func (r *runner) readAnswer() string {
 	}
 	line, _ := bufio.NewReader(io.LimitReader(r.env.Stdin, 256)).ReadString('\n')
 	return line
+}
+
+// stdinTerminal reports whether standard input is a terminal, which echoes
+// what is typed: a character device.
+func (r *runner) stdinTerminal() bool {
+	f, ok := r.env.Stdin.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
 // cmdDismiss stops a request being shown. Dismissing twice is not an

@@ -58,7 +58,7 @@ func TestNameAddKeyFlags(t *testing.T) {
 	r := f.must(0, "open", "--on", "b1", "--to", "socket:app", "--access", "key", "--name", "k", "--route", "POST,GET:/api/", "--max-body", "2048", "--key-max-ttl", "90d", "--account", "svc:1001")
 	for _, want := range []string{
 		"portal-blue key new k.example.test", "https://k.example.test/<key>/api/", "Keep that address out of logs",
-		"the account svc",
+		"only with a key. The account svc makes one with",
 	} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("missing %q in %q", want, r.out)

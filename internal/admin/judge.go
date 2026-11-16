@@ -20,6 +20,10 @@ const (
 	certMaxFailures  = 3
 	nameGrace        = 3600 // how long a new name may go without a certificate
 	maxOutsideLength = 200
+	// cutMarker ends a value the display rule cut: no name, account, socket
+	// or method holds a bracket, and a value that was not cut is never longer
+	// than maxOutsideLength, so a cut value never reads as one that was not.
+	cutMarker = "[cut]"
 )
 
 // readState says how reading one red back came out.
@@ -112,20 +116,37 @@ type nameFacts struct {
 }
 
 // outside shows text that came from a report or from red: printable ASCII
-// only, cut to 200 characters, in brackets after the word reported.
+// only, cut to 200 characters and then marked, in brackets after the word
+// reported.
 func outside(s string) string {
 	return "reported [" + shown(s) + "]"
 }
 
-// shown is the display rule's cleaning alone: printable ASCII only, cut to
-// 200 characters. A table whose columns are fields of a report uses it, with
-// no brackets, because a column is plainly a report's.
+// shown is the display rule's cleaning alone: printable ASCII only, and a
+// value longer than 200 characters cut to 200 and followed by cutMarker. A
+// table whose columns are fields of a report uses it, with no brackets,
+// because a column is plainly a report's.
 func shown(s string) string {
 	s = notify.Clean(s)
 	if len(s) > maxOutsideLength {
-		s = s[:maxOutsideLength]
+		s = s[:maxOutsideLength] + cutMarker
 	}
 	return s
+}
+
+// shownWhole is the display rule's cleaning without the cut: printable ASCII
+// only, every byte of it kept. It is for the values of a request that are
+// signed and that validation keeps short (a route's path, at most
+// grant.MaxRoutePath bytes, and a portal's name, at most 253), so that what
+// approve signs is shown in full.
+func shownWhole(s string) string {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 0x20 && c <= 0x7e {
+			out = append(out, c)
+		}
+	}
+	return string(out)
 }
 
 // judgeFindings returns the findings, in order: for each red its own, then its zone's,

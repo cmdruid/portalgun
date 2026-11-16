@@ -381,10 +381,14 @@ WHERE kind = 'fixed' AND door = 1 AND account_name IS NULL;
 
 // migrateV9toV10 takes a version-9 file to version 10: an unlisted portal
 // records the identifier of the request it was made from, empty for every
-// other row. A machine has at most one row for each identifier.
+// other row. A machine has at most one row for each identifier. The memory
+// of a machine's requests marks each one that was approved, and keeps the
+// mark after the portal it made is closed; no request remembered before is
+// marked.
 const migrateV9toV10 = `
 ALTER TABLE name ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX name_request ON name(blue, request_id) WHERE request_id <> '';
+ALTER TABLE seen_request ADD COLUMN approved INTEGER NOT NULL DEFAULT 0;
 `
 
 // Close closes the file.
