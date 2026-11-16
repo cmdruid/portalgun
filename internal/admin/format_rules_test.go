@@ -152,6 +152,10 @@ func newFmtWorld(t *testing.T, issuerOnly bool) *fmtWorld {
 			Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
 		return a.Marshal()
 	}
+	// The in-process gateway that newWorld pushed to states the formats
+	// this build reads; start instead from a gateway known to read only 1.
+	w.clk.Advance(time.Second)
+	w.must(0, "push")
 	if issuerOnly {
 		w.must(0, "machine", "issuer-account", "b1", w.accountLine("b1", wildAuthority, wildAcct1))
 		return w

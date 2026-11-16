@@ -29,6 +29,11 @@ func TestRedFormatsAreAdvice(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
 	f.addBlue("b1")
+	var before []int
+	f.withReg(func(reg *registry.Registry) {
+		red, _ := reg.GetRed("r1")
+		before = red.Formats
+	})
 	real := f.tr.inner
 	f.tr.inner = acceptAll(2, 3)
 	r := f.run("push")
@@ -38,7 +43,8 @@ func TestRedFormatsAreAdvice(t *testing.T) {
 	f.withReg(func(reg *registry.Registry) {
 		red, _ := reg.GetRed("r1")
 		p, _ := reg.GetPush("r1")
-		if !slices.Equal(red.Formats, []int{1}) || p.Outcome != registry.OutcomeNoAnswer {
+		// The formats stored are still those of the last usable answer.
+		if !slices.Equal(red.Formats, before) || slices.Contains(red.Formats, 3) || p.Outcome != registry.OutcomeNoAnswer {
 			t.Fatalf("formats %v, outcome %s", red.Formats, p.Outcome)
 		}
 	})
@@ -68,7 +74,8 @@ func TestStoredFormatsDoNotStopSigning(t *testing.T) {
 		t.Fatal("nothing new was pushed")
 	}
 	f.withReg(func(reg *registry.Registry) {
-		if red, _ := reg.GetRed("r1"); !slices.Equal(red.Formats, []int{1}) {
+		// The gateway's own answer replaces the stored formats.
+		if red, _ := reg.GetRed("r1"); !slices.Equal(red.Formats, push.SupportedFormats()) {
 			t.Fatalf("formats %v", red.Formats)
 		}
 	})
