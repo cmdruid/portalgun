@@ -419,11 +419,11 @@ func TestKeyEndToEnd(t *testing.T) {
 	// Proves SPEC §6 ("Proposed for phase K"): `portal-blue portals` shows the unlisted portal to its account with its socket and access.
 	code, nout, nerr := portalBlue(int64(me), "portals", "--control", socket)
 	if code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(door)+` \(unlisted\)\s+key\s+socket `+socketName+`\s`).MatchString(nout) {
-		t.Fatalf("portal-blue names as the name's account: exit %d, %q, %q", code, nout, nerr)
+		t.Fatalf("portal-blue portals as the name's account: exit %d, %q, %q", code, nout, nerr)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): unlisted portals are left out of the list for other accounts.
 	if code, nout, _ = portalBlue(bystanderUID, "portals", "--control", socket); code != 0 || strings.Contains(nout, door) {
-		t.Fatalf("portal-blue names as another account: exit %d, %q", code, nout)
+		t.Fatalf("portal-blue portals as another account: exit %d, %q", code, nout)
 	}
 
 	// Proves SPEC §6 ("Proposed for phase K"): port 80 answers a key's address with 403 and no Location: the key is never redirected, never sent in clear.

@@ -79,6 +79,6 @@ func TestUnvouchedAnswers(t *testing.T) {
 	g.res.dsErr = ErrNotValidated
 	r = g.run("gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", h.pub.String())
 	if r.code != exitFail || !strings.Contains(r.err, msgUnvouched) {
-		t.Fatalf("red init: exit %d %q", r.code, r.err)
+		t.Fatalf("gateway add: exit %d %q", r.code, r.err)
 	}
 }

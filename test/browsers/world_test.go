@@ -299,7 +299,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		t.Cleanup(resolver.ForwardTXT("_acme-challenge."+wildBase, dnsAddr))
 	}
 
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var rout, rerr bytes.Buffer
 	code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
@@ -332,32 +332,32 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	}
 
 	far.down = true
-	must(3, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	must(3, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
 	far.down = false
 	if code, out := portalgun("push"); code != 0 {
 		stillRunning()
 		t.Fatalf("portalgun push: exit %d:\n%s", code, out)
 	}
 
-	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	invite := strings.TrimSpace(must(0, "gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var bout bytes.Buffer
-	code = bluecmd.MainOptions(ctx, opts, []string{"init", invite, "--agree-tos", "--state", blueState,
+	code = bluecmd.MainOptions(ctx, opts, []string{"setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")},
 		strings.NewReader(""), &bout, &bout)
 	if code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, bout.String())
+		t.Fatalf("portal-blue setup: exit %d: %s", code, bout.String())
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(bout.String()))
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(bout.String()))
 
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &w.blueLog)
 	}()
 
@@ -369,7 +369,8 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		if p, ok := o.ports[name]; ok {
 			to = p
 		}
-		out := must(0, append([]string{"name", "add", name, "--blue", "private", "--port", to}, args...)...)
+		label, _, _ := strings.Cut(name, ".")
+		out := must(0, append([]string{"open", "--name", label, "--on", "private", "--to", "port:" + to}, args...)...)
 		var caaValue string
 		prefix := name + ". CAA 0 issue "
 		for _, line := range strings.Split(out, "\n") {
@@ -378,17 +379,17 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 			}
 		}
 		if caaValue == "" {
-			t.Fatalf("name add printed no CAA record:\n%s", out)
+			t.Fatalf("open printed no CAA record:\n%s", out)
 		}
 		dns.publish(name, caaValue)
-		must(0, "name", "verify", name)
+		must(0, "verify", name)
 	}
-	addName(gateName, "--mode", "open")
+	addName(gateName, "--access", "public")
 	if o.wildcard {
 		w.wild = addWildcard(t, w, must, dns, k, port)
 	} else {
-		addName(linkGateName, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
-		addName(siblingName, "--mode", "open")
+		addName(linkGateName, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+		addName(siblingName, "--access", "public")
 	}
 
 	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
@@ -398,7 +399,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		playing.Store(svcUID)
 		defer playing.Store(-1)
 		var lout, lerr bytes.Buffer
-		code := bluecmd.MainOptions(ctx, opts, []string{"link", "new", linkName, "--socket", socket},
+		code := bluecmd.MainOptions(ctx, opts, []string{"link", "new", linkName, "--control", socket},
 			strings.NewReader(""), &lout, &lerr)
 		m, id := linkAddress.FindStringSubmatch(lout.String()), linkIdentifier.FindStringSubmatch(lerr.String())
 		if code != 0 || m == nil || id == nil {
@@ -438,7 +439,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		served(wildOpen, "/ping", 200)
 		playing.Store(svcUID)
 		var mout, merr bytes.Buffer
-		code := bluecmd.MainOptions(ctx, opts, []string{"map", w.wild.random, strconv.Itoa(w.wild.randomPort), "--socket", socket},
+		code := bluecmd.MainOptions(ctx, opts, []string{"map", w.wild.random, strconv.Itoa(w.wild.randomPort), "--control", socket},
 			strings.NewReader(""), &mout, &merr)
 		playing.Store(-1)
 		if code != 0 {

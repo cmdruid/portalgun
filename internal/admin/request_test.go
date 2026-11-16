@@ -266,7 +266,7 @@ func TestRequestApprove(t *testing.T) {
 			want := w2.must(0, "open", "--on", "b1", "--to", "port:"+itoa(int64(q.Port)), "--access", accessWord(q.Mode), "--name", strings.TrimSuffix(row.name, ".example.test"), "--account", row.acct)
 			approving := strings.Join(approvalLines("b1", q), "\n") + "\n"
 			if got.out != approving+want.out || got.err != "" {
-				t.Fatalf("approve printed %q (stderr %q), name add %q", got.out, got.err, want.out)
+				t.Fatalf("approve printed %q (stderr %q), open %q", got.out, got.err, want.out)
 			}
 			rowOf := func(w *world) string {
 				for _, l := range lines(w.must(0, "list").out) {
@@ -466,7 +466,7 @@ const (
 )
 
 // refusedUnchanged runs `approve` and wants exit 1, nothing on
-// standard output, exactly want on standard error and no name added.
+// standard output, exactly want on standard error and no portal added.
 func (w *world) refusedUnchanged(want string, blue, id string) {
 	w.t.Helper()
 	before := w.must(0, "list").out

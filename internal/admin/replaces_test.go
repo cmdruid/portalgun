@@ -283,7 +283,7 @@ func TestFreshRegistryOnUsedRed(t *testing.T) {
 	f.clk.Advance(time.Minute)
 	r := fresh.run("gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
 	if r.code != exitPending || !explained(r.out) || !bytes.Equal(f.red.pushedBytes(), held) {
-		t.Fatalf("red init on a used red: exit %d\n%s%s", r.code, r.out, r.err)
+		t.Fatalf("gateway add on a used red: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	f.clk.Advance(time.Minute)
 	r = fresh.runIn("take over\n", "push", "--take-over", "r1")

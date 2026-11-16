@@ -74,14 +74,14 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 	_, port := serve(gate, fixed, linkFixed)
 	fixedPort := strconv.Itoa(fixed)
 
-	out := must(0, "name", "add", "*."+wildBase, "--blue", "private", "--account", "svc:"+strconv.Itoa(svcUID),
+	out := must(0, "machine", "wildcard", "private", "--label", wildLabel, "--account", "svc:"+strconv.Itoa(svcUID),
 		"--random", "2", "--ports", fmt.Sprintf("%d-%d", port, port+3))
 	var randoms []string
 	for _, m := range regexp.MustCompile(`(?m)^([a-z2-7]{16}\.`+regexp.QuoteMeta(wildBase)+`)$`).FindAllStringSubmatch(out, -1) {
 		randoms = append(randoms, m[1])
 	}
 	if len(randoms) != 2 {
-		t.Fatalf("name add printed %d random names, want 2:\n%s", len(randoms), out)
+		t.Fatalf("machine wildcard printed %d random names, want 2:\n%s", len(randoms), out)
 	}
 	prefix := wildBase + ". CAA 0 issue "
 	var caaValue string
@@ -91,13 +91,13 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 		}
 	}
 	if caaValue == "" {
-		t.Fatalf("name add printed no CAA record:\n%s", out)
+		t.Fatalf("machine wildcard printed no CAA record:\n%s", out)
 	}
 	dns.publish(wildBase, caaValue)
-	must(0, "name", "verify", "*."+wildBase)
-	must(0, "name", "add", wildOpen, "--mode", "open", "--port", fixedPort)
-	must(0, "name", "add", wildOpen2, "--mode", "open", "--port", fixedPort)
-	must(0, "name", "add", wildLink, "--mode", "link", "--port", strconv.Itoa(linkFixed))
+	must(0, "verify", "*."+wildBase)
+	must(0, "open", "--name", "open."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
+	must(0, "open", "--name", "docs."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
+	must(0, "open", "--name", "link."+wildLabel, "--on", "private", "--to", "port:"+strconv.Itoa(linkFixed), "--access", "link")
 	return &wildNames{random: randoms[0], unmapped: randoms[1], randomPort: port}
 }
 

@@ -130,7 +130,7 @@ func pickPortal(arg string, all, cands []string) (string, string) {
 }
 
 // parseOpen reads `open`: it makes a portal. Behind the parsing it does what
-// `name add` did with the same values.
+// `open` did with the same values.
 func parseOpen(rest []string) parsed {
 	fs := newFlagSet("open")
 	on := fs.String("on", "", "")

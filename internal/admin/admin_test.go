@@ -624,7 +624,7 @@ func TestNameAddAndLists(t *testing.T) {
 		}
 	}
 	if string(f.red.pushedBytes()) != string(before) {
-		t.Fatal("name add pushed")
+		t.Fatal("open pushed")
 	}
 	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tpublic\tport 8080\t-\tpending") {
 		t.Fatalf("%q", l)

@@ -302,7 +302,7 @@ func newUpgradeFixture(t *testing.T, markers ...string) *upgradeFixture {
 	t.Helper()
 	f := newHostFixture(t)
 	if r := f.init(); r.code != 0 {
-		t.Fatalf("red init: exit %d\n%s%s", r.code, r.out, r.err)
+		t.Fatalf("gateway add: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	u := &upgradeFixture{hostFixture: f}
 	u.up = newUpgradeHost(t, f.host.hostLine, nil, f.red.pub.String())
