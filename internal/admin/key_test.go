@@ -1,8 +1,6 @@
 package admin
 
 import (
-	"database/sql"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -51,10 +49,10 @@ func keyFixture(t *testing.T) *fixture {
 	return f
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-2, K-4, K-9, K-10, K-11, K-43: the new flags are accepted, and the pushed grant's entry holds the mode, the socket, the route with its methods ascending, the longest life and a key generation.
+// Proves SPEC §6 ("Proposed for phase K") K-2, K-4, K-9, K-10, K-11, K-43: the new flags are accepted, and the pushed grant's entry holds the mode, the socket, the route with its methods ascending, and the longest life.
 func TestNameAddKeyFlags(t *testing.T) {
 	f := keyFixture(t)
-	r := f.must(0, "open", "--on", "b1", "--to", "socket:/run/app/app.sock", "--access", "key", "--name", "k", "--route", "POST,GET:/api/", "--max-body", "2048", "--key-max-ttl", "90d", "--account", "svc:1001")
+	r := f.must(0, "open", "--on", "b1", "--to", "socket:/run/app/app.sock", "--access", "key", "--name", "k", "--route", "POST,GET:/api/", "--max-body", "2048", "--key-max-ttl", "90d")
 	for _, want := range []string{
 		"`portalgun key new k.example.test` makes on this host", "https://k.example.test/<key>/api/", "Keep that address out of logs",
 		"Next: portalgun key new k.example.test",
@@ -70,18 +68,18 @@ func TestNameAddKeyFlags(t *testing.T) {
 	})
 	f.must(0, "verify", "k.example.test")
 	e := f.pushedEntry("k.example.test")
-	if e.Mode != grant.ModeKey || e.Socket != "/run/app/app.sock" || e.Port != 0 || e.Generation != 0 || e.KeyGeneration < 1_000_000_000 ||
+	if e.Mode != grant.ModeKey || e.Socket != "/run/app/app.sock" || e.Port != 0 ||
 		e.KeyMaxTTL != 90*86400 || e.Door || e.Route == nil || e.Route.Path != "/api/" ||
-		!slices.Equal(e.Route.Methods, []string{"GET", "POST"}) || e.Route.MaxBody != 2048 || e.Account == nil {
+		!slices.Equal(e.Route.Methods, []string{"GET", "POST"}) || e.Route.MaxBody != 2048 {
 		t.Fatalf("%+v %+v", e, e.Route)
 	}
 	l := f.must(0, "list").out
-	if !strings.Contains(l, "k.example.test\tb1\tkey\tsocket /run/app/app.sock\tsvc:1001\tactive\n") {
+	if !strings.Contains(l, "k.example.test\tb1\tkey\tsocket /run/app/app.sock\tactive\n") {
 		t.Fatalf("%q", l)
 	}
 
 	// link,key on a port, with the default body and no longest life.
-	r = f.must(0, "open", "--on", "b1", "--to", "port:8082", "--access", "link+key", "--name", "lk", "--route", "GET:/", "--account", "svc:1001")
+	r = f.must(0, "open", "--on", "b1", "--to", "port:8082", "--access", "link+key", "--name", "lk", "--route", "GET:/")
 	if !strings.Contains(r.out, "Link+key access") || !strings.Contains(r.out, "`portalgun link new lk.example.test`") ||
 		!strings.Contains(r.out, "`portalgun key new lk.example.test`") {
 		t.Fatalf("%q", r.out)
@@ -90,7 +88,7 @@ func TestNameAddKeyFlags(t *testing.T) {
 	f.res.caa["lk.example.test"] = f.res.caa["k.example.test"]
 	f.must(0, "verify", "lk.example.test")
 	e = f.pushedEntry("lk.example.test")
-	if e.Mode != grant.ModeLinkKey || e.Port != 8082 || e.Generation == 0 || e.KeyGeneration == 0 || e.KeyMaxTTL != 0 ||
+	if e.Mode != grant.ModeLinkKey || e.Port != 8082 || e.KeyMaxTTL != 0 ||
 		e.Route == nil || e.Route.MaxBody != 1<<20 {
 		t.Fatalf("%+v %+v", e, e.Route)
 	}
@@ -103,7 +101,7 @@ func TestNameAddKeyFlags(t *testing.T) {
 // Proves SPEC §9 ("Proposed for phase L"): --on is always required (L-4), and --name holds at most two labels (L-3).
 func TestNameAddKeyUsage(t *testing.T) {
 	f := keyFixture(t)
-	base := []string{"open", "--on", "b1", "--name", "k", "--account", "svc:1001"}
+	base := []string{"open", "--on", "b1", "--name", "k"}
 	with := func(more ...string) []string { return append(slices.Clone(base), more...) }
 	route := []string{"--route", "GET:/"}
 	for _, row := range []struct {
@@ -127,13 +125,13 @@ func TestNameAddKeyUsage(t *testing.T) {
 		{"max body without key", with("--access", "link", "--to", "port:80", "--max-body", "5")},
 		{"ttl without key", with("--access", "link", "--to", "port:80", "--key-max-ttl", "1h")},
 		{"ttl spelling", with(append([]string{"--access", "key", "--to", "port:80", "--key-max-ttl", "soon"}, route...)...)},
-		{"no --on", []string{"open", "--to", "port:80", "--access", "link", "--name", "k", "--account", "svc:1001"}},
+		{"no --on", []string{"open", "--to", "port:80", "--access", "link", "--name", "k"}},
 		{"three labels", with("--access", "link", "--to", "port:80", "--name", "a.b.c")},
 		{"the zone held", []string{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "k.example.test"}},
 		// Proves SPEC §9 ("Proposed for phase L"): an unlisted portal with public access is refused: an unlisted name is not a credential (L-14).
 		{"unlisted and public", []string{"open", "--on", "b1", "--to", "port:80", "--access", "public"}},
 		{"old --mode", []string{"open", "--on", "b1", "--mode", "open", "--port", "80", "--name", "k"}},
-		{"old --blue", []string{"open", "--blue", "b1", "--to", "port:80", "--access", "link", "--name", "k", "--account", "svc:1001"}},
+		{"old --blue", []string{"open", "--blue", "b1", "--to", "port:80", "--access", "link", "--name", "k"}},
 		{"old --door", []string{"open", "--on", "b1", "--door", "--to", "port:80", "--access", "link"}},
 		{"old --methods", with("--access", "key", "--to", "port:80", "--route", "/", "--methods", "GET")},
 		// Proves SPEC §6 ("Proposed for phase N"): a socket is named by its plain absolute path: a name, a relative path, "..", a trailing "/", more than 256 bytes and a control byte are refused.
@@ -214,32 +212,21 @@ func TestNameAddKeyRefusals(t *testing.T) {
 		f.t.Helper()
 		return f.must(want, append([]string{"open", "--on", "b1"}, args...)...)
 	}
-	r := add(1, "--name", "n", "--access", "key", "--to", "socket:/run/app/app.sock", "--route", "GET:/")
-	if !strings.Contains(r.err, "a name that is not open must have an account") {
-		t.Fatalf("%q", r.err)
-	}
-	add(0, append([]string{"--name", "a", "--access", "key", "--to", "socket:/run/app/app.sock", "--account", "svc:1001"}, key...)...)
-	r = add(1, append([]string{"--name", "b", "--access", "key", "--to", "socket:/run/app/app.sock", "--account", "other:1002"}, key...)...)
-	if !strings.Contains(r.err, "another name of this machine with another account") {
-		t.Fatalf("%q", r.err)
-	}
-	r = add(1, "--name", "c", "--access", "public", "--to", "socket:/run/app/app.sock")
+	add(0, append([]string{"--name", "a", "--access", "key", "--to", "socket:/run/app/app.sock"}, key...)...)
+	add(0, append([]string{"--name", "b", "--access", "key", "--to", "socket:/run/app/app.sock"}, key...)...)
+	r := add(1, "--name", "c", "--access", "public", "--to", "socket:/run/app/app.sock")
 	if !strings.Contains(r.err, "an open name and a name that is not open") {
 		t.Fatalf("%q", r.err)
 	}
 	// Under a wildcard.
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	r = add(1, "--name", "d.apps", "--access", "public", "--to", "socket:/run/app/app.sock")
 	if !strings.Contains(r.err, "an open name and a name that is not open") {
 		t.Fatalf("fixed open on a protected socket: %q", r.err)
 	}
 	add(0, append([]string{"--name", "e.apps", "--access", "key", "--to", "socket:/run/app/app.sock"}, key...)...)
-	r = add(1, append([]string{"--name", "f.apps", "--access", "key", "--to", "socket:/run/app/app.sock", "--account", "svc:1001"}, key...)...)
-	if r.err != "portalgun: "+msgFixedGiven+"\n" {
-		t.Fatalf("%q", r.err)
-	}
 	// The registry holds a name added directly to the same rules: an open name on a protected name's port.
-	add(0, "--name", "g", "--access", "link", "--to", "port:9000", "--account", "svc:1001")
+	add(0, "--name", "g", "--access", "link", "--to", "port:9000")
 	if err := addOpenName(f, "h.example.test", 9000); err == nil {
 		t.Fatal("an open name on a protected name's port was added")
 	}
@@ -249,7 +236,7 @@ func TestNameAddKeyRefusals(t *testing.T) {
 func addOpenName(f *fixture, name string, port int) error {
 	var err error
 	f.withReg(func(r *registry.Registry) {
-		err = r.AddNameWith(name, "b1", registry.NameOptions{Mode: grant.ModeOpen, Port: port, Account: &grant.Account{Name: "svc", UID: 1001}}, 10)
+		err = r.AddNameWith(name, "b1", registry.NameOptions{Mode: grant.ModeOpen, Port: port}, 10)
 	})
 	return err
 }
@@ -262,7 +249,7 @@ func TestNameAddDoor(t *testing.T) {
 	if r := f.run(door...); r.code != exitFail || r.err != "portalgun: "+msgUnlistedNoWildcard+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	f.publishWildcard("apps", "b1")
 	f.must(0, "verify", wildName)
 	var got []string
@@ -286,13 +273,13 @@ func TestNameAddDoor(t *testing.T) {
 		t.Fatal("two doors have one name")
 	}
 	e := f.pushedEntry(got[0])
-	if e.Kind != grant.KindFixed || !e.Door || e.Account != nil || e.Mode != grant.ModeLink || e.Port != 8080 {
+	if e.Kind != grant.KindFixed || !e.Door || e.Mode != grant.ModeLink || e.Port != 8080 {
 		t.Fatalf("%+v", e)
 	}
-	if e := f.pushedEntry(got[1]); !e.Door || e.Mode != grant.ModeLink || e.Generation == 0 {
+	if e := f.pushedEntry(got[1]); !e.Door || e.Mode != grant.ModeLink {
 		t.Fatalf("%+v", e)
 	}
-	if l := f.must(0, "list").out; !strings.Contains(l, got[0]+"\tb1\tlink\tport 8080\tsvc:1001\tactive\tunlisted\n") {
+	if l := f.must(0, "list").out; !strings.Contains(l, got[0]+"\tb1\tlink\tport 8080\tactive\tunlisted\n") {
 		t.Fatalf("%q", l)
 	}
 	// b2 has no wildcard.
@@ -301,42 +288,12 @@ func TestNameAddDoor(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-14: no grant is signed while the registry holds a protected name of its own without an account, as a registry migrated from schema 6 may; the refusal names it and says what to do, and list marks it.
-func TestSigningRefusesProtectedWithoutAccount(t *testing.T) {
-	f := keyFixture(t)
-	f.activeName("o.example.test", "b1")
-	f.activeName("m.example.test", "b1")
-	db, err := sql.Open("sqlite", filepath.Join(f.dir, "registry.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE name SET mode = 'link', generation = 5 WHERE name = 'm.example.test'`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	before := f.red.pushedBytes()
-	r := f.run("push")
-	if r.code != exitFail || !strings.Contains(r.err, "m.example.test") || !strings.Contains(r.err, "close") ||
-		!strings.Contains(r.err, "--account") || strings.Contains(r.err, "o.example.test") {
-		t.Fatalf("%d %q %q", r.code, r.out, r.err)
-	}
-	if string(f.red.pushedBytes()) != string(before) {
-		t.Fatal("a grant was pushed")
-	}
-	if l := f.must(0, "list").out; !strings.Contains(l, "m.example.test\tb1\tlink\tport 8080\t- (needs an account") {
-		t.Fatalf("%q", l)
-	}
-	f.must(0, "close", "m.example.test")
-	f.must(0, "push")
-}
-
 // Proves SPEC §6 ("Proposed for phase N"): status prints a socket by its path, with the words of its last walk and last connection.
 func TestStatusSocket(t *testing.T) {
 	w := newWorld(t)
-	owner := uint32(1001)
 	w.refresh("b1", func(r *grant.Report) {
 		r.Served = []grant.Served{
-			{Name: "a.example.test", To: grant.Destination{Kind: grant.DestSocket, Socket: "/run/app/app.sock"}, Owner: &owner, Path: grant.WordOwnedByBlue, Connect: grant.WordOwnedByBlue},
+			{Name: "a.example.test", To: grant.Destination{Kind: grant.DestSocket, Socket: "/run/app/app.sock"}, Path: grant.WordOwnedByBlue, Connect: grant.WordOwnedByBlue},
 			{Name: "b.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 9090}},
 		}
 	})
@@ -345,7 +302,7 @@ func TestStatusSocket(t *testing.T) {
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
 	for _, want := range []string{
-		"machine b1: serves a.example.test: socket /run/app/app.sock, path owned by portal-blue, last connection owned by portal-blue, owner 1001\n",
+		"machine b1: serves a.example.test: socket /run/app/app.sock, path owned by portal-blue, last connection owned by portal-blue\n",
 		"machine b1: serves b.example.test: port 9090\n",
 	} {
 		if !strings.Contains(r.out, want) {

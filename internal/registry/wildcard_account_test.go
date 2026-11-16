@@ -117,7 +117,7 @@ func TestSetWildcardAccount(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	// While a wildcard is held: the same values are a no-op, others refused, and removing the wildcard frees it.
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.SetWildcardAccount("blue1", wcAuthority, wcAccount2); err != nil {
@@ -151,18 +151,18 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 	if err := r.SetWildcardAccount("blue1", wcAuthority, wcAccount); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddFixed("www.apps.example.test", grant.ModeOpen, 8080, 12); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("typed fixed: %v", err)
 	}
 	door := randomLabel(t, names.DoorNameLen) + ".apps.example.test"
-	if err := r.AddFixedWith(door, NameOptions{Mode: grant.ModeOpen, Port: 8081, Door: true, Account: &wAcct}, 13); err != nil {
+	if err := r.AddFixedWith(door, NameOptions{Mode: grant.ModeOpen, Port: 8081, Door: true}, 13); err != nil {
 		t.Fatalf("door: %v", err)
 	}
 	// Activation records the wildcard's account in the history, a static name's the first.
-	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 9000, nil, 14); err != nil {
+	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 9000, 14); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{wName, "shop.example.test"} {
@@ -177,7 +177,7 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 		}
 	}
 	// A machine without a wildcard account takes typed fixed names as before.
-	if err := r.AddWildcard("*.other.example.test", "blue2", &wAcct, 10); err != nil {
+	if err := r.AddWildcard("*.other.example.test", "blue2", 10); err != nil {
 		t.Fatalf("no wildcard account: %v", err)
 	}
 	if err := r.AddFixed("www.other.example.test", grant.ModeOpen, 8080, 12); err != nil {

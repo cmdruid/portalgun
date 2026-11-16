@@ -40,11 +40,11 @@ func credReg(t *testing.T) *Registry {
 		name string
 		opts NameOptions
 	}{
-		{"k.example.test", NameOptions{Mode: grant.ModeKey, Route: route, Account: &wAcct}},
-		{"l.example.test", NameOptions{Mode: grant.ModeLink, Account: &wAcct}},
-		{"lk.example.test", NameOptions{Mode: grant.ModeLinkKey, Route: route, Account: &wAcct}},
+		{"k.example.test", NameOptions{Mode: grant.ModeKey, Route: route}},
+		{"l.example.test", NameOptions{Mode: grant.ModeLink}},
+		{"lk.example.test", NameOptions{Mode: grant.ModeLinkKey, Route: route}},
 		{"o.example.test", NameOptions{Mode: grant.ModeOpen}},
-		{"p.example.test", NameOptions{Mode: grant.ModeKey, Route: route, Account: &wAcct}},
+		{"p.example.test", NameOptions{Mode: grant.ModeKey, Route: route}},
 	} {
 		o.opts.Port = 8080 + i
 		if o.opts.Mode == grant.ModeOpen {
@@ -59,7 +59,7 @@ func credReg(t *testing.T) *Registry {
 			}
 		}
 	}
-	if err := r.AddNameWith("m.example.test", "blue2", NameOptions{Mode: grant.ModeLink, Port: 7000, Account: &wAcct}, 10); err != nil {
+	if err := r.AddNameWith("m.example.test", "blue2", NameOptions{Mode: grant.ModeLink, Port: 7000}, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName("m.example.test", 11); err != nil {
@@ -206,14 +206,14 @@ func TestCredentialPool(t *testing.T) {
 	route := &grant.Route{Path: "/", Methods: []string{"GET"}}
 	for i := 0; i < 19; i++ {
 		name := fmt.Sprintf("k%d.example.test", i)
-		if err := r.AddNameWith(name, "blue1", NameOptions{Mode: grant.ModeKey, Port: 8000 + i, Route: route, Account: &wAcct}, 10); err != nil {
+		if err := r.AddNameWith(name, "blue1", NameOptions{Mode: grant.ModeKey, Port: 8000 + i, Route: route}, 10); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.ActivateName(name, 11); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := r.AddNameWith("m.example.test", "blue2", NameOptions{Mode: grant.ModeKey, Port: 7000, Route: route, Account: &wAcct}, 10); err != nil {
+	if err := r.AddNameWith("m.example.test", "blue2", NameOptions{Mode: grant.ModeKey, Port: 7000, Route: route}, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName("m.example.test", 11); err != nil {
@@ -254,7 +254,7 @@ func TestCredentialsGoWithTheirPortal(t *testing.T) {
 	}
 	// Under a wildcard: removing the wildcard removes the portal and its keys.
 	w := wildReg(t)
-	if err := w.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	if err := w.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.ActivateName(wName, 11); err != nil {

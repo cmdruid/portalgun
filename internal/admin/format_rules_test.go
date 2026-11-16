@@ -117,74 +117,11 @@ func TestMachineReads(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): a machine's grant needs format 2 exactly when its wildcard has no account, or an unlisted portal under it has an account that is not the wildcard's.
-func TestNeedsFormat2(t *testing.T) {
-	a := &grant.Account{Name: "svc", UID: 1001}
-	b := &grant.Account{Name: "other", UID: 1002}
-	sameName := &grant.Account{Name: "svc", UID: 1002}
-	wild := func(acct *grant.Account) registry.Name {
-		return registry.Name{Name: wildName, Kind: registry.KindWildcard, Account: acct}
-	}
-	door := func(acct *grant.Account) registry.Name {
-		return registry.Name{Name: "d.apps.example.test", Kind: registry.KindFixed, Door: true, Mode: grant.ModeLink, Account: acct}
-	}
-	chosen := registry.Name{Name: "c.apps.example.test", Kind: registry.KindFixed, Mode: grant.ModeLink}
-	static := registry.Name{Name: "s.example.test", Kind: registry.KindStatic, Mode: grant.ModeLink, Account: b}
-	rows := []struct {
-		name string
-		rows []registry.Name
-		want bool
-	}{
-		{"nothing", nil, false},
-		{"static names of any account", []registry.Name{static}, false},
-		{"a wildcard with an account", []registry.Name{wild(a)}, false},
-		{"unlisted of the wildcard's account", []registry.Name{wild(a), door(a), chosen, static}, false},
-		{"unlisted with no account of its own", []registry.Name{wild(a), door(nil)}, false},
-		{"a wildcard without an account", []registry.Name{wild(nil)}, true},
-		{"unlisted of another account", []registry.Name{wild(a), door(a), door(b)}, true},
-		{"unlisted of an account of the same name, another number", []registry.Name{wild(a), door(sameName)}, true},
-		{"unlisted under a wildcard without an account", []registry.Name{door(a), wild(nil)}, true},
-	}
-	for _, row := range rows {
-		if got := needsFormat2(row.rows); got != row.want {
-			t.Errorf("%s: %v", row.name, got)
-		}
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): in a grant of format 2 every unlisted portal carries its own account, and a chosen name under the wildcard never does; in one of format 1 no fixed name does.
-func TestGrantEntriesOwnAccounts(t *testing.T) {
-	a := &grant.Account{Name: "svc", UID: 1001}
-	b := &grant.Account{Name: "other", UID: 1002}
-	act := []registry.Name{
-		{Name: wildName, Kind: registry.KindWildcard, Account: a},
-		{Name: "d1.apps.example.test", Kind: registry.KindFixed, Door: true, Mode: grant.ModeLink, Port: 81, Account: a},
-		{Name: "d2.apps.example.test", Kind: registry.KindFixed, Door: true, Mode: grant.ModeLink, Port: 82, Account: b},
-		{Name: "c.apps.example.test", Kind: registry.KindFixed, Mode: grant.ModeLink, Port: 83},
-	}
-	entries, _, _ := grantEntries(act, true)
-	got := map[string]*grant.Account{}
-	for _, e := range entries {
-		got[e.Name] = e.Account
-	}
-	if got["d1.apps.example.test"] == nil || *got["d1.apps.example.test"] != *a ||
-		got["d2.apps.example.test"] == nil || *got["d2.apps.example.test"] != *b || got["c.apps.example.test"] != nil {
-		t.Fatalf("%+v", entries)
-	}
-	entries, _, _ = grantEntries(act, false)
-	for _, e := range entries {
-		if e.Account != nil {
-			t.Fatalf("%+v", entries)
-		}
-	}
-}
-
 // fmtWorld is a world whose far end accepts every pushed file, stating the
 // formats in formats and leaving out the grants leaveOut names, and keeps
 // each file it is sent; bytes that are not a pushed file it refuses
 // "spelling", stating the same formats, as red does, and counts in probes.
-// Its machine b1 has an active wildcard apps of account svc:1001, or,
-// issuer-only, an issuer account and no wildcard yet.
+// Its machine b1 has an active wildcard apps.
 type fmtWorld struct {
 	*world
 	formats  []int
@@ -193,7 +130,7 @@ type fmtWorld struct {
 	probes   int
 }
 
-func newFmtWorld(t *testing.T, issuerOnly bool) *fmtWorld {
+func newFmtWorld(t *testing.T) *fmtWorld {
 	t.Helper()
 	w := &fmtWorld{world: newWorld(t), formats: []int{1}}
 	w.far.pushFn = func(file []byte) ([]byte, error) {
@@ -216,11 +153,7 @@ func newFmtWorld(t *testing.T, issuerOnly bool) *fmtWorld {
 	// this build reads; start instead from a gateway known to read only 1.
 	w.clk.Advance(time.Second)
 	w.must(0, "push")
-	if issuerOnly {
-		w.must(0, "machine", "issuer-account", "b1", w.accountLine("b1", wildAuthority, wildAcct1))
-		return w
-	}
-	w.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
+	w.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	w.publishWildcard("apps", "b1")
 	w.must(0, "verify", wildName)
 	return w
@@ -313,67 +246,10 @@ func (w *fmtWorld) refused(want string, args ...string) {
 
 const msgMachineOld = "refused: portal-blue on b1 does not read this yet: upgrade it, then run portalgun status"
 
-// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal of an account other than its wildcard's is refused, with nothing recorded and nothing signed, while the gateway's last answer or the machine's newest report does not show format 2; once both do, it is opened, its grant is format 2 with oldest format 1, every unlisted portal in it carries its own account, the statement and the pushed file stay format 1, and `list` and the next-step line name its own account.
-func TestUnlistedOfAnotherAccount(t *testing.T) {
-	w := newFmtWorld(t, false)
-	// One of the wildcard's account: format 1, as before, while nothing reads 2.
-	w.clk.Advance(time.Second)
-	r := w.must(0, "open", "--on", "b1", "--to", "port:8090", "--access", "link")
-	if g, _ := w.lastGrant("b1"); g.Format != 1 || g.LowestFormat() != 1 {
-		t.Fatalf("%+v", g)
-	}
-	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next: portalgun link new ") {
-		t.Fatalf("%q", r.out)
-	}
-	other := []string{"open", "--on", "b1", "--to", "port:8091", "--access", "link", "--account", "other:1002"}
-	w.refused(msgGatewayOld, other...)
-	// A format-1 report does not show that the machine reads 2.
-	w.machineReports(1)
-	w.refused(msgGatewayOld, other...)
-	w.gatewayReads2()
-	w.refused(msgMachineOld, other...)
-	w.machineReports(2)
-	w.clk.Advance(time.Second)
-	r = w.must(0, other...)
-	g, s := w.lastGrant("b1")
-	if g.Format != 2 || g.OldestFormat != 1 || s.Format != 1 || g.WildcardAccount == nil || *g.WildcardAccount != (grant.Account{Name: "svc", UID: 1001}) {
-		t.Fatalf("%+v %+v", g, s)
-	}
-	if !strings.HasPrefix(string(w.files[len(w.files)-1]), `{"format":1,`) {
-		t.Fatal("the pushed file is not format 1")
-	}
-	owners := map[uint32]int{}
-	for _, e := range g.Entries {
-		if e.Door {
-			if e.Account == nil {
-				t.Fatalf("an unlisted entry without its account: %+v", e)
-			}
-			owners[e.Account.UID]++
-		}
-	}
-	if owners[1001] != 1 || owners[1002] != 1 {
-		t.Fatalf("%+v", g.Entries)
-	}
-	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next: portalgun link new ") {
-		t.Fatalf("%q", r.out)
-	}
-	if !strings.Contains(r.out, "makes on this host") {
-		t.Fatalf("the access note: %q", r.out)
-	}
-	list := w.must(0, "list").out
-	if !strings.Contains(list, "\tb1\tlink\tport 8091\tother:1002\tactive\tunlisted\n") ||
-		!strings.Contains(list, "\tb1\tlink\tport 8090\tsvc:1001\tactive\tunlisted\n") {
-		t.Fatalf("%q", list)
-	}
-}
-
 // Proves SPEC §6 ("Proposed for phase M"): when a machine's grant needs format 2 and its machine or the gateway is no longer known to read it, `push` refuses the whole push and signs nothing, for every machine of the gateway, so the gateway keeps the file it has.
 func TestPushRefusedWholeForOneMachine(t *testing.T) {
-	w := newFmtWorld(t, false)
-	w.gatewayReads2()
-	w.machineReports(2)
-	w.clk.Advance(time.Second)
-	w.must(0, "open", "--on", "b1", "--to", "port:8091", "--access", "link", "--account", "other:1002")
+	w := newFmtWorld(t)
+	w.needFormat2()
 	// The machine is put back to an older program: its newest report is format 1.
 	w.machineReports(1)
 	w.clk.Advance(time.Second)
@@ -404,63 +280,6 @@ func TestPushRefusedWholeForOneMachine(t *testing.T) {
 	if r := w.run("close", "app.example.test"); r.code != exitFail || !strings.Contains(r.err, msgGatewayOld) || len(w.files) != before {
 		t.Fatalf("%d %q", r.code, r.all())
 	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): a machine with an issuer account may have a wildcard without an account, accepted only once the gateway and the machine read format 2 and refused with nothing changed before; its grant is format 2 with no wildcard account; an unlisted portal under it needs --account; a machine without an issuer account still needs --account.
-func TestWildcardWithoutAccount(t *testing.T) {
-	w := newFmtWorld(t, true)
-	noAcct := []string{"machine", "wildcard", "b1", "--label", "apps"}
-	w.refused(msgGatewayOld, noAcct...)
-	w.refused(msgNoWildAccount, "machine", "wildcard", "b2", "--label", "other")
-	w.gatewayReads2()
-	w.refused(msgMachineOld, noAcct...)
-	w.machineReports(2)
-	r := w.must(0, noAcct...)
-	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun verify '*.apps.example.test'" {
-		t.Fatalf("%q", r.out)
-	}
-	if l := w.must(0, "list").out; !strings.Contains(l, wildName+"\tb1\t-\t-\t-\tpending\n") {
-		t.Fatalf("%q", l)
-	}
-	w.publishWildcard("apps", "b1")
-	w.res.caa["apps.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
-	w.clk.Advance(time.Second)
-	w.must(0, "verify", wildName)
-	g, _ := w.lastGrant("b1")
-	if g.Format != 2 || g.OldestFormat != 1 || g.WildcardAccount != nil || g.Wildcard != "apps" || g.WildcardIssuer != wildAcct1 {
-		t.Fatalf("%+v", g)
-	}
-	w.refused(msgUnlistedNeedsAccount, "open", "--on", "b1", "--to", "port:8090", "--access", "link")
-	w.clk.Advance(time.Second)
-	r = w.must(0, "open", "--on", "b1", "--to", "port:8090", "--access", "link", "--account", "svc:1001")
-	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next: portalgun link new ") {
-		t.Fatalf("%q", r.out)
-	}
-	g, _ = w.lastGrant("b1")
-	doors := 0
-	for _, e := range g.Entries {
-		if e.Door {
-			doors++
-			if e.Account == nil || *e.Account != (grant.Account{Name: "svc", UID: 1001}) {
-				t.Fatalf("%+v", g.Entries)
-			}
-		}
-	}
-	if doors != 1 {
-		t.Fatalf("%+v", g.Entries)
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal opened with no --account under a wildcard with no account is refused in fixed words, before the formats are looked at; with --account it is refused while the machine does not read format 2.
-func TestUnlistedNeedsAccountFirst(t *testing.T) {
-	w := newFmtWorld(t, true)
-	w.gatewayReads2()
-	w.machineReports(2)
-	w.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	// The wildcard is pending; the machine is then put back to an older program.
-	w.machineReports(1)
-	w.refused(msgUnlistedNeedsAccount, "open", "--on", "b1", "--to", "port:8090", "--access", "link")
-	w.refused(msgMachineOld, "open", "--on", "b1", "--to", "port:8090", "--access", "link", "--account", "svc:1001")
 }
 
 // Proves SPEC §6 ("Proposed for phase M"): the admin reads a machine's report in format 2 as in format 1: `status` and `check` work with it, and it is the evidence that the machine reads format 2.
@@ -564,15 +383,26 @@ func (w *fmtWorld) replaceHost(dest string) {
 	})
 }
 
-// openOther opens an unlisted portal of account other:1002 on b1, once the
-// gateway and the machine are known to read format 2, so that b1's grant
-// needs format 2.
-func (w *fmtWorld) openOther() {
+// needFormat2 opens an unlisted link portal on b1 and makes a link for it,
+// once the gateway and the machine are known to read format 2, so that b1's
+// grant lists a credential and needs format 2.
+func (w *fmtWorld) needFormat2() {
 	w.t.Helper()
 	w.gatewayReads2()
 	w.machineReports(2)
 	w.clk.Advance(time.Second)
-	w.must(0, "open", "--on", "b1", "--to", "port:8091", "--access", "link", "--account", "other:1002")
+	out := w.must(0, "open", "--on", "b1", "--to", "port:8091", "--access", "link").out
+	name := ""
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasSuffix(l, ".apps."+testZone) && !strings.ContainsAny(l, " \t") {
+			name = l
+		}
+	}
+	if name == "" {
+		w.t.Fatalf("no name in %q", out)
+	}
+	w.clk.Advance(time.Second)
+	w.must(0, "link", "new", name)
 	if g, _ := w.lastGrant("b1"); g.Format != 2 {
 		w.t.Fatalf("%+v", g)
 	}
@@ -580,8 +410,8 @@ func (w *fmtWorld) openOther() {
 
 // Proves SPEC §6 ("Proposed for phase M"): when a grant needs format 2 and the record of the gateway does not show it (its host replaced), `push` asks the gateway which formats it reads before refusing, and to a gateway that reads format 2 one push sends every machine's grant, with no portal closed; the formats are then recorded and not asked again.
 func TestPushAfterHostReplaced(t *testing.T) {
-	w := newFmtWorld(t, false)
-	w.openOther()
+	w := newFmtWorld(t)
+	w.needFormat2()
 	list := w.must(0, "list").out
 	w.replaceHost("")
 	w.clk.Advance(time.Second)
@@ -615,8 +445,8 @@ func TestPushAfterHostReplaced(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase M"): a gateway that states it reads format 2 when asked, and then leaves the format-2 grant out, only has that grant reported left out: every other grant is sent and nothing else changes.
 func TestPushAskedGatewayLeavesOut(t *testing.T) {
-	w := newFmtWorld(t, false)
-	w.openOther()
+	w := newFmtWorld(t)
+	w.needFormat2()
 	list := w.must(0, "list").out
 	w.replaceHost("")
 	w.leaveOut = []push.LeftOut{{Index: 0, Reason: push.GrantForm}}
@@ -639,9 +469,9 @@ func TestPushAskedGatewayLeavesOut(t *testing.T) {
 func TestRedUpgradeWarnsOfFormat2(t *testing.T) {
 	warning := "portalgun: machine b1 has a grant in format 2: an older portal-red cannot read it, and installing one closes that machine's tunnel\n"
 	for _, need := range []bool{false, true} {
-		w := newFmtWorld(t, false)
+		w := newFmtWorld(t)
 		if need {
-			w.openOther()
+			w.needFormat2()
 		}
 		// A host that `gateway add` prepared, whose sessions cannot run.
 		w.replaceHost(pushAccount + "@" + testPushHost)

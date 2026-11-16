@@ -14,7 +14,7 @@ const fullRule = "this machine already holds the most names a machine may (40)"
 // machine holds grant.MaxNames, and changes nothing.
 func TestNameAddRefusedAtMaxNames(t *testing.T) {
 	w := newWorld(t)
-	w.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
+	w.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	w.publishWildcard("apps", "b1")
 	w.must(0, "verify", wildName)
 	w.clk.Advance(60e9)

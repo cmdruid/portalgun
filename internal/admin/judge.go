@@ -20,7 +20,7 @@ const (
 	certMaxFailures  = 3
 	nameGrace        = 3600 // how long a new name may go without a certificate
 	maxOutsideLength = 200
-	// cutMarker ends a value the display rule cut: no name, account, socket
+	// cutMarker ends a value the display rule cut: no name, socket
 	// or method holds a bracket, and a value that was not cut is never longer
 	// than maxOutsideLength, so a cut value never reads as one that was not.
 	cutMarker = "[cut]"

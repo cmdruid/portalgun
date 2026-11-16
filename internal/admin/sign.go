@@ -244,7 +244,7 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 		}
 		// A credential pruned now is pruned at the signing too, which is no
 		// earlier: a grant never needs a newer format than is decided here.
-		needs2 := needsFormat2(act) || listsCredentials(act, cs, before)
+		needs2 := listsCredentials(act, cs, before)
 		f, gap := grantFormat(needs2, machine, gateway)
 		if gap == gapGateway && !asked {
 			asked = true
@@ -261,19 +261,6 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 	signer, err := r.loadSigner()
 	if err != nil {
 		return fail(r.fail(err.Error()))
-	}
-	// A name that is not open and has no account of its own may not be in
-	// a grant (K-14): a registry migrated from an older schema may hold one.
-	for _, b := range blues {
-		held, err := r.reg.ListNames(b.Name)
-		if err != nil {
-			return fail(r.regErr(err))
-		}
-		for _, n := range held {
-			if n.Kind == registry.KindStatic && n.Mode.Protected() && n.Account == nil {
-				return fail(r.fail("portal " + n.Name + ": " + strings.TrimPrefix(msgNoAccountSign, "refused: ")))
-			}
-		}
 	}
 	if err := r.waitPastNewest(); err != nil {
 		return fail(r.regErr(err))
@@ -418,40 +405,30 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 }
 
 // grantEntries turns a machine's active names into the entries of its grant,
-// and returns the wildcard's label and account too: static and fixed names
-// in ascending order. A static name carries its account. A fixed name carries none, except an unlisted portal
-// when own is set: a grant of format 2 carries every unlisted portal's own
-// account (B-1, B-2); in one of format 1 each is its wildcard's. Only active
-// names are in a grant, and the wildcard is one of them only once verified.
-func grantEntries(act []registry.Name, own bool) (entries []grant.Entry, wildcard string, account *grant.Account) {
+// and returns the wildcard's label too: static and fixed names in ascending
+// order. Only active names are in a grant, and the wildcard is one of them
+// only once verified.
+func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string) {
 	entries = make([]grant.Entry, 0, len(act))
 	for _, n := range act {
 		switch n.Kind {
 		case registry.KindWildcard:
 			wildcard = registry.WildcardLabel(n.Name)
-			if n.Account != nil {
-				a := *n.Account
-				account = &a
-			}
 		case registry.KindStatic, registry.KindFixed:
 			kind := grant.KindStatic
 			if n.Kind == registry.KindFixed {
 				kind = grant.KindFixed
 			}
 			e := grant.Entry{Kind: kind, Name: n.Name, Mode: n.Mode, Port: n.Port, Socket: n.Socket,
-				Generation: n.Generation, KeyGeneration: n.KeyGeneration, KeyMaxTTL: n.KeyMaxTTL, Door: n.Door}
+				KeyMaxTTL: n.KeyMaxTTL, Door: n.Door}
 			if n.Route != nil {
 				e.Route = &grant.Route{Path: n.Route.Path, Methods: slices.Clone(n.Route.Methods), MaxBody: n.Route.MaxBody}
-			}
-			if n.Account != nil && (n.Kind == registry.KindStatic || own && n.Door) {
-				a := *n.Account
-				e.Account = &a
 			}
 			entries = append(entries, e)
 		}
 	}
 	slices.SortFunc(entries, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
-	return entries, wildcard, account
+	return entries, wildcard
 }
 
 // heldIsOurs reports whether a push that named expect and came to v should

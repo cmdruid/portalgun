@@ -212,9 +212,6 @@ func (f *fixture) grantSigned(p *testPortal, serial int64, signer signed.Signer,
 				g.Wildcard = w
 			}
 		}
-		if kind == grant.KindFixed {
-			g.WildcardAccount = &grant.Account{Name: "wild", UID: 1100}
-		}
 		g.Entries = append(g.Entries, grant.Entry{Kind: kind, Name: h, Mode: grant.ModeOpen, Port: 8080})
 	}
 	payload, err := g.Marshal()

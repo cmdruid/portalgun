@@ -8,40 +8,26 @@ import (
 )
 
 // format2Grant is a valid format-2 grant: a chosen name and an unlisted
-// portal under the wildcard, the unlisted portal with an account and a
-// request id of its own, beside static names.
+// portal under the wildcard, the unlisted portal with a request id, beside
+// static names.
 func format2Grant(t testing.TB) *Grant {
 	g := validGrant(t)
 	g.Format = 2
 	g.Entries = []Entry{
-		{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080, Generation: 1},
-		{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeKey, Port: 8090, KeyGeneration: 1,
-			Route: &Route{Path: "/", Methods: []string{"POST"}}, Door: true,
-			Account: &Account{Name: "dave", UID: 1003}, Request: hexID(9)},
-		{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000, Account: &Account{Name: "alice", UID: 1000}},
+		{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080},
+		{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeKey, Port: 8090,
+			Route: &Route{Path: "/", Methods: []string{"POST"}}, Door: true, Request: hexID(9)},
+		{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
 		{Kind: KindFixed, Name: "b.w.example.test", Mode: ModeOpen, Port: 8081},
-		{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001, Generation: 4},
+		{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001},
 	}
 	return g
 }
 
-// issuerFormat2Grant is a valid format-2 grant whose wildcard has an issuer
-// of its own and no account: each unlisted portal carries its own.
-func issuerFormat2Grant(t testing.TB) *Grant {
-	g := issuerGrant(t)
-	g.Format = 2
-	g.WildcardAccount = nil
-	g.Entries[0].Account = &Account{Name: "dave", UID: 1003}
-	g.Entries[0].Request = hexID(1)
-	g.Entries[2].Account = &Account{Name: "erin", UID: 1004}
-	return g
-}
-
 // Proves SPEC §6 ("Proposed for phase M"): a format-2 grant carries an
-// unlisted portal's own account and request id, a wildcard with an issuer of
-// its own may have no account, and a format-2 grant keeps oldest_format 1.
+// unlisted portal's request id, and keeps oldest_format 1.
 func TestFormat2GrantAccepted(t *testing.T) {
-	for _, g := range []*Grant{format2Grant(t), issuerFormat2Grant(t)} {
+	for _, g := range []*Grant{format2Grant(t)} {
 		p, err := g.Marshal()
 		if err != nil {
 			t.Fatal(err)
@@ -61,34 +47,16 @@ func TestFormat2GrantAccepted(t *testing.T) {
 			t.Fatalf("round trip changed the grant: %v", err)
 		}
 	}
-	if strings.Contains(string(canonical(issuerFormat2Grant(t))), "wildcard_account") {
-		t.Fatal("an absent wildcard account is written")
-	}
 }
 
 func TestFormat2GrantRefusals(t *testing.T) {
 	door := 1 // the unlisted entry of format2Grant
 	rows := []grantRow{
-		// Proves SPEC §6 ("Proposed for phase M"): an unlisted entry carries an account of its own.
-		{"unlisted without account", func(g *Grant) { g.Entries[door].Account = nil }, false, ruleDoorNoAccount},
 		// Proves SPEC §6 ("Proposed for phase M"): an unlisted entry's mode is not open.
 		{"unlisted open", func(g *Grant) {
 			e := &g.Entries[door]
-			e.Mode, e.KeyGeneration, e.Route = ModeOpen, 0, nil
+			e.Mode, e.Route = ModeOpen, nil
 		}, false, ruleDoorOpen},
-		// Proves SPEC §6 ("Proposed for phase M"): a chosen name under the wildcard carries no account of its own.
-		{"chosen with account", func(g *Grant) { g.Entries[0].Account = &Account{Name: "dave", UID: 1003} }, false, ruleChosenAccount},
-		// Proves SPEC §6 ("Proposed for phase M"): an unlisted entry's account is valid as any account.
-		{"unlisted account uid 0", func(g *Grant) { g.Entries[door].Account.UID = 0 }, false, ruleAccountUID},
-		// Proves SPEC §6 ("Proposed for phase M"): an unlisted entry's account name follows the pattern.
-		{"unlisted account name", func(g *Grant) { g.Entries[door].Account.Name = "Dave" }, false, ruleAccountName},
-		// Proves SPEC §6 ("Proposed for phase M"): a wildcard has an account unless it has an issuer of its own.
-		{"wildcard without account or issuer", func(g *Grant) { g.WildcardAccount = nil }, false, ruleWildcardNoAcctIssuer},
-		// Proves SPEC §6 ("Proposed for phase M"): a wildcard account without a wildcard is still refused.
-		{"wildcard account without wildcard", func(g *Grant) {
-			g.Wildcard = ""
-			g.Entries = []Entry{g.Entries[2], g.Entries[4]}
-		}, false, ruleWildcardAcctNone},
 		// Proves SPEC §6 ("Proposed for phase M"): a request id is 32 lower-case hex digits (upper case).
 		{"request upper case", func(g *Grant) { g.Entries[door].Request = strings.ToUpper(hexID(0xabc)) }, false, ruleRequestID},
 		// Proves SPEC §6 ("Proposed for phase M"): a request id is 32 lower-case hex digits (too short).
@@ -101,8 +69,7 @@ func TestFormat2GrantRefusals(t *testing.T) {
 		{"request on chosen", func(g *Grant) { g.Entries[0].Request = hexID(2) }, false, ruleEntryRequestPlace},
 		// Proves SPEC §6 ("Proposed for phase M"): a request id never appears twice in a grant.
 		{"request twice", func(g *Grant) {
-			g.Entries = append(g.Entries[:5:5], Entry{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Mode: ModeLink, Port: 8091,
-				Generation: 1, Door: true, Account: &Account{Name: "erin", UID: 1004}, Request: hexID(9)})
+			g.Entries = append(g.Entries[:5:5], Entry{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Mode: ModeLink, Port: 8091, Door: true, Request: hexID(9)})
 			g.Entries[4], g.Entries[5] = g.Entries[5], g.Entries[4]
 		}, false, ruleEntryRequestDup},
 	}
@@ -132,16 +99,10 @@ func TestFormat1RefusesFormat2Shapes(t *testing.T) {
 		mutate func(g *Grant)
 		rule   string
 	}{
-		// Proves SPEC §6 ("Proposed for phase M"): format 1 refuses an account on an unlisted entry.
-		{"unlisted with account", format2Grant, func(g *Grant) { g.Entries[1].Request = "" }, ruleFixedAccount},
-		// Proves SPEC §6 ("Proposed for phase M"): format 1 refuses an account on a chosen name.
-		{"chosen with account", validGrant, func(g *Grant) { g.Entries[0].Account = &Account{Name: "dave", UID: 1003} }, ruleFixedAccount},
 		// Proves SPEC §6 ("Proposed for phase M"): format 1 refuses a request id.
-		{"request id", format2Grant, func(g *Grant) { g.Entries[1].Account = nil }, ruleEntryRequestOld},
+		{"request id", format2Grant, func(g *Grant) {}, ruleEntryRequestOld},
 		// Proves SPEC §6 ("Proposed for phase M"): format 1 refuses a request id on a static entry too.
 		{"request id on static", validGrant, func(g *Grant) { g.Entries[1].Request = hexID(1) }, ruleEntryRequestOld},
-		// Proves SPEC §6 ("Proposed for phase M"): format 1 refuses a wildcard without an account, even with an issuer.
-		{"issuer wildcard without account", issuerGrant, func(g *Grant) { g.WildcardAccount = nil }, ruleWildcardNoAcct},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -154,15 +115,15 @@ func TestFormat1RefusesFormat2Shapes(t *testing.T) {
 			}
 		})
 	}
-	// Format 1 keeps its own rules: an unlisted portal of mode open without
-	// an account of its own is valid in format 1, and not in format 2.
+	// Format 1 keeps its own rules: an unlisted portal of mode open is valid
+	// in format 1, and not in format 2.
 	g := validGrant(t)
 	g.Entries[2] = Entry{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Mode: ModeOpen, Port: 8081, Door: true}
 	if err := g.Validate(); err != nil {
 		t.Fatalf("format 1 refuses an open unlisted portal: %v", err)
 	}
 	g.Format = 2
-	wantRefusal(t, g.Validate(), false, ruleDoorNoAccount)
+	wantRefusal(t, g.Validate(), false, ruleDoorOpen)
 }
 
 // Proves SPEC §6 ("Proposed for phase M"): a grant is written in the lowest
@@ -176,16 +137,10 @@ func TestGrantLowestFormat(t *testing.T) {
 	}{
 		{"format-1 grant", validGrant, func(*Grant) {}, 1},
 		{"format-1 grant with an unlisted portal", issuerGrant, func(*Grant) {}, 1},
-		{"a static entry's account", validGrant, func(g *Grant) { g.Entries[1].Account = &Account{Name: "x", UID: 5} }, 1},
-		{"no wildcard", validGrant, func(g *Grant) { g.Wildcard, g.WildcardAccount, g.Entries = "", nil, []Entry{} }, 1},
+		{"no wildcard", validGrant, func(g *Grant) { g.Wildcard, g.Entries = "", []Entry{} }, 1},
 		{"format-2 grant", format2Grant, func(*Grant) {}, 2},
-		{"unlisted account only", format2Grant, func(g *Grant) { g.Entries[1].Request = "" }, 2},
-		{"request only", format2Grant, func(g *Grant) { g.Entries[1].Account = nil }, 2},
-		{"wildcard without account", issuerGrant, func(g *Grant) { g.WildcardAccount = nil }, 2},
-		{"chosen name with account", validGrant, func(g *Grant) { g.Entries[0].Account = &Account{Name: "x", UID: 5} }, 2},
-		{"format field ignored", format2Grant, func(g *Grant) {
-			g.Entries[1].Account, g.Entries[1].Request = nil, ""
-		}, 1},
+		{"request only", format2Grant, func(*Grant) {}, 2},
+		{"format field ignored", format2Grant, func(g *Grant) { g.Entries[1].Request = "" }, 1},
 	}
 	for _, r := range rows {
 		g := r.grant(t)
@@ -239,42 +194,6 @@ func TestGrantMarshalAs(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): the owner of a static name is its
-// account; of a fixed name its own account if it has one, else the
-// wildcard's.
-func TestGrantOwner(t *testing.T) {
-	g := format2Grant(t)
-	wild := g.WildcardAccount
-	rows := []struct {
-		name  string
-		entry *Entry
-		want  *Account
-	}{
-		{"static with account", &g.Entries[2], g.Entries[2].Account},
-		{"static without account", &g.Entries[4], nil},
-		{"chosen fixed", &g.Entries[0], wild},
-		{"unlisted with account", &g.Entries[1], g.Entries[1].Account},
-		{"unknown kind", &Entry{Kind: "other"}, nil},
-		{"nil entry", nil, nil},
-	}
-	for _, r := range rows {
-		if got := g.Owner(r.entry); got != r.want {
-			t.Errorf("%s: owner %v, want %v", r.name, got, r.want)
-		}
-	}
-	unlisted := &Entry{Kind: KindFixed, Door: true}
-	if got := g.Owner(unlisted); got != wild {
-		t.Errorf("unlisted without account: %v, want the wildcard's", got)
-	}
-	ig := issuerFormat2Grant(t)
-	if got := ig.Owner(&ig.Entries[0]); got != ig.Entries[0].Account {
-		t.Errorf("unlisted under an issuer wildcard: %v", got)
-	}
-	if (*Grant)(nil).Owner(&g.Entries[0]) != nil {
-		t.Error("nil grant")
-	}
-}
-
 // format2Report is a valid format-2 report holding an old-shaped request, an
 // unlisted request on a socket with key access, and a named one with link
 // and key on a port.
@@ -283,12 +202,10 @@ func format2Report(t testing.TB) *Report {
 	r.Format = 2
 	r.Requests = append(r.Requests,
 		Request{ID: hexID(4), Port: 0, Socket: "dave-hook", Mode: ModeKey,
-			Route:   &Route{Path: "/hook", Methods: []string{"POST"}, MaxBody: 1 << 20},
-			Account: Account{Name: "dave", UID: 1003}, Made: 1400},
+			Route: &Route{Path: "/hook", Methods: []string{"POST"}, MaxBody: 1 << 20}, Made: 1400},
 		Request{ID: hexID(5), Name: "k.example.test", Port: 4000, Mode: ModeLinkKey,
-			Route:   &Route{Path: "/", Methods: []string{"GET", "POST"}},
-			Account: Account{Name: "dave", UID: 1003}, Made: 1450},
-		Request{ID: hexID(6), Port: 4001, Mode: ModeLink, Account: Account{Name: "erin", UID: 1004}, Made: 1500},
+			Route: &Route{Path: "/", Methods: []string{"GET", "POST"}}, Made: 1450},
+		Request{ID: hexID(6), Port: 4001, Mode: ModeLink, Made: 1500},
 	)
 	return r
 }
@@ -313,7 +230,7 @@ func TestFormat2ReportAccepted(t *testing.T) {
 		t.Fatalf("payload: %s", p)
 	}
 	old, _ := json.Marshal(r.Requests[0])
-	want := `{"id":"` + hexID(1) + `","name":"x.example.test","port":2000,"mode":"open","account":{"name":"alice","uid":1000},"made":1100}`
+	want := `{"id":"` + hexID(1) + `","name":"x.example.test","port":2000,"mode":"open","made":1100}`
 	if string(old) != want {
 		t.Fatalf("old-shaped request written as %s", old)
 	}
@@ -326,10 +243,6 @@ func TestFormat2ReportRefusals(t *testing.T) {
 		mutate func(r *Report)
 		rule   string
 	}{
-		// Proves SPEC §6 ("Proposed for phase M"): a request's socket is named after its account: another account's name is refused.
-		{"socket of another account", func(r *Report) { r.Requests[sock].Socket = "erin" }, ruleRequestSocketAccount},
-		// Proves SPEC §6 ("Proposed for phase M"): a socket that only starts with the account's name, with no hyphen, is refused.
-		{"socket prefix without hyphen", func(r *Report) { r.Requests[sock].Socket = "davehook" }, ruleRequestSocketAccount},
 		// Proves SPEC §6 ("Proposed for phase M"): a request's chosen name whose first label has an unlisted portal's shape is refused.
 		{"name of an unlisted shape", func(r *Report) { r.Requests[named].Name = "abcdefghijklmnopqrstuvwxyz.w.example.test" }, ruleRequestDoorName},
 		// Proves SPEC §6 ("Proposed for phase M"): an unlisted request with open mode is refused.
@@ -364,12 +277,6 @@ func TestFormat2ReportRefusals(t *testing.T) {
 		{"route no methods", func(r *Report) { r.Requests[sock].Route.Methods = []string{} }, ruleRouteMethods},
 		// Proves SPEC §6 ("Proposed for phase M"): a request's route body limit is from 0 to 16 MiB.
 		{"route body", func(r *Report) { r.Requests[sock].Route.MaxBody = MaxRouteBody + 1 }, ruleRouteBody},
-		// Proves SPEC §6 ("Proposed for phase M"): format-2 requests keep the limit of four from one uid.
-		{"five from one uid", func(r *Report) {
-			for i := range r.Requests {
-				r.Requests[i].Account = Account{Name: "dave", UID: 1003}
-			}
-		}, ruleRequestUID},
 		// Proves SPEC §6 ("Proposed for phase M"): a format-1 report's request carries no socket.
 		{"format 1 socket", func(r *Report) {
 			r.Format = 1
@@ -461,14 +368,14 @@ func TestCheckRoute(t *testing.T) {
 // worstRequests2 returns the 16 largest requests of format 2: a name of 253
 // bytes, a socket of 63, the longest mode, and a route whose path is 256
 // bytes that JSON writes as two each ('"'), naming every method, with the
-// largest body; four for each of four accounts with the longest names.
+// largest body.
 func worstRequests2() []Request {
 	const big = int64(9223372036854775807)
 	route := &Route{Path: "/" + strings.Repeat(`"`, MaxRoutePath-1), Methods: append([]string(nil), routeMethods...), MaxBody: MaxRouteBody}
 	out := make([]Request, 16)
 	for i := range out {
 		out[i] = Request{ID: hexID(i + 1), Name: worstStatic(1)[0], Socket: strings.Repeat("a", 32) + "-" + strings.Repeat("s", 30), Mode: ModeLinkKey,
-			Route: route, Account: Account{Name: strings.Repeat("a", 32), UID: uint32(4294967290 - i/4)}, Made: big}
+			Route: route, Made: big}
 	}
 	return out
 }
@@ -497,23 +404,9 @@ func TestWorstReportFormat2FitsMaxReport(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): a socket asked for is named
-// exactly as its account or as its account, a hyphen and more; and a name
-// is of an unlisted portal's shape when its first label is 26 random
-// characters.
-func TestSocketNamedAfterAndDoorShaped(t *testing.T) {
-	for _, tc := range []struct {
-		socket, account string
-		want            bool
-	}{
-		{"notes", "notes", true}, {"notes-api", "notes", true}, {"notes-", "notes", false},
-		{"notesapi", "notes", false}, {"note", "notes", false}, {"other", "notes", false},
-		{"", "", false}, {"x", "", false}, {"notes-notes", "notes", true},
-	} {
-		if got := SocketNamedAfter(tc.socket, tc.account); got != tc.want {
-			t.Errorf("SocketNamedAfter(%q, %q) = %v", tc.socket, tc.account, got)
-		}
-	}
+// Proves SPEC §6 ("Proposed for phase M"): a name is of an unlisted
+// portal's shape when its first label is 26 random characters.
+func TestDoorShaped(t *testing.T) {
 	for name, want := range map[string]bool{
 		"abcdefghijklmnopqrstuvwxyz.w.example.test":  true,
 		"abcdefghijklmnopqrstuvwxy.w.example.test":   false,

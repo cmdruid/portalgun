@@ -61,12 +61,12 @@ func TestMigrationFromVersion9To10(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, n := range got {
-		if n.Name == door && (!n.Door || n.Route == nil || n.Route.Path != "/api" || n.KeyGeneration != 7 || n.KeyMaxTTL != 3600) {
+		if n.Name == door && (!n.Door || n.Route == nil || n.Route.Path != "/api" || n.KeyMaxTTL != 3600) {
 			t.Errorf("unlisted changed: %+v", n)
 		}
 	}
 	// A new unlisted portal can be added to the migrated registry.
-	o := fixedDoorOpts(7000, grant.ModeLink, &otherAcct)
+	o := NameOptions{Mode: grant.ModeLink, Port: 7000, Door: true}
 	d2 := randomLabel(t, names.DoorNameLen) + ".apps.example.test"
 	if err := r.AddFixedWith(d2, o, 200); err != nil {
 		t.Fatal(err)

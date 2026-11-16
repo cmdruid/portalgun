@@ -38,20 +38,7 @@ func (g *Grant) validate() error {
 		return invalid(ruleIssuerForm)
 	}
 	var wzone names.Name
-	if g.Wildcard == "" && g.WildcardAccount != nil {
-		return invalid(ruleWildcardAcctNone)
-	}
 	if g.Wildcard != "" {
-		switch {
-		case g.WildcardAccount != nil:
-			if err := validAccount(*g.WildcardAccount); err != nil {
-				return err
-			}
-		case g.Format < 2:
-			return invalid(ruleWildcardNoAcct)
-		case g.WildcardIssuer == "":
-			return invalid(ruleWildcardNoAcctIssuer)
-		}
 		if !names.ValidLabel(g.Wildcard) {
 			return invalid(ruleWildcard)
 		}
@@ -266,12 +253,6 @@ func validNamed(e *Entry, format int, wildcard string, zone, wzone names.Name) e
 	} else if e.Port < 1 || e.Port > 65535 {
 		return invalid(rulePort)
 	}
-	if e.Mode.HasLink() != (e.Generation >= 1) {
-		return invalid(ruleGeneration)
-	}
-	if e.Mode.HasKey() != (e.KeyGeneration >= 1) {
-		return invalid(ruleKeyGeneration)
-	}
 	if err := validKeyFields(e); err != nil {
 		return err
 	}
@@ -281,35 +262,20 @@ func validNamed(e *Entry, format int, wildcard string, zone, wzone names.Name) e
 	if err := validOwnFields(e, format); err != nil {
 		return err
 	}
-	if e.Account != nil {
-		if err := validAccount(*e.Account); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
 // validOwnFields checks the fields format 2 adds to a static or fixed entry:
-// an account of its own on an unlisted entry, and a request id.
+// a request id.
 func validOwnFields(e *Entry, format int) error {
 	if format < 2 {
-		if e.Account != nil && e.Kind == KindFixed {
-			return invalid(ruleFixedAccount)
-		}
 		if e.Request != "" {
 			return invalid(ruleEntryRequestOld)
 		}
 		return nil
 	}
-	if e.Kind == KindFixed {
-		switch {
-		case e.Door && e.Account == nil:
-			return invalid(ruleDoorNoAccount)
-		case e.Door && e.Mode == ModeOpen:
-			return invalid(ruleDoorOpen)
-		case !e.Door && e.Account != nil:
-			return invalid(ruleChosenAccount)
-		}
+	if e.Kind == KindFixed && e.Door && e.Mode == ModeOpen {
+		return invalid(ruleDoorOpen)
 	}
 	if e.Request != "" {
 		if !e.Door {

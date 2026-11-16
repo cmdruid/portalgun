@@ -28,7 +28,7 @@ func TestGrantRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	equalBytes(t, p, again)
-	if back.Portal != g.Portal || len(back.Entries) != len(g.Entries) || back.Entries[1].Account.UID != 1000 {
+	if back.Portal != g.Portal || len(back.Entries) != len(g.Entries) {
 		t.Fatalf("content changed: %+v", back)
 	}
 }
@@ -36,7 +36,7 @@ func TestGrantRoundTrip(t *testing.T) {
 // Proves SPEC §10: a grant with no wildcard and no entries is written with an empty list.
 func TestGrantEmpty(t *testing.T) {
 	g := validGrant(t)
-	g.Wildcard, g.WildcardAccount = "", nil
+	g.Wildcard = ""
 	g.Entries = []Entry{}
 	p, err := g.Marshal()
 	if err != nil {
@@ -71,8 +71,6 @@ func TestGrantBoundariesAccepted(t *testing.T) {
 	g := validGrant(t)
 	g.Entries[0].Port = 65535
 	g.Entries[1].Port = 1
-	g.Entries[1].Account = &Account{Name: "_" + strings.Repeat("a", 31), UID: 65533}
-	g.Entries[3].Account = &Account{Name: "a-b_9", UID: 1}
 	if err := g.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +84,6 @@ type grantRow struct {
 }
 
 func TestGrantValidateRefusals(t *testing.T) {
-	long := strings.Repeat("a", 33)
 	rows := []grantRow{
 		// Proves SPEC §10: format 0 is not a format this program reads.
 		{"format 0", func(g *Grant) { g.Format = 0 }, true, ""},
@@ -151,7 +148,7 @@ func TestGrantValidateRefusals(t *testing.T) {
 		// Proves SPEC §10: a static name's label is not the wildcard's label.
 		{"static is wildcard label", func(g *Grant) { g.Entries[1].Name = "w.example.test" }, false, ruleStaticWild},
 		// Proves SPEC §10: a fixed entry needs a wildcard.
-		{"fixed without wildcard", func(g *Grant) { g.Wildcard, g.WildcardAccount = "", nil }, false, ruleFixedNoWild},
+		{"fixed without wildcard", func(g *Grant) { g.Wildcard = "" }, false, ruleFixedNoWild},
 		// Proves SPEC §10: a fixed name is under the wildcard's label.
 		{"fixed wrong label", func(g *Grant) { g.Entries[0].Name = "a.x.example.test" }, false, ruleFixedName},
 		// Proves SPEC §10: a fixed name is exactly one label under the wildcard.
@@ -168,36 +165,6 @@ func TestGrantValidateRefusals(t *testing.T) {
 		{"port 65536", func(g *Grant) { g.Entries[1].Port = 65536 }, false, rulePort},
 		// Proves SPEC §10: a port is not negative.
 		{"port negative", func(g *Grant) { g.Entries[1].Port = -1 }, false, rulePort},
-		// Proves SPEC §10: a link entry has generation at least 1.
-		{"link generation 0", func(g *Grant) { g.Entries[0].Generation = 0 }, false, ruleGeneration},
-		// Proves SPEC §10: an open entry has generation 0.
-		{"open generation 1", func(g *Grant) { g.Entries[1].Generation = 1 }, false, ruleGeneration},
-		// Proves SPEC §10: an account name has no capital letter.
-		{"account capital", func(g *Grant) { g.Entries[1].Account.Name = "Alice" }, false, ruleAccountName},
-		// Proves SPEC §10: an account name has no space.
-		{"account space", func(g *Grant) { g.Entries[1].Account.Name = "al ice" }, false, ruleAccountName},
-		// Proves SPEC §10: an account name is at most 32 bytes.
-		{"account 33 bytes", func(g *Grant) { g.Entries[1].Account.Name = long }, false, ruleAccountName},
-		// Proves SPEC §10: an account name is not empty.
-		{"account empty", func(g *Grant) { g.Entries[1].Account.Name = "" }, false, ruleAccountName},
-		// Proves SPEC §10: an account name does not start with a digit.
-		{"account digit first", func(g *Grant) { g.Entries[1].Account.Name = "1abc" }, false, ruleAccountName},
-		// Proves SPEC §10: an account's UID is not 0.
-		{"uid 0", func(g *Grant) { g.Entries[1].Account.UID = 0 }, false, ruleAccountUID},
-		// Proves SPEC §10: an account's UID is not 65534.
-		{"uid 65534", func(g *Grant) { g.Entries[1].Account.UID = 65534 }, false, ruleAccountUID},
-		// Proves SPEC §8: a wildcard has an account.
-		{"wildcard without account", func(g *Grant) { g.WildcardAccount = nil }, false, ruleWildcardNoAcct},
-		// Proves SPEC §8: a grant without a wildcard has no wildcard account.
-		{"account without wildcard", func(g *Grant) { g.Wildcard = ""; g.Entries = []Entry{g.Entries[1], g.Entries[3]} }, false, ruleWildcardAcctNone},
-		// Proves SPEC §8: a wildcard's account is valid as an entry's is (name).
-		{"wildcard account name", func(g *Grant) { g.WildcardAccount.Name = "Carol" }, false, ruleAccountName},
-		// Proves SPEC §8: a wildcard's account is valid as an entry's is (number 0).
-		{"wildcard account uid 0", func(g *Grant) { g.WildcardAccount.UID = 0 }, false, ruleAccountUID},
-		// Proves SPEC §8: a wildcard's account is valid as an entry's is (number 65534).
-		{"wildcard account uid 65534", func(g *Grant) { g.WildcardAccount.UID = 65534 }, false, ruleAccountUID},
-		// Proves SPEC §8: a fixed entry has no account of its own.
-		{"fixed with account", func(g *Grant) { g.Entries[0].Account = &Account{Name: "alice", UID: 1000} }, false, ruleFixedAccount},
 		// Proves SPEC §10: no name appears twice, across two static entries.
 		{"static twice", func(g *Grant) {
 			g.Entries = []Entry{g.Entries[1], g.Entries[3]}
@@ -310,7 +277,7 @@ func TestGrantSize(t *testing.T) {
 	checkRefused(t, "at limit", err, ErrSpelling, in)
 
 	g := validGrant(t)
-	g.Wildcard, g.WildcardAccount = "", nil
+	g.Wildcard = ""
 	g.Entries = nil
 	for i := 0; i < 4000; i++ {
 		g.Entries = append(g.Entries, Entry{Kind: KindStatic, Name: fmt.Sprintf("s%05d.example.test", i), Mode: ModeOpen, Port: 80})

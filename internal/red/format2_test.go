@@ -14,18 +14,18 @@ import (
 )
 
 // doorGrant returns the envelope of a format-2 grant for p: the wildcard
-// "w", whose account is wild, holding an unlisted portal whose account is
-// another, so that the grant needs format 2.
+// "w", holding an unlisted portal, with a window for credentials, so that the
+// grant needs format 2.
 func (f *fixture) doorGrant(p *testPortal, serial int64) []byte {
 	f.t.Helper()
 	at, exp := f.times()
 	g := &grant.Grant{
 		Format: 2, OldestFormat: 1, Portal: p.name, PortalKey: p.pub.String(),
-		Tunnel: tunnelHost, Serial: serial, Signed: at, Expires: exp,
-		Wildcard: "w", WildcardAccount: &grant.Account{Name: "wild", UID: 1100},
+		Tunnel: tunnelHost, Serial: serial, Signed: at, Expires: exp, CredentialsUntil: grant.CredentialsUntil(at, exp),
+		Wildcard: "w",
 		Entries: []grant.Entry{{
 			Kind: grant.KindFixed, Name: "abcdefghijklmnopqrstuvwxyz.w." + zone, Door: true,
-			Mode: grant.ModeLink, Generation: 1, Port: 8080, Account: &grant.Account{Name: "notes", UID: 1200},
+			Mode: grant.ModeLink, Port: 8080,
 		}},
 	}
 	if g.LowestFormat() != 2 {

@@ -58,9 +58,9 @@ func FuzzParseGrant(f *testing.F) {
 	}
 	seedFuzz(f, valid, "tunnel")
 	keyed := validGrant(f)
-	keyed.Entries[1] = Entry{Kind: KindStatic, Name: "app.example.test", Mode: ModeLinkKey, Socket: "/run/s-1/s-1.sock", Generation: 2, KeyGeneration: 3,
+	keyed.Entries[1] = Entry{Kind: KindStatic, Name: "app.example.test", Mode: ModeLinkKey, Socket: "/run/s-1/s-1.sock",
 		Route: &Route{Path: "/a/b", Methods: []string{"GET", "PUT"}, MaxBody: 99}, KeyMaxTTL: 60}
-	keyed.Entries[2] = Entry{Kind: KindFixed, Name: "bbbbbbbbbbbbbbbbbbbbbbbbbb.w.example.test", Mode: ModeKey, Port: 8081, KeyGeneration: 1,
+	keyed.Entries[2] = Entry{Kind: KindFixed, Name: "bbbbbbbbbbbbbbbbbbbbbbbbbb.w.example.test", Mode: ModeKey, Port: 8081,
 		Route: &Route{Path: "/", Methods: []string{"POST"}}, Door: true}
 	if p, err := keyed.Marshal(); err == nil {
 		f.Add(p)
@@ -75,7 +75,7 @@ func FuzzParseGrant(f *testing.F) {
 	for _, mutate := range []func(g *Grant){
 		func(g *Grant) { g.WildcardIssuer = "http://acme.example.test/a" },
 		func(g *Grant) { g.WildcardIssuer = "" },
-		func(g *Grant) { g.Wildcard, g.WildcardAccount, g.Entries = "", nil, g.Entries[1:2] },
+		func(g *Grant) { g.Wildcard, g.Entries = "", g.Entries[1:2] },
 		func(g *Grant) { g.Entries[2].Door = false },
 	} {
 		g := issuerGrant(f)
@@ -83,15 +83,12 @@ func FuzzParseGrant(f *testing.F) {
 		f.Add(canonical(g))
 	}
 	empty := validGrant(f)
-	empty.Wildcard, empty.WildcardAccount, empty.Entries = "", nil, []Entry{}
+	empty.Wildcard, empty.Entries = "", []Entry{}
 	if p, err := empty.Marshal(); err == nil {
 		f.Add(p)
 	}
-	// A wildcard without its account and a fixed entry with one: each is
-	// refused, none may break the round trip.
+	// Each shape below is refused; none may break the round trip.
 	for _, mutate := range []func(g *Grant){
-		func(g *Grant) { g.WildcardAccount = nil },
-		func(g *Grant) { g.Entries[0].Account = &Account{Name: "alice", UID: 1000} },
 		func(g *Grant) { g.Entries[3].Kind = "random" },
 		func(g *Grant) { g.Entries[1].Socket = "x" },
 		func(g *Grant) { g.Entries[1].Route = &Route{Path: "/a//", Methods: []string{"GET"}} },
@@ -100,9 +97,9 @@ func FuzzParseGrant(f *testing.F) {
 		mutate(g)
 		f.Add(canonical(g))
 	}
-	// Format 2: an unlisted portal's own account and request id, an issuer
-	// wildcard without an account, and each shape format 1 refuses.
-	for _, g := range []*Grant{format2Grant(f), issuerFormat2Grant(f)} {
+	// Format 2: an unlisted portal's request id, and each shape format 1
+	// refuses.
+	for _, g := range []*Grant{format2Grant(f)} {
 		p, err := g.Marshal()
 		if err != nil {
 			f.Fatal(err)
@@ -111,12 +108,9 @@ func FuzzParseGrant(f *testing.F) {
 		f.Add(bytes.Replace(p, []byte(`{"format":2,`), []byte(`{"format":1,`), 1))
 	}
 	for _, mutate := range []func(g *Grant){
-		func(g *Grant) { g.Entries[1].Account = nil },
-		func(g *Grant) { g.Entries[1].Mode, g.Entries[1].KeyGeneration, g.Entries[1].Route = ModeOpen, 0, nil },
-		func(g *Grant) { g.Entries[0].Account = &Account{Name: "dave", UID: 1003} },
+		func(g *Grant) { g.Entries[1].Mode, g.Entries[1].Route = ModeOpen, nil },
 		func(g *Grant) { g.Entries[2].Request = hexID(3) },
 		func(g *Grant) { g.Entries[1].Request = strings.ToUpper(hexID(0xabc)) },
-		func(g *Grant) { g.WildcardAccount = nil },
 	} {
 		g := format2Grant(f)
 		mutate(g)
@@ -234,7 +228,6 @@ func FuzzParseReport(f *testing.F) {
 		func(r *Report) { r.Links[1].ID = r.Links[0].ID },
 		func(r *Report) { r.LinksFrom = 0 },
 		func(r *Report) { r.LinksFrom = -1 },
-		func(r *Report) { r.Served[0].Owner = uidp(0) },
 		func(r *Report) { r.Served = servedN(MaxServed) },
 	} {
 		r := validReport(f)

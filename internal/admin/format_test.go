@@ -40,9 +40,9 @@ func (f *fixture) addBlueSeeded(name string, seed byte, formats []int) signed.Si
 }
 
 // liveShape is a registry in the shape of the machines in use: machine b1
-// with a wildcard under an issuer account of its own and account svc:1001,
-// one unlisted key portal on a socket with a route, of that account, and
-// two named portals, all active and pushed. It returns the unlisted
+// with a wildcard under an issuer account of its own, one unlisted key
+// portal on a socket with a route, and two named portals, all active and
+// pushed. It returns the unlisted
 // portal's name.
 func liveShape(t *testing.T) *fixture {
 	t.Helper()
@@ -51,13 +51,13 @@ func liveShape(t *testing.T) *fixture {
 	f.addBlueSeeded("b1", 7, []int{1})
 	f.rng = newPCG(1)
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	f.publishWildcard("apps", "b1")
 	f.res.caa["apps.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
 	f.must(0, "verify", wildName)
 	f.must(0, "open", "--on", "b1", "--to", "socket:/run/svc/svc.sock", "--access", "key", "--route", "GET,POST:/api/")
 	f.activeName("shop.example.test", "b1")
-	f.activeProtected("notes.example.test", "b1", "--access", "link", "--to", "port:8081", "--account", "svc:1001")
+	f.activeProtected("notes.example.test", "b1", "--access", "link", "--to", "port:8081")
 	return f
 }
 
@@ -78,7 +78,7 @@ func (f *fixture) pushedPayload(blue string) []byte {
 	return nil
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): a grant whose unlisted portals all have their wildcard's account, under a wildcard with an account, is written in format 1, byte for byte as the build before phase M signed it for the same registry.
+// Proves SPEC §6 ("Proposed for phase N"): a grant that lists no credential is written in format 1, in one fixed spelling for the same registry.
 func TestGrantOfTheLiveShapeIsUnchanged(t *testing.T) {
 	f := liveShape(t)
 	got := f.pushedPayload("b1")

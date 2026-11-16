@@ -10,8 +10,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/state"
 )
 
-var wAcct = grant.Account{Name: "svc", UID: 1001}
-
 const wName = "*.apps.example.test"
 
 func wildReg(t *testing.T) *Registry {
@@ -25,40 +23,37 @@ func wildReg(t *testing.T) *Registry {
 func TestAddWildcardRules(t *testing.T) {
 	r := wildReg(t)
 	addBlue(t, r, "blue2", "red1")
-	bad := func(want error, name, blue string, acct grant.Account) {
+	bad := func(want error, name, blue string) {
 		t.Helper()
-		if err := r.AddWildcard(name, blue, &acct, 10); !errors.Is(err, want) {
+		if err := r.AddWildcard(name, blue, 10); !errors.Is(err, want) {
 			t.Fatalf("%q %q: got %v, want %v", name, blue, err, want)
 		}
 	}
 	// Proves SPEC §8: a wildcard is one label directly under the zone, and the label is not reserved.
-	bad(ErrInvalid, "apps.example.test", "blue1", wAcct)
-	bad(ErrInvalid, "*.a.b.example.test", "blue1", wAcct)
-	bad(ErrInvalid, "*.example.test", "blue1", wAcct)
-	bad(ErrInvalid, "*.tunnel.example.test", "blue1", wAcct)
-	bad(ErrInvalid, "*.apps.other.test", "blue1", wAcct)
-	// Proves SPEC §8: a wildcard has an account, and the account follows §6's rules.
-	bad(ErrInvalid, wName, "blue1", grant.Account{})
-	bad(ErrInvalid, wName, "blue1", grant.Account{Name: "root", UID: 0})
-	bad(ErrNotFound, wName, "nobody-here", wAcct)
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	bad(ErrInvalid, "apps.example.test", "blue1")
+	bad(ErrInvalid, "*.a.b.example.test", "blue1")
+	bad(ErrInvalid, "*.example.test", "blue1")
+	bad(ErrInvalid, "*.tunnel.example.test", "blue1")
+	bad(ErrInvalid, "*.apps.other.test", "blue1")
+	bad(ErrNotFound, wName, "nobody-here")
+	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	w, err := r.GetName(wName)
-	if err != nil || w.Kind != KindWildcard || w.State != StatePending || w.Account == nil || *w.Account != wAcct ||
+	if err != nil || w.Kind != KindWildcard || w.State != StatePending ||
 		w.Dest.Kind != DestNone || w.Blue != "blue1" {
 		t.Fatalf("%+v %v", w, err)
 	}
 	// Proves SPEC §8: a machine holds at most one wildcard.
-	bad(ErrExists, "*.more.example.test", "blue1", wAcct)
+	bad(ErrExists, "*.more.example.test", "blue1")
 	// Proves SPEC §8: a wildcard is registered once, whichever machine asks.
-	bad(ErrExists, wName, "blue2", wAcct)
+	bad(ErrExists, wName, "blue2")
 	// Proves SPEC §8: a wildcard's label and a static name are never the same word, in either order.
-	if err := r.AddName("shop.example.test", "blue2", grant.ModeOpen, 8080, nil, 10); err != nil {
+	if err := r.AddName("shop.example.test", "blue2", grant.ModeOpen, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
-	bad(ErrExists, "*.shop.example.test", "blue2", wAcct)
-	if err := r.AddName("apps.example.test", "blue2", grant.ModeOpen, 8080, nil, 10); !errors.Is(err, ErrExists) {
+	bad(ErrExists, "*.shop.example.test", "blue2")
+	if err := r.AddName("apps.example.test", "blue2", grant.ModeOpen, 8080, 10); !errors.Is(err, ErrExists) {
 		t.Fatalf("static name with a wildcard's label: %v", err)
 	}
 	if got, err := r.WildcardFor("x.apps.example.test"); err != nil || got.Name != wName {
@@ -85,16 +80,16 @@ func TestAddFixedRules(t *testing.T) {
 	}
 	// Proves SPEC §8: a fixed name stands under a wildcard that is registered.
 	bad("x.apps.example.test", grant.ModeOpen, 8080, ErrInvalid)
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddFixed("x.apps.example.test", grant.ModeLink, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
 	n, err := r.GetName("x.apps.example.test")
-	// Proves SPEC §8: a fixed name has the wildcard's machine, no account of its own, a port and a mode, and is pending with its wildcard.
-	if err != nil || n.Kind != KindFixed || n.Blue != "blue1" || n.Account != nil || n.Port != 8080 ||
-		n.Dest != (Dest{Kind: DestPort, Value: "8080"}) || n.State != StatePending || n.Generation == 0 {
+	// Proves SPEC §8: a fixed name has the wildcard's machine, a port and a mode, and is pending with its wildcard.
+	if err != nil || n.Kind != KindFixed || n.Blue != "blue1" || n.Port != 8080 ||
+		n.Dest != (Dest{Kind: DestPort, Value: "8080"}) || n.State != StatePending {
 		t.Fatalf("%+v %v", n, err)
 	}
 	bad("x.apps.example.test", grant.ModeOpen, 8081, ErrExists)
@@ -103,18 +98,18 @@ func TestAddFixedRules(t *testing.T) {
 	bad("y.apps.example.test", "keys", 8081, ErrInvalid)
 	bad("y.apps.example.test", grant.ModeOpen, 0, ErrInvalid)
 	bad("y.other.example.test", grant.ModeOpen, 8081, ErrInvalid)
-	// Proves SPEC §8: names with one owner may share a port; another owner's port is refused.
+	// Proves SPEC §8: names that are both open, or both not open, may share a port; an open name and a name that is not open may not.
 	if err := r.AddFixed("z.apps.example.test", grant.ModeLink, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 9000, &grant.Account{Name: "other", UID: 1002}, 10); err != nil {
+	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 9000, 10); err != nil {
 		t.Fatal(err)
 	}
-	bad("w.apps.example.test", grant.ModeOpen, 9000, ErrInvalid)
-	if err := r.AddName("shop2.example.test", "blue1", grant.ModeOpen, 8080, &grant.Account{Name: "other", UID: 1002}, 10); !errors.Is(err, ErrInvalid) {
+	bad("w.apps.example.test", grant.ModeLink, 9000, ErrInvalid)
+	if err := r.AddName("shop2.example.test", "blue1", grant.ModeOpen, 8080, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("static onto a fixed name's port: %v", err)
 	}
-	if err := r.AddName("shop3.example.test", "blue1", grant.ModeLink, 8080, &wAcct, 10); err != nil {
+	if err := r.AddName("shop3.example.test", "blue1", grant.ModeLink, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §8: a fixed name cannot be activated alone.
@@ -127,7 +122,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	r := wildReg(t)
 	b2p := addBlue(t, r, "blue2", "red1")
 	_ = b2p
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddFixed("x.apps.example.test", grant.ModeOpen, 8080, 10); err != nil {
@@ -184,16 +179,16 @@ func TestWildcardLifeAndHold(t *testing.T) {
 		t.Fatalf("%v %v", ok, err)
 	}
 	// Proves SPEC §8: a held wildcard can be added again only to the machine that held it.
-	if err := r.AddWildcard(wName, "blue2", &wAcct, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddWildcard(wName, "blue2", 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatalf("%v", err)
 	}
-	if err := r.AddName("apps.example.test", "blue2", grant.ModeOpen, 80, nil, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName("apps.example.test", "blue2", grant.ModeOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatalf("a static name of the held label: %v", err)
 	}
 	if held, err := r.HeldBackFor(wName, "blue1"); err != nil || held {
 		t.Fatalf("%v %v", held, err)
 	}
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 32); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 32); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(wName, 33); err != nil {
@@ -202,7 +197,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if err := r.Release(wName, 34); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddWildcard(wName, "blue2", &wAcct, 35); err != nil {
+	if err := r.AddWildcard(wName, "blue2", 35); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -210,7 +205,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 func TestPendingWildcardRemovalLeavesNoHold(t *testing.T) {
 	r := wildReg(t)
 	addBlue(t, r, "blue2", "red1")
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(wName, 11); err != nil {
@@ -219,7 +214,7 @@ func TestPendingWildcardRemovalLeavesNoHold(t *testing.T) {
 	if ok, _ := r.HeldBack(wName); ok {
 		t.Fatal("a wildcard that was only pending is not held back")
 	}
-	if err := r.AddWildcard(wName, "blue2", &wAcct, 12); err != nil {
+	if err := r.AddWildcard(wName, "blue2", 12); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -265,10 +260,10 @@ func TestMigrationFromVersion5KeepsNames(t *testing.T) {
 	}
 	n, err := r.GetName("a.example.test")
 	if err != nil || n.Kind != KindStatic || n.Port != 8080 || n.Dest != (Dest{Kind: DestPort, Value: "8080"}) ||
-		n.Generation != 3 || n.State != StateActive || n.Account == nil || n.Account.UID != 1001 {
+		n.State != StateActive {
 		t.Fatalf("%+v %v", n, err)
 	}
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 200); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 200); err != nil {
 		t.Fatal(err)
 	}
 }

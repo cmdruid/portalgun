@@ -124,7 +124,7 @@ func TestOpenKeepsEverything(t *testing.T) {
 	r, d := openDir(t, path)
 	addRed(t, r, "red1", "example.test")
 	p := addBlue(t, r, "blue1", "red1")
-	if err := r.AddName("app.example.test", "blue1", grant.ModeLink, 8080, &grant.Account{Name: "svc", UID: 1000}, 100); err != nil {
+	if err := r.AddName("app.example.test", "blue1", grant.ModeLink, 8080, 100); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName("app.example.test", 101); err != nil {
@@ -159,7 +159,7 @@ func TestOpenKeepsEverything(t *testing.T) {
 		t.Fatalf("blue lost: %v", err)
 	}
 	n, err := r2.GetName("app.example.test")
-	if err != nil || n.State != StateActive || n.Generation != 100 || n.Account == nil || n.Account.UID != 1000 {
+	if err != nil || n.State != StateActive {
 		t.Fatalf("name lost: %+v %v", n, err)
 	}
 	h, err := r2.History("app.example.test")
@@ -401,74 +401,53 @@ func TestNameRules(t *testing.T) {
 	addBlue(t, r, "blue1", "red1")
 	addBlue(t, r, "blue2", "red1")
 	open, link := grant.ModeOpen, grant.ModeLink
-	good := &grant.Account{Name: "svc", UID: 1000}
 	rows := []struct {
 		proof string
 		name  string
 		blue  string
 		mode  grant.Mode
 		port  int
-		acct  *grant.Account
 		want  error
 	}{
 		// Proves SPEC §5: a name is valid and in canonical form.
-		{"SPEC §5: a name is valid and in canonical form.", "App.example.test", "blue1", open, 80, nil, ErrInvalid},
+		{"SPEC §5: a name is valid and in canonical form.", "App.example.test", "blue1", open, 80, ErrInvalid},
 		// Proves SPEC §5: a name is directly under the zone, not the zone itself.
-		{"SPEC §5: a name is directly under the zone, not the zone itself.", "example.test", "blue1", open, 80, nil, ErrInvalid},
+		{"SPEC §5: a name is directly under the zone, not the zone itself.", "example.test", "blue1", open, 80, ErrInvalid},
 		// Proves SPEC §5: a name is exactly one label under the zone, not two.
-		{"SPEC §5: a name is exactly one label under the zone, not two.", "a.b.example.test", "blue1", open, 80, nil, ErrInvalid},
+		{"SPEC §5: a name is exactly one label under the zone, not two.", "a.b.example.test", "blue1", open, 80, ErrInvalid},
 		// Proves SPEC §4: a name lies in its red's zone, not another.
-		{"SPEC §4: a name lies in its red's zone, not another.", "app.other.test", "blue1", open, 80, nil, ErrInvalid},
+		{"SPEC §4: a name lies in its red's zone, not another.", "app.other.test", "blue1", open, 80, ErrInvalid},
 		// Proves SPEC §5: the label tunnel is reserved.
-		{"SPEC §5: the label tunnel is reserved.", "tunnel.example.test", "blue1", open, 80, nil, ErrInvalid},
+		{"SPEC §5: the label tunnel is reserved.", "tunnel.example.test", "blue1", open, 80, ErrInvalid},
 		// Proves SPEC §6: the mode is open or link.
-		{"SPEC §6: the mode is open or link.", "app.example.test", "blue1", "closed", 80, nil, ErrInvalid},
+		{"SPEC §6: the mode is open or link.", "app.example.test", "blue1", "closed", 80, ErrInvalid},
 		// Proves SPEC §6: a port is at least 1.
-		{"SPEC §6: a port is at least 1.", "app.example.test", "blue1", open, 0, nil, ErrInvalid},
+		{"SPEC §6: a port is at least 1.", "app.example.test", "blue1", open, 0, ErrInvalid},
 		// Proves SPEC §6: a port is at most 65535.
-		{"SPEC §6: a port is at most 65535.", "app.example.test", "blue1", open, 65536, nil, ErrInvalid},
-		// Proves SPEC §6 A name's account: not root.
-		{"SPEC §6 A name's account: not root.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "root", UID: 1000}, ErrInvalid},
-		// Proves SPEC §6 A name's account: not nobody.
-		{"SPEC §6 A name's account: not nobody.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "nobody", UID: 1000}, ErrInvalid},
-		// Proves SPEC §6 A name's account: uid not 0.
-		{"SPEC §6 A name's account: uid not 0.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "svc", UID: 0}, ErrInvalid},
-		// Proves SPEC §6 A name's account: uid not 65534.
-		{"SPEC §6 A name's account: uid not 65534.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "svc", UID: 65534}, ErrInvalid},
-		// Proves SPEC §6 A name's account: no capital letters.
-		{"SPEC §6 A name's account: no capital letters.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "Svc", UID: 1000}, ErrInvalid},
-		// Proves SPEC §6 A name's account: no leading digit.
-		{"SPEC §6 A name's account: no leading digit.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "1svc", UID: 1000}, ErrInvalid},
-		// Proves SPEC §6 A name's account: at most 32 bytes.
-		{"SPEC §6 A name's account: at most 32 bytes.", "app.example.test", "blue1", link, 80, &grant.Account{Name: strings.Repeat("a", 33), UID: 1000}, ErrInvalid},
-		// Proves SPEC §6 A name's account: empty name.
-		{"SPEC §6 A name's account: empty name.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "", UID: 1000}, ErrInvalid},
-		// Proves SPEC §6 A name's account: no dot.
-		{"SPEC §6 A name's account: no dot.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "a.b", UID: 1000}, ErrInvalid},
+		{"SPEC §6: a port is at most 65535.", "app.example.test", "blue1", open, 65536, ErrInvalid},
 		// Proves SPEC §4: a name belongs to a registered blue.
-		{"SPEC §4: a name belongs to a registered machine.", "app.example.test", "nobody", open, 80, nil, ErrNotFound},
+		{"SPEC §4: a name belongs to a registered machine.", "app.example.test", "nobody", open, 80, ErrNotFound},
 	}
 	for _, c := range rows {
-		if err := r.AddName(c.name, c.blue, c.mode, c.port, c.acct, 10); !errors.Is(err, c.want) {
+		if err := r.AddName(c.name, c.blue, c.mode, c.port, 10); !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v", c.proof, err)
 		}
 	}
-	// Proves SPEC §6: an account with its edge values is accepted.
-	if err := r.AddName("app.example.test", "blue1", link, 65535, &grant.Account{Name: "_a-9", UID: 1}, 10); err != nil {
+	// Proves SPEC §6: a port at its edge is accepted.
+	if err := r.AddName("app.example.test", "blue1", link, 65535, 10); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §5: a name is unique across the whole registry, also for another blue.
-	if err := r.AddName("app.example.test", "blue2", open, 80, nil, 10); !errors.Is(err, ErrExists) {
+	if err := r.AddName("app.example.test", "blue2", open, 80, 10); !errors.Is(err, ErrExists) {
 		t.Fatal(err)
 	}
-	if err := r.AddName("web.example.test", "blue1", open, 80, good, 10); err != nil {
+	if err := r.AddName("web.example.test", "blue1", open, 80, 10); err != nil {
 		t.Fatal(err)
 	}
-	// Proves SPEC §10: a link name never seen starts at the generation that is the time it was added, and an open name at 0.
+	// Proves SPEC §10: a new name is pending, of the kind static, with the time it was added.
 	a, _ := r.GetName("app.example.test")
-	w, _ := r.GetName("web.example.test")
-	if a.Generation != 10 || w.Generation != 0 || a.State != StatePending || a.Kind != KindStatic || a.Added != 10 {
-		t.Fatalf("%+v %+v", a, w)
+	if a.State != StatePending || a.Kind != KindStatic || a.Added != 10 {
+		t.Fatalf("%+v", a)
 	}
 	// Proves SPEC §10: only active names belong in a grant.
 	if x, _ := r.ActiveNames("blue1"); len(x) != 0 {
@@ -501,7 +480,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	addBlue(t, r, "blue2", "red1")
 	const nm = "app.example.test"
 	// Proves SPEC §5: a name that was only ever pending leaves no history and is not held back.
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, nil, 10); err != nil {
+	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(nm, 11); err != nil {
@@ -510,14 +489,14 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	if h, _ := r.History(nm); len(h) != 0 {
 		t.Fatal("history for pending name")
 	}
-	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, nil, 12); err != nil {
+	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, 12); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(nm, 13); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §8: activation opens a history row with the blue's keys.
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, nil, 20); err != nil {
+	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 20); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName(nm, 21); err != nil {
@@ -540,11 +519,11 @@ func TestHistoryAndHeldBack(t *testing.T) {
 		t.Fatal("not held back")
 	}
 	// Proves SPEC §5 Held back: another blue cannot take the name until it is released.
-	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, nil, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatal(err)
 	}
 	// Proves SPEC §5 Held back: the last holder's own key may take it again.
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, nil, 32); err != nil {
+	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 32); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(nm, 33); err != nil {
@@ -557,7 +536,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	if err := r.Release(nm, 41); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, nil, 42); err != nil {
+	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, 42); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Release("never.example.test", 41); !errors.Is(err, ErrNotFound) {
@@ -574,7 +553,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	if err := r.RemoveName(nm, 50); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, nil, 51); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 51); !errors.Is(err, ErrHeldBack) {
 		t.Fatal(err)
 	}
 }
@@ -584,7 +563,7 @@ func TestRePairAndRemoveBlueHistory(t *testing.T) {
 	addRed(t, r, "red1", "example.test")
 	p1 := addBlue(t, r, "blue1", "red1")
 	for _, n := range []string{"a.example.test", "b.example.test", "c.example.test"} {
-		if err := r.AddName(n, "blue1", grant.ModeOpen, 80, nil, 10); err != nil {
+		if err := r.AddName(n, "blue1", grant.ModeOpen, 80, 10); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -626,10 +605,10 @@ func TestRePairAndRemoveBlueHistory(t *testing.T) {
 	}
 	// Proves SPEC §5 Held back: a removed blue's names are held back from other machines.
 	addBlue(t, r, "blue2", "red1")
-	if err := r.AddName("b.example.test", "blue2", grant.ModeOpen, 80, nil, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName("b.example.test", "blue2", grant.ModeOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatal(err)
 	}
-	if err := r.AddName("c.example.test", "blue2", grant.ModeOpen, 80, nil, 31); err != nil {
+	if err := r.AddName("c.example.test", "blue2", grant.ModeOpen, 80, 31); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §4: a red that lost all its blue machines can be removed.
@@ -747,7 +726,7 @@ func TestPendingFlag(t *testing.T) {
 		if s.do == nil {
 			// Proves SPEC §4: adding a pending name leaves the flag alone.
 			clearPending(t, r, "red1")
-			if err := r.AddName("a.example.test", "blue1", grant.ModeOpen, 80, nil, 4); err != nil {
+			if err := r.AddName("a.example.test", "blue1", grant.ModeOpen, 80, 4); err != nil {
 				t.Fatal(err)
 			}
 			if pending(t, r, "red1") {
@@ -767,7 +746,7 @@ func TestPendingFlag(t *testing.T) {
 	if err := r.AddBlueAt("blue9", "red1", newPair(t), 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("z.example.test", "blue9", grant.ModeOpen, 80, nil, 4); err != nil {
+	if err := r.AddName("z.example.test", "blue9", grant.ModeOpen, 80, 4); err != nil {
 		t.Fatal(err)
 	}
 	clearPending(t, r, "red1")
@@ -953,10 +932,9 @@ func TestErrorsDoNotRepeatInput(t *testing.T) {
 	p := newPair(t)
 	p.Authority = secret
 	errs = append(errs, r.AddBlueAt("b2", "red1", p, 1))
-	errs = append(errs, r.AddName(secret+"!.example.test", "blue1", grant.ModeOpen, 1, nil, 1))
-	errs = append(errs, r.AddName("a."+secret+".example.test", "blue1", grant.ModeOpen, 1, nil, 1))
-	errs = append(errs, r.AddName("a.example.test", secret, grant.ModeOpen, 1, nil, 1))
-	errs = append(errs, r.AddName("a.example.test", "blue1", grant.ModeOpen, 1, &grant.Account{Name: secret + "!", UID: 5}, 1))
+	errs = append(errs, r.AddName(secret+"!.example.test", "blue1", grant.ModeOpen, 1, 1))
+	errs = append(errs, r.AddName("a."+secret+".example.test", "blue1", grant.ModeOpen, 1, 1))
+	errs = append(errs, r.AddName("a.example.test", secret, grant.ModeOpen, 1, 1))
 	errs = append(errs, r.ActivateName(secret, 1), r.RemoveName(secret, 1), r.Release(secret, 1))
 	errs = append(errs, r.SetSigner(secret+"!", ecKey(t)), r.SetSigner("file", secret))
 	errs = append(errs, r.LogAction(1, secret+"\n"), r.RecordPush("red1", 1, Outcome(secret), "", nil))

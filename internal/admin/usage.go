@@ -44,11 +44,11 @@ func commandDocs() []cmdDoc {
 			"machine issuer-account <machine> <line>",
 		}},
 		{"machine wildcard", groupSetUp, "machine wildcard <machine> --label <label>", []string{
-			"machine wildcard <machine> --label <label> [--account <name>:<number>]",
+			"machine wildcard <machine> --label <label>",
 		}},
 		{"open", groupDaily, "open --on <machine> --to port:<n>|socket:<path> --access <access>", []string{
 			"open --on <machine> --to port:<n>|socket:<path> --access public|link|key|link+key",
-			"    [--name <label>[.<wildcard label>]] [--account <name>:<number>]",
+			"    [--name <label>[.<wildcard label>]]",
 			"    [--route <METHOD>[,<METHOD>...]:<path>] [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]",
 		}},
 		{"close", groupDaily, "close <portal>", []string{"close <portal>"}},

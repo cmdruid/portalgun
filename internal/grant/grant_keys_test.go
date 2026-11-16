@@ -10,7 +10,7 @@ const doorLabel = "abcdefghijklmnopqrstuvwxyz"
 
 // keyEntry is a valid static key-mode entry with a socket.
 func keyEntry(name string) Entry {
-	return Entry{Kind: KindStatic, Name: name, Mode: ModeKey, Socket: "/run/app/app.sock", KeyGeneration: 1,
+	return Entry{Kind: KindStatic, Name: name, Mode: ModeKey, Socket: "/run/app/app.sock",
 		Route: &Route{Path: "/hook", Methods: []string{"GET", "POST"}, MaxBody: 1 << 20}, KeyMaxTTL: 3600}
 }
 
@@ -33,11 +33,7 @@ func TestGrantModesAndDestinationsAccepted(t *testing.T) {
 			if socket {
 				e.Port, e.Socket = 0, "/run/sock-"+string(rune('a'+i))
 			}
-			if mode.HasLink() {
-				e.Generation = 2
-			}
 			if mode.HasKey() {
-				e.KeyGeneration = 3
 				e.Route = &Route{Path: "/", Methods: []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}, MaxBody: MaxRouteBody}
 				e.KeyMaxTTL = MaxKeyTTL
 			}
@@ -66,13 +62,12 @@ func TestGrantModesAndDestinationsAccepted(t *testing.T) {
 func TestGrantDoorAndEveryNewField(t *testing.T) {
 	door := keyEntry(doorLabel + ".w.example.test")
 	door.Kind, door.Door, door.Mode = KindFixed, true, ModeLinkKey
-	door.Generation = 5
 	g := grantWith(t, door, keyEntry("kk.example.test"))
 	p, err := g.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{`"socket":"/run/app/app.sock"`, `"key_generation":1`, `"route":{"path":"/hook","methods":["GET","POST"],"max_body":1048576}`, `"key_max_ttl":3600`, `"door":true`} {
+	for _, f := range []string{`"socket":"/run/app/app.sock"`, `"route":{"path":"/hook","methods":["GET","POST"],"max_body":1048576}`, `"key_max_ttl":3600`, `"door":true`} {
 		if !strings.Contains(string(p), f) {
 			t.Fatalf("payload lacks %s: %s", f, p)
 		}
@@ -114,20 +109,12 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"socket trailing slash", func(g *Grant) { at(g).Socket = "/run/x/" }, false, ruleSocketPath},
 		// Proves SPEC §6 ("Proposed for phase N"): a socket's path is at most 256 bytes.
 		{"socket 257 bytes", func(g *Grant) { at(g).Socket = "/" + strings.Repeat("a/", 127) + "ab" }, false, ruleSocketPath},
-		// Proves SPEC §6 ("Proposed for phase K"): a key entry has a key generation of at least 1.
-		{"key generation 0", func(g *Grant) { at(g).KeyGeneration = 0 }, false, ruleKeyGeneration},
-		// Proves SPEC §6 ("Proposed for phase K"): a name with no key has no key generation.
-		{"open with key generation", func(g *Grant) { e := at(g); e.Mode, e.Route, e.KeyMaxTTL = ModeOpen, nil, 0 }, false, ruleKeyGeneration},
-		// Proves SPEC §6 ("Proposed for phase K"): a key-only name has no link generation.
-		{"key with generation", func(g *Grant) { at(g).Generation = 1 }, false, ruleGeneration},
-		// Proves SPEC §6 ("Proposed for phase K"): a link,key name has a link generation.
-		{"link,key without generation", func(g *Grant) { at(g).Mode = ModeLinkKey }, false, ruleGeneration},
 		// Proves SPEC §6 ("Proposed for phase K"): a key entry has a route.
 		{"key without route", func(g *Grant) { at(g).Route = nil }, false, ruleRoute},
 		// Proves SPEC §6 ("Proposed for phase K"): an entry with no key has no route.
 		{"link with route", func(g *Grant) {
 			e := at(g)
-			e.Mode, e.Generation, e.KeyGeneration, e.KeyMaxTTL = ModeLink, 1, 0, 0
+			e.Mode, e.KeyMaxTTL = ModeLink, 0
 		}, false, ruleRoute},
 		// Proves SPEC §6 ("Proposed for phase K"): a route's path is plain.
 		{"route path empty", func(g *Grant) { at(g).Route.Path = "" }, false, ruleRoutePath},

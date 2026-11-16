@@ -40,7 +40,7 @@ func grantFor(t testing.TB, key signed.PublicKey, portal string) *Grant {
 	if portal != "alpha" {
 		// A second machine holds names of its own: no two grants in a file
 		// may hold the same name or the same wildcard.
-		g.Wildcard, g.WildcardAccount = "", nil
+		g.Wildcard = ""
 		g.Entries = []Entry{{Kind: KindStatic, Name: portal + ".example.test", Mode: ModeOpen, Port: 3000}}
 	}
 	return g
@@ -64,7 +64,7 @@ func TestOpenPushedNameHeldTwice(t *testing.T) {
 		"the same static name": func(g *Grant) {
 			g.Entries = []Entry{{Kind: KindStatic, Name: static, Mode: ModeOpen, Port: 3000}}
 		},
-		"the same wildcard": func(g *Grant) { g.Wildcard, g.WildcardAccount, g.Entries = a.Wildcard, a.WildcardAccount, []Entry{} },
+		"the same wildcard": func(g *Grant) { g.Wildcard, g.Entries = a.Wildcard, []Entry{} },
 		"a static name that is the other's wildcard label": func(g *Grant) {
 			g.Entries = []Entry{{Kind: KindStatic, Name: a.Wildcard + "." + zone, Mode: ModeOpen, Port: 3000}}
 		},
@@ -240,7 +240,7 @@ func TestOpenPushedGrantRejected(t *testing.T) {
 	otherTunnel := grantFor(t, newEd25519(t).Public(), "delta")
 	otherTunnel.Tunnel = "tunnel.other.test"
 	otherTunnel.Entries = []Entry{}
-	otherTunnel.Wildcard, otherTunnel.WildcardAccount = "", nil
+	otherTunnel.Wildcard = ""
 	otherP, err := otherTunnel.Marshal()
 	if err != nil {
 		t.Fatal(err)

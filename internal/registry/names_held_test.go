@@ -31,13 +31,13 @@ func TestCheckNamesHeld(t *testing.T) {
 // refuse a name beyond grant.MaxNames for the machine, and save nothing.
 func TestAddRefusedAtMaxNames(t *testing.T) {
 	r := wildReg(t)
-	if err := r.AddWildcard(wName, "blue1", &wAcct, 10); err != nil {
+	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < grant.MaxNames; i++ {
 		var err error
 		if i%2 == 0 {
-			err = r.AddName(fmt.Sprintf("s%d.example.test", i), "blue1", grant.ModeOpen, 3000+i, nil, 10)
+			err = r.AddName(fmt.Sprintf("s%d.example.test", i), "blue1", grant.ModeOpen, 3000+i, 10)
 		} else {
 			err = r.AddFixed(fmt.Sprintf("f%d.apps.example.test", i), grant.ModeOpen, 3000+i, 10)
 		}
@@ -45,7 +45,7 @@ func TestAddRefusedAtMaxNames(t *testing.T) {
 			t.Fatalf("name %d: %v", i, err)
 		}
 	}
-	if err := r.AddName("extra.example.test", "blue1", grant.ModeOpen, 4000, nil, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddName("extra.example.test", "blue1", grant.ModeOpen, 4000, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("AddName: %v", err)
 	}
 	if err := r.AddFixed("extra.apps.example.test", grant.ModeOpen, 4000, 10); !errors.Is(err, ErrInvalid) {
@@ -58,7 +58,7 @@ func TestAddRefusedAtMaxNames(t *testing.T) {
 	}
 	// Another machine is not affected.
 	addBlue(t, r, "blue2", "red1")
-	if err := r.AddName("other.example.test", "blue2", grant.ModeOpen, 4000, nil, 10); err != nil {
+	if err := r.AddName("other.example.test", "blue2", grant.ModeOpen, 4000, 10); err != nil {
 		t.Fatalf("another machine: %v", err)
 	}
 }

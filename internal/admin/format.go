@@ -12,8 +12,7 @@ import (
 // not read (SPEC §6, "Proposed for phase M", B-7 and R-2). The machine's name
 // is the registry's, never the operator's typing.
 const (
-	msgGatewayOld           = "refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade, then run portalgun push"
-	msgUnlistedNeedsAccount = "refused: an unlisted portal needs --account: the machine's wildcard has no account"
+	msgGatewayOld = "refused: the gateway does not read this yet; upgrade it with portalgun gateway upgrade, then run portalgun push"
 )
 
 // formatGap says which program does not read the format a grant needs.
@@ -59,31 +58,6 @@ func machineReads(paired []int, reported int) []int {
 	return []int{reported - 1, reported}
 }
 
-// needsFormat2 reports whether the grant made from rows, a machine's names,
-// needs format 2: its wildcard has no account, or an unlisted portal under
-// it has an account other than the wildcard's. Rows without a wildcard need
-// format 1: a fixed name is under the wildcard and only in a grant with it.
-func needsFormat2(rows []registry.Name) bool {
-	var w *registry.Name
-	for i := range rows {
-		if rows[i].Kind == registry.KindWildcard {
-			w = &rows[i]
-		}
-	}
-	if w == nil {
-		return false
-	}
-	if w.Account == nil {
-		return true
-	}
-	for _, n := range rows {
-		if n.Kind == registry.KindFixed && n.Door && n.Account != nil && *n.Account != *w.Account {
-			return true
-		}
-	}
-	return false
-}
-
 // formatRefusal is the fixed text for gap on machine machine: "refused:
 // portal-blue on <machine> does not read this yet: upgrade it, then run portalgun status", or
 // msgGatewayOld.
@@ -114,40 +88,6 @@ func (r *runner) readers(b registry.Blue, red registry.Red) (machine, gateway []
 		}
 	}
 	return machineReads(b.Pair.Formats, reported), red.Formats, nil
-}
-
-// formatFor decides the format of machine b's grant made from rows, and
-// returns the refusal to give if it needs a format that b or its gateway
-// does not read. Only a registry failure is an error.
-func (r *runner) formatFor(b registry.Blue, rows []registry.Name) (int, string, error) {
-	red, err := r.reg.GetRed(b.Red)
-	if err != nil {
-		return 0, "", err
-	}
-	m, g, err := r.readers(b, red)
-	if err != nil {
-		return 0, "", err
-	}
-	f, gap := grantFormat(needsFormat2(rows), m, g)
-	return f, formatRefusal(gap, b.Name), nil
-}
-
-// refuseNewNeed is the check every command that adds a name runs before it
-// changes anything: the machine's names with row added (all of them, active
-// or not) must make a grant that the machine and its gateway read. It
-// returns the refusal, or "".
-func (r *runner) refuseNewNeed(machine string, row registry.Name) (string, error) {
-	b, err := r.reg.GetBlue(machine)
-	if err != nil {
-		return "", err
-	}
-	rows, err := r.reg.ListNames(machine)
-	if err != nil {
-		return "", err
-	}
-	rows = append(rows, row)
-	_, why, err := r.formatFor(b, rows)
-	return why, err
 }
 
 // probeFile is what askFormats sends: bytes that are not a pushed file, so
@@ -201,7 +141,7 @@ func (r *runner) warnRollback(redName string) error {
 		if err != nil {
 			return err
 		}
-		if needsFormat2(act) || listsCredentials(act, cs, r.now()) {
+		if listsCredentials(act, cs, r.now()) {
 			r.warn("portalgun: machine " + b.Name + " has a grant in format 2: " +
 				"an older portal-red cannot read it, and installing one closes that machine's tunnel")
 		}

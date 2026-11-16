@@ -52,12 +52,11 @@ type Destination struct {
 	Socket string `json:"socket,omitempty"` // for DestSocket: the socket's path (ValidSocketPath)
 }
 
-// Served is a name blue serves, where it leads and who owns the service,
+// Served is a name blue serves, where it leads
 // and what blue last found of the way there.
 type Served struct {
-	Name  string      `json:"name"`
-	To    Destination `json:"to"`
-	Owner *uint32     `json:"owner,omitempty"` // the owner's number; absent if the entry has no account
+	Name string      `json:"name"`
+	To   Destination `json:"to"`
 	// Path is, for a socket, the word of blue's last walk of its path
 	// (PathWord); never set for a port.
 	Path string `json:"path,omitempty"`
@@ -103,7 +102,7 @@ type LinkUse struct {
 	Sessions int    `json:"sessions"` // 0 to MaxSessionsPerName
 }
 
-// Request is a local account's pending request for a name (SPEC §6). The
+// Request is a pending request for a name (SPEC §6). The
 // fields Socket and Route are of format 2 and are written only when set, so
 // a request of the format-1 shape is written as format 1 wrote it.
 type Request struct {
@@ -115,9 +114,8 @@ type Request struct {
 	Mode   Mode   `json:"mode"`
 	// Route is the route of a key name, present exactly when Mode.HasKey()
 	// (format 2).
-	Route   *Route  `json:"route,omitempty"`
-	Account Account `json:"account"`
-	Made    int64   `json:"made"`
+	Route *Route `json:"route,omitempty"`
+	Made  int64  `json:"made"`
 }
 
 // Counts are running counts since the machine's state was created.
@@ -145,8 +143,7 @@ type Counts struct {
 //     twice; each ID 32 lower-case hex digits, Used from 0 to MaxLinkUses
 //     and Sessions from 0 to MaxSessionsPerName. LinksFrom not negative.
 //   - Requests not nil, at most 16, in order, no ID twice; each ID 32
-//     lower-case hex digits; Account as in a grant; Made at least 1; and no
-//     more than four with the same Account.UID. In format 1: no Socket and
+//     lower-case hex digits; Made at least 1. In format 1: no Socket and
 //     no Route; Name a valid name; Port from 1024 to 65535; Mode open or
 //     link. In format 2: Name empty (an unlisted portal) or a valid name;
 //     exactly one of Port (1024 to 65535) and Socket (ValidSocketName); Mode
@@ -154,8 +151,7 @@ type Counts struct {
 //   - Served not nil, at most MaxServed, in ascending order of Name with no
 //     Name twice; each Name a valid name; To.Kind is "port" (To.Port from 1 to
 //     65535, no To.Socket) or "socket" (To.Port 0 and To.Socket
-//     ValidSocketPath); any other kind is refused; Owner, if present, neither 0
-//     nor 65534; Path only for a socket, and then PathWord; Connect, if
+//     ValidSocketPath); any other kind is refused; Path only for a socket, and then PathWord; Connect, if
 //     present, SocketConnectWord for a socket and PortConnectWord for a
 //     port.
 func (r *Report) Validate() error {

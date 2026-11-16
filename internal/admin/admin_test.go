@@ -47,7 +47,7 @@ func TestWholePath(t *testing.T) {
 	}
 
 	blueKey := f.addBlue("b1")
-	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "app", "--account", "svc:1001")
+	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "app")
 	// A pending name is in no grant.
 	p = f.red.open(adminKey)
 	if len(p.Grants) != 1 || len(p.Grants[0].Grant.Entries) != 0 {
@@ -68,8 +68,7 @@ func TestWholePath(t *testing.T) {
 		t.Fatalf("entries: %+v", g.Entries)
 	}
 	e := g.Entries[0]
-	if e.Kind != grant.KindStatic || e.Name != "app.example.test" || e.Mode != grant.ModeOpen || e.Port != 8080 ||
-		e.Account == nil || e.Account.Name != "svc" || e.Account.UID != 1001 {
+	if e.Kind != grant.KindStatic || e.Name != "app.example.test" || e.Mode != grant.ModeOpen || e.Port != 8080 {
 		t.Fatalf("entry: %+v", e)
 	}
 	f.withReg(func(r *registry.Registry) {
@@ -526,7 +525,6 @@ func TestRefusalsDoNotRepeatArguments(t *testing.T) {
 		{"machine", "rm", badArg},
 		{"open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", badArg},
 		{"open", "--on", badArg, "--to", "port:80", "--access", "public", "--name", "x"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "x", "--account", badArg},
 		{"open", "--on", "b1", "--to", "port:80", "--access", badArg, "--name", "x"},
 		{"open", "--on", "b1", "--to", "port:" + badArg, "--access", "public", "--name", "x"},
 		{"verify", badArg},
@@ -548,7 +546,7 @@ func TestRefusalsDoNotRepeatArguments(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: usage errors exit 2 with a fixed text; SPEC §6: an account is always given with its number.
+// Proves SPEC §9: usage errors exit 2 with a fixed text.
 func TestUsage(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -556,8 +554,6 @@ func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"frobnicate"}, {"open", "--on", "b1"}, {"red"}, {"name", "add", "x"}, {"request", "approve"}, {"open", "--on", "b1", "--mode", "open", "--port", "80"},
 		{"open", "--on", "b1", "--to", "port:80", "--access", "login", "--name", "x"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x", "--account", "svc"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "x", "--account", "svc"},
 		{"push", "--reset-clock", "r1"},
 		{"gateway", "add", "r2", testDest, "--prepared", "k"},
 		{"gateway", "add", "r2", testDest, "--zone", testZone, "--prepared", "k", "--by-hand"},
@@ -626,7 +622,7 @@ func TestNameAddAndLists(t *testing.T) {
 	if string(f.red.pushedBytes()) != string(before) {
 		t.Fatal("open pushed")
 	}
-	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tpublic\tport 8080\t-\tpending") {
+	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tpublic\tport 8080\tpending") {
 		t.Fatalf("%q", l)
 	}
 	if l := f.must(0, "machine", "list").out; !strings.HasPrefix(l, "b1\tr1\t") || !strings.Contains(l, testAuthority) {
@@ -644,7 +640,7 @@ func TestNameAddAndLists(t *testing.T) {
 	f.must(0, "open", "--on", "b1", "--to", "port:81", "--access", "public", "--name", "two")
 }
 
-// Proves SPEC §6: `open --access link` records a link name with its account, and the grant carries the mode, the account by name and number, and as generation the time the name was added.
+// Proves SPEC §6: `open --access link` records a link name, and the grant carries the mode.
 func TestNameAddLink(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -657,12 +653,11 @@ func TestNameAddLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.addBlue("b1")
-	added := f.clk.Now().Unix()
-	r := f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link", "--name", "app", "--account", "svc:1001")
+	r := f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link", "--name", "app")
 	if !strings.Contains(r.out, "`portalgun link new app.example.test` makes on this host") || strings.Contains(r.out, "whole internet") {
 		t.Fatalf("%q", r.out)
 	}
-	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tlink\tport 8080\tsvc:1001\tpending") {
+	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tlink\tport 8080\tpending") {
 		t.Fatalf("%q", l)
 	}
 	f.res.publish("app.example.test")
@@ -672,20 +667,8 @@ func TestNameAddLink(t *testing.T) {
 		t.Fatalf("grants: %+v", p.Grants)
 	}
 	e := p.Grants[0].Grant.Entries[0]
-	// The generation is the time the name was added, a ten-digit number, and comes back whole from the pushed file.
-	if e.Mode != grant.ModeLink || e.Generation != uint64(added) || e.Generation < 1_000_000_000 || e.Account == nil || e.Account.Name != "svc" || e.Account.UID != 1001 {
+	if e.Mode != grant.ModeLink {
 		t.Fatalf("entry: %+v", e)
-	}
-	// Proves SPEC §6 ("Proposed for phase K") K-14: a name that is not open must have an account.
-	r = f.run("open", "--on", "b1", "--to", "port:8081", "--access", "link", "--name", "two")
-	if r.code != exitFail || !strings.Contains(r.err, "a name that is not open must have an account") {
-		t.Fatalf("%d %q", r.code, r.err)
-	}
-	// Root, nobody and their numbers are refused as a name's account.
-	for _, a := range []string{"root:0", "root:1001", "svc:0", "nobody:65534", "svc:65534"} {
-		if r := f.run("open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x", "--account", a); r.code == 0 {
-			t.Errorf("account %s accepted", a)
-		}
 	}
 }
 

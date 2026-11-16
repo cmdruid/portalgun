@@ -26,7 +26,7 @@ func TestReportServedEmpty(t *testing.T) {
 }
 
 // Proves SPEC §8: a report's served list reads back whole, in the one
-// spelling, with an absent owner left absent.
+// spelling.
 func TestReportServedRoundTrip(t *testing.T) {
 	r := validReport(t)
 	p, err := r.Marshal()
@@ -37,8 +37,7 @@ func TestReportServedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(back.Served) != 3 || back.Served[0].To.Port != 8080 || back.Served[0].To.Kind != "port" ||
-		*back.Served[0].Owner != 1002 || back.Served[2].Owner != nil {
+	if len(back.Served) != 3 || back.Served[0].To.Port != 8080 || back.Served[0].To.Kind != "port" {
 		t.Fatalf("content changed: %+v", back.Served)
 	}
 	again, _ := back.Marshal()
@@ -77,10 +76,6 @@ func TestReportServedRefusals(t *testing.T) {
 		{"destination port 0", func(r *Report) { r.Served[0].To.Port = 0 }, ruleDestPort},
 		// Proves SPEC §8: a destination's port is at most 65535.
 		{"destination port 65536", func(r *Report) { r.Served[0].To.Port = 65536 }, ruleDestPort},
-		// Proves SPEC §8: an owner's number is not 0.
-		{"owner 0", func(r *Report) { r.Served[0].Owner = uidp(0) }, ruleOwnerUID},
-		// Proves SPEC §8: an owner's number is not 65534.
-		{"owner 65534", func(r *Report) { r.Served[0].Owner = uidp(65534) }, ruleOwnerUID},
 		// Proves SPEC §8: a report serves at most MaxServed names (one too many).
 		{"too many served", func(r *Report) { r.Served = servedN(MaxServed + 1) }, ruleServedMany},
 	}
@@ -97,7 +92,7 @@ func TestReportServedRefusals(t *testing.T) {
 }
 
 // Proves SPEC §8: the lists of a report are accepted at their edge: 2048
-// served names, a served name with no owner, and a destination at either end.
+// served names, and a destination at either end.
 func TestReportServedEdgesAccepted(t *testing.T) {
 	r := validReport(t)
 	r.Served = servedN(MaxServed)

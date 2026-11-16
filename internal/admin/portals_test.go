@@ -73,9 +73,9 @@ func TestOldWordsAreUnknown(t *testing.T) {
 		{"request", "list"},
 		{"gateway", "init", "r2", testDest},
 		{"machine", "wildcard-account", "b1"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001", "--name", "x", "--port", "80"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001", "--name", "x", "--socket", "app"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001", "--name", "x", "--mode", "link"},
+		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x", "--port", "80"},
+		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x", "--socket", "app"},
+		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x", "--mode", "link"},
 		{"machine", "add", "b9", "--red", "r1", "--pair", "x"},
 	} {
 		r := f.run(args...)
@@ -91,20 +91,19 @@ func TestOldWordsAreUnknown(t *testing.T) {
 // Proves SPEC §9 ("Proposed for phase L"): `machine wildcard` builds the name *.<label>.<zone> from the zone of the machine's gateway, and refuses a machine that is not registered (L-2).
 func TestMachineWildcardBuildsTheName(t *testing.T) {
 	f := wildFixture(t)
-	r := f.must(0, "machine", "wildcard", "b2", "--label", "shops", "--account", "svc:1001")
+	r := f.must(0, "machine", "wildcard", "b2", "--label", "shops")
 	if !strings.Contains(r.out, "*.shops.example.test. A/AAAA") {
 		t.Fatalf("%q", r.out)
 	}
-	if l := f.must(0, "list").out; !strings.Contains(l, "*.shops.example.test\tb2\t-\t-\tsvc:1001\tpending\n") {
+	if l := f.must(0, "list").out; !strings.Contains(l, "*.shops.example.test\tb2\t-\t-\tpending\n") {
 		t.Fatalf("%q", l)
 	}
-	if r := f.run("machine", "wildcard", "nosuch", "--label", "x", "--account", "svc:1001"); r.code != exitFail || r.err != "portalgun: refused: no such gateway, machine or portal is registered\n" {
+	if r := f.run("machine", "wildcard", "nosuch", "--label", "x"); r.code != exitFail || r.err != "portalgun: refused: no such gateway, machine or portal is registered\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	for _, args := range [][]string{
-		{"machine", "wildcard", "b2", "--account", "svc:1001"},
-		{"machine", "wildcard", "--label", "x", "--account", "svc:1001"},
-		{"machine", "wildcard", "b2", "--label", "x", "--account", "svc"},
+		{"machine", "wildcard", "b2"},
+		{"machine", "wildcard", "--label", "x"},
 	} {
 		if r := f.run(args...); r.code != exitUsage {
 			t.Errorf("%v: %d", args, r.code)
@@ -127,24 +126,19 @@ func TestOpenNameIsBuiltFromTheZone(t *testing.T) {
 		}
 	}
 	// A wildcard label that is not the machine's wildcard gets the registry's refusal for a name under no wildcard.
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	r = f.run("open", "--on", "b1", "--to", "port:8082", "--access", "public", "--name", "x.nowild")
 	if r.code != exitFail || !strings.Contains(r.err, "a name is exactly one label directly under its gateway's zone") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 }
 
-// Proves SPEC §9 ("Proposed for phase L"): --account is refused for a name under a wildcard (L-3), and a name under a wildcard is opened on the wildcard's machine (L-4).
-// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal takes --account (B-6).
-func TestOpenAccountAndMachineUnderAWildcard(t *testing.T) {
+// Proves SPEC §9 ("Proposed for phase L"): a name under a wildcard is opened on the wildcard's machine (L-4).
+func TestOpenMachineUnderAWildcard(t *testing.T) {
 	f := wildFixture(t)
-	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
-	f.must(0, "open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001")
-	r := f.run("open", "--on", "b1", "--to", "port:80", "--access", "link", "--name", "x.apps", "--account", "svc:1001")
-	if r.code != exitFail || r.err != "portalgun: "+msgFixedGiven+"\n" {
-		t.Fatalf("%d %q", r.code, r.err)
-	}
-	r = f.run("open", "--on", "b2", "--to", "port:80", "--access", "link", "--name", "x.apps")
+	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
+	f.must(0, "open", "--on", "b1", "--to", "port:80", "--access", "link")
+	r := f.run("open", "--on", "b2", "--to", "port:80", "--access", "link", "--name", "x.apps")
 	if r.code != exitFail || r.err != "portalgun: "+msgWildcardMachine+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
@@ -211,7 +205,7 @@ func TestVerifyTakesAPrefix(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): `revoke` ends credentials by removing them from the grant.
 func TestRevokeAll(t *testing.T) {
 	f := credFixture(t)
-	f.activeProtected("lk.example.test", "b1", "--access", "link+key", "--to", "port:8083", "--route", "GET:/", "--account", "svc:1001")
+	f.activeProtected("lk.example.test", "b1", "--access", "link+key", "--to", "port:8083", "--route", "GET:/")
 	f.activeName("o.example.test", "b1")
 	f.must(0, "key", "new", "lk.example.test")
 	f.must(0, "link", "new", "lk.example.test")
@@ -253,11 +247,11 @@ func TestNextStepLines(t *testing.T) {
 	f := wildFixture(t)
 	line := f.accountLine("b1", wildAuthority, wildAcct1)
 	r := f.must(0, "machine", "issuer-account", "b1", line)
-	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun machine wildcard b1 --label <label> --account <name>:<number>" {
+	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun machine wildcard b1 --label <label>" {
 		t.Fatalf("%q", got)
 	}
 	f = wildFixture(t)
-	r = f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
+	r = f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun verify '*.apps.example.test'" {
 		t.Fatalf("%q", got)
 	}

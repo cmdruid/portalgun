@@ -18,10 +18,10 @@ func issuerGrant(t testing.TB) *Grant {
 	g := validGrant(t)
 	g.WildcardIssuer = issuerURI
 	g.Entries = []Entry{
-		{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeKey, Port: 8080, KeyGeneration: 1,
+		{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeKey, Port: 8080,
 			Route: &Route{Path: "/", Methods: []string{"POST"}}, Door: true},
-		{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000, Account: &Account{Name: "alice", UID: 1000}},
-		{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Mode: ModeKey, Port: 8081, KeyGeneration: 1,
+		{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
+		{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Mode: ModeKey, Port: 8081,
 			Route: &Route{Path: "/", Methods: []string{"POST"}}, Door: true},
 	}
 	return g
@@ -61,7 +61,7 @@ func TestGrantIssuerRefusals(t *testing.T) {
 	rows := []grantRow{
 		// Proves SPEC §6 ("The consumer's certificate"): a wildcard issuer is present only with a wildcard.
 		{"issuer without wildcard", func(g *Grant) {
-			g.Wildcard, g.WildcardAccount = "", nil
+			g.Wildcard = ""
 			g.Entries = g.Entries[1:2]
 		}, false, ruleIssuerNoWild},
 		// Proves SPEC §6 ("The consumer's certificate"): a wildcard issuer is an account address (http).

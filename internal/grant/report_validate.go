@@ -1,32 +1,13 @@
 package grant
 
 import (
-	"strings"
-
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
 // The rules a format-2 report's request adds to those of common.go.
 const (
-	ruleRequestSocketAccount = "request socket is not named after its account"
-	ruleRequestDoorName      = "request name has the shape of an unlisted portal's"
+	ruleRequestDoorName = "request name has the shape of an unlisted portal's"
 )
-
-// SocketNamedAfter reports whether a socket asked for may be asked for by
-// the account of that name: the socket's name is exactly the account's, or
-// the account's followed by "-" and at least one more character (`notes`,
-// `notes-api`). It is the one rule for blue, the report's validation and
-// the admin's judging of a request.
-func SocketNamedAfter(socket, account string) bool {
-	if account == "" {
-		return false
-	}
-	if socket == account {
-		return true
-	}
-	rest, ok := strings.CutPrefix(socket, account+"-")
-	return ok && rest != ""
-}
 
 // DoorShaped reports whether name is a valid name whose first label has the
 // shape of an unlisted portal's: 26 random characters. A request for a
@@ -111,7 +92,6 @@ func (r *Report) validateRequests() error {
 	if len(r.Requests) > 16 {
 		return invalid(ruleRequestsMany)
 	}
-	perUID := make(map[uint32]int)
 	for i, q := range r.Requests {
 		if !lowerHex32(q.ID) {
 			return invalid(ruleRequestID)
@@ -127,18 +107,8 @@ func (r *Report) validateRequests() error {
 		if err := validRequest(&r.Requests[i], r.Format); err != nil {
 			return err
 		}
-		if err := validAccount(q.Account); err != nil {
-			return err
-		}
-		if r.Format >= 2 && q.Socket != "" && !SocketNamedAfter(q.Socket, q.Account.Name) {
-			return invalid(ruleRequestSocketAccount)
-		}
 		if q.Made < 1 {
 			return invalid(ruleRequestMade)
-		}
-		perUID[q.Account.UID]++
-		if perUID[q.Account.UID] > 4 {
-			return invalid(ruleRequestUID)
 		}
 	}
 	return nil
@@ -231,9 +201,6 @@ func (r *Report) validateServed() error {
 			}
 		default:
 			return invalid(ruleDestKind)
-		}
-		if v.Owner != nil && (*v.Owner == 0 || *v.Owner == 65534) {
-			return invalid(ruleOwnerUID)
 		}
 	}
 	return nil

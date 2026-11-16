@@ -113,12 +113,12 @@ type grantPlan struct {
 // larger than grant.MaxGrant, would not be valid, or would list a link that
 // expires more than grant.CredentialWindow after now. It is pure.
 func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential, format int, tunnel string, serial, now, expires int64) (grantPlan, string) {
-	entries, wildcard, wildcardAccount := grantEntries(act, format == grant.NewestFormat)
+	entries, wildcard := grantEntries(act)
 	g := grant.Grant{
 		Format: format, OldestFormat: grant.OldestFormat,
 		Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
 		Serial: serial, Signed: now, Expires: expires,
-		Wildcard: wildcard, WildcardAccount: wildcardAccount, Entries: entries,
+		Wildcard: wildcard, Entries: entries,
 	}
 	if wildcard != "" && b.OwnAuthority() {
 		g.WildcardIssuer = b.WildcardAccount

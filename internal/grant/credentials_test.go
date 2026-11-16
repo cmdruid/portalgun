@@ -32,16 +32,16 @@ func credGrant(t testing.TB) *Grant {
 		Tunnel: "tunnel.example.test", Serial: 9, Signed: credSigned, Expires: credExpires,
 		CredentialsUntil: CredentialsUntil(credSigned, credExpires),
 		Entries: []Entry{
-			{Kind: KindStatic, Name: "api.example.test", Mode: ModeKey, Port: 3000, KeyGeneration: 1, Route: route,
+			{Kind: KindStatic, Name: "api.example.test", Mode: ModeKey, Port: 3000, Route: route,
 				Keys: []Key{
 					{ID: hexID(1), Hash: credHash(1)},
 					{ID: hexID(2), Hash: credHash(2), Expires: credSigned + 60, Payload: "tenant=7"},
 				}},
-			{Kind: KindStatic, Name: "both.example.test", Mode: ModeLinkKey, Port: 3001, Generation: 1, KeyGeneration: 1, Route: route,
+			{Kind: KindStatic, Name: "both.example.test", Mode: ModeLinkKey, Port: 3001, Route: route,
 				Keys:  []Key{{ID: hexID(3), Hash: credHash(3)}},
 				Links: []Link{{ID: hexID(4), Hash: credHash(4), Since: 9, Expires: credSigned + 3600, Uses: 1, Session: 600, Idle: 60}}},
 			{Kind: KindStatic, Name: "open.example.test", Mode: ModeOpen, Port: 3002},
-			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3003, Generation: 1,
+			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3003,
 				Links: []Link{
 					{ID: hexID(5), Hash: credHash(5), Since: 1, Expires: credSigned + CredentialWindow, Uses: 10, Session: MaxLinkSession, Idle: MaxLinkSession, Payload: "a"},
 					{ID: hexID(6), Hash: credHash(6), Since: 9, Expires: 1, Uses: 1, Session: 1, Idle: 1},
@@ -179,7 +179,7 @@ func poolGrant(t testing.TB, n int) *Grant {
 	g := credGrant(t)
 	g.Entries = nil
 	for i := range MaxNames {
-		e := Entry{Kind: KindStatic, Name: fmt.Sprintf("n%02d.example.test", i), Mode: ModeLink, Port: 3000 + i, Generation: 1}
+		e := Entry{Kind: KindStatic, Name: fmt.Sprintf("n%02d.example.test", i), Mode: ModeLink, Port: 3000 + i}
 		for j := 0; j < MaxLinksPerPortal && n > 0; j++ {
 			k := i*100 + j
 			e.Links = append(e.Links, Link{ID: hexID(k), Hash: credHash(k), Since: 1, Expires: g.Signed + 60, Uses: 1, Session: 60, Idle: 60})
@@ -350,7 +350,7 @@ func worstCredGrant(t testing.TB) *Grant {
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		e.Mode, e.Port, e.Socket = ModeLinkKey, 0, sock
-		e.KeyGeneration, e.KeyMaxTTL = 18446744073709551615, MaxKeyTTL
+		e.KeyMaxTTL = MaxKeyTTL
 		e.Route = &Route{Path: route, Methods: append([]string(nil), routeMethods...), MaxBody: MaxRouteBody}
 		for j := 0; j < MaxLinksPerPortal && left > 0; j++ {
 			k := i*100 + j

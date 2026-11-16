@@ -21,22 +21,21 @@ func goldenKey(t testing.TB, seed byte) string {
 	return s.Public().String()
 }
 
-// goldenGrant is a format-1 grant using every format-1 field: a wildcard
-// with its account, static names with and without an account, a key name on
+// goldenGrant is a format-1 grant using every format-1 field: a wildcard,
+// static names, a key name on
 // a socket with its route and key life, a link name and an unlisted portal.
 func goldenGrant(t testing.TB) *Grant {
 	return &Grant{
 		Format: 1, OldestFormat: 1, Portal: "alpha", PortalKey: goldenKey(t, 1),
 		Tunnel: "tunnel.example.test", Serial: 7, Signed: 1000, Expires: 2000,
-		Wildcard: "w", WildcardAccount: &Account{Name: "carol", UID: 1002},
+		Wildcard: "w",
 		Entries: []Entry{
-			{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080, Generation: 1},
-			{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeLinkKey, Port: 8090, Generation: 2,
-				KeyGeneration: 3, Route: &Route{Path: "/hook/", Methods: []string{"GET", "POST"}, MaxBody: 4096}, KeyMaxTTL: 3600, Door: true},
-			{Kind: KindStatic, Name: "api.example.test", Mode: ModeKey, Socket: "/run/api/api.sock", KeyGeneration: 1,
-				Route: &Route{Path: "/v1", Methods: []string{"POST"}}, Account: &Account{Name: "dave", UID: 1003}},
-			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000, Account: &Account{Name: "alice", UID: 1000}},
-			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001, Generation: 4},
+			{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080},
+			{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeLinkKey, Port: 8090, Route: &Route{Path: "/hook/", Methods: []string{"GET", "POST"}, MaxBody: 4096}, KeyMaxTTL: 3600, Door: true},
+			{Kind: KindStatic, Name: "api.example.test", Mode: ModeKey, Socket: "/run/api/api.sock",
+				Route: &Route{Path: "/v1", Methods: []string{"POST"}}},
+			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
+			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001},
 		},
 	}
 }

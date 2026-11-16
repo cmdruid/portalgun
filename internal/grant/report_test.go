@@ -58,7 +58,7 @@ func TestReportBoundariesAccepted(t *testing.T) {
 	r.Requests = nil
 	for i := 0; i < 16; i++ {
 		r.Requests = append(r.Requests, Request{ID: hexID(i + 1), Name: "x.example.test", Port: 1024, Mode: ModeOpen,
-			Account: Account{Name: "u", UID: uint32(1000 + i/4)}, Made: 1})
+			Made: 1})
 	}
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
@@ -74,11 +74,11 @@ func TestReportBoundariesAccepted(t *testing.T) {
 }
 
 func TestReportValidateRefusals(t *testing.T) {
-	manyRequests := func(n int, uid func(i int) uint32) []Request {
+	manyRequests := func(n int) []Request {
 		var out []Request
 		for i := 0; i < n; i++ {
 			out = append(out, Request{ID: hexID(i + 1), Name: "x.example.test", Port: 2000, Mode: ModeOpen,
-				Account: Account{Name: "u", UID: uid(i)}, Made: 1})
+				Made: 1})
 		}
 		return out
 	}
@@ -188,12 +188,8 @@ func TestReportValidateRefusals(t *testing.T) {
 		{"requests nil", func(r *Report) { r.Requests = nil }, false, ruleRequestsNil},
 		// Proves SPEC §10: at most 16 requests.
 		{"17 requests", func(r *Report) {
-			r.Requests = manyRequests(17, func(i int) uint32 { return uint32(1000 + i/4) })
+			r.Requests = manyRequests(17)
 		}, false, ruleRequestsMany},
-		// Proves SPEC §10: no more than four requests from one UID.
-		{"five requests one uid", func(r *Report) {
-			r.Requests = manyRequests(5, func(i int) uint32 { return 1000 })
-		}, false, ruleRequestUID},
 		// Proves SPEC §10: no request ID appears twice.
 		{"request id twice", func(r *Report) { r.Requests[1].ID = r.Requests[0].ID }, false, ruleRequestDup},
 		// Proves SPEC §10: requests are in ascending order of ID.
@@ -214,12 +210,6 @@ func TestReportValidateRefusals(t *testing.T) {
 		{"request port 65536", func(r *Report) { r.Requests[0].Port = 65536 }, false, ruleRequestPort},
 		// Proves SPEC §10: a request's mode is open or link.
 		{"request mode login", func(r *Report) { r.Requests[0].Mode = "login" }, false, ruleRequestMode},
-		// Proves SPEC §10: a request's account name follows the grant's pattern.
-		{"request account capital", func(r *Report) { r.Requests[0].Account.Name = "Alice" }, false, ruleAccountName},
-		// Proves SPEC §10: a request's account UID is not 0.
-		{"request uid 0", func(r *Report) { r.Requests[0].Account.UID = 0 }, false, ruleAccountUID},
-		// Proves SPEC §10: a request's account UID is not 65534.
-		{"request uid 65534", func(r *Report) { r.Requests[0].Account.UID = 65534 }, false, ruleAccountUID},
 		// Proves SPEC §10: a request's made time is at least 1.
 		{"request made 0", func(r *Report) { r.Requests[0].Made = 0 }, false, ruleRequestMade},
 	}
