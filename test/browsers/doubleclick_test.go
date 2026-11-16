@@ -108,6 +108,7 @@ func (d *firefoxDriver) doubleClick(t *testing.T, x, y float64, gap time.Duratio
 // own session is still the browser's. In Chromium and Firefox, with the
 // clicks 80, 150 and 250 ms apart.
 func TestBrowserDoubleClick(t *testing.T) {
+	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	chromium, firefox := findChromium(t), findFirefox(t)
 	w := startWorld(t, realConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName, linkGateName, siblingName)

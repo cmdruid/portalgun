@@ -24,9 +24,7 @@ import (
 // what the portal serves.
 func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
-	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
-		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
 		c.ConfirmAfter = quickConfirm
 		// More than a second apart, as blue's reports always are (ten
 		// seconds, unless a test shortens it): a report's time is in whole

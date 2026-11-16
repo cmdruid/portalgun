@@ -21,6 +21,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/red"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -246,6 +247,15 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	}
 	w.blueDir = dir
 	if w.keys, err = blue.Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	// As setup leaves it: an empty links file, so that the first grant's
+	// links are not refused as lost (SPEC §6, "Proposed for phase N").
+	emptyLinks, err := link.NewStore().Encode()
+	if err == nil {
+		err = dir.Write("links", emptyLinks)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 

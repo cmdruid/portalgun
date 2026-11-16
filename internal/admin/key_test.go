@@ -381,18 +381,13 @@ func TestSigningRefusesProtectedWithoutAccount(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): status prints a socket by its path, with the words of its last walk and last connection.
-// Proves SPEC §6 ("Proposed for phase K") K-72, K-76: status prints a socket destination as socket and, for a name with keys, its live keys beside its links and sessions.
-func TestStatusSocketAndKeys(t *testing.T) {
+func TestStatusSocket(t *testing.T) {
 	w := newWorld(t)
 	owner := uint32(1001)
 	w.refresh("b1", func(r *grant.Report) {
 		r.Served = []grant.Served{
 			{Name: "a.example.test", To: grant.Destination{Kind: grant.DestSocket, Socket: "/run/app/app.sock"}, Owner: &owner, Path: grant.WordOwnedByBlue, Connect: grant.WordOwnedByBlue},
 			{Name: "b.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 9090}},
-		}
-		r.Links = []grant.LinkCount{
-			{Name: "a.example.test", Links: 2, Sessions: 1, Keys: 3},
-			{Name: "l.example.test", Links: 1, Sessions: 0},
 		}
 	})
 	r := w.run("status")
@@ -402,8 +397,6 @@ func TestStatusSocketAndKeys(t *testing.T) {
 	for _, want := range []string{
 		"machine b1: serves a.example.test: socket /run/app/app.sock, path owned by portal-blue, last connection owned by portal-blue, owner 1001\n",
 		"machine b1: serves b.example.test: port 9090\n",
-		"machine b1: a.example.test: links 2, sessions 1, keys 3\n",
-		"machine b1: l.example.test: links 1, sessions 0\n",
 	} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("missing %q in\n%s", want, r.out)

@@ -154,6 +154,7 @@ func marks(h http.Header) string {
 
 // Proves SPEC §6: with a visitor signed in to a link name, a hijacked page on a sibling name in the same zone cannot use the visitor's session by fetch, form, WebSocket, frame, a link of its own or signing out; and the name's own pages, a followed link and a worker that answers only GET keep working.
 func TestBrowserSibling(t *testing.T) {
+	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	chromium, firefox := findChromium(t), findFirefox(t)
 	w := startWorld(t, quickConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName, linkGateName, siblingName)

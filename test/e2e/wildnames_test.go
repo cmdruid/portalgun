@@ -37,18 +37,22 @@ const (
 
 // The line portal-blue prints when an account may not manage a portal's
 // links, as the operator reads it.
-const wnLinkNotMine = "portal-blue: this account may not manage links for that portal\n"
-
 // wnGrant returns the envelope of a grant for the world's portal: its static
 // name, the wildcard apps whose account is svc, and the two fixed names on
 // fixedPort, with the fixed names given besides.
 func (w *world) wnGrant(serial int64, fixedPort int, more ...string) []byte {
 	w.t.Helper()
+	return w.wnGrantWith(serial, fixedPort, nil, more...)
+}
+
+// wnGrantWith is wnGrant with links listed under the fixed link name.
+func (w *world) wnGrantWith(serial int64, fixedPort int, links []grant.Link, more ...string) []byte {
+	w.t.Helper()
 	now := w.adminNow()
 	es := []grant.Entry{
 		{Kind: grant.KindStatic, Name: wnStatic, Mode: grant.ModeOpen, Port: fixedPort},
 		{Kind: grant.KindFixed, Name: wnFixedOpen, Mode: grant.ModeOpen, Port: fixedPort},
-		{Kind: grant.KindFixed, Name: wnFixedLink, Mode: grant.ModeLink, Port: fixedPort, Generation: 1},
+		{Kind: grant.KindFixed, Name: wnFixedLink, Mode: grant.ModeLink, Port: fixedPort, Generation: 1, Links: links},
 	}
 	for _, n := range more {
 		es = append(es, grant.Entry{Kind: grant.KindFixed, Name: n, Mode: grant.ModeOpen, Port: fixedPort})
@@ -57,6 +61,10 @@ func (w *world) wnGrant(serial int64, fixedPort int, more ...string) []byte {
 	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: now, Expires: now + 30*24*3600,
 		Wildcard: wnLabel, WildcardAccount: &grant.Account{Name: "svc", UID: svcUID}, Entries: es}
+	if len(links) > 0 {
+		// Credentials are of format 2, with the window the admin writes.
+		g.Format, g.CredentialsUntil = grant.NewestFormat, grant.CredentialsUntil(g.Signed, g.Expires)
+	}
 	payload, err := g.Marshal()
 	if err != nil {
 		w.t.Fatal(err)
@@ -94,17 +102,13 @@ func wnGet(t *testing.T, client *http.Client, conn, host, path, cookie string) (
 // against the portals on loopback: a wildcard with two fixed names, one
 // open and one link, whose account is svc. A name under the wildcard that
 // the grant does not hold, and a deeper name, each fail the handshake
-// without reaching blue; a link made by svc on the link name works and a
-// bystander's is refused; a request for one name of the certificate on
+// without reaching blue; a link the grant lists on the link name works; a
+// request for one name of the certificate on
 // another's connection gets 421, and each name reached on a connection
 // reused for it; a grant without a fixed name serves it no more.
 func TestWildcardNamesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
-	// The machine's accounts, played.
-	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n" +
-		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n"
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
-		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
 		c.ConfirmAfter = quickConfirm
 	})
 	defer func() {
@@ -137,7 +141,8 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	}
 
 	serial := w.adminNow() + 100
-	w.push(w.wnGrant(serial, fixedPort, wnMore))
+	l, token := newListedLink(t, serial, w.adminNow())
+	w.push(w.wnGrantWith(serial, fixedPort, []grant.Link{l}, wnMore))
 	testutil.Eventually(t, 60*time.Second, "blue to serve the fixed names on the wildcard's certificate", func() bool {
 		s := w.blue.Serving()
 		return slices.Contains(s, mustName(t, wnFixedOpen)) && slices.Contains(s, mustName(t, wnFixedLink)) && slices.Contains(s, mustName(t, wnMore))
@@ -170,21 +175,12 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 		t.Fatalf("portal-blue portals: exit %d:\n%s", code, out)
 	}
 
-	// Links on the fixed link name.
-	// Proves SPEC §8: a bystander may not make a link on a fixed name under the wildcard.
-	if code, out, errs := run(bystanderUID, "link", "new", wnFixedLink); code != 1 || out != "" || errs != wnLinkNotMine {
-		t.Fatalf("a bystander's link: exit %d, %q, %q", code, out, errs)
-	}
-	code, out, errs := run(svcUID, "link", "new", wnFixedLink)
-	m := regexp.MustCompile(`^https://` + regexp.QuoteMeta(wnFixedLink) + `/\.portalgun/link\?t=([A-Za-z0-9_-]{43})\n$`).FindStringSubmatch(out)
-	if code != 0 || m == nil {
-		t.Fatalf("link new by the wildcard's account: exit %d, %q, %q", code, out, errs)
-	}
+	// The link the grant lists on the fixed link name.
 	if code, _ := wnGet(t, client, wnFixedLink, wnFixedLink, "/", ""); code != http.StatusUnauthorized {
 		t.Fatalf("the link name without a session: %d", code)
 	}
-	cookie := wnConfirm(t, w, wnFixedLink, m[1])
-	// Proves SPEC §8: the link made by the wildcard's account signs a visitor in, and the request reaches the service.
+	cookie := wnConfirm(t, w, wnFixedLink, token)
+	// Proves SPEC §8: a link the grant lists on a fixed name under the wildcard signs a visitor in, and the request reaches the service.
 	if code, body := wnGet(t, client, wnFixedLink, wnFixedLink, "/after", cookie); code != 200 || !strings.Contains(body, "host="+wnFixedLink) {
 		t.Fatalf("the link name with the session: %d %q", code, body)
 	}

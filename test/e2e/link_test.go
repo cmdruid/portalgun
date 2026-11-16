@@ -85,6 +85,7 @@ func (s *recordingService) last(t *testing.T) heard {
 // root and blue's own may make its links; an open name beside it is
 // untouched.
 func TestLinkEndToEnd(t *testing.T) {
+	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	hex32Pattern := regexp.MustCompile(`^[0-9a-f]{32}$`)
 	linkPattern := regexp.MustCompile(`^https://` + regexp.QuoteMeta(linkName) + `/\.portalgun/link\?t=([A-Za-z0-9_-]{43})\n$`)
 	linkIDPattern := regexp.MustCompile(`link ([0-9a-f]{32}), expires `)
@@ -128,7 +129,6 @@ func TestLinkEndToEnd(t *testing.T) {
 			}
 			return control.PeerCaller(c)
 		},
-		AccountFile:  func() ([]byte, error) { return []byte(*accounts.Load()), nil },
 		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {

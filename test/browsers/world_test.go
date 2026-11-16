@@ -224,7 +224,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	w := &world{svc: newService()}
 
 	// The control socket's caller is the account the test plays while a
-	// command runs, and the account file is the test's own.
+	// command runs.
 	var playing atomic.Int64
 	playing.Store(-1)
 	opts := bluecmd.Options{
@@ -233,9 +233,6 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 				return control.Caller{UID: uint32(v)}, true
 			}
 			return control.PeerCaller(c)
-		},
-		AccountFile: func() ([]byte, error) {
-			return []byte("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"), nil
 		},
 		ConfirmAfter: confirmAfter,
 	}

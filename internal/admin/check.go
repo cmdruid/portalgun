@@ -297,13 +297,6 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 		}
 		r.say("%s", line)
 	}
-	for _, c := range rep.Links {
-		line := fmt.Sprintf("machine %s: %s: links %d, sessions %d", name, shown(c.Name), c.Links, c.Sessions)
-		if n, err := r.reg.GetName(c.Name); c.Keys > 0 || err == nil && n.Mode.HasKey() {
-			line += fmt.Sprintf(", keys %d", c.Keys)
-		}
-		r.say("%s", line)
-	}
 }
 
 // ---- check ----

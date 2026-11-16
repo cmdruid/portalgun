@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bufio"
+	"crypto/rand"
 	"io"
 	"net"
 	"net/http"
@@ -112,6 +113,26 @@ func rawExchange(t *testing.T, w *world, host, method, path string, lines ...str
 	return resp, string(b)
 }
 
+// newListedLink makes a link as the admin does, with the default options,
+// first listed by the grant of serial since and made at made: its listing
+// and its token.
+func newListedLink(t *testing.T, since, made int64) (grant.Link, string) {
+	t.Helper()
+	tok, err := link.NewToken(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := link.NewID(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := link.DefaultOptions()
+	return grant.Link{
+		ID: string(id), Hash: tok.Hash().Text(), Since: since, Expires: made + int64(o.TTL/time.Second),
+		Uses: o.Uses, Session: int64(o.Session / time.Second), Idle: int64(o.Idle / time.Second),
+	}, tok.Reveal()
+}
+
 // Proves SPEC §6 ("What the service receives", "What protects a link and
 // its session"; "Before phase B is built", item 7), end to end through red
 // and blue: on a link name the service never receives blue's cookie and
@@ -127,10 +148,14 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 	w := startWorld(t, appName, withBlueConfig(func(c *blue.Config) { c.ConfirmAfter = quickConfirm }))
 	port := service.Listener.Addr().(*net.TCPAddr).Port
 	now := w.adminNow()
-	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
+	// The link, made as the admin makes one and listed in the grant (SPEC
+	// §6, "Proposed for phase N").
+	l, token := newListedLink(t, now+1, now)
+	g := &grant.Grant{Format: grant.NewestFormat, OldestFormat: grant.OldestFormat, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: now + 1, Signed: now, Expires: now + 30*24*3600,
+		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600),
 		Entries: []grant.Entry{
-			{Kind: grant.KindStatic, Name: rulesLink, Mode: grant.ModeLink, Port: port, Generation: 1},
+			{Kind: grant.KindStatic, Name: rulesLink, Mode: grant.ModeLink, Port: port, Generation: 1, Links: []grant.Link{l}},
 			{Kind: grant.KindStatic, Name: rulesOpen, Mode: grant.ModeOpen, Port: port},
 		}}
 	payload, err := g.Marshal()
@@ -146,11 +171,6 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 		s := w.blue.Serving()
 		return slices.Contains(s, mustName(t, rulesLink)) && slices.Contains(s, mustName(t, rulesOpen))
 	})
-	made, err := w.blue.NewLink(0, mustName(t, rulesLink), link.DefaultOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := made.URL[len(made.URL)-link.SecretLen:]
 	// The page, read; then the confirmation as a browser posts it.
 	c, err := w.dialTLS(rulesLink)
 	if err != nil {

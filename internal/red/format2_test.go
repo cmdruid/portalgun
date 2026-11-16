@@ -48,7 +48,7 @@ func reportOfFormat(t *testing.T, p *testPortal, format string, when int64) []by
 	t.Helper()
 	r := &grant.Report{
 		Format: 2, PortalKey: p.pub.String(), Time: when, StateCreated: 1,
-		Certificates: []grant.Certificate{}, Links: []grant.LinkCount{}, Requests: []grant.Request{}, Served: []grant.Served{},
+		Certificates: []grant.Certificate{}, Links: []grant.LinkUse{}, Requests: []grant.Request{}, Served: []grant.Served{},
 	}
 	payload, err := r.Marshal()
 	if err != nil {
