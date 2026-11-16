@@ -2,14 +2,12 @@ package registry
 
 import (
 	"bytes"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/state"
 )
 
 func heldOf(t *testing.T, serial int64) grant.Held {
@@ -20,125 +18,6 @@ func heldOf(t *testing.T, serial int64) grant.Held {
 func iss(t *testing.T, serial, signed, expires int64) Issued {
 	t.Helper()
 	return Issued{Held: heldOf(t, serial), Signed: signed, Expires: expires}
-}
-
-func schemaVersionOf(t *testing.T, d *state.Dir) string {
-	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(d.Path(), FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var v string
-	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-	return v
-}
-
-func TestMigrationFromVersion1(t *testing.T) {
-	// Proves SPEC §7: a version-1 registry file is upgraded to the current version with everything in it kept.
-	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", filepath.Join(d.Path(), FileName)+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := newPair(t)
-	tk := edKey(t)
-	h := hash(t)
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{schemaV1, nil},
-		{`INSERT INTO meta(key, value) VALUES('schema_version','1'),('grant_lifetime','7200')`, nil},
-		{`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending, push_attempted, push_at, push_outcome, push_detail, push_stmt_serial, push_stmt_hash, push_stmt_signed)
-			VALUES('red1','example.test','root@red.example.test',?,'1',0,1,50,'accepted','ok',5,?,40)`, []any{tk, h}},
-		{`INSERT INTO blue(name, red, portal_key, certificate_key, authority, account, formats) VALUES('blue1','red1',?,?,?,?,'1')`,
-			[]any{p.PortalKey, p.CertificateKey, p.Authority, p.Account}},
-		{`INSERT INTO name(name, blue, kind, mode, port, account_name, account_uid, state, generation, added)
-			VALUES('app.example.test','blue1','static','link',8080,'svc',1000,'active',1,100)`, nil},
-		{`INSERT INTO history(name, blue, portal_key, certificate_key, account, from_time) VALUES('app.example.test','blue1',?,?,?,101)`,
-			[]any{p.PortalKey, p.CertificateKey, p.Account}},
-		{`INSERT INTO held_back(name, portal_key) VALUES('old.example.test',?)`, []any{p.PortalKey}},
-		{`INSERT INTO blue_grant(blue, serial, hash, signed, expires, left_out, reason) VALUES('blue1',6,?,41,9000,0,'')`, []any{h}},
-		{`INSERT INTO action(at, text) VALUES(300,'did things')`, nil},
-	} {
-		if _, err := db.Exec(q.sql, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-
-	r, err := Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "11" {
-		t.Fatalf("version %s", v)
-	}
-	red, err := r.GetRed("red1")
-	if err != nil || red.Zone != "example.test" || red.Pending || red.Added != 0 || len(red.NameServers) != 0 || len(red.DS) != 0 {
-		t.Fatalf("red: %+v %v", red, err)
-	}
-	b, err := r.GetBlue("blue1")
-	if err != nil || b.Added != 0 || b.Pair.PortalKey != p.PortalKey {
-		t.Fatalf("blue: %+v %v", b, err)
-	}
-	if n, err := r.GetName("app.example.test"); err != nil || n.State != StateActive || n.Port != 8080 {
-		t.Fatalf("name: %+v %v", n, err)
-	}
-	if hs, err := r.History("app.example.test"); err != nil || len(hs) != 1 {
-		t.Fatalf("history: %+v %v", hs, err)
-	}
-	if ok, err := r.HeldBack("old.example.test"); err != nil || !ok {
-		t.Fatalf("held back: %v %v", ok, err)
-	}
-	if g, err := r.PushedGrants("red1"); err != nil || len(g) != 1 || g[0].Held.Serial != 6 {
-		t.Fatalf("grants: %+v %v", g, err)
-	}
-	if a, err := r.Actions(5); err != nil || len(a) != 1 {
-		t.Fatalf("actions: %+v %v", a, err)
-	}
-	if l, err := r.GrantLifetime(); err != nil || l != 7200 {
-		t.Fatalf("lifetime: %d %v", l, err)
-	}
-	if g, err := r.IssuedGrants("blue1"); err != nil || len(g) != 0 {
-		t.Fatalf("issued grants: %+v %v", g, err)
-	}
-	if s, err := r.IssuedStatements("red1"); err != nil || len(s) != 0 {
-		t.Fatalf("issued statements: %+v %v", s, err)
-	}
-	if _, ok, err := r.Report("blue1"); err != nil || ok {
-		t.Fatalf("report: %v %v", ok, err)
-	}
-	if _, ok, err := r.GetCheckMemory("blue1"); err != nil || ok {
-		t.Fatalf("memory: %v %v", ok, err)
-	}
-	// The new tables work on the migrated file.
-	if err := r.SetZoneRecords("red1", []string{"ns1.example.test"}, []string{"1 2 3 abc"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.SaveReport("blue1", []byte("x"), 5, 6); err != nil {
-		t.Fatal(err)
-	}
-	// Proves SPEC §7: a fresh file is created at the current version.
-	d2, err := state.Open(filepath.Join(t.TempDir(), "fresh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r2, err := Open(d2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = r2.Close()
-	if v := schemaVersionOf(t, d2); v != "11" {
-		t.Fatalf("fresh version %s", v)
-	}
 }
 
 func TestIssuedRefusals(t *testing.T) {

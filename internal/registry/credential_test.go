@@ -1,17 +1,13 @@
 package registry
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/names"
-	"github.com/cmdruid/portalgun/internal/state"
 )
 
 // credID is a credential identifier made of one hex digit repeated.
@@ -352,136 +348,5 @@ func TestRecordIssuedSettlesCredentials(t *testing.T) {
 	record(40, []string{credID('1'), credID('3')}, nil)
 	if got := since("blue1"); got[credID('1')] != 40 || got[credID('3')] != 40 {
 		t.Fatalf("%v", got)
-	}
-}
-
-// dumpTables returns every row of every table of the file at path, except
-// those of the credential table, and the schema text of everything but it.
-func dumpTables(t *testing.T, path string) string {
-	t.Helper()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var out strings.Builder
-	rows, err := db.Query(`SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'credential%' AND sql IS NOT NULL ORDER BY name`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tables []string
-	for rows.Next() {
-		var n, s string
-		if err := rows.Scan(&n, &s); err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(&out, "%s: %s\n", n, s)
-		if strings.HasPrefix(s, "CREATE TABLE") {
-			tables = append(tables, n)
-		}
-	}
-	rows.Close()
-	for _, tb := range tables {
-		rs, err := db.Query(`SELECT * FROM "` + tb + `" ORDER BY 1`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cols, _ := rs.Columns()
-		for rs.Next() {
-			vals := make([]any, len(cols))
-			ptrs := make([]any, len(cols))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rs.Scan(ptrs...); err != nil {
-				t.Fatal(err)
-			}
-			fmt.Fprintf(&out, "%s %v\n", tb, vals)
-		}
-		rs.Close()
-	}
-	return out.String()
-}
-
-// Proves SPEC §6 ("Proposed for phase N"): a registry of schema version 10, in the shape of a live one, opens at version 11 with an empty table of credentials and nothing else changed, row for row; opening it again changes nothing; a credential can then be kept for its portals.
-func TestMigrationFromVersion10To11(t *testing.T) {
-	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(d.Path(), FileName)
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := newPair(t)
-	door := randomLabel(t, names.DoorNameLen) + ".apps.example.test"
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{schemaV1, nil},
-		{migrateV1toV2, nil},
-		{migrateV2toV3, nil},
-		{migrateV3toV4, nil},
-		{migrateV4toV5, nil},
-		{migrateV5toV6, nil},
-		{migrateV6toV7, nil},
-		{migrateV7toV8, nil},
-		{migrateV8toV9, nil},
-		{migrateV9toV10, nil},
-		{`INSERT INTO meta(key, value) VALUES('schema_version','10'), ('last_serial','1800000500'), ('newest_signed','1800000500')`, nil},
-		{`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending, added) VALUES('red1','example.test','push@red.example.test',?,'1,2',0,90)`, []any{edKey(t)}},
-		{`INSERT INTO blue(name, red, portal_key, certificate_key, authority, account, formats, added, wildcard_authority, wildcard_account) VALUES('blue1','red1',?,?,?,?,'1,2',91,?,?)`,
-			[]any{p.PortalKey, p.CertificateKey, p.Authority, p.Account, wcAuthority, wcAccount}},
-		{`INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added) VALUES('*.apps.example.test','blue1','wildcard','open','none','','svc',991,'active',0,100)`, nil},
-		{`INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, route_path, route_methods, route_max_body, key_max_ttl, door, key_generation) VALUES(?,'blue1','fixed','key','socket','/run/app/app.sock','svc',991,'active',0,101,'/api','GET,POST',4096,3600,1,7)`, []any{door}},
-		{`INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added) VALUES('a.example.test','blue1','static','link','port','8080','svc',991,'active',3,102)`, nil},
-		{`INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, state, generation, added) VALUES('b.example.test','blue1','static','open','port','8081','active',0,103)`, nil},
-		{`INSERT INTO history(name, blue, portal_key, certificate_key, account, from_time) VALUES('a.example.test','blue1',?,?,?,102)`, []any{p.PortalKey, p.CertificateKey, p.Account}},
-		{`INSERT INTO name_generation(name, highest, highest_key) VALUES('a.example.test', 3, 0)`, nil},
-		{`INSERT INTO seen_request(blue, id, hash, listed, at, approved) VALUES('blue1', ?, 'h', 1, 104, 1)`, []any{credID('e')}},
-		{`INSERT INTO action(at, text) VALUES(105, 'open a.example.test on blue1')`, nil},
-	} {
-		if _, err := db.Exec(q.sql, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-	before := dumpTables(t, path)
-	r, err := Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := schemaVersionOf(t, d); v != "11" {
-		t.Fatalf("version %s", v)
-	}
-	_ = r.Close()
-	after := dumpTables(t, path)
-	if want := strings.Replace(before, "meta [schema_version 10]", "meta [schema_version 11]", 1); after != want {
-		t.Fatalf("the migration changed more than the version:\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-	r, err = Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if again := dumpTables(t, path); again != after {
-		t.Fatal("opening again changed the file")
-	}
-	if cs, err := r.Credentials("blue1"); err != nil || len(cs) != 0 {
-		t.Fatalf("%+v %v", cs, err)
-	}
-	if err := r.AddCredential(credKey(t, door, credID('1'))); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.AddCredential(credLink(t, "a.example.test", credID('2'))); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.RemoveName("a.example.test", 200); err != nil {
-		t.Fatal(err)
-	}
-	if cs, err := r.Credentials("blue1"); err != nil || len(cs) != 1 || cs[0].Name != door {
-		t.Fatalf("%+v %v", cs, err)
 	}
 }

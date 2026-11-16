@@ -85,9 +85,7 @@ type Name struct {
 	Added int64
 }
 
-// nameCols are the columns of a name row that the code reads and writes. The
-// columns account_name, account_uid, generation and key_generation stay in
-// the table, written empty, until the registry's next schema drops them.
+// nameCols are the columns of a name row.
 const nameCols = `name, blue, kind, mode, dest_kind, dest_value, state, added, route_path, route_methods, route_max_body, key_max_ttl, door`
 
 func scanName(s scanner) (Name, error) {
@@ -331,7 +329,7 @@ func (t *tx) insertName(n Name) error {
 	if n.Door {
 		door = 1
 	}
-	_, err := t.exec(`INSERT INTO name(`+nameCols+`, generation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)`,
+	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		n.Name, n.Blue, string(n.Kind), string(n.Mode), string(n.Dest.Kind), n.Dest.Value,
 		string(n.State), n.Added,
 		rpath, rmeth, rbody, n.KeyMaxTTL, door)

@@ -2,14 +2,11 @@ package registry
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
-	"github.com/cmdruid/portalgun/internal/state"
 )
 
 const (
@@ -25,55 +22,6 @@ func randomLabel(t *testing.T, n int) string {
 		t.Fatal(err)
 	}
 	return l
-}
-
-// Proves SPEC §6 ("The consumer's certificate"): a registry of schema version 7 opens at version 8 with every blue kept and no wildcard authority or account.
-func TestMigrationFromVersion7HasNoWildcardAccount(t *testing.T) {
-	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", filepath.Join(d.Path(), FileName)+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := newPair(t)
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{schemaV1, nil},
-		{migrateV1toV2, nil},
-		{migrateV2toV3, nil},
-		{migrateV3toV4, nil},
-		{migrateV4toV5, nil},
-		{migrateV5toV6, nil},
-		{migrateV6toV7, nil},
-		{`INSERT INTO meta(key, value) VALUES('schema_version','7')`, nil},
-		{`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending) VALUES('red1','example.test','root@red.example.test',?,'1',0)`, []any{edKey(t)}},
-		{`INSERT INTO blue(name, red, portal_key, certificate_key, authority, account, formats) VALUES('blue1','red1',?,?,?,?,'1')`,
-			[]any{p.PortalKey, p.CertificateKey, p.Authority, p.Account}},
-	} {
-		if _, err := db.Exec(q.sql, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-	r, err := Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "11" {
-		t.Fatalf("version %s", v)
-	}
-	b, err := r.GetBlue("blue1")
-	if err != nil || b.Pair.Account != p.Account || b.WildcardAuthority != "" || b.WildcardAccount != "" || b.OwnAuthority() || b.WildcardPair().Account != b.Pair.Account {
-		t.Fatalf("%+v %v", b, err)
-	}
-	if err := r.SetWildcardAccount("blue1", wcAuthority, wcAccount); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // Proves SPEC §6 ("The consumer's certificate"): the wildcard's account is set for a machine that exists, with an authority of two labels and an account address, is never an account another machine or the machine itself has, is a no-op when repeated, and replaces the one set when no wildcard is held.

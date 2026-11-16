@@ -1,14 +1,11 @@
 package registry
 
 import (
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/state"
 )
 
 var kRoute = &grant.Route{Path: "/api/", Methods: []string{"POST", "GET"}, MaxBody: 1024}
@@ -152,64 +149,5 @@ func TestAddKeyNameRefusals(t *testing.T) {
 	}
 	if n, err := r.GetName(door + ".apps.example.test"); err != nil || !n.Door {
 		t.Fatalf("%+v %v", n, err)
-	}
-}
-
-func TestMigrationFromVersion6KeepsNames(t *testing.T) {
-	// Proves SPEC §7: a version-6 registry file opens at the current version with every name kept.
-	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", filepath.Join(d.Path(), FileName)+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := newPair(t)
-	const ins = `INSERT INTO name(name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, block_first, block_last) VALUES(?,'blue1','static',?,'port',?,?,?,'active',?,100,0,0)`
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{schemaV1, nil},
-		{migrateV1toV2, nil},
-		{migrateV2toV3, nil},
-		{migrateV3toV4, nil},
-		{migrateV4toV5, nil},
-		{migrateV5toV6, nil},
-		{`INSERT INTO meta(key, value) VALUES('schema_version','6')`, nil},
-		{`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending) VALUES('red1','example.test','root@red.example.test',?,'1',0)`, []any{edKey(t)}},
-		{`INSERT INTO blue(name, red, portal_key, certificate_key, authority, account, formats) VALUES('blue1','red1',?,?,?,?,'1')`,
-			[]any{p.PortalKey, p.CertificateKey, p.Authority, p.Account}},
-		{ins, []any{"o.example.test", "open", "8080", nil, nil, 0}},
-		{ins, []any{"a.example.test", "link", "8081", "svc", 1001, 3}},
-		{ins, []any{"b.example.test", "link", "8082", nil, nil, 4}},
-	} {
-		if _, err := db.Exec(q.sql, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-	r, err := Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "11" {
-		t.Fatalf("version %s", v)
-	}
-	for _, c := range []struct {
-		name string
-		mode grant.Mode
-	}{{"o.example.test", grant.ModeOpen}, {"a.example.test", grant.ModeLink}, {"b.example.test", grant.ModeLink}} {
-		n, err := r.GetName(c.name)
-		if err != nil || n.Mode != c.mode || n.Route != nil ||
-			n.KeyMaxTTL != 0 || n.Door || n.Socket != "" || n.Dest.Kind != DestPort {
-			t.Fatalf("%s: %+v %v", c.name, n, err)
-		}
-	}
-	// A key name can be added beside a migrated one.
-	if err := r.AddNameWith("k.example.test", "blue1", NameOptions{Mode: grant.ModeKey, Socket: appSock, Route: kRoute}, 60); err != nil {
-		t.Fatal(err)
 	}
 }

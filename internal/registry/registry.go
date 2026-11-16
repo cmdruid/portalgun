@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 11
+const SchemaVersion = 12
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -82,6 +82,17 @@ var (
 	// ErrSchema: the file's schema version is not one this program knows, or
 	// the file is not a registry.
 	ErrSchema = errors.New("registry: unknown schema version")
+	// ErrSchemaOld: the file is of schema version 10 or 11, which only
+	// Upgrade opens.
+	ErrSchemaOld = errors.New("registry: schema of the previous version")
+	// ErrSchemaTooOld: the file is of a schema version below 10, which
+	// Upgrade does not take in one step.
+	ErrSchemaTooOld = errors.New("registry: schema too old to upgrade in one step")
+	// ErrUpgraded: Upgrade found the file at the current version already.
+	ErrUpgraded = errors.New("registry: already upgraded")
+	// ErrUnmapped: Upgrade found socket portals whose socket is an old name
+	// with no path given for it; Upgraded.Unmapped lists those names.
+	ErrUnmapped = errors.New("registry: socket names without a path")
 	// ErrStorage: the database failed. The cause is deliberately not kept.
 	ErrStorage = errors.New("registry: storage failure")
 )
@@ -92,7 +103,8 @@ func exists(rule string) error  { return fmt.Errorf("%w: %s", ErrExists, rule) }
 // isOurs reports whether err is one of this package's own errors.
 func isOurs(err error) bool {
 	for _, s := range []error{ErrNotFound, ErrExists, ErrInUse, ErrInvalid, ErrHeldBack,
-		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrStorage} {
+		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrSchemaOld, ErrSchemaTooOld, ErrUpgraded,
+		ErrUnmapped, ErrStorage} {
 		if errors.Is(err, s) {
 			return true
 		}
@@ -106,9 +118,10 @@ type Registry struct {
 	db *sql.DB
 }
 
-// schemaV1 is the version-1 schema text. A fresh file is created from it and
-// then migrated, so a fresh file and an upgraded one are the same.
-const schemaV1 = `
+// schema is the schema text of a fresh file at SchemaVersion. A file that
+// Upgrade takes from version 10 or 11 has the same tables, columns, indexes
+// and constraints.
+const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE red (
   name TEXT PRIMARY KEY,
@@ -123,7 +136,10 @@ CREATE TABLE red (
   push_detail TEXT NOT NULL DEFAULT '',
   push_stmt_serial INTEGER NOT NULL DEFAULT 0,
   push_stmt_hash TEXT NOT NULL DEFAULT '',
-  push_stmt_signed INTEGER NOT NULL DEFAULT 0
+  push_stmt_signed INTEGER NOT NULL DEFAULT 0,
+  added INTEGER NOT NULL DEFAULT 0,
+  name_servers TEXT NOT NULL DEFAULT '[]',
+  ds TEXT NOT NULL DEFAULT '[]'
 ) WITHOUT ROWID;
 CREATE TABLE blue (
   name TEXT PRIMARY KEY,
@@ -132,20 +148,12 @@ CREATE TABLE blue (
   certificate_key TEXT NOT NULL,
   authority TEXT NOT NULL,
   account TEXT NOT NULL,
-  formats TEXT NOT NULL
+  formats TEXT NOT NULL,
+  added INTEGER NOT NULL DEFAULT 0,
+  wildcard_authority TEXT NOT NULL DEFAULT '',
+  wildcard_account TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
-CREATE TABLE name (
-  name TEXT PRIMARY KEY,
-  blue TEXT NOT NULL REFERENCES blue(name),
-  kind TEXT NOT NULL,
-  mode TEXT NOT NULL,
-  port INTEGER NOT NULL,
-  account_name TEXT,
-  account_uid INTEGER,
-  state TEXT NOT NULL,
-  generation INTEGER NOT NULL,
-  added INTEGER NOT NULL
-) WITHOUT ROWID;
+CREATE TABLE name ` + nameTable + `
 CREATE TABLE history (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -177,85 +185,6 @@ CREATE TABLE action (
   at INTEGER NOT NULL,
   text TEXT NOT NULL
 );
-`
-
-// Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1 to 10 is
-// upgraded to version 11 in one transaction. It refuses with ErrSchema a file whose
-// schema version it does not know (including a higher one). The file is kept with a rollback journal,
-// full synchronisation, enforced foreign keys and a busy timeout of five
-// seconds.
-func Open(dir *state.Dir) (*Registry, error) {
-	if dir == nil {
-		return nil, invalid("no state directory")
-	}
-	path := filepath.Join(dir.Path(), FileName)
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, ErrStorage
-	}
-	if f.Close() != nil {
-		return nil, ErrStorage
-	}
-	u := url.URL{Scheme: "file", Path: path}
-	u.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(DELETE)&_pragma=synchronous(2)"
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return nil, ErrStorage
-	}
-	db.SetMaxOpenConns(1)
-	r := &Registry{db: db}
-	if err := r.do(true, initSchema); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return r, nil
-}
-
-func initSchema(t *tx) error {
-	var n int
-	if err := t.row(`SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
-		return ErrSchema // not a database at all
-	}
-	if n == 0 {
-		if _, err := t.exec(schemaV1); err != nil {
-			return err
-		}
-		return t.migrateFrom(1)
-	}
-	v, ok, err := t.meta("schema_version")
-	if err != nil || !ok {
-		return ErrSchema
-	}
-	switch v {
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9", "10":
-		from, _ := strconv.Atoi(v)
-		return t.migrateFrom(from)
-	case strconv.Itoa(SchemaVersion):
-		return nil
-	}
-	return ErrSchema
-}
-
-// migrateFrom takes a file of version from, 1 to 10, to the current version.
-func (t *tx) migrateFrom(from int) error {
-	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9, migrateV9toV10, migrateV10toV11}
-	for _, q := range steps[from-1:] {
-		if _, err := t.exec(q); err != nil {
-			return err
-		}
-	}
-	return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
-}
-
-// migrateV1toV2 takes a version-1 file to version 2. Rows that exist already
-// get the defaults: 0 for a time that was not recorded, an empty list for DNS
-// that was not recorded.
-const migrateV1toV2 = `
-ALTER TABLE red ADD COLUMN added INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE red ADD COLUMN name_servers TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE red ADD COLUMN ds TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE blue ADD COLUMN added INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE issued_grant (
   blue TEXT NOT NULL REFERENCES blue(name),
   hash TEXT NOT NULL,
@@ -287,118 +216,40 @@ CREATE TABLE check_memory (
   state_created INTEGER NOT NULL,
   at INTEGER NOT NULL
 ) WITHOUT ROWID;
-`
+` + credentialTable
 
-// migrateV2toV3 takes a version-2 file to version 3: the registry remembers,
-// for each name, the highest generation it ever gave it, in a table that the
-// removal of a name or of its machine does not touch. The generations of the
-// link names that exist seed the memory.
-const migrateV2toV3 = `
-CREATE TABLE name_generation (
+// nameTable is the table of names after its name: Upgrade creates it as
+// name_new and renames it. A row is a
+// static name, a machine's wildcard, or a fixed name under it (door set for
+// an unlisted portal). A destination is a kind and a value: a port as
+// decimal text, a socket's absolute path, or none for a wildcard. A name
+// whose mode has key has a route (path, methods as one text ascending and
+// comma-separated, largest body) and the longest life of its keys in
+// seconds, 0 for none.
+const nameTable = `(
   name TEXT PRIMARY KEY,
-  highest INTEGER NOT NULL
-) WITHOUT ROWID;
-INSERT INTO name_generation(name, highest) SELECT name, generation FROM name WHERE generation > 0;
-`
-
-// migrateV3toV4 takes a version-3 file to version 4: the registry remembers
-// which requests of a blue's account the admin dismissed, by machine and
-// identifier.
-const migrateV3toV4 = `
-CREATE TABLE dismissed_request (
   blue TEXT NOT NULL REFERENCES blue(name),
-  id TEXT NOT NULL,
-  at INTEGER NOT NULL,
-  PRIMARY KEY (blue, id)
-) WITHOUT ROWID;
-`
+  kind TEXT NOT NULL CHECK (kind IN ('static', 'wildcard', 'fixed')),
+  mode TEXT NOT NULL,
+  dest_kind TEXT NOT NULL,
+  dest_value TEXT NOT NULL,
+  state TEXT NOT NULL,
+  added INTEGER NOT NULL,
+  route_path TEXT NOT NULL,
+  route_methods TEXT NOT NULL,
+  route_max_body INTEGER NOT NULL,
+  key_max_ttl INTEGER NOT NULL,
+  door INTEGER NOT NULL
+) WITHOUT ROWID;`
 
-// migrateV4toV5 takes a version-4 file to version 5: the registry remembers
-// every request of a blue's account that the admin has seen, by machine
-// and identifier, with the hash of its content and whether `requests`
-// showed it.
-const migrateV4toV5 = `
-CREATE TABLE seen_request (
-  blue TEXT NOT NULL REFERENCES blue(name),
-  id TEXT NOT NULL,
-  hash TEXT NOT NULL,
-  listed INTEGER NOT NULL,
-  at INTEGER NOT NULL,
-  PRIMARY KEY (blue, id)
-) WITHOUT ROWID;
-`
-
-// migrateV5toV6 takes a version-5 file to version 6: a name's destination is
-// a kind and a value (a port, for now, so that a Unix socket later needs no
-// new column), and a wildcard has a port block for its random names. Names
-// that exist are static names, each with the port it had.
-const migrateV5toV6 = `
-ALTER TABLE name ADD COLUMN dest_kind TEXT NOT NULL DEFAULT 'port';
-ALTER TABLE name ADD COLUMN dest_value TEXT NOT NULL DEFAULT '';
-UPDATE name SET dest_value = CAST(port AS TEXT);
-ALTER TABLE name DROP COLUMN port;
-ALTER TABLE name ADD COLUMN block_first INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE name ADD COLUMN block_last INTEGER NOT NULL DEFAULT 0;
-`
-
-// migrateV6toV7 takes a version-6 file to version 7: a name's mode may be any
-// of the four (link, key, link,key beside open), its destination may be a
-// socket (the value is the socket's name), and a name that has keys has a
-// route (path, methods as one text ascending and comma-separated, largest
-// body), a longest life of its keys in seconds, a key generation, and a mark
-// if it is a door. The memory of the highest generation ever given to a name
-// holds the highest key generation too, so none is used twice. Names that
-// exist have no key.
-const migrateV6toV7 = `
-ALTER TABLE name ADD COLUMN route_path TEXT NOT NULL DEFAULT '';
-ALTER TABLE name ADD COLUMN route_methods TEXT NOT NULL DEFAULT '';
-ALTER TABLE name ADD COLUMN route_max_body INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE name ADD COLUMN key_max_ttl INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE name ADD COLUMN door INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE name ADD COLUMN key_generation INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE name_generation ADD COLUMN highest_key INTEGER NOT NULL DEFAULT 0;
-`
-
-// migrateV7toV8 takes a version-7 file to version 8: a blue's wildcard
-// may be issued by an authority of its own under an account of its own, each
-// recorded beside the machine's first pair. Both are empty until set, and an
-// empty one means the wildcard uses the machine's own authority and account.
-const migrateV7toV8 = `
-ALTER TABLE blue ADD COLUMN wildcard_authority TEXT NOT NULL DEFAULT '';
-ALTER TABLE blue ADD COLUMN wildcard_account TEXT NOT NULL DEFAULT '';
-`
-
-// migrateV8toV9 takes a version-8 file to version 9: an unlisted portal (a
-// fixed row with door set) always has an account of its own. One that has
-// none takes the account, by name and number, of the wildcard row of its
-// machine. Nothing else changes.
-const migrateV8toV9 = `
-UPDATE name SET
-  account_name = (SELECT w.account_name FROM name w WHERE w.blue = name.blue AND w.kind = 'wildcard'),
-  account_uid = (SELECT w.account_uid FROM name w WHERE w.blue = name.blue AND w.kind = 'wildcard')
-WHERE kind = 'fixed' AND door = 1 AND account_name IS NULL;
-`
-
-// migrateV9toV10 takes a version-9 file to version 10: an unlisted portal
-// records the identifier of the request it was made from, empty for every
-// other row. A machine has at most one row for each identifier. The memory
-// of a machine's requests marks each one that was approved, and keeps the
-// mark after the portal it made is closed; no request remembered before is
-// marked.
-const migrateV9toV10 = `
-ALTER TABLE name ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
-CREATE UNIQUE INDEX name_request ON name(blue, request_id) WHERE request_id <> '';
-ALTER TABLE seen_request ADD COLUMN approved INTEGER NOT NULL DEFAULT 0;
-`
-
-// migrateV10toV11 takes a version-10 file to version 11: the keys and links
-// of each portal, made on the admin host (SPEC §6, "Proposed for phase N").
-// A row holds a credential's identifier, its kind, the tagged hash of its
-// secret (never the secret), when it was made, its expiry (0 for a key that
-// has none) and its payload; a link also its uses, the life of each session,
-// its idle time and since, the serial of the grant that first listed it (0
-// until one has). A row goes with its portal. Nothing else changes.
-const migrateV10toV11 = `
+// credentialTable holds the keys and links of each portal, made on the admin
+// host (SPEC §6, "Proposed for phase N"). A row holds a credential's
+// identifier, its kind, the tagged hash of its secret (never the secret),
+// when it was made, its expiry (0 for a key that has none) and its payload; a
+// link also its uses, the life of each session, its idle time and since, the
+// serial of the grant that first listed it (0 until one has). A row goes
+// with its portal.
+const credentialTable = `
 CREATE TABLE credential (
   id TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES name(name) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('key','link')), hash TEXT NOT NULL UNIQUE,
@@ -407,6 +258,83 @@ CREATE TABLE credential (
   session INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 CREATE INDEX credential_name ON credential(name);
 `
+
+// openDB opens the registry file at path, on one connection, with a
+// rollback journal, full synchronisation, enforced foreign keys and a busy
+// timeout of five seconds.
+func openDB(path string) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: path}
+	u.RawQuery = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(DELETE)&_pragma=synchronous(2)"
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, ErrStorage
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+// Open opens the registry file in dir, creating it, with mode 0600 and the
+// current schema, if dir has none. It never changes the schema of a file
+// that exists: a file of version 10 or 11 is refused with ErrSchemaOld (only
+// Upgrade takes it), one of version 1 to 9 with ErrSchemaTooOld, and a file
+// of any other version, a higher one included, or one that is not a
+// registry, with ErrSchema.
+func Open(dir *state.Dir) (*Registry, error) {
+	if dir == nil {
+		return nil, invalid("no state directory")
+	}
+	path := filepath.Join(dir.Path(), FileName)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, ErrStorage
+	}
+	if f.Close() != nil {
+		return nil, ErrStorage
+	}
+	db, err := openDB(path)
+	if err != nil {
+		return nil, err
+	}
+	r := &Registry{db: db}
+	if err := r.do(true, initSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+func initSchema(t *tx) error {
+	var n int
+	if err := t.row(`SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
+		return ErrSchema // not a database at all
+	}
+	if n == 0 {
+		if _, err := t.exec(schema); err != nil {
+			return err
+		}
+		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
+	}
+	v, ok, err := t.meta("schema_version")
+	if err != nil || !ok {
+		return ErrSchema
+	}
+	return judgeVersion(v)
+}
+
+// judgeVersion is the rule of a file's schema version for Open: nil for
+// the current one, ErrSchemaOld for one Upgrade takes, ErrSchemaTooOld for
+// an older one, ErrSchema for any other text.
+func judgeVersion(v string) error {
+	switch v {
+	case strconv.Itoa(SchemaVersion):
+		return nil
+	case "10", "11":
+		return ErrSchemaOld
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		return ErrSchemaTooOld
+	}
+	return ErrSchema
+}
 
 // Close closes the file.
 func (r *Registry) Close() error {

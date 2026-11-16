@@ -1,13 +1,10 @@
 package registry
 
 import (
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/state"
 )
 
 const wName = "*.apps.example.test"
@@ -215,55 +212,6 @@ func TestPendingWildcardRemovalLeavesNoHold(t *testing.T) {
 		t.Fatal("a wildcard that was only pending is not held back")
 	}
 	if err := r.AddWildcard(wName, "blue2", 12); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestMigrationFromVersion5KeepsNames(t *testing.T) {
-	// Proves SPEC §7: a version-5 registry file opens at the current version, each name's port kept as a destination of kind port, and can then hold a wildcard.
-	d, err := state.Open(filepath.Join(t.TempDir(), "admin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", filepath.Join(d.Path(), FileName)+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := newPair(t)
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{schemaV1, nil},
-		{migrateV1toV2, nil},
-		{migrateV2toV3, nil},
-		{migrateV3toV4, nil},
-		{migrateV4toV5, nil},
-		{`INSERT INTO meta(key, value) VALUES('schema_version','5')`, nil},
-		{`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending) VALUES('red1','example.test','root@red.example.test',?,'1',0)`, []any{edKey(t)}},
-		{`INSERT INTO blue(name, red, portal_key, certificate_key, authority, account, formats) VALUES('blue1','red1',?,?,?,?,'1')`,
-			[]any{p.PortalKey, p.CertificateKey, p.Authority, p.Account}},
-		{`INSERT INTO name(name, blue, kind, mode, port, account_name, account_uid, state, generation, added) VALUES('a.example.test','blue1','static','link',8080,'svc',1001,'active',3,100)`, nil},
-	} {
-		if _, err := db.Exec(q.sql, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-	r, err := Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "11" {
-		t.Fatalf("version %s", v)
-	}
-	n, err := r.GetName("a.example.test")
-	if err != nil || n.Kind != KindStatic || n.Port != 8080 || n.Dest != (Dest{Kind: DestPort, Value: "8080"}) ||
-		n.State != StateActive {
-		t.Fatalf("%+v %v", n, err)
-	}
-	if err := r.AddWildcard(wName, "blue1", 200); err != nil {
 		t.Fatal(err)
 	}
 }
