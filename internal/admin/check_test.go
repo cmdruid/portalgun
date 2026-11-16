@@ -85,13 +85,9 @@ func (w *world) addBlueKey(name string) *blueKey {
 	}
 	fp := make([]byte, 32)
 	rand.Read(fp)
-	formats := w.pairFormats
-	if formats == nil {
-		formats = []int{1}
-	}
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: w.nextAccount(), Formats: formats,
+		Authority: testAuthority, Account: w.nextAccount(), Formats: []int{pairing.GrantFormat},
 	}
 	text, err := p.Encode()
 	if err != nil {
@@ -176,7 +172,7 @@ func (w *world) report(b *blueKey, mut func(r *grant.Report)) grant.Report {
 		Format: grant.Format, PortalKey: b.pub.String(), Time: w.nowUnix(), StateCreated: testStateCreated,
 		Grant: &g, Statement: &s,
 		Certificates: []grant.Certificate{},
-		Links:        []grant.LinkUse{}, Requests: []grant.Request{}, Served: []grant.Served{},
+		Links:        []grant.LinkUse{}, Served: []grant.Served{},
 	}
 	if b.name == "b1" {
 		rep.Certificates = []grant.Certificate{{Name: "app.example.test", NotAfter: w.nowUnix() + 30*86400}}
@@ -264,16 +260,16 @@ func TestCheckHealthy(t *testing.T) {
 	w.wantCheck()
 }
 
-// Proves SPEC §4: a grant red withholds is found when the machine's report, made more than ten minutes after a newer grant was signed, still holds the older one.
+// Proves SPEC §4: a grant red withholds is found when the machine's report, more than an hour after a newer grant was signed, still holds the older one.
 func TestCheckWithheldGrant(t *testing.T) {
 	for _, row := range []struct {
 		wait time.Duration
 		want []string
 	}{
-		// Proves SPEC §9: at 11 minutes the machine has not taken its newest grant.
-		{11 * time.Minute, []string{"machine b1: has not taken its newest grant"}},
-		// Proves SPEC §9: at 9 minutes the machine is not held to it.
-		{9 * time.Minute, nil},
+		// Proves SPEC §6 ("Proposed for phase N", N-42): an hour and a minute after the push the machine has not taken its newest grant, and check exits non-zero.
+		{61 * time.Minute, []string{"machine b1: has not taken its newest grant"}},
+		// Proves SPEC §6 ("Proposed for phase N", N-42): at 59 minutes the machine is not held to it.
+		{59 * time.Minute, nil},
 	} {
 		t.Run(row.wait.String(), func(t *testing.T) {
 			w := newWorld(t)
@@ -459,7 +455,10 @@ func TestCheckReportRules(t *testing.T) {
 			w.clk.Advance(16 * day)
 			w.refresh("b1", nil)
 			w.refresh("b2", nil)
-		}, []string{"machine b1: its grant is past half its life", "machine b2: its grant is past half its life"}},
+		}, []string{"machine b1: no grant has been signed for it for more than 26 hours; is portalgun-push.timer running?",
+			"machine b1: its grant is past half its life",
+			"machine b2: no grant has been signed for it for more than 26 hours; is portalgun-push.timer running?",
+			"machine b2: its grant is past half its life"}},
 		// Proves SPEC §9: a certificate with less than two days left is a finding.
 		{"certificate near expiry", func(w *world) {
 			w.refresh("b1", func(r *grant.Report) { r.Certificates[0].NotAfter = r.Time + 100_000 })
@@ -521,7 +520,7 @@ func TestCheckReportRules(t *testing.T) {
 		{"left out", func(w *world) {
 			w.far.pushFn = func(file []byte) ([]byte, error) {
 				a := push.Answer{
-					Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
+					Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
 					LeftOut: []push.LeftOut{{Index: 0, Reason: push.GrantSignature}},
 				}
 				return a.Marshal()
@@ -663,8 +662,8 @@ func TestStatusServed(t *testing.T) {
 	w := newWorld(t)
 	w.refresh("b1", func(r *grant.Report) {
 		r.Served = []grant.Served{
-			{Name: "a.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 8080}},
-			{Name: "b.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 9090}},
+			{Name: "a.example.test", Port: 8080},
+			{Name: "b.example.test", Port: 9090},
 		}
 	})
 	r := w.run("status")

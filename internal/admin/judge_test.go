@@ -149,40 +149,52 @@ func TestJudgeFindings(t *testing.T) {
 			f.Reds[0].Statements = nil
 			f.Reds[0].Blues[0].Report.Grant.Hash = "other"
 		}, nil},
-		// Proves SPEC §9: a grant issued but not the newest, in a report made more than ten minutes after the newest was signed, is a finding.
-		{"older grant, 601 s", func(f *checkFacts) { olderGrant(f, 601) },
+		// Proves SPEC §6 ("Proposed for phase N", N-42): a machine whose newest report holds a grant issued but not the newest, more than an hour after the newest was signed, has not taken it.
+		{"older grant, 3601 s", func(f *checkFacts) { olderGrant(f, 3601) },
 			[]string{"machine b1: has not taken its newest grant"}},
-		// Proves SPEC §9: a report made within ten minutes of the newest grant's signing is not held against the machine.
-		{"older grant, 600 s", func(f *checkFacts) { olderGrant(f, 600) }, nil},
+		// Proves SPEC §6 ("Proposed for phase N", N-42): within the hour after the newest grant's signing it is not held against the machine.
+		{"older grant, 3600 s", func(f *checkFacts) { olderGrant(f, 3600) }, nil},
+		// Proves SPEC §6 ("Proposed for phase N", N-42): the hour is counted by the admin's clock, not by the report's time: a machine that stopped reporting before the newest grant has not taken it.
+		{"older grant, report made before it", func(f *checkFacts) {
+			olderGrant(f, 3601)
+			f.Reds[0].Blues[0].Report.Time = f.Reds[0].Blues[0].Issued[0].Signed - 60
+		}, []string{"machine b1: has not taken its newest grant"}},
 		// Proves SPEC §9: a report that holds no grant is judged against the newest grant the same way.
 		{"no grant held", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Report.Grant = nil
-			f.Reds[0].Blues[0].Issued[0].Signed = jNow - 2000
-			f.Reds[0].Blues[0].Report.Time = jNow - 2000 + 601
+			f.Reds[0].Blues[0].Issued[0].Signed = jNow - 3601
 		},
 			[]string{"machine b1: has not taken its newest grant"}},
+		// Proves SPEC §6 ("Proposed for phase N", N-42): a machine whose newest grant was signed more than 26 hours ago is a finding of its own.
+		{"no grant signed for 26 hours", func(f *checkFacts) {
+			f.Reds[0].Blues[0].Issued[0].Signed = jNow - 26*3600 - 1
+		}, []string{"machine b1: no grant has been signed for it for more than 26 hours; is portalgun-push.timer running?"}},
+		// Proves SPEC §6 ("Proposed for phase N", N-42): a grant signed exactly 26 hours ago is not.
+		{"a grant signed 26 hours ago", func(f *checkFacts) {
+			f.Reds[0].Blues[0].Issued[0].Signed = jNow - 26*3600
+		}, nil},
 		// Proves SPEC §9: a statement the registry never issued is a finding.
 		{"statement never issued", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Statement.Hash = "other" },
 			[]string{"machine b1: holds a tunnel statement the registry never issued"}},
-		// Proves SPEC §9: a statement issued but not the newest is judged by the same ten minutes.
+		// Proves SPEC §6 ("Proposed for phase N", N-42): a statement issued but not the newest is judged by the same hour.
 		{"older statement", func(f *checkFacts) {
 			f.Reds[0].Statements = []registry.Issued{
-				{Held: grant.Held{Serial: 9, Hash: "newer"}, Signed: jNow - 700, Expires: jNow + jLife},
+				{Held: grant.Held{Serial: 9, Hash: "newer"}, Signed: jNow - 3601, Expires: jNow + jLife},
 				{Held: grant.Held{Serial: 6, Hash: "statement-hash"}, Signed: jNow - 5000, Expires: jNow + jLife},
 			}
 		}, []string{"machine b1: has not taken its newest tunnel statement"}},
 		// Proves SPEC §9: a report that holds no statement is judged against the newest.
 		{"no statement held", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Report.Statement = nil
-			f.Reds[0].Statements[0].Signed = jNow - 2000
-			f.Reds[0].Blues[0].Report.Time = jNow - 2000 + 601
+			f.Reds[0].Statements[0].Signed = jNow - 3601
 		},
 			[]string{"machine b1: has not taken its newest tunnel statement"}},
 		// Proves SPEC §9: a grant past half its life is a finding.
 		{"half life", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Issued[0].Signed = jNow - jLife/2 - 1
 			f.Reds[0].Blues[0].Issued[0].Expires = jNow + jLife/2 - 1
-		}, []string{"machine b1: its grant is past half its life"}},
+		}, []string{"machine b1: no grant has been signed for it for more than 26 hours; is portalgun-push.timer running?",
+			"machine b1: its grant is past half its life"}},
 		// Proves SPEC §9: a rise in the count of refusals is a finding.
 		{"refusals rose", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Counts.GrantsRefused = 1 },
 			[]string{"machine b1: counts have risen since the last check: refusals"}},
@@ -315,13 +327,13 @@ func TestJudgeFindings(t *testing.T) {
 	}
 }
 
-// olderGrant makes the grant the report holds an older one than the newest, and
-// the report dated secs after the newest was signed.
+// olderGrant makes the grant the report holds an older one than the newest,
+// which was signed secs before the admin's clock; the report is made now.
 func olderGrant(f *checkFacts, secs int64) {
 	b := &f.Reds[0].Blues[0]
-	newest := registry.Issued{Held: grant.Held{Serial: 9, Hash: "newest"}, Signed: jNow - 1000, Expires: jNow - 1000 + jLife}
+	newest := registry.Issued{Held: grant.Held{Serial: 9, Hash: "newest"}, Signed: jNow - secs, Expires: jNow - secs + jLife}
 	b.Issued = []registry.Issued{newest, b.Issued[0]}
-	b.Report.Time = newest.Signed + secs
+	b.Report.Time = jNow
 }
 
 // Proves SPEC §9: text from outside is cut to 200 characters, stripped of everything but printable ASCII and put in brackets after the word reported.

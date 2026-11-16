@@ -70,30 +70,6 @@ func sinceAt(since, serial int64) int64 {
 	return since
 }
 
-// listed returns the names of act that a grant lists entries for: its
-// static and fixed names.
-func listed(act []registry.Name) map[string]bool {
-	out := map[string]bool{}
-	for _, n := range act {
-		if n.Kind != registry.KindWildcard {
-			out[n.Name] = true
-		}
-	}
-	return out
-}
-
-// listsCredentials reports whether a grant of the active names act, signed
-// at now, lists any of creds.
-func listsCredentials(act []registry.Name, creds []registry.Credential, now int64) bool {
-	in := listed(act)
-	for _, c := range creds {
-		if in[c.Name] && !pruned(c, now) {
-			return true
-		}
-	}
-	return false
-}
-
 // grantPlan is one machine's grant as a signing makes it, measured, and what
 // that signing does to the machine's credentials: the links it lists (each
 // keeps the grant's serial as its since if it had none) and the credentials
@@ -104,27 +80,23 @@ type grantPlan struct {
 }
 
 // planGrant makes machine b's grant from its active names act and the
-// credentials of its portals creds, in format format, for the gateway's
+// credentials of its portals creds, in grant.Format, for the gateway's
 // tunnel name, with serial serial, signed at now and expiring at expires,
 // and measures it: its payload in the one accepted spelling, which is what
-// is signed. A grant in format 2 is good for credentials until
-// grant.CredentialsUntil. A credential of a portal the grant does not list
+// is signed. Its credentials are good until grant.CredentialsUntil (N-3),
+// whether it lists any or not. A credential of a portal the grant does not list
 // is left as it is. It returns the refusal instead when the grant would be
 // larger than grant.MaxGrant, would not be valid, or would list a link that
 // expires more than grant.CredentialWindow after now. It is pure.
-func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential, format int, tunnel string, serial, now, expires int64) (grantPlan, string) {
+func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential, tunnel string, serial, now, expires int64) (grantPlan, string) {
 	entries, wildcard := grantEntries(act)
 	g := grant.Grant{
-		Format: format, OldestFormat: grant.OldestFormat,
-		Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
-		Serial: serial, Signed: now, Expires: expires,
+		Format: grant.Format, Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
+		Serial: serial, Signed: now, Expires: expires, CredentialsUntil: grant.CredentialsUntil(now, expires),
 		Wildcard: wildcard, Entries: entries,
 	}
 	if wildcard != "" && b.OwnAuthority() {
 		g.WildcardIssuer = b.WildcardAccount
-	}
-	if format == grant.NewestFormat {
-		g.CredentialsUntil = grant.CredentialsUntil(now, expires)
 	}
 	at := map[string]int{}
 	for i, e := range g.Entries {
@@ -157,10 +129,7 @@ func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential
 		slices.SortFunc(e.Keys, func(a, b grant.Key) int { return strings.Compare(a.ID, b.ID) })
 		slices.SortFunc(e.Links, func(a, b grant.Link) int { return strings.Compare(a.ID, b.ID) })
 	}
-	if g.LowestFormat() != format {
-		return grantPlan{}, msgGrantInvalid
-	}
-	payload, err := g.MarshalAs(format)
+	payload, err := g.Marshal()
 	switch {
 	case errors.Is(err, grant.ErrSize):
 		return grantPlan{}, msgGrantSize
@@ -484,7 +453,7 @@ func (r *runner) roomFor(b registry.Blue, c registry.Credential, k credKind) (st
 		return "", err
 	}
 	now := r.now()
-	_, why := planGrant(b, act, append(creds, c), grant.NewestFormat, "tunnel."+red.Zone,
+	_, why := planGrant(b, act, append(creds, c), "tunnel."+red.Zone,
 		grant.NextSerial(sg.LastSerial, now), now, now+lifetime)
 	return why, nil
 }

@@ -69,7 +69,7 @@ func TestNameAddKeyFlags(t *testing.T) {
 	f.must(0, "verify", "k.example.test")
 	e := f.pushedEntry("k.example.test")
 	if e.Mode != grant.ModeKey || e.Socket != "/run/app/app.sock" || e.Port != 0 ||
-		e.KeyMaxTTL != 90*86400 || e.Door || e.Route == nil || e.Route.Path != "/api/" ||
+		e.Unlisted || e.Route == nil || e.Route.Path != "/api/" ||
 		!slices.Equal(e.Route.Methods, []string{"GET", "POST"}) || e.Route.MaxBody != 2048 {
 		t.Fatalf("%+v %+v", e, e.Route)
 	}
@@ -88,7 +88,7 @@ func TestNameAddKeyFlags(t *testing.T) {
 	f.res.caa["lk.example.test"] = f.res.caa["k.example.test"]
 	f.must(0, "verify", "lk.example.test")
 	e = f.pushedEntry("lk.example.test")
-	if e.Mode != grant.ModeLinkKey || e.Port != 8082 || e.KeyMaxTTL != 0 ||
+	if e.Mode != grant.ModeLinkKey || e.Port != 8082 ||
 		e.Route == nil || e.Route.MaxBody != 1<<20 {
 		t.Fatalf("%+v %+v", e, e.Route)
 	}
@@ -273,10 +273,10 @@ func TestNameAddDoor(t *testing.T) {
 		t.Fatal("two doors have one name")
 	}
 	e := f.pushedEntry(got[0])
-	if e.Kind != grant.KindFixed || !e.Door || e.Mode != grant.ModeLink || e.Port != 8080 {
+	if e.Kind != grant.KindFixed || !e.Unlisted || e.Mode != grant.ModeLink || e.Port != 8080 {
 		t.Fatalf("%+v", e)
 	}
-	if e := f.pushedEntry(got[1]); !e.Door || e.Mode != grant.ModeLink {
+	if e := f.pushedEntry(got[1]); !e.Unlisted || e.Mode != grant.ModeLink {
 		t.Fatalf("%+v", e)
 	}
 	if l := f.must(0, "list").out; !strings.Contains(l, got[0]+"\tb1\tlink\tport 8080\tactive\tunlisted\n") {
@@ -293,8 +293,8 @@ func TestStatusSocket(t *testing.T) {
 	w := newWorld(t)
 	w.refresh("b1", func(r *grant.Report) {
 		r.Served = []grant.Served{
-			{Name: "a.example.test", To: grant.Destination{Kind: grant.DestSocket, Socket: "/run/app/app.sock"}, Path: grant.WordOwnedByBlue, Connect: grant.WordOwnedByBlue},
-			{Name: "b.example.test", To: grant.Destination{Kind: grant.DestPort, Port: 9090}},
+			{Name: "a.example.test", Socket: "/run/app/app.sock", Path: grant.WordOwnedByBlue, Connect: grant.WordOwnedByBlue},
+			{Name: "b.example.test", Port: 9090},
 		}
 	})
 	r := w.run("status")

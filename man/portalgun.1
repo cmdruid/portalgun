@@ -803,55 +803,27 @@ It says what that means and goes on only when the words
 are typed on standard input.
 Otherwise it signs and sends nothing and exits with status 1.
 .SS Grant formats
-Each grant is written in the lowest format that can carry it.
-Format 1 is what every machine and gateway reads.
-Format 2 is needed when a machine's grant lists a key or a link.
-The admin learns that a gateway reads format 2 from its answer to a push it
-accepted, and that a machine does from a report in format 2, which
-.B status
-and
-.B check
-keep when the gateway passes one on; until then a machine reads what its
-pairing string said.
-Upgrade the gateway first, with
-.BR "gateway upgrade" ,
-and push; then the machine, and run
-.BR status ,
-which keeps the machine's new report.
-.B open
-and
-.B push
-do not read reports back.
-A command that would make a grant need a format that the machine or the
-gateway does not read is refused, and changes nothing:
-.RS
-.B refused: the gateway does not read this yet; \c
-.B upgrade it with portalgun gateway upgrade, then run portalgun push
-.br
-.B refused: portal\-blue on \fImachine\fB does not read this yet: \c
-.B upgrade it, then run portalgun status
-.RE
-If a grant already needs format 2 and the gateway's last answer does not
-show that it reads it (its host was replaced, or it was upgraded since),
-.B push
-first asks the gateway, by sending it something that is not a pushed file,
-which every gateway refuses, stating the formats it reads; nothing is signed
-for that.
-If a grant still needs a format that the machine or the gateway does not
-read (a program put back to an older version), the whole push is refused and
-nothing is signed, so the gateway keeps the file it has.
+Every grant, tunnel statement, pushed file and report is written in format 3,
+and each program reads format 3 alone.
+A program of an earlier version refuses what this one writes, and this one
+refuses what an earlier one wrote: nothing is translated.
+After
 .B gateway upgrade
-warns, before it goes on, of each machine whose grant is in format 2:
-an older
-.B portal\-red
-cannot read it, and installing one closes that machine's tunnel.
+the gateway holds no tunnel statement and serves nothing (it keeps the file
+an earlier version pushed, and does not load it), so the push right after an
+upgrade is
+.BR "push \-\-take\-over" .
+A machine of an earlier version refuses the new tunnel statement and serves
+nothing until it is upgraded; upgraded, it ignores the grant it stored
+before and serves again once it receives a grant of format 3.
 .SS Watching
 .TP
 .B status [\fIgateway\fB]
 Reads back from the gateway what each machine last reported and prints it:
 whether the gateway says the machine is connected and when it last was, the
 newest report's times, which grant and tunnel statement the machine holds and
-whether the registry issued them, the counts of refusals, displacements and
+whether the registry issued them (with the serial of the newest it issued
+when the machine holds another or none), the counts of refusals, displacements and
 alarms, each certificate's expiry, each portal the machine serves with its
 destination, written
 .BI "port " N
@@ -874,6 +846,10 @@ Prints one line for each thing that needs attention, or
 .B nothing needs attention
 and exits with status 0.
 It looks at pushes that are pending or refused, grants past half their life,
+a machine whose newest grant was signed more than 26 hours ago (is
+.I portalgun\-push.timer
+running?), a machine that has not taken its newest grant or tunnel statement
+an hour after it was signed,
 reports that are missing, old or not the machine's, machines that have been
 disconnected for more than three days, certificates near their end, and the
 DNS records of the zone and of each active portal.

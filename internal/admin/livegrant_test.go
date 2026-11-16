@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -13,7 +14,7 @@ import (
 
 // addBlueSeeded adds machine name with a machine key made from seed and a
 // certificate key of seed's bytes, so that its grant is the same in every run.
-func (f *fixture) addBlueSeeded(name string, seed byte, formats []int) signed.Signer {
+func (f *fixture) addBlueSeeded(name string, seed byte) signed.Signer {
 	f.t.Helper()
 	sd := make([]byte, ed25519.SeedSize)
 	for i := range sd {
@@ -29,7 +30,7 @@ func (f *fixture) addBlueSeeded(name string, seed byte, formats []int) signed.Si
 	}
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: f.nextAccount(), Formats: formats,
+		Authority: testAuthority, Account: f.nextAccount(), Formats: []int{pairing.GrantFormat},
 	}
 	text, err := p.Encode()
 	if err != nil {
@@ -48,7 +49,7 @@ func liveShape(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.initRed(nil)
-	f.addBlueSeeded("b1", 7, []int{1})
+	f.addBlueSeeded("b1", 7)
 	f.rng = newPCG(1)
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
@@ -78,10 +79,25 @@ func (f *fixture) pushedPayload(blue string) []byte {
 	return nil
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a grant that lists no credential is written in format 1, in one fixed spelling for the same registry.
-func TestGrantOfTheLiveShapeIsUnchanged(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase N", V-10): the grant of the live
+// shape is written in format 3, in one fixed spelling for the same registry,
+// and its wildcard and issuer are byte for byte those the phase-M grant
+// carried (as testdata/grant-live-shape-phase-m.golden holds it, written by
+// that version), so that the machine orders no new certificate.
+func TestGrantOfTheLiveShape(t *testing.T) {
 	f := liveShape(t)
 	got := f.pushedPayload("b1")
+	old, err := os.ReadFile(filepath.Join("testdata", "grant-live-shape-phase-m.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wild = `"wildcard":"apps","wildcard_issuer":"https://ca2.example.test/acct/901","entries":`
+	if !strings.Contains(string(old), wild) || !strings.Contains(string(got), wild) {
+		t.Fatalf("the wildcard and its issuer are not the phase-M grant's:\n%s", got)
+	}
+	if !strings.HasPrefix(string(got), `{"format":3,"portal":"b1",`) {
+		t.Fatalf("not format 3: %s", got)
+	}
 	path := filepath.Join("testdata", "grant-live-shape.golden")
 	if os.Getenv("PORTALGUN_WRITE_GOLDEN") == "1" {
 		if err := os.WriteFile(path, got, 0o644); err != nil {

@@ -263,7 +263,7 @@ func TestLeftOutReported(t *testing.T) {
 	f.addBlue("b2")
 	f.tr.inner = transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
 		a := push.Answer{
-			Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
+			Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
 			LeftOut: []push.LeftOut{{Index: 1, Reason: push.GrantNameHeld}},
 		}
 		return a.Marshal()
@@ -285,13 +285,18 @@ func TestJudge(t *testing.T) {
 	file := []byte("the file")
 	stmt := push.FileHash([]byte("the file's statement"))
 	answer := func(mut func(a *push.Answer)) []byte {
-		a := push.Answer{Format: push.Format, Formats: []int{1}, File: push.FileHash(file), Result: push.Accepted, Held: stmt, LeftOut: []push.LeftOut{}}
+		a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmt, LeftOut: []push.LeftOut{}}
 		mut(&a)
 		b, err := a.Marshal()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return b
+	}
+	// oldRed is answer as a red of phase M writes it: it states the grant
+	// formats [1,2].
+	oldRed := func(mut func(a *push.Answer)) []byte {
+		return []byte(strings.Replace(string(answer(mut)), `"formats":[3]`, `"formats":[1,2]`, 1))
 	}
 	rows := []struct {
 		name  string
@@ -309,12 +314,10 @@ func TestJudge(t *testing.T) {
 		{"index in range", answer(func(a *push.Answer) { a.LeftOut = []push.LeftOut{{Index: 1, Reason: push.GrantOther}} }), nil, registry.OutcomeAccepted},
 		// Proves SPEC §9: a refusal carries its reason word.
 		{"refused", answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, registry.OutcomeRefused},
-		// Proves SPEC §9: an accepted answer whose stated formats leave out the format of the file it accepted is contradictory, and so no answer.
-		{"accepted, formats without the file's", answer(func(a *push.Answer) { a.Formats = []int{2, 3} }), nil, registry.OutcomeNoAnswer},
-		// Proves SPEC §9: an accepted answer whose stated formats include the file's, with another, is accepted.
-		{"accepted, formats with the file's", answer(func(a *push.Answer) { a.Formats = []int{1, 2} }), nil, registry.OutcomeAccepted},
-		// Proves SPEC §9: a refusal is a refusal whatever formats it states.
-		{"refused, other formats", answer(func(a *push.Answer) { a.Formats, a.Result, a.Reason = []int{2}, push.Refused, push.ReasonFormat }), nil, registry.OutcomeRefused},
+		// Proves SPEC §6 ("Proposed for phase N"): an answer of a red of phase M, stating the formats [1,2], is not read: an acceptance is no answer.
+		{"accepted by an old red", oldRed(func(a *push.Answer) {}), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §6 ("Proposed for phase N"): an old red's refusal of the file's format is no answer either; nothing it says is taken.
+		{"refused by an old red", oldRed(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonFormat }), nil, registry.OutcomeNoAnswer},
 		// Proves SPEC §9: an answer about another file is no answer.
 		{"other file", answer(func(a *push.Answer) { a.File = push.FileHash([]byte("x")) }), nil, registry.OutcomeNoAnswer},
 		// Proves SPEC §9: bytes that are no answer are no answer.
@@ -326,17 +329,17 @@ func TestJudge(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			if got := judge(file, row.reply, row.err, []int{1, 1}, stmt).Outcome; got != row.want {
+			if got := judge(file, row.reply, row.err, 2, stmt).Outcome; got != row.want {
 				t.Fatalf("got %s want %s", got, row.want)
 			}
 		})
 	}
-	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, []int{1, 1}, stmt); v.Detail != "busy" {
+	if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, 2, stmt); v.Detail != "busy" {
 		t.Fatalf("detail %q", v.Detail)
 	}
 	// Proves SPEC §10: the admin shows red's words for a file that is expired, dated ahead, older, too long-lived, or that names another statement than red holds.
 	for _, word := range []string{push.ReasonExpired, push.ReasonFuture, push.ReasonOlder, push.ReasonLifetime, push.ReasonHeldDiffers} {
-		if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, word }), nil, []int{1, 1}, stmt); v.Detail != word || v.Outcome != registry.OutcomeRefused {
+		if v := judge(file, answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, word }), nil, 2, stmt); v.Detail != word || v.Outcome != registry.OutcomeRefused {
 			t.Errorf("%s: outcome %s, detail %q", word, v.Outcome, v.Detail)
 		}
 	}
@@ -686,18 +689,4 @@ func TestPushNamedAndAll(t *testing.T) {
 	if got := sha256.Sum256(f.red.pushedBytes()); got == [32]byte{} {
 		t.Fatal("no file")
 	}
-}
-
-// actionCount is how many actions the registry has recorded.
-func (w *world) actionCount() int {
-	w.t.Helper()
-	n := 0
-	w.withReg(func(r *registry.Registry) {
-		acts, err := r.Actions(1000)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		n = len(acts)
-	})
-	return n
 }

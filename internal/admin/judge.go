@@ -14,7 +14,8 @@ const (
 	reportMaxAge     = 86_400                  // a report older than this is stale
 	reportMaxAhead   = registry.MaxReportAhead // a report dated further ahead than this
 	pairedGrace      = 86_400                  // how long a new machine may go without a report
-	takeGrace        = 600                     // how long a machine may take to take a new grant
+	takeGrace        = 3600                    // how long after its signing a machine may take to take a new grant (N-42)
+	signedMaxAge     = 26 * 3600               // how long a machine may go without a grant signed for it (N-42)
 	disconnectedFor  = 259_200                 // red's word: disconnected this long
 	certMinLeft      = 172_800                 // a certificate with less left than this
 	certMaxFailures  = 3
@@ -248,12 +249,20 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 		add("its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind")
 	}
 
-	// What it holds against what the registry issued.
+	// What it holds against what the registry issued. An hour after the
+	// newest grant was signed, a machine whose newest report does not hold
+	// it has not taken it, whatever that report's age: a machine that stops
+	// reporting (one that cannot read the grant's format, say) is said so
+	// within the hour.
+	if len(b.Issued) > 0 && now-b.Issued[0].Signed > signedMaxAge {
+		add("no grant has been signed for it for more than 26 hours; is portalgun-push.timer running?")
+	}
 	if len(b.Issued) > 0 && rep != nil {
 		newest := b.Issued[0]
+		late := now > newest.Signed+takeGrace
 		switch {
 		case rep.Grant == nil:
-			if rep.Time > newest.Signed+takeGrace {
+			if late {
 				add("has not taken its newest grant")
 			}
 		default:
@@ -262,7 +271,7 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 			case i < 0:
 				add("holds a grant the registry never issued")
 			case i > 0:
-				if rep.Time > newest.Signed+takeGrace {
+				if late {
 					add("has not taken its newest grant")
 				}
 			}
@@ -276,9 +285,10 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	}
 	if len(red.Statements) > 0 && rep != nil {
 		newest := red.Statements[0]
+		late := now > newest.Signed+takeGrace
 		switch {
 		case rep.Statement == nil:
-			if rep.Time > newest.Signed+takeGrace {
+			if late {
 				add("has not taken its newest tunnel statement")
 			}
 		default:
@@ -286,7 +296,7 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 			switch {
 			case i < 0:
 				add("holds a tunnel statement the registry never issued")
-			case i > 0 && rep.Time > newest.Signed+takeGrace:
+			case i > 0 && late:
 				add("has not taken its newest tunnel statement")
 			}
 		}
