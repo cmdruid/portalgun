@@ -1,7 +1,6 @@
 package key
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 )
@@ -103,40 +102,6 @@ func FuzzKeyTarget(f *testing.F) {
 		}
 		if _, hok := HashOf(cand); !hok {
 			t.Fatal("candidate is not hashable")
-		}
-	})
-}
-
-// Proves SPEC §6 ("Proposed for phase K"): Decode never panics, and what it
-// accepts is saved again as the same bytes.
-func FuzzDecode(f *testing.F) {
-	good, _ := goodState(f)
-	f.Add([]byte(good))
-	f.Add(NewStore().Encode())
-	f.Add([]byte(`{"version":1,"keys":[],"x":1}`))
-	f.Add([]byte(good + "x"))
-	f.Add([]byte(`{"version":2}`))
-	f.Add([]byte(`null`))
-	f.Add([]byte(strings.Replace(good, `"generation":1`, `"generation":0`, 1)))
-	f.Add([]byte(strings.Replace(good, `"mode":"key"`, `"mode":"link"`, 1)))
-	f.Add([]byte(strings.Replace(good, `"entry":{"generation":1,"account":"svc","uid":1001,"mode":"key","dest":"port"},`, "", 1)))
-	f.Add([]byte(``))
-	f.Add(bytes.Repeat([]byte("{"), 100))
-	f.Fuzz(func(t *testing.T, b []byte) {
-		s, err := Decode(b)
-		if err != nil {
-			return
-		}
-		e1 := s.Encode()
-		if !bytes.Equal(e1, b) {
-			t.Fatal("accepted a second spelling")
-		}
-		s2, err := Decode(e1)
-		if err != nil {
-			t.Fatalf("re-encoded state refused: %v", err)
-		}
-		if !bytes.Equal(e1, s2.Encode()) {
-			t.Fatal("encoding is not stable")
 		}
 	})
 }

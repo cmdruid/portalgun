@@ -1,7 +1,15 @@
 // Package link holds the rules of magic links (SPEC §6) as functions with
-// no network, no disk and no clock: a link's token, the links and sessions
-// of a machine, and what makes each usable. Blue gives it the time and the
-// source of random bytes, saves what Encode returns, and does the rest.
+// no network, no disk and no clock: a link's token, its identifier and its
+// tagged hash, the options a link is made with, and what blue keeps of links
+// itself: the record of uses spent and the sessions. Blue gives it the time,
+// the source of random bytes and what the grant in force lists, saves what
+// Encode returns, and does the rest.
+//
+// A link is made on the admin's host (SPEC §6, "Proposed for phase N"): the
+// admin calls NewToken and NewID, shows the token once, and lists the
+// identifier, Hash.Text and the options in the grant (grant.Link). Blue
+// judges a token presented to it against that listing (Check, Confirm), and
+// counts each use in its spent record, kept by the token's hash.
 //
 // Nothing here logs. A Token and a session cookie's value are secrets:
 // this package keeps only their hashes, and its errors and its String
@@ -9,16 +17,18 @@
 package link
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/signed"
 )
 
 // The fixed spellings of SPEC §6.
@@ -43,6 +53,10 @@ const (
 	DefaultIdle    = 2 * time.Hour
 )
 
+// hashTag is what a token's characters are hashed after, so that a link's
+// hash is never a key's (SPEC §6, "Proposed for phase N", N-7).
+const hashTag = "portalgun/link\x00"
+
 // Token is a link's token as it appears in the link: SecretLen characters
 // of the base64url alphabet. It is compared as text and never decoded.
 type Token struct{ s string }
@@ -51,11 +65,28 @@ type Token struct{ s string }
 // new link. There is deliberately no String method.
 func (t Token) Reveal() string { return t.s }
 
-// Hash is the SHA-256 hash of a token's or a cookie value's characters.
+// Hash is a SHA-256 hash: of a token's characters after its tag (Token.Hash,
+// what a grant lists), or of a session cookie's value alone (never in a
+// grant).
 type Hash [32]byte
 
-// Hash returns the token's hash.
-func (t Token) Hash() Hash { return hashOf(t.s) }
+// Hash returns the token's hash, as a grant lists it:
+// SHA-256("portalgun/link\x00" ‖ the 43 characters).
+func (t Token) Hash() Hash { return Hash(sha256.Sum256([]byte(hashTag + t.s))) }
+
+// Text is the hash as a grant and the links file spell it: base64url
+// without padding.
+func (h Hash) Text() string { return signed.EncodeText(h[:]) }
+
+// ParseHash reads a hash as Text writes it, and reports false for anything
+// else.
+func ParseHash(text string) (Hash, bool) {
+	raw, ok := signed.DecodeText(text)
+	if !ok || len(raw) != len(Hash{}) {
+		return Hash{}, false
+	}
+	return Hash(raw), true
+}
 
 // NewToken reads 32 bytes from rand and returns them as a token.
 func NewToken(rand io.Reader) (Token, error) {
@@ -108,14 +139,16 @@ func (id ID) Valid() bool {
 	return isLowerHex(string(id))
 }
 
-// The limits of SPEC §6, "Making a link".
+// The limits of SPEC §6, "Making a link", and of what blue keeps.
 const (
-	MaxTTL      = 7 * 24 * time.Hour
-	MaxUses     = 10
-	MaxSession  = 7 * 24 * time.Hour
-	MaxPayload  = 1024 // bytes
-	MaxLinks    = 256  // live links of one name
-	MaxSessions = 1024 // live sessions of one name
+	MaxTTL     = time.Duration(grant.CredentialWindow) * time.Second
+	MaxUses    = grant.MaxLinkUses
+	MaxSession = time.Duration(grant.MaxLinkSession) * time.Second
+	// MaxSessions is the most live sessions of one name.
+	MaxSessions = grant.MaxSessionsPerName
+	// MaxSpent is the most records of spent uses blue keeps; a confirmation
+	// that needs one more is refused (Full).
+	MaxSpent = 4096
 )
 
 // Options are what the maker of a link chose.
@@ -155,15 +188,14 @@ func (o Options) Filled() Options {
 // Validate checks o against SPEC §6: TTL more than 0 and at most MaxTTL;
 // Uses from 1 to MaxUses; Session more than 0 and at most MaxSession; Idle
 // more than 0 and at most Session; each a whole number of seconds; Payload
-// at most MaxPayload bytes, every byte printable ASCII (0x20 to 0x7E),
-// neither beginning nor ending with a space. Anything else is ErrOptions.
+// grant.ValidPayload. Anything else is ErrOptions.
 func (o Options) Validate() error {
 	switch {
 	case !wholeSeconds(o.TTL, MaxTTL),
 		o.Uses < 1 || o.Uses > MaxUses,
 		!wholeSeconds(o.Session, MaxSession),
 		!wholeSeconds(o.Idle, o.Session),
-		!validPayload(o.Payload):
+		!grant.ValidPayload(o.Payload):
 		return ErrOptions
 	}
 	return nil
@@ -175,80 +207,46 @@ func wholeSeconds(d, max time.Duration) bool {
 	return d > 0 && d <= max && d%time.Second == 0
 }
 
-// validPayload reports whether p is at most MaxPayload bytes of printable
-// ASCII, neither beginning nor ending with a space.
-func validPayload(p string) bool {
-	if len(p) > MaxPayload {
-		return false
-	}
-	for i := 0; i < len(p); i++ {
-		if p[i] < 0x20 || p[i] > 0x7E {
-			return false
-		}
-	}
-	return !strings.HasPrefix(p, " ") && !strings.HasSuffix(p, " ")
+// Place is where a link name led when a session was made: its entry's mode
+// and destination (exactly one of Port and Socket). A session lives only
+// while its name leads to the same place.
+type Place struct {
+	Mode   grant.Mode
+	Port   int
+	Socket string
 }
 
-// Entry is what a link and its sessions were made under: the generation of
-// the name's entry in the grant, and the name's account, its name and its
-// number, or none (Account empty, UID 0). Blue ends every link and session
-// whose Entry is not the one in force (SPEC §6, "a change to the name ends
-// its links"): an Entry is compared whole, with ==.
-type Entry struct {
-	Generation uint64
-	Account    string
-	UID        uint32
+// Listed is a link as the grant in force lists it under the name a token
+// was presented on, with the place that name leads to.
+type Listed struct {
+	ID      ID
+	Since   int64 // the serial of the grant that first listed it
+	Expires int64 // seconds since 1970
+	Uses    int
+	Session time.Duration
+	Idle    time.Duration
+	Payload string
+	Place   Place
 }
 
-// Valid reports whether e could be a link entry's: a generation of at least
-// 1, and either no account (an empty name and number 0) or an account name
-// of the grant's pattern, ^[a-z_][a-z0-9_-]{0,31}$.
-func (e Entry) Valid() bool {
-	if e.Generation < 1 {
-		return false
-	}
-	if e.Account == "" {
-		return e.UID == 0
-	}
-	return validAccountName(e.Account)
-}
-
-func validAccountName(s string) bool {
-	if len(s) < 1 || len(s) > 32 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= 'a' && c <= 'z', c == '_':
-		case i > 0 && (c >= '0' && c <= '9' || c == '-'):
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// Link is one link, as blue keeps it. It does not hold the token.
-type Link struct {
-	ID       ID
-	Name     names.Name
-	Entry    Entry // the entry of the grant it was made under
-	Payload  string
-	Made     time.Time
-	Expires  time.Time
-	UsesLeft int
-	Session  time.Duration
-	Idle     time.Duration
+// Window is what bounds every link at once: links first listed before
+// LinksFrom are lost (blue's record of uses was lost after they were
+// listed), nothing is usable at or after CredentialsUntil (the grant in
+// force's), and while Unsaved (the grant in force is not recorded in blue's
+// memory) no link is confirmed.
+type Window struct {
+	LinksFrom        int64
+	CredentialsUntil int64
+	Unsaved          bool
 }
 
 // Session is one session, as blue keeps it. It does not hold the cookie.
 type Session struct {
 	ID      ID
-	Link    ID
+	Link    ID // the link that made it
 	Name    names.Name
-	Entry   Entry  // its link's
-	Payload string // the link's, as it was when the session was made
+	Place   Place  // where the name led at confirmation
+	Payload string // the link's
 	Made    time.Time
 	Expires time.Time
 	Last    time.Time // the last request seen with it
@@ -263,17 +261,21 @@ const (
 	Usable Unusable = iota
 	// NotAToken: the query or body was not a token at all.
 	NotAToken
-	// Unknown: no link has that token.
+	// Unknown: the grant in force lists no link with that hash under the
+	// name (a link of another name included).
 	Unknown
-	// OtherName: the link is for another name.
-	OtherName
+	// Lost: the link was first listed before LinksFrom.
+	Lost
 	// Expired: its time is over.
 	Expired
-	// Spent: it has no uses left.
+	// Spent: its uses are all counted.
 	Spent
-	// OtherEntry: it was made under an entry of the name that is no longer
-	// the one in force.
-	OtherEntry
+	// Ended: the grant in force's credentials are over.
+	Ended
+	// Unsaved: the grant in force is not recorded; no link is confirmed.
+	Unsaved
+	// Full: blue's record of spent uses has no room for one more link.
+	Full
 )
 
 // String is a short fixed word for the log.
@@ -285,14 +287,18 @@ func (u Unusable) String() string {
 		return "not-a-token"
 	case Unknown:
 		return "unknown"
-	case OtherName:
-		return "other-name"
+	case Lost:
+		return "lost"
 	case Expired:
 		return "expired"
 	case Spent:
 		return "spent"
-	case OtherEntry:
-		return "other-entry"
+	case Ended:
+		return "ended"
+	case Unsaved:
+		return "unsaved"
+	case Full:
+		return "full"
 	}
 	return "invalid"
 }
@@ -303,39 +309,51 @@ var (
 	ErrOptions = errors.New("link: options not allowed")
 	// ErrRandom: the source of random bytes failed.
 	ErrRandom = errors.New("link: no random bytes")
-	// ErrLinksFull: the name has MaxLinks live links.
-	ErrLinksFull = errors.New("link: the name has as many links as it may")
 	// ErrSessionsFull: the name has MaxSessions live sessions.
 	ErrSessionsFull = errors.New("link: the name has as many sessions as it may")
 	// ErrState: saved state could not be read back.
 	ErrState = errors.New("link: saved state not valid")
+	// ErrVersion: saved state is of another version than this program
+	// writes.
+	ErrVersion = errors.New("link: saved state of another version")
 )
 
-// MaxState is the largest saved state Decode accepts, in bytes.
+// MaxState is the largest saved state Decode accepts, and Encode writes, in
+// bytes.
 const MaxState = 16 << 20
 
-// Store is every link and session of one machine. It is not safe for use
-// by more than one goroutine: blue holds a lock around it.
+// spentRec is what blue keeps of a link's uses: how many are counted, and
+// until when the record is kept, by blue's time: the latest expiry the link
+// was confirmed or listed under.
+type spentRec struct {
+	Used  int
+	Until int64
+}
+
+// Store is what blue keeps of links: the record of spent uses, by the hash
+// of the link's token, and the sessions, by the hash of their cookie's value.
+// It is not safe for use by more than one goroutine: blue holds a lock
+// around it.
 //
-// Blue changes a store by copy: Clone, change the copy, save the copy's
-// Encode, and only then put the copy in the old one's place. A change that
-// could not be saved is thereby never in force (SPEC §6: a use is counted
-// and saved before the session cookie is sent).
+// Blue changes a store by copy for a use: Clone, change the copy, save the
+// copy's Encode, and only then put the copy in the old one's place. A use
+// that could not be saved is thereby never counted, and makes no session
+// (SPEC §6: a use is counted and saved before the session cookie is sent).
 type Store struct {
-	links    map[Hash]Link       // by the hash of the token
-	sessions map[Hash]sessionRec // by the hash of the cookie's value
+	spent    map[Hash]spentRec
+	sessions map[Hash]sessionRec
 }
 
 // NewStore returns an empty store.
 func NewStore() *Store {
-	return &Store{links: map[Hash]Link{}, sessions: map[Hash]sessionRec{}}
+	return &Store{spent: map[Hash]spentRec{}, sessions: map[Hash]sessionRec{}}
 }
 
 // Clone returns a copy that shares nothing with s.
 func (s *Store) Clone() *Store {
 	c := NewStore()
-	for h, l := range s.links {
-		c.links[h] = l
+	for h, r := range s.spent {
+		c.spent[h] = r
 	}
 	for h, r := range s.sessions {
 		c.sessions[h] = r
@@ -343,74 +361,55 @@ func (s *Store) Clone() *Store {
 	return c
 }
 
-// NewLink makes a link for name, under the name's entry e, with options o
-// at time now, and returns its token, which is not kept. The options must
-// pass Validate, and e too (ErrOptions). A name that has MaxLinks links live
-// at now gets no more (ErrLinksFull): nothing is ended to make room.
-func (s *Store) NewLink(name names.Name, e Entry, o Options, now time.Time, rand io.Reader) (Token, Link, error) {
-	if err := o.Validate(); err != nil {
-		return Token{}, Link{}, err
+// Used returns how many uses of the link whose token hashes to h the record
+// holds: 0 if none.
+func (s *Store) Used(h Hash) int { return s.spent[h].Used }
+
+// Check reports whether t is a usable link at now, l being the link with
+// t's hash that the grant in force lists under the name it was presented on
+// (nil if none) and w the window: in this order, Unknown for none, Lost if
+// it was first listed before w.LinksFrom, Expired at or after its expiry,
+// Spent if its uses are all counted, Ended at or after w.CredentialsUntil,
+// and Unsaved while w.Unsaved. It changes nothing: opening a link uses
+// nothing (SPEC §6).
+func (s *Store) Check(t Token, l *Listed, w Window, now time.Time) Unusable {
+	at := now.Unix()
+	switch {
+	case l == nil:
+		return Unknown
+	case l.Since < w.LinksFrom:
+		return Lost
+	case at >= l.Expires:
+		return Expired
+	case s.spent[t.Hash()].Used >= l.Uses:
+		return Spent
+	case at >= w.CredentialsUntil:
+		return Ended
+	case w.Unsaved:
+		return Unsaved
 	}
-	if !e.Valid() {
-		return Token{}, Link{}, ErrOptions
-	}
-	if n, _ := s.Counts(name, now); n >= MaxLinks {
-		return Token{}, Link{}, ErrLinksFull
-	}
-	id, err := NewID(rand)
-	if err != nil {
-		return Token{}, Link{}, err
-	}
-	t, err := NewToken(rand)
-	if err != nil {
-		return Token{}, Link{}, err
-	}
-	h := t.Hash()
-	if _, dup := s.links[h]; dup || s.linkIDUsed(id) {
-		// Only a broken source of bytes repeats itself.
-		return Token{}, Link{}, ErrRandom
-	}
-	l := Link{
-		ID: id, Name: name, Entry: e, Payload: o.Payload,
-		Made: now, Expires: now.Add(o.TTL), UsesLeft: o.Uses,
-		Session: o.Session, Idle: o.Idle,
-	}
-	s.links[h] = l
-	return t, l, nil
+	return Usable
 }
 
-// Check reports whether t is a link of name that could be confirmed at
-// now. It changes nothing: opening a link uses nothing (SPEC §6).
-func (s *Store) Check(name names.Name, t Token, now time.Time) (Link, Unusable) {
-	l, ok := s.links[t.Hash()]
-	if !ok {
-		return Link{}, Unknown
-	}
-	if l.Name != name {
-		return Link{}, OtherName
-	}
-	if !now.Before(l.Expires) {
-		return Link{}, Expired
-	}
-	if l.UsesLeft < 1 {
-		return Link{}, Spent
-	}
-	return l, Usable
-}
-
-// Confirm checks t as Check does and, if it is usable, counts one use and
-// makes a new session, always a new one, under the link's Entry. It returns the session and its
-// cookie's value (SecretLen characters), which is not kept. The session
-// expires at now plus the link's Session, whatever the link's own expiry.
-// A name that has MaxSessions sessions live at now gets no more
-// (ErrSessionsFull, with Usable): no use is counted and nothing is ended
-// to make room.
-func (s *Store) Confirm(name names.Name, t Token, now time.Time, rand io.Reader) (Session, string, Unusable, error) {
-	l, u := s.Check(name, t, now)
-	if u != Usable {
+// Confirm checks t as Check does and, if it is usable, counts one use in
+// the record (whose expiry is raised to the link's, if later) and makes a
+// new session of name, always a new one, at the link's place. It returns
+// the session and its cookie's value (SecretLen characters), which is not
+// kept. The session expires at now plus the link's Session, whatever the
+// link's own expiry. A link with no record when the record holds MaxSpent
+// is Full; a name that has MaxSessions sessions live at now gets no more
+// (ErrSessionsFull, with Usable). Neither counts a use, and nothing is
+// ended to make room.
+func (s *Store) Confirm(name names.Name, t Token, l *Listed, w Window, now time.Time, rand io.Reader) (Session, string, Unusable, error) {
+	if u := s.Check(t, l, w, now); u != Usable {
 		return Session{}, "", u, nil
 	}
-	if _, n := s.Counts(name, now); n >= MaxSessions {
+	h := t.Hash()
+	rec, had := s.spent[h]
+	if !had && len(s.spent) >= MaxSpent {
+		return Session{}, "", Full, nil
+	}
+	if s.Live(name, now) >= MaxSessions {
 		return Session{}, "", Usable, ErrSessionsFull
 	}
 	id, err := NewID(rand)
@@ -421,18 +420,19 @@ func (s *Store) Confirm(name names.Name, t Token, now time.Time, rand io.Reader)
 	if err != nil {
 		return Session{}, "", Usable, err
 	}
-	h := c.Hash()
-	if _, dup := s.sessions[h]; dup || s.sessionIDUsed(id) {
+	ch := hashOf(c.Reveal())
+	if _, dup := s.sessions[ch]; dup || s.sessionIDUsed(id) {
+		// Only a broken source of bytes repeats itself.
 		return Session{}, "", Usable, ErrRandom
 	}
-	th := t.Hash()
-	l.UsesLeft--
-	s.links[th] = l
+	rec.Used++
+	rec.Until = max(rec.Until, l.Expires)
+	s.spent[h] = rec
 	sess := Session{
-		ID: id, Link: l.ID, Name: name, Entry: l.Entry, Payload: l.Payload,
+		ID: id, Link: l.ID, Name: name, Place: l.Place, Payload: l.Payload,
 		Made: now, Expires: now.Add(l.Session), Last: now,
 	}
-	s.sessions[h] = sessionRec{Session: sess, Idle: l.Idle}
+	s.sessions[ch] = sessionRec{Session: sess, Idle: l.Idle}
 	return sess, c.Reveal(), Usable, nil
 }
 
@@ -441,7 +441,8 @@ func (s *Store) Confirm(name names.Name, t Token, now time.Time, rand io.Reader)
 // link's Idle after its Last. A session of another name is no session
 // (SPEC §6: a session belongs to the name its link was for). A value that
 // is not SecretLen base64url characters is no session. Lookup changes
-// nothing; Touch records the use.
+// nothing; Touch records the use. Whether the grant in force still keeps
+// the session is the caller's to judge (Keeps).
 func (s *Store) Lookup(name names.Name, cookieValue string, now time.Time) (Session, bool) {
 	if !validSecret(cookieValue) {
 		return Session{}, false
@@ -469,128 +470,57 @@ func (s *Store) Touch(id ID, now time.Time) bool {
 	return false
 }
 
-// Holds reports whether the store holds a link whose token hashes to h with
-// a use left, whatever its expiry.
-func (s *Store) Holds(h Hash) bool {
-	l, ok := s.links[h]
-	return ok && l.UsesLeft >= 1
-}
-
-// Counts returns how many links and sessions of name are live at now.
-func (s *Store) Counts(name names.Name, now time.Time) (links, sessions int) {
-	for _, l := range s.links {
-		if l.Name == name && now.Before(l.Expires) && l.UsesLeft >= 1 {
-			links++
-		}
-	}
+// Live returns how many sessions of name are live at now.
+func (s *Store) Live(name names.Name, now time.Time) int {
+	n := 0
 	for _, r := range s.sessions {
 		if r.Name == name && r.live(now) {
-			sessions++
+			n++
 		}
 	}
-	return links, sessions
+	return n
 }
 
-// Listing is the live links and sessions of one name, each in ascending
-// order of ID. A session whose link is no longer live is still listed,
-// with that link's ID.
-type Listing struct {
-	Links    []Link
-	Sessions []Session
-}
-
-// List returns the links and sessions of name that are live at now.
-func (s *Store) List(name names.Name, now time.Time) Listing {
-	var out Listing
-	for _, l := range s.links {
-		if l.Name == name && now.Before(l.Expires) && l.UsesLeft >= 1 {
-			out.Links = append(out.Links, l)
-		}
-	}
+// LiveByLink returns, for each link that has sessions live at now, how
+// many.
+func (s *Store) LiveByLink(now time.Time) map[ID]int {
+	out := map[ID]int{}
 	for _, r := range s.sessions {
-		if r.Name == name && r.live(now) {
-			out.Sessions = append(out.Sessions, r.Session)
+		if r.live(now) {
+			out[r.Link]++
 		}
 	}
-	sort.Slice(out.Links, func(i, j int) bool { return out.Links[i].ID < out.Links[j].ID })
-	sort.Slice(out.Sessions, func(i, j int) bool { return out.Sessions[i].ID < out.Sessions[j].ID })
 	return out
 }
 
-// Revoke ends the link of name with this ID, live or not, and every
-// session made by it, live or not, and returns the IDs of the sessions it
-// ended. found is false, and nothing changes, if name has neither a link
-// nor a session of that link ID. A link or session of another name is
-// never touched (SPEC §6).
-func (s *Store) Revoke(name names.Name, id ID) (ended []ID, found bool) {
-	for h, l := range s.links {
-		if l.ID == id && l.Name == name {
-			delete(s.links, h)
-			found = true
-		}
-	}
-	for h, r := range s.sessions {
-		if r.Link == id && r.Name == name {
-			delete(s.sessions, h)
-			ended = append(ended, r.ID)
-			found = true
-		}
-	}
-	sortIDs(ended)
-	return ended, found
+// Served is what a grant accepted says of one link name: where it leads,
+// and the identifiers of the links it lists under it.
+type Served struct {
+	Place Place
+	Links map[ID]bool
 }
 
-// RevokeAll ends every link and session of name and returns the IDs of the
-// sessions it ended. It is also what a change to the name's entry in the
-// grant does (SPEC §6: "ended by a change").
-func (s *Store) RevokeAll(name names.Name) (ended []ID) {
-	for h, l := range s.links {
-		if l.Name == name {
-			delete(s.links, h)
-		}
-	}
+// Keeps reports whether cur, what the grant says of a session's name, keeps
+// the session: the name leads to the same place, and still lists the
+// session's link (SPEC §6, "Proposed for phase N").
+func (cur Served) Keeps(sess Session) bool {
+	return cur.Place == sess.Place && cur.Links[sess.Link]
+}
+
+// EndOthers ends every session, live or not, that current does not keep:
+// its name is not in current (no longer served, or its mode has no link),
+// or current's entry for it does not keep it (Served.Keeps). It returns the
+// IDs of the sessions it ended, in ascending order. The record of spent uses
+// is never touched: a use stays counted whatever a grant says.
+func (s *Store) EndOthers(current map[names.Name]Served) (ended []ID) {
 	for h, r := range s.sessions {
-		if r.Name == name {
+		if cur, ok := current[r.Name]; !ok || !cur.Keeps(r.Session) {
 			delete(s.sessions, h)
 			ended = append(ended, r.ID)
 		}
 	}
 	sortIDs(ended)
 	return ended
-}
-
-// EndOthers ends every link and session whose name is not in current, or
-// whose Entry is not current's entry for its name, live or not, and returns
-// the IDs of the sessions it ended and, in ascending order of their text,
-// the names of which it ended anything. Blue gives it the link entries of
-// the grant it last accepted (SPEC §6, "a change to the name ends its
-// links"): whatever a store holds that was made under another entry, or
-// under none, cannot outlive it.
-func (s *Store) EndOthers(current map[names.Name]Entry) (ended []ID, gone []names.Name) {
-	keeps := func(n names.Name, e Entry) bool {
-		c, ok := current[n]
-		return ok && c == e
-	}
-	seen := map[names.Name]bool{}
-	for h, l := range s.links {
-		if !keeps(l.Name, l.Entry) {
-			delete(s.links, h)
-			seen[l.Name] = true
-		}
-	}
-	for h, r := range s.sessions {
-		if !keeps(r.Name, r.Entry) {
-			delete(s.sessions, h)
-			ended = append(ended, r.ID)
-			seen[r.Name] = true
-		}
-	}
-	for n := range seen {
-		gone = append(gone, n)
-	}
-	slices.SortFunc(gone, func(a, b names.Name) int { return strings.Compare(a.String(), b.String()) })
-	sortIDs(ended)
-	return ended, gone
 }
 
 // End ends one session (signing out, or a new confirmation replacing it).
@@ -605,14 +535,21 @@ func (s *Store) End(id ID) bool {
 	return false
 }
 
-// Prune removes every link that is spent or expired at now, and every
-// session that is not live at now, and returns the IDs of the sessions it
-// removed, so that blue can close what they had open. A session outlives
-// the removal of its link.
-func (s *Store) Prune(now time.Time) (ended []ID) {
-	for h, l := range s.links {
-		if !now.Before(l.Expires) || l.UsesLeft < 1 {
-			delete(s.links, h)
+// Prune removes every session that is not live at now, and returns their
+// IDs, so that blue can close what they had open; and every record of spent
+// uses whose expiry has come at now. listed holds, by hash, the expiry of
+// each link the grant last accepted lists: a record of a link listed with a
+// later expiry is first kept until that one, so that a link listed again
+// never finds its uses forgotten while it can still be confirmed.
+func (s *Store) Prune(now time.Time, listed map[Hash]int64) (ended []ID) {
+	at := now.Unix()
+	for h, r := range s.spent {
+		if e, ok := listed[h]; ok && e > r.Until {
+			r.Until = e
+			s.spent[h] = r
+		}
+		if at >= r.Until {
+			delete(s.spent, h)
 		}
 	}
 	for h, r := range s.sessions {
@@ -627,19 +564,18 @@ func (s *Store) Prune(now time.Time) (ended []ID) {
 
 func sortIDs(ids []ID) { sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] }) }
 
-// Encode returns the store in its one saved form: JSON with a version,
-// links and sessions in ascending order of ID, times in seconds since
-// 1970, hashes in lower-case hexadecimal, and each link's and session's
-// Entry. It holds no token and no cookie value.
+// Encode returns the store in its one saved form, version 3: JSON with the
+// records of spent uses in ascending order of hash and the sessions in
+// ascending order of ID, times in seconds since 1970, hashes in base64url.
+// It holds no token and no cookie value. A store whose form would be longer
+// than MaxState is ErrState: blue never saves what it could not read back.
 func (s *Store) Encode() ([]byte, error) { return s.encode() }
 
 // Decode reads what Encode wrote, strictly: at most MaxState bytes, no
-// unknown field, nothing after the value, every field valid, no ID or hash
-// twice, every link and session with its entry (a file written before
-// links recorded their entry is refused whole, so that nothing in it can
-// pass for a link of some entry), every session's link present or not as it may be (a session may
-// outlive its link). Anything else is ErrState, which never repeats the
-// input.
+// unknown field, nothing after the value, every field valid, no hash and no
+// session ID twice, at most MaxSpent records, and one spelling only (what is
+// read, saved again, is the same bytes). A file of another version is
+// ErrVersion; anything else is ErrState. Neither repeats the input.
 func Decode(b []byte) (*Store, error) { return decode(b) }
 
 // SessionCookie returns the value of the session cookie among a request's

@@ -4,9 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/cmdruid/portalgun/internal/names"
 )
 
 func withoutSessionRows() []struct {
@@ -196,35 +193,4 @@ func asciiOnly(s string) bool {
 		}
 	}
 	return true
-}
-
-// Proves SPEC §6: the store lists every name that has a link or a session,
-// live or not, once, in order; a session that outlived its link still
-// names it.
-func TestNames(t *testing.T) {
-	a, b, c := mustName(t, "a.example.test"), mustName(t, "b.example.test"), mustName(t, "c.example.test")
-	s := NewStore()
-	if got := s.Names(); len(got) != 0 {
-		t.Fatalf("an empty store names %v", got)
-	}
-	r := newRand()
-	o := Options{TTL: time.Hour, Uses: 1, Session: 2 * time.Hour, Idle: time.Hour}
-	tc, _, _ := s.NewLink(c, testEntry, o, t0, r)
-	s.NewLink(a, testEntry, o, t0, r)
-	s.NewLink(a, testEntry, o, t0, r)
-	if _, _, _, err := s.Confirm(c, tc, t0, r); err != nil {
-		t.Fatal(err)
-	}
-	// c's link is spent and pruned; its session lives on.
-	s.Prune(t0.Add(time.Minute))
-	tb, _, _ := s.NewLink(b, testEntry, o, t0.Add(time.Minute), r)
-	_ = tb
-	want := []names.Name{a, b, c}
-	if got := s.Names(); !slices.Equal(got, want) {
-		t.Fatalf("Names = %v, want %v", got, want)
-	}
-	s.RevokeAll(b)
-	if got := s.Names(); !slices.Equal(got, []names.Name{a, c}) {
-		t.Fatalf("after RevokeAll: %v", got)
-	}
 }

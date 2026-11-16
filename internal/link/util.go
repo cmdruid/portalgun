@@ -17,6 +17,8 @@ func (r sessionRec) live(now time.Time) bool {
 	return now.Before(r.Expires) && now.Sub(r.Last) < r.Idle
 }
 
+// hashOf is the hash of a session cookie's value: SHA-256 of its characters
+// alone. It is blue's own and never in a grant.
 func hashOf(s string) Hash { return Hash(sha256.Sum256([]byte(s))) }
 
 func readRandom(rand io.Reader, n int) ([]byte, error) {
@@ -52,15 +54,6 @@ func isLowerHex(s string) bool {
 		}
 	}
 	return true
-}
-
-func (s *Store) linkIDUsed(id ID) bool {
-	for _, l := range s.links {
-		if l.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Store) sessionIDUsed(id ID) bool {

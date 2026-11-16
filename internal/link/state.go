@@ -2,98 +2,77 @@ package link
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"sort"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-const stateVersion = 1
+// stateVersion is the version of the links file this program writes and
+// reads (SPEC §6, "Proposed for phase N", N-21).
+const stateVersion = 3
 
 type stateFile struct {
 	Version  int            `json:"version"`
-	Links    []stateLink    `json:"links"`
+	Spent    []stateSpent   `json:"spent"`
 	Sessions []stateSession `json:"sessions"`
 }
 
-// stateEntry is an Entry. A link or session saved without one is refused.
-type stateEntry struct {
-	Generation uint64 `json:"generation"`
-	Account    string `json:"account"`
-	UID        uint32 `json:"uid"`
-}
-
-func stateEntryOf(e Entry) *stateEntry {
-	return &stateEntry{Generation: e.Generation, Account: e.Account, UID: e.UID}
-}
-
-func (e *stateEntry) entry() (Entry, bool) {
-	if e == nil {
-		return Entry{}, false
-	}
-	x := Entry{Generation: e.Generation, Account: e.Account, UID: e.UID}
-	return x, x.Valid()
-}
-
-type stateLink struct {
-	ID        string      `json:"id"`
-	Hash      string      `json:"hash"`
-	Name      string      `json:"name"`
-	Entry     *stateEntry `json:"entry"`
-	Payload   string      `json:"payload"`
-	Made      int64       `json:"made"`
-	Expires   int64       `json:"expires"`
-	UsesLeft  int         `json:"uses_left"`
-	SessionNS int64       `json:"session_ns"`
-	IdleNS    int64       `json:"idle_ns"`
+// stateSpent is a record of a link's spent uses, by its token's hash.
+type stateSpent struct {
+	Hash  string `json:"hash"`
+	Used  int    `json:"used"`
+	Until int64  `json:"until"`
 }
 
 type stateSession struct {
-	ID      string      `json:"id"`
-	Link    string      `json:"link"`
-	Hash    string      `json:"hash"`
-	Name    string      `json:"name"`
-	Entry   *stateEntry `json:"entry"`
-	Payload string      `json:"payload"`
-	Made    int64       `json:"made"`
-	Expires int64       `json:"expires"`
-	Last    int64       `json:"last"`
-	IdleNS  int64       `json:"idle_ns"`
+	ID      string     `json:"id"`
+	Link    string     `json:"link"`
+	Hash    string     `json:"hash"`
+	Name    string     `json:"name"`
+	Mode    grant.Mode `json:"mode"`
+	Port    int        `json:"port,omitempty"`
+	Socket  string     `json:"socket,omitempty"`
+	Payload string     `json:"payload"`
+	Made    int64      `json:"made"`
+	Expires int64      `json:"expires"`
+	Last    int64      `json:"last"`
+	Idle    int64      `json:"idle"` // seconds
 }
 
 func (s *Store) encode() ([]byte, error) {
-	f := stateFile{Version: stateVersion, Links: []stateLink{}, Sessions: []stateSession{}}
-	for h, l := range s.links {
-		f.Links = append(f.Links, stateLink{
-			ID: string(l.ID), Hash: hex.EncodeToString(h[:]), Name: l.Name.String(), Entry: stateEntryOf(l.Entry),
-			Payload: l.Payload, Made: l.Made.Unix(), Expires: l.Expires.Unix(),
-			UsesLeft: l.UsesLeft, SessionNS: int64(l.Session), IdleNS: int64(l.Idle),
-		})
+	f := stateFile{Version: stateVersion, Spent: []stateSpent{}, Sessions: []stateSession{}}
+	for h, r := range s.spent {
+		f.Spent = append(f.Spent, stateSpent{Hash: h.Text(), Used: r.Used, Until: r.Until})
 	}
 	for h, r := range s.sessions {
 		f.Sessions = append(f.Sessions, stateSession{
-			ID: string(r.ID), Link: string(r.Link), Hash: hex.EncodeToString(h[:]),
-			Name: r.Name.String(), Entry: stateEntryOf(r.Entry), Payload: r.Payload, Made: r.Made.Unix(),
-			Expires: r.Expires.Unix(), Last: r.Last.Unix(), IdleNS: int64(r.Idle),
+			ID: string(r.ID), Link: string(r.Link), Hash: h.Text(), Name: r.Name.String(),
+			Mode: r.Place.Mode, Port: r.Place.Port, Socket: r.Place.Socket, Payload: r.Payload,
+			Made: r.Made.Unix(), Expires: r.Expires.Unix(), Last: r.Last.Unix(), Idle: int64(r.Idle / time.Second),
 		})
 	}
-	sort.Slice(f.Links, func(i, j int) bool { return f.Links[i].ID < f.Links[j].ID })
+	sort.Slice(f.Spent, func(i, j int) bool { return f.Spent[i].Hash < f.Spent[j].Hash })
 	sort.Slice(f.Sessions, func(i, j int) bool { return f.Sessions[i].ID < f.Sessions[j].ID })
-	return json.Marshal(f)
+	out := canonical(f)
+	if len(out) > MaxState {
+		return nil, ErrState
+	}
+	return out, nil
 }
 
-func parseHash(s string) (Hash, bool) {
-	var h Hash
-	if len(s) != 2*len(h) || !isLowerHex(s) {
-		return h, false
-	}
-	if _, err := hex.Decode(h[:], []byte(s)); err != nil {
-		return h, false
-	}
-	return h, true
+// canonical writes f with HTML escaping off and no line feed after: the one
+// spelling Decode accepts.
+func canonical(f stateFile) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	// Nothing in stateFile can fail to encode.
+	_ = enc.Encode(f)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
 func parseName(s string) (names.Name, bool) {
@@ -104,9 +83,32 @@ func parseName(s string) (names.Name, bool) {
 	return n, true
 }
 
+// validPlace reports whether p could be where a link name led: a mode with
+// link, and exactly one of a port from 1 to 65535 and a socket path.
+func validPlace(p Place) bool {
+	if !p.Mode.Known() || !p.Mode.HasLink() {
+		return false
+	}
+	if p.Socket != "" {
+		return p.Port == 0 && grant.ValidSocketPath(p.Socket)
+	}
+	return p.Port >= 1 && p.Port <= 65535
+}
+
 func decode(b []byte) (*Store, error) {
 	if len(b) > MaxState {
 		return nil, ErrState
+	}
+	// The version first, read leniently, so that a file of another version
+	// is told apart from one that is not valid.
+	var v struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil || v.Version < 1 {
+		return nil, ErrState
+	}
+	if v.Version != stateVersion {
+		return nil, ErrVersion
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -117,55 +119,46 @@ func decode(b []byte) (*Store, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, ErrState
 	}
-	if f.Version != stateVersion {
+	if f.Spent == nil || f.Sessions == nil || len(f.Spent) > MaxSpent {
 		return nil, ErrState
 	}
 	s := NewStore()
-	linkIDs := map[ID]bool{}
-	for _, l := range f.Links {
-		h, ok := parseHash(l.Hash)
-		name, nok := parseName(l.Name)
-		e, eok := l.Entry.entry()
-		id := ID(l.ID)
-		if !ok || !nok || !eok || !id.Valid() || linkIDs[id] {
+	for _, r := range f.Spent {
+		h, ok := ParseHash(r.Hash)
+		if !ok || r.Used < 1 || r.Used > MaxUses || r.Until < 1 {
 			return nil, ErrState
 		}
-		if _, dup := s.links[h]; dup {
+		if _, dup := s.spent[h]; dup {
 			return nil, ErrState
 		}
-		if l.UsesLeft < 0 || l.UsesLeft > MaxUses || !validPayload(l.Payload) || l.SessionNS <= 0 || l.IdleNS <= 0 {
-			return nil, ErrState
-		}
-		linkIDs[id] = true
-		s.links[h] = Link{
-			ID: id, Name: name, Entry: e, Payload: l.Payload,
-			Made: time.Unix(l.Made, 0).UTC(), Expires: time.Unix(l.Expires, 0).UTC(),
-			UsesLeft: l.UsesLeft, Session: time.Duration(l.SessionNS), Idle: time.Duration(l.IdleNS),
-		}
+		s.spent[h] = spentRec{Used: r.Used, Until: r.Until}
 	}
-	sessIDs := map[ID]bool{}
+	ids := map[ID]bool{}
 	for _, r := range f.Sessions {
-		h, ok := parseHash(r.Hash)
+		h, ok := ParseHash(r.Hash)
 		name, nok := parseName(r.Name)
-		e, eok := r.Entry.entry()
 		id, lid := ID(r.ID), ID(r.Link)
-		if !ok || !nok || !eok || !id.Valid() || !lid.Valid() || sessIDs[id] {
+		place := Place{Mode: r.Mode, Port: r.Port, Socket: r.Socket}
+		if !ok || !nok || !id.Valid() || !lid.Valid() || ids[id] || !validPlace(place) || !grant.ValidPayload(r.Payload) {
+			return nil, ErrState
+		}
+		if r.Made < 0 || r.Expires < 0 || r.Last < 0 || r.Idle < 1 || r.Idle > grant.MaxLinkSession {
 			return nil, ErrState
 		}
 		if _, dup := s.sessions[h]; dup {
 			return nil, ErrState
 		}
-		if r.IdleNS <= 0 || !validPayload(r.Payload) {
-			return nil, ErrState
-		}
-		sessIDs[id] = true
+		ids[id] = true
 		s.sessions[h] = sessionRec{
 			Session: Session{
-				ID: id, Link: lid, Name: name, Entry: e, Payload: r.Payload,
+				ID: id, Link: lid, Name: name, Place: place, Payload: r.Payload,
 				Made: time.Unix(r.Made, 0).UTC(), Expires: time.Unix(r.Expires, 0).UTC(), Last: time.Unix(r.Last, 0).UTC(),
 			},
-			Idle: time.Duration(r.IdleNS),
+			Idle: time.Duration(r.Idle) * time.Second,
 		}
+	}
+	if again, err := s.encode(); err != nil || !bytes.Equal(again, b) {
+		return nil, ErrState
 	}
 	return s, nil
 }

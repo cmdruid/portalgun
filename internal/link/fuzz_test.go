@@ -2,6 +2,7 @@ package link
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -55,32 +56,38 @@ func FuzzSessionCookie(f *testing.F) {
 	})
 }
 
-// Proves SPEC §6: Decode never panics, and what it accepts is saved again
-// as bytes that Decode accepts and saves the same.
+// Proves SPEC §6 ("Proposed for phase N"): Decode never panics, refuses
+// with one of its two errors, and what it accepts is its input saved again.
 func FuzzDecode(f *testing.F) {
 	good, _ := goodState(f)
 	f.Add([]byte(good))
+	f.Add([]byte(`{"version":3,"spent":[],"sessions":[]}`))
 	f.Add([]byte(`{"version":1,"links":[],"sessions":[]}`))
-	f.Add([]byte(`{"version":1,"links":[],"sessions":[],"x":1}`))
+	f.Add([]byte(`{"version":3,"spent":[],"sessions":[],"x":1}`))
 	f.Add([]byte(good + "x"))
 	f.Add([]byte(`{"version":2}`))
 	f.Add([]byte(`null`))
-	f.Add([]byte(strings.Replace(good, `"uses_left":1`, `"uses_left":11`, 1)))
-	f.Add([]byte(strings.Replace(good, `"payload":""`, `"payload":"a\u0001"`, 1)))
-	f.Add([]byte(strings.Replace(good, `"generation":1`, `"generation":0`, 1)))
-	f.Add([]byte(strings.ReplaceAll(good, `"entry":{"generation":1,"account":"svc","uid":1001},`, "")))
-	f.Add([]byte(strings.Replace(good, `"account":"svc","uid":1001`, `"account":"","uid":0`, 1)))
-	f.Add([]byte(strings.Replace(good, `"account":"svc"`, `"account":"9svc"`, 1)))
+	f.Add([]byte(strings.Replace(good, `"used":1`, `"used":11`, 1)))
+	f.Add([]byte(strings.Replace(good, `"payload":"p"`, `"payload":"a\u0001"`, 1)))
+	f.Add([]byte(strings.Replace(good, `"port":8080,`, `"socket":"/run/a/a.sock",`, 1)))
+	f.Add([]byte(strings.Replace(good, `"mode":"link"`, `"mode":"link,key"`, 1)))
+	f.Add([]byte(strings.Replace(good, `"expires":`, `"expires":9223372036854775807,"x":`, 1)))
 	f.Add([]byte(``))
 	f.Add(bytes.Repeat([]byte("{"), 100))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s, err := Decode(b)
 		if err != nil {
+			if !errors.Is(err, ErrState) && !errors.Is(err, ErrVersion) {
+				t.Fatalf("unexpected error %v", err)
+			}
 			return
 		}
 		e1, err := s.Encode()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !bytes.Equal(e1, b) {
+			t.Fatal("accepted a second spelling")
 		}
 		s2, err := Decode(e1)
 		if err != nil {

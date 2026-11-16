@@ -1,11 +1,6 @@
 package link
 
-import (
-	"slices"
-	"strings"
-
-	"github.com/cmdruid/portalgun/internal/names"
-)
+import "strings"
 
 // WithoutSession returns a request's Cookie header lines without the
 // session cookie, for the request blue forwards to the service (SPEC §6:
@@ -106,27 +101,4 @@ func hasFoldPrefix(s, prefix string) bool {
 		}
 	}
 	return true
-}
-
-// Names returns every name that has a link or a session in the store, live
-// or not, each once, in ascending order of its text. Blue compares them with
-// a new grant to end the links of names whose entry changed (SPEC §6, "a
-// change to the name ends its links").
-func (s *Store) Names() []names.Name {
-	seen := map[names.Name]bool{}
-	var out []names.Name
-	add := func(n names.Name) {
-		if !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
-	}
-	for _, l := range s.links {
-		add(l.Name)
-	}
-	for _, r := range s.sessions {
-		add(r.Name)
-	}
-	slices.SortFunc(out, func(a, b names.Name) int { return strings.Compare(a.String(), b.String()) })
-	return out
 }
