@@ -61,7 +61,35 @@ var (
 	ErrRandom = errors.New("request: no random bytes")
 	// ErrState: saved state could not be read back.
 	ErrState = errors.New("request: saved state not valid")
+
+	// ErrUnlistedOpen: an unlisted portal asked for with open mode.
+	ErrUnlistedOpen = errors.New("request: unlisted request with open mode")
+	// ErrRoute: the route is missing, present without key access, or not valid.
+	ErrRoute = errors.New("request: route missing, present without key access, or not valid")
+	// ErrDestination: both or neither of a port and a socket.
+	ErrDestination = errors.New("request: exactly one of a port and a socket")
+	// ErrSocket: the socket's name is not valid.
+	ErrSocket = errors.New("request: socket name not valid")
+	// ErrSocketAccount: the socket is not named after the asking account.
+	ErrSocketAccount = errors.New("request: socket not named after your account")
+	// ErrNameNotAllowed: the name cannot be asked for: its first label has
+	// the shape of an unlisted portal's.
+	ErrNameNotAllowed = errors.New("request: this name cannot be asked for")
+	// ErrNoSuchRequest: no request with the identifier, or it is another
+	// account's.
+	ErrNoSuchRequest = errors.New("request: no such request")
 )
+
+// Spec is what an account asks for. An empty Name is an unlisted portal.
+// Exactly one of Port and Socket is set. Route is present exactly when Mode
+// has key access.
+type Spec struct {
+	Name   names.Name
+	Port   int
+	Socket string
+	Mode   grant.Mode
+	Route  *grant.Route
+}
 
 // Store is the pending requests of one machine. It is not safe for use by
 // more than one goroutine: blue holds a lock around it.
@@ -80,9 +108,19 @@ func NewStore() *Store { return &Store{byID: map[string]grant.Request{}} }
 func (s *Store) Clone() *Store {
 	c := NewStore()
 	for id, q := range s.byID {
+		q.Route = copyRoute(q.Route)
 		c.byID[id] = q
 	}
 	return c
+}
+
+func copyRoute(r *grant.Route) *grant.Route {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	c.Methods = slices.Clone(r.Methods)
+	return &c
 }
 
 // Len is how many requests are pending.
@@ -115,13 +153,71 @@ func (s *Store) Add(asker grant.Account, name names.Name, port int, mode grant.M
 	case name.IsZero():
 		return grant.Request{}, ErrName
 	}
+	// Add keeps its old rules: one destination may be asked for under
+	// several names. AddSpec is the one that refuses it.
+	return s.add(asker, Spec{Name: name, Port: port, Mode: mode}, false, now, rand)
+}
+
+// check is the pure rule of what a request may hold, for one asker, as a
+// request is made and as one is read back: in this order, a mode that is not
+// one of the four (ErrMode); an asker that cannot be a name's account
+// (ErrAccount); an unlisted portal with open mode (ErrUnlistedOpen); a route
+// missing, present without key access, or not valid (ErrRoute); both or
+// neither of a port and a socket (ErrDestination); a socket name not valid
+// (ErrSocket); a port outside 1024 to 65535 (ErrPort); a socket not named
+// after the asker (ErrSocketAccount); a name whose first label has an
+// unlisted portal's shape (ErrNameNotAllowed).
+func check(q *grant.Request) error {
+	switch {
+	case !q.Mode.Known():
+		return ErrMode
+	case !ValidAsker(q.Account):
+		return ErrAccount
+	case q.Name == "" && q.Mode == grant.ModeOpen:
+		return ErrUnlistedOpen
+	case grant.CheckRoute(q.Mode, q.Route) != nil:
+		return ErrRoute
+	case (q.Port == 0) == (q.Socket == ""):
+		return ErrDestination
+	case q.Socket != "" && (q.Port != 0 || !grant.ValidSocketName(q.Socket)):
+		return ErrSocket
+	case q.Socket == "" && (q.Port < MinPort || q.Port > MaxPort):
+		return ErrPort
+	case q.Socket != "" && !grant.SocketNamedAfter(q.Socket, q.Account.Name):
+		return ErrSocketAccount
+	case q.Name != "" && grant.DoorShaped(q.Name):
+		return ErrNameNotAllowed
+	}
+	return nil
+}
+
+// AddSpec records asker's request for what spec says, made at now, and
+// returns it. Refused, in this order: what check refuses; a name that
+// already has a pending request, whoever asked, or a destination (port or
+// socket) the asker already has a pending request for (ErrNameAsked); an
+// asker with MaxPerAccount pending (ErrAccountFull); a machine with
+// MaxPending pending (ErrFull); a time before 1970 (ErrTime). The
+// identifier is as Add makes it.
+func (s *Store) AddSpec(asker grant.Account, spec Spec, now time.Time, rand io.Reader) (grant.Request, error) {
+	return s.add(asker, spec, true, now, rand)
+}
+
+func (s *Store) add(asker grant.Account, spec Spec, oneDest bool, now time.Time, rand io.Reader) (grant.Request, error) {
+	want := grant.Request{Name: spec.Name.String(), Port: spec.Port, Socket: spec.Socket, Mode: spec.Mode,
+		Route: copyRoute(spec.Route), Account: asker, Made: now.Unix()}
+	if err := check(&want); err != nil {
+		return grant.Request{}, err
+	}
 	mine := 0
 	for _, q := range s.byID {
-		if q.Name == name.String() {
+		if want.Name != "" && q.Name == want.Name {
 			return grant.Request{}, ErrNameAsked
 		}
 		if q.Account.UID == asker.UID {
 			mine++
+			if oneDest && (want.Port != 0 && q.Port == want.Port) || (want.Socket != "" && q.Socket == want.Socket) {
+				return grant.Request{}, ErrNameAsked
+			}
 		}
 	}
 	switch {
@@ -143,11 +239,67 @@ func (s *Store) Add(asker grant.Account, name names.Name, port int, mode grant.M
 		if _, used := s.byID[id]; used {
 			continue
 		}
-		q := grant.Request{ID: id, Name: name.String(), Port: port, Mode: mode, Account: asker, Made: now.Unix()}
-		s.byID[id] = q
-		return q, nil
+		want.ID = id
+		s.byID[id] = want
+		return want, nil
 	}
 	return grant.Request{}, ErrRandom
+}
+
+// CancelByID withdraws the request with identifier id, if caller (by
+// number) made it, or whoever made it if privileged (root and blue's own
+// account). Every miss, a request that does not exist and another account's,
+// is ErrNoSuchRequest, so that a bystander learns nothing.
+func (s *Store) CancelByID(id string, caller uint32, privileged bool) (grant.Request, error) {
+	q, found := s.byID[id]
+	if !found || (!privileged && q.Account.UID != caller) {
+		return grant.Request{}, ErrNoSuchRequest
+	}
+	delete(s.byID, id)
+	return q, nil
+}
+
+// DropGranted removes the requests that grant g answers, and returns them
+// in ascending order of identifier:
+//
+//   - a request with a name, when g holds that name, whoever's it is (as
+//     Drop does);
+//   - any request whose identifier is the Request of an entry of g whose
+//     owner (g.Owner) has the asker's number.
+//
+// A request whose identifier is on an entry owned by another number is not
+// dropped; it is returned in foreign, in the same order, for the caller to
+// log. A request that is dropped by name is never in foreign.
+func (s *Store) DropGranted(g *grant.Grant) (dropped, foreign []grant.Request) {
+	held := map[string]bool{}
+	byRequest := map[string]*grant.Account{}
+	if g != nil {
+		for i := range g.Entries {
+			e := &g.Entries[i]
+			if e.Name != "" {
+				held[e.Name] = true
+			}
+			if e.Request != "" {
+				byRequest[e.Request] = g.Owner(e)
+			}
+		}
+	}
+	for id, q := range s.byID {
+		owner, onEntry := byRequest[id]
+		switch {
+		case q.Name != "" && held[q.Name]:
+			dropped = append(dropped, q)
+			delete(s.byID, id)
+		case onEntry && owner != nil && owner.UID == q.Account.UID:
+			dropped = append(dropped, q)
+			delete(s.byID, id)
+		case onEntry:
+			foreign = append(foreign, q)
+		}
+	}
+	sortByID(dropped)
+	sortByID(foreign)
+	return dropped, foreign
 }
 
 // Cancel withdraws the request for name, if asker made it (by number), or
@@ -207,6 +359,7 @@ func (s *Store) Drop(held []names.Name) []grant.Request {
 func (s *Store) List() []grant.Request {
 	out := make([]grant.Request, 0, len(s.byID))
 	for _, q := range s.byID {
+		q.Route = copyRoute(q.Route)
 		out = append(out, q)
 	}
 	sortByID(out)
