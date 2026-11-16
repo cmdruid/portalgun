@@ -178,7 +178,7 @@ func (s *service) statusDocument() ([]byte, error) {
 		if len(st.Portals) == push.MaxStatusPortals {
 			// The document lists at most MaxStatusPortals machines, the ones
 			// whose keys come first.
-			s.log.Warn("the status document leaves out portals beyond its limit")
+			s.log.Warn("the status document leaves out machines beyond its limit")
 			break
 		}
 		st.Portals = append(st.Portals, statusOf(n))

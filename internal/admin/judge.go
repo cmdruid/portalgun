@@ -219,17 +219,17 @@ func findIssued(list []registry.Issued, h grant.Held) int {
 // judgeBlue judges one machine.
 func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	var out []string
-	add := func(text string) { out = append(out, "portal "+b.Name+": "+text) }
+	add := func(text string) { out = append(out, "machine "+b.Name+": "+text) }
 	rep := b.Report
 
 	if b.RelayBad {
-		add("red relayed something that is not this portal's report")
+		add("red relayed something that is not this machine's report")
 	}
 	if b.RelayOld {
 		add("red relayed a report older than one already seen")
 	}
 	if red.Read == readOK && b.ExpectedInRed && !b.Entry {
-		add("red's status has no entry for this portal, though its grant was accepted")
+		add("red's status has no entry for this machine, though its grant was accepted")
 	}
 	if rep == nil {
 		if b.Added == 0 || now-b.Added > pairedGrace {
@@ -344,7 +344,7 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 			out = append(out, "name "+n.Name+": "+n.Failure)
 		}
 		if !n.Wildcard && servesNothing(now, rep, n) {
-			out = append(out, "name "+n.Name+": its portal reports no certificate for it")
+			out = append(out, "name "+n.Name+": its machine reports no certificate for it")
 		}
 	}
 	return out

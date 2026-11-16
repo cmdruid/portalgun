@@ -383,7 +383,7 @@ func TestFloorHoldsAgainstClockSetBack(t *testing.T) {
 	}
 	// Proves SPEC §4: raising with a signing time ahead of the machine's own time does not lift the floor past it.
 	if h := f.Raise(signed+5000, c); h.Value(c) != signed+90 {
-		t.Fatalf("lifted past the portal's time: %d", h.Value(c))
+		t.Fatalf("lifted past the machine's time: %d", h.Value(c))
 	}
 	// Proves SPEC §4: raising with a newer signing time lifts the floor, as far as the machine's own time.
 	c.SetWall(time.Unix(signed+6000, 0))

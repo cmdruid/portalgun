@@ -12,22 +12,22 @@ import (
 
 // The fixed texts of the request commands (SPEC §6, "A name's account").
 const (
-	msgNoPortal    = "refused: that blue portal is not registered"
-	msgNoReport    = "refused: the portal has no valid report"
-	msgNoRequest   = "refused: the portal's newest report holds no such request"
+	msgNoPortal    = "refused: that machine is not registered"
+	msgNoReport    = "refused: the machine has no valid report"
+	msgNoRequest   = "refused: the machine's newest report holds no such request"
 	msgBadID       = "a request's identifier is 32 lower-case hex digits"
 	msgNameExists  = "the name exists"
 	msgReqNotValid = "refused: the request is not valid: "
 	msgNotReadNow  = "refused: the public host could not be read back just now; a request is approved only from a report read at that moment"
-	msgNotNewest   = "refused: the portal's report read just now is not its newest; a request is approved only from its newest report"
-	msgReportOld   = "refused: the portal's report is more than an hour old"
+	msgNotNewest   = "refused: the machine's report read just now is not its newest; a request is approved only from its newest report"
+	msgReportOld   = "refused: the machine's report is more than an hour old"
 	msgLapsed      = "refused: the request has lapsed; the account must ask again"
 	msgListFirst   = "refused: run request list first; a request is approved as it was listed"
 	reasonLapsed   = "the request has lapsed"
 	reasonReused   = "the identifier was used before for another request"
 	// reasonNotWildcards: a name under the machine's wildcard may be asked
 	// for only by the wildcard's own account.
-	reasonNotWildcards = "the name stands under the portal's wildcard, which belongs to another account"
+	reasonNotWildcards = "the name stands under the machine's wildcard, which belongs to another account"
 )
 
 const (
@@ -262,10 +262,10 @@ func (r *runner) cmdRequestList(pos []string) int {
 		}
 		for _, p := range rr.portals {
 			if p.relayBad {
-				r.warn("portal " + p.blue.Name + ": red relayed something that is not this portal's report")
+				r.warn("machine " + p.blue.Name + ": red relayed something that is not this machine's report")
 			}
 			if p.report == nil {
-				r.warn("portal " + p.blue.Name + ": no report")
+				r.warn("machine " + p.blue.Name + ": no report")
 				continue
 			}
 			dismissed, err := r.reg.DismissedRequests(p.blue.Name)

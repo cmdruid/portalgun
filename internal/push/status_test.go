@@ -213,12 +213,12 @@ func TestParseStatusRefusals(t *testing.T) {
 		{"space after colon", []byte(strings.Replace(s, `"format":1`, `"format": 1`, 1)), ErrSpelling},
 		{"space inside the report", []byte(strings.Replace(s, `{"payload"`, `{ "payload"`, 1)), ErrSpelling},
 		{"unknown field", []byte(strings.Replace(s, `"format":1,`, `"format":1,"extra":1,`, 1)), ErrSpelling},
-		{"unknown field in a portal", []byte(strings.Replace(s, `"displaced":2,`, `"displaced":2,"extra":1,`, 1)), ErrSpelling},
+		{"unknown field in a machine", []byte(strings.Replace(s, `"displaced":2,`, `"displaced":2,"extra":1,`, 1)), ErrSpelling},
 		{"fields reordered", []byte(strings.Replace(s, `"format":1,"time":1700000000`, `"time":1700000000,"format":1`, 1)), ErrSpelling},
 		{"number as float", []byte(strings.Replace(s, `"displaced":2`, `"displaced":2.0`, 1)), ErrSpelling},
 		{"number as exponent", []byte(strings.Replace(s, `"time":1700000000`, `"time":17e8`, 1)), ErrSpelling},
-		{"portals null", []byte(`{"format":1,"time":1,"portals":null}`), ErrInvalid},
-		{"portals missing", []byte(`{"format":1,"time":1}`), ErrInvalid},
+		{"machines null", []byte(`{"format":1,"time":1,"portals":null}`), ErrInvalid},
+		{"machines missing", []byte(`{"format":1,"time":1}`), ErrInvalid},
 		{"format 2", []byte(strings.Replace(s, `"format":1`, `"format":2`, 1)), ErrFormat},
 		{"a string where a number goes", []byte(strings.Replace(s, `"time":1700000000`, `"time":"1"`, 1)), ErrSpelling},
 		{"too long", make([]byte, MaxStatus+1), ErrSize},
@@ -276,7 +276,7 @@ func TestFitStatus(t *testing.T) {
 	var leftOut int
 	for i, p := range got.Portals {
 		if p.PortalKey != keys[i] || p.Displaced != i || p.LastConnected != int64(i+1) || p.Connected != (i%2 == 0) {
-			t.Fatalf("portal %d changed", i)
+			t.Fatalf("machine %d changed", i)
 		}
 		if len(p.Report) == 0 {
 			leftOut++

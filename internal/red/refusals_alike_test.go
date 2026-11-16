@@ -43,7 +43,7 @@ func TestRefusalsLookAlike(t *testing.T) {
 	}
 	cases := []struct{ what, sni string }{
 		{"a name with no grant", "other." + zone},
-		{"a name whose portal is offline", "idle." + zone},
+		{"a name whose machine is offline", "idle." + zone},
 		{"a name that does not exist (under a wildcard, not provisioned)", "zzz.w." + zone},
 		{"a name that does not exist (in no zone red serves)", "app.nowhere.test"},
 	}

@@ -109,7 +109,7 @@ func TestKeylessAnswersHoldNoPortalPlace(t *testing.T) {
 	c.waitHeads(1, 3, 5, 7)
 	resp, body := getRaw(t, w.client(keyPort, true), keyPort, "/"+k.Key+portRoute)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("a live key's request on its route while keyless requests stall: %d %q; want 200 (keyless requests must not hold the portal's places)", resp.StatusCode, body)
+		t.Fatalf("a live key's request on its route while keyless requests stall: %d %q; want 200 (keyless requests must not hold the machine's places)", resp.StatusCode, body)
 	}
 }
 

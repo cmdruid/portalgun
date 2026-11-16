@@ -841,7 +841,7 @@ func (f *fixture) reports() []*grant.Report {
 		}
 		payload, err := signed.Open(signed.Report, m.Envelope, f.keys.Portal, grant.MaxReport)
 		if err != nil {
-			f.t.Fatalf("a report does not open under blue's portal key: %v", err)
+			f.t.Fatalf("a report does not open under blue's machine key: %v", err)
 		}
 		r, err := grant.ParseReport(payload)
 		if err != nil {

@@ -71,7 +71,7 @@ func (r *Registry) RecordIssued(red string, at int64, statement Issued, grants [
 				return err
 			}
 			if !ok {
-				return invalid("an issued grant names a blue portal of this red portal")
+				return invalid("an issued grant names a machine of this gateway")
 			}
 		}
 		cut := at - ExpiryMargin

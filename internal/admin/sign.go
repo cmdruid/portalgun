@@ -180,7 +180,7 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	var blues []registry.Blue
 	for _, b := range allBlues {
 		if !hasFormat(b.Pair.Formats, grant.Format) {
-			r.say("portal %s does not read the grant format this program writes; its grant was not signed", b.Name)
+			r.say("machine %s does not read the grant format this program writes; its grant was not signed", b.Name)
 			continue
 		}
 		blues = append(blues, b)
@@ -316,7 +316,7 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 	if v.Outcome == registry.OutcomeAccepted {
 		r.say("red %s: accepted", red.Name)
 		for _, l := range lefts {
-			r.say("red %s: portal %s was left out by red: %s", red.Name, l.Blue, l.Reason)
+			r.say("red %s: machine %s was left out by red: %s", red.Name, l.Blue, l.Reason)
 		}
 		return exitOK
 	}

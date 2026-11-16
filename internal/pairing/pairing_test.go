@@ -150,8 +150,8 @@ func TestPairRefusals(t *testing.T) {
 		// Proves SPEC §10: a format a program does not support is refused.
 		{"format 0", func(p *Pair) { p.Format = 0 }, ErrFormat},
 		// Proves SPEC §10: a blue's key is Ed25519, in one form.
-		{"portal key empty", func(p *Pair) { p.PortalKey = "" }, ErrInvalid},
-		{"portal key is an admin key", func(p *Pair) { p.PortalKey = adminKey(t) }, ErrInvalid},
+		{"machine key empty", func(p *Pair) { p.PortalKey = "" }, ErrInvalid},
+		{"machine key is an admin key", func(p *Pair) { p.PortalKey = adminKey(t) }, ErrInvalid},
 		// Proves SPEC §9: the certificate key's fingerprint is 32 bytes in base64url.
 		{"fingerprint short", func(p *Pair) { p.CertificateKey = signed.EncodeText(make([]byte, 31)) }, ErrInvalid},
 		{"fingerprint not base64url", func(p *Pair) { p.CertificateKey = strings.Repeat("=", 43) }, ErrInvalid},

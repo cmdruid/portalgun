@@ -341,7 +341,7 @@ func (r *reqWorld) refused(what string, as int64, stderr string, args ...string)
 // The sentences of the refusals, as portal-blue prints them.
 const (
 	reqPortNotYours = "portal-blue: only the account whose service takes connections on that port can ask for a name for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's\n"
-	reqNameTaken    = "portal-blue: that name cannot be asked for: it must be one label directly under this portal's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the portal already has\n"
+	reqNameTaken    = "portal-blue: that name cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the machine already has\n"
 	reqAskedFor     = "portal-blue: that name has already been asked for, and the request is pending\n"
 	reqNoSuch       = "portal-blue: this account has no pending request for that name\n"
 )

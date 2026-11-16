@@ -9,7 +9,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/registry"
 )
 
-const aheadFinding = "portal b1: its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind"
+const aheadFinding = "machine b1: its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind"
 
 // Proves SPEC §9: a report dated more than two minutes ahead of the admin's clock is a finding but is not kept as the newest, so the next honest report is believed.
 func TestCheckReportAheadNotKept(t *testing.T) {
@@ -48,7 +48,7 @@ func TestCheckNothingServed(t *testing.T) {
 	w.clk.Advance(2 * time.Hour)
 	w.refresh("b1", func(r *grant.Report) { r.Certificates = []grant.Certificate{} })
 	w.refresh("b2", nil)
-	w.wantCheck("name app.example.test: its portal reports no certificate for it")
+	w.wantCheck("name app.example.test: its machine reports no certificate for it")
 }
 
 // Proves SPEC §9: a resolver that does not vouch for its answer is named as such by check, name verify and red init.

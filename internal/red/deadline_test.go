@@ -117,7 +117,7 @@ func (f *fixture) dialPatient(p *testPortal, addr string, read bool) *tunnel.Blu
 			}
 		}()
 	}
-	testutil.Eventually(f.t, within, "portal connected", func() bool { return f.r.Connected(p.pub) })
+	testutil.Eventually(f.t, within, "machine connected", func() bool { return f.r.Connected(p.pub) })
 	return b
 }
 
@@ -150,7 +150,7 @@ func TestOpenStreamDeadline(t *testing.T) {
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("closed after %v", d)
 	}
-	f.waitLog("connection closed: the portal did not take its stream in time")
+	f.waitLog("connection closed: the machine did not take its stream in time")
 	f.waitCounts("the two still held", func(c counts) bool { return c.browsers == 2 && c.total == 2 })
 	if !f.r.Connected(p.pub) {
 		t.Fatal("the tunnel ended")
@@ -198,7 +198,7 @@ func TestSendDeadline(t *testing.T) {
 		})
 	}
 	testutil.Eventually(t, within, "the tunnel closed", func() bool { return !f.r.Connected(p.pub) })
-	f.waitLog("tunnel closed: the portal did not take an update in time")
+	f.waitLog("tunnel closed: the machine did not take an update in time")
 }
 
 // Proves SPEC §10: a machine that does not take an update in time has its
@@ -227,5 +227,5 @@ func TestSendLateByTheTunnelsWord(t *testing.T) {
 		t.Fatal("a failed send counted as sent")
 	}
 	testutil.Eventually(t, within, "the tunnel closed", func() bool { return !f.r.Connected(p.pub) })
-	f.waitLog("tunnel closed: the portal did not take an update in time")
+	f.waitLog("tunnel closed: the machine did not take an update in time")
 }

@@ -148,7 +148,7 @@ func TestGrantRefusals(t *testing.T) {
 		// Proves SPEC §4: blue refuses a grant that does not open under the admin key, and records no serial it could not read.
 		{"wrong admin", grantFor(t, newAdmin(t), u.keys.Portal, 101, nil, nil), 0, "does not open under the admin key"},
 		// Proves SPEC §4: blue refuses a grant that does not name its own key.
-		{"other portal", grantFor(t, u.admin, newRedID(t).Public(), 101, nil, nil), 101, "not for this portal"},
+		{"other machine", grantFor(t, u.admin, newRedID(t).Public(), 101, nil, nil), 101, "not for this portal"},
 		// Proves SPEC §4: blue refuses a grant that names another tunnel.
 		{"other tunnel", u.grantEnv(101, func(g *grant.Grant) { g.Tunnel, g.Entries = "tunnel.other.test", []grant.Entry{} }), 101, "names another tunnel"},
 	}
@@ -412,7 +412,7 @@ func TestMemorySurvivesRestart(t *testing.T) {
 	back := testutil.NewClock(u.clock.Now().Add(-7 * day))
 	p := u.open(back)
 	if g := p.inForce(); g == nil || g.Serial != 10 {
-		t.Fatal("a restarted portal does not hold the grant it last accepted")
+		t.Fatal("a restarted machine does not hold the grant it last accepted")
 	}
 	s := p.status()
 	if s.Grant != before.Grant || s.Floor < before.Floor {

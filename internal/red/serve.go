@@ -275,7 +275,7 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	}
 	if pt == nil {
 		_ = conn.Close()
-		s.log.Info("connection refused: no connected portal holds the name", "name", name.String(), "client", logClient)
+		s.log.Info("connection refused: no connected machine holds the name", "name", name.String(), "client", logClient)
 		return
 	}
 	if reason != "" {
@@ -302,9 +302,9 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	if err != nil {
 		c.close()
 		if late {
-			s.log.Info("connection closed: the portal did not take its stream in time", "name", name.String(), "portal", pt.name, "client", logClient)
+			s.log.Info("connection closed: the machine did not take its stream in time", "name", name.String(), "portal", pt.name, "client", logClient)
 		} else {
-			s.log.Info("connection refused: no stream to the portal", "name", name.String(), "portal", pt.name, "client", logClient)
+			s.log.Info("connection refused: no stream to the machine", "name", name.String(), "portal", pt.name, "client", logClient)
 		}
 		return
 	}

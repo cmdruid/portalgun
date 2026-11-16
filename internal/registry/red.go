@@ -209,13 +209,13 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 			if err != nil {
 				return err
 			}
-			return exists("a red portal of this name is registered")
+			return exists("a gateway of this name is registered")
 		}
 		if ok, err := t.has(`SELECT 1 FROM red WHERE tunnel_key = ?`, key); err != nil || ok {
 			if err != nil {
 				return err
 			}
-			return exists("a red portal has this tunnel key")
+			return exists("a gateway has this tunnel key")
 		}
 		var zones []string
 		err := t.scanAll(`SELECT zone FROM red`, nil, func(rs *sql.Rows) error {
@@ -237,7 +237,7 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 			_, under := z.Below(o)
 			_, above := o.Below(z)
 			if z == o || under || above {
-				return exists("a zone may not equal, lie under or lie above another red portal's zone")
+				return exists("a zone may not equal, lie under or lie above another gateway's zone")
 			}
 		}
 		_, err = t.exec(`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added) VALUES(?,?,?,?,?,1,?,?,?)`,
@@ -248,7 +248,7 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 
 func checkRed(name, zone, destination, tunnelKey string) (names.Name, string, error) {
 	if !names.ValidLabel(name) {
-		return names.Name{}, "", invalid("a red portal's name is one label in canonical form")
+		return names.Name{}, "", invalid("a gateway's name is one label in canonical form")
 	}
 	z, err := names.Parse(zone)
 	if err != nil || len(z.Labels()) < 2 {
@@ -336,7 +336,7 @@ func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 			if err != nil {
 				return err
 			}
-			return exists("another red portal has this tunnel key")
+			return exists("another gateway has this tunnel key")
 		}
 		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ?, formats = ?,
 			push_stmt_serial = 0, push_stmt_hash = '', push_stmt_signed = 0 WHERE name = ?`,

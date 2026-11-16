@@ -143,7 +143,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 	f := wildFixture(t)
 	other := f.accountLine("b2", wildAuthority, wildAcct1)
 	if r := f.run("blue", "wildcard-account", "b1", "--account", other); r.code != 1 ||
-		r.err != "portalgun: refused: the account line is from another portal: its portal key is not this portal's\n" {
+		r.err != "portalgun: refused: the account line is from another machine: its machine key is not this machine's\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	if r := f.run("blue", "wildcard-account", "b1", "--account", "portalgun-account.zzz"); r.code != 1 || !strings.Contains(r.err, "refused: the account line") {
@@ -161,7 +161,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 	f.must(0, "blue", "wildcard-account", "b1", "--account", f.accountLine("b1", wildAuthority, wildAcct1))
 	// Another machine's wildcard account.
 	if r := f.run("blue", "wildcard-account", "b2", "--account", f.accountLine("b2", wildAuthority, wildAcct1)); r.code != 1 ||
-		!strings.Contains(r.err, "another blue portal has this account") {
+		!strings.Contains(r.err, "another machine has this account") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// And a new machine cannot be paired with an account that is a wildcard's.

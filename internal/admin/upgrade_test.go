@@ -386,7 +386,7 @@ func TestRedUpgradeReplacesOnlyTheBinary(t *testing.T) {
 		"the old portal-red's SHA-256 was " + sum256(u.old) + "\n",
 		"the new portal-red's SHA-256 is " + u.newSum + "\n",
 		" ms after the restart was asked for; it was down for at most that long\n",
-		"red's state holds the tunnel key the registry records; the blue portals reconnect by themselves\n",
+		"red's state holds the tunnel key the registry records; the machines reconnect by themselves\n",
 		ssh.FingerprintSHA256(u.host.hostKey),
 	} {
 		if !strings.Contains(r.out, want) {
@@ -651,7 +651,7 @@ func TestRedUpgradeShow(t *testing.T) {
 	for _, part := range []string{
 		hostScript(upgradeScript), redUnit, firewallUnit, firewallRules, copyCommand,
 		strings.Join(pinOptions("<the admin directory>/known_hosts", "<the push host>"), " "),
-		rootCommand + " <the red portal's zone> <the admin's public key> <the temporary file the copy printed> <portal-red's SHA-256> ",
+		rootCommand + " <the gateway's zone> <the admin's public key> <the temporary file the copy printed> <portal-red's SHA-256> ",
 	} {
 		if !strings.Contains(r.out, part) {
 			t.Fatalf("--show leaves out %q", part)
@@ -673,7 +673,7 @@ func TestRedUpgradeRefusesUnpreparedRed(t *testing.T) {
 	}
 	// Proves SPEC §9: an unknown red is refused.
 	if r := f.run("red", "upgrade", "INJECT", testLogin, "--binary", bin); r.code != 1 ||
-		!strings.Contains(r.err, "no such red portal") || strings.Contains(r.all(), "INJECT") {
+		!strings.Contains(r.err, "no such gateway") || strings.Contains(r.all(), "INJECT") {
 		t.Fatalf("unknown red: %d %q", r.code, r.all())
 	}
 	// Proves SPEC §9: a red recorded by hand, whose destination is not the locked account, is refused.

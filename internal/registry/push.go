@@ -130,7 +130,7 @@ func (r *Registry) RecordPush(red string, at int64, outcome Outcome, detail stri
 		}
 		for _, g := range acc.Grants {
 			if !known[g.Blue] {
-				return invalid("a pushed grant names a blue portal of this red portal")
+				return invalid("a pushed grant names a machine of this gateway")
 			}
 		}
 		_, err = t.exec(`UPDATE red SET pending=0, formats=?, push_attempted=1, push_at=?, push_outcome=?, push_detail=?,
@@ -176,7 +176,7 @@ func checkAccepted(a *Accepted) error {
 		case g.Reason != "" && !g.LeftOut:
 			return invalid("a reason is given only for a grant red left out")
 		case seen[g.Blue]:
-			return invalid("a blue portal appears once among the pushed grants")
+			return invalid("a machine appears once among the pushed grants")
 		}
 		seen[g.Blue] = true
 	}

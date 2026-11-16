@@ -275,7 +275,7 @@ func (s *state) install(p *grant.Pushed) {
 	s.mu.Unlock()
 
 	for _, pt := range tunnels {
-		s.log.Info("portal removed from the file; closing its tunnel", "portal", pt.name)
+		s.log.Info("machine removed from the file; closing its tunnel", "portal", pt.name)
 		_ = pt.tun.Close()
 	}
 	for _, c := range victims {

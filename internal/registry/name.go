@@ -280,7 +280,7 @@ func checkNameValues(name string, kind Kind, o NameOptions) (names.Name, error) 
 func checkNameZone(n, zone names.Name) error {
 	labels, ok := n.Below(zone)
 	if !ok || len(labels) != 1 {
-		return invalid("a name is exactly one label directly under its red portal's zone")
+		return invalid("a name is exactly one label directly under its gateway's zone")
 	}
 	if names.Reserved(labels[0]) {
 		return invalid("a reserved label cannot be a name")
@@ -550,7 +550,7 @@ func (r *Registry) ListNames(blue string) ([]Name, error) {
 // not registered.
 func (r *Registry) ActiveNames(blue string) ([]Name, error) {
 	if blue == "" {
-		return nil, invalid("a blue portal is named")
+		return nil, invalid("a machine is named")
 	}
 	return r.names(blue, true)
 }

@@ -129,7 +129,7 @@ func TestLimiterStages(t *testing.T) {
 			w("4", "A"), en("4", "web", limitSource),
 		}},
 		// Proves SPEC §11: red passes at most so many connections for one machine.
-		{"portal", base, []lop{
+		{"machine", base, []lop{
 			w("1", "A"), en("1", "app", ""), w("2", "B"), en("2", "web", ""), w("3", "C"), en("3", "x", ""),
 			w("4", "D"), en("4", "y", limitPortal), w("5", "E"), en("5", "other", ""),
 		}},

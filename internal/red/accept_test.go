@@ -67,7 +67,7 @@ func (h *host) mustAccept(file []byte) *push.Answer {
 func (h *host) mustNoTunnel(p *testPortal) {
 	h.t.Helper()
 	if _, err := h.dialBlue(p, nil); err == nil {
-		h.t.Fatalf("red accepted the tunnel of portal %s", p.name)
+		h.t.Fatalf("red accepted the tunnel of machine %s", p.name)
 	}
 }
 

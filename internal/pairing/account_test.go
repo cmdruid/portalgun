@@ -80,8 +80,8 @@ func TestWildcardAccountRefusals(t *testing.T) {
 		// Proves SPEC §10: a format a program does not support is refused.
 		{"format 2", respell(strings.Replace(string(raw), `"format":1`, `"format":2`, 1)), ErrFormat},
 		// Proves SPEC §6 ("The consumer's certificate"): the machine's key is Ed25519, in one form.
-		{"portal key of another kind", respell(strings.Replace(string(raw), good.PortalKey, adminKey(t), 1)), ErrInvalid},
-		{"portal key empty", respell(strings.Replace(string(raw), good.PortalKey, "", 1)), ErrInvalid},
+		{"machine key of another kind", respell(strings.Replace(string(raw), good.PortalKey, adminKey(t), 1)), ErrInvalid},
+		{"machine key empty", respell(strings.Replace(string(raw), good.PortalKey, "", 1)), ErrInvalid},
 		// Proves SPEC §6 ("The consumer's certificate"): the authority is a name of two labels or more.
 		{"authority one label", respell(strings.Replace(string(raw), "ca2.example.test\"", "ca2\"", 1)), ErrInvalid},
 		{"authority with a semicolon", respell(strings.Replace(string(raw), "ca2.example.test\"", "ca2.example.test;x\"", 1)), ErrInvalid},

@@ -109,11 +109,11 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	s.mu.Unlock()
 	if !ok {
 		_ = tun.Close()
-		s.log.Info("tunnel refused: portal left the file", "client", logClient)
+		s.log.Info("tunnel refused: machine left the file", "client", logClient)
 		return
 	}
 	if old != nil {
-		s.log.Info("tunnel replaced by a new one from the same portal", "portal", pt.name, "client", logClient)
+		s.log.Info("tunnel replaced by a new one from the same machine", "portal", pt.name, "client", logClient)
 		// The old tunnel is told, and closed, on a goroutine of its own:
 		// a slow or stalled old tunnel never holds up the new one.
 		srv.spawn(func() { displace(srv.ctx, old.tun) })
@@ -245,7 +245,7 @@ func (s *state) sendBy(pt *portal, send func(context.Context) error) bool {
 	}
 	_ = pt.tun.Close()
 	if errors.Is(err, context.DeadlineExceeded) {
-		s.log.Info("tunnel closed: the portal did not take an update in time", "portal", pt.name)
+		s.log.Info("tunnel closed: the machine did not take an update in time", "portal", pt.name)
 	}
 	return false
 }
@@ -267,7 +267,7 @@ func (s *state) receiver(pt *portal) {
 			s.mu.Unlock()
 		case tunnel.TypeChallenge:
 			if s.challengeValue(pt, m.Value) {
-				s.log.Warn("tunnel closed: a challenge from a portal with no wildcard", "portal", pt.name)
+				s.log.Warn("tunnel closed: a challenge from a machine with no wildcard", "portal", pt.name)
 				_ = pt.tun.Close()
 				return
 			}
@@ -275,7 +275,7 @@ func (s *state) receiver(pt *portal) {
 			s.withdrawValue(pt, m.Value)
 		case tunnel.TypeReport:
 			if !reportFrom(m.Envelope, pt.key) {
-				s.log.Warn("report refused: it is not the portal's own", "portal", pt.name)
+				s.log.Warn("report refused: it is not the machine's own", "portal", pt.name)
 				continue
 			}
 			report := bytes.Clone(m.Envelope)

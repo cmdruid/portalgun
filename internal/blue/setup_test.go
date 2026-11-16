@@ -132,7 +132,7 @@ func TestSetupOpensAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pair.PortalKey != keys.Portal.String() || pair.CertificateKey != keys.CertificateKeyFingerprint {
-		t.Fatal("pair does not carry the portal's keys")
+		t.Fatal("pair does not carry the machine's keys")
 	}
 	if pair.Authority != testCAA {
 		t.Fatalf("authority %q; want the CAA identity given", pair.Authority)

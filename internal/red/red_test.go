@@ -43,10 +43,10 @@ func TestGrantedNameReachesPortal(t *testing.T) {
 	select {
 	case got := <-b.addrs:
 		if got != want {
-			t.Fatalf("portal was told %v, want %v", got, want)
+			t.Fatalf("machine was told %v, want %v", got, want)
 		}
 	case <-time.After(within):
-		t.Fatal("no address at the portal")
+		t.Fatal("no address at the machine")
 	}
 }
 
@@ -140,7 +140,7 @@ func TestRefused(t *testing.T) {
 		// Proves SPEC §5: a name under a wildcard that is not provisioned is dropped.
 		{"unprovisioned under wildcard", rawHello(t, "zzz.w."+zone, nil)},
 		// Proves SPEC §10: a name whose machine has no tunnel is dropped.
-		{"portal not connected", rawHello(t, "idle."+zone, nil)},
+		{"machine not connected", rawHello(t, "idle."+zone, nil)},
 		// Proves SPEC §10: a browser asking for the tunnel's name is dropped.
 		{"tunnel name, no protocol", rawHello(t, tunnelHost, nil)},
 		// Proves SPEC §10: the tunnel's name with another protocol is dropped.
@@ -156,7 +156,7 @@ func TestRefused(t *testing.T) {
 	}
 	f.t = t
 	if b.streams() != 1 {
-		t.Fatalf("portal was given %d streams; want only the routed one", b.streams())
+		t.Fatalf("machine was given %d streams; want only the routed one", b.streams())
 	}
 }
 
@@ -201,7 +201,7 @@ func TestTunnel(t *testing.T) {
 	}
 	m := b.next(t)
 	if m.Type != tunnel.TypeGrant || !bytes.Equal(m.Envelope, g) {
-		t.Fatal("second message is not the portal's grant byte for byte")
+		t.Fatal("second message is not the machine's grant byte for byte")
 	}
 
 	if _, err := f.dialBlue(stranger, nil); err == nil {
@@ -212,7 +212,7 @@ func TestTunnel(t *testing.T) {
 	}
 
 	b.close()
-	testutil.Eventually(t, within, "portal disconnected", func() bool { return !f.r.Connected(p.pub) })
+	testutil.Eventually(t, within, "machine disconnected", func() bool { return !f.r.Connected(p.pub) })
 }
 
 // Proves SPEC §10: a second tunnel from the same key replaces the first,
@@ -303,7 +303,7 @@ func TestStalledOldTunnelDoesNotDelayNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stalled.Close()
-	testutil.Eventually(t, within, "portal connected", func() bool { return f.r.Connected(p.pub) })
+	testutil.Eventually(t, within, "machine connected", func() bool { return f.r.Connected(p.pub) })
 
 	start := time.Now()
 	second := f.mustBlue(p, nil)
@@ -342,7 +342,7 @@ func TestTunnelEnds(t *testing.T) {
 	b.close()
 	expectClosed(t, c1)
 	expectClosed(t, c2)
-	testutil.Eventually(t, within, "portal disconnected", func() bool { return !f.r.Connected(p.pub) })
+	testutil.Eventually(t, within, "machine disconnected", func() bool { return !f.r.Connected(p.pub) })
 	f.sendRefused(rawHello(t, "app."+zone, nil))
 
 	f.mustBlue(p, nil)
@@ -396,7 +396,7 @@ func TestLoadOneBadGrant(t *testing.T) {
 	f.mustBlue(pb, nil)
 	f.echoConn("web." + zone)
 	if _, err := f.dialBlue(pa, nil); err == nil {
-		t.Fatal("portal of the left-out grant set up a tunnel")
+		t.Fatal("machine of the left-out grant set up a tunnel")
 	}
 }
 
@@ -458,12 +458,12 @@ func TestLoadRemovesPortal(t *testing.T) {
 	select {
 	case <-ba.b.Done():
 	case <-time.After(within):
-		t.Fatal("removed portal's tunnel not closed")
+		t.Fatal("removed machine's tunnel not closed")
 	}
 	expectClosed(t, c)
-	testutil.Eventually(t, within, "portal disconnected", func() bool { return !f.r.Connected(pa.pub) })
+	testutil.Eventually(t, within, "machine disconnected", func() bool { return !f.r.Connected(pa.pub) })
 	if !f.r.Connected(pb.pub) {
-		t.Fatal("other portal disconnected")
+		t.Fatal("other machine disconnected")
 	}
 	f.sendRefused(rawHello(t, "app."+zone, nil))
 }
@@ -563,7 +563,7 @@ func TestSlowBrowser(t *testing.T) {
 	if _, err := slow.Write(rawHello(t, "app."+zone, nil)); err != nil {
 		t.Fatal(err)
 	}
-	testutil.Eventually(t, within, "portal wrote megabytes to the slow browser", func() bool {
+	testutil.Eventually(t, within, "machine wrote megabytes to the slow browser", func() bool {
 		return flooded.Load() >= 2<<20
 	})
 	start := time.Now()

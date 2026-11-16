@@ -155,7 +155,7 @@ func TestChallengeFromPortalWithoutWildcard(t *testing.T) {
 	holder, plain, _ := f.holder(t)
 	pb := f.mustBlue(plain, nil)
 	pb.send(t, tunnel.TypeChallenge, challengeValue(9))
-	testutil.Eventually(t, within, "the plain portal's tunnel closed", func() bool { return !f.r.Connected(plain.pub) })
+	testutil.Eventually(t, within, "the plain machine's tunnel closed", func() bool { return !f.r.Connected(plain.pub) })
 	if got := f.values(t); len(got) != 0 {
 		t.Fatalf("served %q", got)
 	}

@@ -31,7 +31,7 @@ func registerRefusal(reason string, cancel bool) string {
 	case control.ReasonPortNotAllowed:
 		return "the port must be from 1024 to 65535: a privileged port cannot be asked for"
 	case control.ReasonNameNotAllowed:
-		return "that name cannot be asked for: it must be one label directly under this portal's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the portal already has"
+		return "that name cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the machine already has"
 	case control.ReasonNameAskedFor:
 		return "that name has already been asked for, and the request is pending"
 	case control.ReasonTooManyRequests:

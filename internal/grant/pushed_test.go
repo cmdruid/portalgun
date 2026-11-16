@@ -267,7 +267,7 @@ func TestOpenPushedGrantRejected(t *testing.T) {
 		// Proves SPEC §10: a grant that is not an envelope is rejected.
 		{"not an envelope", []byte(`{}`), signed.ErrForm},
 		// Proves SPEC §10: a second grant for a machine key already taken is rejected.
-		{"same portal key", seal(t, signed.Grant, dupP, f.admin), ErrInvalid},
+		{"same machine key", seal(t, signed.Grant, dupP, f.admin), ErrInvalid},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

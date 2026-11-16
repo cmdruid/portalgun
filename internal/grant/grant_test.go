@@ -99,15 +99,15 @@ func TestGrantValidateRefusals(t *testing.T) {
 		// Proves SPEC §10: oldest_format is at most format.
 		{"oldest above format", func(g *Grant) { g.OldestFormat = 2 }, false, ruleOldestFormat},
 		// Proves SPEC §10: the machine is one label, so no dot.
-		{"portal with dot", func(g *Grant) { g.Portal = "a.b" }, false, rulePortal},
+		{"machine with dot", func(g *Grant) { g.Portal = "a.b" }, false, rulePortal},
 		// Proves SPEC §10: the machine label has no capital letter.
-		{"portal capital", func(g *Grant) { g.Portal = "Alpha" }, false, rulePortal},
+		{"machine capital", func(g *Grant) { g.Portal = "Alpha" }, false, rulePortal},
 		// Proves SPEC §10: the machine label is not empty.
-		{"portal empty", func(g *Grant) { g.Portal = "" }, false, rulePortal},
+		{"machine empty", func(g *Grant) { g.Portal = "" }, false, rulePortal},
 		// Proves SPEC §10: the machine key is Ed25519, not P-256.
-		{"portal key p256", func(g *Grant) { g.PortalKey = newAdmin(t).Public().String() }, false, ruleKey},
+		{"machine key p256", func(g *Grant) { g.PortalKey = newAdmin(t).Public().String() }, false, ruleKey},
 		// Proves SPEC §10: the machine key is in its accepted form.
-		{"portal key garbage", func(g *Grant) { g.PortalKey = "AAAA" }, false, ruleKey},
+		{"machine key garbage", func(g *Grant) { g.PortalKey = "AAAA" }, false, ruleKey},
 		// Proves SPEC §10: the tunnel's first label is "tunnel".
 		{"tunnel not tunnel", func(g *Grant) { g.Tunnel = "www.example.test" }, false, ruleTunnel},
 		// Proves SPEC §10: the tunnel has at least one more label than "tunnel".

@@ -224,50 +224,50 @@ func issuedWord(list []registry.Issued, h grant.Held) string {
 func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued) {
 	name := p.blue.Name
 	if p.entry == nil {
-		r.say("portal %s: red has no entry for it", name)
+		r.say("machine %s: red has no entry for it", name)
 	} else {
 		conn := "not connected"
 		if p.entry.Connected {
 			conn = "connected"
 		}
-		r.say("portal %s: red says %s, last connected %s, displaced %d times (red's word)",
+		r.say("machine %s: red says %s, last connected %s, displaced %d times (red's word)",
 			name, conn, when(p.entry.LastConnected), p.entry.Displaced)
 	}
 	if p.relayBad {
-		r.say("portal %s: red relayed something that is not this portal's report", name)
+		r.say("machine %s: red relayed something that is not this machine's report", name)
 	}
 	if p.relayOld {
-		r.say("portal %s: red relayed a report older than one already seen", name)
+		r.say("machine %s: red relayed a report older than one already seen", name)
 	}
 	if p.relayAhead {
-		r.say("portal %s: red relayed a report dated ahead of the admin's clock; it was not kept", name)
+		r.say("machine %s: red relayed a report dated ahead of the admin's clock; it was not kept", name)
 	}
 	rep := p.report
 	if rep == nil {
-		r.say("portal %s: no report", name)
+		r.say("machine %s: no report", name)
 		return
 	}
-	r.say("portal %s: newest report made %s, seen %s, state created %s", name,
+	r.say("machine %s: newest report made %s, seen %s, state created %s", name,
 		rfc3339(rep.Time), rfc3339(p.seen), rfc3339(rep.StateCreated))
 	if rep.Grant == nil {
-		r.say("portal %s: holds no grant", name)
+		r.say("machine %s: holds no grant", name)
 	} else {
-		r.say("portal %s: holds grant serial %d, %s", name, rep.Grant.Serial, issuedWord(issued, *rep.Grant))
+		r.say("machine %s: holds grant serial %d, %s", name, rep.Grant.Serial, issuedWord(issued, *rep.Grant))
 	}
 	if rep.Statement == nil {
-		r.say("portal %s: holds no tunnel statement", name)
+		r.say("machine %s: holds no tunnel statement", name)
 	} else {
-		r.say("portal %s: holds tunnel statement serial %d, %s", name, rep.Statement.Serial,
+		r.say("machine %s: holds tunnel statement serial %d, %s", name, rep.Statement.Serial,
 			issuedWord(statements, *rep.Statement))
 	}
-	r.say("portal %s: refusals %d, displacements %d, alarms %d", name,
+	r.say("machine %s: refusals %d, displacements %d, alarms %d", name,
 		rep.Counts.GrantsRefused, rep.Counts.Displacements, rep.Counts.Alarms)
 	if rf := rep.LastRefusal; rf != nil {
-		r.say("portal %s: last refusal at %s of a %s, serial %d, %s", name,
+		r.say("machine %s: last refusal at %s of a %s, serial %d, %s", name,
 			rfc3339(rf.Time), rf.What, rf.Serial, outside(rf.Reason))
 	}
 	for _, c := range rep.Certificates {
-		line := fmt.Sprintf("portal %s: certificate %s", name, c.Name)
+		line := fmt.Sprintf("machine %s: certificate %s", name, c.Name)
 		if c.Wildcard {
 			line += " (wildcard)"
 		}
@@ -281,9 +281,9 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	// destinations are ports, its owners are accounts, all in name order.
 	// shown cleans them again, so nothing from the report is printed raw.
 	for _, v := range rep.Served {
-		line := fmt.Sprintf("portal %s: serves %s: %s %d", name, shown(v.Name), shown(v.To.Kind), v.To.Port)
+		line := fmt.Sprintf("machine %s: serves %s: %s %d", name, shown(v.Name), shown(v.To.Kind), v.To.Port)
 		if v.To.Kind == grant.DestSocket {
-			line = fmt.Sprintf("portal %s: serves %s: socket %s", name, shown(v.Name), shown(v.To.Socket))
+			line = fmt.Sprintf("machine %s: serves %s: socket %s", name, shown(v.Name), shown(v.To.Socket))
 		}
 		if v.Owner != nil {
 			line += fmt.Sprintf(", owner %d", *v.Owner)
@@ -291,14 +291,14 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 		r.say("%s", line)
 	}
 	for _, c := range rep.Links {
-		line := fmt.Sprintf("portal %s: %s: links %d, sessions %d", name, shown(c.Name), c.Links, c.Sessions)
+		line := fmt.Sprintf("machine %s: %s: links %d, sessions %d", name, shown(c.Name), c.Links, c.Sessions)
 		if n, err := r.reg.GetName(c.Name); c.Keys > 0 || err == nil && n.Mode.HasKey() {
 			line += fmt.Sprintf(", keys %d", c.Keys)
 		}
 		r.say("%s", line)
 	}
 	for _, m := range rep.Mapped {
-		r.say("portal %s: maps %s: port %d, owner %s (%d)", name, shown(m.Name), m.Port, shown(m.Owner.Name), m.Owner.UID)
+		r.say("machine %s: maps %s: port %d, owner %s (%d)", name, shown(m.Name), m.Port, shown(m.Owner.Name), m.Owner.UID)
 	}
 }
 

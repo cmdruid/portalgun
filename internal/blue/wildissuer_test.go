@@ -150,7 +150,7 @@ func TestWildcardOrderGoesToSecondAuthority(t *testing.T) {
 		t.Fatal("the second issuer's only challenge is not DNS through the tunnel")
 	}
 	if k, _ := r.m.wildCfg.KeySource.(keySource); k.key != r.p.keys.cert {
-		t.Fatal("the second issuer does not use the portal's certificate key")
+		t.Fatal("the second issuer does not use the machine's certificate key")
 	}
 	if r.m.configFor(wild) != r.m.wildCfg || r.m.configFor(nameSubject(mustName(t, "app.example.test"))) != r.m.cfg {
 		t.Fatal("the configurations chosen are not the second's for the wildcard and the first's for the static name")

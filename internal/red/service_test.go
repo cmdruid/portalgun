@@ -197,7 +197,7 @@ func (h *host) mustTunnel(p *testPortal) {
 	h.t.Helper()
 	b, err := h.dialBlue(p, nil)
 	if err != nil {
-		h.t.Fatalf("the portal's tunnel was refused: %v", err)
+		h.t.Fatalf("the machine's tunnel was refused: %v", err)
 	}
 	_ = b
 }
@@ -257,7 +257,7 @@ func TestServiceLeavesOutOneGrant(t *testing.T) {
 	}
 	h.mustTunnel(good)
 	if _, err := h.dialBlue(bad, nil); err == nil {
-		t.Fatal("the portal whose grant was left out got a tunnel")
+		t.Fatal("the machine whose grant was left out got a tunnel")
 	}
 }
 

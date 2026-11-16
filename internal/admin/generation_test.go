@@ -88,7 +88,7 @@ func TestLinkRevokeAll(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		at := f.clk.Now().Unix()
 		r := f.must(0, "link", "revoke", "--all", "a.example.test")
-		if r.out == "" || !strings.Contains(r.out, "every link and session of a.example.test ends when the portal receives the grant") {
+		if r.out == "" || !strings.Contains(r.out, "every link and session of a.example.test ends when the machine receives the grant") {
 			t.Fatalf("%q", r.out)
 		}
 		g := f.pushedGeneration("a.example.test")
@@ -132,7 +132,7 @@ func TestLinkRevokeRefusals(t *testing.T) {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	r = f.run("link", "revoke", "--all", "nosuch.example.test")
-	if r.code != exitFail || r.err != "portalgun: refused: no such red portal, blue portal or name is registered\n" {
+	if r.code != exitFail || r.err != "portalgun: refused: no such gateway, machine or name is registered\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	if string(f.red.pushedBytes()) != string(before) {

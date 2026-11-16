@@ -83,7 +83,7 @@ func checkPair(p pairing.Pair) error {
 		return invalid("the pairing fields do not pass pairing.Pair.Validate")
 	}
 	if !signsFormat(p.Formats) {
-		return invalid("the portal must accept a format this program signs")
+		return invalid("the machine must accept a format this program signs")
 	}
 	return nil
 }
@@ -95,9 +95,9 @@ func checkPair(p pairing.Pair) error {
 // so that a file that already holds such a pair still opens.
 func (t *tx) pairTaken(p pairing.Pair, except string) error {
 	for _, c := range []struct{ q, arg, rule string }{
-		{`SELECT 1 FROM blue WHERE portal_key = ? AND name <> ?`, p.PortalKey, "another blue portal has this portal key"},
-		{`SELECT 1 FROM blue WHERE certificate_key = ? AND name <> ?`, p.CertificateKey, "another blue portal has this certificate key"},
-		{`SELECT 1 FROM blue WHERE (account = ?1 OR wildcard_account = ?1) AND name <> ?2`, p.Account, "another blue portal has this account, as its own or as its wildcard's"},
+		{`SELECT 1 FROM blue WHERE portal_key = ? AND name <> ?`, p.PortalKey, "another machine has this machine key"},
+		{`SELECT 1 FROM blue WHERE certificate_key = ? AND name <> ?`, p.CertificateKey, "another machine has this certificate key"},
+		{`SELECT 1 FROM blue WHERE (account = ?1 OR wildcard_account = ?1) AND name <> ?2`, p.Account, "another machine has this account, as its own or as its wildcard's"},
 	} {
 		ok, err := t.has(c.q, c.arg, except)
 		if err != nil {
@@ -125,7 +125,7 @@ func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) erro
 		return err
 	}
 	if !names.ValidLabel(name) {
-		return invalid("a blue portal's name is one label in canonical form")
+		return invalid("a machine's name is one label in canonical form")
 	}
 	if err := checkPair(pair); err != nil {
 		return err
@@ -138,7 +138,7 @@ func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) erro
 			if err != nil {
 				return err
 			}
-			return exists("a blue portal of this name is registered")
+			return exists("a machine of this name is registered")
 		}
 		if err := t.pairTaken(pair, ""); err != nil {
 			return err
@@ -280,16 +280,16 @@ func (r *Registry) SetWildcardAccount(blue, authority, account string) error {
 		if _, has, err := t.wildcardOf(blue); err != nil {
 			return err
 		} else if has {
-			return invalid("the portal holds a wildcard, whose CAA record names its account: remove the wildcard first, then set the wildcard's account, then add the wildcard")
+			return invalid("the machine holds a wildcard, whose CAA record names its account: remove the wildcard first, then set the wildcard's account, then add the wildcard")
 		}
 		if ok, err := t.has(`SELECT 1 FROM blue WHERE (account = ?1 OR wildcard_account = ?1) AND name <> ?2`, account, blue); err != nil || ok {
 			if err != nil {
 				return err
 			}
-			return exists("another blue portal has this account, as its own or as its wildcard's")
+			return exists("another machine has this account, as its own or as its wildcard's")
 		}
 		if b.Pair.Account == account {
-			return exists("this is the portal's own first account")
+			return exists("this is the machine's own first account")
 		}
 		_, err = t.exec(`UPDATE blue SET wildcard_authority = ?, wildcard_account = ? WHERE name = ?`, authority, account, blue)
 		return err

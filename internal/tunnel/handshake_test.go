@@ -216,7 +216,7 @@ func TestUnknownPortal(t *testing.T) {
 		t.Fatalf("got %v, want ErrUnknownPortal", err)
 	}
 	if len(after) != 0 {
-		t.Fatalf("red sent %d bytes to an unknown portal", len(after))
+		t.Fatalf("red sent %d bytes to an unknown machine", len(after))
 	}
 	_ = readErr
 }
@@ -225,7 +225,7 @@ func TestUnknownPortal(t *testing.T) {
 func TestKeysLearned(t *testing.T) {
 	p := newPair(t, pairOpts{cfg: fastConfig()})
 	if p.red.PortalKey() != p.blueID.Public() {
-		t.Fatal("red learned the wrong portal key")
+		t.Fatal("red learned the wrong machine key")
 	}
 	if p.blue.RedKey() != p.redID.Public() {
 		t.Fatal("blue learned the wrong red key")

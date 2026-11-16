@@ -566,7 +566,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 		case tunnel.TypeDisplaced:
 			// Believed only as far as this: the tunnel ends, and the next
 			// attempt waits the longest delay (reconnect).
-			p.log.Warn("tunnel displaced: red says another tunnel from this portal's key replaced it")
+			p.log.Warn("tunnel displaced: red says another tunnel from this machine's key replaced it")
 			return true
 		default:
 			p.log.Info("control message ignored", "type", string(m.Type))

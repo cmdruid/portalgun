@@ -72,7 +72,7 @@ var (
 	// protocol, and an Ed25519 key from the other side.
 	ErrHandshake = errors.New("tunnel: handshake did not meet the tunnel's requirements")
 	// ErrUnknownPortal: red does not know the key blue presented.
-	ErrUnknownPortal = errors.New("tunnel: portal key is not in any grant")
+	ErrUnknownPortal = errors.New("tunnel: machine key is not in any grant")
 	// ErrStatement: red did not send its statement first, or the statement
 	// was refused by the check blue was given.
 	ErrStatement = errors.New("tunnel: no acceptable tunnel statement")

@@ -55,7 +55,7 @@ func (h *host) entry(p *testPortal) push.PortalStatus {
 			return e
 		}
 	}
-	h.t.Fatalf("portal %s is not in the status document", p.name)
+	h.t.Fatalf("machine %s is not in the status document", p.name)
 	return push.PortalStatus{}
 }
 
@@ -192,7 +192,7 @@ func TestStatusReportComesBack(t *testing.T) {
 
 	other := h.entry(b)
 	if other.Connected || other.LastConnected != 0 || other.Displaced != 0 || len(other.Report) != 0 {
-		t.Fatalf("a portal red has not seen: %+v", other)
+		t.Fatalf("a machine red has not seen: %+v", other)
 	}
 	st, _ := h.status()
 	if len(st.Portals) != 2 || st.Portals[0].PortalKey >= st.Portals[1].PortalKey {
@@ -347,7 +347,7 @@ func TestStatusSurvivesRestart(t *testing.T) {
 		t.Fatalf("after restart: %+v (want last_connected %d)", e, startTime+45)
 	}
 	if e := h.entry(b); e.LastConnected != 0 || len(e.Report) != 0 {
-		t.Fatalf("the portal red never saw: %+v", e)
+		t.Fatalf("the machine red never saw: %+v", e)
 	}
 }
 
@@ -374,11 +374,11 @@ func TestStatusPortalRemoved(t *testing.T) {
 		t.Fatalf("%+v", st.Portals)
 	}
 	if h.record(a) != nil {
-		t.Fatal("the record of a portal no longer in the file is still there")
+		t.Fatal("the record of a machine no longer in the file is still there")
 	}
 	h.settle() // its tunnel ended, which must not bring the record back
 	if h.record(a) != nil {
-		t.Fatal("the end of the tunnel of a removed portal wrote its record")
+		t.Fatal("the end of the tunnel of a removed machine wrote its record")
 	}
 
 	again := h.file(h.goodStatement(3), h.grantFor(a, 3, "a.example.test"), h.grantFor(b, 3, "b.example.test"))
@@ -386,7 +386,7 @@ func TestStatusPortalRemoved(t *testing.T) {
 		t.Fatalf("answer %+v", r)
 	}
 	if e := h.entry(a); len(e.Report) != 0 || e.LastConnected != 0 || e.Connected {
-		t.Fatalf("a portal put back: %+v", e)
+		t.Fatalf("a machine put back: %+v", e)
 	}
 }
 
@@ -571,13 +571,13 @@ func TestNotesRestore(t *testing.T) {
 	}
 	for _, n := range notes {
 		if n.Connected || !n.LastConnected.IsZero() || n.Displaced != 0 || n.Report != nil {
-			t.Errorf("a portal never seen: %+v", n)
+			t.Errorf("a machine never seen: %+v", n)
 		}
 	}
 	when := time.Unix(startTime, 0)
 	env := reportEnv(t, a, a.pub.String(), 1)
 	if f.r.Restore(stranger.pub, when, nil) {
-		t.Error("restored a portal that is not in the file")
+		t.Error("restored a machine that is not in the file")
 	}
 	if f.r.Restore(a.pub, when, reportEnv(t, b, a.pub.String(), 1)) {
 		t.Error("restored another key's report")
@@ -601,6 +601,6 @@ func TestNotesRestore(t *testing.T) {
 		t.Error("a Note shares its report with red")
 	}
 	if _, ok := f.r.Note(stranger.pub); ok {
-		t.Error("a note for a portal not in the file")
+		t.Error("a note for a machine not in the file")
 	}
 }

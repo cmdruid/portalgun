@@ -71,7 +71,7 @@ func CheckFixedWith(name string, o NameOptions) error {
 // holds"). It is pure.
 func CheckNamesHeld(held int) error {
 	if held >= grant.MaxNames {
-		return invalid(fmt.Sprintf("this portal already holds the most names a portal may (%d)", grant.MaxNames))
+		return invalid(fmt.Sprintf("this machine already holds the most names a machine may (%d)", grant.MaxNames))
 	}
 	return nil
 }
@@ -152,7 +152,7 @@ func (t *tx) portOutsideBlock(blue string, port int) error {
 		return err
 	}
 	if ok {
-		return invalid("a port inside the port block of the portal's random names cannot be used")
+		return invalid("a port inside the port block of the machine's random names cannot be used")
 	}
 	return nil
 }
@@ -205,10 +205,10 @@ func (t *tx) destFree(blue string, o NameOptions, owner *grant.Account, newKind 
 func CheckSharedDest(kindA Kind, modeA grant.Mode, accA *grant.Account, kindB Kind, modeB grant.Mode, accB *grant.Account) error {
 	if kindA == KindStatic && kindB == KindStatic {
 		if accA != nil && accB != nil && *accA != *accB {
-			return invalid("another name of this portal with another account leads to this destination")
+			return invalid("another name of this machine with another account leads to this destination")
 		}
 	} else if !sameOwner(accA, accB) {
-		return invalid("another name of this portal with another account leads to this destination")
+		return invalid("another name of this machine with another account leads to this destination")
 	}
 	if (modeA == grant.ModeOpen) != (modeB == grant.ModeOpen) {
 		return invalid("an open name and a name that is not open cannot lead to one destination")
@@ -252,15 +252,15 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 		}
 		rest, ok := strings.CutPrefix(name, "*.")
 		if !ok {
-			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+			return invalid("a wildcard is *. and one label directly under its gateway's zone")
 		}
 		n, err := names.Parse(rest)
 		if err != nil {
-			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+			return invalid("a wildcard is *. and one label directly under its gateway's zone")
 		}
 		labels, ok := n.Below(zone)
 		if !ok || len(labels) != 1 {
-			return invalid("a wildcard is *. and one label directly under its red portal's zone")
+			return invalid("a wildcard is *. and one label directly under its gateway's zone")
 		}
 		if names.Reserved(labels[0]) {
 			return invalid("a reserved label cannot be a wildcard's")
@@ -281,7 +281,7 @@ func (r *Registry) AddWildcard(name, blue string, account grant.Account, random 
 			if err != nil {
 				return err
 			}
-			return exists("a portal holds at most one wildcard")
+			return exists("a machine holds at most one wildcard")
 		}
 		for _, held := range []string{name, rest} {
 			if h, err := t.heldBackFrom(held, b); err != nil || h {
@@ -340,7 +340,7 @@ func (r *Registry) AddRandom(blue string, random []string, first, last int, at i
 			return err
 		}
 		if !has {
-			return invalid("the portal has no wildcard")
+			return invalid("the machine has no wildcard")
 		}
 		if b.OwnAuthority() {
 			return invalid(ownAuthorityRule)
@@ -379,7 +379,7 @@ func (t *tx) addRandom(w Name, random []string, first, last int, at int64) error
 		if err != nil {
 			return err
 		}
-		return invalid("a port block holds a port that another name of this portal leads to")
+		return invalid("a port block holds a port that another name of this machine leads to")
 	}
 	suffix := "." + strings.TrimPrefix(w.Name, "*.")
 	seen := map[string]bool{}

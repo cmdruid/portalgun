@@ -59,6 +59,6 @@ func TestAddRefusedAtMaxNames(t *testing.T) {
 	// Another machine is not affected.
 	addBlue(t, r, "blue2", "red1")
 	if err := r.AddName("other.example.test", "blue2", grant.ModeOpen, 4000, nil, 10); err != nil {
-		t.Fatalf("another portal: %v", err)
+		t.Fatalf("another machine: %v", err)
 	}
 }

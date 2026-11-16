@@ -307,7 +307,7 @@ func (s *service) loadStored() {
 	}
 	s.held = grant.Accepted{Serial: p.Statement.Serial, Hash: grant.Hash(p.StatementPayload)}
 	if s.cfg.Clock.Now().Unix() >= p.Statement.Expires {
-		s.log.Warn("the stored pushed file's statement has expired; portals will refuse it until a new file is pushed")
+		s.log.Warn("the stored pushed file's statement has expired; machines will refuse it until a new file is pushed")
 	}
 	s.loaded = true
 }

@@ -127,7 +127,7 @@ func TestConnectionLimits(t *testing.T) {
 			[]conn{{"127.0.0.1", "app"}, {"127.0.0.1", "web"}},
 			conn{"127.0.0.1", "other"}, []conn{{"127.0.0.2", "app"}}},
 		// Proves SPEC §11: red passes at most 1000 connections for one blue, and closes the next with nothing sent.
-		{"portal", limitPortal, func(c *Config) { c.MaxPerPortal = 2 },
+		{"machine", limitPortal, func(c *Config) { c.MaxPerPortal = 2 },
 			[]conn{{"127.0.0.1", "app"}, {"127.0.0.2", "web"}},
 			conn{"127.0.0.3", "app"}, []conn{{"127.0.0.3", "other"}}},
 		// Proves SPEC §11: red passes at most 200 connections for one name, and closes the next with nothing sent.
@@ -215,7 +215,7 @@ func TestTunnelPassesFullPortal(t *testing.T) {
 	// A second tunnel from the same machine replaces the first, which takes
 	// its browser connections with it.
 	if _, err := f.dialBlue(p, nil); err != nil {
-		t.Fatalf("the portal could not connect: %v", err)
+		t.Fatalf("the machine could not connect: %v", err)
 	}
 	expectClosed(t, old)
 	f.waitTotal(0)

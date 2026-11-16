@@ -34,7 +34,7 @@ var (
 	ErrSerialAhead   = errors.New("serial number more than a day ahead of the clock")
 	ErrSerialLower   = errors.New("serial number lower than the one held")
 	ErrSerialReused  = errors.New("same serial number as the one held, but not the same object")
-	ErrFormatRetired = errors.New("format older than the oldest this portal may accept")
+	ErrFormatRetired = errors.New("format older than the oldest this machine may accept")
 )
 
 // ErrClockBehind is returned by CheckSigningClock.

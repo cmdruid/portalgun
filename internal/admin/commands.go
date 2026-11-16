@@ -39,15 +39,15 @@ const (
 func (r *runner) regErr(err error) int {
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
-		return r.fail("refused: no such red portal, blue portal or name is registered")
+		return r.fail("refused: no such gateway, machine or name is registered")
 	case errors.Is(err, registry.ErrInvalid):
 		return r.fail("refused: " + err.Error())
 	case errors.Is(err, registry.ErrExists):
 		return r.fail("refused: " + err.Error())
 	case errors.Is(err, registry.ErrInUse):
-		return r.fail("refused: the red portal still has blue portals")
+		return r.fail("refused: the gateway still has machines")
 	case errors.Is(err, registry.ErrHeldBack):
-		return r.fail("refused: this name was held by another portal and is held back")
+		return r.fail("refused: this name was held by another machine and is held back")
 	case errors.Is(err, registry.ErrClockBehind):
 		return r.fail("the clock is earlier than the newest signing time on record; `portalgun push --reset-clock` resets it")
 	case errors.Is(err, registry.ErrSignerChanged):
@@ -120,7 +120,7 @@ func parseRedInit(rest []string) parsed {
 		return parsed{act: func(r *runner) int {
 			zn, err := names.Parse(z)
 			if !names.ValidLabel(name) || err != nil || len(zn.Labels()) < 2 {
-				return r.fail("refused: the red portal's name or its zone is not valid")
+				return r.fail("refused: the gateway's name or its zone is not valid")
 			}
 			signer, err := r.loadSigner()
 			if err != nil {
@@ -135,7 +135,7 @@ func parseRedInit(rest []string) parsed {
 	return parsed{act: func(r *runner) int {
 		zn, err := names.Parse(z)
 		if !names.ValidLabel(name) || err != nil || len(zn.Labels()) < 2 {
-			return r.fail("refused: the red portal's name or its zone is not valid")
+			return r.fail("refused: the gateway's name or its zone is not valid")
 		}
 		nsText, ds, why := r.zoneSigned(zn)
 		if why != "" {
@@ -176,7 +176,7 @@ func parseRedUpgrade(rest []string) parsed {
 	if *show {
 		return parsed{local: true, act: func(r *runner) int {
 			if !names.ValidLabel(a.name) {
-				return r.fail("refused: the red portal's name is not valid")
+				return r.fail("refused: the gateway's name is not valid")
 			}
 			if !validLogin(a.login) {
 				return r.fail("refused: the login is not one this program gives to ssh (letters, digits and . _ - @ : only, not beginning with -)")
@@ -262,7 +262,7 @@ func parseBlueAdd(rest []string) parsed {
 			return r.fail("refused: the pairing string is not in the accepted spelling")
 		}
 		if _, err := r.reg.GetBlue(name); err == nil {
-			return r.fail("refused: a blue portal of that name exists; re-pairing comes in a later version")
+			return r.fail("refused: a machine of that name exists; re-pairing comes in a later version")
 		}
 		if err := r.reg.AddBlueAt(name, red, *pair, r.now()); err != nil {
 			return r.regErr(err)
@@ -345,14 +345,14 @@ func parseBlueWildcardAccount(rest []string) parsed {
 			return r.regErr(err)
 		}
 		if w.PortalKey != b.Pair.PortalKey {
-			return r.fail("refused: the account line is from another portal: its portal key is not this portal's")
+			return r.fail("refused: the account line is from another machine: its machine key is not this machine's")
 		}
 		if err := r.reg.SetWildcardAccount(b.Name, w.Authority, w.Account); err != nil {
 			return r.regErr(err)
 		}
 		r.logAction("blue wildcard-account " + b.Name)
 		r.say("blue %s: the wildcard is issued by %s under the account %s", b.Name, w.Authority, w.Account)
-		r.say("Next: add the wildcard with `portalgun name add '*.<label>.<zone>' --blue %s --account <account>:<number>`; its CAA record names this account. Under it only door names are allowed (`name add --door --blue %s ...`); static names keep the portal's first account.", b.Name, b.Name)
+		r.say("Next: add the wildcard with `portalgun name add '*.<label>.<zone>' --blue %s --account <account>:<number>`; its CAA record names this account. Under it only door names are allowed (`name add --door --blue %s ...`); static names keep the machine's first account.", b.Name, b.Name)
 		return exitOK
 	}}
 }
@@ -762,7 +762,7 @@ func cmdLinkRevokeAll(r *runner, arg string) int {
 		return r.regErr(err)
 	}
 	r.logAction("link revoke --all " + n.Name)
-	r.say("every link and session of %s ends when the portal receives the grant", n.Name)
+	r.say("every link and session of %s ends when the machine receives the grant", n.Name)
 	return r.signAndPush(b.Red)
 }
 
@@ -785,7 +785,7 @@ func cmdKeyRevokeAll(r *runner, arg string) int {
 		return r.regErr(err)
 	}
 	r.logAction("key revoke --all " + n.Name)
-	r.say("every key of %s ends when the portal receives the grant", n.Name)
+	r.say("every key of %s ends when the machine receives the grant", n.Name)
 	return r.signAndPush(b.Red)
 }
 
@@ -847,7 +847,7 @@ func (r *runner) takeOver(red string) int {
 		}
 	}
 	r.say("Taking over makes the public host hold what this registry says, whatever it holds now.")
-	r.say("Portals and names removed since a backup of this registry was taken would come back.")
+	r.say("Machines and names removed since a backup of this registry was taken would come back.")
 	r.say("`portalgun reconcile`, which will compare the two, does not exist yet. Type the words take over to go on:")
 	line, _ := bufio.NewReader(io.LimitReader(r.env.Stdin, 256)).ReadString('\n')
 	if strings.TrimSuffix(line, "\n") != "take over" {
@@ -874,7 +874,7 @@ func (r *runner) pushEach(each func(red string) int) int {
 		return r.regErr(err)
 	}
 	if len(reds) == 0 {
-		r.say("no red portals are registered")
+		r.say("no gateways are registered")
 		return exitOK
 	}
 	code := exitOK

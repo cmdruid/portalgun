@@ -131,7 +131,7 @@ func TestSharedCertificateKeyOrAccount(t *testing.T) {
 		}
 	}
 	if b, _ := r.GetBlue("blue2"); b.Pair.CertificateKey != second.CertificateKey || b.Pair.Account != second.Account {
-		t.Fatal("a refused re-pair changed the portal")
+		t.Fatal("a refused re-pair changed the machine")
 	}
 	// Proves SPEC §4: re-pairing a machine with its own certificate key and account is allowed.
 	own := newPair(t)

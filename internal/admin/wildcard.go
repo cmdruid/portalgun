@@ -22,9 +22,9 @@ const (
 	msgFixedGiven      = "refused: a name under a wildcard takes no --blue and no --account: the wildcard decides both"
 	msgNoBlue          = "refused: a static name needs --blue; this name stands under no wildcard that is registered"
 	msgNoWildAccount   = "refused: a wildcard needs an account: --account <account>:<number>"
-	msgWildcardOther   = "refused: this wildcard is another portal's or has another account"
+	msgWildcardOther   = "refused: this wildcard is another machine's or has another account"
 	msgNoRandomName    = "a random name could not be made"
-	msgDoorNoWildcard  = "refused: a door is a name under the portal's wildcard, and this portal has none"
+	msgDoorNoWildcard  = "refused: a door is a name under the machine's wildcard, and this machine has none"
 	msgNoAccountSign   = "refused: this name is not open and has no account, so no grant is signed: remove it with `portalgun name rm` and add it again with --account <account>:<number>"
 )
 

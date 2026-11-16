@@ -379,7 +379,7 @@ func (f *fixture) mustBlue(p *testPortal, h handler) *blue {
 	if err != nil {
 		f.t.Fatalf("tunnel.Dial: %v", err)
 	}
-	testutil.Eventually(f.t, within, "portal connected", func() bool { return f.r.Connected(p.pub) })
+	testutil.Eventually(f.t, within, "machine connected", func() bool { return f.r.Connected(p.pub) })
 	return b
 }
 

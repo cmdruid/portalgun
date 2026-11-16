@@ -8,7 +8,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 )
 
-const fullRule = "this portal already holds the most names a portal may (40)"
+const fullRule = "this machine already holds the most names a machine may (40)"
 
 // Proves SPEC §8 ("The most names a machine holds"): a request is judged
 // not valid, with a fixed reason, once its machine holds grant.MaxNames.

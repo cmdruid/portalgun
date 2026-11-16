@@ -270,7 +270,7 @@ func TestLeftOutReported(t *testing.T) {
 		return a.Marshal()
 	})
 	r := f.must(0, "push")
-	if !strings.Contains(r.out, "portal b2 was left out by red: name-held") || strings.Contains(r.out, "portal b1") {
+	if !strings.Contains(r.out, "machine b2 was left out by red: name-held") || strings.Contains(r.out, "machine b1") {
 		t.Fatalf("%q", r.out)
 	}
 	f.withReg(func(reg *registry.Registry) {

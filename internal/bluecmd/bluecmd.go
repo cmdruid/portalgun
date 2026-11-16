@@ -406,7 +406,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		ConfirmAfter: opts.ConfirmAfter,
 	})
 	if err != nil {
-		return fail(stderr, message(err, "the portal cannot start from this state directory"))
+		return fail(stderr, message(err, "the machine cannot start from this state directory"))
 	}
 	srv, err := control.Listen(control.Config{
 		Path:    *socket,
@@ -431,7 +431,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	// reached at the start or not, and whenever the tunnel ends; it returns
 	// an error only if it cannot run at all.
 	if err := b.Run(ctx); err != nil {
-		return fail(stderr, "the portal could not run")
+		return fail(stderr, "the machine could not run")
 	}
 	logger.Info("service stopped")
 	return exitOK

@@ -91,13 +91,13 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 		{[]string{"name", "add", "app.Example.test", "--blue", "b1", "--mode", "open", "--port", "80"},
 			"portalgun: refused: registry: invalid: a name must be valid and in canonical form\n"},
 		{[]string{"blue", "add", "Bcap", "--red", "r1", "--pair", pair},
-			"portalgun: refused: registry: invalid: a blue portal's name is one label in canonical form\n"},
+			"portalgun: refused: registry: invalid: a machine's name is one label in canonical form\n"},
 		{[]string{"red", "init", "Rcap", testDest, "--zone", testZone, "--prepared", prep},
-			"portalgun: refused: the red portal's name or its zone is not valid\n"},
+			"portalgun: refused: the gateway's name or its zone is not valid\n"},
 		{[]string{"red", "init", "r2", testDest, "--zone", "Other.test", "--prepared", prep},
-			"portalgun: refused: the red portal's name or its zone is not valid\n"},
+			"portalgun: refused: the gateway's name or its zone is not valid\n"},
 		{[]string{"red", "init", "Rcap", testDest, "--zone", "other.test", "--by-hand"},
-			"portalgun: refused: the red portal's name or its zone is not valid\n"},
+			"portalgun: refused: the gateway's name or its zone is not valid\n"},
 	}
 	for _, r := range rows {
 		got := f.run(r.args...)

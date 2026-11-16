@@ -54,7 +54,7 @@ var (
 	// ErrAccountFull: the asker has MaxPerAccount pending requests.
 	ErrAccountFull = errors.New("request: the account has as many pending requests as it may")
 	// ErrFull: the machine has MaxPending pending requests.
-	ErrFull = errors.New("request: the portal has as many pending requests as it may")
+	ErrFull = errors.New("request: the machine has as many pending requests as it may")
 	// ErrTime: the time given is before 1970.
 	ErrTime = errors.New("request: the time is not after 1970")
 	// ErrRandom: the source of random bytes failed.

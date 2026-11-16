@@ -20,7 +20,7 @@ var (
 
 	errGrantOpen   = errors.New("blue: grant does not open under the admin key")
 	errGrantParse  = errors.New("blue: grant does not parse")
-	errGrantPortal = errors.New("blue: grant is for another portal key")
+	errGrantPortal = errors.New("blue: grant is for another machine key")
 	errGrantTunnel = errors.New("blue: grant names another tunnel")
 )
 

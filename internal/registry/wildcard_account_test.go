@@ -85,11 +85,11 @@ func TestSetWildcardAccount(t *testing.T) {
 		proof, blue, authority, account string
 		want                            error
 	}{
-		{"a portal that is not registered", "nope", wcAuthority, wcAccount, ErrNotFound},
+		{"a machine that is not registered", "nope", wcAuthority, wcAccount, ErrNotFound},
 		{"an authority of one label", "blue1", "localhost", wcAccount, ErrInvalid},
 		{"an account that is not an address", "blue1", wcAuthority, "acct 1", ErrInvalid},
-		{"the portal's own first account", "blue1", wcAuthority, b1.Pair.Account, ErrExists},
-		{"another portal's first account", "blue1", wcAuthority, b2.Account, ErrExists},
+		{"the machine's own first account", "blue1", wcAuthority, b1.Pair.Account, ErrExists},
+		{"another machine's first account", "blue1", wcAuthority, b2.Account, ErrExists},
 	} {
 		if err := r.SetWildcardAccount(c.blue, c.authority, c.account); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", c.proof, err)
@@ -102,7 +102,7 @@ func TestSetWildcardAccount(t *testing.T) {
 		t.Fatalf("again: %v", err)
 	}
 	if err := r.SetWildcardAccount("blue2", wcAuthority, wcAccount); !errors.Is(err, ErrExists) {
-		t.Fatalf("another portal's wildcard account: %v", err)
+		t.Fatalf("another machine's wildcard account: %v", err)
 	}
 	// A machine cannot be paired with an account that is a wildcard's.
 	p := newPair(t)

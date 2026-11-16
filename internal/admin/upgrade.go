@@ -187,7 +187,7 @@ func (r *runner) upgradeTarget(name string) (registry.Red, string, ssh.PublicKey
 	if err != nil {
 		return registry.Red{}, "", nil, r.regErr(err)
 	}
-	const notPrepared = "refused: this red portal's host was not prepared by `red init`: its push destination or its recorded SSH key is missing; nothing was changed"
+	const notPrepared = "refused: this gateway's host was not prepared by `red init`: its push destination or its recorded SSH key is missing; nothing was changed"
 	h, ok := strings.CutPrefix(red.Destination, pushAccount+"@")
 	host, _, valid := parsePushHost(h)
 	if !ok || !valid || host != h {
@@ -275,9 +275,9 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	r.say("the new portal-red's SHA-256 is %s", s.sha256)
 	r.say("the service was restarted and answered through the locked account %d ms after the restart was asked for; it was down for at most that long", ans.downMs)
 	if ans.tunnelKey.String() != red.TunnelKey {
-		return r.fail("red's state on the host holds a tunnel key other than the one the registry records; the new portal-red is in place; the blue portals will not take this red until `red init` is run again")
+		return r.fail("red's state on the host holds a tunnel key other than the one the registry records; the new portal-red is in place; the machines will not take this red until `red init` is run again")
 	}
-	r.say("red's state holds the tunnel key the registry records; the blue portals reconnect by themselves")
+	r.say("red's state holds the tunnel key the registry records; the machines reconnect by themselves")
 	return exitOK
 }
 
@@ -294,7 +294,7 @@ func showUpgrade(w io.Writer) {
 		strings.Join(pinOptions("<the admin directory>/"+knownHostsFile, "<the push host>"), " ")+"\n")
 	section("the copy of portal-red: the remote command, with the binary on its standard input", copyCommand+"\n")
 	section("the upgrade: the remote command, with the script below on its standard input",
-		rootCommand+" <the red portal's zone> <the admin's public key> "+
+		rootCommand+" <the gateway's zone> <the admin's public key> "+
 			"<the temporary file the copy printed> <portal-red's SHA-256> "+
 			"<the base64 of "+hostUnitPath+"> <the base64 of "+hostFirewallUnitPath+"> <the base64 of "+hostFirewallPath+">\n")
 	section("the upgrade script, run as root, after the functions it shares", hostScript(upgradeScript))

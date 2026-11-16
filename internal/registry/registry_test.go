@@ -216,9 +216,9 @@ func TestRedRules(t *testing.T) {
 		want             error
 	}{
 		// Proves SPEC §4: a red's name is one label.
-		{"SPEC §4: a red portal's name is one label.", "red.two", "other.test", "h", key, ErrInvalid},
+		{"SPEC §4: a gateway's name is one label.", "red.two", "other.test", "h", key, ErrInvalid},
 		// Proves SPEC §4: a red's name is in canonical form.
-		{"SPEC §4: a red portal's name is in canonical form.", "Red2", "other.test", "h", key, ErrInvalid},
+		{"SPEC §4: a gateway's name is in canonical form.", "Red2", "other.test", "h", key, ErrInvalid},
 		// Proves SPEC §4: a zone has at least two labels.
 		{"SPEC §4: a zone has at least two labels.", "red2", "test", "h", key, ErrInvalid},
 		// Proves SPEC §4: a zone is a valid name.
@@ -234,13 +234,13 @@ func TestRedRules(t *testing.T) {
 		// Proves SPEC §4: the tunnel key is an Ed25519 key.
 		{"SPEC §4: the tunnel key is an Ed25519 key.", "red2", "other.test", "h", ecKey(t), ErrInvalid},
 		// Proves SPEC §4: red names are unique.
-		{"SPEC §4: red portal names are unique.", "red1", "other.test", "h", key, ErrExists},
+		{"SPEC §4: gateway names are unique.", "red1", "other.test", "h", key, ErrExists},
 		// Proves SPEC §4: tunnel keys are unique.
 		{"SPEC §4: tunnel keys are unique.", "red2", "other.test", "h", mustTunnel(t, r), ErrExists},
 		// Proves SPEC §4 More than one machine: a zone may not equal another's.
-		{"SPEC §4 More than one portal: a zone may not equal another's.", "red2", "example.test", "h", key, ErrExists},
+		{"SPEC §4 More than one machine: a zone may not equal another's.", "red2", "example.test", "h", key, ErrExists},
 		// Proves SPEC §4 More than one machine: a zone may not lie under another's.
-		{"SPEC §4 More than one portal: a zone may not lie under another's.", "red2", "sub.example.test", "h", key, ErrExists},
+		{"SPEC §4 More than one machine: a zone may not lie under another's.", "red2", "sub.example.test", "h", key, ErrExists},
 	}
 	// A zone above another needs a deeper zone registered first.
 	addRedDeep := newReg(t)
@@ -337,17 +337,17 @@ func TestBlueRules(t *testing.T) {
 		want  error
 	}{
 		// Proves SPEC §4: a blue's name is one label.
-		{"SPEC §4: a blue portal's name is one label.", "a.b", "red1", newPair(t), ErrInvalid},
+		{"SPEC §4: a machine's name is one label.", "a.b", "red1", newPair(t), ErrInvalid},
 		// Proves SPEC §4: a blue belongs to a registered red.
-		{"SPEC §4: a blue portal belongs to a registered red.", "blue2", "nored", newPair(t), ErrNotFound},
+		{"SPEC §4: a machine belongs to a registered red.", "blue2", "nored", newPair(t), ErrNotFound},
 		// Proves SPEC §4: a blue's name is unique across all reds.
-		{"SPEC §4: a blue portal's name is unique across all reds.", "blue1", "red2", newPair(t), ErrExists},
+		{"SPEC §4: a machine's name is unique across all reds.", "blue1", "red2", newPair(t), ErrExists},
 		// Proves SPEC §4: a machine key belongs to one blue.
-		{"SPEC §4: a portal key belongs to one blue portal.", "blue2", "red2", mod(func(p *pairing.Pair) { p.PortalKey = first.PortalKey }), ErrExists},
+		{"SPEC §4: a machine key belongs to one machine.", "blue2", "red2", mod(func(p *pairing.Pair) { p.PortalKey = first.PortalKey }), ErrExists},
 		// Proves SPEC §9: the pairing fields must pass Pair.Validate.
 		{"SPEC §9: the pairing fields must pass Pair.Validate.", "blue2", "red1", mod(func(p *pairing.Pair) { p.CertificateKey = "x" }), ErrInvalid},
 		// Proves SPEC §9: the machine must accept a format this program signs.
-		{"SPEC §9: the portal must accept a format this program signs.", "blue2", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{2} }), ErrInvalid},
+		{"SPEC §9: the machine must accept a format this program signs.", "blue2", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{2} }), ErrInvalid},
 	}
 	for _, c := range rows {
 		if err := r.AddBlueAt(c.name, c.red, c.pair, 1); !errors.Is(err, c.want) {
@@ -446,7 +446,7 @@ func TestNameRules(t *testing.T) {
 		// Proves SPEC §6 A name's account: no dot.
 		{"SPEC §6 A name's account: no dot.", "app.example.test", "blue1", link, 80, &grant.Account{Name: "a.b", UID: 1000}, ErrInvalid},
 		// Proves SPEC §4: a name belongs to a registered blue.
-		{"SPEC §4: a name belongs to a registered blue portal.", "app.example.test", "nobody", open, 80, nil, ErrNotFound},
+		{"SPEC §4: a name belongs to a registered machine.", "app.example.test", "nobody", open, 80, nil, ErrNotFound},
 	}
 	for _, c := range rows {
 		if err := r.AddName(c.name, c.blue, c.mode, c.port, c.acct, 10); !errors.Is(err, c.want) {
@@ -729,7 +729,7 @@ func TestPendingFlag(t *testing.T) {
 		do    func() error
 	}{
 		// Proves SPEC §4: adding a blue changes red's file.
-		{"SPEC §4: adding a blue portal changes red's file.", func() error { _, err := pairAdd(t, r, "blue1"); return err }},
+		{"SPEC §4: adding a machine changes red's file.", func() error { _, err := pairAdd(t, r, "blue1"); return err }},
 		// Proves SPEC §4: adding a pending name does not change red's file.
 		{"SPEC §4: adding a pending name does not change red's file.", nil},
 		// Proves SPEC §4: activating a name changes red's file.
@@ -739,7 +739,7 @@ func TestPendingFlag(t *testing.T) {
 		// Proves SPEC §4: removing an active name changes red's file.
 		{"SPEC §4: removing an active name changes red's file.", func() error { return r.RemoveName("a.example.test", 7) }},
 		// Proves SPEC §4: removing a blue changes red's file.
-		{"SPEC §4: removing a blue portal changes red's file.", func() error { return r.RemoveBlue("blue1", 8) }},
+		{"SPEC §4: removing a machine changes red's file.", func() error { return r.RemoveBlue("blue1", 8) }},
 		// Proves SPEC §4: replacing the tunnel key changes red's file.
 		{"SPEC §4: replacing the tunnel key changes red's file.", func() error { return r.ReplaceRedHost("red1", "h", edKey(t)) }},
 	}
@@ -871,11 +871,11 @@ func TestRecordPush(t *testing.T) {
 		// Proves SPEC §4: a reason belongs to a grant left out.
 		{"SPEC §4: a reason belongs to a grant left out.", OutcomeAccepted, "", bad(func(a *Accepted) { a.Grants[0].Reason = "why" }), "red1", ErrInvalid},
 		// Proves SPEC §4: a blue appears once.
-		{"SPEC §4: a blue portal appears once.", OutcomeAccepted, "", bad(func(a *Accepted) { a.Grants[1].Blue = "blue1" }), "red1", ErrInvalid},
+		{"SPEC §4: a machine appears once.", OutcomeAccepted, "", bad(func(a *Accepted) { a.Grants[1].Blue = "blue1" }), "red1", ErrInvalid},
 		// Proves SPEC §4: a grant names a blue of this red.
-		{"SPEC §4: a grant names a blue portal of this red.", OutcomeAccepted, "", bad(func(a *Accepted) { a.Grants[1].Blue = "blue3" }), "red1", ErrInvalid},
+		{"SPEC §4: a grant names a machine of this red.", OutcomeAccepted, "", bad(func(a *Accepted) { a.Grants[1].Blue = "blue3" }), "red1", ErrInvalid},
 		// Proves SPEC §4: the red is registered.
-		{"SPEC §4: the red portal is registered.", OutcomeRefused, "", nil, "none", ErrNotFound},
+		{"SPEC §4: the gateway is registered.", OutcomeRefused, "", nil, "none", ErrNotFound},
 	}
 	for _, c := range rows {
 		if err := r.RecordPush(c.red, 103, c.outcome, c.detail, c.acc); !errors.Is(err, c.want) {

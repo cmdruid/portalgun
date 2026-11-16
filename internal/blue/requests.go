@@ -25,7 +25,7 @@ var (
 	ErrRequestMode = errors.New("blue: the mode is not open or link")
 	// ErrRequestName: the name is not one label directly under the zone,
 	// is reserved, or is already the grant's.
-	ErrRequestName = errors.New("blue: that name cannot be asked for on this portal")
+	ErrRequestName = errors.New("blue: that name cannot be asked for on this machine")
 	// ErrRequestPort: the port is a privileged one.
 	ErrRequestPort = errors.New("blue: that port cannot be asked for")
 	// ErrPortNotYours: the caller's socket did not take blue's connection
