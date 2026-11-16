@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -117,7 +118,7 @@ func printPortals(w io.Writer, n *control.Names) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PORTAL\tACCESS\tDESTINATION\tSERVED\tCERTIFICATE\tKIND")
+	fmt.Fprintln(tw, "PORTAL\tACCESS\tDESTINATION\tSERVED\tCERTIFICATE\tKIND\tREQUEST")
 	for _, e := range n.Names {
 		port := "-"
 		if e.Port > 0 {
@@ -139,7 +140,7 @@ func printPortals(w io.Writer, n *control.Names) {
 		if e.Unlisted {
 			kind = "unlisted"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", clean(e.Name), accessWord(e.Mode), port, served, cert, kind)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", clean(e.Name), accessWord(e.Mode), port, served, cert, kind, idDigits(e.Request))
 	}
 	_ = tw.Flush()
 }
@@ -153,11 +154,35 @@ func printRequests(w io.Writer, p *control.Pending) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "requests")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PORTAL\tACCESS\tDESTINATION\tLAPSES")
+	fmt.Fprintln(tw, "REQUEST\tPORTAL\tDESTINATION\tACCESS\tROUTE\tLAPSES")
 	for _, q := range p.Requests {
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", clean(q.Name), accessWord(q.Mode), q.Port, when(q.Expires))
+		name := "unlisted"
+		if q.Name != "" {
+			name = clean(q.Name)
+		}
+		dest := "port " + strconv.Itoa(q.Port)
+		if q.Socket != "" {
+			dest = "socket " + clean(q.Socket)
+		}
+		route := "-"
+		if q.Route != nil {
+			route = clean(strings.Join(q.Route.Methods, ",")) + " " + clean(q.Route.Path)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", idDigits(q.ID), name, dest, accessWord(q.Mode), route, when(q.Expires))
 	}
 	_ = tw.Flush()
+}
+
+// idDigits is the first 8 digits of a request's identifier, or "-" when
+// there is none (an older daemon's answer).
+func idDigits(id string) string {
+	if id == "" {
+		return "-"
+	}
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	return clean(id)
 }
 
 // pendingAnswer is the pending answer for the requests the caller may see:
@@ -166,11 +191,14 @@ func pendingAnswer(qs []grant.Request) *control.Pending {
 	out := &control.Pending{Requests: []control.PendingInfo{}}
 	for _, q := range qs {
 		out.Requests = append(out.Requests, control.PendingInfo{
-			Name: q.Name, Port: q.Port, Mode: string(q.Mode),
+			Name: q.Name, ID: q.ID, Port: q.Port, Socket: q.Socket, Mode: string(q.Mode), Route: q.Route,
 			Expires: q.Made + int64(pending.Lapse/time.Second),
 		})
 	}
-	sort.Slice(out.Requests, func(i, j int) bool { return out.Requests[i].Name < out.Requests[j].Name })
+	sort.Slice(out.Requests, func(i, j int) bool {
+		a, b := out.Requests[i], out.Requests[j]
+		return a.Name < b.Name || (a.Name == b.Name && a.ID < b.ID)
+	})
 	return out
 }
 

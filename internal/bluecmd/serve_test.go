@@ -50,3 +50,21 @@ func TestPendingAnswerFromRequests(t *testing.T) {
 		t.Fatal("an empty answer is not an empty list")
 	}
 }
+
+// Proves SPEC §6 ("Proposed for phase M"): the pending answer carries each
+// request's identifier, socket and route, and lists them ascending by
+// (name, identifier), an unlisted request first.
+func TestPendingAnswerCarriesTheNewFields(t *testing.T) {
+	route := &grant.Route{Path: "/hook", Methods: []string{"GET"}, MaxBody: 5}
+	qs := []grant.Request{
+		{ID: "2123456789abcdef0123456789abcdef", Name: "", Socket: "notes", Mode: grant.ModeKey, Route: route, Made: 1_800_000_000},
+		{ID: "1123456789abcdef0123456789abcdef", Name: "", Port: 8080, Mode: grant.ModeLink, Made: 1_800_000_000},
+	}
+	p := pendingAnswer(qs)
+	if _, err := p.Marshal(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Requests) != 2 || p.Requests[0].ID[0] != '1' || p.Requests[1].Socket != "notes" || p.Requests[1].Route != route {
+		t.Fatalf("%+v", p.Requests)
+	}
+}

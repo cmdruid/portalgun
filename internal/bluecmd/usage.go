@@ -14,8 +14,8 @@ const (
 	formsIssuer  = "portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]"
 	formsRun     = "portal-blue run [--state <dir>] [--control <path>] [--dial <host:port>] [--alarm <program>]"
 	formsPortals = "portal-blue portals [--control <path>]"
-	formsAsk     = "portal-blue ask --name <label>[.<wildcard-label>] --to port:<n> --access public|link [--control <path>]\n" +
-		"       portal-blue ask --cancel <label>[.<wildcard-label>] [--control <path>]"
+	formsAsk     = "portal-blue ask --to port:<n>|socket:<name> --access public|link|key|link+key [--name <label>[.<wildcard-label>]] [--route <METHOD>[,<METHOD>...]:<path>] [--max-body <bytes>] [--control <path>]\n" +
+		"       portal-blue ask --cancel <id> [--control <path>]"
 	formsKey = "portal-blue key new <portal> [--ttl <duration>] [--payload <text> | --payload-file <path>] [--control <path>]\n" +
 		"       portal-blue key list <portal> [--control <path>]\n" +
 		"       portal-blue key revoke <portal> <id> [--control <path>]\n" +
@@ -53,7 +53,7 @@ set-up, once
 
 every day
   portals                     list the portals and your pending requests
-  ask                         ask the admin for a portal
+  ask                         ask the admin for a portal, or withdraw a request
   key new|list|revoke         make, list and end keys of a portal
   link new|list|revoke        make, list and end links of a portal
   map <random-name> <port>    serve a random name on a port

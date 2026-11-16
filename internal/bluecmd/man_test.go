@@ -185,3 +185,28 @@ func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 		}
 	}
 }
+
+// Proves SPEC §6 ("Proposed for phase M"): the section ASKING FOR A PORTAL
+// gives the three steps, the socket-naming rule, the route and unlisted
+// rules and who sets a key's longest life; the page no longer cancels a
+// request by name or says that key access is not asked for yet.
+func TestManPageHoldsTheAskFlow(t *testing.T) {
+	page := manText(t, "portal-blue.1")
+	for _, want := range []string{
+		"1. Ask.", "2. The admin approves.", "3. Make a key or a link.",
+		"portal-blue key new socket name",
+		"named after the account", "the account's name, a hyphen and more",
+		"requested an unlisted portal", "portalgun approve machine/first 8 digits",
+		"is required exactly when the access has key",
+		"is set by the admin", "REQUEST", "ask --cancel id",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+	for _, gone := range []string{"ask --cancel label", "ask the admin to open it", "not asked for this way yet"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still holds %q", gone)
+		}
+	}
+}

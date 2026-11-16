@@ -14,6 +14,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/control"
+	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -254,9 +255,9 @@ func TestPortalsPrintsTable(t *testing.T) {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
 	flat := strings.Join(strings.Fields(r.stdout), " ")
-	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE KIND",
+	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE KIND REQUEST",
 		"app.example.test public 8080 yes valid until 2027-01-21T", "wiki.example.test link 8081 no none",
-		"link+key socket hidden no none unlisted", "wiki.example.test link 8081 no none -"} {
+		"link+key socket hidden no none unlisted -", "wiki.example.test link 8081 no none - -"} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("output lacks %q:\n%s", want, r.stdout)
 		}
@@ -271,11 +272,18 @@ func TestPortalsPrintsTable(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9 ("Proposed for phase L"): after the portals, `portals`
-// prints the caller's own pending requests with the portal, the access
-// word, the destination and when each lapses (L-23); an older daemon that
-// does not understand the request leaves the output as the table alone.
+// Proves SPEC §6 ("Proposed for phase M"): after the portals, `portals`
+// prints the caller's own pending requests, each with the first 8 digits of
+// its identifier, the name or `unlisted`, the destination, the access word,
+// the route or `-` and when it lapses; an older daemon's answer, with no
+// identifier, shows `-` there; one that does not understand the request
+// leaves the output as the table alone (C-5).
 func TestPortalsPendingRequests(t *testing.T) {
+	route := &grant.Route{Path: "/hook", Methods: []string{"GET", "POST"}, MaxBody: 5}
+	shaped, _ := (&control.Pending{Requests: []control.PendingInfo{
+		{Name: "", ID: "0123456789abcdef0123456789abcdef", Socket: "notes", Mode: control.ModeKey, Route: route, Expires: 1_800_604_800},
+		{Name: "a.example.test", ID: "fedcba9876543210fedcba9876543210", Port: 8080, Mode: control.ModeOpen, Expires: 1_800_604_801},
+	}}).Marshal()
 	two, _ := (&control.Pending{Requests: []control.PendingInfo{
 		{Name: "a.example.test", Port: 8080, Mode: control.ModeOpen, Expires: 1_800_604_800},
 		{Name: "b.a.example.test", Port: 8081, Mode: control.ModeLink, Expires: 1_800_604_801},
@@ -287,7 +295,9 @@ func TestPortalsPendingRequests(t *testing.T) {
 		want    []string
 		without string
 	}{
-		{"two pending", two, []string{"requests", "PORTAL ACCESS DESTINATION LAPSES", "a.example.test public 8080 2027-01-22T", "b.a.example.test link 8081 2027-01-22T"}, ""},
+		{"new-shaped", shaped, []string{"requests", "REQUEST PORTAL DESTINATION ACCESS ROUTE LAPSES",
+			"01234567 unlisted socket notes key GET,POST /hook 2027-01-22T", "fedcba98 a.example.test port 8080 public - 2027-01-22T"}, ""},
+		{"older daemon's pending", two, []string{"requests", "- a.example.test port 8080 public - 2027-01-22T", "- b.a.example.test port 8081 link - 2027-01-22T"}, ""},
 		{"older daemon", older, nil, "requests"},
 	} {
 		path := sockPath(t)
@@ -315,6 +325,32 @@ func TestPortalsPendingRequests(t *testing.T) {
 		if c.without != "" && strings.Contains(r.stdout, c.without) {
 			t.Errorf("%s: output holds %q:\n%s", c.what, c.without, r.stdout)
 		}
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): the portals table's last column,
+// REQUEST, shows the first 8 digits of the identifier of the request a
+// portal was granted from, and `-` when the answer has none (C-5).
+func TestPortalsShowsTheRequestOfAPortal(t *testing.T) {
+	n := stubNames()
+	n.Names[2].Request = "0123456789abcdef0123456789abcdef"
+	path := sockPath(t)
+	s, err := control.Listen(control.Config{Path: path, Handler: func(_ control.Caller, r control.Request) []byte {
+		if r.Kind == control.RequestPending {
+			b, _ := (&control.Pending{Requests: []control.PendingInfo{}}).Marshal()
+			return b
+		}
+		b, _ := n.Marshal()
+		return b
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := runMain(t, "portals", "--control", path)
+	flat := strings.Join(strings.Fields(r.stdout), " ")
+	if r.code != 0 || !strings.Contains(flat, "link+key socket hidden no none unlisted 01234567") || !strings.Contains(flat, "wiki.example.test link 8081 no none - -") || strings.Contains(r.stdout, "0123456789") {
+		t.Fatalf("exit %d:\n%s", r.code, r.stdout)
 	}
 }
 
