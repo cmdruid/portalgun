@@ -168,7 +168,10 @@ door() {
 	awk -F'\t' -v blue="$BLUE_NAME" -v sock="socket $ASK_SOCKET" -v suf="$SUFFIX" '
 		$7 == "unlisted" && $2 == blue && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
 }
-# wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
+# wait_for TRIES WHAT COMMAND...: run the command until it succeeds. A wait
+# that runs portalgun is paced with PAUSE=12: each run is an SSH connection to
+# the public host, whose firewall may limit new connections (6 in 30 s, counting the ones it
+# refuses, so a faster pace never recovers).
 wait_for() {
 	local limit=$1 what=$2 i=0
 	shift 2
@@ -306,7 +309,7 @@ listed() {
 	o=$(portalgun requests 2>/dev/null) || return 1
 	grep -qF -- "$WANT_LINE" <<<"$o"
 }
-wait_for 60 "requests to list the request" listed
+PAUSE=12 wait_for 12 "requests to list the request" listed
 line=$(portalgun requests | grep -F -- "$WANT_LINE")
 case "$line" in *"not valid"*) fail "requests says the request is not valid: $line" ;; esac
 ok "requests: $line"
@@ -380,14 +383,14 @@ ID2=$(ask_id "$out")
 PENDING+=("${ID2:0:8}")
 WANT2="$BLUE_NAME/${ID2:0:8}	unlisted	socket $ASK_SOCKET	link	-	$ASK_ACCOUNT:$UID_A	made "
 listed2() { portalgun requests 2>/dev/null | grep -qF -- "$WANT2"; }
-wait_for 60 "requests to list the second request" listed2
+PAUSE=12 wait_for 12 "requests to list the second request" listed2
 out=$(as "$ASK_OTHER" ask --cancel "${ID2:0:8}")
 case "$out" in *"no single pending request of this account matches that"*"exit=1"*) ;; *) fail "ask --cancel as $ASK_OTHER got: $out" ;; esac
 out=$(as "$ASK_ACCOUNT" ask --cancel "${ID2:0:8}")
 case "$out" in *"request ${ID2:0:8} withdrawn"*"exit=0"*) ;; *) fail "ask --cancel got: $out" ;; esac
 PENDING=()
 unlisted2() { ! portalgun requests 2>/dev/null | grep -qF -- "$BLUE_NAME/${ID2:0:8}"; }
-wait_for 60 "the second request to leave requests" unlisted2
+PAUSE=12 wait_for 12 "the second request to leave requests" unlisted2
 ok "$ASK_OTHER cannot withdraw it; $ASK_ACCOUNT withdrew ${ID2:0:8} and it left requests"
 
 PASSED=yes
