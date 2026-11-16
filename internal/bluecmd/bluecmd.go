@@ -642,8 +642,10 @@ func keyRefusalFor(err error) []byte {
 
 // showsName says whether `names` tells the caller, an account number, of
 // the name s: every name but a door is shown to everyone; a door only to
-// root, to blue's own account (self) and to the name's account. It is a
-// pure function.
+// root, to blue's own account (self) and to the name's account, as blue's
+// overview gives it (grant.Grant.Owner: an unlisted portal's own account
+// when it has one, so the wildcard's account does not see another
+// account's). It is a pure function.
 func showsName(caller, self uint32, s blue.NameState) bool {
 	if !s.Door {
 		return true

@@ -265,9 +265,41 @@ func TestShowsName(t *testing.T) {
 		{"another account, door without owner", otherAcct, unowned, false},
 		{"root, door without owner", 0, unowned, true},
 		{"uid 0 owner is not everyone", otherAcct, blue.NameState{Door: true, HasOwner: true, OwnerUID: 0}, false},
+		// Proves SPEC §6 ("Proposed for phase M"): an unlisted portal with an account of its own (ownerAcct) is not shown to the wildcard's account (otherAcct).
+		{"the wildcard's account, another account's unlisted portal", otherAcct, door, false},
 	} {
 		if got := showsName(c.caller, selfAcct, c.s); got != c.want {
 			t.Errorf("%s: %v; want %v", c.what, got, c.want)
+		}
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): the names answer the wildcard's
+// account gets on a machine where another account owns an unlisted portal
+// under the wildcard is byte for byte the answer it gets where that portal
+// does not exist; the portal's own account, root and blue's own account see
+// it.
+func TestNamesHideUnlistedFromWildcard(t *testing.T) {
+	const wildAcct = otherAcct
+	with := overviewForNames()
+	without := overviewForNames()
+	without.Names = without.Names[:len(without.Names)-1]
+	if !with.Names[len(with.Names)-1].Door || with.Names[len(with.Names)-1].OwnerUID != ownerAcct {
+		t.Fatal("the overview's last name is not the unlisted portal of ownerAcct")
+	}
+	marshal := func(o blue.Overview, caller uint32) string {
+		b, err := namesAnswer(o, caller).Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if a, b := marshal(with, wildAcct), marshal(without, wildAcct); a != b {
+		t.Fatalf("the wildcard's account sees a difference:\n%s\n%s", a, b)
+	}
+	for _, caller := range []uint32{ownerAcct, 0, selfAcct} {
+		if !strings.Contains(marshal(with, caller), with.Names[len(with.Names)-1].Name) {
+			t.Errorf("%d does not see the unlisted portal", caller)
 		}
 	}
 }
