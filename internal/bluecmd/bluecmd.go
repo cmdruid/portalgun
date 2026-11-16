@@ -92,6 +92,10 @@ type Options struct {
 	SocketDir  string
 	GroupFile  func() ([]byte, error)
 	UnixPeerOf func(ino uint32, limit time.Duration) (blue.UnixSocket, error)
+	// SocketUIDs is blue's Config field of the same name: a test's way to
+	// play a second account's socket with one real account. Nil means the
+	// numbers as the machine reports them.
+	SocketUIDs func(uid uint32) uint32
 	// DialPort connects to 127.0.0.1 on a port, to judge who accepts on it
 	// for register and map. Nil means a real TCP connection.
 	DialPort func(ctx context.Context, port int) (net.Conn, error)
@@ -386,7 +390,8 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		SocketDir:         opts.SocketDir,
 		GroupFile:         opts.GroupFile,
 		UnixPeerOf:        opts.UnixPeerOf,
-		DialPort:          opts.DialPort,
+		SocketUIDs:        opts.SocketUIDs,
+		DialPort:         opts.DialPort,
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,
 	})

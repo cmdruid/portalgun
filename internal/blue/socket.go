@@ -328,12 +328,39 @@ func dialUnix(ctx context.Context, path string) (net.Conn, error) {
 	return d.DialContext(ctx, "unix", path)
 }
 
-// unixPeerOf is Config.UnixPeerOf, or the kernel's own answer.
+// unixPeerOf is Config.UnixPeerOf, or the kernel's own answer, with the
+// owner's number passed through Config.SocketUIDs when one is given.
 func (p *portal) unixPeerOf() func(ino uint32, limit time.Duration) (UnixSocket, error) {
-	if p.cfg.UnixPeerOf != nil {
-		return p.cfg.UnixPeerOf
+	ask := p.cfg.UnixPeerOf
+	if ask == nil {
+		ask = kernelUnixPeer(time.Now)
 	}
-	return kernelUnixPeer(time.Now)
+	if uids := p.cfg.SocketUIDs; uids != nil {
+		return func(ino uint32, limit time.Duration) (UnixSocket, error) {
+			s, err := ask(ino, limit)
+			if err == nil && s.HasUID {
+				s.UID = uids(s.UID)
+			}
+			return s, err
+		}
+	}
+	return ask
+}
+
+// socketLstat is the look at a socket's file for socketDialer: lstat, with
+// the owner's number passed through Config.SocketUIDs when one is given.
+func (p *portal) socketLstat() func(path string) (sockpath.Facts, error) {
+	uids := p.cfg.SocketUIDs
+	if uids == nil {
+		return sockpath.Lstat
+	}
+	return func(path string) (sockpath.Facts, error) {
+		f, err := sockpath.Lstat(path)
+		if err == nil {
+			f.UID = uids(f.UID)
+		}
+		return f, err
+	}
 }
 
 // socketDialer is the forwarder's socketDialer: the configured directory
@@ -343,7 +370,7 @@ func (p *portal) socketDialer(now func() time.Time, after afterFunc) socketDiale
 	return socketDialer{
 		path:       p.cfg.socketsDir(),
 		dir:        p.sockDir.Load,
-		lstat:      sockpath.Lstat,
+		lstat:      p.socketLstat(),
 		dial:       dialUnix,
 		inode:      unixInode,
 		unixPeerOf: p.unixPeerOf(),

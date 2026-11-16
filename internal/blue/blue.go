@@ -275,6 +275,13 @@ type Config struct {
 	// that wraps os.ErrDeadlineExceeded: the connection is refused with its
 	// own reason and raises "kernel slow" rather than "owner unknown".
 	UnixPeerOf func(ino uint32, limit time.Duration) (UnixSocket, error)
+	// SocketUIDs, for a test only, plays a second account with one real
+	// one, as a user namespace would: each account number that blue reads
+	// of a socket destination, the file's owner (lstat) and the owner of
+	// the process accepting on it (UnixPeerOf), is passed through it before
+	// it is judged. The directory of sockets and blue's own account are
+	// read as they are. Nil means the numbers as read.
+	SocketUIDs func(uid uint32) uint32
 
 	// ConfirmAfter is how long after blue last served a link's
 	// confirmation page a confirmation of it counts. One that comes sooner,
