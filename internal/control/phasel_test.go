@@ -135,6 +135,9 @@ func FuzzParsePending(f *testing.F) {
 	f.Add([]byte(`{"requests":[{"name":"a.example.test","port":0,"mode":"open","expires":1}]}`))
 	f.Add([]byte(`{"requests":[{"name":"b.example.test","port":1,"mode":"key","expires":1}]}`))
 	f.Add([]byte(`{"refused":"no answer"}`))
+	for _, s := range pendingSeeds {
+		f.Add([]byte(s))
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		p, err := ParsePending(b)
 		if err != nil {
@@ -145,7 +148,8 @@ func FuzzParsePending(f *testing.F) {
 			t.Fatal("accepted an answer Marshal would not write")
 		}
 		for i := 1; i < len(p.Requests); i++ {
-			if p.Requests[i-1].Name >= p.Requests[i].Name {
+			a, c := p.Requests[i-1], p.Requests[i]
+			if a.Name > c.Name || (a.Name == c.Name && a.ID >= c.ID) {
 				t.Fatal("accepted requests that are not ascending")
 			}
 		}
