@@ -71,10 +71,15 @@ type Pair struct {
 	// Account is the address of the machine's account with that authority,
 	// which a CAA record names as accounturi.
 	Account string `json:"account"`
-	// Formats are the grant formats the machine accepts: one, or two that
-	// follow each other, ascending.
+	// Formats are the grant formats the machine reads: exactly
+	// [GrantFormat].
 	Formats []int `json:"formats"`
 }
+
+// GrantFormat is the one grant format a machine reads, grant.Format (this
+// package cannot import grant, which imports it; grant's tests hold the two
+// equal). A pairing string that states any other list is refused.
+const GrantFormat = 3
 
 // accountPattern is an https address made only of characters that may stand
 // in a CAA record's parameter value (RFC 8659) without quoting: no space,
@@ -127,8 +132,7 @@ func ParseInvite(text string) (*Invite, error) {
 // public key in its accepted form; CertificateKey is the base64url of 32
 // bytes; Authority is a valid name of at least two labels; Account is an
 // https address of at most 508 bytes made of characters a CAA record takes
-// unquoted; Formats holds one format, or two that follow each other, each
-// at least 1.
+// unquoted; Formats is exactly [GrantFormat].
 func (p *Pair) Validate() error {
 	if p == nil {
 		return ErrInvalid
@@ -148,16 +152,7 @@ func (p *Pair) Validate() error {
 	if !accountPattern.MatchString(p.Account) {
 		return ErrInvalid
 	}
-	switch len(p.Formats) {
-	case 1:
-		if p.Formats[0] < 1 {
-			return ErrInvalid
-		}
-	case 2:
-		if p.Formats[0] < 1 || p.Formats[1] != p.Formats[0]+1 {
-			return ErrInvalid
-		}
-	default:
+	if len(p.Formats) != 1 || p.Formats[0] != GrantFormat {
 		return ErrInvalid
 	}
 	return nil

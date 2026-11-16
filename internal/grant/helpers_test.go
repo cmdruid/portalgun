@@ -16,7 +16,7 @@ import (
 // one of the package's fixed texts and holds no input.
 func allRules() []string {
 	return []string{
-		ruleNil, ruleOldestFormat, rulePortal, ruleKey, ruleTunnel, ruleSerial,
+		ruleNil, rulePortal, ruleKey, ruleTunnel, ruleSerial,
 		ruleSigned, ruleExpires, ruleWildcard, ruleWildcardRsvd, ruleWildcardZone,
 		ruleEntriesNil, ruleKind, ruleStaticName, ruleStaticRsvd, ruleStaticWild,
 		ruleFixedNoWild, ruleFixedName, ruleMode, rulePort,
@@ -24,21 +24,16 @@ func allRules() []string {
 		ruleReportTime, ruleHeldSerial, ruleHeldHash, ruleCertsNil, ruleCertName,
 		ruleCertNumber, ruleCertError, ruleCertDup, ruleCertOrder, ruleRefusalWhat,
 		ruleRefusalSerial, ruleRefusalReason, ruleRefusalTime, ruleLinksNil,
-		ruleLinksReported, ruleLinkRowID, ruleLinkCount, ruleLinkDup, ruleLinkOrder, ruleLinksFrom, ruleRequestsNil,
-		ruleRequestsMany, ruleRequestID, ruleRequestDup, ruleRequestOrder,
-		ruleRequestName, ruleRequestPort, ruleRequestMode, ruleRequestMade,
+		ruleLinksReported, ruleLinkRowID, ruleLinkCount, ruleLinkDup, ruleLinkOrder, ruleLinksFrom,
 		ruleTunnelStmt, rulePortalKeyDup, ruleStmtKey, ruleNameHeld,
 		ruleOtherPush,
 		ruleServedNil, ruleServedMany, ruleServedName, ruleServedDup,
-		ruleServedOrder, ruleDestKind, ruleDestPort,
+		ruleServedOrder, ruleServedDest, ruleServedPort, ruleServedSocket,
 		ruleTooManyNames, ruleDestOne, ruleSocketPath, ruleServedPath, ruleStateWord,
-		ruleRoute, ruleRoutePath, ruleRouteMethods, ruleRouteBody, ruleKeyTTL, ruleDoor,
-		ruleDestSocket, ruleIssuerNoWild, ruleIssuerForm, ruleIssuerDoorsOnly,
+		ruleRoute, ruleRoutePath, ruleRouteMethods, ruleRouteBody, ruleDoor,
+		ruleIssuerNoWild, ruleIssuerForm, ruleIssuerDoorsOnly,
 		ruleDoorOpen,
-		ruleEntryRequestDup, ruleEntryRequestPlace, ruleEntryRequestOld, ruleRequestOld,
-		ruleRequestDestOne, ruleRequestSocket, ruleRequestUnlistedOpen,
-		ruleRequestDoorName,
-		ruleCredentialsOld, ruleCredentialsUntil, ruleCredentialsNoWindow, ruleCredentialsMany,
+		ruleCredentialsUntil, ruleCredentialsMany,
 		ruleCredentialIDDup, ruleCredentialHashDup, ruleCredentialID, ruleCredentialHash,
 		ruleKeysPlace, ruleLinksPlace, ruleKeysMany, ruleLinksMany, ruleKeysOrder, ruleLinksOrder,
 		ruleKeyExpires, rulePayload, ruleLinkSince, ruleLinkExpires, ruleLinkWindow,
@@ -120,15 +115,15 @@ func newKeyText(t testing.TB) string {
 func validGrant(t testing.TB) *Grant {
 	t.Helper()
 	return &Grant{
-		Format:       1,
-		OldestFormat: 1,
-		Portal:       "alpha",
-		PortalKey:    newKeyText(t),
-		Tunnel:       "tunnel.example.test",
-		Serial:       7,
-		Signed:       1000,
-		Expires:      2000,
-		Wildcard:     "w",
+		Format:           Format,
+		Portal:           "alpha",
+		PortalKey:        newKeyText(t),
+		Tunnel:           "tunnel.example.test",
+		Serial:           7,
+		Signed:           1000,
+		Expires:          2000,
+		CredentialsUntil: 2000,
+		Wildcard:         "w",
 		Entries: []Entry{
 			{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080},
 			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
@@ -141,7 +136,7 @@ func validGrant(t testing.TB) *Grant {
 func validStatement(t testing.TB) *Statement {
 	t.Helper()
 	return &Statement{
-		Format:    1,
+		Format:    Format,
 		Tunnel:    "tunnel.example.test",
 		TunnelKey: newKeyText(t),
 		Serial:    3,
@@ -157,7 +152,7 @@ func hexID(n int) string {
 func validReport(t testing.TB) *Report {
 	t.Helper()
 	return &Report{
-		Format:       1,
+		Format:       Format,
 		PortalKey:    newKeyText(t),
 		Time:         1500,
 		StateCreated: 500,
@@ -173,16 +168,12 @@ func validReport(t testing.TB) *Report {
 			{ID: hexID(11)},
 		},
 		LinksFrom: 4,
-		Requests: []Request{
-			{ID: hexID(1), Name: "x.example.test", Port: 2000, Mode: ModeOpen, Made: 1100},
-			{ID: hexID(2), Name: "y.example.test", Port: 2001, Mode: ModeLink, Made: 1200},
-			{ID: hexID(3), Name: "z.example.test", Port: 2002, Mode: ModeOpen, Made: 1300},
-		},
-		Counts: Counts{GrantsRefused: 1, Displacements: 2, Alarms: 3},
+		Counts:    Counts{GrantsRefused: 1, Displacements: 2, Alarms: 3},
 		Served: []Served{
-			{Name: "a.w.example.test", To: Destination{Kind: DestPort, Port: 8080}},
-			{Name: "app.example.test", To: Destination{Kind: DestPort, Port: 3000}},
-			{Name: "web.example.test", To: Destination{Kind: DestPort, Port: 3001}},
+			{Name: "a.w.example.test", Port: 8080, Connect: WordOK},
+			{Name: "app.example.test", Port: 3000},
+			{Name: "s.w.example.test", Socket: "/run/svc/svc.sock", Path: WordOK, Connect: WordNothingListening},
+			{Name: "web.example.test", Port: 3001},
 		},
 	}
 }
@@ -194,7 +185,7 @@ func backslashU(hex string) string { return string(rune(92)) + "u" + hex }
 // esc is a substring of the payload whose first letter may be escaped.
 func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][]byte {
 	p := string(valid)
-	const head = `{"format":1,`
+	const head = `{"format":3,`
 	if !strings.HasPrefix(p, head) {
 		panic("payload does not start with format")
 	}
@@ -206,13 +197,13 @@ func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][
 		"trailing newline":    []byte(p + "\n"),
 		"leading space":       []byte(" " + p),
 		"space after colon":   []byte(strings.Replace(p, `":`, `": `, 1)),
-		"swapped fields":      []byte("{" + second + `,"format":1` + tail),
-		"repeated same":       []byte(head + `"format":1,` + rest),
-		"repeated different":  []byte(`{"format":2,"format":1,` + rest),
+		"swapped fields":      []byte("{" + second + `,"format":3` + tail),
+		"repeated same":       []byte(head + `"format":3,` + rest),
+		"repeated different":  []byte(`{"format":2,"format":3,` + rest),
 		"unknown field":       []byte(head + `"zzz":1,` + rest),
 		"unicode escape":      []byte(escaped),
-		"number 1.0":          []byte(strings.Replace(p, `"format":1,`, `"format":1.0,`, 1)),
-		"number 1e0":          []byte(strings.Replace(p, `"format":1,`, `"format":1e0,`, 1)),
+		"number 3.0":          []byte(strings.Replace(p, `"format":3,`, `"format":3.0,`, 1)),
+		"number 3e0":          []byte(strings.Replace(p, `"format":3,`, `"format":3e0,`, 1)),
 		"second value":        []byte(p + p),
 		"second value spaced": []byte(p + " {}"),
 		"empty input":         {},
@@ -222,8 +213,8 @@ func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][
 		"number":              []byte("1"),
 		"deeply nested":       []byte(`{"format":` + strings.Repeat("[", 100000)),
 		"unterminated":        []byte(p[:len(p)-1]),
-		"overflowing number":  []byte(strings.Replace(p, `"format":1,`, `"format":99999999999999999999999,`, 1)),
-		"negative number":     []byte(strings.Replace(p, `"format":1,`, `"format":-1,`, 1)),
+		"overflowing number":  []byte(strings.Replace(p, `"format":3,`, `"format":99999999999999999999999,`, 1)),
+		"negative number":     []byte(strings.Replace(p, `"format":3,`, `"format":-3,`, 1)),
 		"capitalised field":   []byte(strings.Replace(p, `"format":`, `"Format":`, 1)),
 	}
 	if nullVariant != nil {

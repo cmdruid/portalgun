@@ -7,7 +7,8 @@ import (
 )
 
 // Report is the payload of a blue's report: a snapshot of the whole of
-// its state (SPEC §4). The admin reads it as hostile input.
+// its state (SPEC §4; "Proposed for phase N", N-10 to N-13). The admin reads
+// it as hostile input. Nothing in it names an account, a uid or an owner.
 type Report struct {
 	Format       int    `json:"format"`
 	PortalKey    string `json:"portal_key"`    // the machine's Ed25519 key
@@ -26,39 +27,27 @@ type Report struct {
 	// LinksFrom is the serial below which blue refuses links, because its
 	// record of links was lost: a link first listed by an earlier grant is
 	// refused. 0, and absent, for none.
-	LinksFrom int64     `json:"links_from,omitempty"`
-	Requests  []Request `json:"requests"` // never nil; ascending by ID
-	Counts    Counts    `json:"counts"`
+	LinksFrom int64  `json:"links_from,omitempty"`
+	Counts    Counts `json:"counts"`
 
 	// Served lists each name blue serves from the grant in force, with where
-	// it leads and whose it is; never nil; ascending by Name.
+	// it leads; never nil; ascending by Name.
 	Served []Served `json:"served"`
 }
 
-// MaxServed is the most entries a report's Served may hold.
-const MaxServed = 2048
+// MaxServed is the most entries a report's Served may hold: every name a
+// grant may hold.
+const MaxServed = MaxNames
 
-// The destination kinds: a service on 127.0.0.1 at a port, or on a Unix
-// socket by its name.
-const (
-	DestPort   = "port"
-	DestSocket = "socket"
-)
-
-// Destination is where a name leads: a kind and its value.
-type Destination struct {
-	Kind   string `json:"kind"`             // DestPort or DestSocket
-	Port   int    `json:"port,omitempty"`   // for DestPort: from 1 to 65535
-	Socket string `json:"socket,omitempty"` // for DestSocket: the socket's path (ValidSocketPath)
-}
-
-// Served is a name blue serves, where it leads
-// and what blue last found of the way there.
+// Served is a name blue serves, where it leads (exactly one of Port and
+// Socket, as the grant's entry has it) and what blue last found of the way
+// there.
 type Served struct {
-	Name string      `json:"name"`
-	To   Destination `json:"to"`
+	Name   string `json:"name"`
+	Port   int    `json:"port,omitempty"`   // the service's port on 127.0.0.1
+	Socket string `json:"socket,omitempty"` // the socket's path (ValidSocketPath)
 	// Path is, for a socket, the word of blue's last walk of its path
-	// (PathWord); never set for a port.
+	// (PathWord): always present for a socket, never for a port.
 	Path string `json:"path,omitempty"`
 	// Connect is the word of the last connection blue attempted to the
 	// destination since it started (SocketConnectWord for a socket,
@@ -102,22 +91,6 @@ type LinkUse struct {
 	Sessions int    `json:"sessions"` // 0 to MaxSessionsPerName
 }
 
-// Request is a pending request for a name (SPEC §6). The
-// fields Socket and Route are of format 2 and are written only when set, so
-// a request of the format-1 shape is written as format 1 wrote it.
-type Request struct {
-	ID   string `json:"id"`   // 128 random bits as 32 lower-case hex digits
-	Name string `json:"name"` // the name asked for; in format 2, "" for an unlisted portal
-	Port int    `json:"port"` // the service's port; in format 2, 0 exactly when Socket is set
-	// Socket is the service's socket, by its name (format 2).
-	Socket string `json:"socket,omitempty"`
-	Mode   Mode   `json:"mode"`
-	// Route is the route of a key name, present exactly when Mode.HasKey()
-	// (format 2).
-	Route *Route `json:"route,omitempty"`
-	Made  int64  `json:"made"`
-}
-
 // Counts are running counts since the machine's state was created.
 type Counts struct {
 	GrantsRefused uint64 `json:"grants_refused"`
@@ -128,7 +101,7 @@ type Counts struct {
 // Validate checks every field of r. A report that is not valid in any part is
 // refused whole.
 //
-//   - Format as for a grant (ErrFormat). PortalKey an Ed25519 public key.
+//   - Format is Format (ErrFormat). PortalKey an Ed25519 public key.
 //     Time and StateCreated at least 1.
 //   - Grant and Statement, if present: Serial at least 1 and Hash the
 //     base64url, without padding, of exactly 32 bytes.
@@ -142,18 +115,11 @@ type Counts struct {
 //   - Links not nil, at most MaxCredentials, ascending by ID with no ID
 //     twice; each ID 32 lower-case hex digits, Used from 0 to MaxLinkUses
 //     and Sessions from 0 to MaxSessionsPerName. LinksFrom not negative.
-//   - Requests not nil, at most 16, in order, no ID twice; each ID 32
-//     lower-case hex digits; Made at least 1. In format 1: no Socket and
-//     no Route; Name a valid name; Port from 1024 to 65535; Mode open or
-//     link. In format 2: Name empty (an unlisted portal) or a valid name;
-//     exactly one of Port (1024 to 65535) and Socket (ValidSocketName); Mode
-//     known, and not open when Name is empty; Route as CheckRoute takes it.
 //   - Served not nil, at most MaxServed, in ascending order of Name with no
-//     Name twice; each Name a valid name; To.Kind is "port" (To.Port from 1 to
-//     65535, no To.Socket) or "socket" (To.Port 0 and To.Socket
-//     ValidSocketPath); any other kind is refused; Path only for a socket, and then PathWord; Connect, if
-//     present, SocketConnectWord for a socket and PortConnectWord for a
-//     port.
+//     Name twice; each Name a valid name; exactly one of Port (1 to 65535)
+//     and Socket (ValidSocketPath); Path present exactly for a socket, and
+//     then PathWord; Connect, if present, SocketConnectWord for a socket and
+//     PortConnectWord for a port.
 func (r *Report) Validate() error {
 	if r == nil {
 		return invalid(ruleNil)
@@ -196,9 +162,6 @@ func (r *Report) Validate() error {
 		}
 	}
 	if err := r.validateLinks(); err != nil {
-		return err
-	}
-	if err := r.validateRequests(); err != nil {
 		return err
 	}
 	return r.validateServed()

@@ -21,27 +21,32 @@ func goldenKey(t testing.TB, seed byte) string {
 	return s.Public().String()
 }
 
-// goldenGrant is a format-1 grant using every format-1 field: a wildcard,
-// static names, a key name on
-// a socket with its route and key life, a link name and an unlisted portal.
+// goldenGrant is a format-3 grant using every field of format 3: a wildcard
+// with an issuer of its own, static names, a key name on a socket with its
+// route and keys, a link name with links, and an unlisted portal with both.
 func goldenGrant(t testing.TB) *Grant {
+	hash := func(b byte) string { return signed.EncodeText(bytes.Repeat([]byte{b}, 32)) }
 	return &Grant{
-		Format: 1, OldestFormat: 1, Portal: "alpha", PortalKey: goldenKey(t, 1),
-		Tunnel: "tunnel.example.test", Serial: 7, Signed: 1000, Expires: 2000,
-		Wildcard: "w",
+		Format: Format, Portal: "alpha", PortalKey: goldenKey(t, 1),
+		Tunnel: "tunnel.example.test", Serial: 7, Signed: 1000, Expires: 2000, CredentialsUntil: 1900,
+		Wildcard: "w", WildcardIssuer: "https://acme.example.test/acct/1",
 		Entries: []Entry{
-			{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080},
-			{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeLinkKey, Port: 8090, Route: &Route{Path: "/hook/", Methods: []string{"GET", "POST"}, MaxBody: 4096}, KeyMaxTTL: 3600, Door: true},
+			{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeLinkKey, Port: 8090,
+				Route: &Route{Path: "/hook/", Methods: []string{"GET", "POST"}, MaxBody: 4096}, Unlisted: true,
+				Keys:  []Key{{ID: hexID(1), Hash: hash(1), Expires: 1500, Payload: "client=7"}},
+				Links: []Link{{ID: hexID(2), Hash: hash(2), Since: 6, Expires: 1800, Uses: 2, Session: 600, Idle: 60, Payload: "x"}}},
 			{Kind: KindStatic, Name: "api.example.test", Mode: ModeKey, Socket: "/run/api/api.sock",
-				Route: &Route{Path: "/v1", Methods: []string{"POST"}}},
+				Route: &Route{Path: "/v1", Methods: []string{"POST"}},
+				Keys:  []Key{{ID: hexID(3), Hash: hash(3)}}},
 			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
-			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001},
+			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001,
+				Links: []Link{{ID: hexID(4), Hash: hash(4), Since: 7, Expires: 1700, Uses: 1, Session: 3600, Idle: 3600}}},
 		},
 	}
 }
 
 func goldenStatement(t testing.TB) *Statement {
-	return &Statement{Format: 1, Tunnel: "tunnel.example.test", TunnelKey: goldenKey(t, 2), Serial: 3, Signed: 1000, Expires: 2000}
+	return &Statement{Format: Format, Tunnel: "tunnel.example.test", TunnelKey: goldenKey(t, 2), Serial: 3, Signed: 1000, Expires: 2000}
 }
 
 // The envelopes a golden pushed file carries. MarshalPushed does not open
@@ -72,15 +77,15 @@ func checkGolden(t *testing.T, name string, got []byte) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase M"): a format-1 grant, tunnel statement
-// and pushed file, and a report whose requests are of the old shape, are
-// written byte for byte as before format 2 existed.
-func TestGoldenFormat1(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase N"): a grant, a tunnel statement, a
+// pushed file and a report are written in format 3, byte for byte as these
+// files hold them, and read back.
+func TestGoldenFormat3(t *testing.T) {
 	g, err := goldenGrant(t).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkGolden(t, "grant-format1.json", g)
+	checkGolden(t, "grant-format3.json", g)
 	if _, err := ParseGrant(g); err != nil {
 		t.Fatalf("golden grant does not parse: %v", err)
 	}
@@ -89,7 +94,7 @@ func TestGoldenFormat1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkGolden(t, "statement-format1.json", s)
+	checkGolden(t, "statement-format3.json", s)
 	if _, err := ParseStatement(s); err != nil {
 		t.Fatalf("golden statement does not parse: %v", err)
 	}
@@ -98,7 +103,7 @@ func TestGoldenFormat1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkGolden(t, "pushed-format1.json", p)
+	checkGolden(t, "pushed-format3.json", p)
 
 	rp := validReport(t)
 	rp.PortalKey = goldenKey(t, 3)
@@ -106,7 +111,7 @@ func TestGoldenFormat1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkGolden(t, "report-format1.json", r)
+	checkGolden(t, "report-format3.json", r)
 	if _, err := ParseReport(r); err != nil {
 		t.Fatalf("golden report does not parse: %v", err)
 	}

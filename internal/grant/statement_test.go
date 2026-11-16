@@ -34,8 +34,9 @@ func TestStatementValidateRefusals(t *testing.T) {
 	}{
 		// Proves SPEC §10: statement format 0 is refused.
 		{"format 0", func(s *Statement) { s.Format = 0 }, true, ""},
-		// Proves SPEC §10: a statement format newer than this program reads is refused.
-		{"format 3", func(s *Statement) { s.Format = NewestFormat + 1 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a statement in a format other than 3 is refused.
+		{"format 2", func(s *Statement) { s.Format = 2 }, true, ""},
+		{"format 4", func(s *Statement) { s.Format = 4 }, true, ""},
 		// Proves SPEC §10: the statement's tunnel starts with "tunnel".
 		{"tunnel not tunnel", func(s *Statement) { s.Tunnel = "www.example.test" }, false, ruleTunnel},
 		// Proves SPEC §10: the statement's tunnel has a zone after the first label.

@@ -48,7 +48,7 @@ func newPair(t *testing.T) pairing.Pair {
 	}
 	return pairing.Pair{
 		Format: 1, PortalKey: edKey(t), CertificateKey: signed.EncodeText(fp),
-		Authority: "ca.example.test", Account: "https://ca.example.test/acct/" + signed.EncodeText(fp[:12]), Formats: []int{1},
+		Authority: "ca.example.test", Account: "https://ca.example.test/acct/" + signed.EncodeText(fp[:12]), Formats: []int{grant.Format},
 	}
 }
 
@@ -346,16 +346,16 @@ func TestBlueRules(t *testing.T) {
 		{"SPEC §4: a machine key belongs to one machine.", "blue2", "red2", mod(func(p *pairing.Pair) { p.PortalKey = first.PortalKey }), ErrExists},
 		// Proves SPEC §9: the pairing fields must pass Pair.Validate.
 		{"SPEC §9: the pairing fields must pass Pair.Validate.", "blue2", "red1", mod(func(p *pairing.Pair) { p.CertificateKey = "x" }), ErrInvalid},
-		// Proves SPEC §9: the machine must accept a format this program signs.
-		{"SPEC §9: the machine must accept a format this program signs.", "blue2", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{2} }), ErrInvalid},
+		// Proves SPEC §6 ("Proposed for phase N"): a machine that does not state the grant format 3 alone is refused.
+		{"SPEC §6: the machine states format 3 alone.", "blue2", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{2} }), ErrInvalid},
+		{"SPEC §6: the machine states format 3 alone (phase M).", "blue2", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{1, 2} }), ErrInvalid},
 	}
 	for _, c := range rows {
 		if err := r.AddBlueAt(c.name, c.red, c.pair, 1); !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v", c.proof, err)
 		}
 	}
-	// Proves SPEC §9: a pair that accepts the format this program signs and a newer one is taken.
-	if err := r.AddBlueAt("blue3", "red1", mod(func(p *pairing.Pair) { p.Formats = []int{1, 2} }), 1); err != nil {
+	if err := r.AddBlueAt("blue3", "red1", newPair(t), 1); err != nil {
 		t.Fatal(err)
 	}
 	addBlue(t, r, "aaa", "red2")
@@ -384,7 +384,7 @@ func TestBlueRules(t *testing.T) {
 	if err := r.RePair("blue1", np2, 50); !errors.Is(err, ErrExists) {
 		t.Fatal(err)
 	}
-	if err := r.RePair("blue1", mod(func(p *pairing.Pair) { p.Formats = []int{3} }), 50); !errors.Is(err, ErrInvalid) {
+	if err := r.RePair("blue1", mod(func(p *pairing.Pair) { p.Formats = []int{1, 2} }), 50); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	if err := r.RePair("none", newPair(t), 50); !errors.Is(err, ErrNotFound) {

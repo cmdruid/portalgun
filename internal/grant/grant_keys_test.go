@@ -11,7 +11,7 @@ const doorLabel = "abcdefghijklmnopqrstuvwxyz"
 // keyEntry is a valid static key-mode entry with a socket.
 func keyEntry(name string) Entry {
 	return Entry{Kind: KindStatic, Name: name, Mode: ModeKey, Socket: "/run/app/app.sock",
-		Route: &Route{Path: "/hook", Methods: []string{"GET", "POST"}, MaxBody: 1 << 20}, KeyMaxTTL: 3600}
+		Route: &Route{Path: "/hook", Methods: []string{"GET", "POST"}, MaxBody: 1 << 20}}
 }
 
 // grantWith returns a valid grant whose entries are the valid grant's plus es,
@@ -35,7 +35,6 @@ func TestGrantModesAndDestinationsAccepted(t *testing.T) {
 			}
 			if mode.HasKey() {
 				e.Route = &Route{Path: "/", Methods: []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}, MaxBody: MaxRouteBody}
-				e.KeyMaxTTL = MaxKeyTTL
 			}
 			es = append(es, e)
 		}
@@ -56,18 +55,18 @@ func TestGrantModesAndDestinationsAccepted(t *testing.T) {
 	equalBytes(t, p, again)
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): a door is a fixed name whose
-// label is 26 random characters, and the grant using every new field round
-// trips in one spelling.
+// Proves SPEC §6 ("Proposed for phase N"): an unlisted portal is a fixed
+// name whose label is 26 random characters, and a grant with sockets,
+// routes and an unlisted portal round trips in one spelling.
 func TestGrantDoorAndEveryNewField(t *testing.T) {
 	door := keyEntry(doorLabel + ".w.example.test")
-	door.Kind, door.Door, door.Mode = KindFixed, true, ModeLinkKey
+	door.Kind, door.Unlisted, door.Mode = KindFixed, true, ModeLinkKey
 	g := grantWith(t, door, keyEntry("kk.example.test"))
 	p, err := g.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{`"socket":"/run/app/app.sock"`, `"route":{"path":"/hook","methods":["GET","POST"],"max_body":1048576}`, `"key_max_ttl":3600`, `"door":true`} {
+	for _, f := range []string{`"socket":"/run/app/app.sock"`, `"route":{"path":"/hook","methods":["GET","POST"],"max_body":1048576}`, `"unlisted":true`} {
 		if !strings.Contains(string(p), f) {
 			t.Fatalf("payload lacks %s: %s", f, p)
 		}
@@ -100,7 +99,7 @@ func TestGrantKeyRefusals(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase K"): an entry has a port or a socket, never both.
 		{"port and socket", func(g *Grant) { at(g).Port = 80 }, false, ruleDestOne},
 		// Proves SPEC §6 ("Proposed for phase K"): an entry has a port or a socket, never neither.
-		{"neither port nor socket", func(g *Grant) { at(g).Socket = "" }, false, rulePort},
+		{"neither port nor socket", func(g *Grant) { at(g).Socket = "" }, false, ruleDestOne},
 		// Proves SPEC §6 ("Proposed for phase N"): a socket is an absolute path, not a name.
 		{"socket name", func(g *Grant) { at(g).Socket = "sock" }, false, ruleSocketPath},
 		// Proves SPEC §6 ("Proposed for phase N"): a socket's path has no ".." component.
@@ -114,7 +113,7 @@ func TestGrantKeyRefusals(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase K"): an entry with no key has no route.
 		{"link with route", func(g *Grant) {
 			e := at(g)
-			e.Mode, e.KeyMaxTTL = ModeLink, 0
+			e.Mode = ModeLink
 		}, false, ruleRoute},
 		// Proves SPEC §6 ("Proposed for phase K"): a route's path is plain.
 		{"route path empty", func(g *Grant) { at(g).Route.Path = "" }, false, ruleRoutePath},
@@ -144,16 +143,10 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"route max_body negative", func(g *Grant) { at(g).Route.MaxBody = -1 }, false, ruleRouteBody},
 		// Proves SPEC §6 ("Proposed for phase K"): a route's largest body is at most 16 MiB.
 		{"route max_body 16 MiB + 1", func(g *Grant) { at(g).Route.MaxBody = MaxRouteBody + 1 }, false, ruleRouteBody},
-		// Proves SPEC §6 ("Proposed for phase K"): a key's longest life is at least 0.
-		{"key_max_ttl negative", func(g *Grant) { at(g).KeyMaxTTL = -1 }, false, ruleKeyTTL},
-		// Proves SPEC §6 ("Proposed for phase K"): a key's longest life is at most ten years.
-		{"key_max_ttl past ten years", func(g *Grant) { at(g).KeyMaxTTL = MaxKeyTTL + 1 }, false, ruleKeyTTL},
-		// Proves SPEC §6 ("Proposed for phase K"): a name with no key has no key lifetime.
-		{"link with key_max_ttl", func(g *Grant) { g.Entries[0].KeyMaxTTL = 5 }, false, ruleKeyTTL},
 		// Proves SPEC §6 ("Proposed for phase K"): a door is on a fixed entry only.
-		{"door on static", func(g *Grant) { at(g).Door = true }, false, ruleDoor},
+		{"unlisted on static", func(g *Grant) { at(g).Unlisted = true }, false, ruleDoor},
 		// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal's label is 26 random characters.
-		{"door on short label", func(g *Grant) { g.Entries[0].Door = true }, false, ruleDoor},
+		{"unlisted on short label", func(g *Grant) { g.Entries[0].Unlisted = true }, false, ruleDoor},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -227,14 +220,13 @@ func TestReportSockets(t *testing.T) {
 		mutate func(r *Report)
 		rule   string
 	}{
-		{"socket ok", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/run/s/s.sock"} }, ""},
-		{"socket with port", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 80, Socket: "/s"} }, ruleDestSocket},
-		{"socket empty", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket} }, ruleDestSocket},
+		{"socket ok", func(r *Report) { r.Served[0].Port, r.Served[0].Socket, r.Served[0].Path = 0, "/run/s/s.sock", WordOK }, ""},
+		{"socket with port", func(r *Report) { r.Served[0].Socket, r.Served[0].Path = "/s", WordOK }, ruleServedDest},
+		{"socket empty", func(r *Report) { r.Served[0].Port = 0 }, ruleServedDest},
 		// Proves SPEC §6 ("Proposed for phase N"): a served socket is a plain absolute path.
-		{"socket a name", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "s"} }, ruleDestSocket},
+		{"socket a name", func(r *Report) { r.Served[0].Port, r.Served[0].Socket, r.Served[0].Path = 0, "s", WordOK }, ruleServedSocket},
 		// Proves SPEC §6 ("Proposed for phase N"): a served socket's path has no "..".
-		{"socket dot dot", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/a/../s"} }, ruleDestSocket},
-		{"port with socket", func(r *Report) { r.Served[0].To.Socket = "/s" }, ruleDestPort},
+		{"socket dot dot", func(r *Report) { r.Served[0].Port, r.Served[0].Socket, r.Served[0].Path = 0, "/a/../s", WordOK }, ruleServedSocket},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

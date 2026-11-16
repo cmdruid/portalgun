@@ -570,13 +570,3 @@ func validFormats(f []int) bool {
 	}
 	return false
 }
-
-// signsFormat reports whether f holds a format this program signs.
-func signsFormat(f []int) bool {
-	for _, v := range f {
-		if v >= grant.OldestFormat && v <= grant.Format {
-			return true
-		}
-	}
-	return false
-}

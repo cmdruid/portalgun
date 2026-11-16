@@ -20,7 +20,7 @@ func TestReportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Grant.Serial != 7 || len(back.Requests) != 3 || !back.Certificates[1].Wildcard || back.Counts.Alarms != 3 {
+	if back.Grant.Serial != 7 || len(back.Served) != 4 || !back.Certificates[1].Wildcard || back.Counts.Alarms != 3 {
 		t.Fatalf("content changed: %+v", back)
 	}
 	again, _ := back.Marshal()
@@ -29,13 +29,13 @@ func TestReportRoundTrip(t *testing.T) {
 
 // Proves SPEC §10: a report with nothing held and empty lists is valid and writes them as [].
 func TestReportEmpty(t *testing.T) {
-	r := &Report{Format: 1, PortalKey: newKeyText(t), Time: 5, StateCreated: 4,
-		Certificates: []Certificate{}, Links: []LinkUse{}, Requests: []Request{}, Served: []Served{}}
+	r := &Report{Format: Format, PortalKey: newKeyText(t), Time: 5, StateCreated: 4,
+		Certificates: []Certificate{}, Links: []LinkUse{}, Served: []Served{}}
 	p, err := r.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{`"certificates":[]`, `"links":[]`, `"requests":[]`, `"served":[]`} {
+	for _, s := range []string{`"certificates":[]`, `"links":[]`, `"served":[]`} {
 		if !strings.Contains(string(p), s) {
 			t.Fatalf("%s missing from %s", s, p)
 		}
@@ -55,11 +55,6 @@ func TestReportBoundariesAccepted(t *testing.T) {
 	r.Certificates[0].Failures = 1_000_000
 	r.LastRefusal.Reason = strings.Repeat("r", 100)
 	r.Links[0].Used, r.Links[0].Sessions = MaxLinkUses, MaxSessionsPerName
-	r.Requests = nil
-	for i := 0; i < 16; i++ {
-		r.Requests = append(r.Requests, Request{ID: hexID(i + 1), Name: "x.example.test", Port: 1024, Mode: ModeOpen,
-			Made: 1})
-	}
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -74,14 +69,6 @@ func TestReportBoundariesAccepted(t *testing.T) {
 }
 
 func TestReportValidateRefusals(t *testing.T) {
-	manyRequests := func(n int) []Request {
-		var out []Request
-		for i := 0; i < n; i++ {
-			out = append(out, Request{ID: hexID(i + 1), Name: "x.example.test", Port: 2000, Mode: ModeOpen,
-				Made: 1})
-		}
-		return out
-	}
 	padded := base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
 	rows := []struct {
 		name   string
@@ -91,8 +78,10 @@ func TestReportValidateRefusals(t *testing.T) {
 	}{
 		// Proves SPEC §10: report format 0 is refused.
 		{"format 0", func(r *Report) { r.Format = 0 }, true, ""},
-		// Proves SPEC §10: a report format newer than this program reads is refused.
-		{"format 3", func(r *Report) { r.Format = NewestFormat + 1 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a report in a format other than 3 is refused.
+		{"format 1", func(r *Report) { r.Format = 1 }, true, ""},
+		{"format 2", func(r *Report) { r.Format = 2 }, true, ""},
+		{"format 4", func(r *Report) { r.Format = 4 }, true, ""},
 		// Proves SPEC §10: the machine key is Ed25519, not P-256.
 		{"key p256", func(r *Report) { r.PortalKey = newAdmin(t).Public().String() }, false, ruleKey},
 		// Proves SPEC §10: time is at least 1.
@@ -184,34 +173,6 @@ func TestReportValidateRefusals(t *testing.T) {
 		}, false, ruleLinksReported},
 		// Proves SPEC §6 ("Proposed for phase N"): links_from is not negative.
 		{"links_from negative", func(r *Report) { r.LinksFrom = -1 }, false, ruleLinksFrom},
-		// Proves SPEC §10: requests is not nil.
-		{"requests nil", func(r *Report) { r.Requests = nil }, false, ruleRequestsNil},
-		// Proves SPEC §10: at most 16 requests.
-		{"17 requests", func(r *Report) {
-			r.Requests = manyRequests(17)
-		}, false, ruleRequestsMany},
-		// Proves SPEC §10: no request ID appears twice.
-		{"request id twice", func(r *Report) { r.Requests[1].ID = r.Requests[0].ID }, false, ruleRequestDup},
-		// Proves SPEC §10: requests are in ascending order of ID.
-		{"requests out of order", func(r *Report) { r.Requests[0], r.Requests[1] = r.Requests[1], r.Requests[0] }, false, ruleRequestOrder},
-		// Proves SPEC §10: a request ID is lower-case hex, no capital digit.
-		{"id capital hex", func(r *Report) { r.Requests[0].ID = strings.Repeat("A", 32) }, false, ruleRequestID},
-		// Proves SPEC §10: a request ID has 32 digits, not 31.
-		{"id 31 digits", func(r *Report) { r.Requests[0].ID = strings.Repeat("a", 31) }, false, ruleRequestID},
-		// Proves SPEC §10: a request ID has 32 digits, not 33.
-		{"id 33 digits", func(r *Report) { r.Requests[0].ID = strings.Repeat("a", 33) }, false, ruleRequestID},
-		// Proves SPEC §10: a request ID is hex, not another letter.
-		{"id not hex", func(r *Report) { r.Requests[0].ID = strings.Repeat("g", 32) }, false, ruleRequestID},
-		// Proves SPEC §10: a request's name is a valid name.
-		{"request name capital", func(r *Report) { r.Requests[0].Name = "X.example.test" }, false, ruleRequestName},
-		// Proves SPEC §10: a request's port is at least 1024.
-		{"request port 1023", func(r *Report) { r.Requests[0].Port = 1023 }, false, ruleRequestPort},
-		// Proves SPEC §10: a request's port is at most 65535.
-		{"request port 65536", func(r *Report) { r.Requests[0].Port = 65536 }, false, ruleRequestPort},
-		// Proves SPEC §10: a request's mode is open or link.
-		{"request mode login", func(r *Report) { r.Requests[0].Mode = "login" }, false, ruleRequestMode},
-		// Proves SPEC §10: a request's made time is at least 1.
-		{"request made 0", func(r *Report) { r.Requests[0].Made = 0 }, false, ruleRequestMade},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

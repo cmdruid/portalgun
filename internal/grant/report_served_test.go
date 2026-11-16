@@ -37,7 +37,7 @@ func TestReportServedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(back.Served) != 3 || back.Served[0].To.Port != 8080 || back.Served[0].To.Kind != "port" {
+	if len(back.Served) != 4 || back.Served[0].Port != 8080 || back.Served[2].Socket != "/run/svc/svc.sock" || back.Served[2].Path != WordOK {
 		t.Fatalf("content changed: %+v", back.Served)
 	}
 	again, _ := back.Marshal()
@@ -47,7 +47,7 @@ func TestReportServedRoundTrip(t *testing.T) {
 func servedN(n int) []Served {
 	out := make([]Served, n)
 	for i := range out {
-		out[i] = Served{Name: fmt.Sprintf("s%05d.example.test", i), To: Destination{Kind: DestPort, Port: 80}}
+		out[i] = Served{Name: fmt.Sprintf("s%05d.example.test", i), Port: 80}
 	}
 	return out
 }
@@ -68,14 +68,19 @@ func TestReportServedRefusals(t *testing.T) {
 		{"served name capital", func(r *Report) { r.Served[2].Name = "Web.example.test" }, ruleServedName},
 		// Proves SPEC §8: a served name is not empty.
 		{"served name empty", func(r *Report) { r.Served[0].Name = "" }, ruleServedName},
-		// Proves SPEC §8: a destination's kind is port or socket, no other.
-		{"destination pipe", func(r *Report) { r.Served[0].To.Kind = "pipe" }, ruleDestKind},
-		// Proves SPEC §8: a destination has a kind.
-		{"destination no kind", func(r *Report) { r.Served[0].To.Kind = "" }, ruleDestKind},
-		// Proves SPEC §8: a destination's port is at least 1.
-		{"destination port 0", func(r *Report) { r.Served[0].To.Port = 0 }, ruleDestPort},
-		// Proves SPEC §8: a destination's port is at most 65535.
-		{"destination port 65536", func(r *Report) { r.Served[0].To.Port = 65536 }, ruleDestPort},
+		// Proves SPEC §6 ("Proposed for phase N"): a served name leads to a port or a socket, never neither.
+		{"destination neither", func(r *Report) { r.Served[0].Port = 0 }, ruleServedDest},
+		// Proves SPEC §6 ("Proposed for phase N"): a served name leads to a port or a socket, never both.
+		{"destination both", func(r *Report) { r.Served[2].Port = 80 }, ruleServedDest},
+		// Proves SPEC §8: a served port is at least 1.
+		{"destination port negative", func(r *Report) { r.Served[0].Port = -1 }, ruleServedPort},
+		// Proves SPEC §8: a served port is at most 65535.
+		{"destination port 65536", func(r *Report) { r.Served[0].Port = 65536 }, ruleServedPort},
+		// Proves SPEC §6 ("Proposed for phase N"): a served socket is a plain absolute path.
+		{"destination socket name", func(r *Report) { r.Served[2].Socket = "svc" }, ruleServedSocket},
+		{"destination socket dot dot", func(r *Report) { r.Served[2].Socket = "/run/../svc.sock" }, ruleServedSocket},
+		// Proves SPEC §6 ("Proposed for phase N"): a served socket always carries its path word.
+		{"socket without path word", func(r *Report) { r.Served[2].Path = "" }, ruleServedPath},
 		// Proves SPEC §8: a report serves at most MaxServed names (one too many).
 		{"too many served", func(r *Report) { r.Served = servedN(MaxServed + 1) }, ruleServedMany},
 	}
@@ -91,13 +96,13 @@ func TestReportServedRefusals(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: the lists of a report are accepted at their edge: 2048
+// Proves SPEC §8: the lists of a report are accepted at their edge: 40
 // served names, and a destination at either end.
 func TestReportServedEdgesAccepted(t *testing.T) {
 	r := validReport(t)
 	r.Served = servedN(MaxServed)
-	r.Served[0].To.Port = 65535
-	r.Served[1].To.Port = 1
+	r.Served[0].Port = 65535
+	r.Served[1].Port = 1
 	p, err := r.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -126,10 +131,10 @@ func TestReportServedNullSpelling(t *testing.T) {
 
 // The words of a served socket or port (SPEC §6, "Proposed for phase N",
 // N-11): a socket's path word and the last connection's word are from the
-// fixed lists, a port has no path word, and its connection words are a
-// port's.
+// fixed lists, a socket always has a path word and a port never, and a
+// port's connection words are a port's.
 func TestReportServedWords(t *testing.T) {
-	sock := func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/run/s/s.sock"} }
+	sock := func(r *Report) { r.Served[0].Port, r.Served[0].Socket, r.Served[0].Path = 0, "/run/s/s.sock", WordOK }
 	rows := []struct {
 		name   string
 		mutate func(r *Report)

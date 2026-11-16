@@ -87,12 +87,11 @@ func TestGrantValidateRefusals(t *testing.T) {
 	rows := []grantRow{
 		// Proves SPEC §10: format 0 is not a format this program reads.
 		{"format 0", func(g *Grant) { g.Format = 0 }, true, ""},
-		// Proves SPEC §10: a format newer than NewestFormat is not one this program reads.
-		{"format 3", func(g *Grant) { g.Format = NewestFormat + 1 }, true, ""},
-		// Proves SPEC §10: oldest_format is at least 1.
-		{"oldest 0", func(g *Grant) { g.OldestFormat = 0 }, false, ruleOldestFormat},
-		// Proves SPEC §10: oldest_format is at most format.
-		{"oldest above format", func(g *Grant) { g.OldestFormat = 2 }, false, ruleOldestFormat},
+		// Proves SPEC §6 ("Proposed for phase N"): a format before 3 is not one this program reads.
+		{"format 2", func(g *Grant) { g.Format = 2 }, true, ""},
+		{"format 1", func(g *Grant) { g.Format = 1 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a format after 3 is not one this program reads.
+		{"format 4", func(g *Grant) { g.Format = 4 }, true, ""},
 		// Proves SPEC §10: the machine is one label, so no dot.
 		{"machine with dot", func(g *Grant) { g.Portal = "a.b" }, false, rulePortal},
 		// Proves SPEC §10: the machine label has no capital letter.
@@ -159,8 +158,10 @@ func TestGrantValidateRefusals(t *testing.T) {
 		{"mode login", func(g *Grant) { g.Entries[1].Mode = "login" }, false, ruleMode},
 		// Proves SPEC §10: a static entry has a mode.
 		{"mode empty", func(g *Grant) { g.Entries[1].Mode = "" }, false, ruleMode},
+		// Proves SPEC §6 ("Proposed for phase N"): an entry leads to exactly one of a port and a socket (port 0 is none).
+		{"port 0", func(g *Grant) { g.Entries[1].Port = 0 }, false, ruleDestOne},
 		// Proves SPEC §10: a port is at least 1.
-		{"port 0", func(g *Grant) { g.Entries[1].Port = 0 }, false, rulePort},
+		{"port negative", func(g *Grant) { g.Entries[1].Port = -1 }, false, rulePort},
 		// Proves SPEC §10: a port is at most 65535.
 		{"port 65536", func(g *Grant) { g.Entries[1].Port = 65536 }, false, rulePort},
 		// Proves SPEC §10: a port is not negative.
@@ -262,7 +263,7 @@ func TestGrantParseReportsRule(t *testing.T) {
 	_, err := ParseGrant(in)
 	wantRefusal(t, err, false, ruleSerial)
 	g = validGrant(t)
-	g.Format = NewestFormat + 1
+	g.Format = Format + 1
 	_, err = ParseGrant(canonical(g))
 	wantRefusal(t, err, true, "")
 }
