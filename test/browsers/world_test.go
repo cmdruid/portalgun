@@ -177,8 +177,6 @@ type world struct {
 	// linkNew makes a link on linkGateName as its account, with
 	// `portal-blue link new`; it returns the link's address and identifier.
 	linkNew func(t *testing.T) (address, id string)
-	// wild is what a world with a wildcard serves under it; nil otherwise.
-	wild *wildNames
 }
 
 // quickConfirm is blue's ConfirmAfter in every world but the double-click
@@ -208,9 +206,8 @@ type worldOptions struct {
 	// is served, in place of /ping.
 	ready string
 	// wildcard adds the wildcard *.apps.example.test, whose account is svc,
-	// with its fixed names and a random name mapped to its own service:
-	// instead of the link name and the sibling of the gate's own world, the
-	// names of wildNames.
+	// with its fixed names: instead of the link name and the sibling of the
+	// gate's own world, the names of the wildcard world.
 	wildcard bool
 }
 
@@ -242,7 +239,6 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 			return []byte("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"), nil
 		},
 		PeerOf:       k.peerOf,
-		DialPort:     k.dial,
 		ConfirmAfter: confirmAfter,
 	}
 
@@ -386,7 +382,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	}
 	addName(gateName, "--access", "public")
 	if o.wildcard {
-		w.wild = addWildcard(t, w, must, dns, k, port)
+		addWildcard(t, w, must, dns, k, port)
 	} else {
 		addName(linkGateName, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
 		addName(siblingName, "--access", "public")
@@ -435,17 +431,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	}
 	served(gateName, o.ready, 200)
 	if o.wildcard {
-		// The wildcard's account maps the random name to its service.
-		served(wildOpen, "/ping", 200)
-		playing.Store(svcUID)
-		var mout, merr bytes.Buffer
-		code := bluecmd.MainOptions(ctx, opts, []string{"map", w.wild.random, strconv.Itoa(w.wild.randomPort), "--control", socket},
-			strings.NewReader(""), &mout, &merr)
-		playing.Store(-1)
-		if code != 0 {
-			t.Fatalf("portal-blue map: exit %d, stdout %q, stderr %q", code, mout.String(), merr.String())
-		}
-		for _, n := range []string{wildOpen, wildOpen2, w.wild.random} {
+		for _, n := range []string{wildOpen, wildOpen2, wildSibling} {
 			served(n, "/ping", 200)
 		}
 		served(wildLink, "/", 401)

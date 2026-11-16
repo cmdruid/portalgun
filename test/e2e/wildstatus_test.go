@@ -6,28 +6,23 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"net"
-	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/blue"
-	"github.com/cmdruid/portalgun/internal/bluecmd"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/red"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// A wildcard with an account, a block of ports and a fixed name; the account
-// maps a random name, and `portalgun status` is asked what the portal serves.
-func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
+// A wildcard with an account and a fixed name; `portalgun status` is asked
+// what the portal serves.
+func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
 	k := &playedKernel{}
 	k.socks.Store(&[]playedSocket{})
@@ -35,7 +30,6 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
 		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
 		c.PeerOf = k.peerOf
-		c.DialPort = k.dial
 		c.ConfirmAfter = quickConfirm
 		// More than a second apart, as blue's reports always are (ten
 		// seconds, unless a test shortens it): a report's time is in whole
@@ -44,41 +38,9 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 		c.ReportSoon = 1100 * time.Millisecond
 	})
 	fixedPort := w.service.Listener.Addr().(*net.TCPAddr).Port
-	var rsvc *httptest.Server
-	for {
-		rsvc = httptest.NewServer(randomService())
-		p := rsvc.Listener.Addr().(*net.TCPAddr).Port
-		if (fixedPort < p || fixedPort > p+3) && p+3 <= 65535 {
-			break
-		}
-		rsvc.Close()
-	}
-	t.Cleanup(rsvc.Close)
-	port := rsvc.Listener.Addr().(*net.TCPAddr).Port
 
-	runDir := filepath.Join(t.TempDir(), "run")
-	if err := os.Mkdir(runDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	socket := filepath.Join(runDir, "control.sock")
-	var playing atomic.Int64
-	srv, err := control.Listen(control.Config{Path: socket, Handler: bluecmd.ControlHandler(w.blue),
-		Caller: func(*net.UnixConn) (control.Caller, bool) { return control.Caller{UID: uint32(playing.Load())}, true }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { srv.Close() })
-	blueRun := func(args ...string) {
-		t.Helper()
-		playing.Store(svcUID)
-		var out, errs bytes.Buffer
-		if code := bluecmd.MainOptions(context.Background(), bluecmd.Options{}, append(args, "--control", socket), strings.NewReader(""), &out, &errs); code != 0 {
-			t.Fatalf("portal-blue %v: exit %d: %s %s", args, code, out.String(), errs.String())
-		}
-	}
-
-	w.push(w.wnGrant(w.adminNow()+100, fixedPort, port, wnRandA, wnRandB))
-	k.listening(listener("127.0.0.1", fixedPort, svcUID), listener("127.0.0.1", port, svcUID))
+	w.push(w.wnGrant(w.adminNow()+100, fixedPort))
+	k.listening(listener("127.0.0.1", fixedPort, svcUID))
 	testutil.Eventually(t, 60*time.Second, "blue to serve the fixed names", func() bool {
 		return len(w.blue.Serving()) > 1
 	})
@@ -126,46 +88,10 @@ func TestWildcardStatusServesAndMapsEndToEnd(t *testing.T) {
 	}
 	must("machine", "add", "private", "--gateway", "red1", "--pair", pair)
 
-	hasLine := func(out, kind, name string) string {
-		for _, l := range strings.Split(out, "\n") {
-			if strings.HasPrefix(l, "machine private: "+kind+" "+name+":") {
-				return l
-			}
-		}
-		return ""
-	}
-	statusWait := func(wait string, ok func(out string) bool) string {
-		t.Helper()
-		var out string
-		testutil.Eventually(t, 30*time.Second, wait, func() bool {
-			_, out = portalgun("status")
-			return ok(out)
-		})
-		return out
-	}
-	// Proves SPEC §8: the admin sees which names a machine serves and from where, and which are mapped.
+	// Proves SPEC §8: the admin sees which names a machine serves and from where.
 	wantServes := "machine private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort) + ", owner " + strconv.Itoa(svcUID)
-	statusWait("status to show the fixed name served", func(o string) bool { return strings.Contains(o, wantServes) })
-
-	// From now on the kernel is played as a real one answers about a
-	// connection that waits to be accepted: no inode in its first three
-	// answers, accepted by its service after.
-	// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): a map succeeds though the service accepts blue's connection only after blue's first questions, and the mapping is kept.
-	k.unaccepted.Store(3)
-	blueRun("map", wnRandA, strconv.Itoa(port))
-	wantMaps := "machine private: maps " + wnRandA + ": port " + strconv.Itoa(port) + ", owner svc (" + strconv.Itoa(svcUID) + ")"
-	out = statusWait("status to show the mapped name", func(o string) bool { return strings.Contains(o, wantMaps) })
-	if hasLine(out, "maps", wnRandB) != "" {
-		t.Errorf("status shows an unmapped random name as mapped:\n%s", out)
-	}
-
-	// The registry keeps a report only when it is made in a later second than
-	// the one it holds, so the unmap's report must be made in a later second
-	// than the map's.
-	w.skip(2 * time.Second)
-	blueRun("unmap", wnRandA)
-	out = statusWait("status to drop the unmapped name", func(o string) bool { return hasLine(o, "maps", wnRandA) == "" })
-	if !strings.Contains(out, wantServes) {
-		t.Errorf("status lost the fixed name after the unmap:\n%s", out)
-	}
+	testutil.Eventually(t, 30*time.Second, "status to show the fixed name served", func() bool {
+		_, out := portalgun("status")
+		return strings.Contains(out, wantServes)
+	})
 }

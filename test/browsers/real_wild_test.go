@@ -20,7 +20,7 @@ one wildcard certificate, the page of the first loaded, then the second asked fo
 the first's connection. It is run by test/smoke/real-wild.sh, or by hand with:
 
   REAL_WILD_NAME_A=<a name under the wildcard, served by portal-hello>
-  REAL_WILD_NAME_B=<another name under the same wildcard, mapped and served by portal-hello>
+  REAL_WILD_NAME_B=<another name under the same wildcard, served by portal-hello>
   REAL_CA_ROOT=<a PEM file with the roots to trust>
   REAL_CONNECT_IP=<optional: an address both names are made to reach; empty, real DNS for the first name>
   go test -tags realbrowsers -count=1 -v -run TestRealWildcardBrowsers ./test/browsers/

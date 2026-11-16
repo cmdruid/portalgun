@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,70 +20,48 @@ import (
 	"time"
 )
 
-// The names of the wildcard world, under *.apps.example.test: two fixed names
-// of mode open, a fixed name of mode link, and the random names the admin
-// makes (wildNames).
+// The names of the wildcard world, under *.apps.example.test: three fixed
+// names of mode open (the last the one that plays another name's sibling) and
+// a fixed name of mode link.
 const (
-	wildLabel = "apps"
-	wildBase  = wildLabel + ".example.test"
-	wildOpen  = "open." + wildBase
-	wildOpen2 = "docs." + wildBase
-	wildLink  = "link." + wildBase
+	wildLabel   = "apps"
+	wildBase    = wildLabel + ".example.test"
+	wildOpen    = "open." + wildBase
+	wildOpen2   = "docs." + wildBase
+	wildSibling = "sibling." + wildBase
+	wildLink    = "link." + wildBase
 )
 
-// wildNames are the random names of the wildcard world: one mapped by the
-// wildcard's account to randomPort, where the test service answers, and one
-// that nobody maps.
-type wildNames struct {
-	random     string
-	unmapped   string
-	randomPort int
-}
-
 // addWildcard does what an operator does for the wildcard world with the
-// admin's commands: it adds the wildcard with two random names, publishes
-// its records (the delegation is what the world's resolver answers), verifies
-// it, and adds the fixed names. The fixed names and the random names each
-// lead to the test service on a port of their own: the static name's port
-// has another owner, and the random names' block of four holds no port
-// another name leads to.
-func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *records, k *kernel, gatePort string) *wildNames {
+// admin's commands: it adds the wildcard, publishes its records (the
+// delegation is what the world's resolver answers), verifies it, and adds
+// the fixed names. The open names lead to the test service on a port of
+// their own, which the static name's port is not; the link name has one
+// more.
+func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *records, k *kernel, gatePort string) {
 	t.Helper()
 	gate, err := strconv.Atoi(gatePort)
 	if err != nil {
 		t.Fatal(err)
 	}
-	serve := func(avoid ...int) (*httptest.Server, int) {
+	serve := func(avoid ...int) int {
 		for {
 			svc := httptest.NewServer(w.svc.wildHandler())
 			port := svc.Listener.Addr().(*net.TCPAddr).Port
-			clear := port+3 <= 65535
-			for _, a := range avoid {
-				clear = clear && (a < port || a > port+3)
-			}
-			if clear {
+			if !slices.Contains(avoid, port) {
 				t.Cleanup(svc.Close)
-				return svc, port
+				return port
 			}
 			svc.Close()
 		}
 	}
-	_, fixed := serve(gate)
+	fixed := serve(gate)
 	// The link name has a listener of its own: the admin refuses a protected
 	// name on an open name's destination (SPEC §6).
-	_, linkFixed := serve(gate)
-	_, port := serve(gate, fixed, linkFixed)
+	linkFixed := serve(gate, fixed)
 	fixedPort := strconv.Itoa(fixed)
 
-	out := must(0, "machine", "wildcard", "private", "--label", wildLabel, "--account", "svc:"+strconv.Itoa(svcUID),
-		"--random", "2", "--ports", fmt.Sprintf("%d-%d", port, port+3))
-	var randoms []string
-	for _, m := range regexp.MustCompile(`(?m)^([a-z2-7]{16}\.`+regexp.QuoteMeta(wildBase)+`)$`).FindAllStringSubmatch(out, -1) {
-		randoms = append(randoms, m[1])
-	}
-	if len(randoms) != 2 {
-		t.Fatalf("machine wildcard printed %d random names, want 2:\n%s", len(randoms), out)
-	}
+	out := must(0, "machine", "wildcard", "private", "--label", wildLabel, "--account", "svc:"+strconv.Itoa(svcUID))
 	prefix := wildBase + ". CAA 0 issue "
 	var caaValue string
 	for _, line := range strings.Split(out, "\n") {
@@ -97,8 +76,8 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 	must(0, "verify", "*."+wildBase)
 	must(0, "open", "--name", "open."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
 	must(0, "open", "--name", "docs."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
+	must(0, "open", "--name", "sibling."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
 	must(0, "open", "--name", "link."+wildLabel, "--on", "private", "--to", "port:"+strconv.Itoa(linkFixed), "--access", "link")
-	return &wildNames{random: randoms[0], unmapped: randoms[1], randomPort: port}
 }
 
 // idHandler answers with the name the request was made for, and lets a page
@@ -123,9 +102,9 @@ func (s *service) wildHandler() http.Handler {
 		io.WriteString(rw, reusePage)
 	})
 	open.Handle("/", s.nameHandler())
-	random := http.NewServeMux()
-	random.HandleFunc("/id", idHandler)
-	random.Handle("/", s.siblingHandler())
+	sibling := http.NewServeMux()
+	sibling.HandleFunc("/id", idHandler)
+	sibling.Handle("/", s.siblingHandler())
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		host := hostOf(r)
 		s.mu.Lock()
@@ -140,7 +119,7 @@ func (s *service) wildHandler() http.Handler {
 		case gateName, wildOpen, wildOpen2:
 			open.ServeHTTP(rw, r)
 		default:
-			random.ServeHTTP(rw, r)
+			sibling.ServeHTTP(rw, r)
 		}
 	})
 }
@@ -180,7 +159,7 @@ async function get(n, i) {
 func startWildcardCase(t *testing.T, extra ...string) (*world, *proxy) {
 	t.Helper()
 	w := startWorldWith(t, quickConfirm, worldOptions{wildcard: true})
-	allowed := append([]string{gateName, wildOpen, wildOpen2, wildLink, w.wild.random, w.wild.unmapped}, extra...)
+	allowed := append([]string{gateName, wildOpen, wildOpen2, wildSibling, wildLink}, extra...)
 	return w, startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), allowed...)
 }
 
@@ -231,8 +210,8 @@ func TestBrowserWildcardReuse(t *testing.T) {
 				port = "direct:" + fr.port()
 			}
 			b := start(t, bin, port)
-			names := []string{wildOpen, wildOpen2, w.wild.random}
-			page := "https://" + wildOpen + "/reuse?" + url.Values{"a": {wildOpen2}, "b": {w.wild.random}}.Encode()
+			names := []string{wildOpen, wildOpen2, wildSibling}
+			page := "https://" + wildOpen + "/reuse?" + url.Values{"a": {wildOpen2}, "b": {wildSibling}}.Encode()
 			if err := b.Open(page); err != nil {
 				t.Fatalf("open %s: %v", page, err)
 			}
@@ -275,7 +254,7 @@ func TestBrowserWildcardReuse(t *testing.T) {
 			}
 			// The service received each request once, for its own name: the
 			// ones refused with 421 never reached it, and their retries did.
-			want := map[string]int{wildOpen: 3, wildOpen2: 4, w.wild.random: 4}
+			want := map[string]int{wildOpen: 3, wildOpen2: 4, wildSibling: 4}
 			for _, n := range names {
 				ids := 0
 				for _, q := range w.svc.requestsFor(n) {
@@ -334,29 +313,29 @@ func TestBrowserWildcardReuse(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: with a visitor signed in to a fixed link name under a wildcard, a page on a mapped random name, which has the same certificate, cannot use the visitor's session by fetch, form, WebSocket, frame, a link of its own or signing out.
+// Proves SPEC §6: with a visitor signed in to a fixed link name under a wildcard, a page on an open name under it, which has the same certificate, cannot use the visitor's session by fetch, form, WebSocket, frame, a link of its own or signing out.
 func TestBrowserWildcardSibling(t *testing.T) {
 	chromium, firefox := findChromium(t), findFirefox(t)
 	w, p := startWildcardCase(t)
 	fr := startFront(t, fmt.Sprintf("127.0.0.1:%d", tlsPort))
 	// Through the gate's proxy, each name has a connection of its own; direct,
 	// a browser may send a request for the link name on a connection it holds
-	// for the random name.
+	// for the sibling name.
 	t.Run("proxied", func(t *testing.T) {
-		siblingAttacks(t, siblingCase{w: w, p: p, link: wildLink, open: wildOpen, attacker: w.wild.random}, chromium, firefox)
+		siblingAttacks(t, siblingCase{w: w, p: p, link: wildLink, open: wildOpen, attacker: wildSibling}, chromium, firefox)
 	})
 	t.Run("direct", func(t *testing.T) {
-		siblingAttacks(t, siblingCase{w: w, p: p, link: wildLink, open: wildOpen, attacker: w.wild.random, port: "direct:" + fr.port()}, chromium, firefox)
+		siblingAttacks(t, siblingCase{w: w, p: p, link: wildLink, open: wildOpen, attacker: wildSibling, port: "direct:" + fr.port()}, chromium, firefox)
 		t.Logf("connections by server name over the run: %v, blue's 421s: %d", fr.report(), func() int { l, _ := blue421s(w.blueLog.String()); return len(l) }())
 	})
 }
 
-// Proves SPEC §8 (rule 5): an unmapped random name, a name never provisioned under the wildcard and a deeper name are not served: the browser gets a connection failure and no page, and nothing reaches any service.
+// Proves SPEC §8 (rule 5): a name never provisioned under the wildcard and a deeper name are not served: the browser gets a connection failure and no page, and nothing reaches any service.
 func TestBrowserWildcardClosed(t *testing.T) {
 	chromium, firefox := findChromium(t), findFirefox(t)
 	never := "bcdefghijkmnpq23." + wildBase
 	w, p := startWildcardCase(t, never)
-	deeper := "x." + w.wild.random
+	deeper := "x." + wildSibling
 	// The proxy lets the deeper name in too, so that red, not the proxy, closes it.
 	p.allowed[deeper] = true
 	_, proxyPort, _ := net.SplitHostPort(p.ln.Addr().String())
@@ -374,7 +353,6 @@ func TestBrowserWildcardClosed(t *testing.T) {
 			})
 			b := start(t, bin, proxyPort)
 			for _, c := range []struct{ what, host string }{
-				{"an unmapped random name", w.wild.unmapped},
 				{"a name never provisioned under the wildcard", never},
 				{"a deeper name", deeper},
 			} {
@@ -386,15 +364,15 @@ func TestBrowserWildcardClosed(t *testing.T) {
 				}
 				t.Logf("%s: the browser reported: %v", c.what, err)
 			}
-			// The browser is not simply unable to reach red: the mapped
-			// name, asked in the same browser, is served.
-			if err := b.Open("https://" + w.wild.random + "/ping"); err != nil {
-				t.Fatalf("the mapped name: %v", err)
+			// The browser is not simply unable to reach red: a name the grant
+			// holds, asked in the same browser, is served.
+			if err := b.Open("https://" + wildSibling + "/ping"); err != nil {
+				t.Fatalf("the served name: %v", err)
 			}
 			if s, err := b.Source(); err != nil || !strings.Contains(s, "pong") {
-				t.Errorf("the mapped name shows %q (%v)", tail(s, 300), err)
+				t.Errorf("the served name shows %q (%v)", tail(s, 300), err)
 			}
-			for _, h := range []string{w.wild.unmapped, never, deeper} {
+			for _, h := range []string{never, deeper} {
 				if n := len(w.svc.requestsFor(h)); n != 0 {
 					t.Errorf("the service received %d requests for %s", n, h)
 				}
@@ -404,7 +382,7 @@ func TestBrowserWildcardClosed(t *testing.T) {
 			}
 			_, connects := p.report()
 			t.Logf("%s: the proxy was asked for tunnels to %v", name, connects)
-			for _, h := range []string{w.wild.unmapped, never, deeper} {
+			for _, h := range []string{never, deeper} {
 				if connects[h] == 0 {
 					t.Errorf("the browser never asked for a tunnel to %s: red did not close it", h)
 				}

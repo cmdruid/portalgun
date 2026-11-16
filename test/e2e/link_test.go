@@ -131,7 +131,6 @@ func TestLinkEndToEnd(t *testing.T) {
 		},
 		AccountFile:  func() ([]byte, error) { return []byte(*accounts.Load()), nil },
 		PeerOf:       kernel.peerOf,
-		DialPort:     kernel.dial,
 		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {

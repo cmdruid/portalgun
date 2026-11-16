@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# The smoke script for a wildcard on real machines (plan step C8): a fixed
-# name and a random name under a wildcard, served on the wildcard's one
-# certificate, and the gateway's DNS answering as it should. See README.md and
-# real.env.example.
+# The smoke script for a wildcard on real machines (plan step C8): two chosen
+# names under a wildcard, served on the wildcard's one certificate, names the
+# grant does not hold closed, and the gateway's DNS answering as it should. An
+# unlisted portal under the wildcard is proved by real-keys.sh and
+# real-links.sh. See README.md and real.env.example.
 #
 #   test/smoke/real-wild.sh --prepare   start the test service on the private
-#                                       machine for the fixed name and for the
-#                                       random names, and add the fixed name
-#   test/smoke/real-wild.sh             check the names, map a random name as
-#                                       the wildcard's account, and ask the gateway's DNS
-#   test/smoke/real-wild.sh --remove    unmap, stop the test services, and remove
-#                                       the fixed name again
+#                                       machine for the chosen names, and add
+#                                       them
+#   test/smoke/real-wild.sh             check the names, and ask the gateway's DNS
+#   test/smoke/real-wild.sh --remove    stop the test service, and remove the
+#                                       chosen names again
 #
 # The wildcard itself is the operator's: it was added with
 # `portalgun machine wildcard ...` and verified before this script runs.
@@ -58,7 +58,7 @@ esac
 [ -f "$ENV_FILE" ] || not_ready "$ENV_FILE does not exist; copy real.env.example to real.env and fill it in"
 # shellcheck disable=SC1090
 . "$ENV_FILE"
-for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL WILD_ACCOUNT WILD_PORT WILD_FIXED_NAME WILD_FIXED_PORT; do
+for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL WILD_ACCOUNT WILD_FIXED_NAME WILD_FIXED_NAME_B WILD_FIXED_PORT; do
 	[ -n "${!v:-}" ] || not_ready "$v is not set in $ENV_FILE"
 done
 CONNECT_IP=${CONNECT_IP:-}
@@ -74,24 +74,18 @@ case "$WILD_FIXED_NAME" in
 *"$SUFFIX") ;;
 *) not_ready "WILD_FIXED_NAME $WILD_FIXED_NAME is not under $WILD" ;;
 esac
-[ "$WILD_PORT" != "$WILD_FIXED_PORT" ] || not_ready "WILD_PORT and WILD_FIXED_PORT must differ"
+case "$WILD_FIXED_NAME_B" in
+*"$SUFFIX") ;;
+*) not_ready "WILD_FIXED_NAME_B $WILD_FIXED_NAME_B is not under $WILD" ;;
+esac
+[ "$WILD_FIXED_NAME" != "$WILD_FIXED_NAME_B" ] || not_ready "WILD_FIXED_NAME and WILD_FIXED_NAME_B must differ"
 
-BYSTANDER=pg-bystander
-UNIT=pg-wild-hello
 FIXED_UNIT=pg-wild-fixed
-BLUE=/usr/local/bin/portal-blue
 HELLO=/usr/local/bin/portal-hello
 
 portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
 # jail COMMAND: run one shell command on the private machine, as root.
 jail() { ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(printf '%q' "$1")"; }
-# as ACCOUNT ARGS...: run portal-blue on the private machine as that account.
-# Prints standard output and standard error together, then "exit=N".
-as() {
-	local who=$1
-	shift
-	jail "sudo -u $who $BLUE $* 2>&1; echo exit=\$?"
-}
 CURL=(curl --silent --show-error --max-time 15 --cacert "$CA_ROOT")
 # cu_at ADDRESS NAME ARGS...: curl, connecting to ADDRESS (if not empty) for NAME.
 cu_at() {
@@ -123,30 +117,20 @@ closed() {
 	got=$(cu_at "$1" "$2" -o /dev/null -w '%{http_code}' "https://$2/echo" 2>/dev/null) || rc=$?
 	[ "$rc" -ne 0 ] && [ "$rc" -ne 6 ] && [ "$rc" -ne 7 ] && [ "$rc" -ne 28 ] && [ "${got:-000}" = 000 ]
 }
-# randoms: the random names of the wildcard in list, active, one a line.
-randoms() {
-	portalgun list | awk -F'\t' -v suf="$SUFFIX" -v fixed="$WILD_FIXED_NAME" '
-		length($1) == 16 + length(suf) && substr($1, 17) == suf && $1 != fixed && $6 == "active" { print $1 }'
-}
 in_list() { portalgun list | awk -F'\t' -v n="$1" '$1 == n { f = 1 } END { exit !f }'; }
 
 if [ "$MODE" = remove ]; then
-	step "unmap the random names"
-	if in_list "$WILD"; then
-		for n in $(randoms); do
-			out=$(as "$WILD_ACCOUNT" unmap "$n" 2>&1 || true)
-			case "$out" in *"unmapped $n"*) echo "smoke: unmapped $n" ;; esac
-		done
-	fi
-	step "stop the test services"
-	jail "for u in $UNIT $FIXED_UNIT; do systemctl stop \$u.service 2>/dev/null || true; systemctl reset-failed \$u.service 2>/dev/null || true; done"
-	step "remove the fixed name"
-	if in_list "$WILD_FIXED_NAME"; then
-		portalgun close "$WILD_FIXED_NAME"
-	else
-		echo "smoke: $WILD_FIXED_NAME is not there" >&2
-	fi
-	ok "fixed name and test services removed; the wildcard $WILD stays"
+	step "stop the test service"
+	jail "systemctl stop $FIXED_UNIT.service 2>/dev/null || true; systemctl reset-failed $FIXED_UNIT.service 2>/dev/null || true"
+	step "remove the chosen names"
+	for n in "$WILD_FIXED_NAME" "$WILD_FIXED_NAME_B"; do
+		if in_list "$n"; then
+			portalgun close "$n"
+		else
+			echo "smoke: $n is not there" >&2
+		fi
+	done
+	ok "chosen names and test service removed; the wildcard $WILD stays"
 	PASSED=yes
 	exit 0
 fi
@@ -155,24 +139,23 @@ step "the wildcard is recorded"
 in_list "$WILD" || not_ready "$WILD is not in list; add and verify it first"
 
 if [ "$MODE" = prepare ]; then
-	step "the test services on the private machine"
+	step "the test service on the private machine"
 	jail "set -e
 id $WILD_ACCOUNT >/dev/null 2>&1 || { echo 'no account $WILD_ACCOUNT here' >&2; exit 1; }
-id $BYSTANDER >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin $BYSTANDER
 usermod -aG portal-blue $WILD_ACCOUNT
-usermod -aG portal-blue $BYSTANDER
-systemctl is-active --quiet $UNIT.service || systemd-run --quiet --unit $UNIT -p User=$WILD_ACCOUNT -p Restart=always $HELLO --port $WILD_PORT
 systemctl is-active --quiet $FIXED_UNIT.service || systemd-run --quiet --unit $FIXED_UNIT -p User=$WILD_ACCOUNT -p Restart=always $HELLO --port $WILD_FIXED_PORT"
-	ok "test services run as $WILD_ACCOUNT on $WILD_PORT and $WILD_FIXED_PORT; $BYSTANDER may reach the socket"
+	ok "the test service runs as $WILD_ACCOUNT on $WILD_FIXED_PORT"
 
-	step "the fixed name"
-	if in_list "$WILD_FIXED_NAME"; then
-		ok "$WILD_FIXED_NAME is already added"
-	else
-		# open pushes by itself.
-		portalgun open --on "$BLUE_NAME" --name "${WILD_FIXED_NAME%."$ZONE"}" --to "port:$WILD_FIXED_PORT" --access public
-		ok "$WILD_FIXED_NAME added and pushed"
-	fi
+	step "the chosen names"
+	for n in "$WILD_FIXED_NAME" "$WILD_FIXED_NAME_B"; do
+		if in_list "$n"; then
+			ok "$n is already added"
+		else
+			# open pushes by itself.
+			portalgun open --on "$BLUE_NAME" --name "${n%."$ZONE"}" --to "port:$WILD_FIXED_PORT" --access public
+			ok "$n added and pushed"
+		fi
+	done
 	PASSED=yes
 	echo "smoke: prepared; now run real-wild.sh"
 	exit 0
@@ -180,23 +163,23 @@ fi
 
 # ------------------------------------------------------------- the names
 
-step "the wildcard is active, and has random names"
+step "the wildcard is active"
 line=$(portalgun list | awk -F'\t' -v n="$WILD" '$1 == n { print }')
 case "$line" in
 *"	active") ok "list shows $WILD active" ;;
 *) fail "list shows: $line" ;;
 esac
-RANDOM_A=$(randoms | sed -n 1p)
-RANDOM_B=$(randoms | sed -n 2p)
-[ -n "$RANDOM_A" ] && [ -n "$RANDOM_B" ] ||
-	fail "fewer than two active random names under $WILD in list: add them with --random"
-ok "random names: $RANDOM_A and $RANDOM_B"
 
-step "the fixed name answers under the wildcard's certificate"
-in_list "$WILD_FIXED_NAME" || not_ready "$WILD_FIXED_NAME is not added; run real-wild.sh --prepare"
+step "the chosen names answer under the wildcard's certificate"
+for n in "$WILD_FIXED_NAME" "$WILD_FIXED_NAME_B"; do
+	in_list "$n" || not_ready "$n is not added; run real-wild.sh --prepare"
+done
 fixed_up() { [ "$(code_of "$WILD_FIXED_NAME")" = 200 ]; }
-wait_for 180 "the fixed name served" fixed_up
+wait_for 180 "the first chosen name served" fixed_up
 ok "https://$WILD_FIXED_NAME/echo answered 200 with the trusted certificate"
+fixed_b_up() { [ "$(code_of "$WILD_FIXED_NAME_B")" = 200 ]; }
+wait_for 180 "the second chosen name served" fixed_b_up
+ok "https://$WILD_FIXED_NAME_B/echo answered 200 with the trusted certificate"
 cert_has_wild() {
 	local to=()
 	command -v timeout >/dev/null 2>&1 && to=(timeout 20)
@@ -206,29 +189,16 @@ cert_has_wild() {
 if command -v openssl >/dev/null 2>&1; then
 	cert_has_wild "$WILD_FIXED_NAME" || fail "the certificate presented has no subject alternative name $WILD"
 	ok "the certificate has the subject alternative name $WILD"
+	cert_has_wild "$WILD_FIXED_NAME_B" || fail "the certificate on $WILD_FIXED_NAME_B has no subject alternative name $WILD"
+	ok "$WILD_FIXED_NAME_B is under the same wildcard certificate"
 else
 	skip "the certificate's names not checked: openssl is not installed"
 fi
 
-step "a random name is closed before it is mapped"
-closed "$CONNECT_IP" "$RANDOM_A" || fail "the handshake with $RANDOM_A did not fail (is it mapped already? run --remove)"
-ok "$RANDOM_A: the handshake fails before mapping"
-
-step "the wildcard's account maps it"
-out=$(as "$WILD_ACCOUNT" map "$RANDOM_A" "$WILD_PORT")
-case "$out" in *"mapped $RANDOM_A to port $WILD_PORT"*"exit=0"*) ;; *) fail "map got: $out" ;; esac
-mapped_up() { [ "$(code_of "$RANDOM_A")" = 200 ]; }
-wait_for 60 "the mapped name served" mapped_up
-ok "$RANDOM_A mapped to $WILD_PORT answers 200"
-if command -v openssl >/dev/null 2>&1; then
-	cert_has_wild "$RANDOM_A" || fail "the certificate on $RANDOM_A has no subject alternative name $WILD"
-	ok "$RANDOM_A is under the same wildcard certificate"
-fi
-
 step "headless browsers: two names under one certificate"
 # The reuse-and-421 case of test/browsers (go test -tags realbrowsers): in
-# Chromium and in Firefox, load the fixed name's page, then ask for the mapped
-# random name while the browser holds the fixed name's connection. A browser
+# Chromium and in Firefox, load the first chosen name's page, then ask for the
+# second while the browser holds the first name's connection. A browser
 # may send the second name's request on that connection; blue answers 421 and
 # the browser makes it again on a connection of its own. Whether it reuses the
 # connection is reported, not required; the second name's answer must come
@@ -240,39 +210,16 @@ if ! command -v "$GO" >/dev/null 2>&1; then
 else
 	wild_log=$(mktemp)
 	trap 'rm -f "$wild_log"; cleanup' EXIT
-	if (cd "$HERE/../.." && env REAL_WILD_NAME_A="$WILD_FIXED_NAME" REAL_WILD_NAME_B="$RANDOM_A" \
+	if (cd "$HERE/../.." && env REAL_WILD_NAME_A="$WILD_FIXED_NAME" REAL_WILD_NAME_B="$WILD_FIXED_NAME_B" \
 		REAL_CA_ROOT="$CA_ROOT" REAL_CONNECT_IP="$CONNECT_IP" \
 		"$GO" test -tags realbrowsers -count=1 -timeout 10m -v -run TestRealWildcardBrowsers ./test/browsers/ >"$wild_log" 2>&1); then
 		grep -E '^\s*(---|ok|PASS)|(reused|saw 421|request to B succeeded):' "$wild_log" || true
-		ok "in Chromium and Firefox: $RANDOM_A was asked for with $WILD_FIXED_NAME's connection held, and answered as itself"
+		ok "in Chromium and Firefox: $WILD_FIXED_NAME_B was asked for with $WILD_FIXED_NAME's connection held, and answered as itself"
 	else
 		tail -n 60 "$wild_log" >&2
 		fail "the browsers' reuse case failed; the output is above"
 	fi
 fi
-
-# Each `status` is one SSH connection to the public host, and a host's
-# firewall may refuse an address that opens more than a few in half a minute.
-# So this loop asks no more than once in twenty seconds.
-step "status shows the mapping"
-seen=no
-out=
-for _ in $(seq 1 15); do
-	out=$(portalgun status 2>&1) || true
-	if printf '%s\n' "$out" | grep -F "maps $RANDOM_A:" >/dev/null; then
-		seen=yes
-		break
-	fi
-	sleep 20
-done
-[ "$seen" = yes ] || { printf '%s\n' "$out" >&2; fail "no 'maps $RANDOM_A' line in status"; }
-ok "portalgun status shows maps $RANDOM_A"
-
-step "another account cannot map"
-out=$(as "$BYSTANDER" map "$RANDOM_B" "$WILD_PORT")
-case "$out" in *"exit=0"*) fail "the bystander mapped $RANDOM_B: $out" ;; *"exit="*) ok "refused: the bystander cannot map $RANDOM_B" ;; *) fail "bystander got: $out" ;; esac
-closed "$CONNECT_IP" "$RANDOM_B" || fail "$RANDOM_B answers after the bystander's refused map"
-ok "$RANDOM_B stays closed"
 
 step "names never made, and a name too deep, are closed"
 never="never-smoke$SUFFIX"
@@ -286,13 +233,6 @@ else
 	closed "$ADDR" "$deep" || fail "the handshake with $deep did not fail"
 	ok "$deep: the handshake fails"
 fi
-
-step "unmap closes the name"
-out=$(as "$WILD_ACCOUNT" unmap "$RANDOM_A")
-case "$out" in *"unmapped $RANDOM_A"*"exit=0"*) ;; *) fail "unmap got: $out" ;; esac
-is_closed() { closed "$CONNECT_IP" "$RANDOM_A"; }
-wait_for 30 "the unmapped name closed" is_closed
-ok "$RANDOM_A is closed again after unmap"
 
 # ------------------------------------------------------------- the gateway's DNS
 

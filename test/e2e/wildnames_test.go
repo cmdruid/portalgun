@@ -3,12 +3,9 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,8 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/websocket"
-
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/control"
@@ -30,29 +25,24 @@ import (
 )
 
 // The names of the wildcard names test, under *.apps.example.test: a fixed
-// name of mode open and one of mode link, and two random names.
+// name of mode open and one of mode link.
 const (
 	wnStatic    = "wildnames.example.test"
 	wnLabel     = "apps"
 	wnBase      = wnLabel + ".example.test"
 	wnFixedOpen = "web." + wnBase
 	wnFixedLink = "wiki." + wnBase
-	wnRandA     = "abcdefghijkmnpq2." + wnBase
-	wnRandB     = "qrstuvwxyz234567." + wnBase
+	wnMore      = "more." + wnBase
 )
 
-// The lines portal-blue prints for map, as the operator reads them.
-const (
-	wnMapNotAllowed = "portal-blue: this account may not do that: only the wildcard's account maps its random names, and root and the service's own account may only unmap them\n"
-	wnPortNotMine   = "portal-blue: only the wildcard's account, when its service takes connections on that port, can map a random name to it"
-	wnLinkNotMine   = "portal-blue: this account may not manage links for that portal\n"
-	wnWarning       = "Warning: a service that trusts local callers is now exposed to the whole internet.\n"
-)
+// The line portal-blue prints when an account may not manage a portal's
+// links, as the operator reads it.
+const wnLinkNotMine = "portal-blue: this account may not manage links for that portal\n"
 
 // wnGrant returns the envelope of a grant for the world's portal: its static
-// name, the wildcard apps whose account is svc, the two fixed names on
-// fixedPort, and the random names given with the block first to first+3.
-func (w *world) wnGrant(serial int64, fixedPort, first int, randoms ...string) []byte {
+// name, the wildcard apps whose account is svc, and the two fixed names on
+// fixedPort, with the fixed names given besides.
+func (w *world) wnGrant(serial int64, fixedPort int, more ...string) []byte {
 	w.t.Helper()
 	now := w.adminNow()
 	es := []grant.Entry{
@@ -60,10 +50,10 @@ func (w *world) wnGrant(serial int64, fixedPort, first int, randoms ...string) [
 		{Kind: grant.KindFixed, Name: wnFixedOpen, Mode: grant.ModeOpen, Port: fixedPort},
 		{Kind: grant.KindFixed, Name: wnFixedLink, Mode: grant.ModeLink, Port: fixedPort, Generation: 1},
 	}
-	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
-	if len(randoms) > 0 {
-		es = append(es, grant.Entry{Kind: grant.KindRandom, Names: randoms, FirstPort: first, LastPort: first + 3})
+	for _, n := range more {
+		es = append(es, grant.Entry{Kind: grant.KindFixed, Name: n, Mode: grant.ModeOpen, Port: fixedPort})
 	}
+	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
 	g := &grant.Grant{Format: grant.Format, OldestFormat: grant.OldestFormat, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: now, Expires: now + 30*24*3600,
 		Wildcard: wnLabel, WildcardAccount: &grant.Account{Name: "svc", UID: svcUID}, Entries: es}
@@ -76,50 +66,6 @@ func (w *world) wnGrant(serial int64, fixedPort, first int, randoms ...string) [
 		w.t.Fatal(err)
 	}
 	return env
-}
-
-// randomService answers on the random names: a WebSocket that echoes at
-// /ws, and its own words elsewhere.
-func randomService() http.Handler {
-	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ws" {
-			websocket.Handler(func(ws *websocket.Conn) { _, _ = io.Copy(ws, ws) }).ServeHTTP(rw, r)
-			return
-		}
-		_, _ = io.WriteString(rw, "random service at "+r.Host)
-	})
-}
-
-// wnOpenWS opens a WebSocket to name's /ws through red, as a browser would.
-func wnOpenWS(t *testing.T, name string) *websocket.Conn {
-	t.Helper()
-	roots, err := authority.IssuerRoots()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", fmt.Sprintf("127.0.0.1:%d", tlsPort),
-		&tls.Config{ServerName: name, RootCAs: roots, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12})
-	if err != nil {
-		t.Fatalf("handshake for %s: %v", name, err)
-	}
-	t.Cleanup(func() { c.Close() })
-	cfg, err := websocket.NewConfig("wss://"+name+"/ws", "https://"+name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws, err := websocket.NewClient(cfg, c)
-	if err != nil {
-		t.Fatalf("upgrade on %s: %v", name, err)
-	}
-	_ = ws.SetDeadline(time.Now().Add(20 * time.Second))
-	if err := websocket.Message.Send(ws, "ping"); err != nil {
-		t.Fatal(err)
-	}
-	var back string
-	if err := websocket.Message.Receive(ws, &back); err != nil || back != "ping" {
-		t.Fatalf("echo on %s: %q %v", name, back, err)
-	}
-	return ws
 }
 
 // wnGet makes a request through red for host on a connection opened for
@@ -146,19 +92,16 @@ func wnGet(t *testing.T, client *http.Client, conn, host, path, cookie string) (
 
 // Proves SPEC §5 and §8 (plan step C3), end to end, with the real commands
 // against the portals on loopback: a wildcard with two fixed names, one
-// open and one link, and two random names, whose account is svc. svc maps
-// a random name with `portal-blue map` and reaches its service through it,
-// with no new certificate order; an unmapped random name, a name never
-// provisioned and a deeper name each fail the handshake, the last two
-// without reaching blue; a bystander's map is refused, and so is a map to a
-// port another account's service listens on; a link made by svc on the
-// link name works and a bystander's is refused; a request for one name of
-// the certificate on another's connection gets 421; `unmap` closes an open
-// WebSocket; a grant without the random name ends its mapping.
+// open and one link, whose account is svc. A name under the wildcard that
+// the grant does not hold, and a deeper name, each fail the handshake
+// without reaching blue; a link made by svc on the link name works and a
+// bystander's is refused; a request for one name of the certificate on
+// another's connection gets 421, and each name reached on a connection
+// reused for it; a grant without a fixed name serves it no more.
 func TestWildcardNamesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
-	// The machine's sockets and accounts, played: a connection blue makes to
-	// a port is taken by the played listener there.
+	// The machine's sockets and accounts, played: the played listener on a
+	// port is the one blue's connection to it reaches.
 	k := &playedKernel{}
 	k.socks.Store(&[]playedSocket{})
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n" +
@@ -166,7 +109,6 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
 		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
 		c.PeerOf = k.peerOf
-		c.DialPort = k.dial
 		c.ConfirmAfter = quickConfirm
 	})
 	defer func() {
@@ -175,20 +117,6 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 		}
 	}()
 	fixedPort := w.service.Listener.Addr().(*net.TCPAddr).Port
-
-	// The random names' service, on a port whose block of four holds no
-	// fixed name's port.
-	var rsvc *httptest.Server
-	for {
-		rsvc = httptest.NewServer(randomService())
-		p := rsvc.Listener.Addr().(*net.TCPAddr).Port
-		if (fixedPort < p || fixedPort > p+3) && p+3 <= 65535 {
-			break
-		}
-		rsvc.Close()
-	}
-	t.Cleanup(rsvc.Close)
-	port := rsvc.Listener.Addr().(*net.TCPAddr).Port
 
 	// The control socket, served by the handler `portal-blue run` serves it
 	// with, for this portal; each command is run as the account played.
@@ -213,31 +141,25 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	}
 
 	serial := w.adminNow() + 100
-	w.push(w.wnGrant(serial, fixedPort, port, wnRandA, wnRandB))
-	k.listening(listener("127.0.0.1", fixedPort, svcUID), listener("127.0.0.1", port, svcUID), listener("127.0.0.1", port+1, bystanderUID))
-	testutil.Eventually(t, 60*time.Second, "blue to serve the two fixed names on the wildcard's certificate", func() bool {
+	w.push(w.wnGrant(serial, fixedPort, wnMore))
+	k.listening(listener("127.0.0.1", fixedPort, svcUID))
+	testutil.Eventually(t, 60*time.Second, "blue to serve the fixed names on the wildcard's certificate", func() bool {
 		s := w.blue.Serving()
-		return slices.Contains(s, mustName(t, wnFixedOpen)) && slices.Contains(s, mustName(t, wnFixedLink))
+		return slices.Contains(s, mustName(t, wnFixedOpen)) && slices.Contains(s, mustName(t, wnFixedLink)) && slices.Contains(s, mustName(t, wnMore))
 	})
 	client := w.browser()
 	defer client.CloseIdleConnections()
 	if code, body := wnGet(t, client, wnFixedOpen, wnFixedOpen, "/", ""); code != 200 || !strings.Contains(body, "host="+wnFixedOpen) {
 		t.Fatalf("the fixed open name: %d %q", code, body)
 	}
-
-	// What is closed. The unmapped random name reaches blue and is closed
-	// there; the name never provisioned and the deeper name are closed by
-	// red and never reach blue.
-	refused := w.blue.RefusedHandshakes()
-	// Proves SPEC §5: an unmapped random name is closed at the handshake.
-	if _, err := w.servedLeafFor(wnRandA); err == nil {
-		t.Fatal("the unmapped random name completed a handshake")
+	if got, err := w.servedLeafFor(wnFixedOpen); err != nil || !slices.Equal(got, []string{"*." + wnBase}) {
+		t.Fatalf("the fixed name was served %v (%v)", got, err)
 	}
-	testutil.Eventually(t, 10*time.Second, "blue's gate to count the unmapped random name", func() bool {
-		return w.blue.RefusedHandshakes() == refused+1
-	})
-	refused = w.blue.RefusedHandshakes()
-	for _, n := range []string{"bcdefghijkmnpq23." + wnBase, "x." + wnRandA} {
+
+	// What is closed: a name never provisioned and a deeper name are closed
+	// by red and never reach blue.
+	refused := w.blue.RefusedHandshakes()
+	for _, n := range []string{"bcdefghijkmnpq23." + wnBase, "x." + wnFixedOpen} {
 		// Proves SPEC §8 (rule 5): a name never provisioned under the wildcard, and a deeper name, fail the handshake.
 		if _, err := w.servedLeafFor(n); err == nil {
 			t.Fatalf("%s completed a handshake", n)
@@ -247,39 +169,9 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	if got := w.blue.RefusedHandshakes(); got != refused {
 		t.Fatalf("blue's gate closed %d more handshakes: a name red should refuse reached blue", got-refused)
 	}
-
-	// Map, as a bystander and to another's port: refused.
-	// Proves SPEC §8: a bystander's map is refused, and it is told only that it may not.
-	if code, out, errs := run(bystanderUID, "map", wnRandA, strconv.Itoa(port)); code != 1 || out != "" || errs != wnMapNotAllowed {
-		t.Fatalf("a bystander's map: exit %d, %q, %q", code, out, errs)
-	}
-	// Proves SPEC §8: a map to a port another account's service listens on is refused.
-	if code, out, errs := run(svcUID, "map", wnRandA, strconv.Itoa(port+1)); code != 1 || out != "" || !strings.HasPrefix(errs, wnPortNotMine) {
-		t.Fatalf("a map to another's port: exit %d, %q, %q", code, out, errs)
-	}
-
-	// Map, as the wildcard's account: served at once, with no new order.
-	obtained := len(lg.records("certificate obtained"))
-	wildAttempt := w.blue.Overview().Wildcard.LastAttempt
-	// Proves SPEC §8: the wildcard's account maps a random name with `portal-blue map`, which prints the mapping and the standing warning.
-	if code, out, errs := run(svcUID, "map", wnRandA, strconv.Itoa(port)); code != 0 || out != "mapped "+wnRandA+" to port "+strconv.Itoa(port)+"\n" || errs != wnWarning {
-		t.Fatalf("map: exit %d, %q, %q", code, out, errs)
-	}
-	// Proves SPEC §5: the mapped random name reaches its service, on the wildcard's certificate.
-	if code, body := wnGet(t, client, wnRandA, wnRandA, "/", ""); code != 200 || body != "random service at "+wnRandA {
-		t.Fatalf("the mapped random name: %d %q", code, body)
-	}
-	if got, err := w.servedLeafFor(wnRandA); err != nil || !slices.Equal(got, []string{"*." + wnBase}) {
-		t.Fatalf("the mapped random name was served %v (%v)", got, err)
-	}
-	// Proves SPEC §5: a mapping takes effect with no certificate ordered: the wildcard's covers it.
-	if n := len(lg.records("certificate obtained")); n != obtained || w.blue.Overview().Wildcard.LastAttempt != wildAttempt {
-		t.Fatalf("a certificate was ordered for the mapping: %d obtained, then %d", obtained, n)
-	}
-	// Proves SPEC §8: `portal-blue portals` shows the mapping, with its port, as served.
+	// Proves SPEC §8: `portal-blue portals` shows the fixed names, with their port, as served.
 	if code, out, _ := run(svcUID, "portals"); code != 0 ||
-		!regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(wnRandA)+`\s+public\s+`+strconv.Itoa(port)+`\s+yes\s`).MatchString(out) ||
-		!regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(wnRandB)+`\s+public\s+-\s+no\s`).MatchString(out) {
+		!regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(wnFixedOpen)+`\s+public\s+`+strconv.Itoa(fixedPort)+`\s+yes\s`).MatchString(out) {
 		t.Fatalf("portal-blue portals: exit %d:\n%s", code, out)
 	}
 
@@ -306,55 +198,27 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	for _, c := range []struct{ conn, host string }{
 		// Proves SPEC §5: between two fixed names.
 		{wnFixedOpen, wnFixedLink},
-		// Proves SPEC §5: between a fixed and a mapped random name.
-		{wnFixedOpen, wnRandA},
-		// Proves SPEC §5: between a mapped random name and a fixed name.
-		{wnRandA, wnFixedOpen},
-		// Proves SPEC §5: between the fixed link name and a random name.
-		{wnFixedLink, wnRandA},
+		// Proves SPEC §5: between the fixed link name and an open one.
+		{wnFixedLink, wnMore},
 	} {
 		if code, _ := wnGet(t, client, c.conn, c.host, "/", ""); code != http.StatusMisdirectedRequest {
 			t.Errorf("%s on %s's connection: %d; want 421", c.host, c.conn, code)
 		}
 	}
-
-	// Proves SPEC §8: `unmap` closes an open WebSocket on the name at once.
-	ws := wnOpenWS(t, wnRandA)
-	if code, out, errs := run(svcUID, "unmap", wnRandA); code != 0 || out != "unmapped "+wnRandA+"\n" || errs != "" {
-		t.Fatalf("unmap: exit %d, %q, %q", code, out, errs)
-	}
-	_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
-	var s string
-	if err := websocket.Message.Receive(ws, &s); err == nil {
-		t.Fatal("a message arrived on the unmapped name's WebSocket")
-	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
-		t.Fatal("the unmapped name's WebSocket was not closed")
-	}
-	if _, err := w.servedLeafFor(wnRandA); err == nil {
-		t.Fatal("the unmapped random name completed a handshake")
-	}
-
-	// Proves SPEC §8: a grant without the random name ends its mapping, and it is served no more.
-	if code, out, errs := run(svcUID, "map", wnRandA, strconv.Itoa(port)); code != 0 {
-		t.Fatalf("map again: exit %d, %q, %q", code, out, errs)
-	}
-	if code, body := wnGet(t, client, wnRandA, wnRandA, "/", ""); code != 200 {
-		t.Fatalf("mapped again: %d %q", code, body)
-	}
-	serial++
-	w.push(w.wnGrant(serial, fixedPort, port, wnRandB))
-	testutil.Eventually(t, 30*time.Second, "the mapping ended by the grant", func() bool {
-		for _, n := range w.blue.Overview().Names {
-			if n.Name == wnRandA {
-				return false
-			}
+	// Proves SPEC §5: a request for the connection's own name goes through on a connection reused for it.
+	for range 2 {
+		if code, body := wnGet(t, client, wnMore, wnMore, "/", ""); code != 200 || !strings.Contains(body, "host="+wnMore) {
+			t.Fatalf("the name on its own connection: %d %q", code, body)
 		}
-		_, err := w.servedLeafFor(wnRandA)
+	}
+
+	// Proves SPEC §8: a grant without a fixed name serves it no more.
+	serial++
+	w.push(w.wnGrant(serial, fixedPort))
+	testutil.Eventually(t, 30*time.Second, "the dropped name to be served no more", func() bool {
+		_, err := w.servedLeafFor(wnMore)
 		return err != nil
 	})
-	if b, err := os.ReadFile(filepath.Join(w.blueDir.Path(), "mappings")); err != nil || strings.Contains(string(b), wnRandA) {
-		t.Fatalf("the mappings file after the grant: %q %v", b, err)
-	}
 }
 
 // wnConfirm shows a link's page and confirms it on host, as a browser would,

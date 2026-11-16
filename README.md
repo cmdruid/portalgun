@@ -19,8 +19,8 @@ service, dials out, and answers for the portals it was granted.
 > - magic links on such a name: the account that owns a service makes, lists
 >   and revokes links, a browser confirms one and gets a session, and the
 >   service is told which link each request came by;
-> - portals under a wildcard: random names, chosen names, and unlisted
->   portals, with keys and Unix sockets.
+> - portals under a wildcard: chosen names and unlisted portals, with keys
+>   and Unix sockets.
 >
 > Not built yet: the commands for rebuilding a host
 > and rotating keys, the load tests, and the review of the whole that comes
