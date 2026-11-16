@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"crypto/rand"
 	"errors"
 	"flag"
 	"slices"
@@ -282,19 +281,16 @@ func (r *runner) addName(name, blueName string, o registry.NameOptions) int {
 	r.say("%s. A/AAAA <the same address records as tunnel.%s.>", n.Name, red.Zone)
 	r.say("%s", caaLine(n.Name, b.Pair))
 	r.say("The portal is pending until `portalgun verify` finds them.")
-	r.accessNote(n, n.Account)
+	r.accessNote(n)
 	r.say("Next: portalgun verify %s", n.Name)
+	r.sayNextAccess(n)
 	return exitOK
 }
 
 // accessNote says what the access of a portal means for the service behind
-// it; owner is the account that owns the portal, if any.
-func (r *runner) accessNote(n registry.Name, owner *grant.Account) {
-	// who begins a sentence.
-	who := "Root"
-	if owner != nil {
-		who = "The account " + owner.Name
-	}
+// it, and how its keys and links are made: on this host, by the admin (SPEC
+// §6, "Proposed for phase N").
+func (r *runner) accessNote(n registry.Name) {
 	if n.Door {
 		r.say("An unlisted portal is not secret: anyone who learns its name can reach what it leads to, subject to its access.")
 	}
@@ -305,33 +301,27 @@ func (r *runner) accessNote(n registry.Name, owner *grant.Account) {
 			route = n.Route.Path
 		}
 		if n.Mode.HasLink() {
-			r.say("Link+key access: once the portal is active, nobody reaches the service without a link or a key. %s makes a link with `portal-blue link new` and a key with `portal-blue key new %s` on the private machine.", who, n.Name)
+			r.say("Link+key access: once the portal is active, nobody reaches the service without a link or a key, which `portalgun link new %s` and `portalgun key new %s` make on this host.", n.Name, n.Name)
 		} else {
-			r.say("Key access: once the portal is active, a program reaches the service only with a key. %s makes one with `portal-blue key new %s` on the private machine.", who, n.Name)
+			r.say("Key access: once the portal is active, a program reaches the service only with a key, which `portalgun key new %s` makes on this host.", n.Name)
 		}
 		r.say("The client's address is https://%s/<key>%s. Keep that address out of logs.", n.Name, route)
 	case n.Mode == grant.ModeOpen:
 		r.say("Warning: once the portal is active, a service that trusts local callers is exposed to the whole internet.")
-	case owner != nil:
-		r.say("Link access: once the portal is active, nobody reaches the service without a link, which the account %s makes on the private machine (`portal-blue link new`).", owner.Name)
 	default:
-		r.say("Link access with no account: once the portal is active, nobody reaches the service without a link, which only root makes on the private machine (`portal-blue link new`).")
+		r.say("Link access: once the portal is active, nobody reaches the service without a link, which `portalgun link new %s` makes on this host.", n.Name)
 	}
 }
 
-// sayNextAccess prints, for an active portal, the next-step lines that make
-// its keys and links (L-13). A portal whose note names no account, or root,
-// leaves out "as <account>".
-func (r *runner) sayNextAccess(n registry.Name, machine string, owner *grant.Account) {
-	where := "on " + machine
-	if owner != nil && owner.Name != "root" {
-		where += " as " + owner.Name
-	}
+// sayNextAccess prints the next-step lines that make a portal's keys and
+// links (L-13), which the admin makes on this host once the portal is
+// active.
+func (r *runner) sayNextAccess(n registry.Name) {
 	if n.Mode.HasLink() {
-		r.say("Next, %s: portal-blue link new %s", where, n.Name)
+		r.say("Next: portalgun link new %s", n.Name)
 	}
 	if n.Mode.HasKey() {
-		r.say("Next, %s: portal-blue key new %s", where, n.Name)
+		r.say("Next: portalgun key new %s", n.Name)
 	}
 }
 
@@ -377,19 +367,16 @@ func (r *runner) addFixed(name string, o registry.NameOptions) int {
 	} else {
 		r.say("The portal is pending with its wildcard %s: it needs no DNS records, and is active when `portalgun verify` activates the wildcard.", w.Name)
 	}
-	owner := w.Account
-	if n.Door && n.Account != nil {
-		owner = n.Account
-	}
-	r.accessNote(n, owner)
+	r.accessNote(n)
 	if n.State == registry.StateActive {
 		code := r.signAndPush(b.Red)
 		if code != exitFail {
-			r.sayNextAccess(n, b.Name, owner)
+			r.sayNextAccess(n)
 		}
 		return code
 	}
 	r.say("Next: portalgun verify '%s'", w.Name)
+	r.sayNextAccess(n)
 	return exitOK
 }
 
@@ -414,10 +401,7 @@ func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 		a := *w.Account
 		o.Account = &a
 	}
-	src := r.env.Rand
-	if src == nil {
-		src = rand.Reader
-	}
+	src := r.random()
 	rest := strings.TrimPrefix(w.Name, "*.")
 	name := ""
 	for tries := 0; tries < 8 && name == ""; tries++ {
@@ -567,24 +551,38 @@ func btoi(b bool) int {
 	return 0
 }
 
-// cmdRevoke ends every key of a portal whose access has key by raising its
-// key generation (K-22), and every link and session of one whose access has
-// link by raising its link generation (SPEC §6 "Making a link"), keys first;
-// then it pushes once. With --all, a portal that has only one of the two ends
-// that one; one that has neither (public) is refused.
+// cmdRevoke ends every key of a portal, every link of it with their
+// sessions, or both, by removing them from the registry (SPEC §6, "Proposed
+// for phase N"); then it pushes once. With --all, a portal that has only one
+// of the two ends that one; one that has neither is refused.
 func (r *runner) cmdRevoke(arg string, keys, links bool) int {
 	n, err := r.reg.GetName(arg)
 	if err != nil {
 		return r.regErr(err)
 	}
+	count := func(k credKind) (int, error) {
+		if !k.has(n.Mode) || n.Kind == registry.KindWildcard {
+			return 0, nil
+		}
+		cs, err := r.reg.PortalCredentials(n.Name, k.kind)
+		return len(cs), err
+	}
+	nk, err := count(keyKind)
+	if err != nil {
+		return r.regErr(err)
+	}
+	nl, err := count(linkKind)
+	if err != nil {
+		return r.regErr(err)
+	}
 	both := keys && links
-	if keys && !n.Mode.HasKey() && !both {
-		return r.fail("refused: this portal has no keys to end")
+	if keys && nk == 0 && !both {
+		return r.fail(msgNoKeys)
 	}
-	if links && !n.Mode.HasLink() && !both {
-		return r.fail("refused: this portal has no links to end")
+	if links && nl == 0 && !both {
+		return r.fail(msgNoLinks)
 	}
-	keys, links = keys && n.Mode.HasKey(), links && n.Mode.HasLink()
+	keys, links = keys && nk > 0, links && nl > 0
 	if !keys && !links {
 		return r.fail(msgNothingToRevoke)
 	}
@@ -592,19 +590,15 @@ func (r *runner) cmdRevoke(arg string, keys, links bool) int {
 	if err != nil {
 		return r.regErr(err)
 	}
-	if keys {
-		if _, err := r.reg.RaiseKeyGeneration(n.Name, r.now()); err != nil {
+	for _, k := range []credKind{keyKind, linkKind} {
+		if k.kind == registry.CredentialKey && !keys || k.kind == registry.CredentialLink && !links {
+			continue
+		}
+		if _, err := r.reg.RemoveCredentials(n.Name, k.kind, nil); err != nil {
 			return r.regErr(err)
 		}
-		r.logAction("revoke " + n.Name + " --keys")
-		r.say("every key of %s ends when the machine receives the grant", n.Name)
-	}
-	if links {
-		if _, err := r.reg.RaiseGeneration(n.Name, r.now()); err != nil {
-			return r.regErr(err)
-		}
-		r.logAction("revoke " + n.Name + " --links")
-		r.say("every link and session of %s ends when the machine receives the grant", n.Name)
+		r.logAction("revoke " + n.Name + " --" + k.word + "s")
+		r.say(k.all, n.Name)
 	}
 	return r.signAndPush(b.Red)
 }

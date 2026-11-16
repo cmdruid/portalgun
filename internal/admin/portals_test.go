@@ -1,12 +1,8 @@
 package admin
 
 import (
-	"bytes"
 	"strings"
 	"testing"
-
-	"github.com/cmdruid/portalgun/internal/grant"
-	"github.com/cmdruid/portalgun/internal/registry"
 )
 
 // lastLines returns the last n lines of out.
@@ -75,8 +71,6 @@ func TestOldWordsAreUnknown(t *testing.T) {
 		{"name", "list"},
 		{"name", "add", "x.example.test", "--blue", "b1", "--mode", "open", "--port", "80"},
 		{"request", "list"},
-		{"link", "revoke", "--all", "x.example.test"},
-		{"key", "revoke", "--all", "x.example.test"},
 		{"gateway", "init", "r2", testDest},
 		{"machine", "wildcard-account", "b1"},
 		{"open", "--on", "b1", "--to", "port:80", "--access", "link", "--account", "svc:1001", "--name", "x", "--port", "80"},
@@ -214,22 +208,23 @@ func TestVerifyTakesAPrefix(t *testing.T) {
 }
 
 // Proves SPEC §9 ("Proposed for phase L"): `revoke --all` ends the keys and then the links, for the ways in the portal has, and pushes once; `--all` is refused for a portal that has neither (L-9).
+// Proves SPEC §6 ("Proposed for phase N"): `revoke` ends credentials by removing them from the grant.
 func TestRevokeAll(t *testing.T) {
-	f := keyFixture(t)
-	f.activeProtected("lk.example.test", "b1", "--access", "link+key", "--to", "port:8082", "--route", "GET:/", "--account", "svc:1001")
-	f.activeProtected("l.example.test", "b1", "--access", "link", "--to", "port:8083", "--account", "svc:1001")
+	f := credFixture(t)
+	f.activeProtected("lk.example.test", "b1", "--access", "link+key", "--to", "port:8083", "--route", "GET:/", "--account", "svc:1001")
 	f.activeName("o.example.test", "b1")
+	f.must(0, "key", "new", "lk.example.test")
+	f.must(0, "link", "new", "lk.example.test")
+	f.newLink()
 	f.clk.Advance(60e9)
-	start := f.pushedEntry("lk.example.test")
 	r := f.must(0, "revoke", "lk.example.test", "--all")
 	keys := strings.Index(r.out, "every key of lk.example.test ends")
 	links := strings.Index(r.out, "every link and session of lk.example.test ends")
 	if keys < 0 || links < keys || strings.Count(r.out, "gateway r1: accepted") != 1 {
 		t.Fatalf("%q", r.out)
 	}
-	end := f.pushedEntry("lk.example.test")
-	if end.KeyGeneration <= start.KeyGeneration || end.Generation <= start.Generation {
-		t.Fatalf("%d,%d -> %d,%d", start.Generation, start.KeyGeneration, end.Generation, end.KeyGeneration)
+	if e := f.pushedEntry("lk.example.test"); e.Keys != nil || e.Links != nil {
+		t.Fatalf("%+v", e)
 	}
 	// A link portal has no keys: --all ends its links, --keys is refused.
 	f.clk.Advance(60e9)
@@ -267,8 +262,9 @@ func TestNextStepLines(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	// A portal under a wildcard that is not yet active: verify the wildcard.
+	// Proves SPEC §6 ("Proposed for phase N"): the next-step lines of a portal with link or key access name `portalgun link new` and `portalgun key new` on the admin host.
 	r = f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link", "--name", "www.apps")
-	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun verify '*.apps.example.test'" {
+	if got := lastLines(r.out, 2); got[0] != "Next: portalgun verify '*.apps.example.test'" || got[1] != "Next: portalgun link new www.apps.example.test" {
 		t.Fatalf("%q", got)
 	}
 	// A named portal that needs DNS: the records, then verify.
@@ -280,37 +276,24 @@ func TestNextStepLines(t *testing.T) {
 	f.publishWildcard("apps", "b1")
 	f.must(0, "verify", wildName)
 	f.clk.Advance(60e9)
-	// Already active: the key and link steps, on the machine and as its account.
+	// Already active: the key and link steps, on the admin host.
 	r = f.must(0, "open", "--on", "b1", "--to", "port:8082", "--access", "key", "--name", "k.apps", "--route", "GET:/")
-	if got := lastLines(r.out, 1)[0]; got != "Next, on b1 as svc: portal-blue key new k.apps.example.test" {
+	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun key new k.apps.example.test" {
 		t.Fatalf("%q", r.out)
 	}
 	r = f.must(0, "open", "--on", "b1", "--to", "port:8083", "--access", "link", "--name", "l.apps")
-	if got := lastLines(r.out, 1)[0]; got != "Next, on b1 as svc: portal-blue link new l.apps.example.test" {
+	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun link new l.apps.example.test" {
 		t.Fatalf("%q", r.out)
 	}
 	r = f.must(0, "open", "--on", "b1", "--to", "port:8084", "--access", "link+key", "--name", "lk.apps", "--route", "GET:/")
 	ls = lastLines(r.out, 2)
-	if ls[0] != "Next, on b1 as svc: portal-blue link new lk.apps.example.test" || ls[1] != "Next, on b1 as svc: portal-blue key new lk.apps.example.test" {
+	if ls[0] != "Next: portalgun link new lk.apps.example.test" || ls[1] != "Next: portalgun key new lk.apps.example.test" {
 		t.Fatalf("%q", r.out)
 	}
 	// A public portal has nothing to do.
 	r = f.must(0, "open", "--on", "b1", "--to", "port:8085", "--access", "public", "--name", "p.apps")
 	if strings.Contains(r.out, "Next") {
 		t.Fatalf("%q", r.out)
-	}
-}
-
-// Proves SPEC §9 ("Proposed for phase L"): where there is no account to name, or it is root, the next-step line leaves out "as <account>" (L-13).
-func TestNextStepWithoutAnAccount(t *testing.T) {
-	for _, owner := range []*grant.Account{nil, {Name: "root", UID: 0}} {
-		var out bytes.Buffer
-		r := &runner{env: Env{Stdout: &out}}
-		r.sayNextAccess(registry.Name{Name: "x.example.test", Mode: grant.ModeLinkKey}, "b1", owner)
-		want := "Next, on b1: portal-blue link new x.example.test\nNext, on b1: portal-blue key new x.example.test\n"
-		if out.String() != want {
-			t.Errorf("%v: %q", owner, out.String())
-		}
 	}
 }
 

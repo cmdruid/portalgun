@@ -322,7 +322,7 @@ func TestUnlistedOfAnotherAccount(t *testing.T) {
 	if g, _ := w.lastGrant("b1"); g.Format != 1 || g.LowestFormat() != 1 {
 		t.Fatalf("%+v", g)
 	}
-	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next, on b1 as svc: portal-blue link new ") {
+	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next: portalgun link new ") {
 		t.Fatalf("%q", r.out)
 	}
 	other := []string{"open", "--on", "b1", "--to", "port:8091", "--access", "link", "--account", "other:1002"}
@@ -354,10 +354,10 @@ func TestUnlistedOfAnotherAccount(t *testing.T) {
 	if owners[1001] != 1 || owners[1002] != 1 {
 		t.Fatalf("%+v", g.Entries)
 	}
-	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next, on b1 as other: portal-blue link new ") {
+	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next: portalgun link new ") {
 		t.Fatalf("%q", r.out)
 	}
-	if !strings.Contains(r.out, "the account other makes on the private machine") {
+	if !strings.Contains(r.out, "makes on this host") {
 		t.Fatalf("the access note: %q", r.out)
 	}
 	list := w.must(0, "list").out
@@ -433,7 +433,7 @@ func TestWildcardWithoutAccount(t *testing.T) {
 	w.refused(msgUnlistedNeedsAccount, "open", "--on", "b1", "--to", "port:8090", "--access", "link")
 	w.clk.Advance(time.Second)
 	r = w.must(0, "open", "--on", "b1", "--to", "port:8090", "--access", "link", "--account", "svc:1001")
-	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next, on b1 as svc: portal-blue link new ") {
+	if got := lastLines(r.out, 1)[0]; !strings.HasPrefix(got, "Next: portalgun link new ") {
 		t.Fatalf("%q", r.out)
 	}
 	g, _ = w.lastGrant("b1")

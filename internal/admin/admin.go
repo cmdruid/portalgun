@@ -183,6 +183,9 @@ type runner struct {
 	// for (ErrNotValidated); unvouchedSaid when the run has said so itself.
 	// Otherwise the run ends by saying so (see vouchWatch).
 	unvouched, unvouchedSaid bool
+	// toStderr sends what say prints to standard error: `key new` and `link
+	// new` keep standard output for the one line that holds the secret.
+	toStderr bool
 }
 
 // vouchWatch passes lookups to a Resolver and remembers whether any answer
@@ -243,7 +246,13 @@ func (r *runner) finish(code int) int {
 	return code
 }
 
-func (r *runner) say(format string, a ...any) { fmt.Fprintf(r.env.Stdout, format+"\n", a...) }
+func (r *runner) say(format string, a ...any) {
+	w := r.env.Stdout
+	if r.toStderr {
+		w = r.env.Stderr
+	}
+	fmt.Fprintf(w, format+"\n", a...)
+}
 
 func (r *runner) fail(text string) int {
 	fmt.Fprintln(r.env.Stderr, "portalgun: "+text)
@@ -340,7 +349,7 @@ func parseCommand(args []string) parsed {
 		p = parseOpen(rest)
 	case "revoke":
 		p = parseRevoke(rest)
-	case "gateway", "machine":
+	case "gateway", "machine", "key", "link":
 		if len(rest) == 0 {
 			return parsed{cmd: cmd}
 		}
@@ -367,6 +376,18 @@ func parseCommand(args []string) parsed {
 			p = parseIssuerAccount(rest)
 		case "machine wildcard":
 			p = parseMachineWildcard(rest)
+		case "key new":
+			p = parseKeyNew(rest)
+		case "key list":
+			p = parseCredList(rest, keyKind)
+		case "key revoke":
+			p = parseCredRevoke(rest, keyKind)
+		case "link new":
+			p = parseLinkNew(rest)
+		case "link list":
+			p = parseCredList(rest, linkKind)
+		case "link revoke":
+			p = parseCredRevoke(rest, linkKind)
 		default:
 			return parsed{cmd: args[:1]}
 		}

@@ -659,7 +659,7 @@ func TestNameAddLink(t *testing.T) {
 	f.addBlue("b1")
 	added := f.clk.Now().Unix()
 	r := f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link", "--name", "app", "--account", "svc:1001")
-	if !strings.Contains(r.out, "the account svc makes") || strings.Contains(r.out, "whole internet") {
+	if !strings.Contains(r.out, "`portalgun link new app.example.test` makes on this host") || strings.Contains(r.out, "whole internet") {
 		t.Fatalf("%q", r.out)
 	}
 	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tlink\tport 8080\tsvc:1001\tpending") {

@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
@@ -57,8 +56,8 @@ func TestNameAddKeyFlags(t *testing.T) {
 	f := keyFixture(t)
 	r := f.must(0, "open", "--on", "b1", "--to", "socket:/run/app/app.sock", "--access", "key", "--name", "k", "--route", "POST,GET:/api/", "--max-body", "2048", "--key-max-ttl", "90d", "--account", "svc:1001")
 	for _, want := range []string{
-		"portal-blue key new k.example.test", "https://k.example.test/<key>/api/", "Keep that address out of logs",
-		"only with a key. The account svc makes one with",
+		"`portalgun key new k.example.test` makes on this host", "https://k.example.test/<key>/api/", "Keep that address out of logs",
+		"Next: portalgun key new k.example.test",
 	} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("missing %q in %q", want, r.out)
@@ -83,8 +82,8 @@ func TestNameAddKeyFlags(t *testing.T) {
 
 	// link,key on a port, with the default body and no longest life.
 	r = f.must(0, "open", "--on", "b1", "--to", "port:8082", "--access", "link+key", "--name", "lk", "--route", "GET:/", "--account", "svc:1001")
-	if !strings.Contains(r.out, "Link+key access") || !strings.Contains(r.out, "portal-blue link new") ||
-		!strings.Contains(r.out, "portal-blue key new lk.example.test") {
+	if !strings.Contains(r.out, "Link+key access") || !strings.Contains(r.out, "`portalgun link new lk.example.test`") ||
+		!strings.Contains(r.out, "`portalgun key new lk.example.test`") {
 		t.Fatalf("%q", r.out)
 	}
 	f.res.publish("lk.example.test")
@@ -299,55 +298,6 @@ func TestNameAddDoor(t *testing.T) {
 	// b2 has no wildcard.
 	if r := f.run("open", "--on", "b2", "--to", "port:80", "--access", "link"); r.code != exitFail {
 		t.Fatalf("%d %q", r.code, r.err)
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase K") K-22: revoke --keys raises only the key generation, revoke --links on a link+key portal raises only the link generation, and each is refused for a name without that way in.
-func TestKeyRevokeAll(t *testing.T) {
-	f := keyFixture(t)
-	f.activeProtected("lk.example.test", "b1", "--access", "link+key", "--to", "port:8082", "--route", "GET:/", "--account", "svc:1001")
-	f.activeProtected("l.example.test", "b1", "--access", "link", "--to", "port:8083", "--account", "svc:1001")
-	f.activeProtected("k.example.test", "b1", "--access", "key", "--to", "port:8084", "--route", "GET:/", "--account", "svc:1001")
-	f.activeName("o.example.test", "b1")
-	f.clk.Advance(time.Minute)
-	start := f.pushedEntry("lk.example.test")
-	r := f.must(0, "revoke", "lk.example.test", "--keys")
-	if !strings.Contains(r.out, "every key of lk.example.test ends when the machine receives the grant") {
-		t.Fatalf("%q", r.out)
-	}
-	after := f.pushedEntry("lk.example.test")
-	if after.KeyGeneration <= start.KeyGeneration || after.Generation != start.Generation {
-		t.Fatalf("%d,%d -> %d,%d", start.Generation, start.KeyGeneration, after.Generation, after.KeyGeneration)
-	}
-	f.clk.Advance(time.Minute)
-	f.must(0, "revoke", "lk.example.test", "--links")
-	again := f.pushedEntry("lk.example.test")
-	if again.Generation <= after.Generation || again.KeyGeneration != after.KeyGeneration {
-		t.Fatalf("%d,%d -> %d,%d", after.Generation, after.KeyGeneration, again.Generation, again.KeyGeneration)
-	}
-	f.clk.Advance(time.Minute)
-	k := f.pushedEntry("k.example.test")
-	f.must(0, "revoke", "k.example.test", "--keys")
-	if f.pushedEntry("k.example.test").KeyGeneration <= k.KeyGeneration {
-		t.Fatal("a key name's key generation did not rise")
-	}
-	before := f.red.pushedBytes()
-	for _, args := range [][]string{
-		{"revoke", "l.example.test", "--keys"},
-		{"revoke", "o.example.test", "--keys"},
-		{"revoke", "k.example.test", "--links"},
-	} {
-		if r := f.run(args...); r.code != exitFail || r.out != "" || !strings.Contains(r.err, "has no ") {
-			t.Fatalf("%v: %d %q %q", args, r.code, r.out, r.err)
-		}
-	}
-	if string(f.red.pushedBytes()) != string(before) {
-		t.Fatal("a refusal pushed")
-	}
-	for _, args := range [][]string{{"revoke", "--keys"}, {"key", "nosuch"}, {"key"}} {
-		if r := f.run(args...); r.code != exitUsage {
-			t.Errorf("%v: %d", args, r.code)
-		}
 	}
 }
 

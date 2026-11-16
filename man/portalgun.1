@@ -48,6 +48,13 @@ Every day:
 .B close \fIportal\fB
 .B list
 .B verify \fIportal\fB
+.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd] [\-\-payload \fItext\fB]
+.B key list \fIportal\fB
+.B key revoke \fIportal id\fB | key revoke \fIportal\fB \-\-all
+.B link new \fIportal\fB [\-\-ttl \fIduration\fB] [\-\-uses \fIn\fB]
+.B "         [\-\-session \fIduration\fB] [\-\-idle \fIduration\fB] [\-\-payload \fItext\fB]"
+.B link list \fIportal\fB
+.B link revoke \fIportal id\fB | link revoke \fIportal\fB \-\-all
 .B revoke \fIportal\fB \-\-keys | \-\-links | \-\-all
 .fi
 .PP
@@ -591,27 +598,28 @@ of links.
 A portal that is not
 .B public
 is protected, and needs an account: the account on the private machine that
-owns the service, and that makes its links and keys.
-Only the admin sets or changes an access.
-Changing a portal's access, or its destination between a port and a socket,
-ends its links and keys; changing its port, its socket's name or its route
-does not.
+owns the service.
+Only the admin sets an access, and nothing changes a portal's access or
+destination in place: the portal is closed and opened again, which ends its
+links and keys.
 .PP
-A key is made on the private machine by the portal's account, with
-.BR "portal\-blue key new" ,
-and shown once; the machine keeps only a hash.
+A key is made on the admin host with
+.B key new
+(see
+.BR "Links and keys" ).
 A client carries it as the first segment of the path:
 .BI https:// name / key route\fR.
-The machine looks the key up among the keys of that portal, removes it from
-the path, and tells the service the key's identifier, in a header, never the
-key.
+The machine looks the key up among the keys the grant lists for that portal,
+removes it from the path, and tells the service the key's identifier, in a
+header, never the key.
 It removes the
 .B Referer
 header and asks that none be sent on.
-A portal has at most 64 live keys.
 .B \-\-key\-max\-ttl
-sets the longest life any key of the portal may be given; without it a key
-lives until revoked.
+sets the longest life any key of the portal may be given, and the life of a
+key made without
+.BR \-\-ttl ;
+without it such a key has no end of its own.
 It is a duration such as
 .B 90m
 or
@@ -719,36 +727,120 @@ The link or the key is the lock; the unlisted name only hides the door.
 The wildcard's certificate keeps the name out of the public logs of
 certificates, which a certificate for the name itself would not.
 .SS Links and keys
+A key, for a program, and a magic link, for a browser, are made on the admin
+host, by the admin.
+Each is 32 random bytes, written as 43 characters, shown once in the address
+the command prints and kept nowhere: the registry keeps only its
+identifier, a hash of it, its expiry, its payload and, for a link, its uses
+and the lives of its sessions.
+That hash, with the identifier, the expiry and the payload, is signed into
+the machine's grant; the private machine knows a key or a link only by the
+grant it holds.
+The gateway carries the grant and can read it: it sees the identifiers, the
+hashes, the expiries and the payloads, never a key or a token.
+A payload is told to the service with every request, and must never hold a
+secret.
+.PP
+A grant is good for keys and links for seven days after it is signed: past
+that the machine refuses them all until it receives a newer grant.
+.B push
+signs a new grant for every machine, and must run well within every seven
+days, as
+.I portalgun\-push.timer
+runs it; without a push in seven days every key and link stops.
+Ending a key or a link takes effect when the machine receives the grant
+without it: the command pushes at once, and a push that does not go through
+leaves the key or link alive until one does, for seven days at most.
+.PP
+A portal holds at most 16 keys and 16 links, and the grant of one machine at
+most 300 keys and links together.
+A payload is at most 128 bytes of printable ASCII, not beginning or ending
+with a space.
+Before signing, the admin measures each grant, and refuses, signing and
+changing nothing, a grant that would be larger than its limit or not valid.
+Each signing drops a key at its expiry and a link once none of its sessions
+can be alive any more: at its expiry plus the life of a session.
+A link a grant lists for the first time carries that grant's serial number;
+a machine that lost its record of links refuses links first listed before
+the grant it next takes, and
+.B status
+says so while such a link is listed.
+.TP
+.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd] [\-\-payload \fItext\fB]
+Makes a key of an active portal with
+.BR key ,
+signs the machine's grant with it and pushes it.
+Only once the gateway has taken that grant does it print, alone on standard
+output, the client's whole address,
+.BI https:// name / key route\fR;
+on standard error it prints the key's identifier and expiry and that the
+address is the key, shown this once.
+If the grant cannot be signed, the push does not go through, or the gateway
+leaves the machine's grant out, the key is removed again, nothing of it is
+printed, and the status is 1.
+.B \-\-ttl
+is the key's life: a duration such as
+.BR 12h ,
+or whole days such as
+.BR 90d ,
+at most the portal's
+.B \-\-key\-max\-ttl
+when it has one, which is also the life of a key made without
+.BR \-\-ttl .
+Keep the address out of logs and of client configuration that others can
+read.
+.TP
+.B key list \fIportal\fB
+One line for each key: its identifier, when it was made, its expiry and its
+payload; never the key or its hash.
+.TP
+.B key revoke \fIportal id\fB | key revoke \fIportal\fB \-\-all
+Ends one key, named by the start of its identifier (8 to 32 hex digits, of
+exactly one key), or every key of the portal, and pushes.
+.TP
+.B link new \fIportal\fB [\-\-ttl \fIduration\fB] [\-\-uses \fIn\fB] [\-\-session \fIduration\fB] [\-\-idle \fIduration\fB] [\-\-payload \fItext\fB]
+Makes a link of an active portal with
+.BR link ,
+as
+.B key new
+makes a key, and prints, alone on standard output,
+.BI https:// name /.portalgun/link?t= token\fR.
+.B \-\-ttl
+is how long it can be confirmed (24 hours unless given, at most 7 days),
+.B \-\-uses
+how many confirmations it allows (1 unless given, at most 10),
+.B \-\-session
+the life of each session it makes (12 hours unless given, at most 7 days)
+and
+.B \-\-idle
+how long a session may go unused (2 hours unless given, at most the
+session).
+.TP
+.B link list \fIportal\fB
+One line for each link: its identifier, when it was made, its expiry, its
+uses and how many are left and its live sessions, as the machine's newest
+report counts them
+.RB ( ?
+until the report has the link), and until when grants list it; a last line
+says how old that report is.
+.TP
+.B link revoke \fIportal id\fB | link revoke \fIportal\fB \-\-all
+Ends one link, or every link of the portal, with its sessions, and pushes.
 .TP
 .B revoke \fIportal\fB \-\-keys | \-\-links | \-\-all
-Ends the keys, the links, or both, of a portal given by its full name,
-exactly as
+Ends every key, every link with its sessions, or both, of a portal given by
+its full name, exactly as
 .B list
-prints it.
+prints it, and pushes once.
 Exactly one of the three options is given.
-.B \-\-links
-ends every link and every session of a portal with
-.BR link ,
-by raising the portal's generation number and pushing at once.
-It refuses a portal that has no
-.BR link .
-It does not end the portal's keys.
-A single link is ended on the private machine, by
-.BR "portal\-blue link revoke" .
 .B \-\-keys
-ends every key of a portal that has
-.BR key ,
-by raising the portal's key generation, separate from its link generation,
-and pushing at once.
-It refuses a portal that has no
-.BR key .
-It does not end the portal's links.
-A single key is ended on the private machine, by
-.BR "portal\-blue key revoke" .
+refuses a portal that has no keys,
+.B \-\-links
+one that has no links, and
 .B \-\-all
-does both, the keys first, for the ways in the portal has, and pushes once;
-it refuses a portal that has neither.
-They end when the machine receives the grant.
+one that has neither.
+.B close
+ends a portal's keys and links with it.
 .SS Pushing
 .TP
 .B push [\fIgateway\fB]

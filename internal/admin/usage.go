@@ -54,6 +54,20 @@ func commandDocs() []cmdDoc {
 		{"close", groupDaily, "close <portal>", []string{"close <portal>"}},
 		{"list", groupDaily, "list", []string{"list"}},
 		{"verify", groupDaily, "verify <portal>", []string{"verify <portal>"}},
+		{"key new", groupDaily, "key new <portal>", []string{
+			"key new <portal> [--ttl <duration>|<days>d] [--payload <text>]",
+		}},
+		{"key list", groupDaily, "key list <portal>", []string{"key list <portal>"}},
+		{"key revoke", groupDaily, "key revoke <portal> <id> | --all", []string{
+			"key revoke <portal> <id> | key revoke <portal> --all",
+		}},
+		{"link new", groupDaily, "link new <portal>", []string{
+			"link new <portal> [--ttl <duration>] [--uses <n>] [--session <duration>] [--idle <duration>] [--payload <text>]",
+		}},
+		{"link list", groupDaily, "link list <portal>", []string{"link list <portal>"}},
+		{"link revoke", groupDaily, "link revoke <portal> <id> | --all", []string{
+			"link revoke <portal> <id> | link revoke <portal> --all",
+		}},
 		{"revoke", groupDaily, "revoke <portal> --keys | --links | --all", []string{
 			"revoke <portal> --keys | --links | --all",
 		}},

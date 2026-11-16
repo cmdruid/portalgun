@@ -272,7 +272,7 @@ func TestWildcardGrantAndActivation(t *testing.T) {
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")
 	r := f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link", "--name", "www.apps")
 	if !strings.Contains(r.out, "The portal is pending with its wildcard *.apps.example.test: it needs no DNS records") ||
-		!strings.Contains(r.out, "the account svc makes") {
+		!strings.Contains(r.out, "`portalgun link new www.apps.example.test` makes on this host") {
 		t.Fatalf("%q", r.out)
 	}
 	added := f.clk.Now().Unix()

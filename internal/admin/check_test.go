@@ -85,9 +85,13 @@ func (w *world) addBlueKey(name string) *blueKey {
 	}
 	fp := make([]byte, 32)
 	rand.Read(fp)
+	formats := w.pairFormats
+	if formats == nil {
+		formats = []int{1}
+	}
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: w.nextAccount(), Formats: []int{1},
+		Authority: testAuthority, Account: w.nextAccount(), Formats: formats,
 	}
 	text, err := p.Encode()
 	if err != nil {

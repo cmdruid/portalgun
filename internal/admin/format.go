@@ -197,7 +197,11 @@ func (r *runner) warnRollback(redName string) error {
 		if err != nil {
 			return err
 		}
-		if needsFormat2(act) {
+		cs, err := r.reg.Credentials(b.Name)
+		if err != nil {
+			return err
+		}
+		if needsFormat2(act) || listsCredentials(act, cs, r.now()) {
 			r.warn("portalgun: machine " + b.Name + " has a grant in format 2: " +
 				"an older portal-red cannot read it, and installing one closes that machine's tunnel")
 		}

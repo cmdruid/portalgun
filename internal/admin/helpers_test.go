@@ -292,6 +292,9 @@ type fixture struct {
 	accounts int
 	// rng is passed as Env.Rand; nil is the system's.
 	rng io.Reader
+	// pairFormats are the grant formats the pairing strings of new machines
+	// state; nil is [1].
+	pairFormats []int
 }
 
 // nextAccount is the authority account of the next machine.
@@ -391,9 +394,13 @@ func (f *fixture) pairString() (string, ed25519.PublicKey) {
 	}
 	fp := make([]byte, 32)
 	rand.Read(fp)
+	formats := f.pairFormats
+	if formats == nil {
+		formats = []int{1}
+	}
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: f.nextAccount(), Formats: []int{1},
+		Authority: testAuthority, Account: f.nextAccount(), Formats: formats,
 	}
 	text, err := p.Encode()
 	if err != nil {

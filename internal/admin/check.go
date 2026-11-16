@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
@@ -203,7 +204,12 @@ func (r *runner) cmdStatus(reds []registry.Red) int {
 			if err != nil {
 				return r.regErr(err)
 			}
+			creds, err := r.reg.Credentials(p.blue.Name)
+			if err != nil {
+				return r.regErr(err)
+			}
 			r.printPortal(p, issued, statements)
+			r.printCredentials(p.blue.Name, creds, p.report)
 		}
 	}
 	return code
@@ -296,6 +302,52 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 			line += fmt.Sprintf(", owner %d", *v.Owner)
 		}
 		r.say("%s", line)
+	}
+}
+
+// printCredentials prints, for machine machine, a line for each portal
+// that has keys or links (SPEC §6, "Proposed for phase N"): how many of each
+// the registry holds, and the sessions of its links that the machine's
+// newest report rep counts ("?" with no report). While the report says the
+// machine refuses links first listed before a serial (its record of links
+// was lost) and a link the registry holds was first listed before it, a line
+// says so.
+func (r *runner) printCredentials(machine string, creds []registry.Credential, rep *grant.Report) {
+	sessions := map[string]int{}
+	if rep != nil {
+		for _, l := range rep.Links {
+			sessions[l.ID] = l.Sessions
+		}
+	}
+	type counts struct{ keys, links, sessions int }
+	var order []string
+	by := map[string]*counts{}
+	lost := false
+	for _, c := range creds {
+		n := by[c.Name]
+		if n == nil {
+			n = &counts{}
+			by[c.Name] = n
+			order = append(order, c.Name)
+		}
+		if c.Kind == registry.CredentialKey {
+			n.keys++
+			continue
+		}
+		n.links++
+		n.sessions += sessions[c.ID]
+		lost = lost || rep != nil && c.Since > 0 && c.Since < rep.LinksFrom
+	}
+	for _, name := range order {
+		n := by[name]
+		s := "?"
+		if rep != nil {
+			s = strconv.Itoa(n.sessions)
+		}
+		r.say("machine %s: %s: keys %d, links %d, sessions %s", machine, name, n.keys, n.links, s)
+	}
+	if lost {
+		r.say("machine %s: links first listed before grant serial %d are refused: its record of links was lost", machine, rep.LinksFrom)
 	}
 }
 
