@@ -289,7 +289,7 @@ func format2Report(t testing.TB) *Report {
 	r := validReport(t)
 	r.Format = 2
 	r.Requests = append(r.Requests,
-		Request{ID: hexID(4), Port: 0, Socket: "hook", Mode: ModeKey,
+		Request{ID: hexID(4), Port: 0, Socket: "dave-hook", Mode: ModeKey,
 			Route:   &Route{Path: "/hook", Methods: []string{"POST"}, MaxBody: 1 << 20},
 			Account: Account{Name: "dave", UID: 1003}, Made: 1400},
 		Request{ID: hexID(5), Name: "k.example.test", Port: 4000, Mode: ModeLinkKey,
@@ -316,7 +316,7 @@ func TestFormat2ReportAccepted(t *testing.T) {
 	if again, err := back.Marshal(); err != nil || !bytes.Equal(again, p) {
 		t.Fatalf("round trip changed the report: %v", err)
 	}
-	if !strings.Contains(string(p), `{"id":"`+hexID(4)+`","name":"","port":0,"socket":"hook","mode":"key","route":{"path":"/hook","methods":["POST"],"max_body":1048576},`) {
+	if !strings.Contains(string(p), `{"id":"`+hexID(4)+`","name":"","port":0,"socket":"dave-hook","mode":"key","route":{"path":"/hook","methods":["POST"],"max_body":1048576},`) {
 		t.Fatalf("payload: %s", p)
 	}
 	old, _ := json.Marshal(r.Requests[0])
@@ -333,6 +333,12 @@ func TestFormat2ReportRefusals(t *testing.T) {
 		mutate func(r *Report)
 		rule   string
 	}{
+		// Proves SPEC §6 ("Proposed for phase M"): a request's socket is named after its account: another account's name is refused.
+		{"socket of another account", func(r *Report) { r.Requests[sock].Socket = "erin" }, ruleRequestSocketAccount},
+		// Proves SPEC §6 ("Proposed for phase M"): a socket that only starts with the account's name, with no hyphen, is refused.
+		{"socket prefix without hyphen", func(r *Report) { r.Requests[sock].Socket = "davehook" }, ruleRequestSocketAccount},
+		// Proves SPEC §6 ("Proposed for phase M"): a request's chosen name whose first label has an unlisted portal's shape is refused.
+		{"name of an unlisted shape", func(r *Report) { r.Requests[named].Name = "abcdefghijklmnopqrstuvwxyz.w.example.test" }, ruleRequestDoorName},
 		// Proves SPEC §6 ("Proposed for phase M"): an unlisted request with open mode is refused.
 		{"unlisted open", func(r *Report) { r.Requests[5].Mode = ModeOpen }, ruleRequestUnlistedOpen},
 		// Proves SPEC §6 ("Proposed for phase M"): a request has exactly one of a port and a socket (both).
@@ -375,7 +381,7 @@ func TestFormat2ReportRefusals(t *testing.T) {
 		{"format 1 socket", func(r *Report) {
 			r.Format = 1
 			r.Requests = r.Requests[:1]
-			r.Requests[0].Port, r.Requests[0].Socket = 0, "hook"
+			r.Requests[0].Port, r.Requests[0].Socket = 0, "alice-hook"
 		}, ruleRequestOld},
 		// Proves SPEC §6 ("Proposed for phase M"): a format-1 report's request carries no route.
 		{"format 1 route", func(r *Report) {
@@ -468,7 +474,7 @@ func worstRequests2() []Request {
 	route := &Route{Path: "/" + strings.Repeat(`"`, MaxRoutePath-1), Methods: append([]string(nil), routeMethods...), MaxBody: MaxRouteBody}
 	out := make([]Request, 16)
 	for i := range out {
-		out[i] = Request{ID: hexID(i + 1), Name: worstStatic(1)[0], Socket: strings.Repeat("s", 63), Mode: ModeLinkKey,
+		out[i] = Request{ID: hexID(i + 1), Name: worstStatic(1)[0], Socket: strings.Repeat("a", 32) + "-" + strings.Repeat("s", 30), Mode: ModeLinkKey,
 			Route: route, Account: Account{Name: strings.Repeat("a", 32), UID: uint32(4294967290 - i/4)}, Made: big}
 	}
 	return out
@@ -495,5 +501,35 @@ func TestWorstReportFormat2FitsMaxReport(t *testing.T) {
 	}
 	if _, err := ParseReport(out); err != nil {
 		t.Fatalf("ParseReport: %v", err)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase M"): a socket asked for is named
+// exactly as its account or as its account, a hyphen and more; and a name
+// is of an unlisted portal's shape when its first label is 26 random
+// characters.
+func TestSocketNamedAfterAndDoorShaped(t *testing.T) {
+	for _, tc := range []struct {
+		socket, account string
+		want            bool
+	}{
+		{"notes", "notes", true}, {"notes-api", "notes", true}, {"notes-", "notes", false},
+		{"notesapi", "notes", false}, {"note", "notes", false}, {"other", "notes", false},
+		{"", "", false}, {"x", "", false}, {"notes-notes", "notes", true},
+	} {
+		if got := SocketNamedAfter(tc.socket, tc.account); got != tc.want {
+			t.Errorf("SocketNamedAfter(%q, %q) = %v", tc.socket, tc.account, got)
+		}
+	}
+	for name, want := range map[string]bool{
+		"abcdefghijklmnopqrstuvwxyz.w.example.test":  true,
+		"abcdefghijklmnopqrstuvwxy.w.example.test":   false,
+		"abcdefghijklmnopqrstuvwxyza.w.example.test": false,
+		"app.example.test":                           false,
+		"not a name":                                 false,
+	} {
+		if got := DoorShaped(name); got != want {
+			t.Errorf("DoorShaped(%q) = %v", name, got)
+		}
 	}
 }

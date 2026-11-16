@@ -157,6 +157,9 @@ func FuzzParseReport(f *testing.F) {
 		func(r *Report) { r.Requests[3].Port = 2000 },
 		func(r *Report) { r.Requests[3].Route = nil },
 		func(r *Report) { r.Requests[3].Socket = "../x" },
+		func(r *Report) { r.Requests[3].Socket = "erin" },
+		func(r *Report) { r.Requests[3].Socket = "dave-" },
+		func(r *Report) { r.Requests[4].Name = "abcdefghijklmnopqrstuvwxyz.w.example.test" },
 	} {
 		r := format2Report(f)
 		mutate(r)

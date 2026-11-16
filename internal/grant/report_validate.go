@@ -1,6 +1,38 @@
 package grant
 
-import "github.com/cmdruid/portalgun/internal/names"
+import (
+	"strings"
+
+	"github.com/cmdruid/portalgun/internal/names"
+)
+
+// The rules a format-2 report's request adds to those of common.go.
+const (
+	ruleRequestSocketAccount = "request socket is not named after its account"
+	ruleRequestDoorName      = "request name has the shape of an unlisted portal's"
+)
+
+// SocketNamedAfter reports whether a socket asked for may be asked for by
+// the account of that name: the socket's name is exactly the account's, or
+// the account's followed by "-" and at least one more character (`notes`,
+// `notes-api`). It is the one rule for blue, the report's validation and
+// the admin's judging of a request.
+func SocketNamedAfter(socket, account string) bool {
+	if account == "" {
+		return false
+	}
+	if socket == account {
+		return true
+	}
+	rest, ok := strings.CutPrefix(socket, account+"-")
+	return ok && rest != ""
+}
+
+// DoorShaped reports whether name is a valid name whose first label has the
+// shape of an unlisted portal's: 26 random characters. A request for a
+// chosen name of that shape is refused, so a chosen name can never look
+// unlisted and nobody learns whether such a portal exists.
+func DoorShaped(name string) bool { return isDoorName(name) }
 
 func (r *Report) validateCertificates() error {
 	if r.Certificates == nil {
@@ -92,6 +124,9 @@ func (r *Report) validateRequests() error {
 		if err := validAccount(q.Account); err != nil {
 			return err
 		}
+		if r.Format >= 2 && q.Socket != "" && !SocketNamedAfter(q.Socket, q.Account.Name) {
+			return invalid(ruleRequestSocketAccount)
+		}
 		if q.Made < 1 {
 			return invalid(ruleRequestMade)
 		}
@@ -124,6 +159,9 @@ func validRequest(q *Request, format int) error {
 	if q.Name != "" {
 		if _, err := names.Parse(q.Name); err != nil {
 			return invalid(ruleRequestName)
+		}
+		if isDoorName(q.Name) {
+			return invalid(ruleRequestDoorName)
 		}
 	}
 	if q.Socket != "" {

@@ -41,6 +41,7 @@ func allRules() []string {
 		ruleWildcardNoAcctIssuer, ruleDoorNoAccount, ruleDoorOpen, ruleChosenAccount,
 		ruleEntryRequestDup, ruleEntryRequestPlace, ruleEntryRequestOld, ruleRequestOld,
 		ruleRequestDestOne, ruleRequestSocket, ruleRequestUnlistedOpen,
+		ruleRequestSocketAccount, ruleRequestDoorName,
 	}
 }
 
