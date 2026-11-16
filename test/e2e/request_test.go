@@ -345,7 +345,7 @@ func (r *reqWorld) refused(what string, as int64, stderr string, args ...string)
 const (
 	reqPortNotYours = "portal-blue: only the account whose service takes connections on that port can ask for a portal for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's\n"
 	reqNameTaken    = "portal-blue: that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, not shaped like an unlisted portal's name, and not a portal the machine already has\n"
-	reqAskedFor     = "portal-blue: that portal has already been asked for, and the request is pending\n"
+	reqAskedFor     = "portal-blue: that portal, or a portal for the same destination by this account, has already been asked for, and the request is pending: withdraw this account's own with portal-blue ask --cancel <id>, or wait for the admin\n"
 	reqNoSuch       = "portal-blue: no single pending request of this account matches that: give 8 or more digits of its identifier as `portal-blue portals` prints them\n"
 )
 

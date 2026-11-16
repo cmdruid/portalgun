@@ -269,7 +269,7 @@ func TestAskEndToEnd(t *testing.T) {
 	}
 
 	// Proves SPEC §6 ("Proposed for phase M", R-10): `ask` for a socket not named after the asking account is refused with the fixed text, and nothing reaches the admin.
-	const notNamed = "portal-blue: a socket asked for must be named after the account that asks: <account> or <account>-<more>\n"
+	const notNamed = "portal-blue: a socket asked for must be named after the account that asks, <account> or <account>-<more>, and not after a longer account's name\n"
 	if code, aout, aerr := portalBlue(askerUID, "ask", "--to", "socket:svc-x", "--access", "key", "--route", "POST:/api/v1/call"); code != 1 || aout != "" || aerr != notNamed {
 		t.Fatalf("ask for another account's socket name: exit %d, %q, %q", code, aout, aerr)
 	}
@@ -294,7 +294,7 @@ func TestAskEndToEnd(t *testing.T) {
 
 	// Proves SPEC §6 ("Proposed for phase M"): a second request of the account for the same destination is refused.
 	if code, aout, aerr := portalBlue(askerUID, "ask", "--to", "socket:alice-api", "--access", "link"); code != 1 || aout != "" ||
-		aerr != "portal-blue: that portal has already been asked for, and the request is pending\n" {
+		aerr != "portal-blue: that portal, or a portal for the same destination by this account, has already been asked for, and the request is pending: withdraw this account's own with portal-blue ask --cancel <id>, or wait for the admin\n" {
 		t.Fatalf("a second ask for the same socket: exit %d, %q, %q", code, aout, aerr)
 	}
 
@@ -364,8 +364,11 @@ func TestAskEndToEnd(t *testing.T) {
 	// Proves SPEC §6 ("Proposed for phase M"): `approve <machine>/<id8> --key-max-ttl 90d` answered y on standard input opens an unlisted portal of the asking account and prints `opened <name>`.
 	code, yout, yerr := portalgun("y\n", "approve", "private/"+id[:8], "--key-max-ttl", "90d")
 	rest := checkShown("approve answered y", yout)
-	doorRE := regexp.MustCompile(`^Sign and publish\? \[y/N\] opened ([a-z2-7]{26}\.asks\.example\.test)$`)
-	dm := doorRE.FindStringSubmatch(rest[0])
+	doorRE := regexp.MustCompile(`^opened ([a-z2-7]{26}\.asks\.example\.test)$`)
+	var dm []string
+	if len(rest) > 1 && rest[0] == "Sign and publish? [y/N] " {
+		dm = doorRE.FindStringSubmatch(rest[1])
+	}
 	if code != 0 || dm == nil {
 		t.Fatalf("approve answered y: exit %d, %q, %q", code, yout, yerr)
 	}
