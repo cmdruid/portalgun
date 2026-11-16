@@ -51,7 +51,7 @@ var (
 	// or another authority.
 	ErrConfigDiffers = errors.New("blue: the state directory was set up with another invite or authority; nothing was changed")
 	// ErrNoConfig: the state directory has not been set up.
-	ErrNoConfig = errors.New("blue: the state directory has no configuration; run init")
+	ErrNoConfig = errors.New("blue: the state directory has no configuration; run setup")
 	// ErrConfig: a configuration or account file cannot be trusted.
 	ErrConfig = errors.New("blue: a configuration file in the state directory cannot be read")
 	// ErrInvite: the invite is not valid.
@@ -71,21 +71,21 @@ var (
 	ErrNoCAAIdentity = errors.New("blue: the certificate authority does not name itself for CAA records; pass its name with --caa-identity")
 	// ErrCAAIdentity: the CAA identity is not a name the pairing string
 	// carries, or differs from the one recorded.
-	ErrCAAIdentity = errors.New("blue: the CAA identity is not valid, or differs from the one recorded at init")
+	ErrCAAIdentity = errors.New("blue: the CAA identity is not valid, or differs from the one recorded at setup")
 	// ErrAccount: the authority did not open the account.
 	ErrAccount = errors.New("blue: the certificate authority did not open the account")
 	// ErrAccountAddress: the authority gave an account address that the
 	// pairing string cannot carry.
 	ErrAccountAddress = errors.New("blue: the certificate authority gave an account address the pairing string cannot carry")
-	// ErrSameAuthority: the second authority is the one chosen at init, or
+	// ErrSameAuthority: the second authority is the one chosen at setup, or
 	// it gave the first account's address again.
-	ErrSameAuthority = errors.New("blue: the second authority must be another than the one chosen at init; a second account at the same authority is refused")
+	ErrSameAuthority = errors.New("blue: the second authority must be another than the one chosen at setup; a second account at the same authority is refused")
 	// ErrWildcardDiffers: the state directory already holds a second account
 	// at another authority, or with another profile or roots file.
 	ErrWildcardDiffers = errors.New("blue: the state directory already holds a second account, at another authority or with other settings; nothing was changed")
 	// ErrWildcardHalf: only one of the second account's key and its record
 	// exists.
-	ErrWildcardHalf = errors.New("blue: only one of the second certificate account's key and record exists; run wildcard-authority again if it stopped part way")
+	ErrWildcardHalf = errors.New("blue: only one of the second certificate account's key and record exists; run wildcard-issuer again if it stopped part way")
 	// ErrNoTerms: the authority's directory gives no terms of service
 	// address that can be shown.
 	ErrNoTerms = errors.New("blue: the certificate authority's directory gives no terms of service address that can be shown")
@@ -140,7 +140,7 @@ type accountJSON struct {
 	CAAIdentity string `json:"caa_identity"`
 }
 
-// Setup is `portal-blue init` (SPEC §4 "Pairing", §9): it records the
+// Setup is `portal-blue setup` (SPEC §4 "Pairing", §9): it records the
 // invite and the authority, makes the machine's three keys, opens the
 // certificate account, and returns the pairing string's content.
 //
@@ -336,7 +336,7 @@ type wildcardAccountJSON struct {
 	CAAIdentity string `json:"caa_identity"`
 }
 
-// SetupWildcard is `portal-blue wildcard-authority` (SPEC §6, "The
+// SetupWildcard is `portal-blue wildcard-issuer` (SPEC §6, "The
 // consumer's certificate"): it opens a second certificate account, at a
 // second authority, under which the admin may have the machine's wildcard
 // certificate issued (grant.Grant.WildcardIssuer), and returns the line that

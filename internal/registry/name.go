@@ -94,7 +94,7 @@ type Name struct {
 	// KeyMaxTTL is the longest life of a key the admin set, in seconds; 0
 	// for none.
 	KeyMaxTTL int64
-	// Door marks a fixed name made by name add --door.
+	// Door marks a fixed name made by open with no --name.
 	Door bool
 	// Added is the time it was added, Unix seconds.
 	Added int64
@@ -168,7 +168,7 @@ func validAccount(a grant.Account) bool {
 // NameOptions are the values of a static or fixed name that the admin sets:
 // the mode, where it leads (exactly one of Port and Socket), the account of
 // a static name, and, when the mode has key, the route and the longest life
-// of a key. Door marks a fixed name made by name add --door.
+// of a key. Door marks a fixed name made by open with no --name.
 type NameOptions struct {
 	Mode    grant.Mode
 	Port    int    // 1 to 65535, or 0 with Socket

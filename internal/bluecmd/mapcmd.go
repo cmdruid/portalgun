@@ -13,7 +13,7 @@ import (
 
 // The lines of `map` and `unmap` (SPEC §5, §8 "Standing rules").
 const (
-	// mapWarning is the standing warning that `name add` gives too (SPEC
+	// mapWarning is the standing warning that `open` gives too (SPEC
 	// §5): a random name is always open.
 	mapWarning     = "Warning: a service that trusts local callers is now exposed to the whole internet."
 	mapNotAllowed  = "this account may not do that: only the wildcard's account maps its random names, and root and the service's own account may only unmap them"

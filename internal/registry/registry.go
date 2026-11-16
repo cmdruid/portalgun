@@ -315,7 +315,7 @@ CREATE TABLE dismissed_request (
 
 // migrateV4toV5 takes a version-4 file to version 5: the registry remembers
 // every request of a blue's account that the admin has seen, by machine
-// and identifier, with the hash of its content and whether `request list`
+// and identifier, with the hash of its content and whether `requests`
 // showed it.
 const migrateV4toV5 = `
 CREATE TABLE seen_request (

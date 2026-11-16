@@ -16,7 +16,7 @@ const (
 	ownAuthRule   = "a wildcard with an authority of its own holds door names only"
 )
 
-// accountLine is the line `portal-blue wildcard-authority` prints, for blue
+// accountLine is the line `portal-blue wildcard-issuer` prints, for blue
 // machine blue (its machine key from the registry) and the account.
 func (f *fixture) accountLine(blue, authority, account string) string {
 	f.t.Helper()

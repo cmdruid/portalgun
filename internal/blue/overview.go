@@ -8,7 +8,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// Overview is what `portal-blue names` shows (SPEC §9): the tunnel's state,
+// Overview is what `portal-blue portals` shows (SPEC §9): the tunnel's state,
 // the grant in force, and each of its names.
 type Overview struct {
 	// TunnelUp is true while the tunnel is set up.

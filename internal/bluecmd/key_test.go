@@ -288,7 +288,7 @@ func overviewForNames() blue.Overview {
 	}
 }
 
-// namesAs runs `portal-blue names` against a control socket whose handler
+// namesAs runs `portal-blue portals` against a control socket whose handler
 // answers as the service does (namesAnswer), for a caller with account
 // number uid.
 func namesAs(t *testing.T, uid uint32) result {

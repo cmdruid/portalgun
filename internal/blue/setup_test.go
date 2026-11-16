@@ -168,7 +168,7 @@ func TestSetupOpensAccount(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9 (Proposed, `portal-blue init`): run again on a directory
+// Proves SPEC §9 (Proposed, `portal-blue setup`): run again on a directory
 // that already has keys, init gives the same pairing string and changes
 // nothing; it asks the authority nothing more.
 func TestSetupTwiceIsTheSame(t *testing.T) {
@@ -195,7 +195,7 @@ func TestSetupTwiceIsTheSame(t *testing.T) {
 	sameSnapshot(t, before, snapshot(t, dir.Path()))
 }
 
-// Proves SPEC §9 (Proposed, `portal-blue init`): given a different invite,
+// Proves SPEC §9 (Proposed, `portal-blue setup`): given a different invite,
 // or another authority, init refuses and changes nothing.
 func TestSetupOtherInviteRefused(t *testing.T) {
 	p := startPebble(t, 1)

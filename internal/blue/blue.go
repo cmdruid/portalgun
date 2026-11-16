@@ -364,7 +364,7 @@ type Keys struct {
 }
 
 // ErrNoKeys is returned when a state directory holds no machine keys.
-var ErrNoKeys = errors.New("blue: state directory has no keys; run init")
+var ErrNoKeys = errors.New("blue: state directory has no keys; run setup")
 
 // Init makes a machine's keys in dir: its Ed25519 machine key and its ECDSA
 // P-256 certificate key, each written once, in a sub-directory apart from

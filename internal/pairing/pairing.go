@@ -56,7 +56,7 @@ type Invite struct {
 	AdminKey string `json:"admin_key"` // the admin's ECDSA P-256 key, as signed.PublicKey.String
 }
 
-// Pair is what `portal-blue init` prints: the public halves the admin
+// Pair is what `portal-blue setup` prints: the public halves the admin
 // registers.
 type Pair struct {
 	Format int `json:"format"`
