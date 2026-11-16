@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 9
+const SchemaVersion = 10
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -180,8 +180,8 @@ CREATE TABLE action (
 `
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. A file of schema version 1, 2, 3, 4, 5, 6, 7 or 8 is
-// upgraded to version 9 in one transaction. It refuses with ErrSchema a file whose
+// current schema, if dir has none. A file of schema version 1, 2, 3, 4, 5, 6, 7, 8 or 9 is
+// upgraded to version 10 in one transaction. It refuses with ErrSchema a file whose
 // schema version it does not know (including a higher one). The file is kept with a rollback journal,
 // full synchronisation, enforced foreign keys and a busy timeout of five
 // seconds.
@@ -228,7 +228,7 @@ func initSchema(t *tx) error {
 		return ErrSchema
 	}
 	switch v {
-	case "1", "2", "3", "4", "5", "6", "7", "8":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		from, _ := strconv.Atoi(v)
 		return t.migrateFrom(from)
 	case strconv.Itoa(SchemaVersion):
@@ -237,9 +237,9 @@ func initSchema(t *tx) error {
 	return ErrSchema
 }
 
-// migrateFrom takes a file of version from, 1 to 8, to the current version.
+// migrateFrom takes a file of version from, 1 to 9, to the current version.
 func (t *tx) migrateFrom(from int) error {
-	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9}
+	steps := []string{migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8, migrateV8toV9, migrateV9toV10}
 	for _, q := range steps[from-1:] {
 		if _, err := t.exec(q); err != nil {
 			return err
@@ -377,6 +377,14 @@ UPDATE name SET
   account_name = (SELECT w.account_name FROM name w WHERE w.blue = name.blue AND w.kind = 'wildcard'),
   account_uid = (SELECT w.account_uid FROM name w WHERE w.blue = name.blue AND w.kind = 'wildcard')
 WHERE kind = 'fixed' AND door = 1 AND account_name IS NULL;
+`
+
+// migrateV9toV10 takes a version-9 file to version 10: an unlisted portal
+// records the identifier of the request it was made from, empty for every
+// other row. A machine has at most one row for each identifier.
+const migrateV9toV10 = `
+ALTER TABLE name ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX name_request ON name(blue, request_id) WHERE request_id <> '';
 `
 
 // Close closes the file.

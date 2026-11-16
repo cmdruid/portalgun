@@ -96,6 +96,9 @@ type Name struct {
 	KeyMaxTTL int64
 	// Door marks a fixed name made by open with no --name.
 	Door bool
+	// RequestID is the identifier of the request an unlisted portal was made
+	// from (32 lower-case hex digits), "" for any other row.
+	RequestID string
 	// Added is the time it was added, Unix seconds.
 	Added int64
 	// BlockFirst and BlockLast are, for a wildcard, the port block of its
@@ -103,17 +106,17 @@ type Name struct {
 	BlockFirst, BlockLast int
 }
 
-const nameCols = `name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, block_first, block_last, route_path, route_methods, route_max_body, key_max_ttl, door, key_generation`
+const nameCols = `name, blue, kind, mode, dest_kind, dest_value, account_name, account_uid, state, generation, added, block_first, block_last, route_path, route_methods, route_max_body, key_max_ttl, door, key_generation, request_id`
 
 func scanName(s scanner) (Name, error) {
 	var n Name
-	var kind, mode, st, dk, dv, rpath, rmeth string
+	var kind, mode, st, dk, dv, rpath, rmeth, rid string
 	var rbody, ttl, keygen int64
 	var door int
 	var an sql.NullString
 	var au sql.NullInt64
 	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &dk, &dv, &an, &au, &st, &n.Generation, &n.Added, &n.BlockFirst, &n.BlockLast,
-		&rpath, &rmeth, &rbody, &ttl, &door, &keygen); err != nil {
+		&rpath, &rmeth, &rbody, &ttl, &door, &keygen, &rid); err != nil {
 		return Name{}, err
 	}
 	n.Kind, n.Mode, n.State = Kind(kind), grant.Mode(mode), State(st)
@@ -131,7 +134,7 @@ func scanName(s scanner) (Name, error) {
 	if an.Valid {
 		n.Account = &grant.Account{Name: an.String, UID: uint32(au.Int64)}
 	}
-	n.KeyGeneration, n.KeyMaxTTL, n.Door = uint64(keygen), ttl, door != 0
+	n.KeyGeneration, n.KeyMaxTTL, n.Door, n.RequestID = uint64(keygen), ttl, door != 0, rid
 	if rpath != "" {
 		n.Route = &grant.Route{Path: rpath, Methods: strings.Split(rmeth, ","), MaxBody: rbody}
 	}
@@ -181,6 +184,9 @@ type NameOptions struct {
 	// with a mode that has key, at most grant.MaxKeyTTL.
 	KeyMaxTTL int64
 	Door      bool // a fixed name only
+	// RequestID is the identifier of the request an unlisted portal is made
+	// from: 32 lower-case hex digits or "", and only with Door.
+	RequestID string
 }
 
 // routeMethods are the methods a route may allow, ascending.
@@ -260,6 +266,14 @@ func CheckOptions(kind Kind, o NameOptions) error {
 	}
 	if o.Door && kind != KindFixed {
 		return invalid("only a named portal can be unlisted")
+	}
+	if o.RequestID != "" {
+		if !o.Door {
+			return invalid("only an unlisted portal records the request it came from")
+		}
+		if !ValidRequestID(o.RequestID) {
+			return invalid("a request's identifier is 32 lower-case hex digits")
+		}
 	}
 	return nil
 }
@@ -393,7 +407,7 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 // the memory of the generations given before, and stores it.
 func (t *tx) insertOptions(name, blue string, kind Kind, o NameOptions, account *grant.Account, st State, at int64) error {
 	n := Name{Name: name, Blue: blue, Kind: kind, Mode: o.Mode, Account: account, State: st, Added: at,
-		KeyMaxTTL: o.KeyMaxTTL, Door: o.Door}
+		KeyMaxTTL: o.KeyMaxTTL, Door: o.Door, RequestID: o.RequestID}
 	if o.Socket != "" {
 		n.Dest = Dest{Kind: DestSocket, Value: o.Socket}
 	} else {
@@ -430,10 +444,10 @@ func (t *tx) insertName(n Name) error {
 	if n.Door {
 		door = 1
 	}
-	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		n.Name, n.Blue, string(n.Kind), string(n.Mode), string(n.Dest.Kind), n.Dest.Value, an, au,
 		string(n.State), n.Generation, n.Added, n.BlockFirst, n.BlockLast,
-		rpath, rmeth, rbody, n.KeyMaxTTL, door, n.KeyGeneration)
+		rpath, rmeth, rbody, n.KeyMaxTTL, door, n.KeyGeneration, n.RequestID)
 	return err
 }
 

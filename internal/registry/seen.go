@@ -28,7 +28,8 @@ const (
 )
 
 // requestDigest is the hash of a request's content: its name, port, mode,
-// account name, account number and the time it was made, each field written
+// account name, account number and the time it was made, then, when it has a
+// socket, a route or no name, those of format 2, each field written
 // with its length so that no two contents run together. The identifier is not
 // part of it. It is pure.
 func requestDigest(q grant.Request) string {
@@ -50,6 +51,24 @@ func requestDigest(q grant.Request) string {
 	field(q.Account.Name)
 	number(uint64(q.Account.UID))
 	number(uint64(q.Made))
+	// The fields of format 2 are written under a tag, in this order, when
+	// any is present (a socket, a route, or no name), so that a request of
+	// today's shape keeps its digest.
+	if q.Socket != "" || q.Route != nil || q.Name == "" {
+		field("format 2")
+		field(q.Socket)
+		if q.Route == nil {
+			number(0)
+		} else {
+			number(1)
+			field(q.Route.Path)
+			number(uint64(len(q.Route.Methods)))
+			for _, m := range q.Route.Methods {
+				field(m)
+			}
+			number(uint64(q.Route.MaxBody))
+		}
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 

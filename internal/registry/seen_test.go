@@ -56,7 +56,7 @@ func TestMigrationFromVersion4KeepsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if v := schemaVersionOf(t, d); v != "9" {
+	if v := schemaVersionOf(t, d); v != "10" {
 		t.Fatalf("version %s", v)
 	}
 	if n, err := r.GetName("a.example.test"); err != nil || n.Generation != 3 {

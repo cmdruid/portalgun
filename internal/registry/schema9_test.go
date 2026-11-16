@@ -68,7 +68,7 @@ func TestMigrationFromVersion8GivesUnlistedPortalsAnAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := schemaVersionOf(t, d); v != "9" {
+	if v := schemaVersionOf(t, d); v != "10" {
 		t.Fatalf("version %s", v)
 	}
 	got, err := r.ListNames("blue1")
@@ -104,7 +104,7 @@ func TestMigrationFromVersion8GivesUnlistedPortalsAnAccount(t *testing.T) {
 	}
 	defer r2.Close()
 	again, err := r2.ListNames("blue1")
-	if err != nil || !reflect.DeepEqual(got, again) || schemaVersionOf(t, d) != "9" {
+	if err != nil || !reflect.DeepEqual(got, again) || schemaVersionOf(t, d) != "10" {
 		t.Fatalf("second open changed rows: %v", err)
 	}
 }

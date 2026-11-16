@@ -477,6 +477,14 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 		if err := t.portOutsideBlock(w.Blue, o.Port); err != nil {
 			return err
 		}
+		if o.RequestID != "" {
+			if ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND request_id = ?`, w.Blue, o.RequestID); err != nil || ok {
+				if err != nil {
+					return err
+				}
+				return exists("the request was approved already")
+			}
+		}
 		owner := w.Account
 		if o.Account != nil {
 			owner = o.Account
@@ -528,6 +536,25 @@ func (r *Registry) GetWildcard(blue string) (Name, error) {
 		}
 		out = w
 		return nil
+	})
+	return out, err
+}
+
+// HasRequest reports whether a portal of machine blue was made from the
+// request with identifier id. ErrNotFound if the blue is not registered;
+// ErrInvalid for an identifier that is not 32 lower-case hex digits.
+func (r *Registry) HasRequest(blue, id string) (bool, error) {
+	if !ValidRequestID(id) {
+		return false, invalid("a request's identifier is 32 lower-case hex digits")
+	}
+	var out bool
+	err := r.do(false, func(t *tx) error {
+		if _, err := t.blue(blue); err != nil {
+			return err
+		}
+		var err error
+		out, err = t.has(`SELECT 1 FROM name WHERE blue = ? AND request_id = ?`, blue, id)
+		return err
 	})
 	return out, err
 }
