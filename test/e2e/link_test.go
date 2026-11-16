@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,7 +21,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/redcmd"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
@@ -30,7 +28,7 @@ import (
 const (
 	linkName     = "link.example.test"
 	linkOpenName = "plain.example.test"
-	// The accounts the caller function plays: svc owns the link name, and
+	// The accounts the caller function plays: svc owns the link names, and
 	// the bystander owns nothing.
 	svcUID       = 4321
 	bystanderUID = 4322
@@ -77,18 +75,16 @@ func (s *recordingService) last(t *testing.T) heard {
 }
 
 // Proves SPEC §15 (phase B, step B2): one link, end to end, by commands. A
-// link name is added with its account and pushed; the account makes a link
-// with `portal-blue link new`; opening it shows the confirmation page and
+// link name is added with its account and pushed; the admin makes a link
+// with `portalgun link new`; opening it shows the confirmation page and
 // uses nothing; confirming sets the session cookie; the session reaches the
 // service with blue's three headers and none the client forged; without it
-// blue answers 401 and the service sees nothing. Only the name's account,
-// root and blue's own may make its links; an open name beside it is
+// blue answers 401 and the service sees nothing. An open name beside it is
 // untouched.
 func TestLinkEndToEnd(t *testing.T) {
-	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	hex32Pattern := regexp.MustCompile(`^[0-9a-f]{32}$`)
 	linkPattern := regexp.MustCompile(`^https://` + regexp.QuoteMeta(linkName) + `/\.portalgun/link\?t=([A-Za-z0-9_-]{43})\n$`)
-	linkIDPattern := regexp.MustCompile(`link ([0-9a-f]{32}), expires `)
+	linkIDPattern := regexp.MustCompile(`link ([0-9a-f]{32}) of `)
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
@@ -114,27 +110,9 @@ func TestLinkEndToEnd(t *testing.T) {
 		return out.String()
 	}
 
-	// The caller function plays the account in playing (or, at -1, takes
-	// the kernel's word), and the account file is the one in accounts.
-	var playing atomic.Int64
-	playing.Store(-1)
-	var accounts atomic.Pointer[string]
-	setAccounts := func(s string) { accounts.Store(&s) }
-	setAccounts("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n" +
-		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n")
-	opts := bluecmd.Options{
-		Caller: func(c *net.UnixConn) (control.Caller, bool) {
-			if v := playing.Load(); v >= 0 {
-				return control.Caller{UID: uint32(v)}, true
-			}
-			return control.PeerCaller(c)
-		},
-		ConfirmAfter: quickConfirm,
-	}
-	portalBlue := func(as int64, args ...string) (int, string, string) {
+	opts := bluecmd.Options{ConfirmAfter: quickConfirm}
+	portalBlue := func(args ...string) (int, string, string) {
 		t.Helper()
-		playing.Store(as)
-		defer playing.Store(-1)
 		var out, errs bytes.Buffer
 		code := bluecmd.MainOptions(ctx, opts, args, strings.NewReader(""), &out, &errs)
 		return code, out.String(), errs.String()
@@ -178,7 +156,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
@@ -259,8 +237,8 @@ func TestLinkEndToEnd(t *testing.T) {
 	served(linkName, http.StatusUnauthorized)
 	served(linkOpenName, http.StatusOK)
 
-	// Proves SPEC §6: the name's account makes a link with `portal-blue link new`, which prints the link alone.
-	code, linkOut, linkErr := portalBlue(svcUID, "link", "new", linkName, "--control", socket)
+	// Proves SPEC §6 ("Proposed for phase N"): the admin makes a link with `portalgun link new`, which prints the link alone on standard output and its identifier on standard error.
+	code, linkOut, linkErr := adminSplit(ctx, env, "link", "new", linkName)
 	m := linkPattern.FindStringSubmatch(linkOut)
 	if code != 0 || m == nil {
 		t.Fatalf("link new as the name's account: exit %d, stdout %q, stderr %q", code, linkOut, linkErr)
@@ -271,9 +249,14 @@ func TestLinkEndToEnd(t *testing.T) {
 		t.Fatalf("link new did not print the link's identifier: %q", linkErr)
 	}
 	linkID := idm[1]
+	// The gateway holds the grant; blue receives it a little later.
+	testutil.Eventually(t, 60*time.Second, "blue to serve the new link", func() bool {
+		resp, _ := send("GET", made, "", nil)
+		return resp.StatusCode == http.StatusOK
+	})
 
-	// Proves SPEC §7 and §6 ("Before phase B is built", item 1): the state directory and the links file stay closed to blue's group and everyone else.
-	for _, p := range []string{blueState, filepath.Join(blueState, "links")} {
+	// Proves SPEC §7 and §6 ("Before phase B is built", item 1): the state directory stays closed to blue's group and everyone else.
+	for _, p := range []string{blueState} {
 		info, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)
@@ -407,22 +390,6 @@ func TestLinkEndToEnd(t *testing.T) {
 	}
 	if svc.count() != heardBefore {
 		t.Fatal("the service heard a WebSocket without a session")
-	}
-
-	// Proves SPEC §6: a bystander account is told only that it may not manage links for the name.
-	code, linkOut, linkErr = portalBlue(bystanderUID, "link", "new", linkName, "--control", socket)
-	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that portal\n" {
-		t.Fatalf("link new as a bystander: exit %d, %q %q", code, linkOut, linkErr)
-	}
-	// Proves SPEC §6: root may make a link for any link name.
-	if code, linkOut, linkErr = portalBlue(0, "link", "new", linkName, "--control", socket); code != 0 || !linkPattern.MatchString(linkOut) {
-		t.Fatalf("link new as root: exit %d, %q %q", code, linkOut, linkErr)
-	}
-	// Proves SPEC §6: the owner's number is refused once the account file gives it to another name.
-	setAccounts("root:x:0:0:root:/root:/bin/sh\nnewcomer:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/n:/bin/sh\n")
-	code, linkOut, linkErr = portalBlue(svcUID, "link", "new", linkName, "--control", socket)
-	if code != 1 || linkOut != "" || linkErr != "portal-blue: this account may not manage links for that portal\n" {
-		t.Fatalf("link new by a number that changed hands: exit %d, %q %q", code, linkOut, linkErr)
 	}
 
 	// Proves SPEC §6: an open name on the same portal passes /.portalgun/link to its service untouched, with no X-Portalgun-* header.

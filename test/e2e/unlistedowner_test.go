@@ -69,7 +69,6 @@ func (r *keptReceiver) last() []byte {
 // by a program that stated format 1 and has since been upgraded, so the
 // admin learns that it reads format 2 only from a report.
 func TestUnlistedOwnersEndToEnd(t *testing.T) {
-	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
@@ -271,19 +270,25 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 	fixed404 := servedAs404(wDoor)
 
 	keyRE := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`)
-	idRE := regexp.MustCompile(`key ([0-9a-f]{32}), expires `)
-	newKey := func(as int64, door string) (key, id string) {
+	idRE := regexp.MustCompile(`key ([0-9a-f]{32}) of `)
+	// newKey makes a key on the admin host and waits until blue serves it.
+	newKey := func(door string) string {
 		t.Helper()
-		code, kout, kerr := portalBlue(as, "key", "new", door, "--control", socket)
-		km, im := keyRE.FindStringSubmatch(kout), idRE.FindStringSubmatch(kerr)
-		if code != 0 || km == nil || im == nil {
-			t.Fatalf("key new %s as %d: exit %d, stdout %q, stderr %q", door, as, code, kout, kerr)
+		code, kout, kerr := adminSplit(ctx, env, "key", "new", door)
+		km := keyRE.FindStringSubmatch(kout)
+		if code != 0 || km == nil || idRE.FindStringSubmatch(kerr) == nil {
+			t.Fatalf("key new %s: exit %d, stdout %q, stderr %q", door, code, kout, kerr)
 		}
-		return km[1], im[1]
-	}
-	wKey, _ := newKey(svcUID, wDoor)
-	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
-		t.Fatalf("w's key on w's portal: %d %q", status, body)
+		testutil.Eventually(t, 60*time.Second, "blue to serve the new key of "+door, func() bool {
+			resp, err := browser.Get("https://" + door + "/" + km[1] + "/api/v1/call")
+			if err != nil {
+				browser.CloseIdleConnections()
+				return false
+			}
+			resp.Body.Close()
+			return resp.StatusCode == http.StatusOK
+		})
+		return km[1]
 	}
 
 	// x's unlisted portal, before the admin has seen a report of the
@@ -324,13 +329,14 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 		t.Fatalf("x's portal's refusal %q differs from w's %q", fixed, fixed404)
 	}
 
-	// Proves SPEC §6 ("Proposed for phase M"): w's key, made under the format-1 grant, still opens w's portal under the format-2 grant.
+	// Proves SPEC §6 ("Proposed for phase M"): keys are made once the admin knows the machine reads format 2, and w's key opens w's portal under the format-2 grant.
+	wKey := newKey(wDoor)
 	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
-		t.Fatalf("w's key after the grant became format 2: %d %q", status, body)
+		t.Fatalf("w's key on w's portal: %d %q", status, body)
 	}
-	xKey, xKeyID := newKey(otherUID, xDoor)
+	xKey := newKey(xDoor)
 	// Proves SPEC §6 ("Proposed for phase M"): each unlisted portal is served with its own account's key and refuses the other's with the fixed refusal, and the other service hears nothing.
-	if status, body := get("https://" + xDoor + "/" + xKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" || xSvc.count() != 1 {
+	if status, body := get("https://" + xDoor + "/" + xKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" || xSvc.count() == 0 {
 		t.Fatalf("x's key on x's portal: %d %q, x's service heard %d", status, body, xSvc.count())
 	}
 	wHeard, xHeard := wSvc.count(), xSvc.count()
@@ -352,29 +358,10 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 		t.Fatalf("portals as x: exit %d, %q, %q", code, pout, perr)
 	}
 
-	// Proves SPEC §6 ("Proposed for phase M"): the wildcard's account may not make, list or revoke keys of another account's unlisted portal, and is answered exactly as for a name that does not exist.
-	missing := strings.Repeat("a", 26) + ".owners.example.test"
-	same := func(what string, args func(door string) []string) {
-		t.Helper()
-		c1, o1, e1 := portalBlue(svcUID, args(xDoor)...)
-		c2, o2, e2 := portalBlue(svcUID, args(missing)...)
-		o1, e1 = strings.ReplaceAll(o1, xDoor, "NAME"), strings.ReplaceAll(e1, xDoor, "NAME")
-		o2, e2 = strings.ReplaceAll(o2, missing, "NAME"), strings.ReplaceAll(e2, missing, "NAME")
-		if c1 == 0 || c1 != c2 || o1 != o2 || e1 != e2 {
-			t.Fatalf("%s as w: x's portal gives exit %d %q %q, a missing name exit %d %q %q", what, c1, o1, e1, c2, o2, e2)
-		}
-	}
-	same("key new", func(d string) []string { return []string{"key", "new", d, "--control", socket} })
-	same("key list", func(d string) []string { return []string{"key", "list", d, "--control", socket} })
-	same("key revoke", func(d string) []string { return []string{"key", "revoke", d, xKeyID, "--control", socket} })
-	if status, _ := get("https://" + xDoor + "/" + xKey + "/api/v1/call"); status != http.StatusOK {
-		t.Fatalf("x's key after w's attempts: %d", status)
-	}
-
-	// Proves SPEC §6 ("Proposed for phase M"): closing x's portal returns the grant to format 1, and w's key still opens w's portal.
+	// Proves SPEC §6 ("Proposed for phase M"): closing x's portal leaves w's key opening w's portal, in a grant that stays format 2 while it lists a key.
 	must(0, "close", xDoor)
-	if g := lastGrant(); g.Format != 1 {
-		t.Fatalf("the grant after x's portal closed is format %d", g.Format)
+	if g := lastGrant(); g.Format != 2 {
+		t.Fatalf("the grant after x's portal closed, with w's key in it, is format %d", g.Format)
 	}
 	testutil.Eventually(t, 60*time.Second, "x's portal to be no longer served", func() bool {
 		resp, err := browser.Get("https://" + xDoor + "/" + xKey + "/api/v1/call")
@@ -386,6 +373,15 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 		return resp.StatusCode != http.StatusOK
 	})
 	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
-		t.Fatalf("w's key after the grant returned to format 1: %d %q", status, body)
+		t.Fatalf("w's key after x's portal closed: %d %q", status, body)
 	}
+	// Proves SPEC §6 ("Proposed for phase M"): with x's portal closed and no key listed, the grant returns to format 1.
+	must(0, "revoke", wDoor, "--keys")
+	if g := lastGrant(); g.Format != 1 {
+		t.Fatalf("the grant after x's portal closed and w's keys ended is format %d", g.Format)
+	}
+	testutil.Eventually(t, 60*time.Second, "w's key to end", func() bool {
+		status, _ := get("https://" + wDoor + "/" + wKey + "/api/v1/call")
+		return status == http.StatusNotFound
+	})
 }

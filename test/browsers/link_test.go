@@ -12,7 +12,6 @@ import (
 
 // Proves SPEC §6: a link's exchange in a real browser: the page uses nothing, the pressed button gives the session cookie, and the service receives blue's three headers.
 func TestBrowserLink(t *testing.T) {
-	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	chromium, firefox := findChromium(t), findFirefox(t)
 	w := startWorld(t, quickConfirm)
 	p := startProxy(t, fmt.Sprintf("127.0.0.1:%d", tlsPort), gateName, linkGateName)

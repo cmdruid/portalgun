@@ -12,14 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/redcmd"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
@@ -62,21 +60,9 @@ func startEndWorld(t *testing.T) *endWorld {
 		return out.String()
 	}
 
-	var playing atomic.Int64
-	playing.Store(-1)
-	opts := bluecmd.Options{
-		Caller: func(c *net.UnixConn) (control.Caller, bool) {
-			if v := playing.Load(); v >= 0 {
-				return control.Caller{UID: uint32(v)}, true
-			}
-			return control.PeerCaller(c)
-		},
-		ConfirmAfter: quickConfirm,
-	}
-	portalBlue := func(as int64, args ...string) (int, string, string) {
+	opts := bluecmd.Options{ConfirmAfter: quickConfirm}
+	portalBlue := func(args ...string) (int, string, string) {
 		t.Helper()
-		playing.Store(as)
-		defer playing.Store(-1)
 		var out, errs bytes.Buffer
 		code := bluecmd.MainOptions(ctx, opts, args, strings.NewReader(""), &out, &errs)
 		return code, out.String(), errs.String()
@@ -114,7 +100,7 @@ func startEndWorld(t *testing.T) *endWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
@@ -148,7 +134,8 @@ func startEndWorld(t *testing.T) *endWorld {
 		must(0, "verify", lifeName)
 	}
 	addName()
-	l := &lifeWorld{t: t, w: w, svc: svc, socket: socket, browser: browser, blue: portalBlue}
+	l := &lifeWorld{t: t, w: w, svc: svc, browser: browser,
+		admin: func(args ...string) (int, string, string) { return adminSplit(ctx, env, args...) }}
 	l.waitServed()
 	return &endWorld{lifeWorld: l, portalgun: must, addName: addName}
 }
@@ -198,11 +185,10 @@ func (l *lifeWorld) dead(what, token, cookie string) {
 // real commands: `portalgun revoke <name> --links` pushes a raised
 // generation, after which the session's WebSocket ends, its cookie gets
 // 401, the link's token gets the page for a link that cannot be used,
-// `portal-blue link list` shows nothing, and a link made afterwards works.
+// `portalgun link list` shows nothing, and a link made afterwards works.
 // Then `portalgun close` and `open` again with the same values, and
 // verified: the links and sessions made before are dead after the push.
 func TestLinkEndByGrantEndToEnd(t *testing.T) {
-	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	e := startEndWorld(t)
 
 	// a. `revoke --links` on the admin host.
@@ -218,7 +204,7 @@ func TestLinkEndByGrantEndToEnd(t *testing.T) {
 	readEnds(t, ws, 60*time.Second, "the WebSocket after `portalgun revoke --links`")
 	// Proves SPEC §6: after it, the session's cookie gets 401 and the link's token the page for a link that cannot be used.
 	e.dead("revoke --links", unused, cookie)
-	// Proves SPEC §6 and §9: `portal-blue link list` then shows nothing.
+	// Proves SPEC §6 ("Proposed for phase N"): `portalgun link list` then shows nothing.
 	if lines := e.list(); len(lines) != 0 {
 		t.Fatalf("link list after the admin's revocation: %q", lines)
 	}

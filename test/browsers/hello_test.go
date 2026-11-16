@@ -18,7 +18,6 @@ import (
 // service counting that none of the attack's requests arrived. The service
 // behind both names is portal-hello's own handler.
 func TestBrowserHello(t *testing.T) {
-	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	chromium, firefox := findChromium(t), findFirefox(t)
 
 	// Each name leads to a service of its own, as on two real machines'

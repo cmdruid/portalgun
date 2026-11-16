@@ -74,14 +74,23 @@ func (s *keyService) last(t *testing.T) keyHeard {
 	return s.heard[len(s.heard)-1]
 }
 
+// adminSplit runs the admin once with its standard output and standard error
+// apart, and returns the exit code and the two.
+func adminSplit(ctx context.Context, env admin.Env, args ...string) (int, string, string) {
+	var out, errs bytes.Buffer
+	e := env
+	e.Stdin, e.Stdout, e.Stderr = strings.NewReader(""), &out, &errs
+	code := admin.Run(ctx, e, args)
+	return code, out.String(), errs.String()
+}
+
 // Proves SPEC §6 ("Proposed for phase K"): a name of mode key on a Unix
 // socket, end to end, by commands alone. The admin adds a wildcard and a
-// unlisted portal with a route; the name's account makes a key; the key opens the route
+// unlisted portal with a route; the admin makes a key; the key opens the route
 // to the service on the socket and nothing else, every other request gets
 // the one fixed refusal and the service hears nothing of it; revoking one
 // key, and every key, ends them.
 func TestKeyEndToEnd(t *testing.T) {
-	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	me := os.Getuid()
 	if me == 0 {
 		t.Skip("the socket's owner must not be root")
@@ -263,21 +272,26 @@ func TestKeyEndToEnd(t *testing.T) {
 		return resp.StatusCode == http.StatusNotFound
 	})
 
-	// Proves SPEC §6 ("Proposed for phase K"): the name's account makes a key with `key new`: the whole address, key included, is the one line on standard output, its identifier on standard error.
+	// Proves SPEC §6 ("Proposed for phase K"): the admin makes a key with `key new`: the whole address, key included, is the one line on standard output, its identifier on standard error.
 	keyRE := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`)
-	idRE := regexp.MustCompile(`key ([0-9a-f]{32}), expires `)
+	idRE := regexp.MustCompile(`key ([0-9a-f]{32}) of `)
 	newKey := func(payload string) (key, id string) {
 		t.Helper()
-		code, kout, kerr := portalBlue(int64(me), "key", "new", door, "--payload", payload, "--control", socket)
+		code, kout, kerr := adminSplit(ctx, env, "key", "new", door, "--payload", payload)
 		km, im := keyRE.FindStringSubmatch(kout), idRE.FindStringSubmatch(kerr)
 		if code != 0 || km == nil || im == nil {
 			t.Fatalf("key new: exit %d, stdout %q, stderr %q", code, kout, kerr)
 		}
+		// The gateway holds the grant; blue receives it a little later.
+		testutil.Eventually(t, 60*time.Second, "blue to serve the new key", func() bool {
+			resp, _ := get("GET", "https://"+door+"/"+km[1]+"/api/v1/call", nil, "")
+			return resp.StatusCode == http.StatusOK
+		})
 		return km[1], im[1]
 	}
 	key, keyID := newKey("tenant-7")
 	// Proves SPEC §6 ("Proposed for phase K"): `key list` shows the key by its identifier and never its text.
-	code, lout, lerr := portalBlue(int64(me), "key", "list", door, "--control", socket)
+	code, lout, lerr := adminSplit(ctx, env, "key", "list", door)
 	if code != 0 || strings.Count(lout, "\n") != 1 || !strings.Contains(lout, keyID) || strings.Contains(lout, key) || strings.Contains(lerr, key) {
 		t.Fatalf("key list: exit %d, %q, %q", code, lout, lerr)
 	}
@@ -409,13 +423,13 @@ func TestKeyEndToEnd(t *testing.T) {
 	}
 
 	// Proves SPEC §6 ("Proposed for phase K"): `key revoke <portal> <id>` ends that key at once.
-	if code, rout, rerr := portalBlue(int64(me), "key", "revoke", door, keyID, "--control", socket); code != 0 || rout != "revoked 1 key\n" {
+	if code, rout, rerr := adminSplit(ctx, env, "key", "revoke", door, keyID); code != 0 || !strings.Contains(rout, "key "+keyID+" of "+door+" ends when the machine receives the grant") {
 		t.Fatalf("key revoke: exit %d, %q, %q", code, rout, rerr)
 	}
-	before = svc.count()
-	if resp, _ := get("GET", "https://"+door+"/"+key+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusNotFound || svc.count() != before {
-		t.Fatalf("a revoked key: %d, the service heard %d", resp.StatusCode, svc.count()-before)
-	}
+	testutil.Eventually(t, 60*time.Second, "blue to end the revoked key", func() bool {
+		resp, _ := get("GET", "https://"+door+"/"+key+"/api/v1/call", nil, "")
+		return resp.StatusCode == http.StatusNotFound
+	})
 
 	// Proves SPEC §6 ("Proposed for phase K"): [K-22] `portalgun revoke --keys` on the admin, pushed, ends every key of the name.
 	key2, _ := newKey("second")
@@ -431,7 +445,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	if svc.count() != before {
 		t.Fatal("the service heard a request with an ended key")
 	}
-	if code, lout, lerr := portalBlue(int64(me), "key", "list", door, "--control", socket); code != 0 || strings.TrimSpace(lout) != "" {
+	if code, lout, lerr := adminSplit(ctx, env, "key", "list", door); code != 0 || strings.TrimSpace(lout) != "" {
 		t.Fatalf("key list after revoke --all: exit %d, %q, %q", code, lout, lerr)
 	}
 	// Proves AGENTS.md rule 2: blue's log holds neither key.
@@ -468,11 +482,15 @@ func TestKeyEndToEnd(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode == http.StatusNotFound
 	})
-	code, kout, kerr := portalBlue(int64(me), "key", "new", sdoor, "--control", socket)
+	code, kout, kerr := adminSplit(ctx, env, "key", "new", sdoor)
 	km := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`).FindStringSubmatch(kout)
 	if code != 0 || km == nil {
 		t.Fatalf("key new: exit %d, %q, %q", code, kout, kerr)
 	}
+	testutil.Eventually(t, 60*time.Second, "blue to refuse the socket of its own account", func() bool {
+		resp, _ := get("GET", "https://"+sdoor+"/"+km[1]+"/api/v1/call", nil, "")
+		return resp.StatusCode == http.StatusBadGateway
+	})
 	for range 2 {
 		if resp, body := get("GET", "https://"+sdoor+"/"+km[1]+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusBadGateway {
 			t.Fatalf("a socket of blue's own: %d %q", resp.StatusCode, body)

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,7 +21,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/redcmd"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
@@ -30,20 +28,19 @@ import (
 const (
 	lifeName      = "life.example.test"
 	lifeCookie    = "__Host-portalgun.session"
-	lifeMayNot    = "portal-blue: this account may not manage links for that portal\n"
-	lifeNoSuch    = "portal-blue: the portal has no link with that identifier\n"
-	lifeBadOption = "portal-blue: the service refused the options: --ttl and --session at most 7d, --uses at most 10, --idle at most --session, --payload at most 1024 bytes of printable ASCII not beginning or ending with a space\n"
+	lifeNoSuch    = "portalgun: refused: no link of this portal has that identifier\n"
+	lifeBadOption = "portalgun: the link's options are not allowed: ttl and session up to 7 days, uses 1 to 10, idle up to the session\n"
+	lifeBadText   = "portalgun: the payload is at most 128 bytes of printable ASCII, not beginning or ending with a space\n"
 )
 
 // lifeWorld is a running system with one link name, owned by svc, and the
-// commands of the private machine run as an account.
+// admin's commands, with standard output and standard error apart.
 type lifeWorld struct {
 	t       *testing.T
 	w       *world
 	svc     *recordingService
-	socket  string
 	browser *http.Client
-	blue    func(as int64, args ...string) (int, string, string)
+	admin   func(args ...string) (int, string, string)
 }
 
 // startLifeWorld builds the whole system on loopback as an operator would,
@@ -73,21 +70,9 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 		return out.String()
 	}
 
-	var playing atomic.Int64
-	playing.Store(-1)
-	opts := bluecmd.Options{
-		Caller: func(c *net.UnixConn) (control.Caller, bool) {
-			if v := playing.Load(); v >= 0 {
-				return control.Caller{UID: uint32(v)}, true
-			}
-			return control.PeerCaller(c)
-		},
-		ConfirmAfter: quickConfirm,
-	}
-	portalBlue := func(as int64, args ...string) (int, string, string) {
+	opts := bluecmd.Options{ConfirmAfter: quickConfirm}
+	portalBlue := func(args ...string) (int, string, string) {
 		t.Helper()
-		playing.Store(as)
-		defer playing.Store(-1)
 		var out, errs bytes.Buffer
 		code := bluecmd.MainOptions(ctx, opts, args, strings.NewReader(""), &out, &errs)
 		return code, out.String(), errs.String()
@@ -125,7 +110,7 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
@@ -165,7 +150,8 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 		resp.Body.Close()
 		return resp.StatusCode == http.StatusUnauthorized
 	})
-	return &lifeWorld{t: t, w: w, svc: svc, socket: socket, browser: browser, blue: portalBlue}
+	return &lifeWorld{t: t, w: w, svc: svc, browser: browser,
+		admin: func(args ...string) (int, string, string) { return adminSplit(ctx, env, args...) }}
 }
 
 // send makes a request to the link name as a browser would, with a cookie
@@ -200,16 +186,27 @@ func (l *lifeWorld) send(client *http.Client, method, path, body, cookie string)
 	return resp, string(b)
 }
 
-// newLink runs `link new` as svc with args and returns the link's token
-// and identifier.
+// newLink runs `link new` on the admin host with args, waits until blue
+// shows the link's page, and returns the link's token and identifier.
 func (l *lifeWorld) newLink(args ...string) (token, id string) {
 	l.t.Helper()
-	code, out, errs := l.blue(svcUID, append([]string{"link", "new", lifeName, "--control", l.socket}, args...)...)
+	code, out, errs := l.admin(append([]string{"link", "new", lifeName}, args...)...)
 	m := regexp.MustCompile(`^https://` + regexp.QuoteMeta(lifeName) + `/\.portalgun/link\?t=([A-Za-z0-9_-]{43})\n$`).FindStringSubmatch(out)
-	idm := regexp.MustCompile(`^link ([0-9a-f]{32}), expires \S+\n$`).FindStringSubmatch(errs)
+	idm := regexp.MustCompile(`(?m)^link ([0-9a-f]{32}) of \S+ expires \S+, uses \d+, sessions of \S+, idle \S+$`).FindStringSubmatch(errs)
 	if code != 0 || m == nil || idm == nil {
 		l.t.Fatalf("link new %q: exit %d, stdout %q, stderr %q", args, code, out, errs)
 	}
+	// The gateway holds the grant; blue receives it a little later. Opening
+	// a link's page uses nothing.
+	testutil.Eventually(l.t, 60*time.Second, "blue to show the new link's page", func() bool {
+		resp, err := l.browser.Get("https://" + lifeName + "/.portalgun/link?t=" + m[1])
+		if err != nil {
+			l.browser.CloseIdleConnections()
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
 	return m[1], idm[1]
 }
 
@@ -278,20 +275,24 @@ func (l *lifeWorld) openWSAs(cookie string) *websocket.Conn {
 	return ws
 }
 
-// list runs `link list` as svc and returns its lines.
+// list runs `link list` on the admin host and returns its lines for links,
+// without the last line about the machine's report.
 func (l *lifeWorld) list() []string {
 	l.t.Helper()
-	code, out, errs := l.blue(svcUID, "link", "list", lifeName, "--control", l.socket)
+	code, out, errs := l.admin("link", "list", lifeName)
 	if code != 0 || errs != "" {
 		l.t.Fatalf("link list: exit %d, stderr %q", code, errs)
 	}
-	if out == "" {
-		return nil
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		if regexp.MustCompile(`^[0-9a-f]{32} made `).MatchString(line) {
+			lines = append(lines, line)
+		}
 	}
-	return strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	return lines
 }
 
-// Proves SPEC §6 and §9: the life of links by the commands, end to end. A
+// Proves SPEC §6 ("Proposed for phase N"): the life of links by the commands, end to end. A
 // link made with options carries its payload to the service byte for byte,
 // on a request and on a WebSocket's opening request; its two uses make two
 // sessions of one link and a third confirmation is refused; `link list`
@@ -300,7 +301,6 @@ func (l *lifeWorld) list() []string {
 // session and its WebSocket; and the options the service refuses print
 // fixed sentences and make nothing.
 func TestLinkLifeEndToEnd(t *testing.T) {
-	t.Skip("phase N: waits for portalgun key/link (N5c)")
 	hex32 := regexp.MustCompile(`^[0-9a-f]{32}$`)
 	l := startLifeWorld(t)
 	const payload = `{"user":"ada","n":1}`
@@ -309,19 +309,14 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 	token1, link1 := l.newLink("--ttl", "2h", "--uses", "2", "--session", "1h", "--payload", payload)
 	clientA, clientB := l.client(), l.client()
 
-	// Proves SPEC §6 and §9: `link list` shows a link with its uses left and its lifetimes as given.
+	// Proves SPEC §6 ("Proposed for phase N"): `link list` shows a link by its identifier with its uses and its payload as given.
 	cookieA, _, _ := l.confirm(clientA, token1)
 	if cookieA == "" {
 		t.Fatal("the first confirmation was refused")
 	}
 	lines := l.list()
-	if len(lines) != 2 {
+	if len(lines) != 1 || !regexp.MustCompile(`^`+link1+` made \S+ expires \S+ uses 2 left \S+ sessions \S+ listed until \S+ payload `+regexp.QuoteMeta(strconv.Quote(payload))+`$`).MatchString(lines[0]) {
 		t.Fatalf("link list after one use: %q", lines)
-	}
-	f := strings.Split(lines[0], "\t")
-	if len(f) != 6 || f[0] != "link" || f[1] != link1 || f[3] != "uses-left 1" || f[4] != "session 1h" || f[5] != "idle 1h" ||
-		!regexp.MustCompile(`^expires \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`).MatchString(f[2]) {
-		t.Fatalf("the link's line is %q", lines[0])
 	}
 
 	cookieB, _, _ := l.confirm(clientB, token1)
@@ -366,69 +361,34 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 		t.Fatalf("the WebSocket's X-Portalgun-Session %q; want %q", v, seen["A"])
 	}
 
-	// b. The listing shows both sessions with the identifiers the service saw.
-	// Proves SPEC §9: `link list` shows each session with its link's identifier and the session's own, as the service saw them.
-	sessions := map[string]bool{}
-	for _, line := range l.list() {
-		f := strings.Split(line, "\t")
-		switch f[0] {
-		case "link":
-			if f[1] != link1 {
-				t.Fatalf("an unknown link: %q", line)
-			}
-		case "session":
-			if len(f) != 6 || f[2] != "link "+link1 || !strings.HasPrefix(f[3], "made ") || !strings.HasPrefix(f[4], "expires ") || !strings.HasPrefix(f[5], "last ") {
-				t.Fatalf("the session's line is %q", line)
-			}
-			sessions[f[1]] = true
-		default:
-			t.Fatalf("an unknown line: %q", line)
-		}
-	}
-	if len(sessions) != 2 || !sessions[seen["A"]] || !sessions[seen["B"]] {
-		t.Fatalf("the listed sessions %v; the service saw %v", sessions, seen)
-	}
-	// Proves SPEC §6: a bystander's `link list` prints only that it may not.
-	if code, out, errs := l.blue(bystanderUID, "link", "list", lifeName, "--control", l.socket); code != 1 || out != "" || errs != lifeMayNot {
-		t.Fatalf("link list as a bystander: exit %d, %q, %q", code, out, errs)
-	}
-
-	// c. Revoking one link while a WebSocket is open on it, beside another link.
+	// b. Revoking one link while a WebSocket is open on it, beside another link.
 	token2, link2 := l.newLink()
 	cookieC, _, _ := l.confirm(l.client(), token2)
 	if cookieC == "" {
 		t.Fatal("the other link's confirmation was refused")
 	}
-	// Proves SPEC §6: an account that does not own the name is told only that it may not, whether the link exists or not, and nothing is ended.
+	// Proves SPEC §6 ("Proposed for phase N"): an identifier the portal lacks is refused as "no link of this portal has that identifier", and nothing is ended.
 	nothing := strings.Repeat("0", 32)
-	for _, id := range []string{link1, nothing} {
-		if code, out, errs := l.blue(bystanderUID, "link", "revoke", lifeName, id, "--control", l.socket); code != 1 || out != "" || errs != lifeMayNot {
-			t.Fatalf("link revoke %s as a bystander: exit %d, %q, %q", id[:4], code, out, errs)
-		}
-	}
-	if code, out, errs := l.blue(bystanderUID, "link", "revoke", lifeName, "--all", "--control", l.socket); code != 1 || out != "" || errs != lifeMayNot {
-		t.Fatalf("link revoke --all as a bystander: exit %d, %q, %q", code, out, errs)
-	}
-	if resp, _ := l.send(l.client(), "GET", "/page", "", cookieA); resp.StatusCode != http.StatusOK {
-		t.Fatalf("a bystander's revocation ended a session: %d", resp.StatusCode)
-	}
-	// Proves SPEC §6: an identifier the name lacks is "no such link" to its owner.
-	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, nothing, "--control", l.socket); code != 1 || out != "" || errs != lifeNoSuch {
+	if code, out, errs := l.admin("link", "revoke", lifeName, nothing); code != 1 || out != "" || errs != lifeNoSuch {
 		t.Fatalf("link revoke of an unknown link: exit %d, %q, %q", code, out, errs)
 	}
+	if resp, _ := l.send(l.client(), "GET", "/page", "", cookieA); resp.StatusCode != http.StatusOK {
+		t.Fatalf("a refused revocation ended a session: %d", resp.StatusCode)
+	}
 
-	// Proves SPEC §6 and §9: revoking a link ends its sessions and the WebSocket one had open, says how many ended, and leaves another link's session.
-	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, link1, "--control", l.socket); code != 0 || out != "revoked; 2 sessions ended\n" || errs != "" {
+	// Proves SPEC §6 ("Proposed for phase N"): revoking a link ends its sessions and the WebSocket one had open once blue receives the grant, and leaves another link's session.
+	if code, out, errs := l.admin("link", "revoke", lifeName, link1); code != 0 || !strings.Contains(out+errs, "link "+link1+" of "+lifeName+" ends with its sessions when the machine receives the grant") {
 		t.Fatalf("link revoke: exit %d, %q, %q", code, out, errs)
 	}
-	readEnds(t, wsA, 10*time.Second, "the WebSocket of a revoked link's session")
+	readEnds(t, wsA, 60*time.Second, "the WebSocket of a revoked link's session")
 	for name, cookie := range map[string]string{"A": cookieA, "B": cookieB} {
-		if resp, _ := l.send(l.client(), "GET", "/page", "", cookie); resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("session %s after the revocation: %d", name, resp.StatusCode)
-		}
+		testutil.Eventually(t, 60*time.Second, "session "+name+" to end after the revocation", func() bool {
+			resp, _ := l.send(l.client(), "GET", "/page", "", cookie)
+			return resp.StatusCode == http.StatusUnauthorized
+		})
 	}
 	for _, line := range l.list() {
-		if strings.Contains(line, link1) || strings.Contains(line, seen["A"]) || strings.Contains(line, seen["B"]) {
+		if strings.Contains(line, link1) {
 			t.Fatalf("link list still shows the revoked link: %q", line)
 		}
 	}
@@ -439,19 +399,20 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 		t.Fatalf("the other link's X-Portalgun-Link %q", v)
 	}
 
-	// d. --all ends the other link's session too.
-	// Proves SPEC §6 and §9: `link revoke --all` ends every session of the name and says how many.
-	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, "--all", "--control", l.socket); code != 0 || out != "revoked; 1 sessions ended\n" || errs != "" {
+	// c. --all ends the other link's session too.
+	// Proves SPEC §6 ("Proposed for phase N"): `link revoke --all` ends every link and session of the portal once blue receives the grant.
+	if code, out, errs := l.admin("link", "revoke", lifeName, "--all"); code != 0 || !strings.Contains(out+errs, "every link and session of "+lifeName+" ends when the machine receives the grant") {
 		t.Fatalf("link revoke --all: exit %d, %q, %q", code, out, errs)
 	}
-	if resp, _ := l.send(l.client(), "GET", "/page", "", cookieC); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("the other link's session after --all: %d", resp.StatusCode)
-	}
+	testutil.Eventually(t, 60*time.Second, "the other link's session to end after --all", func() bool {
+		resp, _ := l.send(l.client(), "GET", "/page", "", cookieC)
+		return resp.StatusCode == http.StatusUnauthorized
+	})
 	if lines := l.list(); len(lines) != 0 {
 		t.Fatalf("link list after --all: %q", lines)
 	}
 
-	// e. Signing out.
+	// d. Signing out.
 	token3, _ := l.newLink()
 	cookieD, _, _ := l.confirm(l.client(), token3)
 	if cookieD == "" {
@@ -474,21 +435,24 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 	}
 	readEnds(t, wsD, 10*time.Second, "the WebSocket of a session that signed out")
 
-	// f. Options the service refuses make nothing.
+	// e. Options the admin refuses make nothing.
 	before := l.list()
-	for _, args := range [][]string{
-		// Proves SPEC §6: a lifetime over seven days is refused.
-		{"--ttl", "8d"},
-		// Proves SPEC §6: more than ten uses is refused.
-		{"--uses", "11"},
-		// Proves SPEC §6: an idle timeout over the session's lifetime is refused.
-		{"--idle", "2h", "--session", "1h"},
-		// Proves SPEC §6: a payload that ends in a space is refused.
-		{"--payload", "ends in a space "},
+	for _, c := range []struct {
+		args []string
+		text string
+	}{
+		// Proves SPEC §6 ("Proposed for phase N"): a lifetime over seven days is refused.
+		{[]string{"--ttl", "8d"}, lifeBadOption},
+		// Proves SPEC §6 ("Proposed for phase N"): more than ten uses is refused.
+		{[]string{"--uses", "11"}, lifeBadOption},
+		// Proves SPEC §6 ("Proposed for phase N"): an idle timeout over the session's lifetime is refused.
+		{[]string{"--idle", "2h", "--session", "1h"}, lifeBadOption},
+		// Proves SPEC §6 ("Proposed for phase N"): a payload that ends in a space is refused.
+		{[]string{"--payload", "ends in a space "}, lifeBadText},
 	} {
-		code, out, errs := l.blue(svcUID, append([]string{"link", "new", lifeName, "--control", l.socket}, args...)...)
-		if code != 1 || out != "" || errs != lifeBadOption {
-			t.Errorf("link new %q: exit %d, %q, %q", args, code, out, errs)
+		code, out, errs := l.admin(append([]string{"link", "new", lifeName}, c.args...)...)
+		if code != 2 || out != "" || errs != c.text {
+			t.Errorf("link new %q: exit %d, %q, %q", c.args, code, out, errs)
 		}
 	}
 	if after := l.list(); strings.Join(after, "\n") != strings.Join(before, "\n") {

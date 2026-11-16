@@ -21,14 +21,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/admin"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
-	"github.com/cmdruid/portalgun/internal/control"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/redcmd"
 	"github.com/cmdruid/portalgun/internal/testutil"
@@ -174,8 +172,8 @@ type world struct {
 	svc     *service
 	redLog  syncBuffer
 	blueLog syncBuffer
-	// linkNew makes a link on linkGateName as its account, with
-	// `portal-blue link new`; it returns the link's address and identifier.
+	// linkNew makes a link on linkGateName with `portalgun link new`; it
+	// returns the link's address and identifier.
 	linkNew func(t *testing.T) (address, id string)
 }
 
@@ -223,19 +221,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 
 	w := &world{svc: newService()}
 
-	// The control socket's caller is the account the test plays while a
-	// command runs.
-	var playing atomic.Int64
-	playing.Store(-1)
-	opts := bluecmd.Options{
-		Caller: func(c *net.UnixConn) (control.Caller, bool) {
-			if v := playing.Load(); v >= 0 {
-				return control.Caller{UID: uint32(v)}, true
-			}
-			return control.PeerCaller(c)
-		},
-		ConfirmAfter: confirmAfter,
-	}
+	opts := bluecmd.Options{ConfirmAfter: confirmAfter}
 
 	tmp := t.TempDir()
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
@@ -383,22 +369,6 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		addName(siblingName, "--access", "public")
 	}
 
-	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
-	linkIdentifier := regexp.MustCompile(`link ([0-9a-f]{32}), expires `)
-	w.linkNew = func(t *testing.T) (string, string) {
-		t.Helper()
-		playing.Store(svcUID)
-		defer playing.Store(-1)
-		var lout, lerr bytes.Buffer
-		code := bluecmd.MainOptions(ctx, opts, []string{"link", "new", linkName, "--control", socket},
-			strings.NewReader(""), &lout, &lerr)
-		m, id := linkAddress.FindStringSubmatch(lout.String()), linkIdentifier.FindStringSubmatch(lerr.String())
-		if code != 0 || m == nil || id == nil {
-			t.Fatalf("link new: exit %d, stdout %q, stderr %q", code, lout.String(), lerr.String())
-		}
-		return m[1], id[1]
-	}
-
 	roots, err := authority.IssuerRoots()
 	if err != nil {
 		t.Fatal(err)
@@ -411,6 +381,33 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		ForceAttemptHTTP2: true,
 	}}
 	defer client.CloseIdleConnections()
+	// linkNew makes a link on the admin host with `portalgun link new`, and
+	// waits until blue serves its page: the gateway holds the grant at once,
+	// and blue receives it a little later. Opening a link's page uses nothing.
+	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
+	linkIdentifier := regexp.MustCompile(`(?m)^link ([0-9a-f]{32}) of `)
+	w.linkNew = func(t *testing.T) (string, string) {
+		t.Helper()
+		var lout, lerr bytes.Buffer
+		e := env
+		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(""), &lout, &lerr
+		code := admin.Run(ctx, e, []string{"link", "new", linkName})
+		m, id := linkAddress.FindStringSubmatch(lout.String()), linkIdentifier.FindStringSubmatch(lerr.String())
+		if code != 0 || m == nil || id == nil {
+			t.Fatalf("link new: exit %d, stdout %q, stderr %q", code, lout.String(), lerr.String())
+		}
+		testutil.Eventually(t, 60*time.Second, "blue to show the new link's page", func() bool {
+			resp, err := client.Get(m[1])
+			if err != nil {
+				client.CloseIdleConnections()
+				return false
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return resp.StatusCode == 200
+		})
+		return m[1], id[1]
+	}
 	served := func(name, path string, status int) {
 		testutil.Eventually(t, 90*time.Second, name+" to be served", func() bool {
 			stillRunning()
