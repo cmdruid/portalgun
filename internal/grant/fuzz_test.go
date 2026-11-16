@@ -3,6 +3,7 @@ package grant
 import (
 	"bytes"
 	"errors"
+	"path"
 	"strings"
 	"testing"
 
@@ -11,6 +12,36 @@ import (
 
 func refusalKnown(err error) bool {
 	return errors.Is(err, ErrSize) || errors.Is(err, ErrSpelling) || errors.Is(err, ErrFormat) || errors.Is(err, ErrInvalid)
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): a socket path that passes is plain
+// and absolute: it begins with "/", is at most 256 bytes, is its own clean
+// form, has no "." or ".." component, and holds no byte outside the
+// component alphabet but "/".
+func FuzzValidSocketPath(f *testing.F) {
+	for _, s := range []string{"/run/app/app.sock", "/", "", "a/b", "/a/", "//a", "/a/../b", "/a/./b", "/a\x00b",
+		"/" + strings.Repeat("a/", 127) + "a", "/a b", "/@x/+y/_z/-w.sock"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		if !ValidSocketPath(s) {
+			return
+		}
+		if s[0] != '/' || len(s) > MaxSocketPath || path.Clean(s) != s || s == "/" {
+			t.Fatalf("%q passed but is not plain", s)
+		}
+		for _, c := range strings.Split(s[1:], "/") {
+			if c == "" || c == "." || c == ".." {
+				t.Fatalf("%q passed with component %q", s, c)
+			}
+		}
+		for i := 0; i < len(s); i++ {
+			b := s[i]
+			if b != '/' && !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || strings.IndexByte("._-@+", b) >= 0) {
+				t.Fatalf("%q passed with byte %#x", s, b)
+			}
+		}
+	})
 }
 
 func seedFuzz(f *testing.F, valid []byte, esc string) {
@@ -27,7 +58,7 @@ func FuzzParseGrant(f *testing.F) {
 	}
 	seedFuzz(f, valid, "tunnel")
 	keyed := validGrant(f)
-	keyed.Entries[1] = Entry{Kind: KindStatic, Name: "app.example.test", Mode: ModeLinkKey, Socket: "s-1", Generation: 2, KeyGeneration: 3,
+	keyed.Entries[1] = Entry{Kind: KindStatic, Name: "app.example.test", Mode: ModeLinkKey, Socket: "/run/s-1/s-1.sock", Generation: 2, KeyGeneration: 3,
 		Route: &Route{Path: "/a/b", Methods: []string{"GET", "PUT"}, MaxBody: 99}, KeyMaxTTL: 60}
 	keyed.Entries[2] = Entry{Kind: KindFixed, Name: "bbbbbbbbbbbbbbbbbbbbbbbbbb.w.example.test", Mode: ModeKey, Port: 8081, KeyGeneration: 1,
 		Route: &Route{Path: "/", Methods: []string{"POST"}}, Door: true}
@@ -165,6 +196,12 @@ func FuzzParseReport(f *testing.F) {
 		func(r *Report) { r.Served = []Served{} },
 		func(r *Report) { r.Served = nil },
 		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "s-1"} },
+		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/run/s-1/s.sock"} },
+		func(r *Report) {
+			r.Served[0].To = Destination{Kind: DestSocket, Socket: "/run/s-1/s.sock"}
+			r.Served[0].Path, r.Served[0].Connect = WordDirectoryWritable, WordTimedOut
+		},
+		func(r *Report) { r.Served[0].Path, r.Served[0].Connect = WordOK, WordNothingListening },
 		func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 1, Socket: "s"} },
 		func(r *Report) { r.Links[0].Keys = MaxKeysPerName },
 		func(r *Report) { r.Links[0].Keys = MaxKeysPerName + 1 },

@@ -131,7 +131,7 @@ type Entry struct {
 	Account    *Account `json:"account,omitempty"`    // the owner, if the name has one
 	Generation uint64   `json:"generation,omitempty"` // Mode.HasLink: at least 1; otherwise 0
 
-	Socket        string `json:"socket,omitempty"`         // the socket's name: one label; set instead of Port
+	Socket        string `json:"socket,omitempty"`         // the socket's absolute path (ValidSocketPath); set instead of Port
 	KeyGeneration uint64 `json:"key_generation,omitempty"` // at least 1 exactly when Mode.HasKey()
 	Route         *Route `json:"route,omitempty"`          // present exactly when Mode.HasKey()
 	KeyMaxTTL     int64  `json:"key_max_ttl,omitempty"`    // seconds; 0 = none; only when Mode.HasKey()
@@ -213,7 +213,7 @@ type Grant struct {
 //   - A fixed entry needs a Wildcard, and its Name is exactly one label under
 //     "<wildcard>.<zone>".
 //   - A static or fixed entry has a known Mode (open, link, key or
-//     link,key); exactly one of Port (1 to 65535) and Socket (ValidSocketName);
+//     link,key); exactly one of Port (1 to 65535) and Socket (ValidSocketPath);
 //     Generation at least 1 exactly when Mode.HasLink and KeyGeneration at
 //     least 1 exactly when Mode.HasKey; a Route exactly when Mode.HasKey,
 //     whose Path is PlainPath, whose Methods are from DELETE, GET, HEAD,

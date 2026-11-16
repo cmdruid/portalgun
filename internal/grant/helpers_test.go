@@ -31,7 +31,7 @@ func allRules() []string {
 		ruleOtherPush, ruleWildcardNoAcct, ruleWildcardAcctNone, ruleFixedAccount,
 		ruleServedNil, ruleServedMany, ruleServedName, ruleServedDup,
 		ruleServedOrder, ruleDestKind, ruleDestPort, ruleOwnerUID,
-		ruleTooManyNames, ruleDestOne, ruleSocketName, ruleKeyGeneration,
+		ruleTooManyNames, ruleDestOne, ruleSocketPath, ruleServedPath, ruleStateWord, ruleKeyGeneration,
 		ruleRoute, ruleRoutePath, ruleRouteMethods, ruleRouteBody, ruleKeyTTL, ruleDoor,
 		ruleDestSocket, ruleIssuerNoWild, ruleIssuerForm, ruleIssuerDoorsOnly,
 		ruleWildcardNoAcctIssuer, ruleDoorNoAccount, ruleDoorOpen, ruleChosenAccount,

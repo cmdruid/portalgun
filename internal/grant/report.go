@@ -43,14 +43,22 @@ const (
 type Destination struct {
 	Kind   string `json:"kind"`             // DestPort or DestSocket
 	Port   int    `json:"port,omitempty"`   // for DestPort: from 1 to 65535
-	Socket string `json:"socket,omitempty"` // for DestSocket: the socket's name
+	Socket string `json:"socket,omitempty"` // for DestSocket: the socket's path (ValidSocketPath)
 }
 
-// Served is a name blue serves, where it leads and who owns the service.
+// Served is a name blue serves, where it leads and who owns the service,
+// and what blue last found of the way there.
 type Served struct {
 	Name  string      `json:"name"`
 	To    Destination `json:"to"`
 	Owner *uint32     `json:"owner,omitempty"` // the owner's number; absent if the entry has no account
+	// Path is, for a socket, the word of blue's last walk of its path
+	// (PathWord); never set for a port.
+	Path string `json:"path,omitempty"`
+	// Connect is the word of the last connection blue attempted to the
+	// destination since it started (SocketConnectWord for a socket,
+	// PortConnectWord for a port); absent if there was none.
+	Connect string `json:"connect,omitempty"`
 }
 
 // Held identifies a grant or statement a machine holds.
@@ -140,8 +148,10 @@ type Counts struct {
 //   - Served not nil, at most MaxServed, in ascending order of Name with no
 //     Name twice; each Name a valid name; To.Kind is "port" (To.Port from 1 to
 //     65535, no To.Socket) or "socket" (To.Port 0 and To.Socket
-//     ValidSocketName); any other kind is refused; Owner, if present, neither 0
-//     nor 65534.
+//     ValidSocketPath); any other kind is refused; Owner, if present, neither 0
+//     nor 65534; Path only for a socket, and then PathWord; Connect, if
+//     present, SocketConnectWord for a socket and PortConnectWord for a
+//     port.
 func (r *Report) Validate() error {
 	if r == nil {
 		return invalid(ruleNil)

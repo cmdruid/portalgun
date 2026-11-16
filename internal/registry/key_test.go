@@ -13,6 +13,9 @@ import (
 
 var kRoute = &grant.Route{Path: "/api/", Methods: []string{"POST", "GET"}, MaxBody: 1024}
 
+// appSock is the path of a socket the tests' names lead to.
+const appSock = "/run/app/app.sock"
+
 func TestCheckOptions(t *testing.T) {
 	other := &grant.Account{Name: "svc", UID: 1001}
 	rows := []struct {
@@ -29,12 +32,17 @@ func TestCheckOptions(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase K") K-2: no other mode is accepted.
 		{"mode", KindStatic, NameOptions{Mode: "key,link", Port: 80}, false},
 		// Proves SPEC §6 ("Proposed for phase K") K-4: exactly one of a port and a socket.
-		{"socket", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: "app"}, true},
-		{"both", KindStatic, NameOptions{Mode: grant.ModeOpen, Port: 80, Socket: "app"}, false},
+		{"socket", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: appSock}, true},
+		{"both", KindStatic, NameOptions{Mode: grant.ModeOpen, Port: 80, Socket: appSock}, false},
 		{"neither", KindStatic, NameOptions{Mode: grant.ModeOpen}, false},
-		// Proves SPEC §6 ("Proposed for phase K") K-43: a socket's name is one plain label.
-		{"socket path", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: "a/b"}, false},
-		{"socket capitals", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: "App"}, false},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket is a plain absolute path, not a relative one.
+		{"socket relative", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: "a/b"}, false},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket is a path, not a name.
+		{"socket name", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: "app"}, false},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's path has no ".." component.
+		{"socket dot dot", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: "/run/../app.sock"}, false},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's path has no trailing "/".
+		{"socket trailing slash", KindStatic, NameOptions{Mode: grant.ModeOpen, Socket: "/run/app/"}, false},
 		// Proves SPEC §6 ("Proposed for phase K") K-14: a static name that is not open has an account.
 		{"link without account", KindStatic, NameOptions{Mode: grant.ModeLink, Port: 80}, false},
 		{"key without account", KindStatic, NameOptions{Mode: grant.ModeKey, Port: 80, Route: kRoute}, false},
@@ -104,12 +112,12 @@ func TestCheckSharedDest(t *testing.T) {
 func TestAddKeyName(t *testing.T) {
 	r := wildReg(t)
 	// Proves SPEC §6 ("Proposed for phase K") K-9, K-11: a key name has a key generation, its route with the methods ascending, its longest life and its socket.
-	o := NameOptions{Mode: grant.ModeKey, Socket: "app", Account: &wAcct, Route: kRoute, KeyMaxTTL: 7200}
+	o := NameOptions{Mode: grant.ModeKey, Socket: appSock, Account: &wAcct, Route: kRoute, KeyMaxTTL: 7200}
 	if err := r.AddNameWith("k.example.test", "blue1", o, 100); err != nil {
 		t.Fatal(err)
 	}
 	n, err := r.GetName("k.example.test")
-	if err != nil || n.Dest != (Dest{Kind: DestSocket, Value: "app"}) || n.Socket != "app" || n.Port != 0 ||
+	if err != nil || n.Dest != (Dest{Kind: DestSocket, Value: appSock}) || n.Socket != appSock || n.Port != 0 ||
 		n.Generation != 0 || n.KeyGeneration != 100 || n.KeyMaxTTL != 7200 || n.Door ||
 		n.Route == nil || n.Route.Path != "/api/" || strings.Join(n.Route.Methods, ",") != "GET,POST" || n.Route.MaxBody != 1024 {
 		t.Fatalf("%+v %v", n, err)
@@ -166,11 +174,11 @@ func TestAddKeyNameRefusals(t *testing.T) {
 	other := &grant.Account{Name: "other", UID: 1002}
 	add := func(name string, o NameOptions) error { return r.AddNameWith(name+".example.test", "blue1", o, 20) }
 	fix := func(name string, o NameOptions) error { return r.AddFixedWith(name+".apps.example.test", o, 20) }
-	if err := add("a", NameOptions{Mode: grant.ModeKey, Socket: "app", Account: &wAcct, Route: kRoute}); err != nil {
+	if err := add("a", NameOptions{Mode: grant.ModeKey, Socket: appSock, Account: &wAcct, Route: kRoute}); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §6 ("Proposed for phase K") K-17: another account on the same socket, or the same port, is refused.
-	if err := add("b", NameOptions{Mode: grant.ModeKey, Socket: "app", Account: other, Route: kRoute}); !errors.Is(err, ErrInvalid) {
+	if err := add("b", NameOptions{Mode: grant.ModeKey, Socket: appSock, Account: other, Route: kRoute}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("socket: %v", err)
 	}
 	if err := add("p", NameOptions{Mode: grant.ModeLink, Port: 9000, Account: &wAcct}); err != nil {
@@ -184,10 +192,10 @@ func TestAddKeyNameRefusals(t *testing.T) {
 		t.Fatalf("same account, link and key: %v", err)
 	}
 	// Proves SPEC §6 ("Proposed for phase K") K-16: an open name may not lead to a protected name's destination, whichever came first.
-	if err := add("d", NameOptions{Mode: grant.ModeOpen, Socket: "app"}); !errors.Is(err, ErrInvalid) {
+	if err := add("d", NameOptions{Mode: grant.ModeOpen, Socket: appSock}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("static open on protected: %v", err)
 	}
-	if err := fix("d", NameOptions{Mode: grant.ModeOpen, Socket: "app"}); !errors.Is(err, ErrInvalid) {
+	if err := fix("d", NameOptions{Mode: grant.ModeOpen, Socket: appSock}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("fixed open on protected: %v", err)
 	}
 	if err := add("o", NameOptions{Mode: grant.ModeOpen, Port: 9100}); err != nil {
@@ -271,7 +279,7 @@ func TestMigrationFromVersion6KeepsNames(t *testing.T) {
 	if g, err := r.RaiseGeneration("b.example.test", 50); err != nil || g != 50 && g != 5 {
 		t.Fatalf("%d %v", g, err)
 	}
-	if err := r.AddNameWith("k.example.test", "blue1", NameOptions{Mode: grant.ModeKey, Socket: "app", Account: &wAcct, Route: kRoute}, 60); err != nil {
+	if err := r.AddNameWith("k.example.test", "blue1", NameOptions{Mode: grant.ModeKey, Socket: appSock, Account: &wAcct, Route: kRoute}, 60); err != nil {
 		t.Fatal(err)
 	}
 }

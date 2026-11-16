@@ -17,7 +17,8 @@ import (
 // None repeats what the operator typed.
 const (
 	msgNeedOn          = "--on <machine> is required"
-	msgBadTo           = "--to is port:<n> or socket:<name>"
+	msgBadTo           = "--to is port:<n> or socket:<path>"
+	msgBadSocket       = "a socket is named by its plain absolute path, at most 256 bytes"
 	msgBadAccess       = "--access is public, link, key or link+key"
 	msgBadRoute        = "--route is <METHOD>[,<METHOD>...]:<path>, with both the methods and the path"
 	msgRouteNeedsKey   = "--route, --max-body and --key-max-ttl go with an access that has key"
@@ -58,9 +59,9 @@ func accessWord(m grant.Mode) string {
 	return string(m)
 }
 
-// parseTo reads `--to port:<n>` or `--to socket:<name>`: the port, or the
-// socket's name. It reports false for anything else. The registry judges the
-// values.
+// parseTo reads `--to port:<n>` or `--to socket:<path>`: the port, or the
+// socket's absolute path. It reports false for anything else. The path is
+// judged by the caller (grant.ValidSocketPath), the port by the registry.
 func parseTo(to string) (port int, socket string, ok bool) {
 	kind, val, found := strings.Cut(to, ":")
 	switch {
@@ -155,6 +156,9 @@ func parseOpen(rest []string) parsed {
 	port, socket, okTo := parseTo(*to)
 	if !okTo {
 		return usageErr(msgBadTo)
+	}
+	if socket != "" && !grant.ValidSocketPath(socket) {
+		return usageErr(msgBadSocket)
 	}
 	mode, okAccess := accessMode(*access)
 	if !okAccess {

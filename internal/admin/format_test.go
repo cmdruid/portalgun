@@ -55,7 +55,7 @@ func liveShape(t *testing.T) *fixture {
 	f.publishWildcard("apps", "b1")
 	f.res.caa["apps.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
 	f.must(0, "verify", wildName)
-	f.must(0, "open", "--on", "b1", "--to", "socket:svc", "--access", "key", "--route", "GET,POST:/api/")
+	f.must(0, "open", "--on", "b1", "--to", "socket:/run/svc/svc.sock", "--access", "key", "--route", "GET,POST:/api/")
 	f.activeName("shop.example.test", "b1")
 	f.activeProtected("notes.example.test", "b1", "--access", "link", "--to", "port:8081", "--account", "svc:1001")
 	return f

@@ -203,7 +203,7 @@ func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
 	if r := f.run("open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "www.apps"); r.code != 1 || r.err != refused {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	if r := f.run("open", "--on", "b1", "--to", "socket:app", "--access", "link", "--name", "www.apps"); r.code != 1 || r.err != refused {
+	if r := f.run("open", "--on", "b1", "--to", "socket:/run/app/app.sock", "--access", "link", "--name", "www.apps"); r.code != 1 || r.err != refused {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link")

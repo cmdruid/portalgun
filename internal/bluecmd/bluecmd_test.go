@@ -221,7 +221,7 @@ func stubNames() *control.Names {
 		Names: []control.Name{
 			{Name: "app.example.test", Mode: "open", Port: 8080, Served: true, Certificate: control.CertificateValid, Expires: 1_800_518_400},
 			{Name: "wiki.example.test", Mode: "link", Port: 8081, Certificate: control.CertificateNone},
-			{Name: "zdoorzdoorzdoorzdoorzdoorz.example.test", Mode: "link,key", Socket: "hidden", Certificate: control.CertificateNone, Unlisted: true},
+			{Name: "zdoorzdoorzdoorzdoorzdoorz.example.test", Mode: "link,key", Socket: "/run/hidden.sock", Certificate: control.CertificateNone, Unlisted: true},
 		},
 	}
 }
@@ -252,7 +252,7 @@ func TestPortalsPrintsTable(t *testing.T) {
 	flat := strings.Join(strings.Fields(r.stdout), " ")
 	for _, want := range []string{"tunnel up", "serial 7", "PORTAL ACCESS DESTINATION SERVED CERTIFICATE KIND",
 		"app.example.test public 8080 yes valid until 2027-01-21T", "wiki.example.test link 8081 no none",
-		"link+key socket hidden no none unlisted", "wiki.example.test link 8081 no none -"} {
+		"link+key socket /run/hidden.sock no none unlisted", "wiki.example.test link 8081 no none -"} {
 		if !strings.Contains(flat, want) {
 			t.Fatalf("output lacks %q:\n%s", want, r.stdout)
 		}

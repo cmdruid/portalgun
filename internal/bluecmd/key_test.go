@@ -311,10 +311,10 @@ func overviewForNames() blue.Overview {
 		Self:     selfAcct,
 		Names: []blue.NameState{
 			{Name: "a.example.test", Mode: grant.ModeOpen, Port: 8080, Served: true, HasOwner: true, OwnerUID: ownerAcct},
-			{Name: "b.example.test", Mode: grant.ModeKey, Socket: "api", Served: true, HasOwner: true, OwnerUID: ownerAcct},
+			{Name: "b.example.test", Mode: grant.ModeKey, Socket: "/run/api.sock", Served: true, HasOwner: true, OwnerUID: ownerAcct},
 			{Name: "c.example.test", Mode: grant.ModeLinkKey, Port: 8081, HasOwner: true, OwnerUID: ownerAcct},
 			{Name: "d.example.test", Mode: grant.ModeLink, Port: 8082, HasOwner: true, OwnerUID: ownerAcct},
-			{Name: "zdoorzdoorzdoorzdoorzdoorz.example.test", Mode: grant.ModeKey, Socket: "hidden", Door: true, Served: true, HasOwner: true, OwnerUID: ownerAcct},
+			{Name: "zdoorzdoorzdoorzdoorzdoorz.example.test", Mode: grant.ModeKey, Socket: "/run/hidden.sock", Door: true, Served: true, HasOwner: true, OwnerUID: ownerAcct},
 		},
 	}
 }
@@ -374,7 +374,7 @@ func TestPortalsUnlistedAndDestinations(t *testing.T) {
 			t.Errorf("uid %d: %d lines, want %d\n%s", c.uid, lines, want, r.stdout)
 		}
 		flat := strings.Join(strings.Fields(r.stdout), " ")
-		for _, w := range []string{"DESTINATION", "a.example.test public 8080 yes", "b.example.test key socket api yes", "c.example.test link+key 8081 no", "d.example.test link 8082 no"} {
+		for _, w := range []string{"DESTINATION", "a.example.test public 8080 yes", "b.example.test key socket /run/api.sock yes", "c.example.test link+key 8081 no", "d.example.test link 8082 no"} {
 			if !strings.Contains(flat, w) {
 				t.Errorf("uid %d: output lacks %q\n%s", c.uid, w, r.stdout)
 			}

@@ -46,8 +46,8 @@ func commandDocs() []cmdDoc {
 		{"machine wildcard", groupSetUp, "machine wildcard <machine> --label <label>", []string{
 			"machine wildcard <machine> --label <label> [--account <name>:<number>]",
 		}},
-		{"open", groupDaily, "open --on <machine> --to port:<n>|socket:<name> --access <access>", []string{
-			"open --on <machine> --to port:<n>|socket:<name> --access public|link|key|link+key",
+		{"open", groupDaily, "open --on <machine> --to port:<n>|socket:<path> --access <access>", []string{
+			"open --on <machine> --to port:<n>|socket:<path> --access public|link|key|link+key",
 			"    [--name <label>[.<wildcard label>]] [--account <name>:<number>]",
 			"    [--route <METHOD>[,<METHOD>...]:<path>] [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]",
 		}},

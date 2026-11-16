@@ -210,9 +210,18 @@ func (r *Report) validateServed() error {
 			if v.To.Port < 1 || v.To.Port > 65535 || v.To.Socket != "" {
 				return invalid(ruleDestPort)
 			}
+			if v.Path != "" {
+				return invalid(ruleServedPath)
+			}
+			if v.Connect != "" && !PortConnectWord(v.Connect) {
+				return invalid(ruleStateWord)
+			}
 		case DestSocket:
-			if v.To.Port != 0 || !ValidSocketName(v.To.Socket) {
+			if v.To.Port != 0 || !ValidSocketPath(v.To.Socket) {
 				return invalid(ruleDestSocket)
+			}
+			if v.Path != "" && !PathWord(v.Path) || v.Connect != "" && !SocketConnectWord(v.Connect) {
+				return invalid(ruleStateWord)
 			}
 		default:
 			return invalid(ruleDestKind)

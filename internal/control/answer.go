@@ -12,22 +12,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// socketLabel reports whether s is a socket's name: 1 to 63 bytes of
-// lower-case letters, digits and hyphens, not starting or ending with a
-// hyphen.
-func socketLabel(s string) bool {
-	if len(s) < 1 || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
-
 // ErrAnswer is returned for an answer that is too large, or is not in the
 // one spelling Marshal writes, or holds a value Marshal would refuse. It
 // holds no part of the answer.
@@ -71,7 +55,7 @@ type Name struct {
 	// Port is the service's port, 1 to 65535; left out, and 0, when the
 	// service is on a socket.
 	Port int `json:"port,omitempty"`
-	// Socket is the name of the service's socket; left out, and empty, when
+	// Socket is the path of the service's socket; left out, and empty, when
 	// the service is on a port. Exactly one of Port and Socket is set.
 	Socket string `json:"socket,omitempty"`
 	// Served is true if the service serves this name in this version.
@@ -90,9 +74,8 @@ type Name struct {
 // at least 1 and signing and expiry times with the first before the
 // second; Names is not nil and strictly ascending by name; each name is a
 // valid name in its one spelling, Mode is open, link, key or link,key,
-// exactly one of Port (1 to 65535) and Socket (a label of lower-case
-// letters, digits and hyphens, at most 63 bytes, not starting or ending
-// with a hyphen) is set, and Certificate is valid with an expiry time after 0, or none
+// exactly one of Port (1 to 65535) and Socket (grant.ValidSocketPath) is
+// set, and Certificate is valid with an expiry time after 0, or none
 // without one.
 func (n *Names) Validate() error {
 	if n == nil || (n.Tunnel != TunnelUp && n.Tunnel != TunnelDown) || n.Names == nil {
@@ -121,7 +104,7 @@ func (n *Names) Validate() error {
 		if (e.Port != 0) == (e.Socket != "") {
 			return ErrAnswer
 		}
-		if e.Port < 0 || e.Port > 65535 || (e.Socket != "" && !socketLabel(e.Socket)) {
+		if e.Port < 0 || e.Port > 65535 || (e.Socket != "" && !grant.ValidSocketPath(e.Socket)) {
 			return ErrAnswer
 		}
 		switch e.Certificate {

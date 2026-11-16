@@ -234,18 +234,18 @@ func TestListedNameModeAndSocket(t *testing.T) {
 		{"key,link", func(e *Name) { e.Mode = "key,link" }, false},
 		{"empty mode", func(e *Name) { e.Mode = "" }, false},
 		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-43: a name is on a port or on a socket, exactly one.
-		{"socket", func(e *Name) { e.Port, e.Socket = 0, "door-1" }, true},
-		{"both", func(e *Name) { e.Socket = "door" }, false},
+		{"socket", func(e *Name) { e.Port, e.Socket = 0, "/run/door/door.sock" }, true},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket is named by its plain absolute path, not a name.
+		{"socket a name", func(e *Name) { e.Port, e.Socket = 0, "door-1" }, false},
+		{"both", func(e *Name) { e.Socket = "/run/door.sock" }, false},
 		{"neither", func(e *Name) { e.Port = 0 }, false},
-		// Proves SPEC §6 ("Proposed for phase K"), digest rules K-43: a socket is one label of lower-case letters, digits and hyphens, at most 63 bytes.
-		{"socket upper", func(e *Name) { e.Port, e.Socket = 0, "Door" }, false},
-		{"socket dot", func(e *Name) { e.Port, e.Socket = 0, "a.sock" }, false},
-		{"socket slash", func(e *Name) { e.Port, e.Socket = 0, "../x" }, false},
-		{"socket leading hyphen", func(e *Name) { e.Port, e.Socket = 0, "-a" }, false},
-		{"socket trailing hyphen", func(e *Name) { e.Port, e.Socket = 0, "a-" }, false},
-		{"socket 63", func(e *Name) { e.Port, e.Socket = 0, strings.Repeat("a", 63) }, true},
-		{"socket 64", func(e *Name) { e.Port, e.Socket = 0, strings.Repeat("a", 64) }, false},
-		{"socket one", func(e *Name) { e.Port, e.Socket = 0, "a" }, true},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket is a plain absolute path of at most 256 bytes.
+		{"socket relative", func(e *Name) { e.Port, e.Socket = 0, "a.sock" }, false},
+		{"socket dot dot", func(e *Name) { e.Port, e.Socket = 0, "/run/../x" }, false},
+		{"socket trailing slash", func(e *Name) { e.Port, e.Socket = 0, "/run/x/" }, false},
+		{"socket 256", func(e *Name) { e.Port, e.Socket = 0, "/"+strings.Repeat("a/", 127)+"a" }, true},
+		{"socket 257", func(e *Name) { e.Port, e.Socket = 0, "/"+strings.Repeat("a/", 127)+"ab" }, false},
+		{"socket one component", func(e *Name) { e.Port, e.Socket = 0, "/a" }, true},
 		{"port negative", func(e *Name) { e.Port = -1 }, false},
 		{"port large", func(e *Name) { e.Port = 65536 }, false},
 	} {
@@ -263,9 +263,9 @@ func TestListedNameModeAndSocket(t *testing.T) {
 		}
 	}
 	n := sampleNames()
-	n.Names[1].Port, n.Names[1].Socket = 0, "door"
+	n.Names[1].Port, n.Names[1].Socket = 0, "/run/door.sock"
 	b, _ := n.Marshal()
-	if !bytes.Contains(b, []byte(`"mode":"link","socket":"door","served":false`)) {
+	if !bytes.Contains(b, []byte(`"mode":"link","socket":"/run/door.sock","served":false`)) {
 		t.Errorf("socket spelling %s", b)
 	}
 }

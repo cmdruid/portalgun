@@ -50,7 +50,9 @@ const (
 	ruleMode             = "mode is not open, link, key or link,key"
 	rulePort             = "port is not from 1 to 65535"
 	ruleDestOne          = "entry has both a port and a socket"
-	ruleSocketName       = "socket is not one label of lower-case letters, digits and hyphens"
+	ruleSocketPath       = "a socket is a plain absolute path of at most 256 bytes"
+	ruleServedPath       = "a port has no path word"
+	ruleStateWord        = "a state word is not one of the fixed words"
 	ruleKeyGeneration    = "key generation does not fit the mode"
 	ruleRoute            = "route is present only with a key mode, and always with one"
 	ruleRoutePath        = "route path is not a plain path of at most 256 bytes"
@@ -118,6 +120,81 @@ var socketPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // lower-case letters, digits and hyphens, not beginning or ending with a
 // hyphen, at most 63 bytes.
 func ValidSocketName(s string) bool { return socketPattern.MatchString(s) }
+
+// MaxSocketPath is the most bytes a socket's path may hold.
+const MaxSocketPath = 256
+
+// ValidSocketPath reports whether s names a socket by a plain absolute path
+// (SPEC §6, "Proposed for phase N"): it begins with "/", has at most
+// MaxSocketPath bytes, and, split on "/" after the first, every component is
+// 1 to 255 bytes of A-Z, a-z, 0-9, '.', '_', '-', '@' and '+', and none is
+// "." or "..". So there is no empty component, no trailing "/", no "/"
+// alone, and no byte that is not printable ASCII.
+func ValidSocketPath(s string) bool {
+	if len(s) < 2 || len(s) > MaxSocketPath || s[0] != '/' {
+		return false
+	}
+	for c := range strings.SplitSeq(s[1:], "/") {
+		if c == "" || len(c) > 255 || c == "." || c == ".." {
+			return false
+		}
+		for i := 0; i < len(c); i++ {
+			b := c[i]
+			ok := b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
+				b == '.' || b == '_' || b == '-' || b == '@' || b == '+'
+			if !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// The state words of a socket's path, from blue's last walk of it (SPEC §6,
+// "Proposed for phase N", N-25), and of a connection (N-26, N-27). Each is
+// fixed; none repeats a path, a name or a number.
+const (
+	WordOK                = "ok"
+	WordOwnDirectory      = "blue's own directory"
+	WordMissing           = "missing"
+	WordNotReachable      = "not reachable"
+	WordSymlink           = "symbolic link"
+	WordNotDirectory      = "not a directory"
+	WordFailed            = "failed"
+	WordNotSocket         = "not a socket"
+	WordOwnedByRoot       = "owned by root"
+	WordOwnedByBlue       = "owned by portal-blue"
+	WordDirectoryOwner    = "directory owner"
+	WordDirectoryWritable = "directory writable"
+	WordNothingListening  = "nothing listening"
+	WordTimedOut          = "timed out"
+)
+
+// PathWord reports whether w is a word of a socket's walk (N-25).
+func PathWord(w string) bool {
+	switch w {
+	case WordOK, WordOwnDirectory, WordMissing, WordNotReachable, WordSymlink, WordNotDirectory,
+		WordFailed, WordNotSocket, WordOwnedByRoot, WordOwnedByBlue, WordDirectoryOwner, WordDirectoryWritable:
+		return true
+	}
+	return false
+}
+
+// SocketConnectWord reports whether w is a word of a connection to a
+// socket: a walk's word, or one of the connection's own (N-26).
+func SocketConnectWord(w string) bool {
+	return PathWord(w) || w == WordNothingListening || w == WordTimedOut
+}
+
+// PortConnectWord reports whether w is a word of a connection to a port
+// (N-27).
+func PortConnectWord(w string) bool {
+	switch w {
+	case WordOK, WordNothingListening, WordTimedOut, WordFailed:
+		return true
+	}
+	return false
+}
 
 // PlainPath reports whether s is a route path in plainest form: it begins
 // with "/", has at most MaxRoutePath bytes, only bytes 0x21 to 0x7E, none of

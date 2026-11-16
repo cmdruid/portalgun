@@ -137,8 +137,8 @@ func validNamed(e *Entry, format int, wildcard string, zone, wzone names.Name) e
 		if e.Port != 0 {
 			return invalid(ruleDestOne)
 		}
-		if !ValidSocketName(e.Socket) {
-			return invalid(ruleSocketName)
+		if !ValidSocketPath(e.Socket) {
+			return invalid(ruleSocketPath)
 		}
 	} else if e.Port < 1 || e.Port > 65535 {
 		return invalid(rulePort)

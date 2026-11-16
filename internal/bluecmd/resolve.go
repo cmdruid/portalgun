@@ -24,8 +24,8 @@ const maxPortalArgument = 253
 // resolvePortal selects the portal an argument means among list, the
 // portals the service's answer gave this caller and no others (L-22). An
 // exact full name wins. Otherwise the three short forms together must
-// select exactly one: a prefix of the portal's name, the name of the
-// socket it leads to, or the port it leads to. With fullOnly only the
+// select exactly one: a prefix of the portal's name, the end of the path of
+// the socket it leads to (after a "/"), or the port it leads to. With fullOnly only the
 // exact full name counts. It returns the portal's full name and whether a
 // short form was used; ok is false for none and for more than one alike.
 // It is a pure function.
@@ -44,7 +44,7 @@ func resolvePortal(arg string, list []control.Name, fullOnly bool) (full string,
 	var found []string
 	for _, e := range list {
 		if strings.HasPrefix(e.Name, arg) ||
-			(e.Socket != "" && e.Socket == arg) ||
+			(e.Socket != "" && strings.HasSuffix(e.Socket, "/"+arg)) ||
 			(e.Port > 0 && strconv.Itoa(e.Port) == arg) {
 			found = append(found, e.Name)
 		}

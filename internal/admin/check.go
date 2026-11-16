@@ -278,12 +278,19 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 		r.say("%s", line)
 	}
 	// The report was verified and validated: its names are names, its
-	// destinations are ports, its owners are accounts, all in name order.
-	// shown cleans them again, so nothing from the report is printed raw.
+	// destinations are ports or plain paths, its owners are accounts, its
+	// words fixed words, all in name order. shown cleans them again, so
+	// nothing from the report is printed raw.
 	for _, v := range rep.Served {
 		line := fmt.Sprintf("machine %s: serves %s: %s %d", name, shown(v.Name), shown(v.To.Kind), v.To.Port)
 		if v.To.Kind == grant.DestSocket {
 			line = fmt.Sprintf("machine %s: serves %s: socket %s", name, shown(v.Name), shown(v.To.Socket))
+		}
+		if v.Path != "" {
+			line += ", path " + shown(v.Path)
+		}
+		if v.Connect != "" {
+			line += ", last connection " + shown(v.Connect)
 		}
 		if v.Owner != nil {
 			line += fmt.Sprintf(", owner %d", *v.Owner)

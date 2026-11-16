@@ -10,11 +10,11 @@ import (
 
 func resolveList() []control.Name {
 	return []control.Name{
-		{Name: "api.example.test", Mode: control.ModeKey, Socket: "sheepdog", Certificate: control.CertificateNone},
+		{Name: "api.example.test", Mode: control.ModeKey, Socket: "/run/sheepdog/sheepdog", Certificate: control.CertificateNone},
 		{Name: "app.example.test", Mode: control.ModeLinkKey, Port: 8080, Certificate: control.CertificateNone},
 		{Name: "app.example.test.evil", Mode: control.ModeLink, Port: 9090, Certificate: control.CertificateNone},
 		{Name: "wiki.example.test", Mode: control.ModeLink, Port: 8081, Certificate: control.CertificateNone},
-		{Name: "wiki2.example.test", Mode: control.ModeLink, Socket: "wikisock", Certificate: control.CertificateNone},
+		{Name: "wiki2.example.test", Mode: control.ModeLink, Socket: "/run/wikisock", Certificate: control.CertificateNone},
 	}
 }
 
@@ -103,7 +103,7 @@ func resolveStub(t *testing.T, list []control.Name, answer func(control.Request)
 func sortedList() []control.Name {
 	// The answer's names are strictly ascending and valid.
 	return []control.Name{
-		{Name: "api.example.test", Mode: control.ModeKey, Socket: "sheepdog", Certificate: control.CertificateNone},
+		{Name: "api.example.test", Mode: control.ModeKey, Socket: "/run/sheepdog/sheepdog", Certificate: control.CertificateNone},
 		{Name: "app.example.test", Mode: control.ModeLinkKey, Port: 8080, Certificate: control.CertificateNone},
 		{Name: "wiki.example.test", Mode: control.ModeLink, Port: 8081, Certificate: control.CertificateNone},
 	}

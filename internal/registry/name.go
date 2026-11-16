@@ -33,8 +33,8 @@ const (
 	// DestPort is a port on the private machine's loopback address; the
 	// value is the port as decimal text.
 	DestPort DestKind = "port"
-	// DestSocket is a Unix socket in blue's directory of sockets; the value
-	// is the socket's name.
+	// DestSocket is a Unix socket on the private machine; the value is its
+	// absolute path.
 	DestSocket DestKind = "socket"
 	// DestNone is no destination: a wildcard.
 	DestNone DestKind = "none"
@@ -163,7 +163,7 @@ func validAccount(a grant.Account) bool {
 type NameOptions struct {
 	Mode    grant.Mode
 	Port    int    // 1 to 65535, or 0 with Socket
-	Socket  string // a grant.ValidSocketName, or "" with Port
+	Socket  string // a grant.ValidSocketPath, or "" with Port
 	Account *grant.Account
 	// Route is given exactly when Mode has key. Its Methods may be in any
 	// order; they are stored ascending.
@@ -204,7 +204,7 @@ func canonicalRoute(r grant.Route) (grant.Route, bool) {
 // CheckOptions applies the rules of a static or fixed name's own options,
 // which need no zone and no other name (SPEC §6, "Proposed for phase K"): the
 // mode is one of the four; exactly one of a port (1 to 65535) and a socket
-// (grant.ValidSocketName); an account, if given, is valid; a static name that
+// (grant.ValidSocketPath); an account, if given, is valid; a static name that
 // is not open has an account, and a chosen fixed name has none of its own while an unlisted one has its own; a route
 // (plain path, methods, body to grant.MaxRouteBody) exactly when the mode has
 // key; a longest life of a key (0 to grant.MaxKeyTTL) only then; a door only
@@ -221,8 +221,8 @@ func CheckOptions(kind Kind, o NameOptions) error {
 	if o.Socket == "" && (o.Port < 1 || o.Port > 65535) {
 		return invalid("a port is 1 to 65535")
 	}
-	if o.Socket != "" && !grant.ValidSocketName(o.Socket) {
-		return invalid("a socket's name is one label of lower-case letters, digits and hyphens, at most 63 bytes")
+	if o.Socket != "" && !grant.ValidSocketPath(o.Socket) {
+		return invalid("a socket is a plain absolute path of at most 256 bytes")
 	}
 	if o.Account != nil && !validAccount(*o.Account) {
 		return invalid("a name's account is a valid account name, not root or nobody, with a uid that is not 0 or 65534")

@@ -10,7 +10,7 @@ const doorLabel = "abcdefghijklmnopqrstuvwxyz"
 
 // keyEntry is a valid static key-mode entry with a socket.
 func keyEntry(name string) Entry {
-	return Entry{Kind: KindStatic, Name: name, Mode: ModeKey, Socket: "app-sock", KeyGeneration: 1,
+	return Entry{Kind: KindStatic, Name: name, Mode: ModeKey, Socket: "/run/app/app.sock", KeyGeneration: 1,
 		Route: &Route{Path: "/hook", Methods: []string{"GET", "POST"}, MaxBody: 1 << 20}, KeyMaxTTL: 3600}
 }
 
@@ -31,7 +31,7 @@ func TestGrantModesAndDestinationsAccepted(t *testing.T) {
 		for j, socket := range []bool{false, true} {
 			e := Entry{Kind: KindStatic, Name: "m" + string(rune('a'+i)) + string(rune('a'+j)) + ".example.test", Mode: mode, Port: 9000 + i*2 + j}
 			if socket {
-				e.Port, e.Socket = 0, "sock-"+string(rune('a'+i))
+				e.Port, e.Socket = 0, "/run/sock-"+string(rune('a'+i))
 			}
 			if mode.HasLink() {
 				e.Generation = 2
@@ -72,7 +72,7 @@ func TestGrantDoorAndEveryNewField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{`"socket":"app-sock"`, `"key_generation":1`, `"route":{"path":"/hook","methods":["GET","POST"],"max_body":1048576}`, `"key_max_ttl":3600`, `"door":true`} {
+	for _, f := range []string{`"socket":"/run/app/app.sock"`, `"key_generation":1`, `"route":{"path":"/hook","methods":["GET","POST"],"max_body":1048576}`, `"key_max_ttl":3600`, `"door":true`} {
 		if !strings.Contains(string(p), f) {
 			t.Fatalf("payload lacks %s: %s", f, p)
 		}
@@ -106,18 +106,14 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"port and socket", func(g *Grant) { at(g).Port = 80 }, false, ruleDestOne},
 		// Proves SPEC §6 ("Proposed for phase K"): an entry has a port or a socket, never neither.
 		{"neither port nor socket", func(g *Grant) { at(g).Socket = "" }, false, rulePort},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket's name is lower case.
-		{"socket capital", func(g *Grant) { at(g).Socket = "Sock" }, false, ruleSocketName},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket's name is one label, no dot.
-		{"socket dot", func(g *Grant) { at(g).Socket = "a.b" }, false, ruleSocketName},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket's name is not a path.
-		{"socket slash", func(g *Grant) { at(g).Socket = "../x" }, false, ruleSocketName},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket's name does not begin with a hyphen.
-		{"socket leading hyphen", func(g *Grant) { at(g).Socket = "-a" }, false, ruleSocketName},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket's name does not end with a hyphen.
-		{"socket trailing hyphen", func(g *Grant) { at(g).Socket = "a-" }, false, ruleSocketName},
-		// Proves SPEC §6 ("Proposed for phase K"): a socket's name is at most 63 bytes.
-		{"socket 64 bytes", func(g *Grant) { at(g).Socket = strings.Repeat("a", 64) }, false, ruleSocketName},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket is an absolute path, not a name.
+		{"socket name", func(g *Grant) { at(g).Socket = "sock" }, false, ruleSocketPath},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's path has no ".." component.
+		{"socket dot dot", func(g *Grant) { at(g).Socket = "/run/../x" }, false, ruleSocketPath},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's path has no trailing "/".
+		{"socket trailing slash", func(g *Grant) { at(g).Socket = "/run/x/" }, false, ruleSocketPath},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's path is at most 256 bytes.
+		{"socket 257 bytes", func(g *Grant) { at(g).Socket = "/" + strings.Repeat("a/", 127) + "ab" }, false, ruleSocketPath},
 		// Proves SPEC §6 ("Proposed for phase K"): a key entry has a key generation of at least 1.
 		{"key generation 0", func(g *Grant) { at(g).KeyGeneration = 0 }, false, ruleKeyGeneration},
 		// Proves SPEC §6 ("Proposed for phase K"): a name with no key has no key generation.
@@ -197,15 +193,41 @@ func TestPlainPath(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): a socket's name is one label of
-// lower-case letters, digits and hyphens, at most 63 bytes.
-func TestValidSocketName(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase N"): a socket is a plain absolute path
+// of at most 256 bytes: it begins with "/", every component is 1 to 255
+// bytes of A-Z a-z 0-9 . _ - @ +, and none is "." or "..".
+func TestValidSocketPath(t *testing.T) {
+	long := "/" + strings.Repeat("a/", 127) + "a" // 256 bytes
+	if len(long) != MaxSocketPath {
+		t.Fatalf("long path is %d bytes", len(long))
+	}
 	for s, want := range map[string]bool{
-		"a": true, "0": true, "a-b": true, "a--b": true, strings.Repeat("a", 63): true,
-		"": false, "-": false, "a_b": false, "A": false, "a.b": false, strings.Repeat("a", 64): false,
+		"/a": true, "/run/app/app.sock": true, "/a/.hidden": true, "/a/b..c": true, "/x/A-Z_0.9@+": true,
+		long: true, "/" + strings.Repeat("a", 255): true,
+		"":                             false, // empty
+		"/":                            false, // "/" alone
+		"a/b":                          false, // relative
+		"run/x.sock":                   false, // relative
+		"/a/":                          false, // trailing slash
+		"//a":                          false, // empty component
+		"/a//b":                        false, // repeated slash
+		"/a/./b":                       false, // "."
+		"/a/../b":                      false, // ".."
+		"/..":                          false,
+		"/.":                           false,
+		long + "a":                     false, // 257 bytes
+		"/" + strings.Repeat("a", 256): false, // a component of 256 bytes
+		"/a\x00b":                      false, // NUL
+		"/a\nb":                        false, // control byte
+		"/a b":                         false, // space
+		"/a\\b":                        false, // backslash
+		"/a%2fb":                       false, // percent
+		"/caf\xc3\xa9":                 false, // not ASCII
+		"/a:b":                         false,
+		"/a/b\x7f":                     false,
 	} {
-		if ValidSocketName(s) != want {
-			t.Errorf("ValidSocketName(%q) = %v", s, !want)
+		if ValidSocketPath(s) != want {
+			t.Errorf("ValidSocketPath(%q) = %v", s, !want)
 		}
 	}
 }
@@ -218,12 +240,15 @@ func TestReportSocketsAndKeys(t *testing.T) {
 		mutate func(r *Report)
 		rule   string
 	}{
-		{"socket ok", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "s-1"} }, ""},
+		{"socket ok", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/run/s/s.sock"} }, ""},
 		{"keys only", func(r *Report) { r.Links[0] = LinkCount{Name: r.Links[0].Name, Keys: MaxKeysPerName} }, ""},
-		{"socket with port", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 80, Socket: "s"} }, ruleDestSocket},
+		{"socket with port", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Port: 80, Socket: "/s"} }, ruleDestSocket},
 		{"socket empty", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket} }, ruleDestSocket},
-		{"socket bad name", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "S/x"} }, ruleDestSocket},
-		{"port with socket", func(r *Report) { r.Served[0].To.Socket = "s" }, ruleDestPort},
+		// Proves SPEC §6 ("Proposed for phase N"): a served socket is a plain absolute path.
+		{"socket a name", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "s"} }, ruleDestSocket},
+		// Proves SPEC §6 ("Proposed for phase N"): a served socket's path has no "..".
+		{"socket dot dot", func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/a/../s"} }, ruleDestSocket},
+		{"port with socket", func(r *Report) { r.Served[0].To.Socket = "/s" }, ruleDestPort},
 		{"keys 65", func(r *Report) { r.Links[0].Keys = MaxKeysPerName + 1 }, ruleLinkCount},
 		{"keys negative", func(r *Report) { r.Links[0].Keys = -1 }, ruleLinkCount},
 	}

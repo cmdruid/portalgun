@@ -128,3 +128,54 @@ func TestReportServedNullSpelling(t *testing.T) {
 		t.Fatal("null served accepted")
 	}
 }
+
+// The words of a served socket or port (SPEC §6, "Proposed for phase N",
+// N-11): a socket's path word and the last connection's word are from the
+// fixed lists, a port has no path word, and its connection words are a
+// port's.
+func TestReportServedWords(t *testing.T) {
+	sock := func(r *Report) { r.Served[0].To = Destination{Kind: DestSocket, Socket: "/run/s/s.sock"} }
+	rows := []struct {
+		name   string
+		mutate func(r *Report)
+		rule   string // "" when the report is valid
+	}{
+		// Proves SPEC §6 ("Proposed for phase N"): a socket carries its walk's word.
+		{"socket path ok", func(r *Report) { sock(r); r.Served[0].Path = WordOK }, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's walk word may be a refusal's.
+		{"socket path owned by blue", func(r *Report) { sock(r); r.Served[0].Path = WordOwnedByBlue }, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's last connection is a connection's word.
+		{"socket connect nothing listening", func(r *Report) { sock(r); r.Served[0].Connect = WordNothingListening }, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a socket's last connection may be a walk's word.
+		{"socket connect symbolic link", func(r *Report) { sock(r); r.Served[0].Connect = WordSymlink }, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a port's last connection is a port's word.
+		{"port connect timed out", func(r *Report) { r.Served[0].Connect = WordTimedOut }, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a state word is not one of the fixed words.
+		{"socket path free text", func(r *Report) { sock(r); r.Served[0].Path = "fine" }, ruleStateWord},
+		// Proves SPEC §6 ("Proposed for phase N"): a connection's own word is not a walk's.
+		{"socket path nothing listening", func(r *Report) { sock(r); r.Served[0].Path = WordNothingListening }, ruleStateWord},
+		// Proves SPEC §6 ("Proposed for phase N"): a connection word is one of the fixed words.
+		{"socket connect free text", func(r *Report) { sock(r); r.Served[0].Connect = "OK" }, ruleStateWord},
+		// Proves SPEC §6 ("Proposed for phase N"): a port has no path word.
+		{"port with path", func(r *Report) { r.Served[0].Path = WordOK }, ruleServedPath},
+		// Proves SPEC §6 ("Proposed for phase N"): a port's connection word is not a walk's.
+		{"port connect symbolic link", func(r *Report) { r.Served[0].Connect = WordSymlink }, ruleStateWord},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			r := validReport(t)
+			row.mutate(r)
+			if row.rule == "" {
+				p, err := r.Marshal()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ParseReport(p); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			wantRefusal(t, r.Validate(), false, row.rule)
+		})
+	}
+}

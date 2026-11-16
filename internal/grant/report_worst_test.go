@@ -66,7 +66,11 @@ func worstReport(t testing.TB, n int) *Report {
 	for _, name := range worstStatic(n) {
 		r.Certificates = append(r.Certificates, cert(name, false))
 		r.Links = append(r.Links, LinkCount{Name: name, Links: 256, Sessions: 1024, Keys: MaxKeysPerName})
-		r.Served = append(r.Served, Served{Name: name, To: Destination{Kind: DestSocket, Socket: strings.Repeat("s", 63)}, Owner: &owner})
+		// A socket path of MaxSocketPath bytes, and the longest words.
+		sock := "/" + strings.Repeat("s", MaxSocketPath-1)
+		sock = sock[:128] + "/" + sock[129:]
+		r.Served = append(r.Served, Served{Name: name, To: Destination{Kind: DestSocket, Socket: sock}, Owner: &owner,
+			Path: WordOwnDirectory, Connect: WordOwnDirectory})
 	}
 	r.Certificates = append(r.Certificates, cert(worstWildcard()+"."+worstZone(), true))
 	for i := 0; i < 16; i++ {
