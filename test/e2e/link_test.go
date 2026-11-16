@@ -121,7 +121,6 @@ func TestLinkEndToEnd(t *testing.T) {
 	setAccounts := func(s string) { accounts.Store(&s) }
 	setAccounts("root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n" +
 		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n")
-	kernel := &svcKernel{}
 	opts := bluecmd.Options{
 		Caller: func(c *net.UnixConn) (control.Caller, bool) {
 			if v := playing.Load(); v >= 0 {
@@ -130,7 +129,6 @@ func TestLinkEndToEnd(t *testing.T) {
 			return control.PeerCaller(c)
 		},
 		AccountFile:  func() ([]byte, error) { return []byte(*accounts.Load()), nil },
-		PeerOf:       kernel.peerOf,
 		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {

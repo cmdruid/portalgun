@@ -718,14 +718,8 @@ The service creates
 in
 .B /run/portal\-blue\-sockets
 with mode 0660, so that only the name's account and blue can open it.
-Blue checks the file, and asks the kernel which account accepted each
-connection, so the service must accept as the name's account.
-.IP \(bu 3
-A socket\-activated service needs
-.B Accept=no
-in its socket unit: with
-.B Accept=yes
-systemd accepts as root, and blue refuses a connection accepted by root.
+Blue checks the file at each connection: it must be a socket of the name's
+account, in the directory's group, open to its group and closed to others.
 .IP \(bu 3
 A socket's name is public on the machine: every account can read
 the kernel's list of sockets.
@@ -734,8 +728,6 @@ Never use an unlisted portal's label, or anything secret, for it.
 The directory is a small tmpfs mount of its own (1 MB, 1024 files), so that an
 account that fills it does not fill the machine's
 .BR /run .
-Blue raises an alarm when it holds files that are not the sockets of granted
-names.
 .IP \(bu 3
 The kernel must protect links in sticky directories:
 .B fs.protected_symlinks
@@ -858,61 +850,23 @@ and the certificate alarm is raised at once.
 When the grant names another account than before, the certificate in hand
 is served until the newly named account's is obtained, and is never
 renewed under the old one.
-.SH THE OWNER OF A PORT
-A name with an account (a protected name, a name of its own given an
-account, and a fixed name under the wildcard, which is the wildcard
-account's) is served only to that account's service.
-Before blue sends anything on a connection it opened to the name's port, it
-asks the kernel, by netlink, about the socket at the other end of that very
-connection.
-The request goes on only if that socket is established, has been accepted,
-and its owner is the name's account.
-Until the service accepts, blue waits and sends nothing: it asks again after
-a thousandth of a second, doubling to a twentieth, for at most a second.
-The connection itself is given two seconds to open.
+.SH A SERVICE ON A PORT
+Blue connects to
+.B 127.0.0.1
+and the name's port, and forwards what it receives, within two seconds to open
+the connection.
+It asks nothing of who listens there.
 .PP
-Anything else refuses that one request with a fixed answer,
-.B "502 bad gateway" ,
-and closes the connection at once: a connection accepted by another
-account, root included; one the service has already closed; one not
-accepted within the second; and a question the kernel did not answer.
-Blue's log names the reason.
-Nothing is ended or held: the next request is judged again, and a name is
-served as soon as its owner's service accepts.
-An account that binds the port while the owner's service is down receives
-no byte of the name's traffic.
-An open WebSocket or streamed answer was judged when it opened, and is
-closed when a grant changes the name's account, port or access.
-A name with no account is not judged.
-.PP
-Set-ups that are refused, because the account that accepts is not the
-name's account:
-a service that accepts as root and only then gives up its privileges;
-a service behind a local proxy that another account runs, a published
-container port among them;
-a service that asks the kernel not to hand it a connection until data
-arrives
-.RB ( TCP_DEFER_ACCEPT ),
-since blue sends none before it knows.
-The account to name for a destination is the one whose process accepts.
-.PP
-Blue needs no capability for the question, but its unit must allow the
-netlink address family
-.RB ( RestrictAddressFamilies
-with
-.BR AF_NETLINK ).
-On a machine installed before this version, install the new
-.I portal\-blue.service
-from the release (as
-.B install\-blue.sh
-does), then run
-.B "systemctl daemon\-reload"
-and
-.BR "systemctl restart portal\-blue" .
-Under the old unit the kernel cannot be asked: every request to a portal with
-an account is refused and
-.B owner unknown
-is raised.
+Any account on the machine can reach the port directly, without a key or a
+link, and can forge the headers blue sets
+.RB ( X\-Portalgun\-Key ,
+.BR X\-Portalgun\-Payload ,
+.BR X\-Portalgun\-Link ,
+.BR X\-Portalgun\-Session ).
+An account can also take the port while the service is down and then receive
+the requests of visitors, with the key's identifier, the payload and the
+session's identifier.
+Key and link access stop the internet, and only that.
 .SH ALARMS
 A line given to the program of
 .B \-\-alarm
@@ -948,25 +902,17 @@ and port 53 must be open over UDP and TCP.
 Nothing else needs doing; blue tries again by itself.
 .TP
 .B owner taken \fIname
-Another account accepted blue's connection to the port of a name that has
-an owner, and the request was refused.
-The name stays served, and each request whose connection is not its
-owner's is refused.
-Find out who runs the service on the port: it may be another account that
-bound the port while the owner's service was down, or a service that
-accepts as root or behind another account's proxy (see
-.BR "THE OWNER OF A PORT" ).
-Start the owner's service on the port again, or ask the admin for the
-account that really accepts.
+The socket file of a name that has an owner belongs to another account, and
+the request was refused.
+The name stays served, and each request whose socket is not its owner's is
+refused.
+Find out who made the file in the directory of sockets and have the owner's
+service bind its own.
 .TP
 .B owner unknown
-Blue could not ask the kernel whose a connection is, and refused the
-request; or the account file could not be read.
-If it follows an upgrade, the unit does not allow the netlink address
-family: install the new unit, run
-.B "systemctl daemon\-reload"
-and restart the service.
-Otherwise look at
+Blue could not judge the directory of sockets or look at a socket's file, and
+refused the request; or the account file could not be read.
+Look at
 .I /etc/passwd
 and at the service's log.
 .SH FILES

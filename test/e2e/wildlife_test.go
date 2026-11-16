@@ -138,8 +138,6 @@ func startQuietWorld(t *testing.T, static, label, fixed string, lg *blueLog, blu
 	w := startWorld(t, static,
 		withRedConfig(func(c *red.Config) { c.DNSAddr = dnsAddr }),
 		withBlueConfig(func(c *blue.Config) {
-			k := &svcKernel{}
-			c.PeerOf = k.peerOf
 			c.Log = slog.New(lg)
 			blueCfg(c)
 		}))

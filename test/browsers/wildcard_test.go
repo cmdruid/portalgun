@@ -38,7 +38,7 @@ const (
 // the fixed names. The open names lead to the test service on a port of
 // their own, which the static name's port is not; the link name has one
 // more.
-func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *records, k *kernel, gatePort string) {
+func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *records, gatePort string) {
 	t.Helper()
 	gate, err := strconv.Atoi(gatePort)
 	if err != nil {

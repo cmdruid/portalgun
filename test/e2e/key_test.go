@@ -158,12 +158,9 @@ func TestKeyEndToEnd(t *testing.T) {
 			}
 			return control.PeerCaller(c)
 		},
-		AccountFile: func() ([]byte, error) { return []byte(passwd), nil },
-		GroupFile:   func() ([]byte, error) { return []byte(group), nil },
-		SocketDir:   sockDir,
-		// UnixPeerOf is left nil: the real kernel is asked who accepted
-		// the connection, and the service is this process, the test's
-		// account.
+		AccountFile:  func() ([]byte, error) { return []byte(passwd), nil },
+		GroupFile:    func() ([]byte, error) { return []byte(group), nil },
+		SocketDir:    sockDir,
 		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {

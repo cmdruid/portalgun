@@ -100,15 +100,11 @@ func wnGet(t *testing.T, client *http.Client, conn, host, path, cookie string) (
 // reused for it; a grant without a fixed name serves it no more.
 func TestWildcardNamesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
-	// The machine's sockets and accounts, played: the played listener on a
-	// port is the one blue's connection to it reaches.
-	k := &playedKernel{}
-	k.socks.Store(&[]playedSocket{})
+	// The machine's accounts, played.
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n" +
 		"bystander:x:" + strconv.Itoa(bystanderUID) + ":" + strconv.Itoa(bystanderUID) + "::/home/b:/bin/sh\n"
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
 		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
-		c.PeerOf = k.peerOf
 		c.ConfirmAfter = quickConfirm
 	})
 	defer func() {
@@ -142,7 +138,6 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 
 	serial := w.adminNow() + 100
 	w.push(w.wnGrant(serial, fixedPort, wnMore))
-	k.listening(listener("127.0.0.1", fixedPort, svcUID))
 	testutil.Eventually(t, 60*time.Second, "blue to serve the fixed names on the wildcard's certificate", func() bool {
 		s := w.blue.Serving()
 		return slices.Contains(s, mustName(t, wnFixedOpen)) && slices.Contains(s, mustName(t, wnFixedLink)) && slices.Contains(s, mustName(t, wnMore))

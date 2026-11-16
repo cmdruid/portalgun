@@ -114,11 +114,6 @@ func startWildcardWorld(t *testing.T, static, label, fixed, forwardTo string, lg
 		withRedConfig(func(c *red.Config) { c.DNSAddr = dnsAddr }),
 		withBlueConfig(func(c *blue.Config) {
 			c.Log = slog.New(lg)
-			// The fixed name is svc's, and blue judges its owner before it
-			// serves it: the kernel is played (svcKernel) unless blueCfg
-			// plays it otherwise.
-			k := &svcKernel{}
-			c.PeerOf = k.peerOf
 			if blueCfg != nil {
 				blueCfg(c)
 			}

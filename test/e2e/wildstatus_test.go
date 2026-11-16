@@ -24,12 +24,9 @@ import (
 // what the portal serves.
 func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	lg := &blueLog{}
-	k := &playedKernel{}
-	k.socks.Store(&[]playedSocket{})
 	accounts := "root:x:0:0:root:/root:/bin/sh\nsvc:x:" + strconv.Itoa(svcUID) + ":" + strconv.Itoa(svcUID) + "::/home/svc:/bin/sh\n"
 	w, _ := startWildcardWorld(t, wnStatic, wnLabel, wnFixedOpen, "", lg, func(c *blue.Config) {
 		c.AccountFile = func() ([]byte, error) { return []byte(accounts), nil }
-		c.PeerOf = k.peerOf
 		c.ConfirmAfter = quickConfirm
 		// More than a second apart, as blue's reports always are (ten
 		// seconds, unless a test shortens it): a report's time is in whole
@@ -40,7 +37,6 @@ func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	fixedPort := w.service.Listener.Addr().(*net.TCPAddr).Port
 
 	w.push(w.wnGrant(w.adminNow()+100, fixedPort))
-	k.listening(listener("127.0.0.1", fixedPort, svcUID))
 	testutil.Eventually(t, 60*time.Second, "blue to serve the fixed names", func() bool {
 		return len(w.blue.Serving()) > 1
 	})

@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,7 +18,6 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/admin"
-	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/control"
@@ -67,11 +65,7 @@ func (r *keptReceiver) last() []byte {
 // wildcard, of two accounts, end to end by commands. The wildcard is the
 // account w's (svc); one unlisted portal is w's and the other is account
 // x's. Blue runs as the test's own account, which sees every portal, so w
-// and x are played: each portal leads to a port whose accepting process the
-// kernel's stand-in names as the portal's account. (A socket destination
-// cannot be used here: blue checks the socket file's real owner, and the
-// directory of sockets must be blue's own account's, so with one real
-// account a socket portal could only be blue's own.) The machine was paired
+// and x are played: each portal leads to a port of its own. The machine was paired
 // by a program that stated format 1 and has since been upgraded, so the
 // admin learns that it reads format 2 only from a report.
 func TestUnlistedOwnersEndToEnd(t *testing.T) {
@@ -125,19 +119,7 @@ func TestUnlistedOwnersEndToEnd(t *testing.T) {
 			}
 			return control.PeerCaller(c)
 		},
-		AccountFile: func() ([]byte, error) { return []byte(passwd), nil },
-		// The kernel's answer for a port: w's service is w's, x's is x's,
-		// anything else root's.
-		PeerOf: func(local, remote netip.AddrPort) (blue.Peer, error) {
-			var uid uint32
-			switch int(remote.Port()) {
-			case wPort:
-				uid = svcUID
-			case xPort:
-				uid = otherUID
-			}
-			return blue.Peer{State: blue.TCPEstablished, UID: uid, Inode: 1, Src: remote, Dst: local}, nil
-		},
+		AccountFile:  func() ([]byte, error) { return []byte(passwd), nil },
 		ConfirmAfter: quickConfirm,
 	}
 	portalBlue := func(as int64, args ...string) (int, string, string) {

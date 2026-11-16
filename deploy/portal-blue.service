@@ -47,9 +47,7 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
-# AF_NETLINK: blue asks the kernel (NETLINK_SOCK_DIAG) whose process
-# accepted each connection it opens to a port with an owner (SPEC §8).
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallFilter=@system-service
 SystemCallArchitectures=native
 

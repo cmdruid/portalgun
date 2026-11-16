@@ -115,9 +115,7 @@ does not protect symlinks in sticky directories (fs.protected_symlinks is not
 
 If an account fills it, no new socket can be created until root removes the
 junk: as root, `ls -la /run/portal-blue-sockets`, then remove what is not a
-service's socket. `/run` itself is not touched. Blue raises an alarm when it
-sees files in the directory that are not the sockets of granted portals (see
-the log: `journalctl -u portal-blue | grep -i socket`).
+service's socket. `/run` itself is not touched.
 
 The socket group must be a local group, in `/etc/group`, with no member but
 `portal-blue`. Members given by a directory service (LDAP, SSSD) or by a
@@ -147,11 +145,9 @@ Accept=no
 RequiresMountsFor=/run/portal-blue-sockets
 ```
 
-The socket unit must use `Accept=no`. With `Accept=yes` systemd itself, as
-root, accepts each connection, and blue refuses a connection accepted by
-root. The service it starts must `accept` as the name's account (`User=<account>`
-in the service unit): blue asks the kernel which account accepted each
-connection and refuses a service of another.
+Blue looks at the socket's file at each connection: it must be a socket of
+the name's account (`User=<account>` in the service unit), in the directory's
+group, closed to others.
 
 Blue checks `/etc/passwd` and `/etc/group` every 15 seconds and logs its
 verdict: `journalctl -u portal-blue | grep -i socket`. Either "the directory of

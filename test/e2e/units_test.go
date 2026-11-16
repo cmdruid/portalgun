@@ -45,9 +45,9 @@ func TestBlueUnitConfinement(t *testing.T) {
 			t.Errorf("%s=%q (set %d times); want %q once", k, got, len(got), want)
 		}
 	}
-	// Proves SPEC §8 ("Proposed: the owner is checked at every connection"): blue's unit allows the kernel's question, the netlink address family, beside the families it serves and dials with, and nothing more; it needs no capability for it.
-	if got := d["RestrictAddressFamilies"]; len(got) != 1 || got[0] != "AF_INET AF_INET6 AF_UNIX AF_NETLINK" {
-		t.Errorf("RestrictAddressFamilies=%q; want AF_INET AF_INET6 AF_UNIX AF_NETLINK once", got)
+	// Proves SPEC §6 ("Proposed for phase N", N-45): blue's unit allows the address families it serves and dials with, and no netlink family.
+	if got := d["RestrictAddressFamilies"]; len(got) != 1 || got[0] != "AF_INET AF_INET6 AF_UNIX" {
+		t.Errorf("RestrictAddressFamilies=%q; want AF_INET AF_INET6 AF_UNIX once", got)
 	}
 	for _, k := range []string{"ReadWritePaths", "BindPaths", "InaccessiblePaths"} {
 		if len(d[k]) != 0 {
