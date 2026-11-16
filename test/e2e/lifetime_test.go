@@ -224,7 +224,7 @@ func copyDir(t *testing.T, src, dst string) {
 	}
 }
 
-// Proves SPEC §5, §10: a second tunnel from the same key displaces the first; the displaced portal counts it, and portals that displace each other raise the alarm without either giving up.
+// Proves SPEC §5, §10: a second tunnel from the same key displaces the first; the displaced blue counts it, and blues that displace each other raise the alarm without either giving up.
 func TestDisplacement(t *testing.T) {
 	first, second := &alarms{}, &alarms{}
 	w := startWorld(t, "twin.example.test", withBlueConfig(quick(first)))
@@ -265,7 +265,7 @@ func TestDisplacement(t *testing.T) {
 	testutil.Eventually(t, 30*time.Second, "red to hold a tunnel and the first blue to count a displacement", func() bool {
 		return w.red.Connected(w.keys.Portal) && w.blue.Status().Displacements >= 1
 	})
-	// Proves SPEC §5: displaced portals keep trying, so two of them take turns, and the alarm is raised.
+	// Proves SPEC §5: displaced blues keep trying, so two of them take turns, and the alarm is raised.
 	testutil.Eventually(t, 60*time.Second, "an alarm of kind displaced and three displacements in red's notes", func() bool {
 		n, ok := w.red.Note(w.keys.Portal)
 		return ok && n.Displaced >= 3 && first.count("displaced")+second.count("displaced") >= 1

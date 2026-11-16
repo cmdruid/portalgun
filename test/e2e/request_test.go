@@ -119,7 +119,7 @@ func startReqWorld(t *testing.T) *reqWorld {
 		playing.Store(as)
 		defer playing.Store(-1)
 		var out, errs bytes.Buffer
-		code := bluecmd.MainOptions(ctx, opts, append(args, "--socket", socket), strings.NewReader(""), &out, &errs)
+		code := bluecmd.MainOptions(ctx, opts, append(args, "--control", socket), strings.NewReader(""), &out, &errs)
 		return code, out.String(), errs.String()
 	}
 
@@ -128,7 +128,7 @@ func startReqWorld(t *testing.T) *reqWorld {
 	r.port = service.Listener.Addr().(*net.TCPAddr).Port
 	listen := "127.0.0.1:" + strconv.Itoa(tlsPort)
 
-	out := must("red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must("gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var redOut, redErr bytes.Buffer
 	if code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
@@ -148,24 +148,24 @@ func startReqWorld(t *testing.T) *reqWorld {
 		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
-	must("red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
-	invite := strings.TrimSpace(must("red", "show", "red1"))
+	must("gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	invite := strings.TrimSpace(must("gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var pair, errs bytes.Buffer
-	if code := bluecmd.MainOptions(ctx, opts, []string{"init", invite, "--agree-tos", "--state", blueState,
+	if code := bluecmd.MainOptions(ctx, opts, []string{"setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")},
 		strings.NewReader(""), &pair, &errs); code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, errs.String())
+		t.Fatalf("portal-blue setup: exit %d: %s", code, errs.String())
 	}
-	must("blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(pair.String()))
+	must("machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pair.String()))
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -173,8 +173,8 @@ func startReqWorld(t *testing.T) *reqWorld {
 	r.browser = r.w.browser()
 	r.browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	t.Cleanup(r.browser.CloseIdleConnections)
-	r.publish(reqFirst, must("name", "add", reqFirst, "--blue", "private", "--port", strconv.Itoa(r.port), "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID)))
-	must("name", "verify", reqFirst)
+	r.publish(reqFirst, must("open", "--name", "first", "--on", "private", "--to", "port:"+strconv.Itoa(r.port), "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID)))
+	must("verify", reqFirst)
 	r.waitServed(reqFirst)
 	return r
 }
@@ -249,7 +249,7 @@ func (r *reqWorld) taker(port int) (playedSocket, bool) {
 }
 
 // dial plays the kernel taking blue's connection to 127.0.0.1:port, for
-// the check of register and map: the played listener on 127.0.0.1 or
+// the check of ask and map: the played listener on 127.0.0.1 or
 // 0.0.0.0 takes it, and its owner accepts it.
 func (r *reqWorld) dial(_ context.Context, port int) (net.Conn, error) {
 	s, ok := r.taker(port)
@@ -285,12 +285,12 @@ func (r *reqWorld) peerOf(local, remote netip.AddrPort) (blue.Peer, error) {
 	return blue.Peer{State: blue.TCPEstablished, UID: uid, Inode: 1, Src: remote, Dst: local}, nil
 }
 
-// requestList returns the lines `portalgun request list` prints.
+// requestList returns the lines `portalgun requests` prints.
 func (r *reqWorld) requestList() []string {
 	r.t.Helper()
-	code, out, errs := r.admin("request", "list")
+	code, out, errs := r.admin("requests")
 	if code != 0 {
-		r.t.Fatalf("request list: exit %d: %s%s", code, out, errs)
+		r.t.Fatalf("requests: exit %d: %s%s", code, out, errs)
 	}
 	if out == "" {
 		return nil
@@ -298,7 +298,7 @@ func (r *reqWorld) requestList() []string {
 	return strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 }
 
-// waitListed waits until `request list` prints exactly want, in order.
+// waitListed waits until `requests` prints exactly want, in order.
 func (r *reqWorld) waitListed(what string, want ...string) {
 	r.t.Helper()
 	var last []string
@@ -316,19 +316,22 @@ func (r *reqWorld) waitListed(what string, want ...string) {
 	})
 }
 
-// register runs `portal-blue register` as svc for name on port and
+// label is the name's first label, which `portal-blue ask` takes.
+func label(name string) string { l, _, _ := strings.Cut(name, "."); return l }
+
+// register runs `portal-blue ask` as svc for name on port and
 // returns the request's identifier.
 func (r *reqWorld) register(name string, port int, mode string) string {
 	r.t.Helper()
-	code, out, errs := r.blue(svcUID, "register", name, "--port", strconv.Itoa(port), "--mode", mode)
+	code, out, errs := r.blue(svcUID, "ask", "--name", label(name), "--to", "port:"+strconv.Itoa(port), "--access", mode)
 	m := regexp.MustCompile(`^requested ` + regexp.QuoteMeta(name) + `: ([0-9a-f]{32})\n$`).FindStringSubmatch(out)
 	if code != 0 || m == nil || !strings.Contains(errs, "admin must approve") || !strings.Contains(errs, "seven days") {
-		r.t.Fatalf("register %s: exit %d, stdout %q, stderr %q", name, code, out, errs)
+		r.t.Fatalf("ask %s: exit %d, stdout %q, stderr %q", name, code, out, errs)
 	}
 	return m[1]
 }
 
-// refused runs `portal-blue register` as as with args and fails the test
+// refused runs `portal-blue ask` as as with args and fails the test
 // unless it exits 1 with nothing on standard output and stderr on
 // standard error.
 func (r *reqWorld) refused(what string, as int64, stderr string, args ...string) {
@@ -340,24 +343,24 @@ func (r *reqWorld) refused(what string, as int64, stderr string, args ...string)
 
 // The sentences of the refusals, as portal-blue prints them.
 const (
-	reqPortNotYours = "portal-blue: only the account whose service takes connections on that port can ask for a name for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's\n"
-	reqNameTaken    = "portal-blue: that name cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a name the machine already has\n"
-	reqAskedFor     = "portal-blue: that name has already been asked for, and the request is pending\n"
-	reqNoSuch       = "portal-blue: this account has no pending request for that name\n"
+	reqPortNotYours = "portal-blue: only the account whose service takes connections on that port can ask for a portal for it: the socket that takes blue's own connection to 127.0.0.1 on that port must be the account's\n"
+	reqNameTaken    = "portal-blue: that portal cannot be asked for: it must be one label directly under this machine's zone, or for the wildcard's account one label under the wildcard, not reserved, and not a portal the machine already has\n"
+	reqAskedFor     = "portal-blue: that portal has already been asked for, and the request is pending\n"
+	reqNoSuch       = "portal-blue: this account has no pending request for that portal\n"
 )
 
 // Proves SPEC §6 ("A name's account": Asking, Travelling, Approving,
 // Arriving), end to end by the real commands: an account listening on a
-// port asks for a name for it with `portal-blue register`; the request
-// travels in blue's signed report and `portalgun request list` shows it
-// with the account's name and number; `request approve` prints the
+// port asks for a name for it with `portal-blue ask`; the request
+// travels in blue's signed report and `portalgun requests` shows it
+// with the account's name and number; `approve` prints the
 // records; once they are published and verified the push makes the name
-// served, blue drops the request and `request list` shows nothing; the
+// served, blue drops the request and `requests` shows nothing; the
 // account makes a link and it reaches the service with the three headers.
 // And the refusals: a port another account listens on, a port nobody
 // listens on, a name already served, a second request for a name, and a
-// bystander's withdrawal of another's request. `request dismiss` hides a
-// request that `register --cancel` then withdraws.
+// bystander's withdrawal of another's request. `dismiss` hides a
+// request that `ask --cancel` then withdraws.
 func TestRequestEndToEnd(t *testing.T) {
 	r := startReqWorld(t)
 	other := r.port + 1
@@ -369,44 +372,44 @@ func TestRequestEndToEnd(t *testing.T) {
 
 	// Refusals before the request.
 	// Proves SPEC §6: a port another account listens on is refused, and the command says who may ask.
-	r.refused("a port another account listens on", svcUID, reqPortNotYours, "register", reqName, "--port", strconv.Itoa(other), "--mode", "link")
+	r.refused("a port another account listens on", svcUID, reqPortNotYours, "ask", "--name", label(reqName), "--to", "port:"+strconv.Itoa(other), "--access", "link")
 	// Proves SPEC §6: a port nobody listens on is refused.
-	r.refused("a port nobody listens on", svcUID, reqPortNotYours, "register", reqName, "--port", nobody, "--mode", "link")
+	r.refused("a port nobody listens on", svcUID, reqPortNotYours, "ask", "--name", label(reqName), "--to", "port:"+nobody, "--access", "link")
 	// Proves SPEC §6: a name already served is refused.
-	r.refused("a name already served", svcUID, reqNameTaken, "register", reqFirst, "--port", strconv.Itoa(r.port), "--mode", "link")
+	r.refused("a name already served", svcUID, reqNameTaken, "ask", "--name", label(reqFirst), "--to", "port:"+strconv.Itoa(r.port), "--access", "link")
 
 	// a. Asking.
 	id := r.register(reqName, r.port, "link")
 	// Proves SPEC §6: a second request for the same name is refused, by the asker or another account.
-	r.refused("a second request", svcUID, reqAskedFor, "register", reqName, "--port", strconv.Itoa(r.port), "--mode", "open")
-	r.refused("a second request by another", bystanderUID, reqAskedFor, "register", reqName, "--port", strconv.Itoa(other), "--mode", "open")
+	r.refused("a second request", svcUID, reqAskedFor, "ask", "--name", label(reqName), "--to", "port:"+strconv.Itoa(r.port), "--access", "public")
+	r.refused("a second request by another", bystanderUID, reqAskedFor, "ask", "--name", label(reqName), "--to", "port:"+strconv.Itoa(other), "--access", "public")
 	// Proves SPEC §6: a bystander cannot withdraw another account's request, and learns nothing of it.
-	r.refused("a bystander's withdrawal", bystanderUID, reqNoSuch, "register", "--cancel", reqName)
+	r.refused("a bystander's withdrawal", bystanderUID, reqNoSuch, "ask", "--cancel", label(reqName))
 
 	// b. Travelling: the request in blue's signed report, as the admin reads it.
-	// Proves SPEC §6 and §9: `request list` shows the request with its name, port, mode and the account's name and number.
-	r.waitListed("the request listed", `^private\t`+id+`\t`+regexp.QuoteMeta(reqName)+`\t`+strconv.Itoa(r.port)+`\tlink\tsvc:`+strconv.Itoa(svcUID)+`\tmade \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`)
+	// Proves SPEC §6 and §9: `requests` shows the request with its name, port, mode and the account's name and number.
+	r.waitListed("the request listed", `^private/`+id[:8]+`\t`+regexp.QuoteMeta(reqName)+`\t`+strconv.Itoa(r.port)+`\tlink\tsvc:`+strconv.Itoa(svcUID)+`\tmade \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`)
 
 	// c. Approving.
-	code, out, errs := r.admin("request", "approve", "private", id)
-	// Proves SPEC §6: `request approve` prints the records of the name, as `name add` does.
-	if code != 0 || !strings.Contains(out, reqName+". CAA 0 issue ") || !strings.Contains(out, "The name is pending until `portalgun name verify` finds them.") {
-		t.Fatalf("request approve: exit %d:\n%s%s", code, out, errs)
+	code, out, errs := r.admin("approve", "private/"+id, "--yes")
+	// Proves SPEC §6: `approve` prints the records of the name, as `open` does.
+	if code != 0 || !strings.Contains(out, reqName+". CAA 0 issue ") || !strings.Contains(out, "The portal is pending until `portalgun verify` finds them.") {
+		t.Fatalf("approve: exit %d:\n%s%s", code, out, errs)
 	}
 	r.publish(reqName, out)
-	if code, out, errs := r.admin("name", "verify", reqName); code != 0 {
-		t.Fatalf("name verify: exit %d:\n%s%s", code, out, errs)
+	if code, out, errs := r.admin("verify", reqName); code != 0 {
+		t.Fatalf("verify: exit %d:\n%s%s", code, out, errs)
 	}
 
 	// d. Arriving.
 	r.waitServed(reqName)
-	// Proves SPEC §6: blue serves the name and has dropped the request; `request list` shows nothing.
+	// Proves SPEC §6: blue serves the name and has dropped the request; `requests` shows nothing.
 	r.waitListed("the request gone from the list")
-	if code, out, _ := r.blue(svcUID, "names"); code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(reqName)+`\s+link\s+`+strconv.Itoa(r.port)+`\s+yes\s`).MatchString(out) {
-		t.Fatalf("portal-blue names: exit %d:\n%s", code, out)
+	if code, out, _ := r.blue(svcUID, "portals"); code != 0 || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(reqName)+`\s+link\s+`+strconv.Itoa(r.port)+`\s+yes\s`).MatchString(out) {
+		t.Fatalf("portal-blue portals: exit %d:\n%s", code, out)
 	}
 	// Proves SPEC §6: a name now served cannot be asked for again.
-	r.refused("the served name asked for", svcUID, reqNameTaken, "register", reqName, "--port", strconv.Itoa(r.port), "--mode", "link")
+	r.refused("the served name asked for", svcUID, reqNameTaken, "ask", "--name", label(reqName), "--to", "port:"+strconv.Itoa(r.port), "--access", "link")
 
 	// e. The account makes a link, and it works through to the service.
 	code, out, errs = r.blue(svcUID, "link", "new", reqName, "--payload", "from-a-request")
@@ -432,29 +435,29 @@ func TestRequestEndToEnd(t *testing.T) {
 		t.Fatalf("X-Portalgun-Session %q", v)
 	}
 
-	// f. A request dismissed by the admin and withdrawn by its account.
-	id2 := r.register(reqSecond, r.port, "open")
-	r.waitListed("the second request listed", `^private\t`+id2+`\t`+regexp.QuoteMeta(reqSecond)+`\t`)
-	// Proves SPEC §6 and §9: `request dismiss` hides the request from `request list`.
-	if code, out, errs := r.admin("request", "dismiss", "private", id2); code != 0 || out != "request "+id2+" dismissed\n" {
-		t.Fatalf("request dismiss: exit %d, %q, %q", code, out, errs)
+	// f. A dismissed by the admin and withdrawn by its account.
+	id2 := r.register(reqSecond, r.port, "public")
+	r.waitListed("the second request listed", `^private/`+id2[:8]+`\t`+regexp.QuoteMeta(reqSecond)+`\t`)
+	// Proves SPEC §6 and §9: `dismiss` hides the request from `requests`.
+	if code, out, errs := r.admin("dismiss", "private/"+id2); code != 0 || out != "request "+id2+" dismissed\n" {
+		t.Fatalf("dismiss: exit %d, %q, %q", code, out, errs)
 	}
 	if lines := r.requestList(); len(lines) != 0 {
-		t.Fatalf("request list after the dismissal: %q", lines)
+		t.Fatalf("requests after the dismissal: %q", lines)
 	}
-	// Proves SPEC §6: the account withdraws its request with `register --cancel`.
-	if code, out, errs := r.blue(svcUID, "register", "--cancel", reqSecond); code != 0 || out != "request for "+reqSecond+" withdrawn\n" || errs != "" {
-		t.Fatalf("register --cancel: exit %d, %q, %q", code, out, errs)
+	// Proves SPEC §6: the account withdraws its request with `ask --cancel`.
+	if code, out, errs := r.blue(svcUID, "ask", "--cancel", label(reqSecond)); code != 0 || out != "request for "+reqSecond+" withdrawn\n" || errs != "" {
+		t.Fatalf("ask --cancel: exit %d, %q, %q", code, out, errs)
 	}
 	// Proves SPEC §6: a withdrawn name can be asked for again, under a new identifier.
-	id3 := r.register(reqSecond, r.port, "open")
+	id3 := r.register(reqSecond, r.port, "public")
 	if id3 == id2 {
 		t.Fatal("an identifier was used twice")
 	}
 	// The report that shows the new request was made after the withdrawal.
-	r.waitListed("the new request listed", `^private\t`+id3+`\t`+regexp.QuoteMeta(reqSecond)+`\t`)
+	r.waitListed("the new request listed", `^private/`+id3[:8]+`\t`+regexp.QuoteMeta(reqSecond)+`\t`)
 	// Proves SPEC §6: once withdrawn, the newest report no longer holds the request, and the admin cannot approve it.
-	if code, out, errs := r.admin("request", "approve", "private", id2); code != 1 || !strings.Contains(out+errs, "no such request") {
+	if code, out, errs := r.admin("approve", "private/"+id2, "--yes"); code != 1 || !strings.Contains(out+errs, "no such request") {
 		t.Fatalf("approving a withdrawn request: exit %d, %q, %q", code, out, errs)
 	}
 }

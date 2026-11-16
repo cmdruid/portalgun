@@ -147,7 +147,7 @@ func TestWildcardAddMoreRandomNames(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: each refusal of `name add` for a wildcard or a name under one has its fixed sentence and its exit status, and changes nothing.
+// Proves SPEC §8: each refusal of `machine wildcard` or `open --name` under a wildcard has its fixed sentence and its exit status, and changes nothing.
 func TestWildcardAddRefusals(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "open", "--on", "b2", "--to", "port:5005", "--access", "public", "--name", "shop")
@@ -380,7 +380,7 @@ func TestWildcardGrantAndActivation(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: name rm takes a random name in full, a fixed name by its name, and a wildcard with everything under it, which holds the label back as a static name is held back and narrows it to the machine that held it.
+// Proves SPEC §8: close takes a random name in full, a fixed name by its name, and a wildcard with everything under it, which holds the label back as a static name is held back and narrows it to the machine that held it.
 func TestWildcardRemoval(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001", "--random", "2", "--ports", "5000-5009")
@@ -459,7 +459,7 @@ func TestWildcardRemoval(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8: request approve of a name under the machine's wildcard works only for the wildcard's account, then does what name add does for a fixed name, and the name is active at once; another account's request is not valid.
+// Proves SPEC §8: approve of a name under the machine's wildcard works only for the wildcard's account, then does what open does for a fixed name, and the name is active at once; another account's request is not valid.
 func TestRequestUnderWildcard(t *testing.T) {
 	w := newWorld(t)
 	w.must(0, "machine", "wildcard", "b1", "--label", "apps", "--account", "svc:1001")

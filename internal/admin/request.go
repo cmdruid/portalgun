@@ -528,7 +528,7 @@ func (r *runner) cmdDismiss(blue, id string) int {
 	if err := r.reg.DismissRequest(blue, q.ID, r.now()); err != nil {
 		return r.regErr(err)
 	}
-	r.logAction("request dismiss " + blue + " " + q.ID)
+	r.logAction("dismiss " + blue + "/" + q.ID)
 	r.say("request %s dismissed", q.ID)
 	return code
 }

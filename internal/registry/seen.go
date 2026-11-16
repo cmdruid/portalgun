@@ -18,9 +18,9 @@ const (
 	// RequestUnseen: the registry has no memory of the identifier.
 	RequestUnseen RequestMemory = iota
 	// RequestSeen: the identifier was acted on with this very content, but
-	// never shown by `request list`.
+	// never shown by `requests`.
 	RequestSeen
-	// RequestListed: the identifier was shown by `request list` with this very
+	// RequestListed: the identifier was shown by `requests` with this very
 	// content.
 	RequestListed
 	// RequestOther: the identifier was seen with other content.
@@ -92,7 +92,7 @@ func (r *Registry) RecallRequest(blue string, q grant.Request) (RequestMemory, e
 }
 
 // RememberRequest records, at time at, that the admin has seen request q of
-// blue blue, and with listed that `request list` showed it. The first
+// blue blue, and with listed that `requests` showed it. The first
 // content seen for an identifier is the one kept: a request whose identifier
 // is remembered with other content changes nothing and gives RequestOther.
 // It returns what is remembered after the call. ErrNotFound if the blue

@@ -30,8 +30,8 @@ import (
 const (
 	lifeName      = "life.example.test"
 	lifeCookie    = "__Host-portalgun.session"
-	lifeMayNot    = "portal-blue: this account may not manage links for that name\n"
-	lifeNoSuch    = "portal-blue: the name has no link with that identifier\n"
+	lifeMayNot    = "portal-blue: this account may not manage links for that portal\n"
+	lifeNoSuch    = "portal-blue: the portal has no link with that identifier\n"
 	lifeBadOption = "portal-blue: the service refused the options: --ttl and --session at most 7d, --uses at most 10, --idle at most --session, --payload at most 1024 bytes of printable ASCII not beginning or ending with a space\n"
 )
 
@@ -105,7 +105,7 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 	port := strconv.Itoa(service.Listener.Addr().(*net.TCPAddr).Port)
 	listen := "127.0.0.1:" + strconv.Itoa(tlsPort)
 
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var redOut, redErr bytes.Buffer
 	if code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
@@ -125,27 +125,27 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
-	must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
-	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	invite := strings.TrimSpace(must(0, "gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue(-1, "init", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue(-1, "setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, errs)
+		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(pair))
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pair))
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
-	out = must(0, "name", "add", lifeName, "--blue", "private", "--port", port, "--mode", "link", "--account", "svc:"+strconv.Itoa(svcUID))
+	out = must(0, "open", "--name", "life", "--on", "private", "--to", "port:"+port, "--access", "link", "--account", "svc:"+strconv.Itoa(svcUID))
 	prefix, value := lifeName+". CAA 0 issue ", ""
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, prefix) {
@@ -153,10 +153,10 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 		}
 	}
 	if value == "" {
-		t.Fatalf("name add printed no CAA record:\n%s", out)
+		t.Fatalf("open printed no CAA record:\n%s", out)
 	}
 	dns.publish(lifeName, value)
-	must(0, "name", "verify", lifeName)
+	must(0, "verify", lifeName)
 
 	w := &world{t: t}
 	browser := w.browser()
@@ -210,7 +210,7 @@ func (l *lifeWorld) send(client *http.Client, method, path, body, cookie string)
 // and identifier.
 func (l *lifeWorld) newLink(args ...string) (token, id string) {
 	l.t.Helper()
-	code, out, errs := l.blue(svcUID, append([]string{"link", "new", lifeName, "--socket", l.socket}, args...)...)
+	code, out, errs := l.blue(svcUID, append([]string{"link", "new", lifeName, "--control", l.socket}, args...)...)
 	m := regexp.MustCompile(`^https://` + regexp.QuoteMeta(lifeName) + `/\.portalgun/link\?t=([A-Za-z0-9_-]{43})\n$`).FindStringSubmatch(out)
 	idm := regexp.MustCompile(`^link ([0-9a-f]{32}), expires \S+\n$`).FindStringSubmatch(errs)
 	if code != 0 || m == nil || idm == nil {
@@ -287,7 +287,7 @@ func (l *lifeWorld) openWSAs(cookie string) *websocket.Conn {
 // list runs `link list` as svc and returns its lines.
 func (l *lifeWorld) list() []string {
 	l.t.Helper()
-	code, out, errs := l.blue(svcUID, "link", "list", lifeName, "--socket", l.socket)
+	code, out, errs := l.blue(svcUID, "link", "list", lifeName, "--control", l.socket)
 	if code != 0 || errs != "" {
 		l.t.Fatalf("link list: exit %d, stderr %q", code, errs)
 	}
@@ -394,7 +394,7 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 		t.Fatalf("the listed sessions %v; the service saw %v", sessions, seen)
 	}
 	// Proves SPEC §6: a bystander's `link list` prints only that it may not.
-	if code, out, errs := l.blue(bystanderUID, "link", "list", lifeName, "--socket", l.socket); code != 1 || out != "" || errs != lifeMayNot {
+	if code, out, errs := l.blue(bystanderUID, "link", "list", lifeName, "--control", l.socket); code != 1 || out != "" || errs != lifeMayNot {
 		t.Fatalf("link list as a bystander: exit %d, %q, %q", code, out, errs)
 	}
 
@@ -407,23 +407,23 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 	// Proves SPEC §6: an account that does not own the name is told only that it may not, whether the link exists or not, and nothing is ended.
 	nothing := strings.Repeat("0", 32)
 	for _, id := range []string{link1, nothing} {
-		if code, out, errs := l.blue(bystanderUID, "link", "revoke", lifeName, id, "--socket", l.socket); code != 1 || out != "" || errs != lifeMayNot {
+		if code, out, errs := l.blue(bystanderUID, "link", "revoke", lifeName, id, "--control", l.socket); code != 1 || out != "" || errs != lifeMayNot {
 			t.Fatalf("link revoke %s as a bystander: exit %d, %q, %q", id[:4], code, out, errs)
 		}
 	}
-	if code, out, errs := l.blue(bystanderUID, "link", "revoke", lifeName, "--all", "--socket", l.socket); code != 1 || out != "" || errs != lifeMayNot {
+	if code, out, errs := l.blue(bystanderUID, "link", "revoke", lifeName, "--all", "--control", l.socket); code != 1 || out != "" || errs != lifeMayNot {
 		t.Fatalf("link revoke --all as a bystander: exit %d, %q, %q", code, out, errs)
 	}
 	if resp, _ := l.send(l.client(), "GET", "/page", "", cookieA); resp.StatusCode != http.StatusOK {
 		t.Fatalf("a bystander's revocation ended a session: %d", resp.StatusCode)
 	}
 	// Proves SPEC §6: an identifier the name lacks is "no such link" to its owner.
-	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, nothing, "--socket", l.socket); code != 1 || out != "" || errs != lifeNoSuch {
+	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, nothing, "--control", l.socket); code != 1 || out != "" || errs != lifeNoSuch {
 		t.Fatalf("link revoke of an unknown link: exit %d, %q, %q", code, out, errs)
 	}
 
 	// Proves SPEC §6 and §9: revoking a link ends its sessions and the WebSocket one had open, says how many ended, and leaves another link's session.
-	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, link1, "--socket", l.socket); code != 0 || out != "revoked; 2 sessions ended\n" || errs != "" {
+	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, link1, "--control", l.socket); code != 0 || out != "revoked; 2 sessions ended\n" || errs != "" {
 		t.Fatalf("link revoke: exit %d, %q, %q", code, out, errs)
 	}
 	readEnds(t, wsA, 10*time.Second, "the WebSocket of a revoked link's session")
@@ -446,7 +446,7 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 
 	// d. --all ends the other link's session too.
 	// Proves SPEC §6 and §9: `link revoke --all` ends every session of the name and says how many.
-	if code, out, errs := l.blue(svcUID, "link", "revoke", "--all", lifeName, "--socket", l.socket); code != 0 || out != "revoked; 1 sessions ended\n" || errs != "" {
+	if code, out, errs := l.blue(svcUID, "link", "revoke", lifeName, "--all", "--control", l.socket); code != 0 || out != "revoked; 1 sessions ended\n" || errs != "" {
 		t.Fatalf("link revoke --all: exit %d, %q, %q", code, out, errs)
 	}
 	if resp, _ := l.send(l.client(), "GET", "/page", "", cookieC); resp.StatusCode != http.StatusUnauthorized {
@@ -491,7 +491,7 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 		// Proves SPEC §6: a payload that ends in a space is refused.
 		{"--payload", "ends in a space "},
 	} {
-		code, out, errs := l.blue(svcUID, append([]string{"link", "new", lifeName, "--socket", l.socket}, args...)...)
+		code, out, errs := l.blue(svcUID, append([]string{"link", "new", lifeName, "--control", l.socket}, args...)...)
 		if code != 1 || out != "" || errs != lifeBadOption {
 			t.Errorf("link new %q: exit %d, %q, %q", args, code, out, errs)
 		}

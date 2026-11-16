@@ -70,7 +70,7 @@ func (f *fixture) portalsInRed() []string {
 // explained reports whether out tells the operator what a push refused
 // "held-differs" means, and how to take the host over.
 func explained(out string) bool {
-	return strings.Contains(out, "gateway r1: pending (red refused the file: held-differs)") &&
+	return strings.Contains(out, "gateway r1: pending (the gateway refused the file: held-differs)") &&
 		strings.Contains(out, "this is what a registry restored from a backup looks like, or a public host that was set up again by other means") &&
 		strings.Contains(out, "`portalgun push --take-over r1` pushes regardless")
 }
@@ -115,7 +115,7 @@ func TestRestoredRegistryCannotPush(t *testing.T) {
 		}
 	})
 	// Proves SPEC §10: `check` reports a push refused held-differs by its word, like any refused push.
-	if c := restored.run("check"); !strings.Contains(c.out, "red r1: the last push was refused, reported [held-differs]") {
+	if c := restored.run("check"); !strings.Contains(c.out, "gateway r1: the last push was refused, reported [held-differs]") {
 		t.Fatalf("check from the backup: exit %d\n%s%s", c.code, c.out, c.err)
 	}
 
@@ -206,7 +206,7 @@ func TestLostAnswerIsSentAgain(t *testing.T) {
 	f.tr.inner = loseAnswer{f.red}
 	f.clk.Advance(time.Minute)
 	text, _ := f.pairString()
-	if r := f.run("machine", "add", "b", "--gateway", "r1", "--pair", text); r.code != exitPending || !strings.Contains(r.out, "red could not be reached") {
+	if r := f.run("machine", "add", "b", "--gateway", "r1", "--pair", text); r.code != exitPending || !strings.Contains(r.out, "the gateway could not be reached") {
 		t.Fatalf("the lost push: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	// Red took it: it holds b, though the admin does not know.
@@ -283,7 +283,7 @@ func TestFreshRegistryOnUsedRed(t *testing.T) {
 	f.clk.Advance(time.Minute)
 	r := fresh.run("gateway", "add", "r1", testDest, "--zone", testZone, "--prepared", f.red.pub.String())
 	if r.code != exitPending || !explained(r.out) || !bytes.Equal(f.red.pushedBytes(), held) {
-		t.Fatalf("red init on a used red: exit %d\n%s%s", r.code, r.out, r.err)
+		t.Fatalf("gateway add on a used red: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	f.clk.Advance(time.Minute)
 	r = fresh.runIn("take over\n", "push", "--take-over", "r1")

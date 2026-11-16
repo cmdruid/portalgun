@@ -83,7 +83,7 @@ func TestManPageHoldsTheUsage(t *testing.T) {
 }
 
 // Proves SPEC §8 ("The responder's limits"): the page of portalgun says the
-// firewall red init installs leaves UDP port 53 untracked and unlimited, and
+// firewall gateway add installs leaves UDP port 53 untracked and unlimited, and
 // no longer that it limits what one source sends there.
 func TestManPageFirewallLeavesUDP53(t *testing.T) {
 	page := manText(t, "portalgun.1")
@@ -97,7 +97,7 @@ func TestManPageFirewallLeavesUDP53(t *testing.T) {
 
 // Proves SPEC §8 ("Proposed for names under a wildcard"): the page of
 // portalgun gives the three records of a wildcard, its limits, the exact
-// delegation that name verify requires, and how a wildcard and a random name
+// delegation that verify requires, and how a wildcard and a random name
 // are removed.
 func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 	page := manText(t, "portalgun.1")

@@ -166,7 +166,7 @@ type issuerChoice int
 
 const (
 	// issuerFirst: the machine's own, first account, at the authority chosen
-	// at init (magic.dnsCfg).
+	// at setup (magic.dnsCfg).
 	issuerFirst issuerChoice = iota
 	// issuerSecond: the second account, at the second authority
 	// (SetupWildcard; magic.wildCfg).

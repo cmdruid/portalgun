@@ -345,7 +345,7 @@ func (f *fixture) must(want int, args ...string) result {
 	return r
 }
 
-// adminKeyFromInit runs `red init --by-hand` and reads the admin key
+// adminKeyFromInit runs `gateway add --by-hand` and reads the admin key
 // from the command it prints.
 func (f *fixture) adminKeyFromInit() signed.PublicKey {
 	f.t.Helper()

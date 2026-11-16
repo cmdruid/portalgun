@@ -16,7 +16,7 @@ const (
 	ownAuthRule   = "a wildcard with an authority of its own holds door names only"
 )
 
-// accountLine is the line `portal-blue wildcard-authority` prints, for blue
+// accountLine is the line `portal-blue wildcard-issuer` prints, for blue
 // machine blue (its machine key from the registry) and the account.
 func (f *fixture) accountLine(blue, authority, account string) string {
 	f.t.Helper()
@@ -54,7 +54,7 @@ func (f *fixture) pushedGrant(blue string) *grant.Grant {
 	return g
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): a machine's wildcard may be issued under a second account that the admin records; the wildcard's CAA record names that authority and account with dns-01, `name verify` requires exactly it and refuses the record that names the first account, and a static name keeps the first.
+// Proves SPEC §6 ("The consumer's certificate"): a machine's wildcard may be issued under a second account that the admin records; the wildcard's CAA record names that authority and account with dns-01, `verify` requires exactly it and refuses the record that names the first account, and a static name keeps the first.
 func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	f := wildFixture(t)
 	line := f.accountLine("b1", wildAuthority, wildAcct1)
@@ -195,7 +195,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds door names only: it takes no random names (at its creation or later), no port block, and no fixed name that is not a door, typed or approved from a request.
+// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds unlisted portals only: it takes no random names (at its creation or later), no port block, and no named portal that is not unlisted, typed or approved from a request.
 func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
@@ -227,7 +227,7 @@ func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): `request approve` for a name under a wildcard with an authority of its own is refused with the door-only sentence.
+// Proves SPEC §6 ("The consumer's certificate"): `approve` for a name under a wildcard with an authority of its own is refused with the unlisted-only sentence.
 func TestRequestUnderOwnAuthorityWildcard(t *testing.T) {
 	w := newWorld(t)
 	w.must(0, "machine", "issuer-account", "b1", w.accountLine("b1", wildAuthority, wildAcct1))

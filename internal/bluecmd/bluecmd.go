@@ -174,14 +174,6 @@ var printable = []error{
 	blue.ErrSameAuthority, blue.ErrWildcardDiffers, blue.ErrWildcardHalf,
 }
 
-// commandWords puts the program's present command words in the fixed texts
-// of blue's errors, which still name the commands by their old words (phase
-// L): `init` is `setup`, `wildcard-authority` is `wildcard-issuer`.
-func commandWords(text string) string {
-	return strings.NewReplacer("run init", "run setup", "chosen at init", "chosen at setup",
-		"recorded at init", "recorded at setup", "run wildcard-authority", "run wildcard-issuer").Replace(text)
-}
-
 // message is a fixed line for err: the text of the first printable error it
 // wraps, without the package's prefix, or other.
 func message(err error, other string) string {
@@ -191,7 +183,7 @@ func message(err error, other string) string {
 			if i := strings.Index(text, ": "); i >= 0 {
 				text = text[i+2:]
 			}
-			return commandWords(text)
+			return text
 		}
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

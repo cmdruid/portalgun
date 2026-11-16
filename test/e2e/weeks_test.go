@@ -117,8 +117,8 @@ func TestWeeksEndToEnd(t *testing.T) {
 		return out
 	}
 
-	// The admin's key comes from the line `red init` prints for the public host.
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	// The admin's key comes from the line `gateway add` prints for the public host.
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey, err := signed.ParsePublicKey(signed.ECDSAP256, field(t, out, "--admin-key"))
 	if err != nil {
 		t.Fatal(err)
@@ -160,14 +160,14 @@ func TestWeeksEndToEnd(t *testing.T) {
 	}
 
 	// Registered by commands.
-	must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
+	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
 	pair, err := (&pairing.Pair{Format: pairing.Format, PortalKey: keys.Portal.String(), CertificateKey: keys.CertificateKeyFingerprint,
 		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1", Formats: []int{1}}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", pair)
-	out = must(0, "name", "add", name, "--blue", "private", "--mode", "open", "--port", port)
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", pair)
+	out = must(0, "open", "--name", "weeks", "--on", "private", "--to", "port:"+port, "--access", "public")
 	var caaValue string
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, name+". CAA 0 issue ") {
@@ -175,10 +175,10 @@ func TestWeeksEndToEnd(t *testing.T) {
 		}
 	}
 	if caaValue == "" {
-		t.Fatalf("name add printed no CAA record:\n%s", out)
+		t.Fatalf("open printed no CAA record:\n%s", out)
 	}
 	dns.publish(name, caaValue)
-	must(0, "name", "verify", name)
+	must(0, "verify", name)
 	// Red's Serve refuses to start with no file loaded, so both start now, with the grant in it.
 	running.Add(1)
 	go func() { defer running.Done(); _ = far.red.Serve(ctx, ln) }()
@@ -231,7 +231,7 @@ func TestWeeksEndToEnd(t *testing.T) {
 	}
 
 	var serial int64
-	// Proves SPEC §4: a grant signed after `name verify` reaches the portal through red.
+	// Proves SPEC §4: a grant signed after `verify` reaches the portal through red.
 	testutil.Eventually(t, 60*time.Second, "blue to hold its first grant", func() bool {
 		serial = b.Status().Grant.Serial
 		return serial != 0
@@ -260,7 +260,7 @@ func TestWeeksEndToEnd(t *testing.T) {
 			t.Fatalf("week %d: grant signed %d seconds before now", week, d)
 		}
 
-		// Proves SPEC §4: `check` finds no fault with the grant of a portal that takes each push.
+		// Proves SPEC §4: `check` finds no fault with the grant of a machine that takes each push.
 		checked := checkAfterReport(serial)
 		for _, f := range grantFindings {
 			if strings.Contains(checked, f) {
@@ -269,7 +269,7 @@ func TestWeeksEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Proves SPEC §4: `check` fails loudly when a portal holds a grant past half its life.
+	// Proves SPEC §4: `check` fails loudly when a machine holds a grant past half its life.
 	skip(16 * day)
 	if checked := checkAfterReport(serial); !strings.Contains(checked, "its grant is past half its life") {
 		t.Fatalf("after sixteen days without a push, check says:\n%s", checked)

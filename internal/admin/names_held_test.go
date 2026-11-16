@@ -27,8 +27,8 @@ func TestJudgeRequestPortalFull(t *testing.T) {
 	}
 }
 
-// Proves SPEC §8 ("The most names a machine holds"): `name add` of a static
-// name and of a fixed name, and `request approve` of each, are refused with a
+// Proves SPEC §8 ("The most names a machine holds"): `open` of a static
+// name and of a fixed name, and `approve` of each, are refused with a
 // fixed sentence once the machine holds grant.MaxNames, and change nothing.
 func TestNameAddAndApproveRefusedAtMaxNames(t *testing.T) {
 	w := newWorld(t)

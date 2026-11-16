@@ -45,7 +45,7 @@ const (
 const (
 	wnMapNotAllowed = "portal-blue: this account may not do that: only the wildcard's account maps its random names, and root and the service's own account may only unmap them\n"
 	wnPortNotMine   = "portal-blue: only the wildcard's account, when its service takes connections on that port, can map a random name to it"
-	wnLinkNotMine   = "portal-blue: this account may not manage links for that name\n"
+	wnLinkNotMine   = "portal-blue: this account may not manage links for that portal\n"
 	wnWarning       = "Warning: a service that trusts local callers is now exposed to the whole internet.\n"
 )
 
@@ -208,7 +208,7 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 		t.Helper()
 		playing.Store(as)
 		var out, errs bytes.Buffer
-		code := bluecmd.MainOptions(context.Background(), bluecmd.Options{}, append(args, "--socket", socket), strings.NewReader(""), &out, &errs)
+		code := bluecmd.MainOptions(context.Background(), bluecmd.Options{}, append(args, "--control", socket), strings.NewReader(""), &out, &errs)
 		return code, out.String(), errs.String()
 	}
 
@@ -276,11 +276,11 @@ func TestWildcardNamesEndToEnd(t *testing.T) {
 	if n := len(lg.records("certificate obtained")); n != obtained || w.blue.Overview().Wildcard.LastAttempt != wildAttempt {
 		t.Fatalf("a certificate was ordered for the mapping: %d obtained, then %d", obtained, n)
 	}
-	// Proves SPEC §8: `portal-blue names` shows the mapping, with its port, as served.
-	if code, out, _ := run(svcUID, "names"); code != 0 ||
-		!regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(wnRandA)+`\s+open\s+`+strconv.Itoa(port)+`\s+yes\s`).MatchString(out) ||
-		!regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(wnRandB)+`\s+open\s+-\s+no\s`).MatchString(out) {
-		t.Fatalf("portal-blue names: exit %d:\n%s", code, out)
+	// Proves SPEC §8: `portal-blue portals` shows the mapping, with its port, as served.
+	if code, out, _ := run(svcUID, "portals"); code != 0 ||
+		!regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(wnRandA)+`\s+public\s+`+strconv.Itoa(port)+`\s+yes\s`).MatchString(out) ||
+		!regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(wnRandB)+`\s+public\s+-\s+no\s`).MatchString(out) {
+		t.Fatalf("portal-blue portals: exit %d:\n%s", code, out)
 	}
 
 	// Links on the fixed link name.

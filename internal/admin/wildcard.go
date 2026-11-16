@@ -165,9 +165,9 @@ func (r *runner) addWildcard(name, blueName string, acct *grant.Account, count, 
 		return r.regErr(err)
 	}
 	if again {
-		r.logAction("name add " + n.Name + " blue " + b.Name + " random " + strconv.Itoa(len(fresh)))
+		r.logAction("machine wildcard " + b.Name + " " + n.Name + " random " + strconv.Itoa(len(fresh)))
 	} else {
-		r.logAction("name add " + n.Name + " blue " + b.Name)
+		r.logAction("machine wildcard " + b.Name + " " + n.Name)
 		r.say("Add these three records:")
 		for _, line := range wildcardRecords(n, b) {
 			r.say("%s", line)

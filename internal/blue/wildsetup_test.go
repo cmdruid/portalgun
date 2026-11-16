@@ -39,7 +39,7 @@ func (f *fakeAuthority) wildOpts() WildcardOptions {
 	return WildcardOptions{Authority: Authority{DirectoryURL: o.Authority.DirectoryURL, Roots: o.Authority.Roots}, AgreeTOS: true}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): wildcard-authority opens a second account at a second authority with a key of its own, writes its key and record once in private files, and gives the line that carries the machine's key, the authority's CAA name and the account's address; nothing of the first account changes; run again with the same authority it gives the same line and changes nothing.
+// Proves SPEC §6 ("The consumer's certificate"): wildcard-issuer opens a second account at a second authority with a key of its own, writes its key and record once in private files, and gives the line that carries the machine's key, the authority's CAA name and the account's address; nothing of the first account changes; run again with the same authority it gives the same line and changes nothing.
 func TestSetupWildcardOpensSecondAccount(t *testing.T) {
 	a := startFakeAuthority(t, firstAddr, false)
 	b := startFakeAuthority(t, secondAddr, false)

@@ -135,7 +135,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	dnsAddr := "127.0.0.1:" + strconv.Itoa(dnsPort)
 	t.Cleanup(resolver.ForwardTXT("_acme-challenge."+wildBase, dnsAddr))
 
-	out := must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
+	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
 	adminKey := field(t, out, "--admin-key")
 	var redOut, redErr bytes.Buffer
 	if code := redcmd.Run(ctx, []string{"init", "--zone", "example.test", "--admin-key", adminKey, "--state", redState},
@@ -156,33 +156,33 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 			"--listen-http", "", "--listen-dns", dnsAddr},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
-	must(0, "red", "init", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
-	invite := strings.TrimSpace(must(0, "red", "show", "red1"))
+	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
+	invite := strings.TrimSpace(must(0, "gateway", "show", "red1"))
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	rootsFile := filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")
-	code, pair, errs := portalBlue("init", invite, "--agree-tos", "--state", blueState,
+	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
 		"--authority", authority.DirectoryURL, "--authority-roots", rootsFile)
 	if code != 0 {
-		t.Fatalf("portal-blue init: exit %d: %s", code, errs)
+		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	must(0, "blue", "add", "private", "--red", "red1", "--pair", strings.TrimSpace(pair))
+	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pair))
 
 	// The second account is opened before blue runs: the command says to
 	// restart the service afterwards.
-	code, line, errs := portalBlue("wildcard-authority", "--authority", authB.DirectoryURL,
+	code, line, errs := portalBlue("wildcard-issuer", "--authority", authB.DirectoryURL,
 		"--authority-roots", rootsFile, "--agree-tos", "--state", blueState)
 	if code != 0 || strings.Count(line, "\n") != 1 || !strings.HasPrefix(line, "portalgun-account.") {
-		t.Fatalf("wildcard-authority: exit %d, stdout %q, stderr %q", code, line, errs)
+		t.Fatalf("wildcard-issuer: exit %d, stdout %q, stderr %q", code, line, errs)
 	}
 	line = strings.TrimSpace(line)
 
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--socket", socket, "--dial", listen},
+		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--control", socket, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -193,24 +193,24 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	}
 	staticPort, doorPort := newService("static service"), newService("door service")
 
-	// Proves SPEC §6 ("The consumer's certificate"): a static name on a portal that has a second account is added and verified as before, with the first account in its CAA record, and is served.
-	out = must(0, "name", "add", static, "--blue", "private", "--mode", "open", "--port", strconv.Itoa(staticPort))
+	// Proves SPEC §6 ("The consumer's certificate"): a static name on a machine that has a second account is added and verified as before, with the first account in its CAA record, and is served.
+	out = must(0, "open", "--name", "plain", "--on", "private", "--to", "port:"+strconv.Itoa(staticPort), "--access", "public")
 	firstCAA, _ := caaValue(out, static)
 	firstAccount := accountURI.FindStringSubmatch(firstCAA)
 	if firstAccount == nil {
-		t.Fatalf("name add printed no CAA record naming an account for the static name:\n%s", out)
+		t.Fatalf("open printed no CAA record naming an account for the static name:\n%s", out)
 	}
 	dns.publish(static, firstCAA)
-	must(0, "name", "verify", static)
+	must(0, "verify", static)
 	testutil.Eventually(t, 90*time.Second, static+" to be served", func() bool {
 		_, status, err := leafThrough(static)
 		return err == nil && status == 200
 	})
 
 	// Step 2: the second account is recorded before the wildcard is added.
-	// Proves SPEC §6 ("The consumer's certificate"): `blue wildcard-account` records the line, and the wildcard's CAA record then names the second authority and the second account, not the first.
-	must(0, "blue", "wildcard-account", "private", "--account", line)
-	out = must(0, "name", "add", "*."+wildBase, "--blue", "private", "--account", "svc:"+strconv.Itoa(me))
+	// Proves SPEC §6 ("The consumer's certificate"): `machine issuer-account` records the line, and the wildcard's CAA record then names the second authority and the second account, not the first.
+	must(0, "machine", "issuer-account", "private", line)
+	out = must(0, "machine", "wildcard", "private", "--label", label, "--account", "svc:"+strconv.Itoa(me))
 	wildCAA, wildLine := caaValue(out, wildBase)
 	t.Logf("printed CAA record: %s", wildLine)
 	secondAccount := accountURI.FindStringSubmatch(wildCAA)
@@ -223,24 +223,27 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 		t.Fatalf("the accounts are not at the authorities they should be at: first %q, second %q, B %q", firstAccount[1], secondAccount[1], bAddr)
 	}
 	dns.publish(wildBase, wildCAA)
-	must(0, "name", "verify", "*."+wildBase)
+	must(0, "verify", "*."+wildBase)
 
-	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard a door is added by command, to a listener of its own, and is served.
-	out = must(0, "name", "add", "--door", "--blue", "private", "--mode", "open", "--port", strconv.Itoa(doorPort))
+	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard an unlisted portal is added by command, to a listener of its own, and is served.
+	out = must(0, "open", "--on", "private", "--to", "port:"+strconv.Itoa(doorPort), "--access", "link")
 	m := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.second\.example\.test)$`).FindStringSubmatch(out)
 	if m == nil {
-		t.Fatalf("name add --door printed no door name:\n%s", out)
+		t.Fatalf("open with no --name printed no unlisted name:\n%s", out)
 	}
 	door := m[1]
 	var doorChain []*x509.Certificate
 	testutil.Eventually(t, 120*time.Second, door+" to be served", func() bool {
 		chain, status, err := leafThrough(door)
 		doorChain = chain
-		return err == nil && status == 200
+		// An unlisted portal cannot be public (L-14), so it has link access,
+		// and blue answers a visit without a link with 401: served, by the
+		// certificate under test, but not given the service's page.
+		return err == nil && status == http.StatusUnauthorized
 	})
 
 	// Step 3.
-	// Proves SPEC §6 ("The consumer's certificate"): the door's certificate comes from the second authority and from no other.
+	// Proves SPEC §6 ("The consumer's certificate"): the unlisted portal's certificate comes from the second authority and from no other.
 	if !chainVerifies(doorChain, rootsB, door) || chainVerifies(doorChain, rootsA, door) {
 		t.Errorf("the door's certificate: verifies at B %v, at A %v",
 			chainVerifies(doorChain, rootsB, door), chainVerifies(doorChain, rootsA, door))
@@ -256,8 +259,8 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	}
 
 	// Step 4.
-	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard a typed fixed name is refused with the door-only sentence.
-	out = must(1, "name", "add", "typed."+wildBase, "--mode", "open", "--port", strconv.Itoa(doorPort))
+	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard a typed named portal is refused with the unlisted-only sentence.
+	out = must(1, "open", "--name", "typed.second", "--on", "private", "--to", "port:"+strconv.Itoa(doorPort), "--access", "link")
 	if !strings.Contains(out, "a wildcard with an authority of its own holds door names only") {
 		t.Errorf("typed name refusal: %q", out)
 	}

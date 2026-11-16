@@ -27,7 +27,7 @@ func req(n int, name string, mode grant.Mode, port int, acct string, uid uint32)
 	}
 }
 
-// Proves SPEC §6: a request is judged by the rules name add applies, with one fixed reason for each, and a name that exists is not valid.
+// Proves SPEC §6: a request is judged by the rules open applies, with one fixed reason for each, and a name that exists is not valid.
 func TestJudgeRequest(t *testing.T) {
 	good := req(1, "a.example.test", grant.ModeOpen, 8080, "svc", 1001)
 	with := func(f func(q *grant.Request)) grant.Request {
@@ -103,7 +103,7 @@ func TestJudgeRequestHeldBack(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5 and §6: request list marks a request for a name held back from the asking machine, and request approve refuses it with the same reason and changes nothing, while the machine that held the name may still be given it.
+// Proves SPEC §5 and §6: requests marks a request for a name held back from the asking machine, and approve refuses it with the same reason and changes nothing, while the machine that held the name may still be given it.
 func TestRequestHeldBackName(t *testing.T) {
 	w := newWorld(t)
 	w.must(0, "close", "app.example.test")
@@ -183,7 +183,7 @@ func (w *world) again(mut func(r *grant.Report)) {
 	w.refresh("b1", mut)
 }
 
-// Proves SPEC §9: request list shows each pending request in the stated form, marks the ones that could not be approved with a fixed reason, and hides a dismissed one, also after a new report that still holds it.
+// Proves SPEC §9: requests shows each pending request in the stated form, marks the ones that could not be approved with a fixed reason, and hides a dismissed one, also after a new report that still holds it.
 func TestRequestList(t *testing.T) {
 	w, reqs := requestWorld(t)
 	made := func(i int) string { return "made " + rfc3339(reqs[i].Made) }
@@ -225,7 +225,7 @@ func TestRequestList(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: request list shows the stored newest report when the public host cannot be reached, says so on the standard error and exits 1, as status does.
+// Proves SPEC §9: requests shows the stored newest report when the public host cannot be reached, says so on the standard error and exits 1, as status does.
 func TestRequestListHostUnreachable(t *testing.T) {
 	w, reqs := requestWorld(t)
 	w.must(0, "requests")
@@ -241,7 +241,7 @@ func TestRequestListHostUnreachable(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: request approve, of a request request list showed, says first in one line what it approves and then does what name add does with the request's values, with the same output, the same registry row and, once verified and pushed, a grant entry that carries the account by name and number and, for a link name, as generation the time of the approval.
+// Proves SPEC §9: approve, of a request requests showed, says first in one line what it approves and then does what open does with the request's values, with the same output, the same registry row and, once verified and pushed, a grant entry that carries the account by name and number and, for a link name, as generation the time of the approval.
 func TestRequestApprove(t *testing.T) {
 	for _, row := range []struct {
 		mode grant.Mode
@@ -261,12 +261,12 @@ func TestRequestApprove(t *testing.T) {
 			}
 			w.must(0, "requests")
 			got := w.must(0, "approve", "b1/"+reqID(row.id), "--yes")
-			// The same values by name add, in a second fixture whose machine b1 is paired alike.
+			// The same values by open, in a second fixture whose machine b1 is paired alike.
 			w2 := newWorld(t)
 			want := w2.must(0, "open", "--on", "b1", "--to", "port:"+itoa(int64(q.Port)), "--access", accessWord(q.Mode), "--name", strings.TrimSuffix(row.name, ".example.test"), "--account", row.acct)
 			approving := strings.Join(approvalLines("b1", q), "\n") + "\n"
 			if got.out != approving+want.out || got.err != "" {
-				t.Fatalf("approve printed %q (stderr %q), name add %q", got.out, got.err, want.out)
+				t.Fatalf("approve printed %q (stderr %q), open %q", got.out, got.err, want.out)
 			}
 			rowOf := func(w *world) string {
 				for _, l := range lines(w.must(0, "list").out) {
@@ -282,7 +282,7 @@ func TestRequestApprove(t *testing.T) {
 			// The action says it was an approval of the request.
 			w.withReg(func(r *registry.Registry) {
 				acts, err := r.Actions(1)
-				if err != nil || len(acts) != 1 || !strings.Contains(acts[0].Text, "name add "+row.name+" blue b1") ||
+				if err != nil || len(acts) != 1 || !strings.Contains(acts[0].Text, "open "+row.name+" on b1") ||
 					!strings.Contains(acts[0].Text, "approval of request "+reqID(row.id)) {
 					t.Fatalf("%+v %v", acts, err)
 				}
@@ -319,7 +319,7 @@ func TestRequestApprove(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: request approve refuses, with a fixed sentence and exit 1, a request that is not valid, one the newest report does not hold and a machine that is not registered, and changes nothing.
+// Proves SPEC §9: approve refuses, with a fixed sentence and exit 1, a request that is not valid, one the newest report does not hold and a machine that is not registered, and changes nothing.
 func TestRequestApproveRefusals(t *testing.T) {
 	w, _ := requestWorld(t)
 	w.must(0, "requests")
@@ -400,7 +400,7 @@ func TestRequestUnverifiedReports(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a dismissed request that request list showed can still be approved by its identifier, and dismissing one the newest report does not hold is refused.
+// Proves SPEC §9: a dismissed request that requests showed can still be approved by its identifier, and dismissing one the newest report does not hold is refused.
 func TestRequestDismissThenApprove(t *testing.T) {
 	w, _ := requestWorld(t)
 	w.must(0, "requests")
@@ -465,8 +465,8 @@ const (
 	wantLapsed     = "portalgun: refused: the request has lapsed; the account must ask again\n"
 )
 
-// refusedUnchanged runs `request approve` and wants exit 1, nothing on
-// standard output, exactly want on standard error and no name added.
+// refusedUnchanged runs `approve` and wants exit 1, nothing on
+// standard output, exactly want on standard error and no portal added.
 func (w *world) refusedUnchanged(want string, blue, id string) {
 	w.t.Helper()
 	before := w.must(0, "list").out
@@ -479,7 +479,7 @@ func (w *world) refusedUnchanged(want string, blue, id string) {
 	}
 }
 
-// Proves SPEC §6: request approve refuses, and changes nothing, when the public host cannot be read back at that moment, however old the stored report, rather than approve from the report it holds.
+// Proves SPEC §6: approve refuses, and changes nothing, when the public host cannot be read back at that moment, however old the stored report, rather than approve from the report it holds.
 func TestRequestApproveHostUnreadable(t *testing.T) {
 	w, _ := requestWorld(t)
 	w.must(0, "requests")
@@ -496,7 +496,7 @@ func TestRequestApproveHostUnreadable(t *testing.T) {
 	w.refusedUnchanged(wantNotReadNow, "b1", reqID(1))
 }
 
-// Proves SPEC §6: when the public host relays the machine's report from before the account withdrew its request, request approve refuses and changes nothing: forty days on the report is too old, and as soon as the admin has seen the newer report the old one is not the newest.
+// Proves SPEC §6: when the public host relays the machine's report from before the account withdrew its request, approve refuses and changes nothing: forty days on the report is too old, and as soon as the admin has seen the newer report the old one is not the newest.
 func TestRequestApproveWithdrawnReport(t *testing.T) {
 	// The reviewer's case: the admin never saw the withdrawal.
 	w, _ := requestWorld(t)
@@ -526,7 +526,7 @@ func TestRequestApproveWithdrawnReport(t *testing.T) {
 	w.refusedUnchanged(wantNotNewest, "b1", reqID(2))
 }
 
-// Proves SPEC §6: request approve acts on a report no more than an hour behind the admin's clock: fifty-nine minutes approves, sixty-one does not.
+// Proves SPEC §6: approve acts on a report no more than an hour behind the admin's clock: fifty-nine minutes approves, sixty-one does not.
 func TestRequestApproveReportAge(t *testing.T) {
 	for _, row := range []struct {
 		age  time.Duration
@@ -550,7 +550,7 @@ func TestRequestApproveReportAge(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: a request lapses seven days after it was made: request approve takes one made six days and twenty-three hours ago, and refuses one made seven days ago, which request list marks as lapsed.
+// Proves SPEC §6: a request lapses seven days after it was made: approve takes one made six days and twenty-three hours ago, and refuses one made seven days ago, which requests marks as lapsed.
 func TestRequestApproveLapse(t *testing.T) {
 	for _, row := range []struct {
 		age  time.Duration
@@ -579,7 +579,7 @@ func TestRequestApproveLapse(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: request dismiss works from the stored report when the public host cannot be read back, and says so on standard error with exit 1, as request list does.
+// Proves SPEC §6: dismiss works from the stored report when the public host cannot be read back, and says so on standard error with exit 1, as requests does.
 func TestRequestDismissHostUnreadable(t *testing.T) {
 	w, _ := requestWorld(t)
 	w.must(0, "requests")
@@ -648,7 +648,7 @@ const (
 	wantListFirst    = "portalgun: refused: run `portalgun requests` first; a request is approved as it was listed\n"
 )
 
-// Proves SPEC §6: when the machine's next report carries an identifier request list showed with other content (another port and account), request list marks it, and request approve and request dismiss refuse it and change nothing.
+// Proves SPEC §6: when the machine's next report carries an identifier requests showed with other content (another port and account), requests marks it, and approve and dismiss refuse it and change nothing.
 func TestRequestIDReusedAfterList(t *testing.T) {
 	w, reqs := requestWorld(t)
 	w.must(0, "requests")
@@ -668,7 +668,7 @@ func TestRequestIDReusedAfterList(t *testing.T) {
 	w.refusedUnchanged(wantReused, "b1", reqID(1))
 }
 
-// Proves SPEC §6: an identifier the admin dismissed, carried again for another name, is shown marked by request list (not hidden by the dismissal of the earlier content), and request approve and request dismiss refuse it.
+// Proves SPEC §6: an identifier the admin dismissed, carried again for another name, is shown marked by requests (not hidden by the dismissal of the earlier content), and approve and dismiss refuse it.
 func TestRequestIDReusedAfterDismiss(t *testing.T) {
 	w, reqs := requestWorld(t)
 	w.must(0, "dismiss", "b1/"+reqID(1))
@@ -685,7 +685,7 @@ func TestRequestIDReusedAfterDismiss(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: request approve refuses a request request list has not shown, so that what is approved is what the operator was shown, and approves it once listed.
+// Proves SPEC §6: approve refuses a request requests has not shown, so that what is approved is what the operator was shown, and approves it once listed.
 func TestRequestApproveNeedsList(t *testing.T) {
 	w, _ := requestWorld(t)
 	w.refusedUnchanged(wantListFirst, "b1", reqID(1))
@@ -698,7 +698,7 @@ func TestRequestApproveNeedsList(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6: a dismissed request listed again with the same content stays hidden.
+// Proves SPEC §6: a dismissed requestsed again with the same content stays hidden.
 func TestRequestDismissedStaysHidden(t *testing.T) {
 	w, reqs := requestWorld(t)
 	w.must(0, "requests")

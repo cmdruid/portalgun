@@ -58,10 +58,10 @@ type Env struct {
 	Clock     clock.Clock
 	Resolver  Resolver
 	Transport Transport
-	// SSH is the program `red init` runs for the operator's own sessions
+	// SSH is the program `gateway add` runs for the operator's own sessions
 	// with a public host; empty is DefaultSSH.
 	SSH string
-	// Wait waits for d, or until ctx ends; nil is a real timer. `red init`
+	// Wait waits for d, or until ctx ends; nil is a real timer. `gateway add`
 	// waits with it between looks at the zone's records.
 	Wait   func(ctx context.Context, d time.Duration) error
 	Stdin  io.Reader

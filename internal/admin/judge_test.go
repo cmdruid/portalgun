@@ -51,23 +51,23 @@ func TestJudgeFindings(t *testing.T) {
 		// Proves SPEC §9: a healthy system gives no finding.
 		{"healthy", func(f *checkFacts) {}, nil},
 		// Proves SPEC §9: a red that cannot be read back is a finding.
-		{"read failed", func(f *checkFacts) { f.Reds[0].Read = readFailed }, []string{"red r1: could not be read back"}},
+		{"read failed", func(f *checkFacts) { f.Reds[0].Read = readFailed }, []string{"gateway r1: could not be read back"}},
 		// Proves SPEC §9: a status document that is not usable is a finding.
-		{"unusable", func(f *checkFacts) { f.Reds[0].Read = readUnusable }, []string{"red r1: gave no usable status"}},
+		{"unusable", func(f *checkFacts) { f.Reds[0].Read = readUnusable }, []string{"gateway r1: gave no usable status"}},
 		// Proves SPEC §9: a push that is pending is a finding.
-		{"pending", func(f *checkFacts) { f.Reds[0].Pending = true }, []string{"red r1: a change is pending push"}},
+		{"pending", func(f *checkFacts) { f.Reds[0].Pending = true }, []string{"gateway r1: a change is pending push"}},
 		// Proves SPEC §9: a push that was refused is a finding with red's reason.
 		{"refused", func(f *checkFacts) {
 			f.Reds[0].LastPush = registry.Push{Attempted: true, Outcome: registry.OutcomeRefused, Detail: "size"}
-		}, []string{"red r1: the last push was refused, reported [size]"}},
+		}, []string{"gateway r1: the last push was refused, reported [size]"}},
 		// Proves SPEC §4: check fails when a push did not go through, pending or not.
 		{"unreachable at the last push", func(f *checkFacts) {
 			f.Reds[0].LastPush = registry.Push{Attempted: true, Outcome: registry.OutcomeUnreachable, Detail: "unreachable"}
-		}, []string{"red r1: the last push did not go through"}},
+		}, []string{"gateway r1: the last push did not go through"}},
 		// Proves SPEC §4: no usable answer to the last push is a push that did not go through.
 		{"no answer at the last push", func(f *checkFacts) {
 			f.Reds[0].LastPush = registry.Push{Attempted: true, Outcome: registry.OutcomeNoAnswer, Detail: "no answer"}
-		}, []string{"red r1: the last push did not go through"}},
+		}, []string{"gateway r1: the last push did not go through"}},
 		// Proves SPEC §9: a zone whose CAA records are not the single record forbidding all issuance is a finding (an authority allowed).
 		{"zone CAA allows", func(f *checkFacts) { f.Reds[0].CAA = []CAARecord{{Tag: "issue", Value: "ca.example.test"}} },
 			[]string{"zone example.test: the CAA records are not the single record that forbids all issuance"}},
@@ -103,18 +103,18 @@ func TestJudgeFindings(t *testing.T) {
 		}, []string{"zone example.test: no name servers and DS records are recorded"}},
 		// Proves SPEC §9: a report that red relayed and that is not the machine's is a finding.
 		{"relay bad", func(f *checkFacts) { f.Reds[0].Blues[0].RelayBad = true },
-			[]string{"machine b1: red relayed something that is not this machine's report"}},
+			[]string{"machine b1: the gateway relayed something that is not this machine's report"}},
 		// Proves SPEC §9: a report older than one already seen is a finding.
 		{"relay old", func(f *checkFacts) { f.Reds[0].Blues[0].RelayOld = true },
-			[]string{"machine b1: red relayed a report older than one already seen"}},
+			[]string{"machine b1: the gateway relayed a report older than one already seen"}},
 		// Proves SPEC §9: a machine whose grant red took but that has no entry in red's status is a finding.
 		{"no entry", func(f *checkFacts) { f.Reds[0].Blues[0].Entry = false },
-			[]string{"machine b1: red's status has no entry for this machine, though its grant was accepted"}},
+			[]string{"machine b1: the gateway's status has no entry for this machine, though its grant was accepted"}},
 		// Proves SPEC §9: nothing is judged from red for its machines when red could not be read.
 		{"no entry, red unreadable", func(f *checkFacts) {
 			f.Reds[0].Read = readFailed
 			f.Reds[0].Blues[0].Entry = false
-		}, []string{"red r1: could not be read back"}},
+		}, []string{"gateway r1: could not be read back"}},
 		// Proves SPEC §9: a machine with no report that was paired more than a day ago is a finding.
 		{"no report, old pairing", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Report = nil
@@ -206,7 +206,7 @@ func TestJudgeFindings(t *testing.T) {
 		}, nil},
 		// Proves SPEC §9: a rise in red's count of displacements is a finding.
 		{"red displaced rose", func(f *checkFacts) { f.Reds[0].Blues[0].Displaced = 3 },
-			[]string{"machine b1: red says second tunnels have displaced it more often since the last check"}},
+			[]string{"machine b1: the gateway says second tunnels have displaced it more often since the last check"}},
 		// Proves SPEC §9: a lower displaced count means red restarted and is not a finding.
 		{"red displaced lower", func(f *checkFacts) {
 			f.Reds[0].Blues[0].Displaced = 1
@@ -216,7 +216,7 @@ func TestJudgeFindings(t *testing.T) {
 		{"disconnected", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
 			b.Connected, b.LastConnected = false, jNow-3*jDay-1
-		}, []string{"machine b1: red says it has been disconnected for more than three days"}},
+		}, []string{"machine b1: the gateway says it has been disconnected for more than three days"}},
 		// Proves SPEC §9: a machine disconnected for less than three days is not a finding.
 		{"disconnected briefly", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
@@ -226,7 +226,7 @@ func TestJudgeFindings(t *testing.T) {
 		{"never connected", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
 			b.Connected, b.LastConnected, b.Added = false, 0, jNow-3*jDay-1
-		}, []string{"machine b1: red says it has been disconnected for more than three days"}},
+		}, []string{"machine b1: the gateway says it has been disconnected for more than three days"}},
 		// Proves SPEC §9: a machine added less than three days ago that red has never seen is not a finding yet.
 		{"never connected, new", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
@@ -236,7 +236,7 @@ func TestJudgeFindings(t *testing.T) {
 		{"left out", func(f *checkFacts) {
 			b := &f.Reds[0].Blues[0]
 			b.LeftOutNow, b.LeftOut, b.ExpectedInRed = true, "signature", false
-		}, []string{"machine b1: red left its grant out of the last accepted push, reported [signature]"}},
+		}, []string{"machine b1: the gateway left its grant out of the last accepted push, reported [signature]"}},
 		// Proves SPEC §9: a certificate with less than two days left is a finding that names it.
 		{"certificate near expiry", func(f *checkFacts) { f.Reds[0].Blues[0].Report.Certificates[0].NotAfter = jNow + 172_799 },
 			[]string{"machine b1: the certificate for app.example.test has less than two days left"}},
