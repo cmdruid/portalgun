@@ -243,3 +243,61 @@ and their verified state are kept; accounts and requests are dropped).
   socket becomes operators'); the new socket rule and paths in the grant;
   format 3 and the registry's migration; the commands. About 15,000 to
   18,000 of 112,000 lines go, and about 5,000 are rewritten.
+
+## The owner's further directions (2026-11-16, second round) — these override the text above
+
+1. **Random names go; a wildcard portal takes their place.** "I would
+   rather give the account a wildcard domain, and have the service behind
+   the account handle the random names and routing. `portal-blue` doesn't
+   have to be involved with issuing random names."
+2. **Nobody types into `portal-blue`.** "I'd rather the user interact with
+   `portalgun`, and `portal-blue` refers to `portalgun` for policy."
+3. A root-owned socket is refused, with no override.
+4. The `demo` portal's loss of its listener check is accepted.
+
+### Keys and links are made on the admin host
+
+- `portalgun key new <portal> [--ttl …] [--payload …]` makes the key on the
+  admin host, prints the whole address once, and keeps only the key's
+  hash. The **hash, identifier, expiry and payload go into the grant**;
+  blue checks a visitor's key against the grant. `key list`, `key revoke
+  <portal> <id>`, `link new|list|revoke` work the same way. Each is a push.
+- Blue keeps no keys of its own and takes no commands. A link's uses and
+  its sessions are still counted on the machine and reported; `status`
+  shows them.
+- **`portal-blue` is left with `setup`, `wildcard-issuer` and `run`.** Its
+  control socket, the `portal-blue` group's meaning, and the commands
+  `portals`, `key`, `link` are removed. What a machine serves is read with
+  `portalgun status`.
+- What this changes for security, to be weighed:
+  - **Ending a key now depends on the gateway delivering a grant.** Today a
+    key can be ended on the machine, at once, whatever the gateway does. A
+    gateway that withholds the new grant keeps an ended key alive until
+    the grant it holds expires (thirty days). The gateway cannot use a key
+    itself (it never sees inside TLS), so this matters when a key leaked
+    elsewhere and the gateway is hostile at the same time. `status` and
+    `check` show whether the machine holds the newest grant. The last
+    resort is stopping blue on the machine.
+  - **The gateway sees more**: for each key and link its identifier, hash,
+    expiry and payload, and so how many there are. A hash of a 256-bit key
+    reveals nothing useful. A payload must not hold a secret.
+  - **Fewer and smaller.** Keys and links now share the grant's 256,000
+    bytes with everything else. Limits to be set by measurement, of the
+    order of 16 keys and 16 links for a portal and a payload of 256 bytes.
+  - **Making or ending a key needs the gateway reachable**, as opening a
+    portal does.
+
+### A wildcard portal
+
+- `portalgun open <machine> <destination> (--public | --key …) --name '*.<label>'`:
+  every name directly under `<label>.<zone>` leads to the one destination,
+  and the service routes by the `Host` it is sent.
+- It has a label of its own, apart from the label unlisted portals live
+  under, so that strangers trying names under the unlisted label are still
+  refused at the gateway. Each wildcard label needs its three DNS records
+  and has its own certificate. A machine may then hold more than one
+  wildcard label (a small fixed number).
+- Link access on a wildcard portal is left out at first: a link's session
+  is tied to one name.
+- **Built after the cut**, as a small addition on the cleaned base, not as
+  part of the deletion.
