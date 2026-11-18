@@ -19,8 +19,11 @@ service, dials out, and answers for the portals it was granted.
 > - magic links on such a name: the admin makes, lists and revokes links, a
 >   browser confirms one and gets a session, and the service is told which
 >   link each request came by;
-> - portals under a wildcard: chosen names and unlisted portals, with keys
->   and Unix sockets.
+> - portals under a wildcard: chosen names and unlisted portals, with Unix
+>   sockets;
+> - open and restricted portals: a restricted portal lets in only a request
+>   with a key of its list, sent as `Authorization: Bearer <key>`, or a
+>   session of one of its links.
 >
 > Not built yet: the commands for rebuilding a host
 > and rotating keys, the load tests, and the review of the whole that comes
@@ -46,14 +49,28 @@ a service that listens on a socket, `/run/example/example.sock`, is published
 and opened to a program like this:
 
 ```
-portalgun open <machine> /run/example/example.sock --key GET,POST:/api/   # prints an unlisted name
+portalgun open <machine> /run/example/example.sock        # a restricted portal; prints an unlisted name
 # on the private machine: give portal-blue access to the socket (see deploy/README.md)
-portalgun key new <the name, or example.sock>                              # prints the address to use
+portalgun key add <the name, or example.sock> --file <key file>   # the application's own key
 ```
 
-`--link` in place of `--key` makes a portal that a browser enters with a magic
-link (`portalgun link new`), and `--public --name <label>` one that anyone
-may reach. A service that speaks only TCP is given a socket in
+A restricted portal serves no one until its list holds a key or a link. A
+program sends its key as a bearer token:
+
+```
+curl -H "Authorization: Bearer $KEY" https://<the name>/api/
+```
+
+`key add` lists a key the application made, which reaches the application
+unchanged so that it checks it too; it reads the key from `--file` (a file of
+mode 0600), from standard input, or from a prompt that does not echo, never
+from the command line. A key must be random: the grant lists its hash and
+passes through the public host, which could test guesses against it.
+`portalgun key generate` makes a key of 256 random bits instead, for a
+service with no keys of its own. `portalgun link generate` makes a magic link
+for a person with a browser. `--open --name <label>` makes a portal that
+anyone may reach, and `--route <METHODS>:<path>` narrows any portal to one
+route. A service that speaks only TCP is given a socket in
 [deploy/README.md](deploy/README.md). `portalgun help` lists the commands.
 
 ## Shape
@@ -69,7 +86,7 @@ browser ══TLS══▶ portal-red ◀══outbound, 443══ portal-blue �
 
 | Piece | Where | Job |
 |---|---|---|
-| `portalgun` | a machine you trust | Gateways, machines, portals, their access (`public`, `link`, `key`, `link+key`), their keys and links, the audit record |
+| `portalgun` | a machine you trust | Gateways, machines, portals (`open` or `restricted`), the keys and links of each restricted portal, the audit record |
 | `portal-red` | a rented public host | Reads the name a connection asks for and pipes the encrypted bytes to the right private machine |
 | `portal-blue` | each private machine | Dials out, ends TLS, holds the certificates, applies the access, forwards to a local port or socket |
 

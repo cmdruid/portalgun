@@ -226,16 +226,35 @@ removes the mount, its unit, its `tmpfiles.d` line and the group, and says
 which step is left while a socket remains there.
 
 A new service, then, is three commands: `portalgun open <machine> <socket
-path> --key <METHODS>:<path>` (or `--link`), the grant above so that
-`portal-blue` can reach the socket, and `portalgun key new <portal>` (or
-`link new`), where `<portal>` may be the end of the socket's path.
+path>`, which makes a restricted portal (add `--route <METHODS>:<path>` to
+narrow it to one route), the grant above so that `portal-blue` can reach the
+socket, and a key for its list, where `<portal>` may be the end of the
+socket's path:
+
+- `portalgun key add <portal> --file <key file>` lists the application's own
+  bearer token, which then reaches the application unchanged in
+  `Authorization`, so that it goes on checking it. The file is a regular file
+  of the admin's account with mode 0600; without `--file` the key is read
+  from standard input, or from a prompt that does not echo. A key must be
+  random, at least 80 bits of it: the grant lists its hash and passes through
+  the gateway, which could test guesses against it.
+- `portalgun key generate <portal>` makes a key of 256 random bits for a
+  service with no keys of its own (90 days unless `--ttl` says otherwise);
+  the service sees `X-Portalgun-Key` with the key's identifier, not the key.
+- `portalgun link generate <portal>` makes a magic link for a person with a
+  browser.
+
+A program sends the key as `curl -H "Authorization: Bearer $KEY"
+https://<portal>/...`. Ending a key at portalgun takes effect when the
+machine receives the grant; an application that made its own key ends it at
+once by refusing it.
 
 ## A service that speaks only TCP
 
 A portal that leads to a port is open to every local account on that machine:
-any of them can connect to the port directly, without the key or the link,
-and can take the port while the service is down. Key and link access stop the
-internet, and only that. If the service can listen only on a TCP port, give it
+any of them can connect to the port directly, without a key or a link,
+and can take the port while the service is down. A restricted portal stops
+the internet, and only that. If the service can listen only on a TCP port, give it
 a socket without giving up the port's privacy: keep the port inside a private
 network namespace of the service's own, where no other account can reach it,
 and put `systemd-socket-proxyd` in front, listening on a socket in a directory
@@ -286,7 +305,7 @@ PrivateNetwork=yes
 
 Then `systemctl enable --now example-proxy.socket`, check it as above, and
 open the portal on the socket:
-`portalgun open <machine> /run/example/example.sock --key GET:/api/`. The
+`portalgun open <machine> /run/example/example.sock`. The
 port is now reachable only from inside `example.service`'s namespace.
 
 A service with a private network cannot make outbound connections of its own:
