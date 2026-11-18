@@ -237,6 +237,11 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 			return fail(r.fail(why))
 		}
 		plans[i] = p
+		for _, l := range p.late {
+			fmt.Fprintf(r.env.Stderr, "machine %s: link %s of %s is not listed: it expires more than seven days after this signing, as happens after the clock was set back, "+
+				"and it has no sessions on the machine while it is out; it is listed again by itself once a signing falls within seven days of its expiry, "+
+				"or end it with portalgun link revoke %s %s\n", b.Name, l.id, l.portal, l.portal, l.id)
+		}
 	}
 	serials, err := r.reg.Allocate(now, 1)
 	if err != nil {
