@@ -246,8 +246,10 @@ func accepted(ln *net.UnixListener) <-chan string {
 			got <- "<none>"
 			return
 		}
-		defer c.Close()
 		b, _ := io.ReadAll(c)
+		// Closed before the answer is sent, so that a test that counts
+		// open descriptors after it does not count this one.
+		c.Close()
 		got <- string(b)
 	}()
 	return got
