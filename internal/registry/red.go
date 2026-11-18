@@ -24,11 +24,6 @@ type Red struct {
 	// TunnelKey is red's Ed25519 key as signed.PublicKey.String; unique
 	// among red gateways.
 	TunnelKey string
-	// Formats are the grant formats red last said it supports: one, or two
-	// that follow each other. It is [1] until a push is accepted, and again
-	// after ReplaceRedHost. It is red's word: advice, never a reason to
-	// stop signing.
-	Formats []int
 	// Pending is true while what red holds may differ from what the registry
 	// says it should hold; see the package comment.
 	Pending bool
@@ -62,28 +57,19 @@ func parseTunnelKey(s string) (string, error) {
 	return k.String(), nil
 }
 
-const redCols = `name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added`
-
-// defaultFormats is the stored form of a red's formats before it has stated
-// any: [1].
-const defaultFormats = "1"
+const redCols = `name, zone, destination, tunnel_key, pending, name_servers, ds, added`
 
 type scanner interface{ Scan(...any) error }
 
 func scanRed(s scanner) (Red, error) {
 	var r Red
-	var f string
 	var p int
 	var ns, ds string
-	if err := s.Scan(&r.Name, &r.Zone, &r.Destination, &r.TunnelKey, &f, &p, &ns, &ds, &r.Added); err != nil {
+	if err := s.Scan(&r.Name, &r.Zone, &r.Destination, &r.TunnelKey, &p, &ns, &ds, &r.Added); err != nil {
 		return Red{}, err
 	}
-	var err error
 	if json.Unmarshal([]byte(ns), &r.NameServers) != nil || json.Unmarshal([]byte(ds), &r.DS) != nil {
 		return Red{}, ErrStorage
-	}
-	if r.Formats, err = decodeFormats(f); err != nil {
-		return Red{}, err
 	}
 	r.Pending = p != 0
 	return r, nil
@@ -103,7 +89,7 @@ func (t *tx) setPending(red string) error {
 }
 
 // AddRed registers a red. It is pending (nothing has been pushed to
-// it) and its formats are [1].
+// it).
 //
 // Refused: ErrInvalid for a name that is not one label (names.ValidLabel),
 // a zone that is not a valid name of at least two labels, a bad destination or
@@ -240,8 +226,8 @@ func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []st
 				return exists("a zone may not equal, lie under or lie above another gateway's zone")
 			}
 		}
-		_, err = t.exec(`INSERT INTO red(name, zone, destination, tunnel_key, formats, pending, name_servers, ds, added) VALUES(?,?,?,?,?,1,?,?,?)`,
-			name, z.String(), destination, key, defaultFormats, encodeList(ns), encodeList(ds), at)
+		_, err = t.exec(`INSERT INTO red(name, zone, destination, tunnel_key, pending, name_servers, ds, added) VALUES(?,?,?,?,1,?,?,?)`,
+			name, z.String(), destination, key, encodeList(ns), encodeList(ds), at)
 		return err
 	})
 }
@@ -313,8 +299,7 @@ func (r *Registry) RemoveRed(name string) error {
 
 // ReplaceRedHost replaces the tunnel key and the SSH destination of a red
 // machine, for a host that has been rebuilt (SPEC §4). The red becomes
-// pending, and its formats go back to [1]: what the old host stated says
-// nothing about the new one. The statement of the last accepted push is
+// pending. The statement of the last accepted push is
 // forgotten (GetPush's Statement and StatementSigned become zero): the host
 // set up again holds none, and the next push names none (SPEC §10, "a push
 // says what it replaces"). The record of the last attempt is kept. The new
@@ -338,9 +323,9 @@ func (r *Registry) ReplaceRedHost(name, destination, tunnelKey string) error {
 			}
 			return exists("another gateway has this tunnel key")
 		}
-		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ?, formats = ?,
+		if _, err := t.exec(`UPDATE red SET destination = ?, tunnel_key = ?,
 			push_stmt_serial = 0, push_stmt_hash = '', push_stmt_signed = 0 WHERE name = ?`,
-			destination, key, defaultFormats, name); err != nil {
+			destination, key, name); err != nil {
 			return err
 		}
 		return t.setPending(name)

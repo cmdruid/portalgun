@@ -109,7 +109,7 @@ func pending(t *testing.T, r *Registry, red string) bool {
 func clearPending(t *testing.T, r *Registry, red string) {
 	t.Helper()
 	err := r.RecordPush(red, 10, OutcomeAccepted, "", &Accepted{
-		Formats: []int{1}, Statement: grant.Held{Serial: 5, Hash: hash(t)}, StatementSigned: 5})
+		Statement: grant.Held{Serial: 5, Hash: hash(t)}, StatementSigned: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestRedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, err := r.ListReds()
-	if err != nil || len(l) != 2 || l[0].Name != "aaa" || l[0].Formats[0] != 1 || !l[0].Pending {
+	if err != nil || len(l) != 2 || l[0].Name != "aaa" || !l[0].Pending {
 		t.Fatalf("%+v %v", l, err)
 	}
 	if _, err := r.GetRed("nope"); !errors.Is(err, ErrNotFound) {
@@ -775,7 +775,7 @@ func TestRecordPush(t *testing.T) {
 	}
 	st := grant.Held{Serial: 7, Hash: hash(t)}
 	acc := func() *Accepted {
-		return &Accepted{Formats: []int{1, 2}, Statement: st, StatementSigned: 90, Grants: []PushedGrant{
+		return &Accepted{Statement: st, StatementSigned: 90, Grants: []PushedGrant{
 			{Blue: "blue1", Held: grant.Held{Serial: 8, Hash: hash(t)}, Signed: 90, Expires: 190},
 			{Blue: "blue2", Held: grant.Held{Serial: 9, Hash: hash(t)}, Signed: 90, Expires: 190, LeftOut: true, Reason: "bad key"},
 		}}
@@ -790,14 +790,14 @@ func TestRecordPush(t *testing.T) {
 			t.Fatalf("%+v", p)
 		}
 	}
-	// Proves SPEC §4: an accepted push clears pending and stores formats, statement and grants.
+	// Proves SPEC §4: an accepted push clears pending and stores statement and grants.
 	if err := r.RecordPush("red1", 101, OutcomeAccepted, "", acc()); err != nil {
 		t.Fatal(err)
 	}
 	x, _ := r.GetRed("red1")
 	p, _ := r.GetPush("red1")
 	g, _ := r.PushedGrants("red1")
-	if x.Pending || len(x.Formats) != 2 || x.Formats[1] != 2 || p.Statement != st || p.StatementSigned != 90 || p.Outcome != OutcomeAccepted {
+	if x.Pending || p.Statement != st || p.StatementSigned != 90 || p.Outcome != OutcomeAccepted {
 		t.Fatalf("%+v %+v", x, p)
 	}
 	if len(g) != 2 || g[0].Blue != "blue1" || g[0].Held.Serial != 8 || g[0].Expires != 190 || g[0].LeftOut || !g[1].LeftOut || g[1].Reason != "bad key" {
@@ -837,8 +837,6 @@ func TestRecordPush(t *testing.T) {
 		{"SPEC §4: an accepted push carries what red accepted.", OutcomeAccepted, "", nil, "red1", ErrInvalid},
 		// Proves SPEC §4: a refused push carries nothing accepted.
 		{"SPEC §4: a refused push carries nothing accepted.", OutcomeRefused, "", acc(), "red1", ErrInvalid},
-		// Proves SPEC §4: red's formats are valid.
-		{"SPEC §4: red's formats are valid.", OutcomeAccepted, "", bad(func(a *Accepted) { a.Formats = []int{1, 3} }), "red1", ErrInvalid},
 		// Proves SPEC §4: the statement's hash is valid.
 		{"SPEC §4: the statement's hash is valid.", OutcomeAccepted, "", bad(func(a *Accepted) { a.Statement.Hash = "short" }), "red1", ErrInvalid},
 		// Proves SPEC §4: a grant's serial is above zero.

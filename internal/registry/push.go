@@ -56,8 +56,6 @@ type PushedGrant struct {
 
 // Accepted is what the caller records when red accepted a push.
 type Accepted struct {
-	// Formats are the formats red stated: one, or two that follow each other.
-	Formats []int
 	// Statement and StatementSigned describe the tunnel statement pushed.
 	Statement       grant.Held
 	StatementSigned int64
@@ -81,9 +79,9 @@ func validHeld(h grant.Held) bool {
 // acc must be non-nil exactly when the outcome is OutcomeAccepted (ErrInvalid
 // otherwise). Not accepted: only the attempt (time, outcome, detail) is
 // recorded and the pending flag stays as it is, true if it was. Accepted: the
-// pending flag is cleared, red's formats, the statement and the signing time
+// pending flag is cleared, the statement and the signing time
 // are stored, and the record of the blue machines' grants is replaced by
-// acc.Grants. Within acc: formats are valid; held serials above zero and
+// acc.Grants. Within acc: held serials above zero and
 // hashes as grant.Hash writes them; each grant names a blue of this
 // red, once; Expires is after Signed; a reason is only given with LeftOut and
 // obeys the same text rule as detail. ErrNotFound if red is not registered.
@@ -133,9 +131,9 @@ func (r *Registry) RecordPush(red string, at int64, outcome Outcome, detail stri
 				return invalid("a pushed grant names a machine of this gateway")
 			}
 		}
-		_, err = t.exec(`UPDATE red SET pending=0, formats=?, push_attempted=1, push_at=?, push_outcome=?, push_detail=?,
+		_, err = t.exec(`UPDATE red SET pending=0, push_attempted=1, push_at=?, push_outcome=?, push_detail=?,
 			push_stmt_serial=?, push_stmt_hash=?, push_stmt_signed=? WHERE name=?`,
-			encodeFormats(acc.Formats), at, string(outcome), detail,
+			at, string(outcome), detail,
 			acc.Statement.Serial, acc.Statement.Hash, acc.StatementSigned, red)
 		if err != nil {
 			return err
@@ -158,9 +156,6 @@ func (r *Registry) RecordPush(red string, at int64, outcome Outcome, detail stri
 }
 
 func checkAccepted(a *Accepted) error {
-	if !validFormats(a.Formats) {
-		return invalid("red's formats are one, or two that follow each other")
-	}
 	if !validHeld(a.Statement) || a.StatementSigned <= 0 {
 		return invalid("the statement's serial number, hash and signing time are valid")
 	}

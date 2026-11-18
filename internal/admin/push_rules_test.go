@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,16 +25,11 @@ func acceptAll(formats string) Transport {
 	})
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): an answer from a red of phase M (formats [1,2]) is recorded as a push that did not go through: it is no usable answer, its formats are not stored, and the next push to a red of this version is signed and accepted.
+// Proves SPEC §6 ("Proposed for phase N"): an answer from a red of phase M (formats [1,2]) is recorded as a push that did not go through: it is no usable answer, and the next push to a red of this version is signed and accepted.
 func TestRedFormatsAreAdvice(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
 	f.addBlue("b1")
-	var before []int
-	f.withReg(func(reg *registry.Registry) {
-		red, _ := reg.GetRed("r1")
-		before = red.Formats
-	})
 	real := f.tr.inner
 	f.tr.inner = acceptAll("[1,2]")
 	r := f.run("push")
@@ -43,44 +37,13 @@ func TestRedFormatsAreAdvice(t *testing.T) {
 		t.Fatalf("exit %d\n%s", r.code, r.all())
 	}
 	f.withReg(func(reg *registry.Registry) {
-		red, _ := reg.GetRed("r1")
 		p, _ := reg.GetPush("r1")
-		// The formats stored are still those of the last usable answer.
-		if !slices.Equal(red.Formats, before) || slices.Contains(red.Formats, 2) || p.Outcome != registry.OutcomeNoAnswer {
-			t.Fatalf("formats %v, outcome %s", red.Formats, p.Outcome)
+		if p.Outcome != registry.OutcomeNoAnswer {
+			t.Fatalf("outcome %s", p.Outcome)
 		}
 	})
 	f.tr.inner = real
 	f.must(exitOK, "push")
-}
-
-// Proves SPEC §6 ("Proposed for phase N"): a registry that holds formats from red that leave out the one this program writes still signs and pushes: what the registry stores of red's formats is not read.
-func TestStoredFormatsDoNotStopSigning(t *testing.T) {
-	f := newFixture(t)
-	f.initRed(nil)
-	f.addBlue("b1")
-	f.withReg(func(reg *registry.Registry) {
-		p, err := reg.GetPush("r1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = reg.RecordPush("r1", f.clk.Now().Unix(), registry.OutcomeAccepted, "", &registry.Accepted{
-			Formats: []int{2, 3}, Statement: p.Statement, StatementSigned: p.StatementSigned})
-		if err != nil {
-			t.Fatal(err)
-		}
-	})
-	before := f.red.pushedBytes()
-	f.must(exitOK, "push")
-	if string(f.red.pushedBytes()) == string(before) {
-		t.Fatal("nothing new was pushed")
-	}
-	f.withReg(func(reg *registry.Registry) {
-		// The gateway's own answer replaces the stored formats.
-		if red, _ := reg.GetRed("r1"); !slices.Equal(red.Formats, push.SupportedFormats()) {
-			t.Fatalf("formats %v", red.Formats)
-		}
-	})
 }
 
 // Proves SPEC §10: two pushes never share a signing time: with the clock standing still the second waits and is signed one second after the first.

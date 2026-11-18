@@ -158,8 +158,8 @@ func rowsOf(t *testing.T, path, q string) string {
 // but the version in meta.
 var keptQueries = []string{
 	`SELECT * FROM meta WHERE key <> 'schema_version' ORDER BY key`,
-	`SELECT * FROM red ORDER BY name`,
-	`SELECT * FROM blue ORDER BY name`,
+	`SELECT name, zone, destination, tunnel_key, pending, push_attempted, push_at, push_outcome, push_detail, push_stmt_serial, push_stmt_hash, push_stmt_signed, added, name_servers, ds FROM red ORDER BY name`,
+	`SELECT name, red, portal_key, certificate_key, authority, account, added, wildcard_authority, wildcard_account FROM blue ORDER BY name`,
 	`SELECT * FROM history ORDER BY id`,
 	`SELECT * FROM held_back ORDER BY name`,
 	`SELECT * FROM blue_grant ORDER BY blue`,
@@ -238,6 +238,10 @@ func TestUpgradeLiveShape(t *testing.T) {
 	cols := rowsOf(t, path, `SELECT name FROM pragma_table_info('name') ORDER BY cid`)
 	if want := `"` + strings.ReplaceAll(nameCols, `, `, "\"|\n\"") + "\"|\n"; cols != want {
 		t.Fatalf("columns of name:\n%s", cols)
+	}
+	// Dropped: the formats columns of gateways and machines.
+	if got := rowsOf(t, path, `SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table' AND p.name = 'formats'`); got != "" {
+		t.Fatalf("formats columns left: %s", got)
 	}
 	for _, q := range []string{`SELECT * FROM report`, `SELECT * FROM credential`, `SELECT * FROM name WHERE kind = 'random'`} {
 		if got := rowsOf(t, path, q); got != "" {

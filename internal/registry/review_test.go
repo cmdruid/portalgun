@@ -3,39 +3,18 @@ package registry
 import (
 	"errors"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/pairing"
 )
 
-// Proves SPEC §4: a rebuilt red is a new host, so the formats the old one stated are forgotten: they go back to the default.
-func TestReplaceRedHostResetsFormats(t *testing.T) {
-	r := newReg(t)
-	addRed(t, r, "red1", "example.test")
-	err := r.RecordPush("red1", 10, OutcomeAccepted, "", &Accepted{
-		Formats: []int{2, 3}, Statement: grant.Held{Serial: 5, Hash: hash(t)}, StatementSigned: 5})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if x, _ := r.GetRed("red1"); !slices.Equal(x.Formats, []int{2, 3}) {
-		t.Fatalf("%v", x.Formats)
-	}
-	if err := r.ReplaceRedHost("red1", "new@host", edKey(t)); err != nil {
-		t.Fatal(err)
-	}
-	if x, _ := r.GetRed("red1"); !slices.Equal(x.Formats, []int{1}) {
-		t.Fatalf("formats after a rebuild: %v", x.Formats)
-	}
-}
-
 // Proves SPEC §10: a red set up again holds nothing, so the registry forgets the statement of the last accepted push and the next push names none; the record of the last attempt stays.
 func TestReplaceRedHostForgetsStatement(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	err := r.RecordPush("red1", 10, OutcomeAccepted, "", &Accepted{
-		Formats: []int{1}, Statement: grant.Held{Serial: 5, Hash: hash(t)}, StatementSigned: 5})
+		Statement: grant.Held{Serial: 5, Hash: hash(t)}, StatementSigned: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +128,8 @@ func TestSharedKeysFromBeforeStillOpen(t *testing.T) {
 	first := addBlue(t, r, "blue1", "red1")
 	other := newPair(t)
 	err := r.do(true, func(tx *tx) error {
-		_, err := tx.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?,?)`, "blue2", "red1",
-			other.PortalKey, first.CertificateKey, first.Authority, first.Account, "1", 1)
+		_, err := tx.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?)`, "blue2", "red1",
+			other.PortalKey, first.CertificateKey, first.Authority, first.Account, 1)
 		return err
 	})
 	if err != nil {

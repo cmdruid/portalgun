@@ -56,6 +56,10 @@ var upgradeSteps = []string{
 	`DROP TABLE name_generation`,
 	`DROP TABLE seen_request`,
 	`DROP TABLE dismissed_request`,
+	// The formats a gateway and a machine stated: there is one format, and
+	// nothing reads them. Plain columns, no key, index or constraint.
+	`ALTER TABLE red DROP COLUMN formats`,
+	`ALTER TABLE blue DROP COLUMN formats`,
 	// Reports of the old format: each machine reports again within minutes.
 	`DELETE FROM report`,
 }
@@ -67,7 +71,7 @@ const copyNames = `INSERT INTO name_new(` + nameCols + `) SELECT ` + nameCols + 
 // SchemaVersion, in one transaction, giving each socket portal whose socket
 // is an old name its path from sockets. It drops the name's account, its
 // generations, the port block, the request it was made from, the tables of
-// requests and generations, the names of kind random and the stored reports,
+// requests and generations, the names of kind random, the formats columns of gateways and machines and the stored reports,
 // and keeps every other row of every table byte for byte. A file of version
 // 10 gets an empty table of credentials; the credentials of a file of
 // version 11 are kept.

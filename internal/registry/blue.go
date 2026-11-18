@@ -15,8 +15,8 @@ type Blue struct {
 	// Red is the name of the red it is paired to.
 	Red string
 	// Pair holds what its pairing string carried: machine key (unique among
-	// blue machines), certificate key fingerprint, authority, account address
-	// and the formats it accepts.
+	// blue machines), certificate key fingerprint, authority, account address.
+	// Its formats are [3], as pairing.Pair.Validate requires.
 	Pair pairing.Pair
 	// Added is when the blue was added, Unix seconds. 0 means "before
 	// this was recorded": blue machines that came from a version-1 file.
@@ -52,22 +52,20 @@ func (b Blue) pairFor(kind Kind) pairing.Pair {
 	return b.Pair
 }
 
-const blueCols = `name, red, portal_key, certificate_key, authority, account, formats, added`
+const blueCols = `name, red, portal_key, certificate_key, authority, account, added`
 
 // blueSel is blueCols and the wildcard's own pair, as scanBlue reads them.
 const blueSel = blueCols + `, wildcard_authority, wildcard_account`
 
 func scanBlue(s scanner) (Blue, error) {
 	var b Blue
-	var f string
 	b.Pair.Format = pairing.Format
+	b.Pair.Formats = []int{pairing.GrantFormat}
 	if err := s.Scan(&b.Name, &b.Red, &b.Pair.PortalKey, &b.Pair.CertificateKey,
-		&b.Pair.Authority, &b.Pair.Account, &f, &b.Added, &b.WildcardAuthority, &b.WildcardAccount); err != nil {
+		&b.Pair.Authority, &b.Pair.Account, &b.Added, &b.WildcardAuthority, &b.WildcardAccount); err != nil {
 		return Blue{}, err
 	}
-	var err error
-	b.Pair.Formats, err = decodeFormats(f)
-	return b, err
+	return b, nil
 }
 
 func (t *tx) blue(name string) (Blue, error) {
@@ -140,8 +138,8 @@ func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) erro
 		if err := t.pairTaken(pair, ""); err != nil {
 			return err
 		}
-		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?,?)`, name, red,
-			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, encodeFormats(pair.Formats), at)
+		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?)`, name, red,
+			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, at)
 		if err != nil {
 			return err
 		}
@@ -304,8 +302,8 @@ func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 		if err := t.pairTaken(pair, name); err != nil {
 			return err
 		}
-		_, err = t.exec(`UPDATE blue SET portal_key=?, certificate_key=?, authority=?, account=?, formats=? WHERE name=?`,
-			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, encodeFormats(pair.Formats), name)
+		_, err = t.exec(`UPDATE blue SET portal_key=?, certificate_key=?, authority=?, account=? WHERE name=?`,
+			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, name)
 		if err != nil {
 			return err
 		}

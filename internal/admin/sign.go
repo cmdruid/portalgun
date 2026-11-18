@@ -319,7 +319,6 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 			lefts = append(lefts, leftOut{Blue: pushed[l.Index].Blue, Reason: reason})
 		}
 		acc = &registry.Accepted{
-			Formats:         v.Reply.Formats,
 			Statement:       grant.Held{Serial: stmt.Serial, Hash: grant.Hash(stmtPayload)},
 			StatementSigned: now,
 			Grants:          pushed,

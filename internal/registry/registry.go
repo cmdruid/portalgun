@@ -43,7 +43,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -128,7 +127,6 @@ CREATE TABLE red (
   zone TEXT NOT NULL UNIQUE,
   destination TEXT NOT NULL,
   tunnel_key TEXT NOT NULL UNIQUE,
-  formats TEXT NOT NULL,
   pending INTEGER NOT NULL,
   push_attempted INTEGER NOT NULL DEFAULT 0,
   push_at INTEGER NOT NULL DEFAULT 0,
@@ -148,7 +146,6 @@ CREATE TABLE blue (
   certificate_key TEXT NOT NULL,
   authority TEXT NOT NULL,
   account TEXT NOT NULL,
-  formats TEXT NOT NULL,
   added INTEGER NOT NULL DEFAULT 0,
   wildcard_authority TEXT NOT NULL DEFAULT '',
   wildcard_account TEXT NOT NULL DEFAULT ''
@@ -466,35 +463,4 @@ func checkTime(at int64) error {
 		return invalid("a time is seconds since 1970 and above zero")
 	}
 	return nil
-}
-
-func encodeFormats(f []int) string {
-	s := make([]string, len(f))
-	for i, v := range f {
-		s[i] = strconv.Itoa(v)
-	}
-	return strings.Join(s, ",")
-}
-
-func decodeFormats(s string) ([]int, error) {
-	var out []int
-	for _, p := range strings.Split(s, ",") {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return nil, ErrStorage
-		}
-		out = append(out, n)
-	}
-	return out, nil
-}
-
-// validFormats: one format, or two that follow each other, each at least 1.
-func validFormats(f []int) bool {
-	switch len(f) {
-	case 1:
-		return f[0] >= 1
-	case 2:
-		return f[0] >= 1 && f[1] == f[0]+1
-	}
-	return false
 }
