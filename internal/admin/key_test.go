@@ -157,7 +157,7 @@ func TestOpenUsage(t *testing.T) {
 		{"old --on", []string{"open", "--on", "b1", "80", "--name", "k"}, ""},
 		{"old --to", []string{"open", "b1", "--to", "port:80", "--name", "k"}, ""},
 		{"old --access", []string{"open", "b1", "80", "--access", "link", "--name", "k"}, ""},
-		{"old --door", []string{"open", "b1", "80", "--door"}, ""},
+		{"old --unlisted", []string{"open", "b1", "80", "--unlisted"}, ""},
 		{"socket a name", []string{"open", "b1", "app", "--name", "k"}, msgBadDest},
 		{"socket relative", []string{"open", "b1", "run/app.sock", "--name", "k"}, msgBadDest},
 		{"socket dot dot", []string{"open", "b1", "/run/../app.sock", "--name", "k"}, msgBadSocket},
@@ -265,23 +265,23 @@ func addOpenName(f *fixture, name string, port int) error {
 }
 
 // Proves SPEC §6 ("Proposed for phase K") K-54, K-55: an unlisted portal's label is made by the admin, 26 random characters of the alphabet under the wildcard, printed on a line of its own, marked in the list and in the grant, and two runs give two names; a machine with no wildcard is refused.
-func TestNameAddDoor(t *testing.T) {
+func TestNameAddUnlisted(t *testing.T) {
 	f := keyFixture(t)
 	f.addBlue("b2")
-	door := []string{"open", "b1", "8080"}
-	if r := f.run(door...); r.code != exitFail || r.err != "portalgun: "+msgUnlistedNoWildcard+"\n" {
+	unlisted := []string{"open", "b1", "8080"}
+	if r := f.run(unlisted...); r.code != exitFail || r.err != "portalgun: "+msgUnlistedNoWildcard+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	f.publishWildcard("apps", "b1")
 	f.must(0, "verify", wildName)
 	var got []string
-	for _, args := range [][]string{door, {"open", "b1", "8081", "--restricted"}} {
+	for _, args := range [][]string{unlisted, {"open", "b1", "8081", "--restricted"}} {
 		r := f.must(0, args...)
 		var found string
 		for _, line := range strings.Split(r.out, "\n") {
 			if label, ok := strings.CutSuffix(line, ".apps.example.test"); ok && !strings.Contains(line, " ") {
-				if found != "" || !names.IsRandomLabel(label, names.DoorNameLen) || len(label) != 26 {
+				if found != "" || !names.IsRandomLabel(label, names.UnlistedNameLen) || len(label) != 26 {
 					t.Fatalf("%q", r.out)
 				}
 				found = line
@@ -293,7 +293,7 @@ func TestNameAddDoor(t *testing.T) {
 		got = append(got, found)
 	}
 	if got[0] == got[1] {
-		t.Fatal("two doors have one name")
+		t.Fatal("two unlisted portals have one name")
 	}
 	e := f.pushedEntry(got[0])
 	if e.Kind != grant.KindFixed || !e.Unlisted || e.Access != grant.AccessRestricted || e.Port != 8080 {

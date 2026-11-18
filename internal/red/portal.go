@@ -250,9 +250,8 @@ func (s *state) sendBy(pt *portal, send func(context.Context) error) bool {
 
 // receiver reads the machine's control messages until the tunnel ends. The
 // tunnel bounds each message; red keeps one report, each replacing the
-// last, so nothing the machine sends grows red's memory. A hello's formats
-// are not kept: there is one format, and red hands the machine only grants
-// of it (an old machine refuses the statement before it says hello).
+// last, so nothing the machine sends grows red's memory. A hello carries
+// nothing and is not kept.
 func (s *state) receiver(pt *portal) {
 	for {
 		m, err := pt.tun.Receive(context.Background())

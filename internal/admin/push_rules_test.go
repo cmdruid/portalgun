@@ -15,23 +15,23 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// acceptAll answers every push as accepted, stating formats as a red of
-// another version would (written over the one list an answer may state).
-func acceptAll(formats string) Transport {
+// acceptAll answers every push as accepted, in the answer format number
+// given (1 is the one this version reads).
+func acceptAll(number string) Transport {
 	return transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
-		a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
+		a := push.Answer{Format: push.Format, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
 		b, err := a.Marshal()
-		return []byte(strings.Replace(string(b), `"formats":[4]`, `"formats":`+formats, 1)), err
+		return []byte(strings.Replace(string(b), `{"format":1,`, `{"format":`+number+`,`, 1)), err
 	})
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): an answer from a red of phase M (formats [1,2]) is recorded as a push that did not go through: it is no usable answer, and the next push to a red of this version is signed and accepted.
-func TestRedFormatsAreAdvice(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase N"): an answer of another format number is recorded as a push that did not go through: it is no usable answer, and the next push to a red of this version is signed and accepted.
+func TestAnswerOfAnotherFormatIsNoAnswer(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
 	f.addBlue("b1")
 	real := f.tr.inner
-	f.tr.inner = acceptAll("[1,2]")
+	f.tr.inner = acceptAll("2")
 	r := f.run("push")
 	if r.code != exitPending || !strings.Contains(r.out, "the gateway gave no usable answer") {
 		t.Fatalf("exit %d\n%s", r.code, r.all())
@@ -97,14 +97,14 @@ func TestSerialsInABurst(t *testing.T) {
 			rand.Read(fp)
 			p := pairing.Pair{
 				Format: pairing.Format, PortalKey: signed.EncodeText(pub), CertificateKey: signed.EncodeText(fp),
-				Authority: testAuthority, Account: f.nextAccount(), Formats: []int{pairing.GrantFormat},
+				Authority: testAuthority, Account: f.nextAccount(),
 			}
 			if err := reg.AddBlueAt(fmt.Sprintf("b%d", i), "r1", p, f.clk.Now().Unix()); err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
-	f.tr.inner = acceptAll("[4]")
+	f.tr.inner = acceptAll("1")
 	for range pushes {
 		f.must(exitOK, "push")
 	}

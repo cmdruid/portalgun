@@ -32,7 +32,7 @@ func goldenGrant(t testing.TB) *Grant {
 		Tunnel: "tunnel.example.test", Serial: 7, Signed: 1000, Expires: 2000, CredentialsUntil: 1900,
 		Wildcard: "w", WildcardIssuer: "https://acme.example.test/acct/1",
 		Entries: []Entry{
-			{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Access: AccessRestricted, Port: 8090,
+			{Kind: KindFixed, Name: unlistedLabel1 + ".w.example.test", Access: AccessRestricted, Port: 8090,
 				Route: &Route{Path: "/hook/", Methods: []string{"GET", "POST"}, MaxBody: 4096}, Unlisted: true,
 				Keys:  []Key{{ID: hexID(1), Hash: hash(1), Expires: 1500, Minted: true}},
 				Links: []Link{{ID: hexID(2), Hash: hash(2), Since: 6, Expires: 1800, Uses: 2, Session: 600, Idle: 60, Payload: "x"}}},

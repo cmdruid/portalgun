@@ -207,7 +207,7 @@ func FuzzBlueReader(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		input := append(append([]byte(nil), prefix...), data...)
 		fuzzEnd(t, func(ctx context.Context, live *liveConn) (*core, func(*sync.WaitGroup), error) {
-			b, err := startBlue(ctx, live, live, redKey, []int{1}, func([]byte, signed.PublicKey) error { return nil }, fuzzConfig())
+			b, err := startBlue(ctx, live, live, redKey, func([]byte, signed.PublicKey) error { return nil }, fuzzConfig())
 			if err != nil {
 				return nil, nil, err
 			}
@@ -232,7 +232,7 @@ func FuzzRedReader(f *testing.F) {
 	for _, s := range hostileSeeds(2) {
 		f.Add(s)
 	}
-	hello, _ := EncodeMessage(Message{Type: TypeHello, Formats: []int{1}})
+	hello, _ := EncodeMessage(Message{Type: TypeHello})
 	f.Add(append(frameHdr(frWindow, flACK, 1, 0), dataFrame(1, 0, frame(hello))...))
 	body, _ := EncodeMessage(Message{Type: TypeStatement, Envelope: testStatement})
 	stmt := frame(body)

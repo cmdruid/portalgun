@@ -322,7 +322,7 @@ func (f *fixture) dialBlue(p *testPortal, h handler) (*blue, error) {
 	bl := &blue{msgs: make(chan tunnel.Message, 64), addrs: make(chan netip.AddrPort, 64)}
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	b, err := tunnel.Dial(ctx, conn, tunnelHost, id, []int{1}, func(st []byte, _ signed.PublicKey) error {
+	b, err := tunnel.Dial(ctx, conn, tunnelHost, id, func(st []byte, _ signed.PublicKey) error {
 		bl.statement = append([]byte(nil), st...)
 		return nil
 	}, fastTunnel())

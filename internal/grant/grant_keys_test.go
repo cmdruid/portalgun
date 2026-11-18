@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const doorLabel = "abcdefghijklmnopqrstuvwxyz"
+const unlistedLabel = "abcdefghijklmnopqrstuvwxyz"
 
 // keyEntry is a valid static restricted entry with a socket and a route.
 func keyEntry(name string) Entry {
@@ -64,10 +64,10 @@ func TestGrantAccessesAndDestinationsAccepted(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): an unlisted portal is a fixed
 // name whose label is 26 random characters, and a grant with sockets,
 // routes and an unlisted portal round trips in one spelling.
-func TestGrantDoorAndEveryNewField(t *testing.T) {
-	door := keyEntry(doorLabel + ".w.example.test")
-	door.Kind, door.Unlisted, door.Access = KindFixed, true, AccessRestricted
-	g := grantWith(t, door, keyEntry("kk.example.test"))
+func TestGrantUnlistedAndEveryNewField(t *testing.T) {
+	unlisted := keyEntry(unlistedLabel + ".w.example.test")
+	unlisted.Kind, unlisted.Unlisted, unlisted.Access = KindFixed, true, AccessRestricted
+	g := grantWith(t, unlisted, keyEntry("kk.example.test"))
 	p, err := g.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -144,10 +144,10 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"route max_body negative", func(g *Grant) { at(g).Route.MaxBody = -1 }, false, ruleRouteBody},
 		// Proves SPEC §6 ("Proposed for phase K"): a route's largest body is at most 16 MiB.
 		{"route max_body 16 MiB + 1", func(g *Grant) { at(g).Route.MaxBody = MaxRouteBody + 1 }, false, ruleRouteBody},
-		// Proves SPEC §6 ("Proposed for phase K"): a door is on a fixed entry only.
-		{"unlisted on static", func(g *Grant) { at(g).Unlisted = true }, false, ruleDoor},
+		// Proves SPEC §6 ("Proposed for phase K"): an unlisted name is on a fixed entry only.
+		{"unlisted on static", func(g *Grant) { at(g).Unlisted = true }, false, ruleUnlisted},
 		// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal's label is 26 random characters.
-		{"unlisted on short label", func(g *Grant) { g.Entries[0].Unlisted = true }, false, ruleDoor},
+		{"unlisted on short label", func(g *Grant) { g.Entries[0].Unlisted = true }, false, ruleUnlisted},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

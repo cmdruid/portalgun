@@ -253,7 +253,7 @@ func (t *thenRed) Status(ctx context.Context, d string) ([]byte, error) { return
 func TestNothingShownUnsignedNothingKeptUnshown(t *testing.T) {
 	accepted := func(left []push.LeftOut) func(file []byte) ([]byte, error) {
 		return func(file []byte) ([]byte, error) {
-			a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted,
+			a := push.Answer{Format: push.Format, File: push.FileHash(file), Result: push.Accepted,
 				Held: stmtHashOf(file), LeftOut: left}
 			return a.Marshal()
 		}
@@ -553,7 +553,7 @@ func (c *capture) Push(_ context.Context, _, _ string, file []byte) ([]byte, err
 	}
 	c.files++
 	c.last = p
-	a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted,
+	a := push.Answer{Format: push.Format, File: push.FileHash(file), Result: push.Accepted,
 		Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
 	return a.Marshal()
 }

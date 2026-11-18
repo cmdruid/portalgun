@@ -253,7 +253,7 @@ func TestDisplacedToldBeforeClosed(t *testing.T) {
 		t.Fatalf("first message %q", m.Type)
 	}
 	second := f.mustBlue(p, nil)
-	if m := first.next(t); m.Type != tunnel.TypeDisplaced || m.Envelope != nil || m.Formats != nil {
+	if m := first.next(t); m.Type != tunnel.TypeDisplaced || m.Envelope != nil {
 		t.Fatalf("the old tunnel got %+v; want a displaced message", m)
 	}
 	select {
@@ -298,7 +298,7 @@ func TestStalledOldTunnelDoesNotDelayNew(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	stalled, err := tunnel.Dial(ctx, conn, tunnelHost, id, []int{1}, func([]byte, signed.PublicKey) error { return nil }, fastTunnel())
+	stalled, err := tunnel.Dial(ctx, conn, tunnelHost, id, func([]byte, signed.PublicKey) error { return nil }, fastTunnel())
 	if err != nil {
 		t.Fatal(err)
 	}

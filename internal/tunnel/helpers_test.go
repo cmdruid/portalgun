@@ -123,7 +123,7 @@ func newPair(t testing.TB, o pairOpts) *pair {
 		r, err := Accept(context.Background(), s, p.redID, stmt, func(k signed.PublicKey) bool { return k == blueKey }, o.cfg)
 		ch <- res{r, err}
 	}()
-	b, err := Dial(context.Background(), c, tunnelName, p.blueID, []int{1}, verify, bcfg)
+	b, err := Dial(context.Background(), c, tunnelName, p.blueID, verify, bcfg)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -286,7 +286,7 @@ func rawRed(t testing.TB, cfg Config) (*Blue, net.Conn) {
 	}
 	bc := make(chan res, 1)
 	go func() {
-		b, err := Dial(context.Background(), c, tunnelName, blueID, []int{1}, func([]byte, signed.PublicKey) error { return nil }, cfg)
+		b, err := Dial(context.Background(), c, tunnelName, blueID, func([]byte, signed.PublicKey) error { return nil }, cfg)
 		bc <- res{b, err}
 	}()
 	if err := <-errc; err != nil {
@@ -373,7 +373,7 @@ func newPairErr(t testing.TB, cfg Config, refusal error) error {
 			<-r.Done()
 		}
 	}()
-	_, err := Dial(context.Background(), c, tunnelName, blueID, []int{1}, func([]byte, signed.PublicKey) error { return refusal }, cfg)
+	_, err := Dial(context.Background(), c, tunnelName, blueID, func([]byte, signed.PublicKey) error { return refusal }, cfg)
 	<-done
 	return err
 }

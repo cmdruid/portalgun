@@ -69,7 +69,7 @@ func (g *Grant) validate() error {
 				return err
 			}
 			if g.WildcardIssuer != "" && e.Kind == KindFixed && !e.Unlisted {
-				return invalid(ruleIssuerDoorsOnly)
+				return invalid(ruleIssuerUnlistedOnly)
 			}
 			if i > 0 && e.Name < prev {
 				return invalid(ruleOrder)
@@ -229,22 +229,22 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	if err := CheckRoute(e.Route); err != nil {
 		return err
 	}
-	if e.Unlisted && (e.Kind != KindFixed || !isDoorName(e.Name)) {
-		return invalid(ruleDoor)
+	if e.Unlisted && (e.Kind != KindFixed || !isUnlistedName(e.Name)) {
+		return invalid(ruleUnlisted)
 	}
 	if e.Unlisted && !e.Access.Restricted() {
-		return invalid(ruleDoorOpen)
+		return invalid(ruleUnlistedOpen)
 	}
 	return nil
 }
 
-func isDoorName(name string) bool {
+func isUnlistedName(name string) bool {
 	n, err := names.Parse(name)
 	if err != nil {
 		return false
 	}
 	l := n.Labels()
-	return len(l) > 0 && names.IsRandomLabel(l[0], names.DoorNameLen)
+	return len(l) > 0 && names.IsRandomLabel(l[0], names.UnlistedNameLen)
 }
 
 var routeMethods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}

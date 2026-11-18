@@ -76,14 +76,14 @@ func TestCheckGrant(t *testing.T) {
 		}
 		return out
 	}
-	door := grant.Entry{Kind: grant.KindFixed, Name: doorFixed, Unlisted: true, Access: grant.AccessRestricted, Port: 8080}
+	unlisted := grant.Entry{Kind: grant.KindFixed, Name: unlistedFixed, Unlisted: true, Access: grant.AccessRestricted, Port: 8080}
 	cases := []struct {
 		name string
 		env  []byte
 		want error
 	}{
 		// Proves SPEC §6 ("Proposed for phase N"): a format-4 grant (an unlisted portal) is accepted.
-		{"unlisted", grantFor(t, admin, keys.Portal, 1, []grant.Entry{door}, nil), nil},
+		{"unlisted", grantFor(t, admin, keys.Portal, 1, []grant.Entry{unlisted}, nil), nil},
 		// Proves SPEC §6 ("Proposed for phase N"): a grant of a format other than 4, well signed, is refused for its format.
 		{"format 1", inFormat("1"), grant.ErrFormat},
 		{"format 2", inFormat("2"), grant.ErrFormat},

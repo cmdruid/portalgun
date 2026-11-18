@@ -30,7 +30,7 @@ func (f *fixture) addBlueSeeded(name string, seed byte) signed.Signer {
 	}
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: f.nextAccount(), Formats: []int{pairing.GrantFormat},
+		Authority: testAuthority, Account: f.nextAccount(),
 	}
 	text, err := p.Encode()
 	if err != nil {

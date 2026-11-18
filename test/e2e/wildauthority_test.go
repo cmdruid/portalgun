@@ -186,7 +186,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 		t.Cleanup(s.Close)
 		return s.Listener.Addr().(*net.TCPAddr).Port
 	}
-	staticPort, doorPort := newService("static service"), newService("door service")
+	staticPort, unlistedPort := newService("static service"), newService("unlisted service")
 
 	// Proves SPEC §6 ("The consumer's certificate"): a static name on a machine that has a second account is added and verified as before, with the first account in its CAA record, and is served.
 	out = must(0, "open", "--name", "plain", "private", strconv.Itoa(staticPort), "--open")
@@ -221,16 +221,16 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	must(0, "verify", "*."+wildBase)
 
 	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard an unlisted portal is added by command, to a listener of its own, and is served.
-	out = must(0, "open", "private", strconv.Itoa(doorPort), "--restricted")
+	out = must(0, "open", "private", strconv.Itoa(unlistedPort), "--restricted")
 	m := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.second\.example\.test)$`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("open with no --name printed no unlisted name:\n%s", out)
 	}
-	door := m[1]
-	var doorChain []*x509.Certificate
-	testutil.Eventually(t, 120*time.Second, door+" to be served", func() bool {
-		chain, status, err := leafThrough(door)
-		doorChain = chain
+	unlisted := m[1]
+	var unlistedChain []*x509.Certificate
+	testutil.Eventually(t, 120*time.Second, unlisted+" to be served", func() bool {
+		chain, status, err := leafThrough(unlisted)
+		unlistedChain = chain
 		// An unlisted portal cannot be public (L-14), so it has link access,
 		// and blue answers a visit without a link with 401: served, by the
 		// certificate under test, but not given the service's page.
@@ -239,9 +239,9 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 
 	// Step 3.
 	// Proves SPEC §6 ("The consumer's certificate"): the unlisted portal's certificate comes from the second authority and from no other.
-	if !chainVerifies(doorChain, rootsB, door) || chainVerifies(doorChain, rootsA, door) {
-		t.Errorf("the door's certificate: verifies at B %v, at A %v",
-			chainVerifies(doorChain, rootsB, door), chainVerifies(doorChain, rootsA, door))
+	if !chainVerifies(unlistedChain, rootsB, unlisted) || chainVerifies(unlistedChain, rootsA, unlisted) {
+		t.Errorf("the unlisted's certificate: verifies at B %v, at A %v",
+			chainVerifies(unlistedChain, rootsB, unlisted), chainVerifies(unlistedChain, rootsA, unlisted))
 	}
 	// Proves SPEC §6 ("The consumer's certificate"): the static name keeps the first authority.
 	staticChain, status, err := leafThrough(static)
@@ -255,7 +255,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 
 	// Step 4.
 	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard a typed named portal is refused with the unlisted-only sentence.
-	out = must(1, "open", "--name", "typed.second", "private", strconv.Itoa(doorPort), "--restricted")
+	out = must(1, "open", "--name", "typed.second", "private", strconv.Itoa(unlistedPort), "--restricted")
 	if !strings.Contains(out, "a wildcard with an issuer of its own holds unlisted portals only") {
 		t.Errorf("typed name refusal: %q", out)
 	}

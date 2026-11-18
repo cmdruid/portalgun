@@ -302,11 +302,11 @@ func TestControlMessages(t *testing.T) {
 		t.Fatalf("report: %v %v", m.Type, err)
 	}
 	for _, typ := range []MessageType{TypeHello, TypeReport} {
-		if err := p.red.Send(ctx, Message{Type: typ, Envelope: []byte(`{}`), Formats: nil}); !errors.Is(err, ErrMessage) {
+		if err := p.red.Send(ctx, Message{Type: typ, Envelope: []byte(`{}`)}); !errors.Is(err, ErrMessage) {
 			t.Fatalf("red sent a %s: %v", typ, err)
 		}
 	}
-	for _, m := range []Message{{Type: TypeGrant, Envelope: []byte(`{}`)}, {Type: TypeStatement, Envelope: []byte(`{}`)}, {Type: TypeHello, Formats: []int{1}}, {Type: TypeDisplaced}} {
+	for _, m := range []Message{{Type: TypeGrant, Envelope: []byte(`{}`)}, {Type: TypeStatement, Envelope: []byte(`{}`)}, {Type: TypeHello}, {Type: TypeDisplaced}} {
 		if err := p.blue.Send(ctx, m); !errors.Is(err, ErrMessage) {
 			t.Fatalf("blue sent a %s: %v", m.Type, err)
 		}
@@ -327,7 +327,7 @@ func TestDisplacedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, err := p.blue.Receive(ctx)
-	if err != nil || m.Type != TypeDisplaced || m.Envelope != nil || m.Formats != nil {
+	if err != nil || m.Type != TypeDisplaced || m.Envelope != nil {
 		t.Fatalf("displaced: %+v %v", m, err)
 	}
 	if isClosed(p.red.Done()) || isClosed(p.blue.Done()) {
@@ -344,7 +344,7 @@ func TestWrongMessageTypeCloses(t *testing.T) {
 		m    Message
 	}{
 		{"red sends a report", "blue", Message{Type: TypeReport, Envelope: []byte(`{}`)}},
-		{"red sends a hello", "blue", Message{Type: TypeHello, Formats: []int{1}}},
+		{"red sends a hello", "blue", Message{Type: TypeHello}},
 		{"blue sends a grant", "red", Message{Type: TypeGrant, Envelope: []byte(`{}`)}},
 		{"blue sends a statement", "red", Message{Type: TypeStatement, Envelope: []byte(`{}`)}},
 		{"blue sends displaced", "red", Message{Type: TypeDisplaced}},

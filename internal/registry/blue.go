@@ -16,7 +16,6 @@ type Blue struct {
 	Red string
 	// Pair holds what its pairing string carried: machine key (unique among
 	// blue machines), certificate key fingerprint, authority, account address.
-	// Its formats are [3], as pairing.Pair.Validate requires.
 	Pair pairing.Pair
 	// Added is when the blue was added, Unix seconds. 0 means "before
 	// this was recorded": blue machines that came from a version-1 file.
@@ -60,7 +59,6 @@ const blueSel = blueCols + `, wildcard_authority, wildcard_account`
 func scanBlue(s scanner) (Blue, error) {
 	var b Blue
 	b.Pair.Format = pairing.Format
-	b.Pair.Formats = []int{pairing.GrantFormat}
 	if err := s.Scan(&b.Name, &b.Red, &b.Pair.PortalKey, &b.Pair.CertificateKey,
 		&b.Pair.Authority, &b.Pair.Account, &b.Added, &b.WildcardAuthority, &b.WildcardAccount); err != nil {
 		return Blue{}, err
@@ -110,7 +108,7 @@ func (t *tx) pairTaken(p pairing.Pair, except string) error {
 // is set.
 //
 // Refused: ErrInvalid for a name that is not one label, a pair that fails
-// pairing.Pair.Validate (which takes the grant formats [3] alone);
+// pairing.Pair.Validate;
 // ErrNotFound if the red
 // machine is not registered; ErrExists if a blue of that name (under any
 // red) is registered or another blue has the machine key, the
@@ -221,14 +219,14 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 	})
 }
 
-// ownAuthorityRule is the one sentence that refuses every name but a door
+// ownAuthorityRule is the one sentence that refuses every name but an unlisted name
 // under a wildcard that has an authority of its own.
 const ownAuthorityRule = "a wildcard with an issuer of its own holds unlisted portals only"
 
 // CheckOwnAuthorityFixed is the rule for a fixed name under a wildcard that
-// has an authority of its own: it must be a door.
-func CheckOwnAuthorityFixed(door bool) error {
-	if !door {
+// has an authority of its own: it must be an unlisted name.
+func CheckOwnAuthorityFixed(unlisted bool) error {
+	if !unlisted {
 		return invalid(ownAuthorityRule)
 	}
 	return nil

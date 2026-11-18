@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"slices"
 	"testing"
 	"time"
 
@@ -26,8 +25,8 @@ func (f *fixture) sendRefused() {
 	f.sendEnvelope(grantFor(f.t, f.admin, f.redID.Public(), f.serial+100, []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)}, nil))
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): blue's tunnel hello offers the grant format it reads, [4].
-func TestHelloOffersFormats(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase O"): blue's first message in the tunnel is a hello, which carries nothing.
+func TestHelloIsBluesFirstMessage(t *testing.T) {
 	f := startFixture(t, fixtureOpts{noTunnel: true})
 	var r *tunnel.Red
 	select {
@@ -41,8 +40,8 @@ func TestHelloOffersFormats(t *testing.T) {
 	if err != nil || m.Type != tunnel.TypeHello {
 		t.Fatalf("hello: %v", err)
 	}
-	if !slices.Equal(m.Formats, []int{4}) {
-		t.Fatalf("the hello offers %v; want [4]", m.Formats)
+	if m.Envelope != nil || m.Value != "" {
+		t.Fatalf("the hello carries %q %q", m.Envelope, m.Value)
 	}
 }
 

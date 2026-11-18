@@ -238,7 +238,7 @@ func (r *runner) addName(name, blueName string, o registry.NameOptions) int {
 // it, and how a restricted portal's keys and links are made: on this host,
 // by the admin (SPEC §6, "Proposed for phase O").
 func (r *runner) accessNote(n registry.Name) {
-	if n.Door {
+	if n.Unlisted {
 		r.say("An unlisted portal is not secret: anyone who learns its name can reach what it leads to, subject to its access list.")
 	}
 	if n.Access.Restricted() {
@@ -286,7 +286,7 @@ func (r *runner) addFixed(name string, o registry.NameOptions) int {
 		return r.regErr(err)
 	}
 	r.logAction("open " + n.Name + " on " + b.Name)
-	if n.Door {
+	if n.Unlisted {
 		// On a line of its own, to copy.
 		r.say("%s", n.Name)
 	}
@@ -309,7 +309,7 @@ func (r *runner) addFixed(name string, o registry.NameOptions) int {
 }
 
 // addUnlisted is `open` with no --name: the admin makes the label itself,
-// names.DoorNameLen random characters, and registers a fixed name under the
+// names.UnlistedNameLen random characters, and registers a fixed name under the
 // machine's wildcard, marked unlisted (K-54, K-55). The full name is printed
 // on a line of its own.
 func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
@@ -327,7 +327,7 @@ func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 	rest := strings.TrimPrefix(w.Name, "*.")
 	name := ""
 	for tries := 0; tries < 8 && name == ""; tries++ {
-		l, err := names.RandomLabel(src, names.DoorNameLen)
+		l, err := names.RandomLabel(src, names.UnlistedNameLen)
 		if err != nil {
 			return r.fail(msgNoRandomName)
 		}
@@ -340,7 +340,7 @@ func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 	if name == "" {
 		return r.fail(msgNoRandomName)
 	}
-	o.Door = true
+	o.Unlisted = true
 	return r.addFixed(name, o)
 }
 

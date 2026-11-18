@@ -7,33 +7,15 @@ import (
 	"io"
 )
 
-// Limits on a hello's formats (Message's doc comment).
-const (
-	maxFormats = 8
-	maxFormat  = 1000
-)
-
 // checkMessage applies the rules on which fields each type carries.
 func checkMessage(m Message) bool {
 	switch m.Type {
 	case TypeStatement, TypeGrant, TypeReport:
-		return len(m.Formats) == 0 && envelopeOK(m.Envelope) && m.Value == ""
-	case TypeHello:
-		if len(m.Envelope) != 0 || m.Value != "" || len(m.Formats) < 1 || len(m.Formats) > maxFormats {
-			return false
-		}
-		prev := 0
-		for _, f := range m.Formats {
-			if f < 1 || f > maxFormat || f <= prev {
-				return false
-			}
-			prev = f
-		}
-		return true
-	case TypeDisplaced:
-		return len(m.Formats) == 0 && len(m.Envelope) == 0 && m.Value == ""
+		return envelopeOK(m.Envelope) && m.Value == ""
+	case TypeHello, TypeDisplaced:
+		return len(m.Envelope) == 0 && m.Value == ""
 	case TypeChallenge, TypeChallengeServed, TypeChallengeWithdraw:
-		return len(m.Formats) == 0 && len(m.Envelope) == 0 && valueOK(m.Value)
+		return len(m.Envelope) == 0 && valueOK(m.Value)
 	}
 	return false
 }

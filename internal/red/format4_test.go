@@ -2,7 +2,6 @@ package red
 
 import (
 	"bytes"
-	"slices"
 	"strings"
 	"testing"
 
@@ -13,9 +12,9 @@ import (
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
-// doorGrant returns the envelope of a grant for p: the wildcard "w",
+// unlistedGrant returns the envelope of a grant for p: the wildcard "w",
 // holding an unlisted portal.
-func (f *fixture) doorGrant(p *testPortal, serial int64) []byte {
+func (f *fixture) unlistedGrant(p *testPortal, serial int64) []byte {
 	f.t.Helper()
 	at, exp := f.times()
 	g := &grant.Grant{
@@ -71,9 +70,9 @@ func TestFormat4Relayed(t *testing.T) {
 	h, _ := statusHost(t)
 	h.run()
 	a := newPortal(t, "alpha")
-	g := h.doorGrant(a, 1)
+	g := h.unlistedGrant(a, 1)
 	ans := h.push(h.file(h.goodStatement(1), g))
-	if ans.Result != push.Accepted || len(ans.LeftOut) != 0 || !slices.Equal(ans.Formats, []int{4}) {
+	if ans.Result != push.Accepted || len(ans.LeftOut) != 0 {
 		t.Fatalf("answer %+v", ans)
 	}
 	bl, err := h.dialBlue(a, nil)

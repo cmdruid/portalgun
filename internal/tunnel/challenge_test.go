@@ -47,7 +47,6 @@ func TestChallengeMessageRefusals(t *testing.T) {
 			{"space", Message{Type: typ, Value: testValue[:42] + " "}},
 			{"non-ASCII", Message{Type: typ, Value: testValue[:41] + "é"}},
 			{"with envelope", Message{Type: typ, Value: testValue, Envelope: []byte(`{}`)}},
-			{"with formats", Message{Type: typ, Value: testValue, Formats: []int{1}}},
 		} {
 			t.Run(string(typ)+" "+tc.name, func(t *testing.T) {
 				if _, err := EncodeMessage(tc.m); !errors.Is(err, ErrMessage) {
@@ -59,7 +58,7 @@ func TestChallengeMessageRefusals(t *testing.T) {
 	// Proves SPEC §8: only the challenge messages carry a value.
 	for _, m := range []Message{
 		{Type: TypeGrant, Envelope: []byte(`{}`), Value: testValue},
-		{Type: TypeHello, Formats: []int{1}, Value: testValue},
+		{Type: TypeHello, Value: testValue},
 		{Type: TypeDisplaced, Value: testValue},
 	} {
 		if _, err := EncodeMessage(m); !errors.Is(err, ErrMessage) {
@@ -74,7 +73,7 @@ func TestChallengeMessageRefusals(t *testing.T) {
 		`{"type":"challenge","value":"` + testValue + `","envelope":{}}`,
 		`{"type":"challenge-served","value":null}`,
 		`{"type":"challenge-withdraw"}`,
-		`{"type":"hello","formats":[1],"value":"` + testValue + `"}`,
+		`{"type":"hello","value":"` + testValue + `"}`,
 	} {
 		if _, err := DecodeMessage([]byte(in)); !errors.Is(err, ErrMessage) {
 			t.Fatalf("%s: %v", in, err)

@@ -77,22 +77,22 @@ type Name struct {
 	// Route is the portal's one route, or nil for none (SPEC §6, "Proposed
 	// for phase O", O-10).
 	Route *grant.Route
-	// Door marks a fixed name made by open with no --name.
-	Door bool
+	// Unlisted marks a fixed name made by open with no --name.
+	Unlisted bool
 	// Added is the time it was added, Unix seconds.
 	Added int64
 }
 
 // nameCols are the columns of a name row.
-const nameCols = `name, blue, kind, access, dest_kind, dest_value, state, added, route_path, route_methods, route_max_body, door`
+const nameCols = `name, blue, kind, access, dest_kind, dest_value, state, added, route_path, route_methods, route_max_body, unlisted`
 
 func scanName(s scanner) (Name, error) {
 	var n Name
 	var kind, access, st, dk, dv, rpath, rmeth string
 	var rbody int64
-	var door int
+	var unlisted int
 	if err := s.Scan(&n.Name, &n.Blue, &kind, &access, &dk, &dv, &st, &n.Added,
-		&rpath, &rmeth, &rbody, &door); err != nil {
+		&rpath, &rmeth, &rbody, &unlisted); err != nil {
 		return Name{}, err
 	}
 	n.Kind, n.Access, n.State = Kind(kind), grant.Access(access), State(st)
@@ -107,7 +107,7 @@ func scanName(s scanner) (Name, error) {
 	if n.Dest.Kind == DestSocket {
 		n.Socket = dv
 	}
-	n.Door = door != 0
+	n.Unlisted = unlisted != 0
 	if rpath != "" {
 		n.Route = &grant.Route{Path: rpath, Methods: strings.Split(rmeth, ","), MaxBody: rbody}
 	}
@@ -124,15 +124,15 @@ func (t *tx) name(name string) (Name, error) {
 
 // NameOptions are the values of a static or fixed name that the admin sets:
 // the access, where it leads (exactly one of Port and Socket), and the route,
-// if it has one. Door marks a fixed name made by open with no --name.
+// if it has one. Unlisted marks a fixed name made by open with no --name.
 type NameOptions struct {
 	Access grant.Access
 	Port   int    // 1 to 65535, or 0 with Socket
 	Socket string // a grant.ValidSocketPath, or "" with Port
 	// Route is optional, whatever the access (O-10). Its Methods may be in
 	// any order; they are stored ascending.
-	Route *grant.Route
-	Door  bool // a fixed, restricted name only
+	Route    *grant.Route
+	Unlisted bool // a fixed, restricted name only
 }
 
 // routeMethods are the methods a route may allow, ascending.
@@ -166,7 +166,7 @@ func canonicalRoute(r grant.Route) (grant.Route, bool) {
 // which need no zone and no other name (SPEC §6, "Proposed for phase O"):
 // the access is open or restricted (O-9); exactly one of a port (1 to 65535)
 // and a socket (grant.ValidSocketPath); a route, if any, of a plain path,
-// methods and a body to grant.MaxRouteBody, on either access (O-10); a door
+// methods and a body to grant.MaxRouteBody, on either access (O-10); an unlisted name
 // only on a fixed name, and never open. kind is KindStatic or KindFixed. It
 // returns nil or ErrInvalid wrapped with a fixed text, never any part of the
 // input. It is pure.
@@ -188,10 +188,10 @@ func CheckOptions(kind Kind, o NameOptions) error {
 			return invalid("a route is a plain path, one or more of DELETE GET HEAD OPTIONS PATCH POST PUT, and a body of 0 to 16 MiB")
 		}
 	}
-	if o.Door && kind != KindFixed {
+	if o.Unlisted && kind != KindFixed {
 		return invalid("only a named portal can be unlisted")
 	}
-	if o.Door && !o.Access.Restricted() {
+	if o.Unlisted && !o.Access.Restricted() {
 		return invalid("an unlisted portal is restricted")
 	}
 	return nil
@@ -292,7 +292,7 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 
 // insertOptions stores a new static or fixed name.
 func (t *tx) insertOptions(name, blue string, kind Kind, o NameOptions, st State, at int64) error {
-	n := Name{Name: name, Blue: blue, Kind: kind, Access: o.Access, State: st, Added: at, Door: o.Door}
+	n := Name{Name: name, Blue: blue, Kind: kind, Access: o.Access, State: st, Added: at, Unlisted: o.Unlisted}
 	if o.Socket != "" {
 		n.Dest = Dest{Kind: DestSocket, Value: o.Socket}
 	} else {
@@ -312,14 +312,14 @@ func (t *tx) insertName(n Name) error {
 	if n.Route != nil {
 		rpath, rmeth, rbody = n.Route.Path, strings.Join(n.Route.Methods, ","), n.Route.MaxBody
 	}
-	door := 0
-	if n.Door {
-		door = 1
+	unlisted := 0
+	if n.Unlisted {
+		unlisted = 1
 	}
 	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		n.Name, n.Blue, string(n.Kind), string(n.Access), string(n.Dest.Kind), n.Dest.Value,
 		string(n.State), n.Added,
-		rpath, rmeth, rbody, door)
+		rpath, rmeth, rbody, unlisted)
 	return err
 }
 

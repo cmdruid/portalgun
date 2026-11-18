@@ -22,7 +22,6 @@ import (
 	"github.com/caddyserver/certmagic"
 	"github.com/mholt/acmez/v3/acme"
 
-	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/pairing"
@@ -786,7 +785,6 @@ func readAccountRecord(dir *state.Dir) (*accountJSON, error) {
 		CertificateKey: signed.EncodeText(make([]byte, 32)),
 		Authority:      a.CAAIdentity,
 		Account:        a.Account,
-		Formats:        []int{grant.Format},
 	}
 	if probe.Validate() != nil {
 		return nil, ErrConfig
@@ -807,20 +805,14 @@ func hasAccountRecord(dir *state.Dir) (bool, error) {
 	}
 }
 
-// readFormats are the grant formats blue reads, grant.Format alone: what
-// its pairing string and its tunnel hello state.
-func readFormats() []int { return []int{grant.Format} }
-
 // makePair is the pairing string's content for these keys and account.
 func makePair(pub Keys, caa, account string) (*pairing.Pair, error) {
-	formats := readFormats()
 	p := &pairing.Pair{
 		Format:         pairing.Format,
 		PortalKey:      pub.Portal.String(),
 		CertificateKey: pub.CertificateKeyFingerprint,
 		Authority:      caa,
 		Account:        account,
-		Formats:        formats,
 	}
 	if err := p.Validate(); err != nil {
 		return nil, ErrAccountAddress

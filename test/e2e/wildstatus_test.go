@@ -76,7 +76,7 @@ func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	env.Transport = &statusOnly{pushDirect: pushDirect{red: w.red, clock: w.clock}, pusher: &pushDirect{red: pushRed, clock: w.clock}}
 	must("gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
 	pair, err := (&pairing.Pair{Format: pairing.Format, PortalKey: w.keys.Portal.String(), CertificateKey: w.keys.CertificateKeyFingerprint,
-		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1", Formats: []int{pairing.GrantFormat}}).Encode()
+		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1"}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}

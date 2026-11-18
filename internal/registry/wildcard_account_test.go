@@ -82,13 +82,13 @@ func TestSetWildcardAccount(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("The consumer's certificate"): the rule for names under a wildcard with an authority of its own is pure: a fixed name must be a door.
+// Proves SPEC §6 ("The consumer's certificate"): the rule for names under a wildcard with an authority of its own is pure: a fixed name must be an unlisted name.
 func TestCheckOwnAuthorityRules(t *testing.T) {
 	if err := CheckOwnAuthorityFixed(true); err != nil {
-		t.Errorf("a door: %v", err)
+		t.Errorf("an unlisted name: %v", err)
 	}
 	if err := CheckOwnAuthorityFixed(false); !errors.Is(err, ErrInvalid) {
-		t.Errorf("a fixed name that is no door: %v", err)
+		t.Errorf("a fixed name that is no unlisted: %v", err)
 	}
 }
 
@@ -105,9 +105,9 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 	if err := r.AddFixed("www.apps.example.test", grant.AccessOpen, 8080, 12); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("typed fixed: %v", err)
 	}
-	door := randomLabel(t, names.DoorNameLen) + ".apps.example.test"
-	if err := r.AddFixedWith(door, NameOptions{Access: grant.AccessRestricted, Port: 8081, Door: true}, 13); err != nil {
-		t.Fatalf("door: %v", err)
+	unlisted := randomLabel(t, names.UnlistedNameLen) + ".apps.example.test"
+	if err := r.AddFixedWith(unlisted, NameOptions{Access: grant.AccessRestricted, Port: 8081, Unlisted: true}, 13); err != nil {
+		t.Fatalf("unlisted: %v", err)
 	}
 	// Activation records the wildcard's account in the history, a static name's the first.
 	if err := r.AddName("shop.example.test", "blue1", grant.AccessOpen, 9000, 14); err != nil {

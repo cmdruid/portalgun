@@ -20,9 +20,9 @@ import (
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// doorFixed is a door name under the wildcard "hive": a grant that names a
-// wildcard issuer holds door names only.
-const doorFixed = "abcdefghijklmnopqrstuvwxyz." + hiveBase
+// unlistedFixed is an unlisted name under the wildcard "hive": a grant that names a
+// wildcard issuer holds unlisted names only.
+const unlistedFixed = "abcdefghijklmnopqrstuvwxyz." + hiveBase
 
 func TestChooseWildcardIssuer(t *testing.T) {
 	const first, second = "https://a.example.test/acct/1", "https://b.example.test/acct/2"
@@ -104,14 +104,14 @@ func newIssuerRig(t *testing.T, withSecond bool) *issuerRig {
 	return &issuerRig{magicRig: r, a: a, b: b}
 }
 
-// sendDoorGrant puts in force a grant serving the static name app and the
-// door name under the wildcard "hive", naming issuer.
-func (r *issuerRig) sendDoorGrant(issuer string) {
+// sendUnlistedGrant puts in force a grant serving the static name app and the
+// unlisted name under the wildcard "hive", naming issuer.
+func (r *issuerRig) sendUnlistedGrant(issuer string) {
 	r.t.Helper()
 	r.grant++
-	door := fixedEntry(doorFixed, 3000)
-	door.Unlisted, door.Access = true, grant.AccessRestricted
-	es := []grant.Entry{door, static("app.example.test", grant.AccessOpen, 8080)}
+	unlisted := fixedEntry(unlistedFixed, 3000)
+	unlisted.Unlisted, unlisted.Access = true, grant.AccessRestricted
+	es := []grant.Entry{unlisted, static("app.example.test", grant.AccessOpen, 8080)}
 	env := grantFor(r.t, r.admin, r.p.pub.Portal, r.grant, es, func(g *grant.Grant) { g.WildcardIssuer = issuer })
 	if !r.p.applyGrant(env, r.m) {
 		r.t.Fatal("grant not accepted")
@@ -135,7 +135,7 @@ func (r *issuerRig) manageFor(s certSubject, until func() bool) {
 // Proves SPEC §6 ("The consumer's certificate"): with the grant naming the second account, the wildcard's order goes to the second authority and the static name's to the first; the configuration that issues it carries the second authority's directory as its only CA, retries included, its account key, the DNS challenge through the tunnel and the machine's certificate key.
 func TestWildcardOrderGoesToSecondAuthority(t *testing.T) {
 	r := newIssuerRig(t, true)
-	r.sendDoorGrant(secondAddr)
+	r.sendUnlistedGrant(secondAddr)
 	wild := wildSub(t, hiveBase)
 
 	iss := r.m.wildCfg.Issuers[0].(*certmagic.ACMEIssuer)
@@ -171,7 +171,7 @@ func TestWildcardOrderGoesToSecondAuthority(t *testing.T) {
 // Proves SPEC §6 ("The consumer's certificate"): with no issuer named, the wildcard's order goes to the first authority under the first account, as before, even when blue holds a second account.
 func TestWildcardWithoutIssuerStaysFirst(t *testing.T) {
 	r := newIssuerRig(t, true)
-	r.sendDoorGrant("")
+	r.sendUnlistedGrant("")
 	wild := wildSub(t, hiveBase)
 	if r.m.configFor(wild) != r.m.dnsCfg {
 		t.Fatal("not the first account's configuration")
@@ -191,7 +191,7 @@ func TestWildcardUnknownIssuerNoOrder(t *testing.T) {
 			// The second account named while blue holds none.
 			named = secondAddr
 		}
-		r.sendDoorGrant(named)
+		r.sendUnlistedGrant(named)
 		wild := wildSub(t, hiveBase)
 		aReq, _ := r.a.counts()
 		bReq, _ := r.b.counts()
@@ -231,12 +231,12 @@ func TestWildcardUnknownIssuerNoOrder(t *testing.T) {
 // Proves SPEC §6 ("The consumer's certificate"): a new grant that names another account starts the wildcard's attempts again at once, under that account, with its failures forgotten; one that names the same account starts nothing.
 func TestWildcardIssuerChangeRestarts(t *testing.T) {
 	r := newIssuerRig(t, true)
-	r.sendDoorGrant("https://fake-ca3.example.test/acct/3")
+	r.sendUnlistedGrant("https://fake-ca3.example.test/acct/3")
 	r.waitStarts(hiveWild, 1)
 	r.m.noAccount(wildSub(t, hiveBase))
 	first := r.w.last(t, hiveWild)
 
-	r.sendDoorGrant(secondAddr)
+	r.sendUnlistedGrant(secondAddr)
 	r.waitStarts(hiveWild, 2)
 	if first.Err() == nil {
 		t.Fatal("the job under the old choice goes on")
@@ -247,11 +247,11 @@ func TestWildcardIssuerChangeRestarts(t *testing.T) {
 	if r.m.configFor(wildSub(t, hiveBase)) != r.m.wildCfg {
 		t.Fatal("not the second account's configuration")
 	}
-	r.sendDoorGrant(secondAddr)
+	r.sendUnlistedGrant(secondAddr)
 	if n := r.w.starts(hiveWild); n != 2 {
 		t.Fatalf("the same account named again started the job (%d starts)", n)
 	}
-	r.sendDoorGrant("")
+	r.sendUnlistedGrant("")
 	r.waitStarts(hiveWild, 3)
 	if r.m.configFor(wildSub(t, hiveBase)) != r.m.dnsCfg {
 		t.Fatal("not the first account's configuration")
@@ -335,7 +335,7 @@ func TestWildcardCertificatesKeptApart(t *testing.T) {
 	// the first's is served while the second is asked for, and maintenance
 	// would renew it under the second account only.
 	storeCert(t, r.m.dnsCfg, hiveWild, certA)
-	r.sendDoorGrant(secondAddr)
+	r.sendUnlistedGrant(secondAddr)
 	r.manageFor(wild, func() bool { _, n := r.b.counts(); return n > 0 })
 	if got := r.servedSerial(wild); got != certA.Leaf.SerialNumber.String() {
 		t.Fatalf("served %q; want the first account's certificate until the second's is in hand", got)

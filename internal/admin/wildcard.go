@@ -188,7 +188,7 @@ func listLine(n registry.Name, keys, links int) string {
 			maxBody = strconv.FormatInt(n.Route.MaxBody, 10)
 		}
 	}
-	if n.Door {
+	if n.Unlisted {
 		unlisted = "unlisted"
 	}
 	return strings.Join([]string{n.Name, n.Blue, dest, access, route, maxBody, string(n.State), unlisted,

@@ -91,7 +91,7 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	f.res.caa["shop.example.test"] = []CAARecord{{Tag: "issue", Value: testAuthority + "; accounturi=" + f.accountOf("b1") + "; validationmethods=tls-alpn-01"}}
 	f.must(0, "verify", "shop.example.test")
 
-	// The pushed grant carries the wildcard's account, and a door under the wildcard validates in it.
+	// The pushed grant carries the wildcard's account, and an unlisted name under the wildcard validates in it.
 	if g := f.pushedGrant("b1"); g.Wildcard != "apps" || g.WildcardIssuer != wildAcct1 {
 		t.Fatalf("%+v", g)
 	}
@@ -100,13 +100,13 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	if g.WildcardIssuer != wildAcct1 || g.Validate() != nil || !strings.Contains(r.out, ".apps.example.test") {
 		t.Fatalf("%v %+v", g.Validate(), g)
 	}
-	doors := 0
+	unlisted := 0
 	for _, e := range g.Entries {
 		if e.Unlisted {
-			doors++
+			unlisted++
 		}
 	}
-	if doors != 1 {
+	if unlisted != 1 {
 		t.Fatalf("%+v", g.Entries)
 	}
 }
@@ -164,7 +164,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// And a new machine cannot be paired with an account that is a wildcard's.
-	pair := pairing.Pair{Format: pairing.Format, Authority: wildAuthority, Account: wildAcct1, Formats: []int{pairing.GrantFormat}}
+	pair := pairing.Pair{Format: pairing.Format, Authority: wildAuthority, Account: wildAcct1}
 	f.withReg(func(r *registry.Registry) {
 		p, _ := f.pairString()
 		np, err := pairing.ParsePair(p)
@@ -195,7 +195,7 @@ func TestWildcardAccountRefusals(t *testing.T) {
 }
 
 // Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds unlisted portals only: it takes no named portal that is not unlisted, or typed.
-func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
+func TestWildcardOwnAuthorityHoldsUnlistedOnly(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	refused := "portalgun: refused: registry: invalid: " + ownAuthRule + "\n"

@@ -133,16 +133,16 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	dns.publish("owners.example.test", caa)
 	must(0, "verify", "*.owners.example.test")
 
-	doorRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.owners\.example\.test)$`)
+	unlistedRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.owners\.example\.test)$`)
 	const route = "GET,POST:/api/v1/call"
 
 	// w's unlisted portal.
 	out = must(0, "open", "private", strconv.Itoa(wPort), "--route", route, "--max-body", "1024")
-	dm := doorRE.FindStringSubmatch(out)
+	dm := unlistedRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
 	}
-	wDoor := dm[1]
+	wUnlisted := dm[1]
 
 	browser := (&world{t: t}).browser()
 	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -150,9 +150,9 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	// getWith makes a request with a bearer token (none if empty) to a
 	// portal's route and returns the status and the page; a failed
 	// connection is -1.
-	getWith := func(door, token string) (int, string) {
+	getWith := func(unlisted, token string) (int, string) {
 		t.Helper()
-		req, _ := http.NewRequest("GET", "https://"+door+"/api/v1/call", nil)
+		req, _ := http.NewRequest("GET", "https://"+unlisted+"/api/v1/call", nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -168,30 +168,30 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	// servedAs401 waits until the portal is served, which a restricted
 	// portal shows by answering a request with no credential 401, and
 	// returns the page.
-	servedAs401 := func(door string) string {
+	servedAs401 := func(unlisted string) string {
 		t.Helper()
 		var fixed string
-		testutil.Eventually(t, 120*time.Second, door+" to be served", func() bool {
-			status, body := getWith(door, "")
+		testutil.Eventually(t, 120*time.Second, unlisted+" to be served", func() bool {
+			status, body := getWith(unlisted, "")
 			fixed = body
 			return status == http.StatusUnauthorized
 		})
 		return fixed
 	}
-	fixed401 := servedAs401(wDoor)
+	fixed401 := servedAs401(wUnlisted)
 
 	tokenRE := regexp.MustCompile(`^([A-Za-z0-9_-]{43})\n$`)
 	idRE := regexp.MustCompile(`key ([0-9a-f]{32}) of `)
 	// newKey makes a key on the admin host and waits until blue serves it.
-	newKey := func(door string) string {
+	newKey := func(unlisted string) string {
 		t.Helper()
-		code, kout, kerr := adminSplit(ctx, env, "key", "generate", door)
+		code, kout, kerr := adminSplit(ctx, env, "key", "generate", unlisted)
 		km := tokenRE.FindStringSubmatch(kout)
 		if code != 0 || km == nil || idRE.FindStringSubmatch(kerr) == nil {
-			t.Fatalf("key generate %s: exit %d, stdout %q, stderr %q", door, code, kout, kerr)
+			t.Fatalf("key generate %s: exit %d, stdout %q, stderr %q", unlisted, code, kout, kerr)
 		}
-		testutil.Eventually(t, 60*time.Second, "blue to serve the new key of "+door, func() bool {
-			status, _ := getWith(door, km[1])
+		testutil.Eventually(t, 60*time.Second, "blue to serve the new key of "+unlisted, func() bool {
+			status, _ := getWith(unlisted, km[1])
 			return status == http.StatusOK
 		})
 		return km[1]
@@ -200,30 +200,30 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	// x's unlisted portal.
 	xOpen := []string{"open", "private", strconv.Itoa(xPort), "--route", route, "--max-body", "1024"}
 	out = must(0, xOpen...)
-	dm = doorRE.FindStringSubmatch(out)
+	dm = unlistedRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
 	}
-	xDoor := dm[1]
-	if fixed := servedAs401(xDoor); fixed != fixed401 {
+	xUnlisted := dm[1]
+	if fixed := servedAs401(xUnlisted); fixed != fixed401 {
 		t.Fatalf("x's portal's refusal %q differs from w's %q", fixed, fixed401)
 	}
 
 	// Proves SPEC §6 ("Proposed for phase O"): w's key opens w's portal.
-	wKey := newKey(wDoor)
-	if status, body := getWith(wDoor, wKey); status != http.StatusOK || body != "service on a socket" {
+	wKey := newKey(wUnlisted)
+	if status, body := getWith(wUnlisted, wKey); status != http.StatusOK || body != "service on a socket" {
 		t.Fatalf("w's key on w's portal: %d %q", status, body)
 	}
-	xKey := newKey(xDoor)
+	xKey := newKey(xUnlisted)
 	// Proves SPEC §6 ("Proposed for phase O"): each unlisted portal is served with its own key and refuses the other's with the 401 and `WWW-Authenticate: Bearer` refusal, and the other service hears nothing.
-	if status, body := getWith(xDoor, xKey); status != http.StatusOK || body != "service on a socket" || xSvc.count() == 0 {
+	if status, body := getWith(xUnlisted, xKey); status != http.StatusOK || body != "service on a socket" || xSvc.count() == 0 {
 		t.Fatalf("x's key on x's portal: %d %q, x's service heard %d", status, body, xSvc.count())
 	}
 	wHeard, xHeard := wSvc.count(), xSvc.count()
-	if status, body := getWith(xDoor, wKey); status != http.StatusUnauthorized || body != fixed401 {
+	if status, body := getWith(xUnlisted, wKey); status != http.StatusUnauthorized || body != fixed401 {
 		t.Fatalf("w's key on x's portal: %d %q", status, body)
 	}
-	if status, body := getWith(wDoor, xKey); status != http.StatusUnauthorized || body != fixed401 {
+	if status, body := getWith(wUnlisted, xKey); status != http.StatusUnauthorized || body != fixed401 {
 		t.Fatalf("x's key on w's portal: %d %q", status, body)
 	}
 	if wSvc.count() != wHeard || xSvc.count() != xHeard {
@@ -233,22 +233,22 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	// Proves SPEC §6 ("Proposed for phase O"): `status` shows each unlisted portal and the port it leads to.
 	testutil.Eventually(t, 60*time.Second, "status to show both unlisted portals", func() bool {
 		_, out := run("status")
-		return strings.Contains(out, "serves "+wDoor+": restricted, port "+strconv.Itoa(wPort)) &&
-			strings.Contains(out, "serves "+xDoor+": restricted, port "+strconv.Itoa(xPort))
+		return strings.Contains(out, "serves "+wUnlisted+": restricted, port "+strconv.Itoa(wPort)) &&
+			strings.Contains(out, "serves "+xUnlisted+": restricted, port "+strconv.Itoa(xPort))
 	})
 
 	// Proves SPEC §6 ("Proposed for phase O"): closing x's portal leaves w's key opening w's portal.
-	must(0, "close", xDoor)
+	must(0, "close", xUnlisted)
 	testutil.Eventually(t, 60*time.Second, "x's portal to be no longer served", func() bool {
-		status, _ := getWith(xDoor, xKey)
+		status, _ := getWith(xUnlisted, xKey)
 		return status != http.StatusOK
 	})
-	if status, body := getWith(wDoor, wKey); status != http.StatusOK || body != "service on a socket" {
+	if status, body := getWith(wUnlisted, wKey); status != http.StatusOK || body != "service on a socket" {
 		t.Fatalf("w's key after x's portal closed: %d %q", status, body)
 	}
-	must(0, "revoke", wDoor, "--keys")
+	must(0, "revoke", wUnlisted, "--keys")
 	testutil.Eventually(t, 60*time.Second, "w's key to end", func() bool {
-		status, _ := getWith(wDoor, wKey)
+		status, _ := getWith(wUnlisted, wKey)
 		return status == http.StatusUnauthorized
 	})
 }

@@ -48,8 +48,8 @@ type NameState struct {
 	// Socket is the name of the socket the service is on, or empty when it
 	// is on a port (Port).
 	Socket string
-	// Door is true if the entry is unlisted.
-	Door bool
+	// Unlisted is true if the entry is unlisted.
+	Unlisted bool
 }
 
 // WildcardState is the state of the wildcard's certificate. Times are
@@ -91,7 +91,7 @@ func (p *portal) overview() Overview {
 		if n, err := names.Parse(e.Name); err == nil {
 			_, served = v.lookup(n)
 		}
-		ns := NameState{Name: e.Name, Access: e.Access, Port: e.Port, Served: served, Socket: e.Socket, Door: e.Unlisted}
+		ns := NameState{Name: e.Name, Access: e.Access, Port: e.Port, Served: served, Socket: e.Socket, Unlisted: e.Unlisted}
 		if certs != nil && served {
 			if s, ok := subjectOf(g, e); ok {
 				if t, ok := certs.expiry(s); ok {

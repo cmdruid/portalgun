@@ -343,7 +343,7 @@ func TestSolverWaitsForConfirmation(t *testing.T) {
 	value := chal.DNS01KeyAuthorization()
 	done := present(f, chal)
 	m := f.waitChallenge(tunnel.TypeChallenge, 1)
-	if m.Value != value || len(m.Value) != tunnel.ValueLength || m.Envelope != nil || m.Formats != nil {
+	if m.Value != value || len(m.Value) != tunnel.ValueLength || m.Envelope != nil {
 		t.Fatalf("challenge message %+v", m)
 	}
 	f.syncControl()

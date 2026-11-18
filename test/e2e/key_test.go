@@ -216,12 +216,12 @@ func TestKeyEndToEnd(t *testing.T) {
 
 	// Proves SPEC §6 ("Proposed for phase O"): a portal made by `open` with no --name is unlisted and restricted, with a route, and its name is printed on a line of its own.
 	out = must(0, "open", "private", strconv.Itoa(svcPort), "--route", "GET,POST:/api/v1/call", "--max-body", "1024")
-	doorRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.keys\.example\.test)$`)
-	dm := doorRE.FindStringSubmatch(out)
+	unlistedRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.keys\.example\.test)$`)
+	dm := unlistedRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open with no --name printed no unlisted name on a line of its own:\n%s", out)
 	}
-	door := dm[1]
+	unlisted := dm[1]
 
 	w := &world{t: t}
 	browser := w.browser()
@@ -249,11 +249,11 @@ func TestKeyEndToEnd(t *testing.T) {
 		return resp, string(b)
 	}
 	bearer := func(token string) http.Header { return http.Header{"Authorization": {"Bearer " + token}} }
-	call := "https://" + door + "/api/v1/call"
+	call := "https://" + unlisted + "/api/v1/call"
 	// A restricted portal answers a request with no credential 401: that is
 	// how it shows it is served.
 	var fixed401 string
-	testutil.Eventually(t, 120*time.Second, door+" to be served", func() bool {
+	testutil.Eventually(t, 120*time.Second, unlisted+" to be served", func() bool {
 		req, _ := http.NewRequest("GET", call, nil)
 		resp, err := browser.Do(req)
 		if err != nil {
@@ -298,7 +298,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	// Proves SPEC §6 ("Proposed for phase O"): `key generate` prints the token alone on standard output and the identifier, expiry and warnings on standard error.
 	generate := func(args ...string) (token, id, expires string) {
 		t.Helper()
-		code, kout, kerr := adminSplit(ctx, env, append([]string{"key", "generate", door}, args...)...)
+		code, kout, kerr := adminSplit(ctx, env, append([]string{"key", "generate", unlisted}, args...)...)
 		tm, im := tokenRE.FindStringSubmatch(kout), idLineRE.FindStringSubmatch(kerr)
 		if code != 0 || tm == nil || im == nil || !strings.Contains(kerr, "Authorization: Bearer") || strings.Contains(kerr, tm[1]) {
 			t.Fatalf("key generate: exit %d, stdout %q, stderr %q", code, kout, kerr)
@@ -326,7 +326,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(fileKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, aout, aerr := adminSplit(ctx, env, "key", "add", door, "--file", keyFile)
+	code, aout, aerr := adminSplit(ctx, env, "key", "add", unlisted, "--file", keyFile)
 	fm := idOnlyRE.FindStringSubmatch(aout)
 	if code != 0 || fm == nil || !strings.Contains(aerr, "must be random") || strings.Contains(aout+aerr, fileKey) {
 		t.Fatalf("key add --file: exit %d, stdout %q, stderr %q", code, aout, aerr)
@@ -335,7 +335,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	servedWith("the key added from a file", fileKey)
 	// Proves SPEC §6 ("Proposed for phase O"): `key add` reads a key from standard input when it is not a terminal and prints the identifier alone.
 	stdinKey := appKey()
-	code, aout, aerr = adminIn(ctx, env, stdinKey+"\n", "key", "add", door)
+	code, aout, aerr = adminIn(ctx, env, stdinKey+"\n", "key", "add", unlisted)
 	sm := idOnlyRE.FindStringSubmatch(aout)
 	if code != 0 || sm == nil || strings.Contains(aout+aerr, stdinKey) {
 		t.Fatalf("key add from standard input: exit %d, stdout %q, stderr %q", code, aout, aerr)
@@ -343,13 +343,13 @@ func TestKeyEndToEnd(t *testing.T) {
 	stdinID := sm[1]
 	servedWith("the key added from standard input", stdinKey)
 	// Proves SPEC §6 ("Proposed for phase O"): a key already listed on the machine cannot be added again, and the refusal names its identifier and never the key.
-	if code, dout, derr := adminIn(ctx, env, fileKey+"\n", "key", "add", door); code == 0 || dout != "" ||
+	if code, dout, derr := adminIn(ctx, env, fileKey+"\n", "key", "add", unlisted); code == 0 || dout != "" ||
 		!strings.Contains(derr, "listed already, as key "+fileID) || strings.Contains(derr, fileKey) {
 		t.Fatalf("a key added twice: exit %d, stdout %q, stderr %q", code, dout, derr)
 	}
 
 	// Proves SPEC §6 ("Proposed for phase O"): `key list` shows each key by its identifier, its expiry and `generated` or `added`, and never its text.
-	code, lout, lerr := adminSplit(ctx, env, "key", "list", door)
+	code, lout, lerr := adminSplit(ctx, env, "key", "list", unlisted)
 	listed := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(lout), "\n") {
 		if f := strings.Fields(line); len(f) > 0 {
@@ -406,7 +406,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	// raw sends bytes as they are on a TLS connection of its own and reads the answer.
 	raw := func(request string) (*http.Response, string) {
 		t.Helper()
-		c, err := w.dialTLS(door)
+		c, err := w.dialTLS(unlisted)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -424,7 +424,7 @@ func TestKeyEndToEnd(t *testing.T) {
 		return resp, string(b)
 	}
 	rawReq := func(method, target string, extra ...string) string {
-		return method + " " + target + " HTTP/1.1\r\nHost: " + door + "\r\nConnection: close\r\n" + strings.Join(extra, "") + "\r\n"
+		return method + " " + target + " HTTP/1.1\r\nHost: " + unlisted + "\r\nConnection: close\r\n" + strings.Join(extra, "") + "\r\n"
 	}
 	auth := "Authorization: Bearer " + genKey + "\r\n"
 	wrongToken := strings.Repeat("A", 43)
@@ -446,8 +446,8 @@ func TestKeyEndToEnd(t *testing.T) {
 		{"a token with no scheme", "GET", call, http.Header{"Authorization": {genKey}}, ""},
 		{"two Authorization lines", "GET", call, http.Header{"Authorization": {"Bearer " + genKey, "Bearer " + genKey}}, ""},
 		{"a tab for the space", "GET", call, http.Header{"Authorization": {"Bearer\t" + genKey}}, ""},
-		{"the old form, a generated key in the path", "GET", "https://" + door + "/" + genKey + "/api/v1/call", nil, ""},
-		{"the old form, an added key in the path", "GET", "https://" + door + "/" + fileKey + "/api/v1/call", nil, ""},
+		{"the old form, a generated key in the path", "GET", "https://" + unlisted + "/" + genKey + "/api/v1/call", nil, ""},
+		{"the old form, an added key in the path", "GET", "https://" + unlisted + "/" + fileKey + "/api/v1/call", nil, ""},
 	}
 	for _, c := range credentialRefusals {
 		before = svc.count()
@@ -457,7 +457,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	// Proves SPEC §6 ("Proposed for phase O"): without a credential every path and method on a restricted portal with a route gets the same 401: the route is not probed.
 	for _, c := range []struct{ method, path string }{{"GET", "/"}, {"GET", "/api/v1/other"}, {"DELETE", "/api/v1/call"}, {"POST", "/other"}} {
 		before = svc.count()
-		resp, body := get(c.method, "https://"+door+c.path, nil, "")
+		resp, body := get(c.method, "https://"+unlisted+c.path, nil, "")
 		refused401(c.method+" "+c.path+" with no credential", resp, body, before)
 	}
 
@@ -468,7 +468,7 @@ func TestKeyEndToEnd(t *testing.T) {
 		do     func() (*http.Response, string)
 	}{
 		{"another path", 404, func() (*http.Response, string) {
-			return get("GET", "https://"+door+"/api/v1/other", bearer(genKey), "")
+			return get("GET", "https://"+unlisted+"/api/v1/other", bearer(genKey), "")
 		}},
 		{"a method the route does not allow", 404, func() (*http.Response, string) { return get("DELETE", call, bearer(genKey), "") }},
 		{"an escaped letter in the path", 404, func() (*http.Response, string) { return raw(rawReq("GET", "/api/v1/c%61ll", auth)) }},
@@ -495,14 +495,14 @@ func TestKeyEndToEnd(t *testing.T) {
 
 	// Proves SPEC §6 ("Proposed for phase N"): what the machine serves is read with `portalgun status`: the unlisted portal and its port.
 	testutil.Eventually(t, 60*time.Second, "status to show the unlisted portal and its port", func() bool {
-		return strings.Contains(must(0, "status"), "serves "+door+": restricted, port "+strconv.Itoa(svcPort))
+		return strings.Contains(must(0, "status"), "serves "+unlisted+": restricted, port "+strconv.Itoa(svcPort))
 	})
 
 	// Proves SPEC §6 ("Proposed for phase O"): port 80 answers a request that carries an Authorization header 403 with no Location, whatever the name, and redirects one that does not.
 	{
 		plain := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		req, _ := http.NewRequest("GET", "http://"+httpAddr+"/api/v1/call", nil)
-		req.Host = door
+		req.Host = unlisted
 		req.Header.Set("Authorization", "Bearer "+genKey)
 		resp, err := plain.Do(req)
 		if err != nil {
@@ -513,19 +513,19 @@ func TestKeyEndToEnd(t *testing.T) {
 			t.Fatalf("port 80 with Authorization: %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 		}
 		req, _ = http.NewRequest("GET", "http://"+httpAddr+"/api/v1/call", nil)
-		req.Host = door
+		req.Host = unlisted
 		resp, err = plain.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode < 300 || resp.StatusCode > 399 || !strings.HasPrefix(resp.Header.Get("Location"), "https://"+door) {
+		if resp.StatusCode < 300 || resp.StatusCode > 399 || !strings.HasPrefix(resp.Header.Get("Location"), "https://"+unlisted) {
 			t.Fatalf("port 80 without Authorization: %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 
 	// Proves SPEC §6 ("Proposed for phase O"): `key revoke <portal> <id>` ends that key: once blue has the grant the key gets the 401 and the service hears nothing, and the portal's other keys are served.
-	if code, rout, rerr := adminSplit(ctx, env, "key", "revoke", door, genID); code != 0 || !strings.Contains(rout, "key "+genID+" of "+door+" ends when the machine receives the grant") {
+	if code, rout, rerr := adminSplit(ctx, env, "key", "revoke", unlisted, genID); code != 0 || !strings.Contains(rout, "key "+genID+" of "+unlisted+" ends when the machine receives the grant") {
 		t.Fatalf("key revoke: exit %d, %q, %q", code, rout, rerr)
 	}
 	// A still-valid key is served until the grant arrives: the count is
@@ -544,7 +544,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	// Proves SPEC §6 ("Proposed for phase O"): a key with a life of its own (`--ttl`) is served while it lives and refused once it has ended, with the 401 and the service hearing nothing; its expiry is the command's time plus the life.
 	{
 		start := time.Now()
-		code, kout, kerr := adminSplit(ctx, env, "key", "generate", door, "--ttl", "8s")
+		code, kout, kerr := adminSplit(ctx, env, "key", "generate", unlisted, "--ttl", "8s")
 		tm, im := tokenRE.FindStringSubmatch(kout), idLineRE.FindStringSubmatch(kerr)
 		if code != 0 || tm == nil || im == nil {
 			t.Fatalf("key generate --ttl 8s: exit %d, stdout %q, stderr %q", code, kout, kerr)
@@ -572,7 +572,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	}
 
 	// Proves SPEC §6 ("Proposed for phase O"): `portalgun revoke --keys` on the admin, pushed, ends every key of the portal, and `key list` is then empty.
-	must(0, "revoke", door, "--keys")
+	must(0, "revoke", unlisted, "--keys")
 	for _, k := range []string{fileKey, stdinKey} {
 		testutil.Eventually(t, 60*time.Second, "blue to end a key by the new grant", func() bool {
 			resp, _ := get("GET", call, bearer(k), "")
@@ -582,7 +582,7 @@ func TestKeyEndToEnd(t *testing.T) {
 		resp, body = get("GET", call, bearer(k), "")
 		refused401("an ended key", resp, body, before)
 	}
-	if code, lout, lerr := adminSplit(ctx, env, "key", "list", door); code != 0 || strings.TrimSpace(lout) != "" {
+	if code, lout, lerr := adminSplit(ctx, env, "key", "list", unlisted); code != 0 || strings.TrimSpace(lout) != "" {
 		t.Fatalf("key list after revoke --keys: exit %d, %q, %q", code, lout, lerr)
 	}
 	// Proves AGENTS.md rule 2: blue's log holds no key.
@@ -605,13 +605,13 @@ func TestKeyEndToEnd(t *testing.T) {
 	go func() { _ = ssrv.Serve(sln) }()
 	t.Cleanup(func() { ssrv.Close() })
 	out = must(0, "open", "private", sockPath, "--route", "GET:/api/v1/call")
-	skm := doorRE.FindStringSubmatch(out)
+	skm := unlistedRE.FindStringSubmatch(out)
 	if skm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
 	}
-	sdoor := skm[1]
-	testutil.Eventually(t, 60*time.Second, sdoor+" to be served", func() bool {
-		resp, err := browser.Get("https://" + sdoor + "/")
+	sunlisted := skm[1]
+	testutil.Eventually(t, 60*time.Second, sunlisted+" to be served", func() bool {
+		resp, err := browser.Get("https://" + sunlisted + "/")
 		if err != nil {
 			browser.CloseIdleConnections()
 			return false
@@ -619,12 +619,12 @@ func TestKeyEndToEnd(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode == http.StatusUnauthorized
 	})
-	code, kout, kerr := adminSplit(ctx, env, "key", "generate", sdoor)
+	code, kout, kerr := adminSplit(ctx, env, "key", "generate", sunlisted)
 	km := tokenRE.FindStringSubmatch(kout)
 	if code != 0 || km == nil {
 		t.Fatalf("key generate: exit %d, %q, %q", code, kout, kerr)
 	}
-	sockCall := "https://" + sdoor + "/api/v1/call"
+	sockCall := "https://" + sunlisted + "/api/v1/call"
 	testutil.Eventually(t, 60*time.Second, "blue to refuse the socket of its own account", func() bool {
 		resp, _ := get("GET", sockCall, bearer(km[1]), "")
 		return resp.StatusCode == http.StatusBadGateway
@@ -637,7 +637,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	if sockSvc.count() != 0 {
 		t.Fatal("blue connected to a socket of its own account")
 	}
-	want := "machine private: serves " + sdoor + ": restricted, socket " + sockPath + ", path owned by portal-blue, last connection owned by portal-blue"
+	want := "machine private: serves " + sunlisted + ": restricted, socket " + sockPath + ", path owned by portal-blue, last connection owned by portal-blue"
 	var status string
 	t.Cleanup(func() {
 		if t.Failed() {

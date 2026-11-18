@@ -84,7 +84,7 @@ type LeftOut struct {
 
 // Answer is red's answer to a push, as JSON in its one accepted spelling:
 //
-//	{"format":1,"formats":[3],"file":"<43 chars>","result":"accepted",
+//	{"format":1,"file":"<43 chars>","result":"accepted",
 //	 "reason":"","held":"<43 chars>","left_out":[{"index":2,"reason":"signature"}]}
 //
 // (on one line) with those fields in that order and no other bytes. Admin
@@ -93,10 +93,6 @@ type LeftOut struct {
 type Answer struct {
 	// Format is the format of this answer, always Format.
 	Format int `json:"format"`
-	// Formats are the grant formats red reads: exactly [grant.Format]. An
-	// answer stating any other list is not read (ErrInvalid): a red that
-	// reads another format is of another version.
-	Formats []int `json:"formats"`
 	// File is the SHA-256 of the file the answer is about, as
 	// signed.EncodeText writes it (43 characters). See FileHash: compare it
 	// with the hash of the file you sent.
@@ -127,15 +123,11 @@ func FileHash(file []byte) string {
 	return signed.EncodeText(sum[:])
 }
 
-// SupportedFormats returns the grant formats red reads, as its answers
-// state them: grant.Format alone.
-func SupportedFormats() []int { return []int{grant.Format} }
-
 // NewRefused returns the answer for a whole file refused for reason (one of
 // the Reason* constants), while red holds the statement whose hash is held
 // ("" for none).
 func NewRefused(file []byte, reason, held string) Answer {
-	return Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Refused, Reason: reason, Held: held, LeftOut: []LeftOut{}}
+	return Answer{Format: Format, File: FileHash(file), Result: Refused, Reason: reason, Held: held, LeftOut: []LeftOut{}}
 }
 
 // NewAnswer builds the answer for file from what red's judgement of it
@@ -161,7 +153,7 @@ func NewAnswer(file []byte, p *grant.Pushed, err error, held string) Answer {
 	if err != nil || p == nil {
 		return NewRefused(file, fileReason(err), held)
 	}
-	a := Answer{Format: Format, Formats: SupportedFormats(), File: FileHash(file), Result: Accepted,
+	a := Answer{Format: Format, File: FileHash(file), Result: Accepted,
 		Held: grant.Hash(p.StatementPayload), LeftOut: []LeftOut{}}
 	for _, r := range p.Rejected {
 		a.LeftOut = append(a.LeftOut, LeftOut{Index: r.Index, Reason: grantReason(r.Err)})
@@ -230,8 +222,7 @@ func validGrantReason(s string) bool {
 	return false
 }
 
-// Validate checks a: Format is Format (ErrFormat); Formats is exactly
-// [grant.Format]; File is 43
+// Validate checks a: Format is Format (ErrFormat); File is 43
 // characters of base64url for 32 bytes; Held is the empty string or such a
 // hash, and not empty for Accepted; Result is Accepted or Refused;
 // Reason is a file reason for Refused and empty for Accepted; LeftOut is not
@@ -240,9 +231,6 @@ func validGrantReason(s string) bool {
 func (a *Answer) Validate() error {
 	if a.Format != Format {
 		return ErrFormat
-	}
-	if len(a.Formats) != 1 || a.Formats[0] != grant.Format {
-		return ErrInvalid
 	}
 	if h, ok := signed.DecodeText(a.File); !ok || len(h) != sha256.Size {
 		return ErrInvalid

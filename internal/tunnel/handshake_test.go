@@ -87,7 +87,7 @@ func dialWith(t *testing.T, cfg Config, server func(net.Conn) error) error {
 		_ = server(s)
 		s.Close()
 	}()
-	b, err := Dial(context.Background(), c, tunnelName, newID(t), []int{1}, func([]byte, signed.PublicKey) error { return nil }, cfg)
+	b, err := Dial(context.Background(), c, tunnelName, newID(t), func([]byte, signed.PublicKey) error { return nil }, cfg)
 	if b != nil {
 		b.Close()
 	}
@@ -265,7 +265,7 @@ func TestVerifyRefuses(t *testing.T) {
 		}
 	}()
 	refusal := errors.New("statement names another key")
-	b, err := Dial(context.Background(), c, tunnelName, blueID, []int{1}, func([]byte, signed.PublicKey) error { return refusal }, fastConfig())
+	b, err := Dial(context.Background(), c, tunnelName, blueID, func([]byte, signed.PublicKey) error { return refusal }, fastConfig())
 	if b != nil || !errors.Is(err, ErrStatement) || !errors.Is(err, refusal) {
 		t.Fatalf("got %v, %v", b, err)
 	}
@@ -309,7 +309,7 @@ func TestStatementFirst(t *testing.T) {
 			}()
 			var called atomic.Bool
 			start := time.Now()
-			b, err := Dial(context.Background(), c, tunnelName, newID(t), []int{1}, func([]byte, signed.PublicKey) error { called.Store(true); return nil }, cfg)
+			b, err := Dial(context.Background(), c, tunnelName, newID(t), func([]byte, signed.PublicKey) error { called.Store(true); return nil }, cfg)
 			if b != nil || !errors.Is(err, ErrStatement) {
 				t.Fatalf("got %v, %v; want ErrStatement", b, err)
 			}
@@ -358,7 +358,7 @@ func TestNothingBeforeVerify(t *testing.T) {
 	ch := make(chan res, 1)
 	var b *Blue
 	go func() {
-		b, err := Dial(context.Background(), c, tunnelName, blueID, []int{1}, func([]byte, signed.PublicKey) error {
+		b, err := Dial(context.Background(), c, tunnelName, blueID, func([]byte, signed.PublicKey) error {
 			close(inVerify)
 			<-release
 			return nil

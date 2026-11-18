@@ -87,7 +87,7 @@ func (w *world) addBlueKey(name string) *blueKey {
 	rand.Read(fp)
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: w.nextAccount(), Formats: []int{pairing.GrantFormat},
+		Authority: testAuthority, Account: w.nextAccount(),
 	}
 	text, err := p.Encode()
 	if err != nil {
@@ -520,7 +520,7 @@ func TestCheckReportRules(t *testing.T) {
 		{"left out", func(w *world) {
 			w.far.pushFn = func(file []byte) ([]byte, error) {
 				a := push.Answer{
-					Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
+					Format: push.Format, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
 					LeftOut: []push.LeftOut{{Index: 0, Reason: push.GrantSignature}},
 				}
 				return a.Marshal()

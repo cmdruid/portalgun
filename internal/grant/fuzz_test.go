@@ -97,8 +97,8 @@ func FuzzParseGrant(f *testing.F) {
 		mutate(g)
 		f.Add(canonical(g))
 	}
-	// An unlisted portal of open mode is refused; the phase-M grant, and
-	// today's in the formats around it, are refused whole.
+	// An unlisted portal of open mode is refused; today's in the formats
+	// around it is refused whole.
 	for _, mutate := range []func(g *Grant){
 		func(g *Grant) { g.Entries[2].Access, g.Entries[2].Route = AccessOpen, nil },
 	} {
@@ -106,7 +106,6 @@ func FuzzParseGrant(f *testing.F) {
 		mutate(g)
 		f.Add(canonical(g))
 	}
-	f.Add(oldPayload(f, "grant-format1.json"))
 	for _, n := range []string{"1", "2", "3", "5"} {
 		f.Add(bytes.Replace(valid, []byte(`{"format":4,`), []byte(`{"format":`+n+`,`), 1))
 	}
@@ -183,7 +182,6 @@ func FuzzParseReport(f *testing.F) {
 		f.Fatal(err)
 	}
 	seedFuzz(f, valid, "grant")
-	f.Add(oldPayload(f, "report-format1.json"))
 	for _, n := range []string{"1", "2", "3", "5"} {
 		f.Add(bytes.Replace(valid, []byte(`{"format":4,`), []byte(`{"format":`+n+`,`), 1))
 	}
@@ -234,7 +232,6 @@ func FuzzOpenPushed(f *testing.F) {
 	f.Add(append(append([]byte(nil), good...), '\n'))
 	f.Add(bytes.Replace(good, []byte(`"format":4`), []byte(`"format":2`), 1))
 	f.Add(bytes.Replace(good, []byte(`"format":4`), []byte(`"format":5`), 1))
-	f.Add(oldPayload(f, "pushed-format1.json"))
 	f.Add(bytes.Replace(good, []byte(`"grants":[`), []byte(`"grants":null,"x":[`), 1))
 	f.Add([]byte(`{"format":4,"statement":null,"grants":[]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {

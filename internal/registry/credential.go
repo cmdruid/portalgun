@@ -48,7 +48,7 @@ type Credential struct {
 	// Uses, Session and Idle are a link's (grant.Link); 0 for a key.
 	Uses          int
 	Session, Idle int64
-	// Minted is true for a key portalgun made (key new) and false for one
+	// Minted is true for a key portalgun made (key generate) and false for one
 	// the application made (key add); always false for a link (O-6).
 	Minted bool
 }

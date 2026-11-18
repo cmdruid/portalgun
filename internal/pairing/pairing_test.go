@@ -47,7 +47,6 @@ func goodPair(t testing.TB) *Pair {
 		CertificateKey: signed.EncodeText(make([]byte, 32)),
 		Authority:      "ca.example.test",
 		Account:        "https://ca.example.test/acme/acct/17",
-		Formats:        []int{GrantFormat},
 	}
 }
 
@@ -72,8 +71,7 @@ func TestInviteRoundTrip(t *testing.T) {
 }
 
 // Proves SPEC §9: a pairing string carries the machine's key, the certificate
-// key's fingerprint, the authority's name, the account's address and the
-// formats, and reads back as what was written.
+// key's fingerprint, the authority's name, the account's address, and reads back as what was written.
 func TestPairRoundTrip(t *testing.T) {
 	in := goodPair(t)
 	text, err := in.Encode()
@@ -88,7 +86,7 @@ func TestPairRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out.PortalKey != in.PortalKey || out.CertificateKey != in.CertificateKey || out.Authority != in.Authority ||
-		out.Account != in.Account || len(out.Formats) != 1 || out.Formats[0] != 4 {
+		out.Account != in.Account {
 		t.Fatal("pairing string changed on the way")
 	}
 }
@@ -166,16 +164,6 @@ func TestPairRefusals(t *testing.T) {
 		{"account with a line break", func(p *Pair) { p.Account = "https://ca.example.test/acct/1\n" }, ErrInvalid},
 		{"account too long", func(p *Pair) { p.Account = "https://" + strings.Repeat("a", 501) }, ErrInvalid},
 		{"account empty", func(p *Pair) { p.Account = "https://" }, ErrInvalid},
-		// Proves SPEC §6 ("Proposed for phase N"): a machine states exactly the grant formats [4] (phase O); a phase-M machine's [1,2] is refused.
-		{"no formats", func(p *Pair) { p.Formats = nil }, ErrInvalid},
-		{"formats of phase M", func(p *Pair) { p.Formats = []int{1, 2} }, ErrInvalid},
-		{"formats 1", func(p *Pair) { p.Formats = []int{1} }, ErrInvalid},
-		{"formats 2", func(p *Pair) { p.Formats = []int{2} }, ErrInvalid},
-		{"formats 3", func(p *Pair) { p.Formats = []int{3} }, ErrInvalid},
-		{"formats 5", func(p *Pair) { p.Formats = []int{5} }, ErrInvalid},
-		{"formats 2 and 3", func(p *Pair) { p.Formats = []int{2, 3} }, ErrInvalid},
-		{"formats 3 and 4", func(p *Pair) { p.Formats = []int{3, 4} }, ErrInvalid},
-		{"format zero in the list", func(p *Pair) { p.Formats = []int{0} }, ErrInvalid},
 	}
 	for _, r := range rows {
 		p := goodPair(t)

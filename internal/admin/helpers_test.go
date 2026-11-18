@@ -418,7 +418,7 @@ func (f *fixture) pairString() (string, ed25519.PublicKey) {
 	rand.Read(fp)
 	p := pairing.Pair{
 		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: f.nextAccount(), Formats: []int{pairing.GrantFormat},
+		Authority: testAuthority, Account: f.nextAccount(),
 	}
 	text, err := p.Encode()
 	if err != nil {

@@ -32,15 +32,15 @@ func CheckFixed(name string, access grant.Access, port int) error {
 }
 
 // CheckFixedWith is CheckFixed for every option of a fixed name: see
-// CheckOptions. A door's own label is
-// names.DoorNameLen characters of the random alphabet.
+// CheckOptions. An unlisted name's own label is
+// names.UnlistedNameLen characters of the random alphabet.
 func CheckFixedWith(name string, o NameOptions) error {
 	if _, err := checkNameValues(name, KindFixed, o); err != nil {
 		return err
 	}
-	if o.Door {
+	if o.Unlisted {
 		label, _, _ := strings.Cut(name, ".")
-		if !names.IsRandomLabel(label, names.DoorNameLen) {
+		if !names.IsRandomLabel(label, names.UnlistedNameLen) {
 			return invalid("an unlisted portal's label is 26 random characters")
 		}
 	}
@@ -263,7 +263,7 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 		if b, err := t.blue(w.Blue); err != nil {
 			return err
 		} else if b.OwnAuthority() {
-			if err := CheckOwnAuthorityFixed(o.Door); err != nil {
+			if err := CheckOwnAuthorityFixed(o.Unlisted); err != nil {
 				return err
 			}
 		}

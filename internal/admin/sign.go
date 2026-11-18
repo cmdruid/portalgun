@@ -54,8 +54,8 @@ func grantReason(reason string) string {
 // judge decides what a push came to. file is what was sent, holding grants
 // grants, reply and perr are what the transport returned, and stmt the hash
 // of the file's statement. A transport error is unreachable. A reply that
-// is not an answer (push.ParseAnswer: an answer stating any grant formats
-// but [3], as a red of another version does, is none), is about another
+// is not an answer (push.ParseAnswer: an answer of another format
+// number, as a red of another version gives, is none), is about another
 // file, accepts it while saying red holds another statement than the
 // file's, or names a grant that is not in the file, is no answer.
 func judge(file, reply []byte, perr error, grants int, stmt string) verdict {
@@ -397,7 +397,7 @@ func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string) 
 			if n.Kind == registry.KindFixed {
 				kind = grant.KindFixed
 			}
-			e := grant.Entry{Kind: kind, Name: n.Name, Access: n.Access, Port: n.Port, Socket: n.Socket, Unlisted: n.Door}
+			e := grant.Entry{Kind: kind, Name: n.Name, Access: n.Access, Port: n.Port, Socket: n.Socket, Unlisted: n.Unlisted}
 			if n.Route != nil {
 				e.Route = &grant.Route{Path: n.Route.Path, Methods: slices.Clone(n.Route.Methods), MaxBody: n.Route.MaxBody}
 			}

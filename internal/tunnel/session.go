@@ -593,8 +593,8 @@ func blueSends(t MessageType) bool {
 
 // startBlue runs blue's end on transport after the handshake, as Dial
 // describes: the control stream, the statement, verify, the hello.
-func startBlue(ctx context.Context, transport net.Conn, live *liveConn, redKey signed.PublicKey, formats []int, verify func([]byte, signed.PublicKey) error, cfg Config) (*blueSession, error) {
-	hello, err := encodeMessage(Message{Type: TypeHello, Formats: formats})
+func startBlue(ctx context.Context, transport net.Conn, live *liveConn, redKey signed.PublicKey, verify func([]byte, signed.PublicKey) error, cfg Config) (*blueSession, error) {
+	hello, err := encodeMessage(Message{Type: TypeHello})
 	if err != nil {
 		_ = live.Close()
 		return nil, err

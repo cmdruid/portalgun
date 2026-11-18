@@ -50,11 +50,11 @@ func TestCheckOptions(t *testing.T) {
 		{"route repeat", KindStatic, NameOptions{Access: grant.AccessRestricted, Port: 80, Route: &grant.Route{Path: "/", Methods: []string{"GET", "GET"}}}, false},
 		{"route body", KindStatic, NameOptions{Access: grant.AccessRestricted, Port: 80, Route: &grant.Route{Path: "/", Methods: []string{"GET"}, MaxBody: grant.MaxRouteBody + 1}}, false},
 		{"open route body", KindStatic, NameOptions{Access: grant.AccessOpen, Port: 80, Route: &grant.Route{Path: "/", Methods: []string{"GET"}, MaxBody: -1}}, false},
-		// Proves SPEC §6 ("Proposed for phase K") K-54: a door is a fixed name.
-		{"door static", KindStatic, NameOptions{Access: grant.AccessRestricted, Port: 80, Door: true}, false},
-		{"door fixed", KindFixed, NameOptions{Access: grant.AccessRestricted, Port: 80, Door: true}, true},
+		// Proves SPEC §6 ("Proposed for phase K") K-54: an unlisted name is a fixed name.
+		{"unlisted static", KindStatic, NameOptions{Access: grant.AccessRestricted, Port: 80, Unlisted: true}, false},
+		{"unlisted fixed", KindFixed, NameOptions{Access: grant.AccessRestricted, Port: 80, Unlisted: true}, true},
 		// Proves SPEC §6 ("Proposed for phase O"): an unlisted portal is never open (O-9).
-		{"door open", KindFixed, NameOptions{Access: grant.AccessOpen, Port: 80, Door: true}, false},
+		{"unlisted open", KindFixed, NameOptions{Access: grant.AccessOpen, Port: 80, Unlisted: true}, false},
 	}
 	for _, row := range rows {
 		t.Run(row.proof, func(t *testing.T) {
@@ -98,7 +98,7 @@ func TestAddKeyName(t *testing.T) {
 	}
 	n, err := r.GetName("k.example.test")
 	if err != nil || n.Dest != (Dest{Kind: DestSocket, Value: appSock}) || n.Socket != appSock || n.Port != 0 ||
-		n.Access != grant.AccessRestricted || n.Door ||
+		n.Access != grant.AccessRestricted || n.Unlisted ||
 		n.Route == nil || n.Route.Path != "/api/" || strings.Join(n.Route.Methods, ",") != "GET,POST" || n.Route.MaxBody != 1024 {
 		t.Fatalf("%+v %v", n, err)
 	}
@@ -140,15 +140,15 @@ func TestAddKeyNameRefusals(t *testing.T) {
 	if err := fix("e", NameOptions{Access: grant.AccessRestricted, Port: 9100}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("fixed protected on open: %v", err)
 	}
-	// Proves SPEC §6 ("Proposed for phase K") K-54: a door is a fixed name with a label of 26 random characters.
-	if err := fix("notadoorlabel", NameOptions{Access: grant.AccessRestricted, Port: 9200, Door: true}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("door label: %v", err)
+	// Proves SPEC §6 ("Proposed for phase K") K-54: an unlisted name is a fixed name with a label of 26 random characters.
+	if err := fix("notaunlistedlabel", NameOptions{Access: grant.AccessRestricted, Port: 9200, Unlisted: true}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unlisted label: %v", err)
 	}
-	door := "abcdefghijklmnopqrstuvwxyz"
-	if err := fix(door, NameOptions{Access: grant.AccessRestricted, Port: 9201, Route: kRoute, Door: true}); err != nil {
+	unlisted := "abcdefghijklmnopqrstuvwxyz"
+	if err := fix(unlisted, NameOptions{Access: grant.AccessRestricted, Port: 9201, Route: kRoute, Unlisted: true}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := r.GetName(door + ".apps.example.test"); err != nil || !n.Door {
+	if n, err := r.GetName(unlisted + ".apps.example.test"); err != nil || !n.Unlisted {
 		t.Fatalf("%+v %v", n, err)
 	}
 }

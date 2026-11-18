@@ -10,9 +10,9 @@ import (
 // modulo 32, picks one with no bias.
 const randomAlphabet = "abcdefghijklmnopqrstuvwxyz234567"
 
-// DoorNameLen is the length of an unlisted portal's label: 130 bits (SPEC §8,
+// UnlistedNameLen is the length of an unlisted portal's label: 130 bits (SPEC §8,
 // names under a wildcard).
-const DoorNameLen = 26
+const UnlistedNameLen = 26
 
 // ErrRandomLength: the length asked for is not from 1 to MaxLabel.
 var ErrRandomLength = errors.New("names: random label length out of range")

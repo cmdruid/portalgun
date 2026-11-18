@@ -118,8 +118,8 @@ const (
 	// TypeGrant, red to blue: the envelope of blue's grant, on connecting and
 	// whenever it changes.
 	TypeGrant MessageType = "grant"
-	// TypeHello, blue to red: the formats blue supports. It is the first
-	// message blue sends.
+	// TypeHello, blue to red: the first message blue sends. It carries
+	// nothing.
 	TypeHello MessageType = "hello"
 	// TypeReport, blue to red: the envelope of a signed report, which red
 	// relays and cannot alter.
@@ -143,13 +143,10 @@ const (
 const ValueLength = 43
 
 // Message is one control message. A statement, a grant and a report carry
-// Envelope and no Formats; a hello carries Formats (at least one, at most
-// eight, each from 1 to 1000, ascending) and no Envelope; a displaced message
-// carries neither. A challenge, a challenge-served and a challenge-withdraw
+// Envelope; a hello and a displaced message carry nothing. A challenge, a challenge-served and a challenge-withdraw
 // carry Value and nothing else.
 type Message struct {
 	Type     MessageType     `json:"type"`
-	Formats  []int           `json:"formats,omitempty"`
 	Envelope json.RawMessage `json:"envelope,omitempty"`
 	Value    string          `json:"value,omitempty"`
 }
@@ -289,18 +286,18 @@ type Blue struct {
 // else first, sends nothing in time, or verify returns an error, Dial closes
 // the connection and returns an error wrapping ErrStatement (and verify's
 // error). Until verify has returned nil, Dial acts on nothing else from red
-// and accepts no other stream. It then sends a hello with formats, and
+// and accepts no other stream. It then sends a hello, and
 // returns.
 //
 // Dial gives up, and closes conn, if ctx ends or the steps above take longer
 // than cfg.HandshakeTimeout. On any error conn is closed.
-func Dial(ctx context.Context, conn net.Conn, serverName string, id *Identity, formats []int, verify func(statement []byte, redKey signed.PublicKey) error, cfg Config) (*Blue, error) {
+func Dial(ctx context.Context, conn net.Conn, serverName string, id *Identity, verify func(statement []byte, redKey signed.PublicKey) error, cfg Config) (*Blue, error) {
 	cfg = cfg.withDefaults()
 	if id == nil || verify == nil {
 		_ = conn.Close()
 		return nil, ErrHandshake
 	}
-	if _, err := encodeMessage(Message{Type: TypeHello, Formats: formats}); err != nil {
+	if _, err := encodeMessage(Message{Type: TypeHello}); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -313,7 +310,7 @@ func Dial(ctx context.Context, conn net.Conn, serverName string, id *Identity, f
 		_ = live.Close()
 		return nil, err
 	}
-	s, err := startBlue(ctx, tc, live, key, formats, verify, cfg)
+	s, err := startBlue(ctx, tc, live, key, verify, cfg)
 	if err != nil {
 		return nil, err
 	}

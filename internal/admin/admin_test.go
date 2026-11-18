@@ -263,7 +263,7 @@ func TestLeftOutReported(t *testing.T) {
 	f.addBlue("b2")
 	f.tr.inner = transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
 		a := push.Answer{
-			Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
+			Format: push.Format, File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file),
 			LeftOut: []push.LeftOut{{Index: 1, Reason: push.GrantNameHeld}},
 		}
 		return a.Marshal()
@@ -285,7 +285,7 @@ func TestJudge(t *testing.T) {
 	file := []byte("the file")
 	stmt := push.FileHash([]byte("the file's statement"))
 	answer := func(mut func(a *push.Answer)) []byte {
-		a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmt, LeftOut: []push.LeftOut{}}
+		a := push.Answer{Format: push.Format, File: push.FileHash(file), Result: push.Accepted, Held: stmt, LeftOut: []push.LeftOut{}}
 		mut(&a)
 		b, err := a.Marshal()
 		if err != nil {
@@ -293,10 +293,10 @@ func TestJudge(t *testing.T) {
 		}
 		return b
 	}
-	// oldRed is answer as a red of phase M writes it: it states the grant
-	// formats [1,2].
-	oldRed := func(mut func(a *push.Answer)) []byte {
-		return []byte(strings.Replace(string(answer(mut)), `"formats":[4]`, `"formats":[1,2]`, 1))
+	// otherFormat is answer with another answer format number, as a red of
+	// another version writes it.
+	otherFormat := func(mut func(a *push.Answer)) []byte {
+		return []byte(strings.Replace(string(answer(mut)), `{"format":1,`, `{"format":2,`, 1))
 	}
 	rows := []struct {
 		name  string
@@ -314,10 +314,10 @@ func TestJudge(t *testing.T) {
 		{"index in range", answer(func(a *push.Answer) { a.LeftOut = []push.LeftOut{{Index: 1, Reason: push.GrantOther}} }), nil, registry.OutcomeAccepted},
 		// Proves SPEC §9: a refusal carries its reason word.
 		{"refused", answer(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonBusy }), nil, registry.OutcomeRefused},
-		// Proves SPEC §6 ("Proposed for phase N"): an answer of a red of phase M, stating the formats [1,2], is not read: an acceptance is no answer.
-		{"accepted by an old red", oldRed(func(a *push.Answer) {}), nil, registry.OutcomeNoAnswer},
-		// Proves SPEC §6 ("Proposed for phase N"): an old red's refusal of the file's format is no answer either; nothing it says is taken.
-		{"refused by an old red", oldRed(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonFormat }), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §6 ("Proposed for phase N"): an answer of another format number is not read: an acceptance is no answer.
+		{"accepted in another format", otherFormat(func(a *push.Answer) {}), nil, registry.OutcomeNoAnswer},
+		// Proves SPEC §6 ("Proposed for phase N"): a refusal in another format number is no answer either; nothing it says is taken.
+		{"refused in another format", otherFormat(func(a *push.Answer) { a.Result, a.Reason = push.Refused, push.ReasonFormat }), nil, registry.OutcomeNoAnswer},
 		// Proves SPEC §9: an answer about another file is no answer.
 		{"other file", answer(func(a *push.Answer) { a.File = push.FileHash([]byte("x")) }), nil, registry.OutcomeNoAnswer},
 		// Proves SPEC §9: bytes that are no answer are no answer.

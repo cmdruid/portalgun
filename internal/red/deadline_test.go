@@ -103,7 +103,7 @@ func (f *fixture) dialPatient(p *testPortal, addr string, read bool) *tunnel.Blu
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	b, err := tunnel.Dial(ctx, conn, tunnelHost, id, []int{1}, func([]byte, signed.PublicKey) error { return nil }, patientTunnel())
+	b, err := tunnel.Dial(ctx, conn, tunnelHost, id, func([]byte, signed.PublicKey) error { return nil }, patientTunnel())
 	if err != nil {
 		f.t.Fatalf("tunnel.Dial: %v", err)
 	}

@@ -2,22 +2,10 @@ package grant
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/cmdruid/portalgun/internal/pairing"
 )
-
-// Proves SPEC §6 ("Proposed for phase N"): a pairing string states the one
-// grant format, the format of every payload here.
-func TestPairingStatesFormat4(t *testing.T) {
-	if pairing.GrantFormat != Format {
-		t.Fatalf("pairing.GrantFormat is %d; grant.Format is %d", pairing.GrantFormat, Format)
-	}
-}
 
 // otherFormats are the formats every payload is refused in: the two before
 // phase N, phase N's own (3), and the one after.
@@ -65,8 +53,11 @@ func TestEveryPayloadRefusesOtherFormats(t *testing.T) {
 			t.Fatalf("%s in format 4 refused: %v", kind, err)
 		}
 		for _, n := range otherFormats {
-			if err := c.parse(withFormat(t, c.payload, n)); !errors.Is(err, ErrFormat) {
+			err := c.parse(withFormat(t, c.payload, n))
+			if !errors.Is(err, ErrFormat) {
 				t.Errorf("%s in format %d: got %v; want ErrFormat", kind, n, err)
+			} else if !fixedError(err) {
+				t.Errorf("%s in format %d: error text is not fixed: %q", kind, n, err)
 			}
 		}
 	}
@@ -89,58 +80,10 @@ func TestEveryPayloadRefusesOtherFormats(t *testing.T) {
 	}
 }
 
-// oldPayload is the payload of that name the phase-M programs wrote, kept
-// under testdata/old.
-func oldPayload(t testing.TB, name string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "old", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-// Proves SPEC §6 ("Proposed for phase N"): the payloads the phase-M
-// programs wrote (format 1, with the fields format 4 no longer has) are
-// refused whole, each with a fixed error that holds none of the input.
-func TestOldPayloadsRefused(t *testing.T) {
-	read := func(name string) []byte { return oldPayload(t, name) }
-	f := newPushedFixture(t)
-	rows := []struct {
-		name string
-		err  error
-	}{
-		{"grant-format1.json", func() error { _, err := ParseGrant(read("grant-format1.json")); return err }()},
-		{"statement-format1.json", func() error { _, err := ParseStatement(read("statement-format1.json")); return err }()},
-		{"report-format1.json", func() error { _, err := ParseReport(read("report-format1.json")); return err }()},
-		{"pushed-format1.json", func() error {
-			_, err := OpenPushed(read("pushed-format1.json"), f.adminKey, f.redKey)
-			return err
-		}()},
-	}
-	for _, r := range rows {
-		if r.err == nil {
-			t.Errorf("%s: accepted", r.name)
-			continue
-		}
-		if !errors.Is(r.err, ErrFormat) && !errors.Is(r.err, ErrSpelling) {
-			t.Errorf("%s: got %v; want ErrFormat or ErrSpelling", r.name, r.err)
-		}
-		if !fixedError(r.err) {
-			t.Errorf("%s: error text is not fixed: %q", r.name, r.err)
-		}
-	}
-	// The old statement is in the shape of today's: only its format
-	// refuses it.
-	if _, err := ParseStatement(read("statement-format1.json")); !errors.Is(err, ErrFormat) {
-		t.Errorf("old statement: got %v; want ErrFormat", err)
-	}
-}
-
 // Proves SPEC §6 ("Proposed for phase N"): a grant holds exactly the fields
 // of format 4, in their order; the fields gone at the cut (oldest_format,
 // wildcard_account, an entry's account, generation, key_generation,
-// key_max_ttl, door, request, names, first_port, last_port) are unknown
+// key_max_ttl, request, names, first_port, last_port) are unknown
 // fields and refused as a spelling.
 // Proves SPEC §6 ("Proposed for phase O"): an entry's "mode" and a key's
 // "payload" are gone (O-9, O-14): unknown fields, refused as a spelling.
@@ -169,7 +112,6 @@ func TestGrantFieldsOfFormat4(t *testing.T) {
 		"minted false":     `"expires":1500,"minted":false}`,
 		"key_generation":   `"socket":"/run/api/api.sock","key_generation":1,"route"`,
 		"key_max_ttl":      `"max_body":4096},"key_max_ttl":3600,"unlisted":true`,
-		"door":             `"door":true,"keys":[`,
 		"request":          `"unlisted":true,"request":"00000000000000000000000000000009","keys":[`,
 	}
 	cut := map[string]string{
@@ -183,7 +125,6 @@ func TestGrantFieldsOfFormat4(t *testing.T) {
 		"minted false":     `"expires":1500,"minted":true}`,
 		"key_generation":   `"socket":"/run/api/api.sock","route"`,
 		"key_max_ttl":      `"max_body":4096},"unlisted":true`,
-		"door":             `"unlisted":true,"keys":[`,
 		"request":          `"unlisted":true,"keys":[`,
 	}
 	for field, with := range gone {

@@ -146,7 +146,7 @@ type Key struct {
 	ID      string `json:"id"`                // 16 random bytes as 32 lower-case hex digits
 	Hash    string `json:"hash"`              // the tagged hash of the key (key.Hash.Text), base64url of 32 bytes
 	Expires int64  `json:"expires,omitempty"` // seconds since 1970; 0 for none
-	// Minted is true for a key portalgun made (key new), and left out for a
+	// Minted is true for a key portalgun made (key generate), and left out for a
 	// key the application made (key add): blue removes the Authorization
 	// header for the first and passes it to the service for the second (O-6).
 	Minted bool `json:"minted,omitempty"`
@@ -249,7 +249,7 @@ type Grant struct {
 //   - Each entry has a known Access (open or restricted); exactly one of
 //     Port (1 to 65535) and Socket (ValidSocketPath); a Route or none, as
 //     CheckRoute takes it, whatever its Access; Unlisted true only on a
-//     fixed entry whose own label is names.DoorNameLen characters of the
+//     fixed entry whose own label is names.UnlistedNameLen characters of the
 //     random alphabet, and whose Access is restricted.
 //   - An entry lists Keys and Links only when it is restricted, Links at
 //     most MaxLinksPerPortal, each list ascending by ID; the grant lists at

@@ -34,7 +34,7 @@ func (f *fixture) adminSigner() signed.Signer {
 }
 
 // Proves SPEC §6 ("Proposed for phase N", V-11): a gateway upgraded over
-// the file a phase-M admin pushed (format 1, its statement of format 1)
+// a file of another format (format 1, its statement of format 1)
 // holds no statement, so the admin's next plain push is refused
 // (held-differs, with the take-over named) and changes nothing; the
 // confirmed `push --take-over` is accepted, and the pushes after it are
@@ -46,7 +46,7 @@ func TestFirstPushAfterGatewayUpgradeIsTakeOver(t *testing.T) {
 	f.must(exitOK, "push")
 
 	// The upgrade: the service stops, the program is replaced, and the
-	// service starts on a state that holds what phase M pushed.
+	// service starts on a state that holds a file of format 1.
 	f.red.stop()
 	now := f.clk.Now().Unix()
 	st := fmt.Appendf(nil, `{"format":1,"tunnel":%q,"tunnel_key":%q,"serial":%d,"signed":%d,"expires":%d}`,

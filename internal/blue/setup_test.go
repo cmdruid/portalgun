@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -137,10 +136,6 @@ func TestSetupOpensAccount(t *testing.T) {
 	}
 	if pair.Authority != testCAA {
 		t.Fatalf("authority %q; want the CAA identity given", pair.Authority)
-	}
-	// Proves SPEC §6 ("Proposed for phase N"): a new blue's pairing string states the grant format it reads, [4].
-	if !slices.Equal(pair.Formats, []int{4}) {
-		t.Fatalf("formats %v", pair.Formats)
 	}
 	priv, err := loadPrivate(dir)
 	if err != nil {

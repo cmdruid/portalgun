@@ -203,7 +203,7 @@ CREATE TABLE check_memory (
 ) WITHOUT ROWID;
 ` + credentialTable
 
-// nameTable is the table of names after its name. A row is a static name, a machine's wildcard, or a fixed name under it (door set for
+// nameTable is the table of names after its name. A row is a static name, a machine's wildcard, or a fixed name under it (unlisted set for
 // an unlisted portal). A destination is a kind and a value: a port as
 // decimal text, a socket's absolute path, or none for a wildcard. The access
 // is open or restricted; a wildcard's is open. A name may have a route (path,
@@ -221,7 +221,7 @@ const nameTable = `(
   route_path TEXT NOT NULL,
   route_methods TEXT NOT NULL,
   route_max_body INTEGER NOT NULL,
-  door INTEGER NOT NULL
+  unlisted INTEGER NOT NULL
 ) WITHOUT ROWID;`
 
 // credentialTable holds the keys and links of each portal, made on the admin
