@@ -12,8 +12,9 @@ import (
 )
 
 // stateVersion is the version of the links file this program writes and
-// reads (SPEC §6, "Proposed for phase N", N-21).
-const stateVersion = 3
+// reads, and the only one it reads (SPEC §6, "Proposed for phase O",
+// "Versions"): a file of any other version is not valid.
+const stateVersion = 4
 
 type stateFile struct {
 	Version   int            `json:"version"`
@@ -101,17 +102,6 @@ func decode(b []byte) (*Store, error) {
 	if len(b) > MaxState {
 		return nil, ErrState
 	}
-	// The version first, read leniently, so that a file of another version
-	// is told apart from one that is not valid.
-	var v struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal(b, &v); err != nil || v.Version < 1 {
-		return nil, ErrState
-	}
-	if v.Version != stateVersion {
-		return nil, ErrVersion
-	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var f stateFile
@@ -121,7 +111,7 @@ func decode(b []byte) (*Store, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, ErrState
 	}
-	if f.Spent == nil || f.Sessions == nil || len(f.Spent) > MaxSpent || f.LinksFrom < 0 || f.Confirmed < 0 {
+	if f.Version != stateVersion || f.Spent == nil || f.Sessions == nil || len(f.Spent) > MaxSpent || f.LinksFrom < 0 || f.Confirmed < 0 {
 		return nil, ErrState
 	}
 	s := NewStore()

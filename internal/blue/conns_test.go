@@ -20,7 +20,7 @@ import (
 func TestStillServed(t *testing.T) {
 	app, www := mustName(t, "app.example.test"), mustName(t, "www.example.test")
 	g := func(entries ...grant.Entry) *grant.Grant { return &grant.Grant{Entries: entries} }
-	was := servedAs{ok: true, port: 8080, mode: ways{}}
+	was := servedAs{ok: true, port: 8080, access: grant.AccessOpen}
 	cases := []struct {
 		name string
 		was  servedAs

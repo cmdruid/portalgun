@@ -33,13 +33,16 @@ const (
 	refuseHost   = "host"
 	refusePath   = "path"
 	refuseLength = "length"
+	// refuseAuthorization: the request carries an Authorization header.
+	refuseAuthorization = "authorization"
 )
 
 // redirectBadRequest is the body of every 400 red's own handler sends.
 const redirectBadRequest = "bad request\n"
 
-// redirectKeyRefusal is the body of the 403 a name that takes keys gets.
-const redirectKeyRefusal = "this name takes keys and is served only over https\n"
+// redirectAuthorizationRefusal is the body of the 403 a request that
+// carries an Authorization header gets.
+const redirectAuthorizationRefusal = "a request with credentials is served only over https\n"
 
 // RedirectConfig is what ServeRedirect is started with.
 type RedirectConfig struct {
@@ -53,10 +56,6 @@ type RedirectConfig struct {
 	// and from one source (one IPv4 address or IPv6 /64). Default 200 and
 	// 10. A connection over either is closed with nothing read or sent.
 	MaxConns, MaxPerSource int
-	// TakesKey says whether a name is one that takes keys among the grants
-	// red holds now (K-80). A request for such a name gets a fixed refusal,
-	// not a redirect. Nil means no name takes keys.
-	TakesKey func(names.Name) bool
 	// Log receives one fixed line for each refusal. Nil discards it.
 	Log *slog.Logger
 }
@@ -65,8 +64,10 @@ type RedirectConfig struct {
 // "Port 80"). When ctx ends it closes ln and every connection, and returns
 // nil; if ln fails it returns that error.
 //
-// A request whose host is a valid name under cfg.Zone, with no port or port
-// 80, gets 308 Permanent Redirect to the same name and path over HTTPS, with
+// A request that carries an Authorization header gets 403 with a short
+// fixed body, whatever its host, and is never redirected (SPEC §6,
+// "Proposed for phase O", O-7). Any other request whose host is a valid name
+// under cfg.Zone, with no port or port 80, gets 308 Permanent Redirect to the same name and path over HTTPS, with
 // an empty body, whether or not the name is granted: the answer tells nobody
 // which names exist. Every other request gets 400 with a short fixed body,
 // or, if it is not a request Go's parser accepts within the limits, an
@@ -100,7 +101,7 @@ func ServeRedirect(ctx context.Context, ln net.Listener, cfg RedirectConfig) err
 		lim:      newLimiter(limits{total: cfg.MaxConns, perSource: cfg.MaxPerSource}),
 		log:      lg,
 	}
-	h := &redirectHandler{zone: cfg.Zone, takesKey: cfg.TakesKey, log: lg}
+	h := &redirectHandler{zone: cfg.Zone, log: lg}
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: cfg.HeaderTimeout,
@@ -129,23 +130,24 @@ func ServeRedirect(ctx context.Context, ln net.Listener, cfg RedirectConfig) err
 
 // redirectHandler answers every request on port 80.
 type redirectHandler struct {
-	zone     names.Name
-	takesKey func(names.Name) bool
-	log      *slog.Logger
+	zone names.Name
+	log  *slog.Logger
 }
 
 func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd := w.Header()
 	hd["Date"] = nil // so that two answers differ only in what they say
 	hd.Set("Connection", "close")
-	if keyNameHost(r.Host, h.takesKey) {
-		// 403: the request is understood and refused. A client sent here
-		// by mistake has shown its key in the clear in the path; it must
-		// not be carried on to https as if nothing happened. The body and
-		// the log say nothing of the host, the path or the query.
+	if _, ok := r.Header["Authorization"]; ok {
+		// 403 (SPEC §6, "Proposed for phase O", O-7): the request is
+		// understood and refused. Its credential has crossed the network in
+		// the clear; a client sent here by mistake must fail loudly, not be
+		// carried on to https as if nothing happened. The body and the log
+		// say nothing of the header, the host, the path or the query.
+		h.log.Info("port 80: request refused", "reason", refuseAuthorization)
 		hd.Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = io.WriteString(w, redirectKeyRefusal)
+		_, _ = io.WriteString(w, redirectAuthorizationRefusal)
 		return
 	}
 	loc, reason := redirectLocation(h.zone, r.Host, r.URL.EscapedPath(), r.URL.RawQuery)
@@ -190,24 +192,6 @@ func redirectLocation(zone names.Name, host, path, query string) (string, string
 		loc += "?" + query
 	}
 	return loc, ""
-}
-
-// keyNameHost reports whether host, read as redirectLocation reads it (the
-// port-80 suffix dropped, ASCII capitals lowered), is a name for which takes
-// is true (K-80). A host redirectLocation would refuse is not.
-func keyNameHost(host string, takes func(names.Name) bool) bool {
-	if takes == nil {
-		return false
-	}
-	h := strings.TrimSuffix(host, ":80")
-	if h == "" || strings.Contains(h, ":") {
-		return false
-	}
-	n, err := names.FromHandshake(h)
-	if err != nil {
-		return false
-	}
-	return takes(n)
 }
 
 // printable reports whether every byte of s is between 0x21 and 0x7E.

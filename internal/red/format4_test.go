@@ -2,7 +2,6 @@ package red
 
 import (
 	"bytes"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -100,68 +99,4 @@ func TestFormat4Relayed(t *testing.T) {
 	if e := h.entry(a); !bytes.Equal(e.Report, good) {
 		t.Fatal("a report of another format replaced the good one")
 	}
-}
-
-// phaseMFile is a pushed file as phase M wrote it, signed by the fixture's
-// admin for red's key: format 1, a format-1 statement of serial serial, and
-// one grant of format 2 for p.
-func (f *fixture) phaseMFile(p *testPortal, serial int64) []byte {
-	f.t.Helper()
-	at, exp := f.times()
-	st := fmt.Appendf(nil, `{"format":1,"tunnel":%q,"tunnel_key":%q,"serial":%d,"signed":%d,"expires":%d}`,
-		tunnelHost, f.redPub.String(), serial, at, exp)
-	g := fmt.Appendf(nil, `{"format":2,"oldest_format":1,"portal":%q,"portal_key":%q,"tunnel":%q,"serial":%d,"signed":%d,"expires":%d,`+
-		`"entries":[{"kind":"static","name":%q,"mode":"open","port":8080}]}`,
-		p.name, p.pub.String(), tunnelHost, serial, at, exp, "a."+zone)
-	se, err := signed.Seal(signed.Statement, st, f.admin)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	ge, err := signed.Seal(signed.Grant, g, f.admin)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return []byte(`{"format":1,"statement":` + string(se) + `,"grants":[` + string(ge) + `]}`)
-}
-
-// Proves SPEC §6 ("Proposed for phase N", V-11): a red upgraded over the
-// file phase M pushed keeps that file on disk and does not load it: it
-// holds no statement and serves nothing, says so once, refuses a push that
-// names the old file's statement, and accepts the admin's take-over push,
-// after which it serves.
-func TestStoredPhaseMFileTakenOver(t *testing.T) {
-	h := newHost(t)
-	p := newPortal(t, "alpha")
-	old := h.phaseMFile(p, 5)
-	if err := h.state.Write(pushedFile, old); err != nil {
-		t.Fatal(err)
-	}
-	h.run()
-	const line = "the stored pushed file does not load; red holds no statement, and will accept any file within its thirty days"
-	h.waitHostLog(line)
-	if n := strings.Count(h.log.String(), "the stored pushed file"); n != 1 {
-		t.Fatalf("%d lines about the stored file: %s", n, h.log.String())
-	}
-	if b, err := h.state.Read(pushedFile, grant.MaxPushed); err != nil || !bytes.Equal(b, old) {
-		t.Fatalf("the stored file was changed (%v)", err)
-	}
-	if _, err := h.dialBlue(p, nil); err == nil {
-		t.Fatal("the machine of the old file was let in")
-	}
-	// A push naming the statement of the old file, as the admin's record
-	// of its last accepted push does, is refused: red holds none.
-	oldStmt := bytes.TrimSuffix(bytes.TrimPrefix(old, []byte(`{"format":1,"statement":`)), old[bytes.Index(old, []byte(`,"grants":`)):])
-	stPayload, err := signed.Open(signed.Statement, oldStmt, h.admin.Public(), grant.MaxStatement)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := h.file(h.goodStatement(6), h.grantFor(p, 6, "a."+zone))
-	if a := h.pushNaming(grant.Hash(stPayload), file); a.Result != push.Refused || a.Reason != push.ReasonHeldDiffers || a.Held != "" {
-		t.Fatalf("a push naming the old statement: %+v", a)
-	}
-	// The take-over.
-	if a := h.pushNaming(push.ExpectAny, file); a.Result != push.Accepted || len(a.LeftOut) != 0 {
-		t.Fatalf("the take-over: %+v", a)
-	}
-	h.mustTunnel(p)
 }

@@ -15,8 +15,8 @@ import (
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
-// The headers blue sets on a request it forwards on a link name, and on
-// open names never (SPEC §6, "What the service receives").
+// The headers blue sets on a request it forwards by a session, and on open
+// portals never (SPEC §6, "What the service receives").
 const (
 	headerLink    = "X-Portalgun-Link"
 	headerPayload = "X-Portalgun-Payload"
@@ -151,44 +151,63 @@ type forwarding struct {
 	done    func()
 }
 
-// linkName applies the request path of a link name (SPEC §6, "The
-// exchange"). It answers every path under /.portalgun/ itself, and any
-// request without a live session; it returns the forwarding, and true, only
-// for a request to be forwarded. Blue's own answers are never registered
-// with their session, so ending it cannot cancel them. upgrade says that
-// the request asks for an upgrade, which the request-shape rule has already
-// limited to a WebSocket's.
-//
-// Before anything else, on every path, the rule on requests that other
-// pages cause (link.Judge) is applied to the header lines exactly as
-// received: a request it refuses is answered 403 by blue, never reaches the
-// service, and changes nothing. Blue's cookie is removed from what is
-// forwarded in rewrite.
-func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Name, upgrade bool) (forwarding, bool) {
-	marks := link.Marks{
+// marksOf are the header lines of r by which a browser says where a
+// request came from, exactly as received.
+func marksOf(r *http.Request) link.Marks {
+	return link.Marks{
 		Site:   r.Header["Sec-Fetch-Site"],
 		Mode:   r.Header["Sec-Fetch-Mode"],
 		Dest:   r.Header["Sec-Fetch-Dest"],
 		Origin: r.Header["Origin"],
 	}
-	if v := link.Judge(name, r.Method, upgrade, marks); v != link.Allowed {
+}
+
+// ownPath is step 1 of the order on a restricted portal (SPEC §6,
+// "Proposed for phase O", O-2): a path under /.portalgun/ is blue's own,
+// whatever Authorization holds. First the rule on requests that other pages
+// cause (link.Judge), applied to the header lines exactly as received: a
+// request it refuses is answered 403 and changes nothing. Then blue's
+// answer (SPEC §6, "The exchange"): the link's page and its confirmation,
+// signing out, or 404. upgrade says that the request asks for an upgrade,
+// which the request-shape rule has already limited to a WebSocket's.
+func (h *handler) ownPath(w http.ResponseWriter, r *http.Request, name names.Name, upgrade bool) {
+	if v := link.Judge(name, r.Method, upgrade, marksOf(r)); v != link.Allowed {
 		h.refused(w, r, name, v)
-		return forwarding{}, false
+		return
 	}
-	if isOwnPath(r.URL.Path) {
-		switch r.URL.Path {
-		case link.Path:
-			h.exchange(w, r, name)
-		case logoutPath:
-			h.logout(w, r, name)
-		default:
-			h.fwd.logAnswer(name, http.StatusNotFound, ruleOwnPath)
-			ownText(w, http.StatusNotFound, bodyNotFound)
-		}
-		return forwarding{}, false
+	switch r.URL.Path {
+	case link.Path:
+		h.exchange(w, r, name)
+	case logoutPath:
+		h.logout(w, r, name)
+	default:
+		h.fwd.logAnswer(name, http.StatusNotFound, ruleOwnPath)
+		ownText(w, http.StatusNotFound, bodyNotFound)
 	}
+}
+
+// sessionRequest is steps 3 and 4 of the order on a restricted portal
+// (SPEC §6, "Proposed for phase O", O-2, O-4), for a request that is not on
+// blue's own path and carries no valid key. A request with the cookie of a
+// live session of the name is judged by the rule on requests that other
+// pages cause (link.Judge, on the header lines exactly as received: 403 if
+// it refuses, and nothing changes), then by the portal's route if it has
+// one (routed), and only then is the session used: recorded on the
+// connection and with the forward, and returned with true to be forwarded.
+// Every other request gets blue's 401 (noSession), whatever its fetch marks
+// and whatever Authorization holds. Blue's own answers are never registered
+// with their session, so ending it cannot cancel them. t is the request's
+// target, which the route completes.
+func (h *handler) sessionRequest(w http.ResponseWriter, r *http.Request, name names.Name, d dest, t *target) (forwarding, bool) {
 	now := h.p.timeNow()
-	if value, ok := link.SessionCookie(r.Header["Cookie"]); ok {
+	if value, ok := link.SessionCookie(r.Header["Cookie"]); ok && h.p.sessionLive(name, value, now) {
+		if v := link.Judge(name, r.Method, t.websocket, marksOf(r)); v != link.Allowed {
+			h.refused(w, r, name, v)
+			return forwarding{}, false
+		}
+		if !h.routed(w, r, name, d, t) {
+			return forwarding{}, false
+		}
 		if s, ok := h.p.session(name, value, now); ok {
 			switch h.carries(r, name, s.ID) {
 			case seenTooMany:
@@ -214,15 +233,22 @@ func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Na
 			}
 		}
 	}
+	h.noSession(w, name)
+	return forwarding{}, false
+}
+
+// noSession is blue's refusal on a restricted portal (SPEC §6, "Proposed
+// for phase O", O-4): 401, X-Portalgun-Answer: session-required, the page
+// for no session, and WWW-Authenticate: Bearer, never another scheme. SPEC
+// §11: blue closes the connection after it. Over HTTP/1.1 the server closes
+// it after this answer; over HTTP/2 Go's server takes the header away and
+// ends the connection gracefully (GOAWAY), letting other streams finish.
+func (h *handler) noSession(w http.ResponseWriter, name names.Name) {
 	h.fwd.logAnswer(name, http.StatusUnauthorized, ruleNoSession)
 	w.Header().Set(headerAnswer, "session-required")
-	// SPEC §11: on a link name, blue closes a connection after answering a
-	// request that had no session. Over HTTP/1.1 the server closes it after
-	// this answer; over HTTP/2 Go's server takes the header away and ends
-	// the connection gracefully (GOAWAY), letting other streams finish.
+	w.Header().Set("WWW-Authenticate", "Bearer")
 	w.Header().Set("Connection", "close")
 	ownPage(w, http.StatusUnauthorized, pageNoSession)
-	return forwarding{}, false
 }
 
 // refused answers a request that the rule on requests other pages cause

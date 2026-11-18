@@ -1,7 +1,6 @@
 package blue
 
 import (
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -49,15 +48,8 @@ func (w *keyWorld) restart(t *testing.T, s *sameRed, c *testutil.Clock, host str
 	})
 }
 
-// keyStatus sends a GET with key to host's path on a connection of its own
-// and returns the answer.
-func (w *keyWorld) keyStatus(t *testing.T, host, key, path string) (*http.Response, string) {
-	t.Helper()
-	return w.rawAnswer(t, host, request("GET", host, "/"+key+path, ""), "GET")
-}
-
 // noKeyLogged fails the test if a line of blue's log holds any of secrets
-// (keys, and paths).
+// (keys, paths, Authorization's words).
 func noKeyLogged(t *testing.T, r *recorder, secrets ...string) {
 	t.Helper()
 	for _, l := range r.all() {
@@ -83,9 +75,6 @@ func TestKeysSurviveRestart(t *testing.T) {
 	kept := w.newKey(t, keyPort, 0)
 	gone := w.newKey(t, keyPort, 0)
 	w.dropKey(keyPort, gone.ID)
-	if _, err := os.Stat(filepath.Join(s.dir.Path(), accessKeysFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("blue keeps a file of keys: %v", err)
-	}
 	err := filepath.WalkDir(s.dir.Path(), func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -169,14 +158,7 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 				before := w.portSvc.count() + w.other.count()
 				resp, body := w.keyStatus(t, keyPort, k.Key, tc.path)
 				if tc.ends {
-					if waysOf(&next).HasLink() {
-						// No live key: judged by the rules for links (K-39).
-						if resp.StatusCode != http.StatusUnauthorized || body != wantNoSession {
-							t.Fatalf("%s: %d %q; want the link name's 401", when, resp.StatusCode, body)
-						}
-					} else {
-						wantKeyRefusal(t, when, resp, body)
-					}
+					wantKeyRefusal(t, when, resp, body)
 					if n := w.portSvc.count() + w.other.count() + w.sockSvc.count(); n != 0 {
 						t.Fatalf("%s: the service was contacted %d times", when, n)
 					}
@@ -213,15 +195,14 @@ func (s *cleaningService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "from the service")
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): [K-31, K-39, K-40] on a name with
-// both ways in, a client holding a live session and a live key that sends a
-// key's request: the service sees no cookie of blue's (its other cookies
-// pass), sees X-Portalgun-Key and neither X-Portalgun-Link nor
-// X-Portalgun-Session; the service's cookie of blue's name and its
-// X-Portalgun-Answer are removed from the answer. The same client's request
-// without the key is served by its session, with the link's headers and no
-// X-Portalgun-Key. Blue's own refusals of a key's request on such a name
-// carry blue's headers, as on a link name.
+// Proves SPEC §6 ("Proposed for phase O"): on a restricted portal, a
+// client holding a live session and a valid key that sends the key: the
+// token wins (O-2): the service sees no cookie of blue's (its other cookies
+// pass), sees X-Portalgun-Key and neither X-Portalgun-Link,
+// X-Portalgun-Session nor X-Portalgun-Payload; the service's cookie of
+// blue's name and its X-Portalgun-Answer are removed from the answer, which
+// gains nothing (O-5). The same client's request without the key is served
+// by its session, with the link's headers and no X-Portalgun-Key.
 func TestLinkKeyCleaning(t *testing.T) {
 	w := newKeyWorld(t)
 	svc := &cleaningService{}
@@ -229,15 +210,21 @@ func TestLinkKeyCleaning(t *testing.T) {
 	t.Cleanup(srv.Close)
 	w.morePorts = []int{servicePort(t, srv)}
 	w.fixture = startFixture(t, fixtureOpts{config: w.config})
-	both := keyedEntry(linkKey, grant.AccessRestricted, w.morePorts[0], "", sockRoute)
+	both := static(linkKey, grant.AccessRestricted, w.morePorts[0])
 	w.sendAccepted(t, []grant.Entry{both}, nil)
 	m, token := w.makeLink(t, linkKey, link.DefaultOptions())
 	cookie := w.confirm(t, linkKey, token)
 	k := w.newKey(t, linkKey, 0)
-	cookies := http.Header{"Cookie": {"own=1; " + link.CookieName + "=" + cookie + "; other=2"}}
+	cookies := func(key bool) http.Header {
+		h := http.Header{"Cookie": {"own=1; " + link.CookieName + "=" + cookie + "; other=2"}}
+		if key {
+			h.Set("Authorization", "Bearer "+k.Key)
+		}
+		return h
+	}
 
 	for _, proto := range protocols {
-		resp, body := get(t, w.client(linkKey, proto.h2), "https://"+linkKey+"/"+k.Key+sockRoute, cookies)
+		resp, body := get(t, w.client(linkKey, proto.h2), "https://"+linkKey+sockRoute, cookies(true))
 		if resp.StatusCode != http.StatusOK || body != "from the service" {
 			t.Fatalf("%s: the key's request: %d %q", proto.name, resp.StatusCode, body)
 		}
@@ -248,10 +235,10 @@ func TestLinkKeyCleaning(t *testing.T) {
 		if c := strings.Join(got.header.Values("Cookie"), "; "); !strings.Contains(c, "own=1") || !strings.Contains(c, "other=2") {
 			t.Fatalf("%s: the other cookies did not pass: %q", proto.name, c)
 		}
-		if got.header.Get(headerKey) != k.ID || got.header.Values(headerPayload) != nil {
+		if got.header.Get(headerKey) != k.ID {
 			t.Fatalf("%s: the key's headers: %v", proto.name, got.header)
 		}
-		for _, h := range []string{headerLink, headerSession} {
+		for _, h := range []string{headerLink, headerSession, headerPayload} {
 			if _, ok := got.header[h]; ok {
 				t.Fatalf("%s: the key's request carries %s", proto.name, h)
 			}
@@ -267,12 +254,15 @@ func TestLinkKeyCleaning(t *testing.T) {
 		if _, ok := resp.Header[headerAnswer]; ok {
 			t.Fatalf("%s: the service's X-Portalgun-Answer reached the client", proto.name)
 		}
-		if resp.Header.Get("Referrer-Policy") != "no-referrer" {
-			t.Fatalf("%s: no Referrer-Policy", proto.name)
+		// Proves SPEC §6 ("Proposed for phase O"): an answer to a key's request gains no Referrer-Policy and no sandbox (K-30 and keyAnswerHeaders are gone).
+		for _, h := range []string{"Referrer-Policy", "Content-Security-Policy", "X-Content-Type-Options"} {
+			if v, ok := resp.Header[h]; ok {
+				t.Fatalf("%s: the key's answer gained %s %q", proto.name, h, v)
+			}
 		}
 
 		// The same client without the key: served by its session.
-		resp, body = get(t, w.client(linkKey, proto.h2), "https://"+linkKey+"/page", cookies)
+		resp, body = get(t, w.client(linkKey, proto.h2), "https://"+linkKey+"/page", cookies(false))
 		if resp.StatusCode != http.StatusOK || body != "from the service" {
 			t.Fatalf("%s: the session's request: %d %q", proto.name, resp.StatusCode, body)
 		}
@@ -283,21 +273,8 @@ func TestLinkKeyCleaning(t *testing.T) {
 		if _, ok := got.header[headerKey]; ok {
 			t.Fatalf("%s: the session's request carries %s", proto.name, headerKey)
 		}
-
-		// A live key outside its route is no key on the name: the request
-		// is judged by the rules for links, and so served by the session,
-		// as a request with an ended key would be.
-		before := svc.count()
-		resp, body = get(t, w.client(linkKey, proto.h2), "https://"+linkKey+"/"+k.Key+"/v1/other", cookies)
-		if resp.StatusCode != http.StatusOK || body != "from the service" || svc.count() != before+1 {
-			t.Fatalf("%s: a live key outside the route with a session: %d %q", proto.name, resp.StatusCode, body)
-		}
-		got = svc.last(t)
-		if got.header.Get(headerSession) == "" || got.header.Get(headerKey) != "" {
-			t.Fatalf("%s: outside the route, not a session's request: %v", proto.name, got.header)
-		}
 	}
-	noKeyLogged(t, w.log, k.Key, sockRoute, "/v1/", cookie)
+	noKeyLogged(t, w.log, k.Key, sockRoute, cookie)
 }
 
 // holdService holds each plain request until it is released, and for the
@@ -359,15 +336,16 @@ func (s *holdService) wait(t *testing.T, n int) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): [K-38, K-32] at most
-// MaxKeyRequests requests by key at once for one name: one more gets blue's
-// 503 with its fixed body, the service not contacted, while another key
-// name and an open name are served; requests without a live key, or outside
-// the key's route, never get the 503 and take no place; once the held
-// requests end, the name admits again. Every way a request by key ends
-// gives its place back: refused by the route, 411, 413, the service down,
-// the owner check refused, the client gone, the service's answer aborted;
-// after 301 of them the full number is admitted again.
+// Proves SPEC §6 ("Proposed for phase O"): [K-38] MaxKeyRequests stays: at
+// most that many requests by bearer key at once for one name: one more gets
+// blue's 503 with its fixed body and blue's own headers, the service not
+// contacted, while another restricted portal and an open one are served;
+// requests without a valid key never get the 503 and take no place, nor
+// does a valid key's request the route refuses; once the held requests end,
+// the name admits again. Every way a request by key ends gives its place
+// back: refused by the route, 411, 413, the service down, the client gone,
+// the service's answer aborted; after 300 of them the full number is
+// admitted again.
 func TestKeyRequestsLimit(t *testing.T) {
 	const (
 		hold    = "hold.example.test"
@@ -408,7 +386,7 @@ func TestKeyRequestsLimit(t *testing.T) {
 	revoked := w.newKey(t, hold, 0)
 	w.dropKey(hold, revoked.ID)
 	other := w.newKey(t, keyPort, 0)
-	target := "https://" + hold + "/" + k.Key + route
+	target := "https://" + hold + route
 	p := w.blue.impl
 
 	// fill holds limit requests, and returns their answers' statuses.
@@ -416,7 +394,9 @@ func TestKeyRequestsLimit(t *testing.T) {
 		out := make(chan int, limit)
 		for range limit {
 			go func() {
-				resp, err := w.client(hold, false).Get(target)
+				req, _ := http.NewRequest("GET", target, nil)
+				req.Header = bearerHeader(k.Key)
+				resp, err := w.client(hold, false).Do(req)
 				if err != nil {
 					out <- 0
 					return
@@ -451,17 +431,19 @@ func TestKeyRequestsLimit(t *testing.T) {
 	if !logged(w.log, "request answered by blue", "name="+hold, "status=503", "rule="+ruleKeyBusy) {
 		t.Fatalf("the 503 is not logged by its rule: %q", w.log.all())
 	}
-	// Proves SPEC §6 ("Proposed for phase K"): [K-32, K-38] requests without a live key, or outside the route, get the one refusal, never the 503.
-	for _, tc := range []struct{ what, key, path string }{
-		{"no key", "", route}, {"a revoked key", revoked.Key, route}, {"another name's key", other.Key, route},
-		{"outside the route", k.Key, "/other"},
+	// Proves SPEC §6 ("Proposed for phase O"): [K-38] requests without a valid key get the 401, never the 503; a valid key's request off the route gets the route's 404.
+	for _, tc := range []struct{ what, key string }{
+		{"no key", ""}, {"a revoked key", revoked.Key}, {"another name's key", other.Key},
 	} {
-		target := tc.path
+		lines := []string{}
 		if tc.key != "" {
-			target = "/" + tc.key + tc.path
+			lines = append(lines, "Authorization: Bearer "+tc.key)
 		}
-		resp, body := w.rawAnswer(t, hold, request("GET", hold, target, ""), "GET")
+		resp, body := w.rawAnswer(t, hold, raw1("GET", hold, route, "", lines...), "GET")
 		wantKeyRefusal(t, tc.what+" while the name is full", resp, body)
+	}
+	if resp, body := w.keyStatus(t, hold, k.Key, "/other"); resp.StatusCode != http.StatusNotFound || body != bodyNotFound {
+		t.Fatalf("off the route while the name is full: %d %q", resp.StatusCode, body)
 	}
 	// Proves SPEC §6 ("Proposed for phase K"): [K-38] the limit is the name's: another key name and an open name are served meanwhile.
 	if resp, _ := w.keyStatus(t, keyPort, other.Key, portRoute); resp.StatusCode != http.StatusOK {
@@ -481,7 +463,7 @@ func TestKeyRequestsLimit(t *testing.T) {
 		return rc
 	}
 	// The service's answer to "cut" begins with 200 and is then cut.
-	rc := raw(request("GET", hold, "/"+k.Key+route+"?cut", ""))
+	rc := raw(raw1("GET", hold, route+"?cut", "", "Authorization: Bearer "+k.Key))
 	if resp, err := http.ReadResponse(rc.br, nil); err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("after the held requests ended: %v", err)
 	}
@@ -498,17 +480,18 @@ func TestKeyRequestsLimit(t *testing.T) {
 		after func()
 	}{
 		{what: "refused by the route", once: func() {
-			resp, body := w.keyStatus(t, hold, k.Key, "/other")
-			wantKeyRefusal(t, "refused by the route", resp, body)
+			if resp, _ := w.keyStatus(t, hold, k.Key, "/other"); resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("refused by the route: %d", resp.StatusCode)
+			}
 		}},
 		{what: "length not declared", once: func() {
-			rc := raw("POST /" + k.Key + route + " HTTP/1.1\r\nHost: " + hold + "\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+			rc := raw("POST " + route + " HTTP/1.1\r\nHost: " + hold + "\r\nAuthorization: Bearer " + k.Key + "\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
 			if resp, _ := rc.response("POST"); resp.StatusCode != http.StatusLengthRequired {
 				t.Fatalf("411: %d", resp.StatusCode)
 			}
 		}},
 		{what: "too large", once: func() {
-			rc := raw("POST /" + k.Key + route + " HTTP/1.1\r\nHost: " + hold + "\r\nContent-Length: 65\r\n\r\n" + strings.Repeat("x", 65))
+			rc := raw("POST " + route + " HTTP/1.1\r\nHost: " + hold + "\r\nAuthorization: Bearer " + k.Key + "\r\nContent-Length: 65\r\n\r\n" + strings.Repeat("x", 65))
 			if resp, _ := rc.response("POST"); resp.StatusCode != http.StatusRequestEntityTooLarge {
 				t.Fatalf("413: %d", resp.StatusCode)
 			}
@@ -533,12 +516,12 @@ func TestKeyRequestsLimit(t *testing.T) {
 			go func() { _ = s.Serve(l) }()
 		}},
 		{what: "the client gone", once: func() {
-			rc := raw(request("GET", hold, "/"+k.Key+route+"?hang", ""))
+			rc := raw(raw1("GET", hold, route+"?hang", "", "Authorization: Bearer "+k.Key))
 			hs.wait(t, 1)
 			rc.tc.Close()
 		}},
 		{what: "the answer aborted", once: func() {
-			rc := raw(request("GET", hold, "/"+k.Key+route+"?cut", ""))
+			rc := raw(raw1("GET", hold, route+"?cut", "", "Authorization: Bearer "+k.Key))
 			_, _ = io.Copy(io.Discard, rc.br)
 		}},
 	}
@@ -565,5 +548,5 @@ func TestKeyRequestsLimit(t *testing.T) {
 		t.Fatalf("over the limit again: %d", resp.StatusCode)
 	}
 	drain(out)
-	noKeyLogged(t, w.log, k.Key, revoked.Key, other.Key, route+" ", "/v1/", "hang", "cut")
+	noKeyLogged(t, w.log, k.Key, revoked.Key, other.Key, route+" ", "/v1/", "hang", "cut", "Bearer")
 }

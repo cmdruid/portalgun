@@ -28,7 +28,7 @@ import (
 // the machine serves, and closing one leaves the other's key working. Keys
 // are made without waiting for any report of the machine.
 func TestUnlistedPortalsEndToEnd(t *testing.T) {
-	t.Skip("phase O: waits for O2a")
+	t.Skip("phase O: waits for O3")
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })

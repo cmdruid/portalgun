@@ -21,23 +21,6 @@ import (
 // It holds no token and no cookie value.
 const linksFile = "links"
 
-// The files of the state directory that the programs of phase M kept and
-// this one does not (SPEC §6, "Proposed for phase N", N-29), each removed at
-// start if present, with one log line and no alarm: the keys blue made
-// itself (accessKeysFile), the random names' mappings and the requests.
-const (
-	accessKeysFile = "access-keys"
-	mappingsFile   = "mappings"
-	requestsFile   = "requests"
-)
-
-// oldFiles are those files, each with what the log line names it.
-var oldFiles = []struct{ file, what string }{
-	{accessKeysFile, "keys"},
-	{mappingsFile, "mappings"},
-	{requestsFile, "requests"},
-}
-
 // errNotSaved is a change to the links that could not be written.
 var errNotSaved = errors.New("blue: the links could not be saved")
 
@@ -54,22 +37,23 @@ func (p *portal) random() io.Reader {
 // N", N-30). The record of spent uses it holds is trusted only as far as
 // both files vouch for it. links_from is the larger of the memory's and the
 // file's, so that losing either file alone keeps it. The file is lost when
-// it is missing, of another version, does not read, or has counted fewer
-// uses than the memory records it had (it is from an older moment: a copy
-// put back). When the file is lost, or when the memory file was missing
-// while a stored grant is taken up (blue can then no longer vouch for what
-// was spent under it), every link first listed by the grant blue holds, or
+// it is missing, does not read (link.Decode refuses it: a file of another
+// version than this program's is one), or has counted fewer uses than the
+// memory records it had (it is from an older moment: a copy put back).
+// When the file is lost, or when the memory file was missing while a stored
+// grant is taken up (blue can then no longer vouch for what was spent under
+// it), every link first listed by the grant blue holds, or
 // an earlier one, is refused from then on (links_from is raised past that
 // grant's serial), or, if blue holds no grant, every link of the first grant
 // it accepts. That is written to the memory before anything is served; if it
-// cannot be, blue does not start. Then a lost file of another version is
-// removed, one that does not read or is older raises the links alarm, and an
-// empty file of this version is written in place of a lost one; whatever
-// file is in force carries links_from and the count of uses from then on.
+// cannot be, blue does not start. Then a file that does not read or is older
+// raises the links alarm, and an empty file of this version is written in
+// place of a lost one; whatever file is in force carries links_from and the
+// count of uses from then on.
 func (p *portal) startLinks(memMissing bool) error {
 	b, err := p.cfg.State.Read(linksFile, link.MaxState)
 	var s *link.Store
-	missing, old, unread, older := false, false, false, false
+	missing, unread, older := false, false, false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		missing = true
@@ -77,11 +61,10 @@ func (p *portal) startLinks(memMissing bool) error {
 		unread = true
 	default:
 		s, err = link.Decode(b)
-		old = errors.Is(err, link.ErrVersion)
-		unread = err != nil && !old
+		unread = err != nil
 		older = s != nil && s.Confirmed() < p.mem.LinksConfirmed
 	}
-	lost := missing || old || unread || older
+	lost := missing || unread || older
 	next := p.mem
 	if s != nil {
 		next.LinksFrom = max(next.LinksFrom, s.LinksFrom())
@@ -108,11 +91,6 @@ func (p *portal) startLinks(memMissing bool) error {
 	s.RaiseConfirmed(next.LinksConfirmed)
 	p.links = s
 	switch {
-	case old:
-		if err := p.cfg.State.Remove(linksFile); err != nil {
-			p.log.Warn("the links file of an older version could not be removed")
-		}
-		p.log.Info("links of an older version removed", "links_from", next.LinksFrom)
 	case unread:
 		p.log.Warn("the links file is not valid; links listed before the next grant are refused", "links_from", next.LinksFrom)
 		p.alarmLinks(linksUnread, "")
@@ -131,23 +109,6 @@ func (p *portal) startLinks(memMissing bool) error {
 		p.log.Warn("links not saved", "reason", "could not be saved")
 	}
 	return nil
-}
-
-// removeOldFiles removes each of oldFiles that is present (N-29), with one
-// log line for each: removed, or could not be removed. Nothing reads them
-// first, and nothing is raised: a file that stays is tried again at the
-// next start.
-func (p *portal) removeOldFiles() {
-	for _, f := range oldFiles {
-		if _, err := p.cfg.State.Read(f.file, 1); errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err := p.cfg.State.Remove(f.file); err != nil {
-			p.log.Warn("a file of an older version could not be removed", "file", f.what)
-			continue
-		}
-		p.log.Info("a file of an older version removed", "file", f.what)
-	}
 }
 
 // encodedHash is the hash of a store's saved form, by which blue knows

@@ -581,7 +581,7 @@ func TestLiveByLink(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): what is saved is a store that
-// behaves the same, in its one form (version 3, records by hash, sessions by
+// behaves the same, in its one form (version 4, records by hash, sessions by
 // identifier) that holds no token and no cookie.
 func TestEncodeDecodeRoundTrip(t *testing.T) {
 	a, b := mustName(t, "a.example.test"), mustName(t, "b.example.test")
@@ -597,7 +597,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 			t.Fatal("the saved form holds a secret")
 		}
 	}
-	if !bytes.HasPrefix(data, []byte(`{"version":3,"confirmed":2,"spent":[{"hash":"`)) || !bytes.Contains(data, []byte(`"payload":"a \"quoted\" <payload> & more"`)) {
+	if !bytes.HasPrefix(data, []byte(`{"version":4,"confirmed":2,"spent":[{"hash":"`)) || !bytes.Contains(data, []byte(`"payload":"a \"quoted\" <payload> & more"`)) {
 		t.Fatalf("form: %s", data)
 	}
 	back := decodeOf(t, data)
@@ -618,7 +618,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 		t.Fatal("uses differ")
 	}
 	empty := encodeOf(t, NewStore())
-	if string(empty) != `{"version":3,"spent":[],"sessions":[]}` {
+	if string(empty) != `{"version":4,"spent":[],"sessions":[]}` {
 		t.Fatalf("empty store: %s", empty)
 	}
 }
@@ -641,7 +641,7 @@ func TestStoreCarriesLinksFromAndCount(t *testing.T) {
 		t.Fatalf("a use counted: %d", s.Confirmed())
 	}
 	data := encodeOf(t, s)
-	if !bytes.HasPrefix(data, []byte(`{"version":3,"links_from":7,"confirmed":6,"spent":[`)) {
+	if !bytes.HasPrefix(data, []byte(`{"version":4,"links_from":7,"confirmed":6,"spent":[`)) {
 		t.Fatalf("form: %s", data)
 	}
 	back := decodeOf(t, data)
@@ -663,8 +663,7 @@ func goodState(t testing.TB) (string, string) {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): the links file is read only in
-// its one form; anything else is refused whole, with an error that names
-// another version apart from one that is not valid, and holds no input.
+// its one form; anything else is refused whole, with an error that holds no input.
 func TestDecodeRefuses(t *testing.T) {
 	good, _ := goodState(t)
 	if _, err := Decode([]byte(good)); err != nil {
@@ -675,23 +674,25 @@ func TestDecodeRefuses(t *testing.T) {
 		in   string
 		want error
 	}{
-		{"version 1", `{"version":1,"links":[],"sessions":[]}`, ErrVersion},
-		{"version 2", `{"version":2}`, ErrVersion},
-		{"version 4", strings.Replace(good, `"version":3`, `"version":4`, 1), ErrVersion},
+		// Proves SPEC §6 ("Proposed for phase O"): only the links file's version 4 is read; a file of another version is not valid, as any other.
+		{"version 1", `{"version":1,"links":[],"sessions":[]}`, ErrState},
+		{"version 2", `{"version":2}`, ErrState},
+		{"version 3", strings.Replace(good, `"version":4`, `"version":3`, 1), ErrState},
+		{"version 5", strings.Replace(good, `"version":4`, `"version":5`, 1), ErrState},
 		{"no version", `{"spent":[],"sessions":[]}`, ErrState},
 		{"version 0", `{"version":0,"spent":[],"sessions":[]}`, ErrState},
 		{"null", `null`, ErrState},
 		{"empty", ``, ErrState},
 		{"not json", `{{`, ErrState},
-		{"spent null", `{"version":3,"spent":null,"sessions":[]}`, ErrState},
-		{"sessions missing", `{"version":3,"spent":[]}`, ErrState},
+		{"spent null", `{"version":4,"spent":null,"sessions":[]}`, ErrState},
+		{"sessions missing", `{"version":4,"spent":[]}`, ErrState},
 		{"unknown field", strings.Replace(good, `"sessions":[`, `"x":1,"sessions":[`, 1), ErrState},
 		{"trailing", good + " ", ErrState},
 		{"trailing value", good + "{}", ErrState},
 		{"used 0", strings.Replace(good, `"used":1`, `"used":0`, 1), ErrState},
 		{"used 11", strings.Replace(good, `"used":1`, `"used":11`, 1), ErrState},
 		{"until 0", strings.Replace(good, `"until":`+fmt.Sprint(at(3600).Unix()), `"until":0`, 1), ErrState},
-		{"spaced", strings.Replace(good, `"version":3,`, `"version": 3,`, 1), ErrState},
+		{"spaced", strings.Replace(good, `"version":4,`, `"version": 3,`, 1), ErrState},
 		{"payload escaped", strings.Replace(good, `"payload":"p"`, `"payload":"`+"\\"+`u0070"`, 1), ErrState},
 		{"payload control", strings.Replace(good, `"payload":"p"`, `"payload":"p\u0001"`, 1), ErrState},
 		{"access open", strings.Replace(good, `"access":"restricted"`, `"access":"open"`, 1), ErrState},
@@ -704,8 +705,8 @@ func TestDecodeRefuses(t *testing.T) {
 		{"name upper", strings.Replace(good, `"name":"a.example.test"`, `"name":"A.example.test"`, 1), ErrState},
 		{"id short", strings.Replace(good, `"link":"`+hexN(1)+`"`, `"link":"abc"`, 1), ErrState},
 		{"hash hex", strings.Replace(good, `"spent":[{"hash":"`, `"spent":[{"hash":"00`, 1), ErrState},
-		{"links_from negative", strings.Replace(good, `"version":3,`, `"version":3,"links_from":-1,`, 1), ErrState},
-		{"links_from 0 written", strings.Replace(good, `"version":3,`, `"version":3,"links_from":0,`, 1), ErrState},
+		{"links_from negative", strings.Replace(good, `"version":4,`, `"version":4,"links_from":-1,`, 1), ErrState},
+		{"links_from 0 written", strings.Replace(good, `"version":4,`, `"version":4,"links_from":0,`, 1), ErrState},
 		{"confirmed negative", strings.Replace(good, `"confirmed":1,`, `"confirmed":-1,`, 1), ErrState},
 		{"confirmed after spent", strings.Replace(strings.Replace(good, `"confirmed":1,`, ``, 1), `"sessions":[`, `"confirmed":1,"sessions":[`, 1), ErrState},
 	}
@@ -735,7 +736,7 @@ func TestDecodeRefuses(t *testing.T) {
 	if _, err := Decode(bytes.Repeat([]byte(" "), MaxState+1)); !errors.Is(err, ErrState) {
 		t.Errorf("too large: %v", err)
 	}
-	if strings.Contains(ErrState.Error()+ErrVersion.Error(), "a.example.test") {
+	if strings.Contains(ErrState.Error(), "a.example.test") {
 		t.Fatal("an error holds input")
 	}
 }
@@ -788,7 +789,7 @@ func TestStringsHoldNoSecret(t *testing.T) {
 	s, r := NewStore(), newRand()
 	tok := token(t, 'a')
 	sess, cookie := confirm(t, s, a, tok, listed(hexN(1), 1), t0, r)
-	for _, v := range []any{sess, tok.Hash(), tok.Hash().Text(), Spent, ErrState, ErrVersion, ErrOptions, ErrRandom} {
+	for _, v := range []any{sess, tok.Hash(), tok.Hash().Text(), Spent, ErrState, ErrOptions, ErrRandom} {
 		out := fmt.Sprintf("%v %+v %s", v, v, v)
 		if strings.Contains(out, tok.Reveal()) || strings.Contains(out, cookie) {
 			t.Errorf("%T prints a secret", v)

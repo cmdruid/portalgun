@@ -46,8 +46,7 @@ type memory struct {
 	Refused     uint64         `json:"refused"`
 	LastRefusal *grant.Refusal `json:"last_refusal,omitempty"`
 	// StateCreated is blue's time when the state was created, seconds since
-	// 1970. A file written before this field existed has none; New sets it
-	// at the next start and it is kept for ever after.
+	// 1970, set by New at the first start and kept for ever after.
 	StateCreated int64 `json:"state_created,omitempty"`
 	// Alarms counts the alarms raised since the state was created.
 	Alarms uint64 `json:"alarms,omitempty"`
@@ -56,8 +55,7 @@ type memory struct {
 	Displacements uint64 `json:"displacements,omitempty"`
 	// GrantSigned is the signing time of the grant blue last accepted,
 	// seconds since 1970, or 0 if it has accepted none: what the
-	// grant-overdue alarm is judged by. A file written before this field
-	// existed has none; it is taken from the stored grant at the next start.
+	// grant-overdue alarm is judged by.
 	GrantSigned int64 `json:"grant_signed,omitempty"`
 	// LinksFrom is the serial below which blue refuses links: its record of
 	// spent uses was lost after a grant of a lower serial listed them (SPEC
@@ -75,20 +73,6 @@ type memory struct {
 	LinksLost bool `json:"links_lost,omitempty"`
 }
 
-// memoryOnFile is memory as read from memoryFile: a file written by the
-// programs of phase M holds, in its grant, an oldest_format, which is read
-// and dropped (SPEC §6, "Proposed for phase N", N-29); it is never written
-// again. Only format 4 is read (grant.ParseGrant), so it has nothing left to
-// guard. The grant's serial number, hash and signing time stand: the memory
-// stays the floor below which no grant is taken.
-type memoryOnFile struct {
-	memory
-	Grant struct {
-		grant.Accepted
-		OldestFormat int `json:"oldest_format,omitempty"`
-	} `json:"grant"`
-}
-
 // loadMemory reads the memory in dir, and says whether the file was
 // missing. A missing file is an empty memory; a file that is too large, does
 // not parse strictly, or holds an impossible value is an error.
@@ -100,18 +84,16 @@ func loadMemory(dir *state.Dir) (memory, bool, error) {
 	if err != nil {
 		return memory{}, false, fmt.Errorf("%w: %w", errMemory, err)
 	}
-	var f memoryOnFile
+	var m memory
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
+	if err := dec.Decode(&m); err != nil {
 		return memory{}, false, errMemory
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return memory{}, false, errMemory
 	}
-	m := f.memory
-	m.Grant = f.Grant.Accepted
-	if !m.valid() || f.Grant.OldestFormat < 0 {
+	if !m.valid() {
 		return memory{}, false, errMemory
 	}
 	return m, false, nil

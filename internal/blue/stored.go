@@ -22,12 +22,6 @@ import (
 // in force and end every session at start, judged against none. The same
 // serial number with another hash is never such a state, and is ignored.
 //
-// A stored grant or statement of another format (one the programs of phase
-// M wrote) does not parse (grant.ErrFormat, or grant.ErrSpelling for the
-// fields format 4 does not have) and is ignored so: blue serves nothing
-// until red hands it a grant of format 4, which the memory's serial number
-// still orders, and nothing is counted or raised for it (N-29).
-//
 // The grant is put in force if blue's time is before its expiry, and is the
 // grant last accepted, against which a new one's link entries are compared,
 // whatever its expiry. An envelope that fails any of this, or is missing
@@ -43,10 +37,6 @@ func (p *portal) loadStored() {
 		p.creds.Store(indexOf(g))
 		if p.floor.Now(p.clock) < g.Expires {
 			p.grant.Store(g)
-		}
-		if p.mem.GrantSigned == 0 {
-			// A memory written before blue kept the signing time.
-			p.mem.GrantSigned = g.Signed
 		}
 	} else if p.mem.Grant.Serial > 0 {
 		p.log.Warn("stored grant ignored")

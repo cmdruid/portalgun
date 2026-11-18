@@ -61,9 +61,9 @@ func FuzzSessionCookie(f *testing.F) {
 func FuzzDecode(f *testing.F) {
 	good, _ := goodState(f)
 	f.Add([]byte(good))
-	f.Add([]byte(`{"version":3,"spent":[],"sessions":[]}`))
+	f.Add([]byte(`{"version":4,"spent":[],"sessions":[]}`))
 	f.Add([]byte(`{"version":1,"links":[],"sessions":[]}`))
-	f.Add([]byte(`{"version":3,"spent":[],"sessions":[],"x":1}`))
+	f.Add([]byte(`{"version":4,"spent":[],"sessions":[],"x":1}`))
 	f.Add([]byte(good + "x"))
 	f.Add([]byte(`{"version":2}`))
 	f.Add([]byte(`null`))
@@ -73,14 +73,14 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte(strings.Replace(good, `"access":"restricted"`, `"access":"open"`, 1)))
 	f.Add([]byte(strings.Replace(good, `"access":"restricted"`, `"mode":"link,key"`, 1)))
 	f.Add([]byte(strings.Replace(good, `"expires":`, `"expires":9223372036854775807,"x":`, 1)))
-	f.Add([]byte(strings.Replace(good, `"version":3,`, `"version":3,"links_from":7,`, 1)))
+	f.Add([]byte(strings.Replace(good, `"version":4,`, `"version":4,"links_from":7,`, 1)))
 	f.Add([]byte(strings.Replace(good, `"confirmed":1,`, `"confirmed":-1,`, 1)))
 	f.Add([]byte(``))
 	f.Add(bytes.Repeat([]byte("{"), 100))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s, err := Decode(b)
 		if err != nil {
-			if !errors.Is(err, ErrState) && !errors.Is(err, ErrVersion) {
+			if !errors.Is(err, ErrState) {
 				t.Fatalf("unexpected error %v", err)
 			}
 			return
