@@ -296,7 +296,13 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	// nothing from the report is printed raw.
 	portLine := false
 	for _, v := range rep.Served {
-		line := fmt.Sprintf("machine %s: serves %s: ", name, whole(v.Name))
+		// The state is the registry's, as list prints it; "-" for a name the
+		// registry does not hold.
+		state, restricted := "-", false
+		if n, err := r.reg.GetName(v.Name); err == nil {
+			state, restricted = stateWord(n), n.Access.Restricted()
+		}
+		line := fmt.Sprintf("machine %s: serves %s: %s, ", name, whole(v.Name), state)
 		if v.Socket != "" {
 			line += "socket " + whole(v.Socket)
 			if v.Path != "" {
@@ -304,7 +310,7 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 			}
 		} else {
 			line += fmt.Sprintf("port %d, reachable by any local account", v.Port)
-			if n, err := r.reg.GetName(v.Name); err == nil && n.Access.Restricted() {
+			if restricted {
 				portLine = true
 			}
 		}

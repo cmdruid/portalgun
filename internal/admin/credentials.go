@@ -374,7 +374,7 @@ func (r *runner) cmdKeyAdd(arg, path string, life int64) int {
 	if why != "" {
 		return r.fail(why)
 	}
-	h, ok := key.HashOf(string(line))
+	h, ok := key.HashOfBytes(line)
 	clear(in)
 	if !ok {
 		return r.fail(msgKeyForm)

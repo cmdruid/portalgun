@@ -660,18 +660,22 @@ func TestStatus(t *testing.T) {
 // Proves SPEC §8: the admin sees which names a machine serves.
 func TestStatusServed(t *testing.T) {
 	w := newWorld(t)
+	w.must(0, "open", "b1", "7001", "--restricted", "--name", "r")
 	w.refresh("b1", func(r *grant.Report) {
 		r.Served = []grant.Served{
 			{Name: "a.example.test", Port: 8080},
-			{Name: "b.example.test", Port: 9090},
+			{Name: "app.example.test", Port: 8080},
+			{Name: "r.example.test", Port: 7001},
 		}
 	})
 	r := w.run("status")
 	if r.code != 0 {
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
-	want := "machine b1: serves a.example.test: port 8080, reachable by any local account\n" +
-		"machine b1: serves b.example.test: port 9090, reachable by any local account\n"
+	// Proves SPEC §6 ("Proposed for phase O"): status shows open or restricted for each portal served ("-" for a name the registry does not hold).
+	want := "machine b1: serves a.example.test: -, port 8080, reachable by any local account\n" +
+		"machine b1: serves app.example.test: open, port 8080, reachable by any local account\n" +
+		"machine b1: serves r.example.test: restricted, port 7001, reachable by any local account\n"
 	if !strings.Contains(r.out, want) {
 		t.Errorf("missing %q in\n%s", want, r.out)
 	}

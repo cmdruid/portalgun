@@ -325,8 +325,8 @@ func TestStatusSocket(t *testing.T) {
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
 	for _, want := range []string{
-		"machine b1: serves a.example.test: socket /run/app/app.sock, path owned by portal-blue, last connection owned by portal-blue\n",
-		"machine b1: serves b.example.test: port 9090, reachable by any local account\n",
+		"machine b1: serves a.example.test: -, socket /run/app/app.sock, path owned by portal-blue, last connection owned by portal-blue\n",
+		"machine b1: serves b.example.test: -, port 9090, reachable by any local account\n",
 	} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("missing %q in\n%s", want, r.out)

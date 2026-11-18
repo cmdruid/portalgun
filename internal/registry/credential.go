@@ -32,7 +32,8 @@ type Credential struct {
 	Name string
 	Kind CredentialKind
 	// Hash is the tagged hash of the secret as a grant lists it (key.Hash.Text
-	// or link.Hash.Text), unique in the registry.
+	// or link.Hash.Text): a key's is unique for its machine, a link's in the
+	// registry.
 	Hash string
 	// Made is when the admin made it, Unix seconds.
 	Made int64
@@ -153,8 +154,9 @@ func scanCredential(s scanner) (Credential, error) {
 // machine's portals grant.MaxLinks links already (keys and links counted
 // apart, O-11); ErrNotFound if the portal is not registered; a *KeyTaken,
 // which is ErrExists, naming the key registered, if c is a key whose hash
-// is a key's already (O-12); ErrExists if the identifier or the hash is
-// otherwise registered.
+// is a key's already on the same machine (O-12; the same key may be listed on
+// another machine); ErrExists if the identifier is registered, or a link's
+// hash is.
 func (r *Registry) AddCredential(c Credential) error {
 	if err := CheckCredential(c); err != nil {
 		return err
@@ -186,21 +188,27 @@ func (r *Registry) AddCredential(c Credential) error {
 		case c.Kind == CredentialLink && pool >= grant.MaxLinks:
 			return invalid(ruleCredPool)
 		}
+		if ok, err := t.has(`SELECT 1 FROM credential WHERE id = ?`, c.ID); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("this identifier is registered")
+		}
 		if c.Kind == CredentialKey {
 			var taken KeyTaken
-			err := t.row(`SELECT id, name FROM credential WHERE kind = 'key' AND hash = ?`, c.Hash).Scan(&taken.ID, &taken.Name)
+			err := t.row(`SELECT id, name FROM credential WHERE kind = 'key' AND hash = ?
+				AND name IN (SELECT name FROM name WHERE blue = ?)`, c.Hash, n.Blue).Scan(&taken.ID, &taken.Name)
 			if err == nil {
 				return &taken
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-		}
-		if ok, err := t.has(`SELECT 1 FROM credential WHERE id = ? OR hash = ?`, c.ID, c.Hash); err != nil || ok {
+		} else if ok, err := t.has(`SELECT 1 FROM credential WHERE hash = ?`, c.Hash); err != nil || ok {
 			if err != nil {
 				return err
 			}
-			return exists("this identifier or hash is registered")
+			return exists("this hash is registered")
 		}
 		minted := 0
 		if c.Minted {

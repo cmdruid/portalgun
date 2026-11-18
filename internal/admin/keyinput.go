@@ -46,8 +46,8 @@ type Terminal interface {
 // which are in, or the fixed refusal (SPEC §6, "Proposed for phase O",
 // O-12): exactly one line ending, \n or \r\n, is removed from the end;
 // anything after the first line ending is refused, and so is input of more
-// than maxKeyInput bytes. Whether the bytes left are a key (key.ValidKey) is
-// judged by key.HashOf. It is pure.
+// than maxKeyInput bytes. Whether the bytes left are a key (key.ValidKeyBytes) is
+// judged by key.HashOfBytes. It is pure.
 func keyOfInput(in []byte) ([]byte, string) {
 	if len(in) > maxKeyInput {
 		return nil, msgKeyForm

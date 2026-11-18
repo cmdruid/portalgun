@@ -36,8 +36,8 @@ func TestStatusServedWholeAndPortLine(t *testing.T) {
 	})
 	r := w.must(0, "status")
 	for _, want := range []string{
-		"machine b1: serves app.example.test: socket " + long + ", path ok, last connection nothing listening\n",
-		"machine b1: serves k.example.test: port 8081, reachable by any local account, last connection ok\n",
+		"machine b1: serves app.example.test: open, socket " + long + ", path ok, last connection nothing listening\n",
+		"machine b1: serves k.example.test: restricted, port 8081, reachable by any local account, last connection ok\n",
 		"machine b1: Any local account on that machine can reach this port directly, without a key or a link, and can take the port while the service is down; deploy/README.md shows how to give a TCP-only service a socket.\n",
 	} {
 		if !strings.Contains(r.out, want) {

@@ -76,6 +76,17 @@ func HashOf(text string) (Hash, bool) {
 	return hashOf(text), true
 }
 
+// HashOfBytes is HashOf for a key held as bytes, which the caller can zero
+// afterwards: the same tag, the same hash for the same bytes, and no string
+// of the key is made. It reports false, and returns no hash, unless
+// ValidKeyBytes(b).
+func HashOfBytes(b []byte) (Hash, bool) {
+	if !ValidKeyBytes(b) {
+		return Hash{}, false
+	}
+	return hashOfBytes(b), true
+}
+
 // ValidKey reports whether text may be a key (O-3, O-12): MinKeyLen to
 // MaxKeyLen bytes, each from 0x21 to 0x7E, so no space, no control byte and
 // nothing outside ASCII.
@@ -85,6 +96,19 @@ func ValidKey(text string) bool {
 	}
 	for i := 0; i < len(text); i++ {
 		if text[i] < 0x21 || text[i] > 0x7E {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidKeyBytes is ValidKey for bytes.
+func ValidKeyBytes(b []byte) bool {
+	if len(b) < MinKeyLen || len(b) > MaxKeyLen {
+		return false
+	}
+	for _, c := range b {
+		if c < 0x21 || c > 0x7E {
 			return false
 		}
 	}
@@ -161,7 +185,14 @@ func NewID(rand io.Reader) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func hashOf(s string) Hash { return Hash(sha256.Sum256([]byte(hashTag + s))) }
+func hashOf(s string) Hash { return hashOfBytes([]byte(s)) }
+
+func hashOfBytes(b []byte) Hash {
+	h := sha256.New()
+	h.Write([]byte(hashTag))
+	h.Write(b)
+	return Hash(h.Sum(nil))
+}
 
 func readRandom(rand io.Reader, n int) ([]byte, error) {
 	b := make([]byte, n)

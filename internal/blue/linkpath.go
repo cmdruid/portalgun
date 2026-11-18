@@ -244,7 +244,13 @@ func (h *handler) sessionRequest(w http.ResponseWriter, r *http.Request, name na
 // it after this answer; over HTTP/2 Go's server takes the header away and
 // ends the connection gracefully (GOAWAY), letting other streams finish.
 func (h *handler) noSession(w http.ResponseWriter, name names.Name) {
-	h.fwd.logAnswer(name, http.StatusUnauthorized, ruleNoSession)
+	// Programs with a wrong token meet this on every request: the line is
+	// logged at most once every busyLogEvery for the name, with how many
+	// were not logged before it. The answer is given every time.
+	if due, unlogged := h.p.noSessionLog.due(name, time.Now()); due {
+		h.fwd.log.Info("request answered by blue", "name", name.String(), "status", http.StatusUnauthorized,
+			"rule", ruleNoSession, "not_logged", unlogged)
+	}
 	w.Header().Set(headerAnswer, "session-required")
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	w.Header().Set("Connection", "close")

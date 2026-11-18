@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"syscall"
 	"time"
 
@@ -644,8 +646,8 @@ func makeWildcardAccount(portalKey, caa, account string) (*pairing.WildcardAccou
 // following a symbolic link, and reads at most maxConfig bytes of it. A
 // configuration of another format than configFormat is ErrOtherVersion:
 // the directory is of another version of portalgun, and nothing in it is
-// read or changed. One that cannot be read, or holds no format, is
-// ErrConfig. A directory that does not exist, or has no configFile (setup
+// read or changed. Any other file that LoadConfig would not accept as
+// current (decodeConfig, the one rule both apply) is ErrConfig. A directory that does not exist, or has no configFile (setup
 // has not run), passes: nil.
 func CheckVersion(path string) error {
 	f, err := os.OpenFile(filepath.Join(path, configFile), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
@@ -663,7 +665,29 @@ func CheckVersion(path string) error {
 	if err != nil || len(data) > maxConfig {
 		return ErrConfig
 	}
-	return configVersion(data)
+	_, err = decodeConfig(data)
+	return err
+}
+
+// decodeConfig is the one rule of the configuration file, which CheckVersion
+// (before the state directory is opened) and LoadConfig (after) both apply,
+// so that they cannot disagree: another format than configFormat is
+// ErrOtherVersion (configVersion); a file that is not exactly one JSON
+// object in the spelling Setup writes (strictJSON), or holds a value Setup
+// would refuse (configJSON.check), is ErrConfig. It is a pure function.
+func decodeConfig(data []byte) (StoredConfig, error) {
+	if err := configVersion(data); err != nil {
+		return StoredConfig{}, err
+	}
+	var c configJSON
+	if err := strictJSON(data, &c); err != nil {
+		return StoredConfig{}, ErrConfig
+	}
+	sc, err := c.check()
+	if err != nil {
+		return StoredConfig{}, ErrConfig
+	}
+	return sc, nil
 }
 
 // configVersion is the rule of a configuration's format (SPEC §6,
@@ -700,18 +724,7 @@ func LoadConfig(dir *state.Dir) (StoredConfig, error) {
 	if err != nil {
 		return StoredConfig{}, ErrConfig
 	}
-	if err := configVersion(data); err != nil {
-		return StoredConfig{}, err
-	}
-	var c configJSON
-	if err := strictJSON(data, &c); err != nil {
-		return StoredConfig{}, ErrConfig
-	}
-	sc, err := c.check()
-	if err != nil {
-		return StoredConfig{}, ErrConfig
-	}
-	return sc, nil
+	return decodeConfig(data)
 }
 
 // check validates c and returns it as a StoredConfig.
@@ -852,6 +865,39 @@ func validProfile(s string) bool {
 	return true
 }
 
+// exactKeys refuses what encoding/json would forgive in an object: a key that
+// is not spelled exactly as a field of *v (it matches field names in any
+// letter case) and a key given twice (the last wins). v is a pointer to a
+// struct whose fields all have a json tag; data must be one JSON object.
+func exactKeys(data []byte, v any) error {
+	t := reflect.TypeOf(v)
+	if t == nil || t.Kind() != reflect.Pointer || t.Elem().Kind() != reflect.Struct {
+		return ErrConfig
+	}
+	allowed := map[string]bool{}
+	for i := 0; i < t.Elem().NumField(); i++ {
+		allowed[strings.Split(t.Elem().Field(i).Tag.Get("json"), ",")[0]] = true
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return ErrConfig
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || !allowed[key] || seen[key] {
+			return ErrConfig
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return ErrConfig
+		}
+	}
+	return nil
+}
+
 func hasControl(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < 0x20 || s[i] == 0x7f {
@@ -864,6 +910,9 @@ func hasControl(s string) bool {
 // strictJSON decodes exactly one JSON object into v, with no unknown field
 // and nothing after it.
 func strictJSON(data []byte, v any) error {
+	if err := exactKeys(data, v); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {

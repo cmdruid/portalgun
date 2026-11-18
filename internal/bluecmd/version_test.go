@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/cmdruid/portalgun/internal/signed"
 )
 
 // entryState is what a file or directory of a state directory is, for the
@@ -138,9 +141,28 @@ func TestOtherVersionRefusedFirst(t *testing.T) {
 		unread  = "portal-blue: a configuration file in the state directory cannot be read\n"
 		config1 = `{"format":1,"tunnel":"tunnel.example.test","admin_key":"x","authority":"https://ca.example.test/dir","profile":"","roots":""}`
 	)
+	// A configuration that LoadConfig would accept, which each of the
+	// refused spellings below departs from by one thing.
+	pemBytes, err := signed.GenerateECDSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := signed.ECDSASignerFromPEM(pemBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := `{"format":2,"tunnel":"tunnel.example.test","admin_key":"` + signer.Public().String() +
+		`","authority":"https://ca.example.test/dir","profile":"shortlived","roots":""}`
 	for _, tc := range []struct {
 		what, config, want string
 	}{
+		// Proves SPEC §6 ("Proposed for phase O"): the check made first decides what the strict read decides, so nothing is changed before a configuration is refused.
+		{"FORMAT in capitals", strings.Replace(good, `"format"`, `"FORMAT"`, 1), unread},
+		{"FORMAT alone", `{"FORMAT":2}`, unread},
+		{"unknown field", strings.Replace(good, `"format":2,`, `"format":2,"extra":1,`, 1), unread},
+		{"duplicate format", strings.Replace(good, `"format":2,`, `"format":2,"format":2,`, 1), unread},
+		{"trailing value", good + "\n{}", unread},
+		{"over the size limit", good + strings.Repeat(" ", 8<<10), unread},
 		{"format 1", config1, other},
 		{"format 3", `{"format":3}`, other},
 		{"format 0", `{"format":0,"tunnel":"tunnel.example.test"}`, other},

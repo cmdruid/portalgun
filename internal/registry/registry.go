@@ -230,11 +230,13 @@ const nameTable = `(
 // payload (empty for a key, which has none); a link also its uses, the life
 // of each session, its idle time and since, the serial of the grant that
 // first listed it (0 until one has); a key whether portalgun made it
-// (minted, 0 or 1; always 0 for a link). A row goes with its portal.
+// (minted, 0 or 1; always 0 for a link). A row goes with its portal. The
+// hash is not unique here: a key's is unique for its machine, a link's in the
+// registry, and AddCredential keeps both.
 const credentialTable = `
 CREATE TABLE credential (
   id TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES name(name) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('key','link')), hash TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('key','link')), hash TEXT NOT NULL,
   made INTEGER NOT NULL, expires INTEGER NOT NULL, payload TEXT NOT NULL,
   since INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0,
   session INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0,

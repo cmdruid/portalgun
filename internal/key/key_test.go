@@ -148,6 +148,11 @@ func TestValidKey(t *testing.T) {
 			if ok != c.ok || !ok && h != (Hash{}) {
 				t.Fatalf("HashOf(%.60q) = %v", c.in, ok)
 			}
+			// Proves SPEC §6 ("Proposed for phase O"): the hash of a key's bytes is the hash of its text, and the same keys are valid.
+			hb, okb := HashOfBytes([]byte(c.in))
+			if okb != ok || hb != h || ValidKeyBytes([]byte(c.in)) != c.ok {
+				t.Fatalf("HashOfBytes(%.60q) = %v", c.in, okb)
+			}
 		})
 	}
 }

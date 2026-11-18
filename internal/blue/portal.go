@@ -189,6 +189,9 @@ type portal struct {
 	// sockets is what blue last found of each socket path, and the gate of
 	// its log lines of refused connections.
 	sockets socketState
+	// noSessionLog gates the log line of blue's 401 for no credential (a
+	// program's flood of them is answered all the same), by name.
+	noSessionLog nameLogGate
 
 	// keyBusy counts the requests by key in flight for each name (SPEC §6,
 	// K-38: at most MaxKeyRequests), WebSockets opened with a key included.
