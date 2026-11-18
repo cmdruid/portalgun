@@ -41,12 +41,21 @@ const (
 	msgManyLinkID    = "refused: more than one link begins so; give more of the identifier"
 	msgNoKeys        = "refused: this portal has no keys to end"
 	msgNoLinks       = "refused: this portal has no links to end"
-	msgKeyNotMade    = "the key was not added: the machine's grant did not reach the gateway, and nothing of the key was kept"
-	msgLinkNotMade   = "the link was not made: the machine's grant did not reach the gateway, and nothing of the link was kept"
-	msgKeyBearer     = "A program sends it in the header Authorization: Bearer <key>."
-	msgKeyShown      = "The key is shown this once and kept nowhere. Keep it out of logs."
-	msgKeyRandom     = "A key must be random: the grant lists its hash and passes through the gateway, which can test guesses against it offline. Give one of at least 80 random bits; 32 characters are a floor, not a measure of strength."
-	msgLinkShown     = "The address is the link: anyone who holds it can use it. It is shown this once and kept nowhere."
+	// The texts of a key or a link that is not kept; %s is "key" or "link".
+	msgCredUnsent      = "the %s was not added: no grant with it was sent to the gateway, and nothing of it was kept"
+	msgCredUnconfirmed = "the %s was not added to the registry: the gateway did not confirm the machine's grant with it. " +
+		"If the gateway relayed that grant anyway, the machine may honour the %s until it receives a later grant; " +
+		"portalgun push sends the registry as it stands, and is tried once now"
+	msgCredUnwritten = "the %s could not be written to standard output, so it is not kept: its record is removed. " +
+		"The machine, which has the grant with it, honours it until it receives a later grant; " +
+		"portalgun push sends the registry as it stands, and is tried once now"
+	msgRepushAccepted = "the gateway accepted the push without the %s: once the machine takes that grant it no longer honours the %s"
+	msgRepushFailed   = "the push without the %s did not go through: run portalgun push until the gateway accepts it"
+	msgKeyIDUnwritten = "the key was added, but its identifier could not be written to standard output; portalgun key list %s shows it"
+	msgKeyBearer      = "A program sends it in the header Authorization: Bearer <key>."
+	msgKeyShown       = "The key is shown this once and kept nowhere. Keep it out of logs."
+	msgKeyRandom      = "A key must be random: the grant lists its hash and passes through the gateway, which can test guesses against it offline. Give one of at least 80 random bits; 32 characters are a floor, not a measure of strength."
+	msgLinkShown      = "The address is the link: anyone who holds it can use it. It is shown this once and kept nowhere."
 )
 
 // defaultKeyLife is the life of a key `key generate` makes without --ttl:
@@ -180,22 +189,21 @@ type credKind struct {
 	// poolFull is the refusal when the machine's portals hold pool.
 	poolFull string
 	// The fixed texts: no room, no identifier and more than one that
-	// matches, nothing to end, and the credential not made; all ends every
-	// one, one ends one.
-	full, noID, manyID, noneToEnd, notMade, all, one string
+	// matches, and nothing to end; all ends every one, one ends one.
+	full, noID, manyID, noneToEnd, all, one string
 }
 
 var (
 	keyKind = credKind{kind: registry.CredentialKey, word: "key", pool: grant.MaxKeys, poolFull: msgKeysPoolFull,
 		noID: msgNoKeyID, manyID: msgManyKeyID,
-		noneToEnd: msgNoKeys, notMade: msgKeyNotMade,
-		all: "every key of %s ends when the machine receives the grant",
-		one: "key %s of %s ends when the machine receives the grant"}
+		noneToEnd: msgNoKeys,
+		all:       "every key of %s ends when the machine receives the grant",
+		one:       "key %s of %s ends when the machine receives the grant"}
 	linkKind = credKind{kind: registry.CredentialLink, word: "link", most: grant.MaxLinksPerPortal, pool: grant.MaxLinks, poolFull: msgLinksPoolFull,
 		full: msgLinksFull, noID: msgNoLinkID, manyID: msgManyLinkID,
-		noneToEnd: msgNoLinks, notMade: msgLinkNotMade,
-		all: "every link and session of %s ends when the machine receives the grant",
-		one: "link %s of %s ends with its sessions when the machine receives the grant"}
+		noneToEnd: msgNoLinks,
+		all:       "every link and session of %s ends when the machine receives the grant",
+		one:       "link %s of %s ends with its sessions when the machine receives the grant"}
 )
 
 // parseKeyTTL reads --ttl of a key: never, which is no expiry (0), or a
@@ -388,10 +396,13 @@ func (r *runner) cmdKeyAdd(arg, path string, life int64) int {
 	if life != 0 {
 		c.Expires = now + life
 	}
-	return r.makeCredential(n, c, keyKind, "key add", func() {
-		r.say("%s", c.ID)
+	return r.makeCredential(n, c, keyKind, "key add", false, func() error {
+		if _, err := fmt.Fprintln(r.env.Stdout, c.ID); err != nil {
+			return err
+		}
 		r.warn("key " + c.ID + " of " + n.Name + " expires " + when(c.Expires))
 		r.warn(msgKeyRandom)
+		return nil
 	})
 }
 
@@ -417,11 +428,14 @@ func (r *runner) cmdKeyGenerate(arg string, life int64) int {
 	if life != 0 {
 		c.Expires = now + life
 	}
-	return r.makeCredential(n, c, keyKind, "key generate", func() {
-		r.say("%s", secret.Reveal())
+	return r.makeCredential(n, c, keyKind, "key generate", true, func() error {
+		if _, err := fmt.Fprintln(r.env.Stdout, secret.Reveal()); err != nil {
+			return err
+		}
 		r.warn("key " + c.ID + " of " + n.Name + " expires " + when(c.Expires))
 		r.warn(msgKeyBearer)
 		r.warn(msgKeyShown)
+		return nil
 	})
 }
 
@@ -444,11 +458,14 @@ func (r *runner) cmdLinkGenerate(arg string, o link.Options) int {
 	c := registry.Credential{ID: string(id), Name: n.Name, Kind: registry.CredentialLink, Hash: tok.Hash().Text(),
 		Made: now, Expires: now + int64(o.TTL/time.Second), Payload: o.Payload,
 		Uses: o.Uses, Session: int64(o.Session / time.Second), Idle: int64(o.Idle / time.Second)}
-	return r.makeCredential(n, c, linkKind, "link generate", func() {
-		r.say("https://%s%s?t=%s", n.Name, link.Path, tok.Reveal())
+	return r.makeCredential(n, c, linkKind, "link generate", true, func() error {
+		if _, err := fmt.Fprintf(r.env.Stdout, "https://%s%s?t=%s\n", n.Name, link.Path, tok.Reveal()); err != nil {
+			return err
+		}
 		r.warn("link " + c.ID + " of " + n.Name + " expires " + when(c.Expires) + ", uses " + strconv.Itoa(c.Uses) +
 			", sessions of " + (time.Duration(c.Session) * time.Second).String() + ", idle " + (time.Duration(c.Idle) * time.Second).String())
 		r.warn(msgLinkShown)
+		return nil
 	})
 }
 
@@ -463,12 +480,21 @@ func (r *runner) cmdLinkGenerate(arg string, o link.Options) int {
 // signing and the push print goes to standard error, so that the secret's
 // line is the first and only line on standard output.
 //
+// A grant that was sent but not confirmed may still have been relayed to
+// the machine, by a gateway that says otherwise; and when secret is true
+// and show cannot write the secret, the grant that lists it was accepted
+// but nobody holds the secret. In both cases the row is removed and the
+// registry as it now stands is pushed once more (repush), so that the
+// machine stops honouring the credential once it takes that grant. When
+// show cannot write a key's identifier (secret false), the key stays:
+// `key list` shows its identifier.
+//
 // Before anything is kept, the portal must be active, have room for one
 // more of its kind, the machine's grant room for one more credential, a key
 // must not be listed already, and the grant with it must be one that can be
 // signed (planGrant measures it). act names the command in the record of
 // actions.
-func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKind, act string, show func()) int {
+func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKind, act string, secret bool, show func() error) int {
 	if n.State != registry.StateActive {
 		return r.fail(msgCredPending)
 	}
@@ -495,11 +521,41 @@ func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKi
 			return r.fail("the " + k.word + " was not made, but its record could not be removed: end it with portalgun " +
 				k.word + " revoke " + n.Name + " " + c.ID)
 		}
-		return r.fail(k.notMade)
+		if !res.sent {
+			return r.fail(fmt.Sprintf(msgCredUnsent, k.word))
+		}
+		r.fail(fmt.Sprintf(msgCredUnconfirmed, k.word, k.word))
+		return r.repush(b.Red, b.Name, k)
 	}
 	r.logAction(act + " " + n.Name + " " + c.ID)
-	show()
-	return exitOK
+	werr := show()
+	switch {
+	case werr == nil:
+		return exitOK
+	case !secret:
+		return r.fail(fmt.Sprintf(msgKeyIDUnwritten, n.Name))
+	}
+	if _, err := r.reg.RemoveCredentials(n.Name, c.Kind, []string{c.ID}); err != nil {
+		return r.fail("the " + k.word + " could not be written to standard output, and its record could not be removed: end it with portalgun " +
+			k.word + " revoke " + n.Name + " " + c.ID)
+	}
+	r.logAction(k.word + " revoke " + n.Name + " " + c.ID)
+	r.fail(fmt.Sprintf(msgCredUnwritten, k.word))
+	return r.repush(b.Red, b.Name, k)
+}
+
+// repush pushes the registry as it stands to gateway red once more, after a
+// credential of kind k on machine blue was removed, prints its outcome in
+// one fixed line on standard error, and returns 1: the command did not do
+// what it was asked.
+func (r *runner) repush(red, blue string, k credKind) int {
+	r.toStderr = true
+	res := r.signPush(red, false)
+	r.toStderr = false
+	if res.code != exitOK || res.left[blue] {
+		return r.fail(fmt.Sprintf(msgRepushFailed, k.word))
+	}
+	return r.fail(fmt.Sprintf(msgRepushAccepted, k.word, k.word))
 }
 
 // roomFor returns the refusal for adding c to machine b, or "": a key must

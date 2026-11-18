@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -233,7 +234,28 @@ func failingPush(answer func(file []byte) ([]byte, error)) Transport {
 	return transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) { return answer(file) })
 }
 
+// thenRed is a far end that answers the first push with first and passes
+// the pushes after it to red, or answers them too with first when failAll
+// is set; it keeps every file pushed.
+type thenRed struct {
+	first   func(file []byte) ([]byte, error)
+	red     Transport
+	failAll bool
+	files   [][]byte
+}
+
+func (t *thenRed) Push(ctx context.Context, d, expect string, file []byte) ([]byte, error) {
+	t.files = append(t.files, bytes.Clone(file))
+	if len(t.files) == 1 || t.failAll {
+		return t.first(file)
+	}
+	return t.red.Push(ctx, d, expect, file)
+}
+
+func (t *thenRed) Status(ctx context.Context, d string) ([]byte, error) { return t.red.Status(ctx, d) }
+
 // Proves SPEC §6 ("Proposed for phase N"): a key or a link is printed only once the grant that lists it was signed and taken by the gateway, and kept only when it was printed: with the signer failing, the gateway unreachable, refusing the file, giving no usable answer, or leaving the machine's grant out, nothing goes to standard output, the status is 1, the registry holds no credential, and the next push lists none.
+// Proves SPEC §6 ("Proposed for phase O"): what the admin says then is true: when nothing was sent, that nothing of the credential was kept; when the grant was sent but the gateway did not confirm it, that the credential was not added to the registry, that the machine may honour it until it receives a later grant if the gateway relayed it anyway, and that `portalgun push` sends the registry as it stands; the admin then pushes once more, with a grant that lists no key or link, and says in one last line whether the gateway accepted it.
 func TestNothingShownUnsignedNothingKeptUnshown(t *testing.T) {
 	accepted := func(left []push.LeftOut) func(file []byte) ([]byte, error) {
 		return func(file []byte) ([]byte, error) {
@@ -258,36 +280,72 @@ func TestNothingShownUnsignedNothingKeptUnshown(t *testing.T) {
 		{"the gateway leaves the machine out", "", accepted([]push.LeftOut{{Index: 0, Reason: push.GrantOther}}), "gateway r1: machine b1 was left out by the gateway: other"},
 	} {
 		for _, kind := range []string{"key generate", "key add", "link generate"} {
-			f := credFixture(t)
-			before := f.red.pushedBytes()
-			f.signer = c.signer
-			if c.answer != nil {
-				f.tr.inner = failingPush(c.answer)
-			}
-			portal := map[string]string{"key generate": "k.example.test", "key add": "k.example.test", "link generate": "l.example.test"}[kind]
-			words := strings.Fields(kind)
-			r := f.runIn(appKey+"\n", words[0], words[1], portal)
-			notMade := map[string]string{"key generate": msgKeyNotMade, "key add": msgKeyNotMade, "link generate": msgLinkNotMade}[kind]
-			if r.code != exitFail || r.out != "" || secretRE.MatchString(r.err) || strings.Contains(r.err, appKey) || !strings.Contains(r.err, c.want) {
-				t.Fatalf("%s, %s: %d %q %q", c.what, kind, r.code, r.out, r.err)
-			}
-			if c.signer == "" && !strings.HasSuffix(r.err, "portalgun: "+notMade+"\n") {
-				t.Fatalf("%s, %s: %q", c.what, kind, r.err)
-			}
-			if strings.Contains(r.err, "the change is kept") {
-				t.Fatalf("%s, %s: %q", c.what, kind, r.err)
-			}
-			if cs := f.creds("b1"); len(cs) != 0 {
-				t.Fatalf("%s, %s: kept %+v", c.what, kind, cs)
-			}
-			f.signer, f.tr.inner = "", f.red
-			if c.signer != "" && !bytes.Equal(f.red.pushedBytes(), before) {
-				t.Fatalf("%s, %s: pushed", c.what, kind)
-			}
-			f.clk.Advance(time.Minute)
-			f.must(0, "push")
-			if e := f.pushedEntry(portal); e.Keys != nil || e.Links != nil {
-				t.Fatalf("%s, %s: listed %+v", c.what, kind, e)
+			for _, failAll := range []bool{false, true} {
+				if c.answer == nil && failAll {
+					continue
+				}
+				f := credFixture(t)
+				before := f.red.pushedBytes()
+				f.signer = c.signer
+				tr := &thenRed{first: c.answer, red: f.red, failAll: failAll}
+				if c.answer != nil {
+					f.tr.inner = tr
+				}
+				portal := map[string]string{"key generate": "k.example.test", "key add": "k.example.test", "link generate": "l.example.test"}[kind]
+				words := strings.Fields(kind)
+				word := words[0]
+				r := f.runIn(appKey+"\n", words[0], words[1], portal)
+				what := fmt.Sprintf("%s, %s, second push failing %v", c.what, kind, failAll)
+				if r.code != exitFail || r.out != "" || secretRE.MatchString(r.err) || strings.Contains(r.err, appKey) || !strings.Contains(r.err, c.want) {
+					t.Fatalf("%s: %d %q %q", what, r.code, r.out, r.err)
+				}
+				switch {
+				case c.signer != "":
+					if !strings.HasSuffix(r.err, "portalgun: "+fmt.Sprintf(msgCredUnsent, word)+"\n") || len(tr.files) != 0 {
+						t.Fatalf("%s: %q, %d pushes", what, r.err, len(tr.files))
+					}
+				default:
+					last := msgRepushAccepted
+					if failAll {
+						last = msgRepushFailed
+					}
+					want := "portalgun: " + fmt.Sprintf(msgCredUnconfirmed, word, word) + "\n"
+					if !strings.Contains(r.err, want) || !strings.HasSuffix(r.err, "portalgun: "+strings.ReplaceAll(last, "%s", word)+"\n") {
+						t.Fatalf("%s: %q", what, r.err)
+					}
+					if !strings.Contains(r.err[strings.Index(r.err, want):], "gateway r1: ") {
+						t.Fatalf("%s: the second push says nothing: %q", what, r.err)
+					}
+					// The second push may be sent twice, when red holds another
+					// statement than the one the first answer named.
+					if len(tr.files) < 2 {
+						t.Fatalf("%s: %d pushes, want a second", what, len(tr.files))
+					}
+					// What the second push signed lists no key or link: red is
+					// given it, and its entry is read back.
+					f.tr.inner = f.red
+					if _, err := f.red.Push(context.Background(), testDest, push.ExpectAny, tr.files[len(tr.files)-1]); err != nil {
+						t.Fatalf("%s: %v", what, err)
+					}
+					if e := f.pushedEntry(portal); e.Keys != nil || e.Links != nil {
+						t.Fatalf("%s: the second push lists %+v", what, e)
+					}
+				}
+				if strings.Contains(r.err, "the change is kept") {
+					t.Fatalf("%s: %q", what, r.err)
+				}
+				if cs := f.creds("b1"); len(cs) != 0 {
+					t.Fatalf("%s: kept %+v", what, cs)
+				}
+				f.signer, f.tr.inner = "", f.red
+				if c.signer != "" && !bytes.Equal(f.red.pushedBytes(), before) {
+					t.Fatalf("%s: pushed", what)
+				}
+				f.clk.Advance(time.Minute)
+				f.must(0, "push")
+				if e := f.pushedEntry(portal); e.Keys != nil || e.Links != nil {
+					t.Fatalf("%s: listed %+v", what, e)
+				}
 			}
 		}
 	}

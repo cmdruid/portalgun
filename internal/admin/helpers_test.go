@@ -310,6 +310,9 @@ type fixture struct {
 	// term is passed as Env.Terminal: nil when standard input is not a
 	// terminal.
 	term Terminal
+	// stdout, when not nil, is passed as Env.Stdout in place of the buffer
+	// whose text the result holds.
+	stdout io.Writer
 }
 
 // nextAccount is the authority account of the next machine.
@@ -344,9 +347,13 @@ func (f *fixture) runIn(stdin string, args ...string) result {
 		// Waiting moves the test's clock on, as time would.
 		wait = func(_ context.Context, d time.Duration) error { f.clk.Advance(d); return nil }
 	}
+	var stdout io.Writer = &out
+	if f.stdout != nil {
+		stdout = f.stdout
+	}
 	code := Run(context.Background(), Env{
 		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr, SSH: f.ssh, Wait: wait,
-		Stdin: strings.NewReader(stdin), Terminal: f.term, Stdout: &out, Stderr: &errb,
+		Stdin: strings.NewReader(stdin), Terminal: f.term, Stdout: stdout, Stderr: &errb,
 		Signer: f.signer, TPM: f.tpm, Rand: f.rng,
 	}, args)
 	return result{code, out.String(), errb.String()}

@@ -153,10 +153,11 @@ func (r *runner) signAndPushNaming(redName string, takeOver bool) int {
 // pushResult is what signPush came to: the exit status (0 accepted, 1
 // refused or failed before anything was pushed, 3 the push did not go
 // through), and, for an accepted push, the machines whose grants the gateway
-// left out.
+// left out; and whether the file was sent to the gateway at all.
 type pushResult struct {
 	code int
 	left map[string]bool
+	sent bool
 }
 
 // signPush signs the tunnel statement and the grants of one red, pushes
@@ -306,6 +307,8 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 
 	stmtHash := grant.Hash(stmtPayload)
 	reply, perr := r.env.Transport.Push(r.ctx, red.Destination, expect, file)
+	// From here on the file may have reached the gateway.
+	fail = func(code int) pushResult { return pushResult{code: code, sent: true} }
 	v := judge(file, reply, perr, len(envs), stmtHash)
 	if again, ok, err := r.heldIsOurs(redName, expect, v); err != nil {
 		return fail(r.regErr(err))
@@ -339,7 +342,7 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 			r.say("gateway %s: machine %s was left out by the gateway: %s", red.Name, l.Blue, l.Reason)
 			left[l.Blue] = true
 		}
-		return pushResult{code: exitOK, left: left}
+		return pushResult{code: exitOK, left: left, sent: true}
 	}
 	cause := map[registry.Outcome]string{
 		registry.OutcomeRefused:     "the gateway refused the file: " + v.Detail,

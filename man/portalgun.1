@@ -807,6 +807,23 @@ If the grant cannot be signed, the push does not go through, or the gateway
 leaves the machine's grant out, the record is removed again, nothing of it is
 printed, and the status is 1: nothing is shown that was not signed and
 taken, and nothing kept that was not shown.
+When the grant was sent but the gateway did not confirm it, a gateway that
+relayed it anyway leaves the machine honouring the key or link until it
+receives a later grant: the command says so, pushes the registry as it now
+stands once more, and says in one line whether the gateway accepted that
+push; if not,
+.B push
+sends it.
+A key or link that
+.B key generate
+or
+.B link generate
+cannot write to standard output (a closed pipe, a full disk) is removed and
+pushed away the same way, with status 1; when
+.B key add
+cannot write the identifier, the key stays added, and
+.B key list
+shows its identifier.
 .TP
 .B key add \fIportal\fB [\-\-file \fIpath\fB] [\-\-ttl \fIduration\fB|\fIdays\fBd|never]
 Lists a key the application made under a restricted portal, so that the
@@ -817,7 +834,10 @@ It is read from
 .B \-\-file
 when given, else from standard input when that is not a terminal, else from a
 prompt on standard error, with the terminal's echo turned off while it is
-typed and put back on after, also when the command is interrupted.
+typed and put back on after, also when the command is interrupted, terminated
+or hung up.
+While it waits the terminal's quit and suspend characters are disabled, so
+that typed they are input, and the key is refused.
 At most 4096 bytes are read.
 The input is one line: exactly one line ending,
 .B \en
@@ -953,7 +973,9 @@ Every grant, tunnel statement, pushed file and report is written in format
 4, and each program reads format 4 alone; the registry is of schema 13.
 A program of another version refuses what this one writes, and this one
 refuses what another one wrote: nothing is translated, and a registry of
-another schema is refused in one line, unread.
+another schema, or a file that is not a registry, is refused in one line; its
+version is read read-only before anything in the admin directory is created,
+changed or removed, so nothing there changes.
 After
 .B gateway upgrade
 the gateway holds no tunnel statement and serves nothing (it keeps the file
