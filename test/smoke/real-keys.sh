@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# The smoke script for a key portal on a Unix socket on real machines: an
-# unlisted portal under a wildcard, a service on a socket, a key made on the
-# admin host with `portalgun key new`, and what the gateway and the machine do
-# with requests that carry it and requests that do not. It checks on the real machines what test/e2e/key_test.go
-# (TestKeyEndToEnd) checks on loopback. See README.md and real.env.example.
+# The smoke script for keys on a restricted portal on a Unix socket on real
+# machines: an unlisted portal under a wildcard, a service on a socket, a key
+# generated on the admin host with `portalgun key generate`, a key the
+# application made listed with `portalgun key add --file`, both sent as
+# `Authorization: Bearer <key>`, and what the gateway and the machine do with
+# requests that carry them and requests that do not. It checks on the real
+# machines what test/e2e/key_test.go (TestKeyEndToEnd) checks on loopback. See
+# README.md and real.env.example.
 #
 #   test/smoke/real-keys.sh --prepare   on the private machine: the socket's
 #                                       group with portal-blue in it, the
 #                                       service's own directory under /run, if
 #                                       missing; the test service on a socket;
 #                                       on the admin: open the unlisted portal and push
-#   test/smoke/real-keys.sh             make a key and use it, refuse what must
-#                                       be refused, end the key two ways
+#   test/smoke/real-keys.sh             generate a key and add one, use them,
+#                                       refuse what must be refused, end the
+#                                       keys two ways
 #   test/smoke/real-keys.sh --remove    revoke the keys, close the portal, stop
 #                                       the test service, remove the socket
 #
@@ -20,8 +24,11 @@
 # SERVICE_ACCOUNT, which runs the test service, exists on the private machine. The script never adds the
 # wildcard and never touches DNS. The unlisted portal it opens is under the wildcard's
 # certificate, so it needs no record of its own. It reaches the private machine
-# over SSH as a login that may use sudo there. It never prints a key: the key is
-# only ever in a shell variable of this script and in curl's standard input.
+# over SSH as a login that may use sudo there. It never prints a key: a key is
+# only ever in a shell variable of this script, in curl's standard input, in
+# the key file of mode 0600 that `key add --file` reads, and in the echo of
+# the test service, which goes to a temporary file; the files are removed on
+# exit.
 # Exit status: 0 passed, 1 a step failed, 2 not set up.
 set -euo pipefail
 
@@ -31,10 +38,12 @@ STEP=start
 PASSED=no
 BODY=$(mktemp)
 BIG=$(mktemp)
+# mktemp makes the file mode 0600, as `key add --file` requires.
+KEYFILE=$(mktemp)
 KEY=
 KEYID=
-KEY2=
-KEY2ID=
+APPKEY=
+APPID=
 UNLISTED_NAME=
 KEYMADE=no
 
@@ -44,7 +53,7 @@ KEYMADE=no
 cleanup() {
 	local rc=$?
 	trap - EXIT INT TERM
-	rm -f "$BODY" "$BIG"
+	rm -f "$BODY" "$BIG" "$KEYFILE"
 	if [ "$KEYMADE" = yes ] && [ "$PASSED" != yes ] && [ -n "$UNLISTED_NAME" ]; then
 		portalgun key revoke "$UNLISTED_NAME" --all >/dev/null 2>&1 || true
 		echo "smoke: a key was made in this run and the run did not end: revoked all keys of $UNLISTED_NAME (failure ignored)" >&2
@@ -116,14 +125,14 @@ jail() {
 	esac
 }
 # unlisted_name: the unlisted portal's name, from list: the line marked unlisted (field
-# 8), of this machine, access key, on this socket, under the wildcard. Prints nothing if there is none;
+# 8), of this machine, restricted, on this socket, under the wildcard. Prints nothing if there is none;
 # fails if list fails. The listing is read whole first: no pipe is cut
 # short by an early exit.
 unlisted_name() {
 	local list
 	list=$(portalgun list) || { echo "smoke: list failed" >&2; return 1; }
 	awk -v blue="$BLUE_NAME" -v sock="$SOCKPATH" -v suf="$SUFFIX" '
-		$8 == "unlisted" && $2 == blue && $4 == "key" && $3 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
+		$8 == "unlisted" && $2 == blue && $4 == "restricted" && $3 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
 }
 # wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
 wait_for() {
@@ -213,7 +222,7 @@ rm -f $SOCKPATH"
 	else
 		# open pushes by itself.
 		out=$(portalgun open "$BLUE_NAME" "$SOCKPATH" \
-			--key "GET,POST:$KEY_ROUTE" --max-body 1024)
+			--route "GET,POST:$KEY_ROUTE" --max-body 1024)
 		UNLISTED_NAME=$(unlisted_name)
 		[ -n "$UNLISTED_NAME" ] || { printf '%s\n' "$out" >&2; fail "open printed no unlisted portal that list shows"; }
 		ok "the unlisted portal $UNLISTED_NAME opened and pushed"
@@ -236,39 +245,39 @@ CURL=(curl --silent --show-error --max-time 15 --http1.1 --cacert "$CA_ROOT")
 if [ -n "$CONNECT_IP" ]; then
 	CURL+=(--resolve "$UNLISTED_NAME:443:$CONNECT_IP" --resolve "$UNLISTED_NAME:80:$CONNECT_IP")
 fi
-# req METHOD ADDRESS [CURL ARGS...]: one request; HTTP_CODE is the status (000
-# if none came) and the body is in $BODY. The address, which holds the key,
-# goes to curl on its standard input and not on its command line.
+# req METHOD ADDRESS TOKEN [CURL ARGS...]: one request, with the header
+# Authorization: Bearer TOKEN unless TOKEN is empty; HTTP_CODE is the status
+# (000 if none came) and the body is in $BODY. The token goes to curl on its
+# standard input and not on its command line.
 req() {
-	local method=$1 address=$2
-	shift 2
+	local method=$1 address=$2 token=$3
+	shift 3
 	: >"$BODY"
-	HTTP_CODE=$(printf 'url = "%s"\n' "$address" |
-		"${CURL[@]}" -K - -X "$method" -o "$BODY" -w '%{http_code}' "$@" 2>/dev/null) || true
+	HTTP_CODE=$({
+		printf 'url = "%s"\n' "$address"
+		[ -z "$token" ] || printf 'header = "Authorization: Bearer %s"\n' "$token"
+	} | "${CURL[@]}" -K - -X "$method" -o "$BODY" -w '%{http_code}' "$@" 2>/dev/null) || true
 	[ -n "$HTTP_CODE" ] || HTTP_CODE=000
 }
 # body_lacks TEXT: TEXT is not in the last body.
 body_lacks() { ! grep -qF -f <(printf '%s' "$1") "$BODY"; }
-# mkkey: `portalgun key new` on the admin host. Sets NEWADDR (standard
-# output, which is the whole address alone), NEWKEY (the key in it; empty if
-# none came), NEWID (from standard error) and NEWRC. Nothing is printed here,
-# and no file holds the key: standard error, which never holds it, goes to a
-# file of its own.
+# mkkey: `portalgun key generate` on the admin host. Sets NEWKEY (standard
+# output, which is the key alone; empty if none came), NEWID (from standard
+# error) and NEWRC. Nothing is printed here, and no file holds the key:
+# standard error, which never holds it, goes to a file of its own.
 mkkey() {
 	local errf
 	KEYMADE=yes
 	errf=$(mktemp)
 	NEWRC=0
-	NEWADDR=$(portalgun key new "$UNLISTED_NAME" 2>"$errf") || NEWRC=$?
-	NEWADDR=${NEWADDR%%$'\n'*}
-	NEWKEY=${NEWADDR#"https://$UNLISTED_NAME/"}
-	NEWKEY=${NEWKEY%"$KEY_ROUTE"}
+	NEWKEY=$(portalgun key generate "$UNLISTED_NAME" 2>"$errf") || NEWRC=$?
+	NEWKEY=${NEWKEY%%$'\n'*}
 	NEWID=$(sed -n "s/^key \([0-9a-f]\{32\}\) of $UNLISTED_NAME expires .*/\1/p" "$errf")
 	NEWID=${NEWID%%$'\n'*}
 	rm -f "$errf"
 }
-# refused WHAT STATUS METHOD ADDRESS [CURL ARGS...]: the status is STATUS and
-# the service on the socket heard nothing.
+# refused WHAT STATUS METHOD ADDRESS TOKEN [CURL ARGS...]: the status is
+# STATUS and the service on the socket heard nothing.
 refused() {
 	local what=$1 want=$2 before after
 	shift 2
@@ -281,67 +290,97 @@ refused() {
 }
 
 step "the portal answers, and the socket's path passes"
-fixed_up() { req GET "$URL/"; [ "$HTTP_CODE" = 404 ]; }
-wait_for 120 "the portal answering 404 to a request with no key" fixed_up
+fixed_up() { req GET "$URL$KEY_ROUTE" ""; [ "$HTTP_CODE" = 401 ]; }
+wait_for 120 "the portal answering 401 to a request with no key" fixed_up
+grep -qi '^www-authenticate: bearer' < <(printf 'url = "%s"\n' "$URL$KEY_ROUTE" | "${CURL[@]}" -K - -D - -o /dev/null 2>/dev/null) ||
+	fail "the refusal has no WWW-Authenticate: Bearer"
 [ "$(jail "stat -c '%U:%G:%a' $SOCKPATH")" = "$SERVICE_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is not $SERVICE_ACCOUNT:$SOCKGROUP:660; run --prepare"
 path_word ok || fail "portalgun status does not say path ok for $SOCKPATH; run --prepare"
-ok "$UNLISTED_NAME answers 404 with no key; $SOCKPATH is $SERVICE_ACCOUNT:$SOCKGROUP:660 and its path is ok"
+ok "$UNLISTED_NAME answers 401 with WWW-Authenticate: Bearer with no key; $SOCKPATH is $SERVICE_ACCOUNT:$SOCKGROUP:660 and its path is ok"
 
-step "a) key new, on the admin host"
+step "a) key generate, on the admin host"
 mkkey
-{ [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]] && [ "$NEWADDR" = "https://$UNLISTED_NAME/$NEWKEY$KEY_ROUTE" ]; } || fail "key new gave no address of https://name/key/route with a key of 43 characters (exit ${NEWRC:-?})"
-[ -n "$NEWID" ] || fail "key new printed no identifier on standard error"
+{ [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]]; } || fail "key generate gave no key of 43 characters alone on standard output (exit ${NEWRC:-?})"
+[ -n "$NEWID" ] || fail "key generate printed no identifier on standard error"
 KEY=$NEWKEY
 KEYID=$NEWID
-ok "key new: the address is the one line on standard output; identifier $KEYID"
+ok "key generate: the key is the one line on standard output; identifier $KEYID"
 
-step "b) a request with the key reaches the service"
-# The gateway took the grant before key new printed; the machine has it once
-# it fetches it, within seconds.
-works() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
+step "b) a request with the generated key reaches the service, without it"
+# The gateway took the grant before key generate printed; the machine has it
+# once it fetches it, within seconds.
+works() { req GET "$URL$KEY_ROUTE" "$KEY"; [ "$HTTP_CODE" = 200 ]; }
 wait_for 120 "the key working once the machine has the grant" works
 before=$(echo_count)
-req GET "$URL/$KEY$KEY_ROUTE?x=1"
+req GET "$URL$KEY_ROUTE?x=1" "$KEY"
 [ "$HTTP_CODE" = 200 ] || fail "status $HTTP_CODE, want 200"
 grep -qF "\"path\":\"$KEY_ROUTE\"" "$BODY" || fail "the echo's path is not $KEY_ROUTE"
 grep -qF '"query":"x=1"' "$BODY" || fail "the echo's query is not x=1"
 grep -qF "\"X-Portalgun-Key\":[\"$KEYID\"]" "$BODY" || fail "the service was not told the key's identifier in X-Portalgun-Key"
-grep -qF '"X-Portalgun-Payload":["smoke"]' "$BODY" || fail "the service was not told the payload in X-Portalgun-Payload"
-body_lacks "$KEY" || fail "the service's echo holds the key"
+grep -qF '"X-Portalgun-Payload"' "$BODY" && fail "the service was told a payload for a key"
+grep -qF '"Authorization"' "$BODY" && fail "a generated key's Authorization reached the service"
+body_lacks "$KEY" || fail "the service's echo holds the generated key"
 [ "$(echo_count)" = $((before + 1)) ] || fail "the service did not count exactly one request"
-ok "200: path $KEY_ROUTE, query x=1, X-Portalgun-Key $KEYID, payload smoke, and no key in the echo"
+ok "200: path $KEY_ROUTE, query x=1, X-Portalgun-Key $KEYID, no payload, and neither Authorization nor the key in the echo"
 
-step "c) refusals"
+step "c) key add --file, on the admin host: the application's own key"
+APPKEY=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
+printf '%s\n' "$APPKEY" >"$KEYFILE"
+[ "$(stat -c '%a' "$KEYFILE")" = 600 ] || fail "the key file is not mode 0600"
+errf=$(mktemp)
+rc=0
+APPID=$(portalgun key add "$UNLISTED_NAME" --file "$KEYFILE" 2>"$errf") || rc=$?
+KEYMADE=yes
+grep -qF "$APPKEY" "$errf" && { rm -f "$errf"; fail "key add printed the key on standard error"; }
+rm -f "$errf"
+{ [ "$rc" = 0 ] && [[ $APPID =~ ^[0-9a-f]{32}$ ]]; } || fail "key add gave no identifier alone on standard output (exit $rc)"
+added() { req GET "$URL$KEY_ROUTE" "$APPKEY"; [ "$HTTP_CODE" = 200 ]; }
+wait_for 120 "the added key working once the machine has the grant" added
+grep -qF "\"X-Portalgun-Key\":[\"$APPID\"]" "$BODY" || fail "the service was not told the added key's identifier in X-Portalgun-Key"
+grep -qF "\"Authorization\":[\"Bearer $APPKEY\"]" "$BODY" || fail "the added key's Authorization did not reach the service unchanged"
+ok "key add: identifier $APPID; the application's key reaches it in Authorization, unchanged, with X-Portalgun-Key"
+rc=0
+out=$(portalgun key add "$UNLISTED_NAME" --file "$KEYFILE" 2>&1) || rc=$?
+[ "$rc" = 1 ] && [ "$out" = "portalgun: refused: this key is listed already, as key $APPID of $UNLISTED_NAME" ] ||
+	fail "the same key again: exit $rc"
+ok "the same key again is refused, naming $APPID"
+
+step "d) refusals"
 head -c 2000 /dev/zero | tr '\0' 'a' >"$BIG"
 wrong=$(printf 'A%.0s' $(seq 1 43))
-refused "no key" 404 GET "$URL$KEY_ROUTE"
-refused "a wrong key of the right length" 404 GET "$URL/$wrong$KEY_ROUTE"
-refused "the key with another path" 404 GET "$URL/$KEY${KEY_ROUTE}x"
-refused "DELETE" 404 DELETE "$URL/$KEY$KEY_ROUTE"
-refused "a body over 1024 bytes" 413 POST "$URL/$KEY$KEY_ROUTE" --data-binary "@$BIG"
-refused "a chunked body" 411 POST "$URL/$KEY$KEY_ROUTE" -H 'Transfer-Encoding: chunked' --data-binary 'x'
+refused "no key" 401 GET "$URL$KEY_ROUTE" ""
+refused "a wrong key of the right length" 401 GET "$URL$KEY_ROUTE" "$wrong"
+refused "the key in the path, as before phase O" 401 GET "$URL/$KEY$KEY_ROUTE" ""
+refused "the key with another path" 404 GET "$URL${KEY_ROUTE}x" "$KEY"
+refused "DELETE" 404 DELETE "$URL$KEY_ROUTE" "$KEY"
+refused "a body over 1024 bytes" 413 POST "$URL$KEY_ROUTE" "$KEY" --data-binary "@$BIG"
+refused "a chunked body" 411 POST "$URL$KEY_ROUTE" "$KEY" -H 'Transfer-Encoding: chunked' --data-binary 'x'
 
-step "d) key list"
+step "e) key list"
 out=$(portalgun key list "$UNLISTED_NAME")
-grep -q "^$KEYID made .* payload \"smoke\"\$" <<<"$out" || fail "key list does not show $KEYID with its payload"
-grep -qF "$KEY" <<<"$out" && fail "key list shows the key"
-ok "key list shows $KEYID and its payload, and not the key"
+grep -q "^$KEYID made .* expires .* generated\$" <<<"$out" || fail "key list does not show $KEYID as generated"
+grep -q "^$APPID made .* expires never added\$" <<<"$out" || fail "key list does not show $APPID as added, with no expiry"
+grep -qF "$KEY" <<<"$out" && fail "key list shows the generated key"
+grep -qF "$APPKEY" <<<"$out" && fail "key list shows the added key"
+ok "key list shows $KEYID generated and $APPID added, and no key"
 
-step "e) port 80"
-code=$(printf 'url = "http://%s/%s%s"\n' "$UNLISTED_NAME" "$KEY" "$KEY_ROUTE" |
-	"${CURL[@]}" -K - -D "$BODY" -o /dev/null -w '%{http_code}' 2>/dev/null) || true
+step "f) port 80"
+code=$({
+	printf 'url = "http://%s%s"\n' "$UNLISTED_NAME" "$KEY_ROUTE"
+	printf 'header = "Authorization: Bearer %s"\n' "$KEY"
+} | "${CURL[@]}" -K - -D "$BODY" -o /dev/null -w '%{http_code}' 2>/dev/null) || true
 [ "${code:-000}" = 403 ] || fail "port 80: status ${code:-000}, want 403"
 ! grep -qi '^location:' "$BODY" || fail "port 80: the answer has a Location header"
-ok "http://$UNLISTED_NAME/...: 403 and no Location; the key is not redirected"
+ok "http://$UNLISTED_NAME$KEY_ROUTE with Authorization: 403 and no Location; the key is not redirected"
 
-step "f) a directory of another account on the way is refused"
-req GET "$URL/$KEY$KEY_ROUTE"
+step "g) a directory of another account on the way is refused"
+req GET "$URL$KEY_ROUTE" "$KEY"
 [ "$HTTP_CODE" = 200 ] || fail "before the change: status $HTTP_CODE, want 200"
 # The socket's directory given to the bystander: neither root's nor the
 # socket owner's, so the walk refuses it, and portal-blue connects to nothing.
 jail "chown $KEY_BYSTANDER $SOCKDIR"
 before=$(echo_count)
-req GET "$URL/$KEY$KEY_ROUTE"
+req GET "$URL$KEY_ROUTE" "$KEY"
 code=$HTTP_CODE
 jail "chown $SERVICE_ACCOUNT $SOCKDIR"
 [ "$code" = 502 ] || fail "status $code with $SOCKDIR the bystander's, want 502"
@@ -352,24 +391,19 @@ ok "502 with the directory the bystander's; the service heard nothing; status sa
 wait_for 60 "the key working again with the directory the owner's" works
 ok "the directory the owner's again: the key answers 200"
 
-step "g) key revoke, and revoke --keys"
+step "h) key revoke, and revoke --keys"
 out=$(portalgun key revoke "$UNLISTED_NAME" "${KEYID:0:8}")
 case "$out" in "key $KEYID of $UNLISTED_NAME ends when the machine receives the grant"*) ;; *) fail "key revoke got: $out" ;; esac
-revoked() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
-wait_for 120 "the revoked key getting 404 once the machine has the grant" revoked
-ok "key revoke on the admin host: the key now gets 404"
-mkkey
-{ [ "$NEWRC" = 0 ] && [ -n "$NEWKEY" ]; } || fail "key new gave no address"
-KEY2=$NEWKEY
-KEY2ID=$NEWID
-second() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
-wait_for 120 "the second key working" second
+revoked() { req GET "$URL$KEY_ROUTE" "$KEY"; [ "$HTTP_CODE" = 401 ]; }
+wait_for 120 "the revoked key getting 401 once the machine has the grant" revoked
+ok "key revoke on the admin host: the generated key now gets 401"
+wait_for 10 "the added key still working" added
 portalgun revoke "$UNLISTED_NAME" --keys
-ended() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
-wait_for 120 "the second key ended by revoke --keys and a push" ended
-ok "portalgun revoke --keys: the second key ($KEY2ID) now gets 404"
+ended() { req GET "$URL$KEY_ROUTE" "$APPKEY"; [ "$HTTP_CODE" = 401 ]; }
+wait_for 120 "the added key ended by revoke --keys and a push" ended
+ok "portalgun revoke --keys: the added key ($APPID) now gets 401"
 KEY=
-KEY2=
+APPKEY=
 
 PASSED=yes
 echo "smoke: passed"

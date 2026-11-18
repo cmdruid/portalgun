@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The smoke script for magic links on real machines (plan step B8): the
 # commands an operator types, with links made on the admin host by `portalgun
-# link new`, and a test service run on the private machine. See README.md and
+# link generate`, and a test service run on the private machine. See README.md and
 # real.env.example.
 #
 #   test/smoke/real-links.sh --prepare   start the test service, open the link
@@ -77,19 +77,19 @@ CURL=(curl --silent --show-error --max-time 15 --cacert "$CA_ROOT")
 if [ -n "$CONNECT_IP" ]; then
 	CURL+=(--resolve "$LINK_NAME:443:$CONNECT_IP" --resolve "$SIBLING_NAME:443:$CONNECT_IP")
 fi
-# newlink [ARGS...]: `portalgun link new` on the admin host. Sets LINK_URL
+# newlink [ARGS...]: `portalgun link generate` on the admin host. Sets LINK_URL
 # (standard output, which is the link alone; empty if none came) and LINK_ID
 # (from standard error, which never holds the link).
 newlink() {
 	local errf
 	errf=$(mktemp)
-	LINK_URL=$(portalgun link new "$LINK_NAME" "$@" 2>"$errf") || LINK_URL=
+	LINK_URL=$(portalgun link generate "$LINK_NAME" "$@" 2>"$errf") || LINK_URL=
 	case "$LINK_URL" in "https://$LINK_NAME/.portalgun/link?t="*) ;; *) LINK_URL= ;; esac
 	LINK_ID=$(sed -n "s/^link \([0-9a-f]\{32\}\) of $LINK_NAME expires .*/\1/p" "$errf")
 	LINK_ID=${LINK_ID%%$'\n'*}
 	rm -f "$errf"
-	[ -n "$LINK_URL" ] || fail "link new gave no link"
-	[ -n "$LINK_ID" ] || fail "link new printed no identifier"
+	[ -n "$LINK_URL" ] || fail "link generate gave no link"
+	[ -n "$LINK_ID" ] || fail "link generate printed no identifier"
 }
 # page_is URL CODE: opening the link (which uses nothing) answers CODE.
 page_is() { [ "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)" = "$2" ]; }
@@ -122,8 +122,8 @@ if [ "$MODE" = prepare ]; then
 	ok "the test service listens on $LINK_PORT"
 
 	step "open the link portal and the sibling portal"
-	portalgun open "$BLUE_NAME" "$LINK_PORT" --link --name "$LINK_LABEL"
-	portalgun open "$BLUE_NAME" "$SIBLING_PORT" --public --name "$SIBLING_LABEL" || true
+	portalgun open "$BLUE_NAME" "$LINK_PORT" --restricted --name "$LINK_LABEL"
+	portalgun open "$BLUE_NAME" "$SIBLING_PORT" --open --name "$SIBLING_LABEL" || true
 	PASSED=notready
 	echo "smoke: publish the DNS records printed above, then run real-links.sh" >&2
 	exit 3
@@ -144,7 +144,7 @@ wait_for 180 "the link name served, answering 401 without a session" link_up
 hdr=$("${CURL[@]}" -o /dev/null -D - "https://$LINK_NAME/echo")
 case "$hdr" in *[Xx]-[Pp]ortalgun-[Aa]nswer:\ session-required*) ok "no session: 401 with X-Portalgun-Answer: session-required" ;; *) fail "no X-Portalgun-Answer on the 401" ;; esac
 
-step "link new on the admin host"
+step "link generate on the admin host"
 newlink --uses 2 --payload smoke-payload
 link=$LINK_URL
 link_id=$LINK_ID
@@ -157,7 +157,7 @@ ok "link list shows $link_id, and not the token"
 step "the exchange over the internet"
 jar=$(mktemp)
 trap 'rm -f "$jar"; cleanup' EXIT
-# The gateway took the grant before link new printed; the machine has it once
+# The gateway took the grant before link generate printed; the machine has it once
 # it fetches it, within seconds.
 wait_for 120 "the link's page shown once the machine has the grant" page_is "$link" 200
 code=$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$link")

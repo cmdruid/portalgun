@@ -149,7 +149,7 @@ if [ "$MODE" = prepare ]; then
 			ok "$n is already added"
 		else
 			# open pushes by itself.
-			portalgun open "$BLUE_NAME" "$WILD_FIXED_PORT" --public --name "${n%."$ZONE"}"
+			portalgun open "$BLUE_NAME" "$WILD_FIXED_PORT" --open --name "${n%."$ZONE"}"
 			ok "$n added and pushed"
 		fi
 	done

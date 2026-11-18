@@ -94,7 +94,7 @@ step "open"
 if portalgun list | awk -v n="$NAME" '$1 == n { f = 1 } END { exit !f }'; then
 	ok "$NAME is already open"
 else
-	portalgun open "$BLUE_NAME" "$SERVICE_PORT" --public --name "${NAME%."$ZONE"}"
+	portalgun open "$BLUE_NAME" "$SERVICE_PORT" --open --name "${NAME%."$ZONE"}"
 	ok "portalgun open printed the records for $NAME"
 fi
 

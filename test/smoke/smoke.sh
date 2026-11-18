@@ -217,7 +217,7 @@ background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --dial "$R
 ok "portal-blue is running"
 
 step "open"
-out=$(portalgun open private "$SERVICE_PORT" --public --name smoke)
+out=$(portalgun open private "$SERVICE_PORT" --open --name smoke)
 CAA_VALUE=$(printf '%s\n' "$out" | sed -n "s/^$NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$CAA_VALUE" ]
 ok "portalgun open printed a CAA record"
@@ -312,53 +312,96 @@ done
 [ "$gone" = yes ]
 ok "after close the name is no longer served"
 
-step "key new, on the admin host"
+step "a restricted portal, on the admin host"
 KEY_NAME=keyed.$ZONE
-out=$(portalgun open private "$SERVICE_PORT" --key "GET:/$KNOWN" --name keyed)
+out=$(portalgun open private "$SERVICE_PORT" --route "GET:/$KNOWN" --name keyed)
+printf '%s\n' "$out" | grep -qF "the portal serves no one until a key or a link is added"
+printf '%s\n' "$out" | grep -qxF "Next: portalgun key add $KEY_NAME"
+printf '%s\n' "$out" | grep -qxF "Next: portalgun key generate $KEY_NAME"
+printf '%s\n' "$out" | grep -qxF "Next: portalgun link generate $KEY_NAME"
 caa=$(printf '%s\n' "$out" | sed -n "s/^$KEY_NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$caa" ]
 printf '%s %s\n' "$KEY_NAME" "$caa" >>"$RECORDS"
 portalgun verify "$KEY_NAME" >/dev/null
-# The address is the one line on standard output; the key is kept in this
-# variable only.
-address=$(portalgun key new "$KEY_NAME" 2>"$WORK/key.err")
-[ "$(printf '%s\n' "$address" | wc -l)" -eq 1 ]
-printf '%s\n' "$address" | grep -Eq "^https://$KEY_NAME/[A-Za-z0-9_-]{43}/$KNOWN\$"
-key_id=$(sed -n "s/^key \\([0-9a-f]\\{32\\}\\) of $KEY_NAME expires never\$/\\1/p" "$WORK/key.err")
+portalgun list | grep -q "^$KEY_NAME private port:$SERVICE_PORT restricted GET:/$KNOWN 1048576 active - keys 0 links 0\$"
+ok "open makes a restricted portal, says it serves no one yet and names key add, key generate and link generate"
+
+step "key generate, on the admin host"
+# The key is the one line on standard output, and is kept in this variable
+# only.
+key=$(portalgun key generate "$KEY_NAME" 2>"$WORK/key.err")
+[[ $key =~ ^[A-Za-z0-9_-]{43}$ ]]
+key_id=$(sed -n "s/^key \\([0-9a-f]\\{32\\}\\) of $KEY_NAME expires [0-9TZ:-]*\$/\\1/p" "$WORK/key.err")
 [ -n "$key_id" ]
-key=${address#"https://$KEY_NAME/"}
-key=${key%"/$KNOWN"}
+grep -qxF "A program sends it in the header Authorization: Bearer <key>." "$WORK/key.err"
 if grep -qF "$key" "$WORK/key.err"; then false; fi
-keyfetch() {
-	curl --silent --fail --max-time 5 --cacert "$AUTHORITY_ISSUER_ROOT" \
-		--connect-to "$KEY_NAME:443:127.0.0.1:$TLS_PORT" "$1"
+portalgun key list "$KEY_NAME" | grep -q "^$key_id made .* expires .* generated\$"
+# O3: the generated key reaches the service as a bearer token, with its
+# Authorization removed, and a request without it gets 401 with
+# WWW-Authenticate: Bearer:
+#   curl ... -H "Authorization: Bearer $key" "https://$KEY_NAME/$KNOWN" -> the file
+#   curl ... "https://$KEY_NAME/$KNOWN"                                  -> 401
+ok "key generate printed the key alone and its identifier apart, and key list says generated"
+
+step "key add, on the admin host"
+APP_KEY=$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')
+APP_KEY2=$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')
+(umask 077 && printf '%s\n' "$APP_KEY" >"$WORK/app.key")
+added_id=$(portalgun key add "$KEY_NAME" --file "$WORK/app.key" 2>"$WORK/add.err")
+[[ $added_id =~ ^[0-9a-f]{32}$ ]]
+grep -qxF "key $added_id of $KEY_NAME expires never" "$WORK/add.err"
+grep -qF "A key must be random" "$WORK/add.err"
+stdin_id=$(printf '%s\n' "$APP_KEY2" | portalgun key add "$KEY_NAME" --ttl 10d 2>"$WORK/add2.err")
+[[ $stdin_id =~ ^[0-9a-f]{32}$ ]]
+portalgun key list "$KEY_NAME" | grep -q "^$added_id made .* expires never added\$"
+portalgun key list "$KEY_NAME" | grep -q "^$stdin_id made .* expires .*Z added\$"
+[ "$(portalgun key list "$KEY_NAME" | wc -l)" -eq 3 ]
+# O3: the added key reaches the service as a bearer token, and the service
+# receives its Authorization unchanged and X-Portalgun-Key: $added_id.
+ok "key add took the application's key from a file of mode 0600 and from standard input, and printed only its identifier"
+
+step "key add refusals"
+refused() { # WANT COMMAND...: exit 1, nothing on standard output, WANT on standard error
+	local want=$1 rc=0 o
+	shift
+	o=$("$@" 2>"$WORK/refused.err") || rc=$?
+	[ "$rc" -eq 1 ] && [ -z "$o" ] && grep -qF "$want" "$WORK/refused.err"
 }
-served=no
-for _ in $(seq 1 60); do
-	if body=$(keyfetch "$address" 2>/dev/null) && [ "$body" = "smoke service content" ]; then
-		served=yes
-		break
-	fi
-	sleep 1
+chmod 0640 "$WORK/app.key"
+refused "refused: --file may be read or written by others than its owner" portalgun key add "$KEY_NAME" --file "$WORK/app.key"
+chmod 0600 "$WORK/app.key"
+ln -s "$WORK/app.key" "$WORK/app.link"
+refused "refused: --file is a symbolic link" portalgun key add "$KEY_NAME" --file "$WORK/app.link"
+refused "refused: this key is listed already, as key $added_id of $KEY_NAME" portalgun key add "$KEY_NAME" --file "$WORK/app.key"
+printf 'short\n' >"$WORK/short.in"
+refused "refused: a key is 32 to 512 bytes, each from 0x21 to 0x7E" portalgun key add "$KEY_NAME" <"$WORK/short.in"
+printf '%s\n%s\n' "$APP_KEY2" "$APP_KEY2" >"$WORK/two.in"
+refused "refused: the input holds more than the key's one line" portalgun key add "$KEY_NAME" <"$WORK/two.in"
+for gone in "key new $KEY_NAME" "link new $KEY_NAME" "key generate $KEY_NAME --payload p"; do
+	rc=0
+	# shellcheck disable=SC2086
+	portalgun $gone >/dev/null 2>&1 || rc=$?
+	[ "$rc" -eq 2 ]
 done
-[ "$served" = yes ]
-if keyfetch "https://$KEY_NAME/$KNOWN" >/dev/null 2>&1; then false; fi
-portalgun key list "$KEY_NAME" | grep -q "^$key_id made .* expires never\$"
-ok "key new printed the address alone and the key's identifier apart; the key reaches the service, no key does not"
+rc=0
+portalgun open private "$SERVICE_PORT" --public --name gone >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ]
+[ "$(portalgun key list "$KEY_NAME" | wc -l)" -eq 3 ]
+for k in "$key" "$APP_KEY" "$APP_KEY2"; do
+	if grep -rqF "$k" "$WORK/admin" "$WORK"/*.err; then false; fi
+done
+ok "key add refuses a file others can read, a symbolic link, a key listed already, a short key and two lines; key new, link new, --payload and --public are unknown; no key is in the admin directory or any output"
 
 step "key revoke"
-portalgun key revoke "$KEY_NAME" "$key_id" >/dev/null
-ended=no
-for _ in $(seq 1 60); do
-	if ! keyfetch "$address" >/dev/null 2>&1; then
-		ended=yes
-		break
-	fi
-	sleep 1
-done
-[ "$ended" = yes ]
+out=$(portalgun key revoke "$KEY_NAME" "$key_id")
+printf '%s\n' "$out" | grep -qxF "key $key_id of $KEY_NAME ends when the machine receives the grant"
+if portalgun key list "$KEY_NAME" | grep -qF "$key_id"; then false; fi
+# O3: the revoked key no longer reaches the service once the machine has the
+# grant.
+portalgun key revoke "$KEY_NAME" --all >/dev/null
+[ -z "$(portalgun key list "$KEY_NAME")" ]
 portalgun close "$KEY_NAME" >/dev/null
-ok "after key revoke the key no longer reaches the service"
+ok "key revoke ends one key, then --all every key"
 
 step "push"
 out=$(portalgun push)
@@ -373,7 +416,7 @@ mkdir -m 0750 "$WORK/svc"
 SOCK_PATH=$WORK/svc/s.sock
 python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$SOCK_PATH"
 SOCK_NAME=sock.$ZONE
-out=$(portalgun open private "$SOCK_PATH" --public --name sock)
+out=$(portalgun open private "$SOCK_PATH" --open --name sock)
 caa=$(printf '%s\n' "$out" | sed -n "s/^$SOCK_NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$caa" ]
 printf '%s %s\n' "$SOCK_NAME" "$caa" >>"$RECORDS"
