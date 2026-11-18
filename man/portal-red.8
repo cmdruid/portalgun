@@ -59,6 +59,14 @@ and on the address of
 (default
 .BR :80 )
 for a redirect from plain HTTP to HTTPS, which an empty value turns off.
+A request there that carries an
+.B Authorization
+header, whatever its name, is answered
+.B 403
+and never redirected: its credential has crossed the network in the clear,
+and the client must fail loudly.
+Neither the answer nor the log holds anything of the header, the name, the
+path or the query.
 With
 .BR \-\-listen\-dns ,
 one IP address and a port, such as

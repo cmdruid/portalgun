@@ -132,12 +132,46 @@ func TestManPageHoldsWhatAServiceRelaysOn(t *testing.T) {
 		"/.portalgun/link",
 		"/.portalgun/logout",
 		"credentials_until",
-		"FOR SERVICES BEHIND A LINK PORTAL",
-		"FOR SITES BEHIND A PUBLIC PORTAL",
+		"FOR SERVICES BEHIND A RESTRICTED PORTAL",
+		"FOR SITES BEHIND AN OPEN PORTAL",
 		"frame-ancestors 'self'",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page does not hold %q", want)
+		}
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase O"): the page of portal-blue says
+// what a service behind a restricted portal receives from a key's request
+// (X-Portalgun-Key; Authorization for a key the application added and not
+// for one portalgun generated; X-Portalgun-Key trustworthy only on a
+// socket), how a key travels, the 401's scheme, the admin's commands as the
+// specification names them, and the refusal of a state directory of another
+// version; and holds none of the path keys, key payloads or access words of
+// before.
+func TestManPageHoldsBearerKeys(t *testing.T) {
+	page := manText(t, "portal-blue.1")
+	for _, want := range []string{
+		"FOR PROGRAMS WITH A KEY",
+		"X-Portalgun-Key",
+		"Authorization: Bearer key",
+		"WWW-Authenticate: Bearer",
+		"key add",
+		"key generate",
+		"link generate",
+		"--open",
+		"--restricted",
+		"trusted only on a socket",
+		"another version of portalgun",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page does not hold %q", want)
+		}
+	}
+	for _, gone := range []string{"link+key", "BEHIND A KEY PORTAL", "first segment", "key's payload", "PUBLIC PORTAL", ".B public"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still holds %q", gone)
 		}
 	}
 }

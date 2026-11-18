@@ -40,19 +40,27 @@ group whose members may ask it anything.
 What a machine serves is read on the admin host with
 .BR "portalgun status" .
 Keys and links are not made here: the admin makes them, on the admin host,
-and lists them in the grant (see FOR SERVICES BEHIND A LINK PORTAL and FOR
-PROGRAMS BEHIND A KEY PORTAL).
+and lists them in the grant (see FOR SERVICES BEHIND A RESTRICTED PORTAL).
 .PP
 In these pages a
 .I portal
 is a name the admin has opened on this machine, such as
 .BR app.example.test .
-An access is one of
-.BR public ,
-.BR link ,
-.B key
-and
-.BR link+key .
+A portal is
+.B open
+or
+.BR restricted .
+An open portal lets anyone in.
+A restricted portal has an access list of keys and links, and lets in only a
+request that carries a listed key or a session of one of its links.
+The admin chooses with
+.BR "portalgun open \fIportal\fB \-\-open" " or " \-\-restricted ,
+adds keys with
+.B "portalgun key add"
+or
+.BR "portalgun key generate" ,
+and makes links with
+.BR "portalgun link generate" .
 .PP
 Nothing the commands print repeats an argument, a file or what the
 certificate authority said.
@@ -71,6 +79,19 @@ prints the same on standard output.
 prints the command's full forms, as the synopsis above gives them, and so
 does a command's own usage error, on standard error with status 2.
 An older command word is an unknown command.
+.PP
+Every command that reads the state directory reads its configuration
+first.
+A state directory set up by another version of portalgun is refused with
+status 1 and one line on standard error:
+.IP
+portal\-blue: the state directory is of another version of portalgun;
+nothing was changed
+.PP
+That is before any other file in it is opened, created or removed: no links
+file is made, no certificate is read, no certificate authority is asked
+anything.
+Set the machine up again in a new state directory.
 .TP
 .B setup \fIinvite\fB \-\-agree\-tos
 Makes the machine's keys and a certificate account, and prints the pairing
@@ -158,29 +179,65 @@ The service stops cleanly on SIGINT and SIGTERM.
 .B help \fR[\fIcommand\fR]
 Prints the commands in groups, or one command's full forms, on standard
 output.
-.SH FOR SERVICES BEHIND A LINK PORTAL
-This section is for whoever builds or runs a service on a portal whose access
-is
-.BR link .
-You do not need to write a sign-in.
+.SH FOR SERVICES BEHIND A RESTRICTED PORTAL
+This section is for whoever builds or runs a service on a restricted portal.
+You may rely on what this section says.
+.PP
+A restricted portal lets in two kinds of caller: a program that sends a key
+of the portal's as a bearer token (see FOR PROGRAMS WITH A KEY below), and a
+browser that holds a session of one of the portal's links.
+A restricted portal with an empty list serves no one.
+For each request blue judges, in this order:
+.IP 1. 4
+A path under
+.B /.portalgun/
+is blue's own, whatever
+.B Authorization
+holds: the rule on requests from other pages (below), then blue's answer.
+It never reaches the service.
+.IP 2. 4
+A request whose one
+.B Authorization
+line is
+.B "Bearer \fIkey\fB"
+with a key the portal lists, not expired, is forwarded.
+The rule on requests from other pages does not apply to it.
+.IP 3. 4
+A request with a live session is judged by the rule on requests from other
+pages, then forwarded.
+.IP 4. 4
+Anything else gets blue's 401 (see What blue answers in your service's
+place), whatever its marks, a CORS preflight included: a restricted portal
+cannot be called by the scripts of another site.
+A service that is meant to be is open, with credentials of its own.
+.PP
+A token that is malformed, not listed or ended counts as none: the request
+goes on to step 3 or 4.
+So a program that sends a wrong or ended key gets the 401, never a 403.
+With both a valid key and a session the key wins: the service is told of the
+key alone, and the session is not touched.
+.PP
+The portal's route, if the admin gave it one, binds every request that
+passed these steps (see A ROUTE).
+.SS Links
+You do not need to write a sign\-in.
 Portal\-blue signs the visitor in, and tells your service which link they
 came by.
-You may rely on what this section says.
 .SS What a link is
 A link is a web address that lets whoever holds it into one name, for a
 while.
 It is a bearer credential: it identifies whoever holds the address, not a
 person.
-A service that needs to know who someone is needs a sign\-in of its own, and
-should not be on a
-.B link
-portal.
+A service that needs to know who someone is needs a sign\-in of its own,
+and should not rely on a link.
 A link suits dashboards and read\-mostly pages.
 It is the wrong control for anything that grants a shell or administrative
 power.
 Do not put such a service behind a link.
 .SS How links are made
-The admin makes a link on the admin host and lists it in the grant it signs
+The admin makes a link on the admin host
+.RB ( "portalgun link generate" )
+and lists it in the grant it signs
 for this machine: its identifier, a hash of its token, when it expires, how
 many sessions it can start (1 to 10), how long each session lasts (at most
 7 days) and may go unused, and its payload.
@@ -195,7 +252,8 @@ says so: at most seven days after the admin signed it
 .RB ( credentials_until ).
 The admin signs a new grant every day, so this is unseen while the admin
 host runs; a grant that does not arrive ends them.
-A portal lists at most 16 links, and has at most 1024 live sessions; past
+A portal lists at most 16 links, and a machine 300, and a portal has at most
+1024 live sessions; past
 that, a visitor who confirms a link is told to try later, and the link's use
 is not counted.
 .PP
@@ -219,9 +277,7 @@ where the token is 43 characters.
 Neither the grant nor blue's state holds the token, only its hash, so
 reading them does not give a link.
 Blue accepts a link only on the name the grant lists it under, and only
-while that name is a
-.B link
-portal in its grant.
+while that name is a restricted portal in its grant.
 Blue counts each use in its own record, by the token's hash, until the
 link's expiry, whatever later grants say: a link used up stays used up.
 .PP
@@ -274,18 +330,14 @@ so, whether or not there was a session.
 .PP
 Everything under
 .B /.portalgun/
-on a
-.B link
-portal belongs to blue and never reaches the service, including a path that
-would be under it once tidied, such as
+on a restricted portal belongs to blue and never reaches the service,
+including a path that would be under it once tidied, such as
 .BR /a/../.portalgun/x .
 .B /.portalgun/link
 answers GET, HEAD and POST and any other method with 405.
 Every other path there answers 404.
 .SS The headers your service receives
-Only a request with a live session reaches the service, and only if it
-passes the rule below.
-Blue adds three request headers.
+A request forwarded by a session carries three request headers.
 Blue sets them, and nobody else can:
 .TP
 .B X\-Portalgun\-Link
@@ -294,15 +346,20 @@ All sessions of a link with several uses carry the same one.
 .TP
 .B X\-Portalgun\-Payload
 The payload given when the link was made, byte for byte.
-Blue always sends this header on a
-.B link
-portal, empty if the link had no payload, so that it never depends on the
-client whether you find one.
+Blue always sends this header with a session's request, empty if the link
+had no payload, so that it never depends on the client whether you find one.
 .TP
 .B X\-Portalgun\-Session
 An identifier of this browser's session.
 It is not the cookie and cannot be turned into it, so you may log it and keep
 a visitor's state under it for as long as the session lasts.
+.PP
+A request forwarded by a session passes
+.B Authorization
+as it came, whatever it holds.
+A request forwarded by a key carries
+.B X\-Portalgun\-Key
+instead, and none of these three (see FOR PROGRAMS WITH A KEY).
 .PP
 Before anything else, blue removes from every request any header whose name
 begins
@@ -340,8 +397,10 @@ carries the header
 so that a script can tell blue's answer from your service's own.
 .TP
 .B X\-Portalgun\-Answer: session\-required
-Status 401.
-There is no session, or it has ended.
+Status 401, with
+.B "WWW\-Authenticate: Bearer"
+and never another scheme.
+There is no valid key and no session, or the session has ended.
 To a page load the answer is a short page saying a link is needed; there is
 no redirect.
 Blue closes the connection after it.
@@ -357,9 +416,10 @@ do not carry the header.
 .SS Requests from other pages
 A browser sends the session cookie with requests that a page on any sibling
 name in the same zone makes.
-On a
-.B link
-portal blue therefore refuses, with the 403 above:
+On a restricted portal blue therefore refuses, with the 403 above, a request
+on
+.B /.portalgun/
+or with a live session that is:
 .IP \(bu 3
 a request the browser marks as coming from another origin
 .RB ( Sec\-Fetch\-Site
@@ -398,26 +458,22 @@ never matches.
 A refused request never reaches the service.
 What still works: the name's own pages and their WebSockets, a direct visit,
 and a link followed from another site.
-A page elsewhere cannot call a
-.B link
-portal's API at all.
-A service that is meant to be called that way belongs on an
-.B public
-portal, with its own credentials.
+A page elsewhere cannot call a restricted portal's API at all.
+A service that is meant to be called that way belongs on an open portal,
+with its own credentials.
 .SS What blue removes from your answers, and adds
-Blue removes from the service's answers on a
-.B link
-portal any
+Blue removes from the service's answers on a restricted portal, to a key's
+request or a session's, any
 .B Set\-Cookie
 whose name, trimmed and without regard to case, begins
 .BR __host\-portalgun. ,
 and any
 .B X\-Portalgun\-Answer
 header.
-It adds one header line,
+To a session's request it adds one header line,
 .BR "Content\-Security\-Policy: frame\-ancestors 'self'" ,
 beside whatever the service sent, so that only the name's own pages may
-frame it.
+frame it; to a key's request it adds nothing.
 The line can only narrow what you sent.
 .SS When a session ends
 Ending a session closes its connections, including WebSockets and answers
@@ -431,7 +487,8 @@ that has run out may keep a connection open that long; a request made in
 that time is still refused.
 .PP
 All of a name's sessions end when a grant arrives in which the name is
-gone, or its access or its destination differs from when they started.
+gone, or its state (open or restricted) or its destination differs from when
+they started.
 A session is not served at or after the grant's
 .BR credentials_until ,
 and is served again if a later grant arrives in time.
@@ -463,38 +520,115 @@ browser that runs the page and presses its button uses the link and then
 holds its session; and a link's address stays in the browser's history, which
 for a link with several uses stays good until the uses are spent or it
 expires.
-.SH FOR PROGRAMS BEHIND A KEY PORTAL
-This section is for whoever runs a service that programs, not browsers, call
-on a portal whose access holds
-.BR key .
+.SH FOR PROGRAMS WITH A KEY
+This section is for whoever runs a service that programs call on a
+restricted portal.
 .SS Keys
 A key is for a program.
-It is a bearer secret of 43 characters, made and shown once on the admin
-host, and listed in the grant only as a hash.
-The program carries it as the first segment of the request path:
-.BI https:// portal /\fIkey\fB/\fIroute .
-Blue removes the segment before the service sees the request.
-The service sees the key's identifier in
-.B X\-Portalgun\-Key
-and the key's payload in
-.BR X\-Portalgun\-Payload ,
-and never the key.
-A key opens one path, set by the admin, for the methods the admin set, and a
-request body may declare a length up to the largest the admin set.
-A portal lists at most 16 keys.
+It is any 32 to 512 characters, each a visible ASCII character from
+.B !
+to
+.B ~
+(no space): whatever can travel as a bearer token.
+Portalgun does not interpret it.
+The admin lists it on the admin host in one of two ways:
+.TP
+.B portalgun key add
+lists a key your application made, such as the token it already checks.
+A key must be random: the gateway relays the grant, which lists each key's
+hash, and can guess a weak key offline against it.
+Give a key about 80 bits of real randomness or more.
+.TP
+.B portalgun key generate
+makes 256 random bits, 43 characters, shown once on the admin host.
 .PP
-A key works while the grant in force lists it: until its expiry, if it has
-one, and at most until the grant's
+The grant lists each key by an identifier (32 lower\-case hexadecimal
+digits), the hash, an expiry or none, and whether portalgun generated it.
+Blue keeps nothing of keys itself.
+A machine's grant lists at most 2000 keys.
+.PP
+The program sends the key in the header
+.B "Authorization: Bearer \fIkey\fR"
+and never in the path.
+Exactly one
+.B Authorization
+line, the scheme
+.B Bearer
+in any letter case, one or more spaces, the key and nothing after: anything
+else is no key.
+Blue never logs the header.
+A path that used to carry a key is a path like any other.
+.PP
+A key works while the grant in force lists it under the portal asked for:
+until its expiry, if it has one, and at most until the grant's
 .BR credentials_until ,
 seven days after the admin signed it.
-A key the admin ends stops working when the grant without it reaches blue.
-Blue keeps nothing of keys itself.
-A portal whose access is
-.B link+key
-serves browsers by link and programs by key.
+A key ends when it leaves the grant
+.RB ( "portalgun key revoke" ,
+or the portal closed or opened again), at its expiry, or when the grant's
+window lapses; its requests in flight and its WebSockets are cut then, with
+no answer.
+An application can end a key it made at once by refusing the token itself.
+.SS What your service receives
+.TP
+.B X\-Portalgun\-Key
+The key's identifier, set by blue on every request a key carries, after
+removing any the client sent.
+.TP
+.B Authorization
+For a key your application made
+.RB ( "key add" ),
+passed untouched, so that your application checks the same token itself.
+For a key portalgun generated
+.RB ( "key generate" ),
+removed: your service never sees it, and on a port another local account
+could not collect it.
+A service that checks
+.B Authorization
+itself sees none on a generated key's request, and must accept
+.B X\-Portalgun\-Key
+instead.
 .PP
-Bind the service's own tokens to the key's identifier, which is never used
-twice, so that ending the key ends what hangs on it.
+A key's request carries no
+.BR X\-Portalgun\-Payload ,
+.B X\-Portalgun\-Link
+or
+.BR X\-Portalgun\-Session ,
+and blue's session cookie is removed from it.
+.B X\-Portalgun\-Key
+can be trusted only on a socket: on a port another local account can send it
+directly (see A SERVICE ON A PORT).
+.PP
+At most 250 requests by key are in flight for one portal at once; one more
+is answered 503 by blue.
+A WebSocket opened with a key, on a portal without a route, holds one of
+those places for as long as it is open.
+.SS A route
+The admin may give any portal, open or restricted, a route:
+.B "\-\-route \fIMETHODS\fB:\fIpath\fR"
+and a largest body,
+.BR \-\-max\-body .
+A route binds every request forwarded on the portal, whatever its
+credential, a link's visitors included, and is judged after the credential
+and after
+.BR /.portalgun/ ,
+so a request without a credential on a restricted portal gets the 401 on
+every path.
+On a routed portal the request's path, as the client sent it, must be the
+route's byte for byte and is forwarded exactly so, with the query as it
+came; its method one of the route's; no upgrade; a declared body length
+(else 411) of at most the largest (else 413).
+Anything else gets 404 from blue.
+The headers by which common frameworks take another method or path
+.RB ( X\-HTTP\-Method\-Override ,
+.BR X\-HTTP\-Method ,
+.BR X\-Method\-Override ,
+.BR X\-Original\-URL ,
+.BR X\-Rewrite\-URL ,
+.BR X\-Original\-Method )
+are removed.
+Without a route blue forwards any method and path; CONNECT gets 405 and an
+upgrade other than a WebSocket's 400, and those headers pass.
 .SS A service on a socket
 The admin may give a name a socket instead of a port, by its absolute path:
 it begins with
@@ -593,14 +727,17 @@ Never use an unlisted portal's label, or anything secret, in it.
 An unlisted portal is not listed by the gateway and has a name of 26 random
 characters, which is not a credential: anyone who learns it can reach what it
 leads to, subject to its access.
-.SH FOR SITES BEHIND A PUBLIC PORTAL
-This section is for whoever builds a site on a portal whose access is
-.BR public .
-Blue passes its requests and answers as they are, with these exceptions: it
-removes the request headers that claim to be its own (see above), and it
-sets the
+An unlisted portal is always restricted.
+.SH FOR SITES BEHIND AN OPEN PORTAL
+This section is for whoever builds a site on an open portal.
+Blue passes its requests and answers as they are, paths under
+.B /.portalgun/
+and
+.B Authorization
+included, with these exceptions: it removes the request headers that claim
+to be its own (see above), it sets the
 .B X\-Forwarded\-
-headers.
+headers, and a route, if the admin gave one, binds what is forwarded.
 Anyone may reach the site, and every request reaches it from the loopback
 address.
 A service that gives local callers extra trust, such as an admin page or no
@@ -612,12 +749,10 @@ a name's cookies with requests that a page on any sibling makes.
 Tests found that a page on a hijacked sibling acted as the signed\-in
 visitor of an ordinary site with a cookie login, read data prepared for them,
 framed the site and planted a session cookie that the site then used.
-So, for a site on a public portal:
+So, for a site on an open portal:
 .IP 1. 4
 Do not build a sign\-in.
-Make the name a
-.B link
-portal.
+Make the portal restricted and give its visitors links.
 Blue signs the visitor in and tells the service which link they came by.
 A site that keeps nothing secret in a cookie loses nothing to a planted or a
 stolen one.
@@ -652,7 +787,7 @@ attack that was tried failed.
 .PP
 What is not protected:
 .IP \(bu 3
-A public site with a cookie login of its own that does not follow the fourth
+An open site with a cookie login of its own that does not follow the fourth
 point is open to a hijacked sibling in the ways above.
 Every organisation that runs several sites under one domain is in the same
 position.
@@ -713,9 +848,11 @@ link, and can forge the headers blue sets
 .BR X\-Portalgun\-Link ,
 .BR X\-Portalgun\-Session ).
 An account can also take the port while the service is down and then receive
-the requests of visitors, with the key's identifier, the payload and the
-session's identifier.
-Key and link access stop the internet, and only that.
+the requests of visitors, with the key's identifier, the payload, the
+session's identifier and the
+.B Authorization
+of a key your application made.
+A restricted portal stops the internet, and only that.
 .I deploy/README.md
 shows how to give a TCP\-only service a socket: its port kept inside a private
 network namespace, with
