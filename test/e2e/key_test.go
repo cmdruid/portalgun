@@ -413,13 +413,15 @@ func TestKeyEndToEnd(t *testing.T) {
 		t.Fatalf("the second key: %d", resp.StatusCode)
 	}
 	must(0, "revoke", door, "--keys")
-	before = svc.count()
+	// Until blue has the new grant the key is still good and its requests
+	// are served: the count is taken once the key is refused.
 	testutil.Eventually(t, 60*time.Second, "blue to end the second key by the new grant", func() bool {
 		resp, _ := get("GET", "https://"+door+"/"+key2+"/api/v1/call", nil, "")
 		return resp.StatusCode == http.StatusNotFound
 	})
-	if svc.count() != before {
-		t.Fatal("the service heard a request with an ended key")
+	before = svc.count()
+	if resp, _ := get("GET", "https://"+door+"/"+key2+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusNotFound || svc.count() != before {
+		t.Fatalf("an ended key: %d, and the service heard %d more requests", resp.StatusCode, svc.count()-before)
 	}
 	if code, lout, lerr := adminSplit(ctx, env, "key", "list", door); code != 0 || strings.TrimSpace(lout) != "" {
 		t.Fatalf("key list after revoke --all: exit %d, %q, %q", code, lout, lerr)
