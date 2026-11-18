@@ -269,3 +269,14 @@ expiry; a key given with `key add` has no expiry unless `--ttl` is given
 `link generate` to match; `upgrade-registry` is kept for the one cut-over
 of the installed machines and deleted, with blue's and red's handling of
 old files, in the step after it.
+
+## The owner's answers (2026-11-18, fourth round) — these override the text above
+
+- The default life of a generated key is 90 days ("90 days is fine");
+  `link new` becomes `link generate` ("Yes").
+- **No upgrade path.** "Don't worry about setting up the machines from
+  scratch. That is fine." `upgrade-registry` is deleted, with every piece
+  of code that exists only to read what an older build wrote (O-15 is
+  replaced by this). A registry or a state directory of another version is
+  refused in one fixed sentence and never read. The installed machines are
+  set up again from nothing.
