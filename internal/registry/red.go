@@ -30,10 +30,10 @@ type Red struct {
 	// NameServers and DS are the zone's name servers (canonical names) and
 	// DS record texts as recorded by AddSignedRed or SetZoneRecords, each
 	// sorted ascending. An empty list means "not recorded": reds added by
-	// AddRed and reds from a version-1 file have empty lists.
+	// AddRed have empty lists.
 	NameServers, DS []string
 	// Added is when AddSignedRed recorded the red, Unix seconds; 0 means
-	// "before this was recorded" (AddRed, version-1 file).
+	// "not recorded" (AddRed).
 	Added int64
 }
 

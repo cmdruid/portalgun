@@ -17,8 +17,7 @@ type Blue struct {
 	// Pair holds what its pairing string carried: machine key (unique among
 	// blue machines), certificate key fingerprint, authority, account address.
 	Pair pairing.Pair
-	// Added is when the blue was added, Unix seconds. 0 means "before
-	// this was recorded": blue machines that came from a version-1 file.
+	// Added is when the blue was added, Unix seconds.
 	Added int64
 	// WildcardAuthority and WildcardAccount are the authority (its CAA
 	// identity) and the account address that issue the machine's wildcard,
