@@ -122,8 +122,8 @@ if [ "$MODE" = prepare ]; then
 	ok "the test service listens on $LINK_PORT"
 
 	step "open the link portal and the sibling portal"
-	portalgun open --on "$BLUE_NAME" --name "$LINK_LABEL" --to "port:$LINK_PORT" --access link
-	portalgun open --on "$BLUE_NAME" --name "$SIBLING_LABEL" --to "port:$SIBLING_PORT" --access public || true
+	portalgun open "$BLUE_NAME" "$LINK_PORT" --link --name "$LINK_LABEL"
+	portalgun open "$BLUE_NAME" "$SIBLING_PORT" --public --name "$SIBLING_LABEL" || true
 	PASSED=notready
 	echo "smoke: publish the DNS records printed above, then run real-links.sh" >&2
 	exit 3

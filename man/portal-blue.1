@@ -707,6 +707,11 @@ An account can also take the port while the service is down and then receive
 the requests of visitors, with the key's identifier, the payload and the
 session's identifier.
 Key and link access stop the internet, and only that.
+.I deploy/README.md
+shows how to give a TCP\-only service a socket: its port kept inside a private
+network namespace, with
+.BR systemd\-socket\-proxyd (8)
+in front of it.
 .SH ALARMS
 A line given to the program of
 .B \-\-alarm

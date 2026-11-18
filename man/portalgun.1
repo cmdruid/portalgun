@@ -32,15 +32,16 @@ Set\-up, once:
 .B machine rm \fImachine\fB
 .B machine issuer\-account \fImachine line\fB
 .B machine wildcard \fImachine\fB \-\-label \fIlabel\fB
+.B upgrade\-registry [\-\-socket \fIold\-name\fB=\fIpath\fB]... [\-\-yes]
 .fi
 .PP
 Every day:
 .PP
 .nf
-.B open \-\-on \fImachine\fB \-\-to port:\fIn\fB|socket:\fIpath\fB
-.B "         \-\-access public|link|key|link+key"
+.B open \fImachine\fB \fIsocket\-path\fB|\fIport\fB
+.B "         (\-\-key \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB | \-\-link | \-\-public"
+.B "         | \-\-key \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB \-\-link)"
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
-.B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB]"
 .B "         [\-\-max\-body \fIbytes\fB]"
 .B "         [\-\-key\-max\-ttl \fIduration\fB|\fIdays\fBd]"
 .B close \fIportal\fB
@@ -346,38 +347,60 @@ finds the three records right.
 The last line printed is the command
 .B verify
 to run next.
+.TP
+\fBupgrade\-registry\fR [\fB\-\-socket\fR \fIold-name\fR\fB=\fR\fIpath\fR]... [\fB\-\-yes\fR]
+Takes a registry made by the previous version (schema 10 or 11) to the
+current one, once, in one transaction: a run that fails or is interrupted
+changes nothing. Every other command refuses an old registry and names this
+command. The first line it prints says to copy the admin directory first
+(\fBcp \-a\fR, while no portalgun runs); it then asks, and runs only on the
+answer \fBy\fR or with \fB\-\-yes\fR. A socket portal that named its socket in
+the old shared directory needs \fB\-\-socket\fR \fIold-name\fR\fB=\fR\fIpath\fR,
+an absolute path, which applies to that name on every machine; without one
+the upgrade refuses and lists the names that need one. A path that is not
+plain, a name given twice, or a name no socket portal uses is refused. Every
+portal keeps its name, every key and serial counter of the gateways and
+machines and the wildcard's issuer account are kept as they were; the
+accounts, generations, requests, random names, the formats columns and
+stored reports of the old version are dropped. It prints one line for each
+portal kept. A second run refuses: the registry is already upgraded.
 .SS Portals
 .TP
-.B open \-\-on \fImachine\fB \-\-to \fIdestination\fB \-\-access \fIaccess\fB
+.B open \fImachine\fB \fIdestination\fB \fIaccess\fB [options]
 Opens a portal of a machine.
-.B \-\-on
-is always required, and names the machine.
-.B \-\-to
-is
-.BI port: n
-or
-.BI socket: path\fR;
-see
+The machine and the destination are the two arguments that are not options.
+A destination that begins with
+.B /
+is a socket's absolute path, and one of digits is a port, 1 to 65535 (not
+0, not with a leading 0, not signed); see
 .BR Destinations .
-.B \-\-access
-is one of
-.BR public ,
-.BR link ,
-.B key
+The access is given by one of
+.BR "\-\-key \fImethods\fB:\fIpath" ,
+.BR \-\-link ,
+.B \-\-public
 and
-.BR link+key ;
+.B \-\-key
+with
+.BR \-\-link ;
 see
 .BR Access .
-The option
-.B \-\-route
-.IR METHODS : path
-goes with an access that has
-.BR key :
-the text before the first colon is the comma\-separated methods, the rest the
-path, and both are required; the other key options are
+.B \-\-key
+is the route a key reaches: the text before the first colon is the
+comma\-separated methods, the rest the path, and both are required;
 .B \-\-max\-body
 and
-.BR \-\-key\-max\-ttl .
+.B \-\-key\-max\-ttl
+go with
+.BR \-\-key .
+One of the three accesses is required;
+.B \-\-public
+goes alone and needs
+.BR \-\-name ,
+since an unlisted name is not a credential;
+.B \-\-key
+is given once.
+Options may stand anywhere.
+Each usage error is one fixed line that repeats nothing.
 .IP
 With
 .BI \-\-name " label"
@@ -451,9 +474,10 @@ or
 with the portal's name.
 .TP
 .B close \fIportal
-Closes a portal, given by its full name exactly as
-.B list
-prints it.
+Closes a portal, given by its full name, by the port it leads to, or by the
+end of its socket's path (see
+.BR "Naming a portal" ),
+never by the start of its name.
 For an active named portal it prints the CAA record to remove from DNS and
 pushes.
 A portal under a wildcard is removed by its name; it has no record of its
@@ -467,21 +491,27 @@ only to the machine that held it, until
 and the certificates allow it.
 .TP
 .B list
-Prints one line for each portal, the fields separated by tabs: the name, its
-machine, access, destination and state.
-The access is one of the four words of
-.BR Access .
-The destination is
-.BI "port " N
+Prints one line for each portal.
+The fields are in a fixed order, separated by one space, and an empty one is
+.BR \- :
+the name, its machine, the destination as one token
+.RB ( port:\fIN\fR ,
+a socket's whole path, or
+.B wildcard
+for a wildcard), the access (one of the four words of
+.BR Access ),
+the route as
+.IB METHODS : path
+and its largest body in bytes, the state
+.RB ( active
 or
-.BI "socket " name
-for a named portal or one under a wildcard.
-A wildcard has access
-.B \-
-and no destination.
-An unlisted portal has the word
+.BR pending ),
 .B unlisted
-as a sixth field.
+for an unlisted portal, and then
+.BI "keys " k
+and
+.BI "links " l\fR,
+how many keys and links the registry holds for it.
 .TP
 .B verify \fIportal
 Looks up a pending portal's records through the resolver and activates it if
@@ -492,14 +522,11 @@ If they are not right it prints which check failed, leaves the portal pending
 and exits with status 1.
 A resolver asked before the records existed may go on saying that the name
 does not exist for as long as the zone allows, which can be an hour.
-The argument is a full name, or a prefix of the name of exactly one portal
-that
-.B verify
-can act on: the named portals directly under a zone, and wildcards by their
+The portal is named as in
+.BR "Naming a portal" ;
+a wildcard by its
 .BI *. label . zone
 form.
-A full name wins over a prefix of another.
-No match, and more than one, are refused with fixed texts.
 For a wildcard, quoted as
 .BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
 it checks three things in this order: a probe name,
@@ -560,6 +587,8 @@ It removes the
 .B Referer
 header and asks that none be sent on.
 .B \-\-key\-max\-ttl
+of
+.B open
 sets the longest life any key of the portal may be given, and the life of a
 key made without
 .BR \-\-ttl ;
@@ -574,8 +603,8 @@ or whole days such as
 A portal with
 .B key
 has a narrow route, which
-.B \-\-route
-requires.
+.B \-\-key
+gives.
 The route is one path, compared whole, as text, and must be in its plainest
 form.
 Nothing else of the service is reachable.
@@ -589,6 +618,8 @@ The methods before the colon are a comma\-separated list from
 and
 .BR PUT .
 .B \-\-max\-body
+of
+.B open
 is the largest body in bytes, at most 16 MiB; the default is one MiB.
 A request must declare the length of its body, or it is refused; a body
 longer than the largest is refused before it is read.
@@ -603,18 +634,32 @@ The admin refuses what would let a protected portal's traffic be taken or
 mixed: a
 .B public
 portal on a port or socket that a protected portal leads to.
-.SS Destinations
-A portal leads to a port on 127.0.0.1 of the private machine, given with
-.BI \-\-to " port:" n\fR,
-or to a Unix socket, given with
-.BI \-\-to " socket:" path
-by its absolute path.
-A portal leads to one of them, never both, and anything else after
-.B \-\-to
-is refused.
-The path begins with
+.SS Naming a portal
+.B verify ,
+.B revoke ,
+.B "key new|list|revoke"
+and
+.B "link new|list|revoke"
+take a portal by its full name, or by a short form.
+The forms are tried in this order, and the first that matches exactly one
+portal wins: the exact full name; all digits, the one portal that leads to
+that port; the last part of a socket's path, written without its leading
 .BR / ,
-is at most 256 bytes, and each part between two
+that exactly one portal leads to; the start of a name, of exactly one portal.
+.B close
+tries the first three only.
+A form that matches more than one portal is refused with a fixed line, which
+does not repeat it, and so is one that matches none.
+When a short form was used, the command prints
+.BI "portal " name
+with the full name it resolved to, on standard error, before it acts.
+.SS Destinations
+A portal leads to a port on 127.0.0.1 of the private machine, given as the
+digits of the port, or to a Unix socket, given by its absolute path, which
+begins with
+.BR / .
+A portal leads to one of them, never both.
+The path is at most 256 bytes, and each part between two
 .B /
 is 1 to 255 bytes of
 .BR "A\-Z a\-z 0\-9 . _ \- @ +" ,
@@ -635,8 +680,10 @@ neither by root nor by portal\-blue.
 .BR portal\-blue (1)
 gives the whole rule, and
 .I deploy/README.md
-the recipe that gives portal\-blue the socket: a group whose other member is
-portal\-blue.
+the recipe that gives portal\-blue the socket: a group for the socket whose
+other member is portal\-blue.
+.B open
+says so for a portal that leads to a socket, and
 .B status
 shows the word of portal\-blue's last walk of the path and of its last
 connection.
@@ -646,8 +693,33 @@ put an unlisted portal's label in it.
 .PP
 A socket is safer than a port.
 Any account on the private machine can connect to a port, and so pass
-portal\-blue by, going straight to the service; a socket can be opened only by
-the accounts its directory and its mode admit.
+portal\-blue by, going straight to the service, and can take the port while
+the service is down; a socket can be opened only by the accounts its
+directory and its mode admit.
+For a portal with
+.B key
+or
+.B link
+access that leads to a port,
+.B open
+and
+.B status
+say so.
+.I deploy/README.md
+shows how to give a service that speaks only TCP a socket: its port kept in a
+private network namespace of its own, with
+.BR systemd\-socket\-proxyd (8)
+in front of it; a service with a private network cannot make outbound
+connections of its own.
+.SS A new service
+A new service that listens on a socket is three commands: open the portal,
+give portal\-blue access to the socket, and make a key:
+.PP
+.nf
+.B portalgun open \fImachine\fB /run/svc/svc.sock \-\-key GET,POST:/api/
+.B (a group for the socket, whose other member is portal\-blue)
+.B portalgun key new \fIportal\fB
+.fi
 .SS Unlisted portals
 An unlisted portal is a name under the wildcard whose label the admin draws:
 26 random letters and digits, made by
@@ -660,7 +732,7 @@ It travels in the clear, in the TLS handshake and in DNS, and the public host
 sees and may log it.
 What it does is keep strangers' traffic off the private machine: the gateway
 refuses every name that is not granted, and nobody guesses the label.
-The link or the key is the lock; the unlisted name only hides the door.
+The link or the key is the lock; the unlisted name only hides the portal.
 The wildcard's certificate keeps the name out of the public logs of
 certificates, which a certificate for the name itself would not.
 .SS Links and keys
@@ -684,7 +756,10 @@ that the machine refuses them all until it receives a newer grant.
 signs a new grant for every machine, and must run well within every seven
 days, as
 .I portalgun\-push.timer
-runs it; without a push in seven days every key and link stops.
+runs it, once a day (the units in
+.I deploy/user
+are for an admin that runs from an ordinary account, without root);
+without a push in seven days every key and link stops.
 Ending a key or a link takes effect when the machine receives the grant
 without it: the command pushes at once, and a push that does not go through
 leaves the key or link alive until one does, for seven days at most.
@@ -766,10 +841,10 @@ says how old that report is.
 Ends one link, or every link of the portal, with its sessions, and pushes.
 .TP
 .B revoke \fIportal\fB \-\-keys | \-\-links | \-\-all
-Ends every key, every link with its sessions, or both, of a portal given by
-its full name, exactly as
-.B list
-prints it, and pushes once.
+Ends every key, every link with its sessions, or both, of a portal named as
+in
+.BR "Naming a portal" ,
+and pushes once.
 Exactly one of the three options is given.
 .B \-\-keys
 refuses a portal that has no keys,
@@ -824,16 +899,22 @@ whether the gateway says the machine is connected and when it last was, the
 newest report's times, which grant and tunnel statement the machine holds and
 whether the registry issued them (with the serial of the newest it issued
 when the machine holds another or none), the counts of refusals, displacements and
-alarms, each certificate's expiry, each portal the machine serves with its
-destination, written
-.BI "port " N
+alarms, each certificate's expiry, each portal the machine serves, whole, never
+cut, with its destination, written
+.BI "port " N ", reachable by any local account"
 or
-.BI "socket " path
-with
-.BI "path " word
-for portal\-blue's last walk of the path, and
-.BI "last connection " word
-once one was tried,
+.BI "socket " path ", path " word
+for portal\-blue's last walk of the path, and then
+.BI ", last connection " word
+once one was tried, the words separated by
+.BR ", " ;
+for a portal with
+.B key
+or
+.B link
+access that leads to a port, the line that any local account on that machine
+can reach the port directly, without the key or link, and can take the port
+while the service is down;
 how many links and sessions each portal has, and, for
 a portal with
 .BR key ,

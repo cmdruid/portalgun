@@ -217,7 +217,7 @@ background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --dial "$R
 ok "portal-blue is running"
 
 step "open"
-out=$(portalgun open --on private --name smoke --to "port:$SERVICE_PORT" --access public)
+out=$(portalgun open private "$SERVICE_PORT" --public --name smoke)
 CAA_VALUE=$(printf '%s\n' "$out" | sed -n "s/^$NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$CAA_VALUE" ]
 ok "portalgun open printed a CAA record"
@@ -314,7 +314,7 @@ ok "after close the name is no longer served"
 
 step "key new, on the admin host"
 KEY_NAME=keyed.$ZONE
-out=$(portalgun open --on private --name keyed --to "port:$SERVICE_PORT" --access key --route "GET:/$KNOWN")
+out=$(portalgun open private "$SERVICE_PORT" --key "GET:/$KNOWN" --name keyed)
 caa=$(printf '%s\n' "$out" | sed -n "s/^$KEY_NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$caa" ]
 printf '%s %s\n' "$KEY_NAME" "$caa" >>"$RECORDS"
@@ -373,7 +373,7 @@ mkdir -m 0750 "$WORK/svc"
 SOCK_PATH=$WORK/svc/s.sock
 python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$SOCK_PATH"
 SOCK_NAME=sock.$ZONE
-out=$(portalgun open --on private --name sock --to "socket:$SOCK_PATH" --access public)
+out=$(portalgun open private "$SOCK_PATH" --public --name sock)
 caa=$(printf '%s\n' "$out" | sed -n "s/^$SOCK_NAME\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
 [ -n "$caa" ]
 printf '%s %s\n' "$SOCK_NAME" "$caa" >>"$RECORDS"

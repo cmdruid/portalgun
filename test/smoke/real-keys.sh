@@ -35,7 +35,7 @@ KEY=
 KEYID=
 KEY2=
 KEY2ID=
-DOOR=
+UNLISTED_NAME=
 KEYMADE=no
 
 # cleanup: runs on every exit. A key made in this run (mkkey ran) and a run
@@ -45,9 +45,9 @@ cleanup() {
 	local rc=$?
 	trap - EXIT INT TERM
 	rm -f "$BODY" "$BIG"
-	if [ "$KEYMADE" = yes ] && [ "$PASSED" != yes ] && [ -n "$DOOR" ]; then
-		portalgun key revoke "$DOOR" --all >/dev/null 2>&1 || true
-		echo "smoke: a key was made in this run and the run did not end: revoked all keys of $DOOR (failure ignored)" >&2
+	if [ "$KEYMADE" = yes ] && [ "$PASSED" != yes ] && [ -n "$UNLISTED_NAME" ]; then
+		portalgun key revoke "$UNLISTED_NAME" --all >/dev/null 2>&1 || true
+		echo "smoke: a key was made in this run and the run did not end: revoked all keys of $UNLISTED_NAME (failure ignored)" >&2
 	fi
 	if [ "$PASSED" = no ]; then
 		echo "smoke: FAILED at $STEP" >&2
@@ -115,15 +115,15 @@ jail() {
 	*) ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(sq "$1")" ;;
 	esac
 }
-# door: the unlisted portal's name, from list: the line marked unlisted, of
-# this machine, access key, on this socket, under the wildcard. Prints nothing if there is none;
+# unlisted_name: the unlisted portal's name, from list: the line marked unlisted (field
+# 8), of this machine, access key, on this socket, under the wildcard. Prints nothing if there is none;
 # fails if list fails. The listing is read whole first: no pipe is cut
 # short by an early exit.
-door() {
+unlisted_name() {
 	local list
 	list=$(portalgun list) || { echo "smoke: list failed" >&2; return 1; }
-	awk -F'\t' -v blue="$BLUE_NAME" -v sock="socket $SOCKPATH" -v suf="$SUFFIX" '
-		$6 == "unlisted" && $2 == blue && $3 == "key" && $4 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
+	awk -v blue="$BLUE_NAME" -v sock="$SOCKPATH" -v suf="$SUFFIX" '
+		$8 == "unlisted" && $2 == blue && $4 == "key" && $3 == sock && substr($1, length($1) - length(suf) + 1) == suf { print $1; exit }' <<<"$list"
 }
 # wait_for SECONDS WHAT COMMAND...: run the command until it succeeds.
 wait_for() {
@@ -146,7 +146,7 @@ stop_unit() {
 # socket_is_there: the file exists, as a socket, on the private machine.
 socket_is_there() { jail "test -S $SOCKPATH" 2>/dev/null; }
 # path_word WORD: portalgun status says WORD for the socket's path.
-path_word() { portalgun status | grep -qF "serves $DOOR: socket $SOCKPATH, path $1"; }
+path_word() { portalgun status | grep -qF "serves $UNLISTED_NAME: socket $SOCKPATH, path $1"; }
 # echo_count: how many requests for /echo the service on the socket has had;
 # asked as root, which may open any socket.
 echo_count() {
@@ -157,11 +157,11 @@ echo_count() {
 
 if [ "$MODE" = remove ]; then
 	step "revoke the keys and close the unlisted portal"
-	DOOR=$(door)
-	if [ -n "$DOOR" ]; then
-		out=$(portalgun key revoke "$DOOR" --all 2>&1 || true)
+	UNLISTED_NAME=$(unlisted_name)
+	if [ -n "$UNLISTED_NAME" ]; then
+		out=$(portalgun key revoke "$UNLISTED_NAME" --all 2>&1 || true)
 		echo "smoke: key revoke --all: ${out%%$'\n'*}"
-		portalgun close "$DOOR"
+		portalgun close "$UNLISTED_NAME"
 	else
 		echo "smoke: no unlisted portal for socket $SOCKPATH in list" >&2
 	fi
@@ -175,7 +175,7 @@ fi
 
 step "the wildcard is recorded"
 LIST=$(portalgun list) || fail "list failed"
-awk -F'\t' -v w="*$SUFFIX" '$1 == w { f = 1 } END { exit !f }' <<<"$LIST" ||
+awk -v w="*$SUFFIX" '$1 == w { f = 1 } END { exit !f }' <<<"$LIST" ||
 	not_ready "*$SUFFIX is not in list; add and verify the wildcard first (see real-wild.sh)"
 
 if [ "$MODE" = prepare ]; then
@@ -207,16 +207,16 @@ rm -f $SOCKPATH"
 	ok "$SOCKPATH is $SERVICE_ACCOUNT:$SOCKGROUP:660, writable by portal-blue"
 
 	step "the unlisted portal"
-	DOOR=$(door)
-	if [ -n "$DOOR" ]; then
-		ok "$DOOR is already open"
+	UNLISTED_NAME=$(unlisted_name)
+	if [ -n "$UNLISTED_NAME" ]; then
+		ok "$UNLISTED_NAME is already open"
 	else
 		# open pushes by itself.
-		out=$(portalgun open --on "$BLUE_NAME" --to "socket:$SOCKPATH" --access key \
-			--route "GET,POST:$KEY_ROUTE" --max-body 1024)
-		DOOR=$(door)
-		[ -n "$DOOR" ] || { printf '%s\n' "$out" >&2; fail "open printed no unlisted portal that list shows"; }
-		ok "the unlisted portal $DOOR opened and pushed"
+		out=$(portalgun open "$BLUE_NAME" "$SOCKPATH" \
+			--key "GET,POST:$KEY_ROUTE" --max-body 1024)
+		UNLISTED_NAME=$(unlisted_name)
+		[ -n "$UNLISTED_NAME" ] || { printf '%s\n' "$out" >&2; fail "open printed no unlisted portal that list shows"; }
+		ok "the unlisted portal $UNLISTED_NAME opened and pushed"
 	fi
 	path_ok() { path_word ok; }
 	wait_for 180 "portalgun status saying path ok" path_ok
@@ -229,12 +229,12 @@ fi
 # ------------------------------------------------------------- the checks
 
 step "the unlisted portal is open"
-DOOR=$(door)
-[ -n "$DOOR" ] || not_ready "no unlisted portal on socket $SOCKPATH in list; run real-keys.sh --prepare"
-URL=https://$DOOR
+UNLISTED_NAME=$(unlisted_name)
+[ -n "$UNLISTED_NAME" ] || not_ready "no unlisted portal on socket $SOCKPATH in list; run real-keys.sh --prepare"
+URL=https://$UNLISTED_NAME
 CURL=(curl --silent --show-error --max-time 15 --http1.1 --cacert "$CA_ROOT")
 if [ -n "$CONNECT_IP" ]; then
-	CURL+=(--resolve "$DOOR:443:$CONNECT_IP" --resolve "$DOOR:80:$CONNECT_IP")
+	CURL+=(--resolve "$UNLISTED_NAME:443:$CONNECT_IP" --resolve "$UNLISTED_NAME:80:$CONNECT_IP")
 fi
 # req METHOD ADDRESS [CURL ARGS...]: one request; HTTP_CODE is the status (000
 # if none came) and the body is in $BODY. The address, which holds the key,
@@ -259,11 +259,11 @@ mkkey() {
 	KEYMADE=yes
 	errf=$(mktemp)
 	NEWRC=0
-	NEWADDR=$(portalgun key new "$DOOR" --payload smoke 2>"$errf") || NEWRC=$?
+	NEWADDR=$(portalgun key new "$UNLISTED_NAME" --payload smoke 2>"$errf") || NEWRC=$?
 	NEWADDR=${NEWADDR%%$'\n'*}
-	NEWKEY=${NEWADDR#"https://$DOOR/"}
+	NEWKEY=${NEWADDR#"https://$UNLISTED_NAME/"}
 	NEWKEY=${NEWKEY%"$KEY_ROUTE"}
-	NEWID=$(sed -n "s/^key \([0-9a-f]\{32\}\) of $DOOR expires .*/\1/p" "$errf")
+	NEWID=$(sed -n "s/^key \([0-9a-f]\{32\}\) of $UNLISTED_NAME expires .*/\1/p" "$errf")
 	NEWID=${NEWID%%$'\n'*}
 	rm -f "$errf"
 }
@@ -285,11 +285,11 @@ fixed_up() { req GET "$URL/"; [ "$HTTP_CODE" = 404 ]; }
 wait_for 120 "the portal answering 404 to a request with no key" fixed_up
 [ "$(jail "stat -c '%U:%G:%a' $SOCKPATH")" = "$SERVICE_ACCOUNT:$SOCKGROUP:660" ] || fail "the socket is not $SERVICE_ACCOUNT:$SOCKGROUP:660; run --prepare"
 path_word ok || fail "portalgun status does not say path ok for $SOCKPATH; run --prepare"
-ok "$DOOR answers 404 with no key; $SOCKPATH is $SERVICE_ACCOUNT:$SOCKGROUP:660 and its path is ok"
+ok "$UNLISTED_NAME answers 404 with no key; $SOCKPATH is $SERVICE_ACCOUNT:$SOCKGROUP:660 and its path is ok"
 
 step "a) key new, on the admin host"
 mkkey
-{ [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]] && [ "$NEWADDR" = "https://$DOOR/$NEWKEY$KEY_ROUTE" ]; } || fail "key new gave no address of https://name/key/route with a key of 43 characters (exit ${NEWRC:-?})"
+{ [ "$NEWRC" = 0 ] && [[ $NEWKEY =~ ^[A-Za-z0-9_-]{43}$ ]] && [ "$NEWADDR" = "https://$UNLISTED_NAME/$NEWKEY$KEY_ROUTE" ]; } || fail "key new gave no address of https://name/key/route with a key of 43 characters (exit ${NEWRC:-?})"
 [ -n "$NEWID" ] || fail "key new printed no identifier on standard error"
 KEY=$NEWKEY
 KEYID=$NEWID
@@ -322,17 +322,17 @@ refused "a body over 1024 bytes" 413 POST "$URL/$KEY$KEY_ROUTE" --data-binary "@
 refused "a chunked body" 411 POST "$URL/$KEY$KEY_ROUTE" -H 'Transfer-Encoding: chunked' --data-binary 'x'
 
 step "d) key list"
-out=$(portalgun key list "$DOOR")
+out=$(portalgun key list "$UNLISTED_NAME")
 grep -q "^$KEYID made .* payload \"smoke\"\$" <<<"$out" || fail "key list does not show $KEYID with its payload"
 grep -qF "$KEY" <<<"$out" && fail "key list shows the key"
 ok "key list shows $KEYID and its payload, and not the key"
 
 step "e) port 80"
-code=$(printf 'url = "http://%s/%s%s"\n' "$DOOR" "$KEY" "$KEY_ROUTE" |
+code=$(printf 'url = "http://%s/%s%s"\n' "$UNLISTED_NAME" "$KEY" "$KEY_ROUTE" |
 	"${CURL[@]}" -K - -D "$BODY" -o /dev/null -w '%{http_code}' 2>/dev/null) || true
 [ "${code:-000}" = 403 ] || fail "port 80: status ${code:-000}, want 403"
 ! grep -qi '^location:' "$BODY" || fail "port 80: the answer has a Location header"
-ok "http://$DOOR/...: 403 and no Location; the key is not redirected"
+ok "http://$UNLISTED_NAME/...: 403 and no Location; the key is not redirected"
 
 step "f) a directory of another account on the way is refused"
 req GET "$URL/$KEY$KEY_ROUTE"
@@ -346,15 +346,15 @@ code=$HTTP_CODE
 jail "chown $SERVICE_ACCOUNT $SOCKDIR"
 [ "$code" = 502 ] || fail "status $code with $SOCKDIR the bystander's, want 502"
 [ "$(echo_count)" = "$before" ] || fail "the service heard a request through a directory of another account"
-owner_word() { path_word "directory owner" || portalgun status | grep -qF "serves $DOOR: socket $SOCKPATH, path ok, last connection directory owner"; }
+owner_word() { path_word "directory owner" || portalgun status | grep -qF "serves $UNLISTED_NAME: socket $SOCKPATH, path ok, last connection directory owner"; }
 wait_for 120 "portalgun status saying directory owner" owner_word
 ok "502 with the directory the bystander's; the service heard nothing; status says directory owner"
 wait_for 60 "the key working again with the directory the owner's" works
 ok "the directory the owner's again: the key answers 200"
 
 step "g) key revoke, and revoke --keys"
-out=$(portalgun key revoke "$DOOR" "${KEYID:0:8}")
-case "$out" in "key $KEYID of $DOOR ends when the machine receives the grant"*) ;; *) fail "key revoke got: $out" ;; esac
+out=$(portalgun key revoke "$UNLISTED_NAME" "${KEYID:0:8}")
+case "$out" in "key $KEYID of $UNLISTED_NAME ends when the machine receives the grant"*) ;; *) fail "key revoke got: $out" ;; esac
 revoked() { req GET "$URL/$KEY$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
 wait_for 120 "the revoked key getting 404 once the machine has the grant" revoked
 ok "key revoke on the admin host: the key now gets 404"
@@ -364,7 +364,7 @@ KEY2=$NEWKEY
 KEY2ID=$NEWID
 second() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 200 ]; }
 wait_for 120 "the second key working" second
-portalgun revoke "$DOOR" --keys
+portalgun revoke "$UNLISTED_NAME" --keys
 ended() { req GET "$URL/$KEY2$KEY_ROUTE"; [ "$HTTP_CODE" = 404 ]; }
 wait_for 120 "the second key ended by revoke --keys and a push" ended
 ok "portalgun revoke --keys: the second key ($KEY2ID) now gets 404"

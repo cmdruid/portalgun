@@ -117,7 +117,7 @@ closed() {
 	got=$(cu_at "$1" "$2" -o /dev/null -w '%{http_code}' "https://$2/echo" 2>/dev/null) || rc=$?
 	[ "$rc" -ne 0 ] && [ "$rc" -ne 6 ] && [ "$rc" -ne 7 ] && [ "$rc" -ne 28 ] && [ "${got:-000}" = 000 ]
 }
-in_list() { portalgun list | awk -F'\t' -v n="$1" '$1 == n { f = 1 } END { exit !f }'; }
+in_list() { portalgun list | awk -v n="$1" '$1 == n { f = 1 } END { exit !f }'; }
 
 if [ "$MODE" = remove ]; then
 	step "stop the test service"
@@ -149,7 +149,7 @@ if [ "$MODE" = prepare ]; then
 			ok "$n is already added"
 		else
 			# open pushes by itself.
-			portalgun open --on "$BLUE_NAME" --name "${n%."$ZONE"}" --to "port:$WILD_FIXED_PORT" --access public
+			portalgun open "$BLUE_NAME" "$WILD_FIXED_PORT" --public --name "${n%."$ZONE"}"
 			ok "$n added and pushed"
 		fi
 	done
@@ -161,9 +161,9 @@ fi
 # ------------------------------------------------------------- the names
 
 step "the wildcard is active"
-line=$(portalgun list | awk -F'\t' -v n="$WILD" '$1 == n { print }')
+line=$(portalgun list | awk -v n="$WILD" '$1 == n { print }')
 case "$line" in
-*"	active") ok "list shows $WILD active" ;;
+*" active "*) ok "list shows $WILD active" ;;
 *) fail "list shows: $line" ;;
 esac
 

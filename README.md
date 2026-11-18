@@ -39,6 +39,23 @@ service, dials out, and answers for the portals it was granted.
 2. **Magic links.** Generate a link a browser can open to connect to, and be
    authenticated for, one such service: time-limited, revocable, logged.
 
+## A new service in three commands
+
+With a machine already added (`portalgun machine add`) and a wildcard on it,
+a service that listens on a socket, `/run/example/example.sock`, is published
+and opened to a program like this:
+
+```
+portalgun open <machine> /run/example/example.sock --key GET,POST:/api/   # prints an unlisted name
+# on the private machine: give portal-blue access to the socket (see deploy/README.md)
+portalgun key new <the name, or example.sock>                              # prints the address to use
+```
+
+`--link` in place of `--key` makes a portal that a browser enters with a magic
+link (`portalgun link new`), and `--public --name <label>` one that anyone
+may reach. A service that speaks only TCP is given a socket in
+[deploy/README.md](deploy/README.md). `portalgun help` lists the commands.
+
 ## Shape
 
 ```
