@@ -75,7 +75,7 @@ func (w *world) grantEdit(signer signed.Signer, portal signed.PublicKey, tunnel 
 	g := &grant.Grant{
 		Format: grant.Format, Portal: "p", PortalKey: portal.String(),
 		Tunnel: tunnel, Serial: 1, Signed: 1000, Expires: 2000, CredentialsUntil: 2000,
-		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: host, Mode: grant.ModeOpen, Port: 8080}},
+		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: host, Access: grant.AccessOpen, Port: 8080}},
 	}
 	p, err := g.Marshal()
 	if err != nil {
@@ -124,7 +124,7 @@ func TestNewAnswerReasons(t *testing.T) {
 		{"too large", oversize, ReasonSize},
 		{"not in the one spelling", []byte(`{}`), ReasonSpelling},
 		{"empty", nil, ReasonSpelling},
-		{"another format", bytes.Replace(w.file(good, g1), []byte(`{"format":3`), []byte(`{"format":4`), 1), ReasonFormat},
+		{"another format", bytes.Replace(w.file(good, g1), []byte(`{"format":4`), []byte(`{"format":5`), 1), ReasonFormat},
 		{"statement of another admin", w.file(w.statement(w.other, w.redPub), g1), ReasonStatement},
 		{"statement for another key", w.file(w.statement(w.admin, newPortalKey(t)), g1), ReasonStatement},
 	}
@@ -173,40 +173,40 @@ func TestNewAnswerReasons(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): red reads format 3 alone and
-// says so in every answer; a file of format 3 holding a grant of format 3 is
-// accepted with nothing left out; a grant of format 2 or 4 in it is left out
-// for its form, and a file of format 2 or 4 is refused whole.
-func TestAnswerReadsFormat3(t *testing.T) {
-	if got := SupportedFormats(); len(got) != 1 || got[0] != 3 {
-		t.Fatalf("SupportedFormats %v; want [3]", got)
+// Proves SPEC §6 ("Proposed for phase N"): red reads format 4 alone and
+// says so in every answer; a file of format 4 holding a grant of format 4 is
+// accepted with nothing left out; a grant of format 2, 3 or 5 in it is left out
+// for its form, and a file of format 2, 3 or 5 is refused whole.
+func TestAnswerReadsFormat4(t *testing.T) {
+	if got := SupportedFormats(); len(got) != 1 || got[0] != 4 {
+		t.Fatalf("SupportedFormats %v; want [4]", got)
 	}
 	w := newWorld(t)
 	good := w.statement(w.admin, w.redPub)
 	as := func(f string) func([]byte) []byte {
-		return func(p []byte) []byte { return bytes.Replace(p, []byte(`{"format":3,`), []byte(`{"format":`+f+`,`), 1) }
+		return func(p []byte) []byte { return bytes.Replace(p, []byte(`{"format":4,`), []byte(`{"format":`+f+`,`), 1) }
 	}
 	g3 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "a.example.test", func(p []byte) []byte { return p })
 	g2 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "b.example.test", as("2"))
-	g4 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "c.example.test", as("4"))
+	g4 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "c.example.test", as("3"))
 	for _, c := range []struct {
 		what string
 		file []byte
 		want []LeftOut
 	}{
-		{"format-3 grant", w.file(good, g3), []LeftOut{}},
+		{"format-4 grant", w.file(good, g3), []LeftOut{}},
 		{"format-2 grant", w.file(good, g3, g2), []LeftOut{{1, GrantForm}}},
-		{"format-4 grant", w.file(good, g3, g4), []LeftOut{{1, GrantForm}}},
+		{"format-3 grant", w.file(good, g3, g4), []LeftOut{{1, GrantForm}}},
 	} {
 		a := w.answer(c.file)
 		if a.Result != Accepted || len(a.LeftOut) != len(c.want) || (len(c.want) > 0 && a.LeftOut[0] != c.want[0]) {
 			t.Errorf("%s: %+v; want accepted, left out %v", c.what, a, c.want)
 		}
-		if len(a.Formats) != 1 || a.Formats[0] != 3 {
+		if len(a.Formats) != 1 || a.Formats[0] != 4 {
 			t.Errorf("%s: formats %v", c.what, a.Formats)
 		}
 	}
-	for _, f := range []string{"1", "2", "4"} {
+	for _, f := range []string{"1", "2", "3", "5"} {
 		a := w.answer(as(f)(w.file(good, g3)))
 		if a.Result != Refused || a.Reason != ReasonFormat {
 			t.Errorf("file of format %s: %+v; want refused for its format", f, a)
@@ -288,7 +288,7 @@ func TestNewAnswerAcceptance(t *testing.T) {
 }
 
 func goodAnswer() Answer {
-	return Answer{Format: 1, Formats: []int{3}, File: FileHash([]byte("f")), Result: Accepted, Held: FileHash([]byte("s")), LeftOut: []LeftOut{{2, GrantSignature}}}
+	return Answer{Format: 1, Formats: []int{4}, File: FileHash([]byte("f")), Result: Accepted, Held: FileHash([]byte("s")), LeftOut: []LeftOut{{2, GrantSignature}}}
 }
 
 // Proves SPEC §10: every answer says which statement red holds after the
@@ -330,7 +330,7 @@ func TestAnswerSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"format":1,"formats":[3],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[{"index":2,"reason":"signature"}]}`
+	want := `{"format":1,"formats":[4],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[{"index":2,"reason":"signature"}]}`
 	if string(b) != want {
 		t.Fatalf("Marshal wrote %s", b)
 	}
@@ -338,7 +338,7 @@ func TestAnswerSpelling(t *testing.T) {
 	if err != nil || got.File != a.File || got.Held != a.Held || len(got.LeftOut) != 1 {
 		t.Fatalf("ParseAnswer: %v %+v", err, got)
 	}
-	empty := Answer{Format: 1, Formats: []int{3}, File: a.File, Result: Accepted, Held: a.Held, LeftOut: []LeftOut{}}
+	empty := Answer{Format: 1, Formats: []int{4}, File: a.File, Result: Accepted, Held: a.Held, LeftOut: []LeftOut{}}
 	if b, _ := empty.Marshal(); !strings.HasSuffix(string(b), `"left_out":[]}`) {
 		t.Errorf("empty list written as %s", b)
 	}
@@ -354,9 +354,9 @@ func TestAnswerSpelling(t *testing.T) {
 		{"two objects", append(append([]byte{}, b...), b...), ErrSpelling},
 		{"unknown field", mut(`"left_out"`, `"extra":1,"left_out"`), ErrSpelling},
 		{"capitalised field", mut(`"result"`, `"Result"`), ErrSpelling},
-		{"reordered fields", []byte(`{"formats":[3],"format":1,"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[]}`), ErrSpelling},
+		{"reordered fields", []byte(`{"formats":[4],"format":1,"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[]}`), ErrSpelling},
 		// Proves SPEC §10: the answer's held statement has one place in the one spelling.
-		{"held after the list", []byte(`{"format":1,"formats":[3],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[],"held":"` + a.Held + `"}`), ErrSpelling},
+		{"held after the list", []byte(`{"format":1,"formats":[4],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[],"held":"` + a.Held + `"}`), ErrSpelling},
 		// Proves SPEC §10: an answer without the held statement is not in the one spelling.
 		{"held missing", mut(`"held":"`+a.Held+`",`, ``), ErrInvalid},
 		// Proves SPEC §10: an accepted file's answer always names the statement red now holds.
@@ -370,15 +370,16 @@ func TestAnswerSpelling(t *testing.T) {
 		// Proves SPEC §10: the held statement is a string.
 		{"held null", mut(`"held":"`+a.Held+`"`, `"held":null`), ErrInvalid},
 		{"null list", mut(`[{"index":2,"reason":"signature"}]`, `null`), ErrInvalid},
-		{"missing list", []byte(`{"format":1,"formats":[3],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `"}`), ErrInvalid},
+		{"missing list", []byte(`{"format":1,"formats":[4],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `"}`), ErrInvalid},
 		{"format 2", mut(`"format":1,`, `"format":2,`), ErrFormat},
-		// Proves SPEC §6 ("Proposed for phase N"): an answer states exactly the formats [3]; an old red's [1,2] is not read.
-		{"formats of phase M", mut(`"formats":[3]`, `"formats":[1,2]`), ErrInvalid},
-		{"formats 2 and 3", mut(`"formats":[3]`, `"formats":[2,3]`), ErrInvalid},
-		{"formats 3 and 4", mut(`"formats":[3]`, `"formats":[3,4]`), ErrInvalid},
-		{"formats 1", mut(`"formats":[3]`, `"formats":[1]`), ErrInvalid},
-		{"formats 4", mut(`"formats":[3]`, `"formats":[4]`), ErrInvalid},
-		{"formats empty", mut(`"formats":[3]`, `"formats":[]`), ErrInvalid},
+		// Proves SPEC §6 ("Proposed for phase N"): an answer states exactly the formats [4]; an old red's [1,2] is not read.
+		{"formats of phase M", mut(`"formats":[4]`, `"formats":[1,2]`), ErrInvalid},
+		{"formats 3 and 4", mut(`"formats":[4]`, `"formats":[3,4]`), ErrInvalid},
+		{"formats 4 and 5", mut(`"formats":[4]`, `"formats":[4,5]`), ErrInvalid},
+		{"formats 1", mut(`"formats":[4]`, `"formats":[1]`), ErrInvalid},
+		{"formats 5", mut(`"formats":[4]`, `"formats":[5]`), ErrInvalid},
+		{"formats of phase N", mut(`"formats":[4]`, `"formats":[3]`), ErrInvalid},
+		{"formats empty", mut(`"formats":[4]`, `"formats":[]`), ErrInvalid},
 		{"short hash", mut(a.File, a.File[1:]), ErrInvalid},
 		{"padded hash", mut(a.File, a.File+"="), ErrInvalid},
 		{"result unknown", mut(`"accepted"`, `"maybe"`), ErrInvalid},
@@ -426,7 +427,7 @@ func TestAnswerLimitAndErrors(t *testing.T) {
 		t.Fatalf("1000 grants left out: %v, %d bytes", err, len(b))
 	}
 	secret := "SECRET-TEXT"
-	for _, in := range []string{secret, `{"format":1,"formats":[3],"file":"` + secret + `"}`, `{"` + secret + `":1}`} {
+	for _, in := range []string{secret, `{"format":1,"formats":[4],"file":"` + secret + `"}`, `{"` + secret + `":1}`} {
 		_, err := ParseAnswer([]byte(in))
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("error %v repeats the input or is missing", err)
@@ -441,9 +442,9 @@ func FuzzParseAnswer(f *testing.F) {
 	r := NewRefused([]byte("x"), ReasonState, "")
 	b, _ = r.Marshal()
 	f.Add(b)
-	f.Add([]byte(`{"format":1,"formats":[3],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[]}`))
-	f.Add([]byte(`{"format":1,"formats":[3],"file":"` + a.File + `","result":"refused","reason":"held-differs","held":"","left_out":[]}`))
-	f.Add([]byte(`{"format":1,"formats":[3],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[]}`))
+	f.Add([]byte(`{"format":1,"formats":[4],"file":"` + a.File + `","result":"accepted","reason":"","held":"` + a.Held + `","left_out":[]}`))
+	f.Add([]byte(`{"format":1,"formats":[4],"file":"` + a.File + `","result":"refused","reason":"held-differs","held":"","left_out":[]}`))
+	f.Add([]byte(`{"format":1,"formats":[4],"file":"` + a.File + `","result":"accepted","reason":"","left_out":[]}`))
 	for _, reason := range []string{ReasonExpired, ReasonFuture, ReasonOlder, ReasonLifetime, ReasonHeldDiffers} {
 		r := NewRefused([]byte("x"), reason, FileHash([]byte("held")))
 		b, _ = r.Marshal()

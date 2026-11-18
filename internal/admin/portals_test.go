@@ -39,7 +39,7 @@ func TestUsageIsGrouped(t *testing.T) {
 	}
 	// help <command> shows that command's full forms, on standard output.
 	r = f.run("help", "open")
-	if r.code != exitOK || r.err != "" || !strings.Contains(r.out, "open <machine> <socket path | port> (--key <METHODS>:<path> | --link | --public | --key <METHODS>:<path> --link)") || !strings.Contains(r.out, "[--key-max-ttl <duration>|<days>d]") {
+	if r.code != exitOK || r.err != "" || !strings.Contains(r.out, "open <machine> <socket path | port> (--key <METHODS>:<path> | --link | --public | --key <METHODS>:<path> --link)") {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	r = f.run("help", "gateway", "add")

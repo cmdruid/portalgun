@@ -64,8 +64,8 @@ func TestServedSubjects(t *testing.T) {
 	admin := newAdmin(t)
 	portal := newRedID(t).Public()
 	env := grantFor(t, admin, portal, 1, []grant.Entry{
-		static("app.example.test", grant.ModeOpen, 8080),
-		static("secret.example.test", grant.ModeLink, 8081),
+		static("app.example.test", grant.AccessOpen, 8080),
+		static("secret.example.test", grant.AccessRestricted, 8081),
 		fixedEntry(hiveFixed, 3000),
 	}, nil)
 	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
@@ -78,7 +78,7 @@ func TestServedSubjects(t *testing.T) {
 		t.Fatalf("subjects %v; want %v", got, want)
 	}
 	// A wildcard with no fixed name yet still has its certificate.
-	env = grantFor(t, admin, portal, 2, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)},
+	env = grantFor(t, admin, portal, 2, []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)},
 		func(g *grant.Grant) { g.Wildcard = "hive" })
 	g, _, _, err = checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
 	if err != nil {
@@ -146,7 +146,7 @@ func (r *magicRig) sendWildcardGrant(ss ...string) {
 	r.grant++
 	es := []grant.Entry{fixedEntry(hiveFixed, 3000)}
 	for _, s := range ss {
-		es = append(es, static(s, grant.ModeOpen, 8080))
+		es = append(es, static(s, grant.AccessOpen, 8080))
 	}
 	if !r.p.applyGrant(grantFor(r.t, r.admin, r.p.pub.Portal, r.grant, es, nil), r.m) {
 		r.t.Fatal("grant not accepted")

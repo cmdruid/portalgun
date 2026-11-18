@@ -33,7 +33,7 @@ func newLossWorld(t *testing.T) *lossWorld {
 		cfg: func(o *fixtureOpts) {
 			o.config = func(c *Config) { c.OwnUID = selfUID; c.ReportSoon = 10 * time.Millisecond }
 		},
-		e: static(linkHost, grant.ModeLink, servicePort(t, svc)),
+		e: static(linkHost, grant.AccessRestricted, servicePort(t, svc)),
 	}
 }
 

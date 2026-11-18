@@ -61,7 +61,7 @@ func TestCheckGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	tn := mustName(t, testTunnel)
-	entries := []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}
+	entries := []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)}
 	otherPortal := newRedID(t).Public()
 	// inFormat is a good grant whose payload says format n, signed by admin.
 	inFormat := func(n string) []byte {
@@ -70,24 +70,25 @@ func TestCheckGrant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := signed.Seal(signed.Grant, []byte(strings.Replace(string(payload), `{"format":3,`, `{"format":`+n+`,`, 1)), admin)
+		out, err := signed.Seal(signed.Grant, []byte(strings.Replace(string(payload), `{"format":4,`, `{"format":`+n+`,`, 1)), admin)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	door := grant.Entry{Kind: grant.KindFixed, Name: doorFixed, Unlisted: true, Mode: grant.ModeLink, Port: 8080}
+	door := grant.Entry{Kind: grant.KindFixed, Name: doorFixed, Unlisted: true, Access: grant.AccessRestricted, Port: 8080}
 	cases := []struct {
 		name string
 		env  []byte
 		want error
 	}{
-		// Proves SPEC §6 ("Proposed for phase N"): a format-3 grant (an unlisted portal) is accepted.
+		// Proves SPEC §6 ("Proposed for phase N"): a format-4 grant (an unlisted portal) is accepted.
 		{"unlisted", grantFor(t, admin, keys.Portal, 1, []grant.Entry{door}, nil), nil},
-		// Proves SPEC §6 ("Proposed for phase N"): a grant of a format other than 3, well signed, is refused for its format.
+		// Proves SPEC §6 ("Proposed for phase N"): a grant of a format other than 4, well signed, is refused for its format.
 		{"format 1", inFormat("1"), grant.ErrFormat},
 		{"format 2", inFormat("2"), grant.ErrFormat},
-		{"format 4", inFormat("4"), grant.ErrFormat},
+		{"format 3", inFormat("3"), grant.ErrFormat},
+		{"format 5", inFormat("5"), grant.ErrFormat},
 		// Proves SPEC §4: a grant that opens under the admin key, carries blue's key and names its tunnel is accepted.
 		{"good", grantFor(t, admin, keys.Portal, 1, entries, nil), nil},
 		// Proves SPEC §4: a grant signed by another key than the admin's is refused.
@@ -132,19 +133,19 @@ func TestRefusedGrantLeavesOldInForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := grantFor(t, admin, keys.Portal, 1, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, nil)
+	first := grantFor(t, admin, keys.Portal, 1, []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)}, nil)
 	if !p.applyGrant(first, nil) {
 		t.Fatal("good grant refused")
 	}
 	inForce := p.grant.Load()
-	bad := grantFor(t, newAdmin(t), keys.Portal, 2, []grant.Entry{static("evil.example.test", grant.ModeOpen, 22)}, nil)
+	bad := grantFor(t, newAdmin(t), keys.Portal, 2, []grant.Entry{static("evil.example.test", grant.AccessOpen, 22)}, nil)
 	if p.applyGrant(bad, nil) {
 		t.Fatal("bad grant accepted")
 	}
 	if p.grant.Load() != inForce {
 		t.Fatal("refused grant changed the grant in force")
 	}
-	second := grantFor(t, admin, keys.Portal, 3, []grant.Entry{static("www.example.test", grant.ModeOpen, 8081)}, nil)
+	second := grantFor(t, admin, keys.Portal, 3, []grant.Entry{static("www.example.test", grant.AccessOpen, 8081)}, nil)
 	if !p.applyGrant(second, nil) {
 		t.Fatal("good grant refused")
 	}
@@ -160,10 +161,10 @@ func TestGate(t *testing.T) {
 	admin := newAdmin(t)
 	portal := newRedID(t).Public()
 	env := grantFor(t, admin, portal, 1, []grant.Entry{
-		static("app.example.test", grant.ModeOpen, 8080),
-		static("secret.example.test", grant.ModeLink, 8081),
+		static("app.example.test", grant.AccessOpen, 8080),
+		static("secret.example.test", grant.AccessRestricted, 8081),
 		fixedEntry("grafana.hive.example.test", 3000),
-		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3001},
+		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Access: grant.AccessRestricted, Port: 3001},
 	}, nil)
 	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
 	if err != nil {

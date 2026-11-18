@@ -272,7 +272,7 @@ func TestNoSmugglingThroughAGETBody(t *testing.T) {
 		t.Run(proto.name, func(t *testing.T) {
 			svc, port := startNaive(t)
 			f := startFixture(t, fixtureOpts{config: func(c *Config) { c.OwnUID = selfUID }})
-			f.sendGrant(static(linkHost, grant.ModeLink, port), static(openHost, grant.ModeOpen, port))
+			f.sendGrant(static(linkHost, grant.AccessRestricted, port), static(openHost, grant.AccessOpen, port))
 			f.waitServing(linkHost, openHost)
 			o := link.DefaultOptions()
 			o.Payload = "victim"
@@ -332,7 +332,7 @@ func TestEachRequestItsOwnServiceConnection(t *testing.T) {
 		t.Run(host, func(t *testing.T) {
 			svc, port := startNaive(t)
 			f := startFixture(t, fixtureOpts{config: func(c *Config) { c.OwnUID = selfUID }})
-			f.sendGrant(static(linkHost, grant.ModeLink, port), static(openHost, grant.ModeOpen, port))
+			f.sendGrant(static(linkHost, grant.AccessRestricted, port), static(openHost, grant.AccessOpen, port))
 			f.waitServing(linkHost, openHost)
 			var cookies []string
 			if host == linkHost {

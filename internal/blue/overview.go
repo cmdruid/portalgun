@@ -35,8 +35,8 @@ type GrantSummary struct {
 // NameState is one name of the grant in force.
 type NameState struct {
 	Name string
-	// Mode is the entry's access mode.
-	Mode grant.Mode
+	// Access is the entry's access: open or restricted.
+	Access grant.Access
 	// Port is the service's port on 127.0.0.1.
 	Port int
 	// Served is true if blue serves the name now.
@@ -91,7 +91,7 @@ func (p *portal) overview() Overview {
 		if n, err := names.Parse(e.Name); err == nil {
 			_, served = v.lookup(n)
 		}
-		ns := NameState{Name: e.Name, Mode: e.Mode, Port: e.Port, Served: served, Socket: e.Socket, Door: e.Unlisted}
+		ns := NameState{Name: e.Name, Access: e.Access, Port: e.Port, Served: served, Socket: e.Socket, Door: e.Unlisted}
 		if certs != nil && served {
 			if s, ok := subjectOf(g, e); ok {
 				if t, ok := certs.expiry(s); ok {

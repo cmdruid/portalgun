@@ -19,7 +19,7 @@ func TestTornWriteTakesStoredFiles(t *testing.T) {
 	u := newUnit(t)
 	l, tok := mintLink(t, 10, u.clock.Now().Unix(), link.DefaultOptions())
 	linkMode := func(g *grant.Grant) {
-		g.Entries[0].Mode = grant.ModeLink
+		g.Entries[0].Access = grant.AccessRestricted
 		g.Entries[0].Links = []grant.Link{l}
 	}
 	if !u.p.applyGrant(u.grantEnv(10, linkMode), nil) {

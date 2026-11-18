@@ -24,7 +24,7 @@ func TestRequestCarriesNothingIntoLogOrState(t *testing.T) {
 	dir := newState(t)
 	f := startFixture(t, fixtureOpts{state: dir})
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port), static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test", "www.example.test")
 
 	for _, p := range protocols {

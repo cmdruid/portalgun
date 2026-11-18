@@ -224,7 +224,7 @@ func TestSlowServiceFastClient(t *testing.T) {
 		c.BodyWindow = 100 * time.Millisecond
 		c.BodyRate = 2 << 20 // 2 MB a second: 200 kB each window
 	}})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 	for _, p := range protocols {
 		t.Run(p.name, func(t *testing.T) {
@@ -261,7 +261,7 @@ func TestServicePausesMidBody(t *testing.T) {
 		c.BodyWindow = window
 		c.BodyRate = 1 << 20
 	}})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 	for _, p := range protocols {
 		t.Run(p.name, func(t *testing.T) {
@@ -501,7 +501,7 @@ func TestOwnAnswersHoldNothingOfRequest(t *testing.T) {
 		slowBodyConfig(c)
 		c.ServiceWait = 200 * time.Millisecond
 	}})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)), static("www.example.test", grant.ModeOpen, deadPort(t)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)), static("www.example.test", grant.AccessOpen, deadPort(t)))
 	f.waitServing("app.example.test", "www.example.test")
 
 	path := "/wait/" + token + "?q=" + token

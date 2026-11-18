@@ -138,8 +138,8 @@ func TestSetupOpensAccount(t *testing.T) {
 	if pair.Authority != testCAA {
 		t.Fatalf("authority %q; want the CAA identity given", pair.Authority)
 	}
-	// Proves SPEC §6 ("Proposed for phase N"): a new blue's pairing string states the grant format it reads, [3].
-	if !slices.Equal(pair.Formats, []int{3}) {
+	// Proves SPEC §6 ("Proposed for phase N"): a new blue's pairing string states the grant format it reads, [4].
+	if !slices.Equal(pair.Formats, []int{4}) {
 		t.Fatalf("formats %v", pair.Formats)
 	}
 	priv, err := loadPrivate(dir)
@@ -601,7 +601,7 @@ func TestRunUsesSetupAccount(t *testing.T) {
 		}
 	}()
 	svc := okService(t)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	testutil.Eventually(t, 25*time.Second, "certificate obtained", func() bool { return f.servingIs("app.example.test") })
 
 	o := f.blue.Overview()

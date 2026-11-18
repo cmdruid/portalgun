@@ -239,7 +239,7 @@ const sockName = "sock.example.test"
 
 // socketEntry is an open static entry of name on the socket at path.
 func socketEntry(name, path string) grant.Entry {
-	e := static(name, grant.ModeOpen, 0)
+	e := static(name, grant.AccessOpen, 0)
 	e.Port, e.Socket = 0, path
 	return e
 }

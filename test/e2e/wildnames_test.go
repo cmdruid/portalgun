@@ -39,12 +39,12 @@ func (w *world) wnGrantWith(serial int64, fixedPort int, links []grant.Link, mor
 	w.t.Helper()
 	now := w.adminNow()
 	es := []grant.Entry{
-		{Kind: grant.KindStatic, Name: wnStatic, Mode: grant.ModeOpen, Port: fixedPort},
-		{Kind: grant.KindFixed, Name: wnFixedOpen, Mode: grant.ModeOpen, Port: fixedPort},
-		{Kind: grant.KindFixed, Name: wnFixedLink, Mode: grant.ModeLink, Port: fixedPort, Links: links},
+		{Kind: grant.KindStatic, Name: wnStatic, Access: grant.AccessOpen, Port: fixedPort},
+		{Kind: grant.KindFixed, Name: wnFixedOpen, Access: grant.AccessOpen, Port: fixedPort},
+		{Kind: grant.KindFixed, Name: wnFixedLink, Access: grant.AccessRestricted, Port: fixedPort, Links: links},
 	}
 	for _, n := range more {
-		es = append(es, grant.Entry{Kind: grant.KindFixed, Name: n, Mode: grant.ModeOpen, Port: fixedPort})
+		es = append(es, grant.Entry{Kind: grant.KindFixed, Name: n, Access: grant.AccessOpen, Port: fixedPort})
 	}
 	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
 	g := &grant.Grant{Format: grant.Format, Portal: "private",

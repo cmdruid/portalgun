@@ -78,7 +78,7 @@ type memory struct {
 // memoryOnFile is memory as read from memoryFile: a file written by the
 // programs of phase M holds, in its grant, an oldest_format, which is read
 // and dropped (SPEC §6, "Proposed for phase N", N-29); it is never written
-// again. Only format 3 is read (grant.ParseGrant), so it has nothing left to
+// again. Only format 4 is read (grant.ParseGrant), so it has nothing left to
 // guard. The grant's serial number, hash and signing time stand: the memory
 // stays the floor below which no grant is taken.
 type memoryOnFile struct {

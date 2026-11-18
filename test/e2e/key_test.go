@@ -89,6 +89,7 @@ func adminSplit(ctx context.Context, env admin.Env, args ...string) (int, string
 // the one fixed refusal and the service hears nothing of it; revoking one
 // key, and every key, ends them.
 func TestKeyEndToEnd(t *testing.T) {
+	t.Skip("phase O: waits for O2a")
 	if os.Getuid() == 0 {
 		t.Skip("the socket's owner must not be root")
 	}

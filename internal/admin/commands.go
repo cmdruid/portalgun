@@ -53,10 +53,14 @@ func (r *runner) regErr(err error) int {
 	case errors.Is(err, registry.ErrSignerChanged):
 		return r.fail("the signing key is not the one the registry records")
 	case errors.Is(err, registry.ErrSchema):
-		return r.fail("the registry file is not one this program reads")
+		return r.fail(msgOtherVersion)
 	}
 	return r.fail("the registry failed (storage)")
 }
+
+// msgOtherVersion is the one refusal of a registry file of another version
+// of portalgun, or of a file that is not a registry.
+const msgOtherVersion = "refused: the registry is of another version of portalgun; nothing was changed"
 
 func parseNoArgs(rest []string, fn func(r *runner) int) parsed {
 	pos, ok := parseMixed(newFlagSet(""), rest)

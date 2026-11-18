@@ -9,20 +9,24 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// keyFile is a file whose grants hold a key name, a link,key name, a link
-// name, an open name, a fixed key name under a wildcard, and,
-// in a second grant, another machine's key name.
+// keyFile is a file whose grants hold names that take keys in the path
+// until step O2 (restricted, with a route: keyname, both), a restricted name
+// without a route, an open name, one with a route, a fixed name under a
+// wildcard that takes keys, and, in a second grant, another machine's name
+// that takes keys.
 func keyFile(t *testing.T) *file {
 	t.Helper()
+	rt := &grant.Route{Path: "/", Methods: []string{"GET"}}
 	g1 := &grant.Grant{Wildcard: "hive", Entries: []grant.Entry{
-		{Kind: grant.KindStatic, Name: "keyname.example.test", Mode: grant.ModeKey},
-		{Kind: grant.KindStatic, Name: "both.example.test", Mode: grant.ModeLinkKey},
-		{Kind: grant.KindStatic, Name: "linked.example.test", Mode: grant.ModeLink},
-		{Kind: grant.KindStatic, Name: "open.example.test", Mode: grant.ModeOpen},
-		{Kind: grant.KindFixed, Name: "door.hive.example.test", Mode: grant.ModeKey},
+		{Kind: grant.KindStatic, Name: "keyname.example.test", Access: grant.AccessRestricted, Route: rt},
+		{Kind: grant.KindStatic, Name: "both.example.test", Access: grant.AccessRestricted, Route: rt},
+		{Kind: grant.KindStatic, Name: "linked.example.test", Access: grant.AccessRestricted},
+		{Kind: grant.KindStatic, Name: "open.example.test", Access: grant.AccessOpen},
+		{Kind: grant.KindStatic, Name: "routed.example.test", Access: grant.AccessOpen, Route: rt},
+		{Kind: grant.KindFixed, Name: "door.hive.example.test", Access: grant.AccessRestricted, Route: rt},
 	}}
 	g2 := &grant.Grant{Entries: []grant.Entry{
-		{Kind: grant.KindStatic, Name: "other.example.test", Mode: grant.ModeKey},
+		{Kind: grant.KindStatic, Name: "other.example.test", Access: grant.AccessRestricted, Route: rt},
 	}}
 	k1, k2 := newAdmin(t).Public(), newAdmin(t).Public()
 	f := &file{
@@ -51,6 +55,8 @@ func TestKeyNameHost(t *testing.T) {
 		{"linked.example.test", false},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: an open name is redirected as before.
 		{"open.example.test", false},
+		// Proves SPEC §6 ("Proposed for phase O"): an open name with a route takes no key, and is redirected (O-10).
+		{"routed.example.test", false},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: a fixed name under a wildcard with mode key is refused.
 		{"door.hive.example.test", true},
 		// Proves SPEC §6 ("Proposed for phase K") K-80: a name in no grant is handled as before.

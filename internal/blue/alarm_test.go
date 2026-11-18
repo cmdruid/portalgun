@@ -220,7 +220,7 @@ func TestAlarmGrantOverdueNone(t *testing.T) {
 func TestAlarmGrantOverdueOld(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink)})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitServing("app.example.test")
 	f.clock.Advance(2 * day)
 	f.blue.impl.checkAlarms()
@@ -271,7 +271,7 @@ func TestAlarmRefusedStream(t *testing.T) {
 func TestAlarmClockBehind(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink)})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitServing("app.example.test")
 	p := f.blue.impl
 	p.checkAlarms()
@@ -296,7 +296,7 @@ func TestAlarmClockBehind(t *testing.T) {
 func TestAlarmCertificateExpiring(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink), fake: func(fc *fakeCerts) { fc.life = 36 * time.Hour }})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080), static("b.example.test", grant.ModeOpen, 8081))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080), static("b.example.test", grant.AccessOpen, 8081))
 	testutil.Eventually(t, within, "certificate raised for each name", func() bool {
 		return sink.count("portal-blue alarm: certificate app.example.test") == 1 && sink.count("portal-blue alarm: certificate b.example.test") == 1
 	})
@@ -311,7 +311,7 @@ func TestAlarmCertificateExpiring(t *testing.T) {
 func TestAlarmCertificateFailing(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink), fake: func(fc *fakeCerts) { fc.failing = true }})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	testutil.Eventually(t, within, "one failure", func() bool { return f.fake.attempts(nameSub(t, "app.example.test")).failures == 1 })
 	f.fake.failAgain()
 	f.blue.impl.checkAlarms()
@@ -380,7 +380,7 @@ func TestSlowAlarm(t *testing.T) {
 	f.clock.Advance(8*day + time.Minute) // grant-overdue, with no grant
 	testutil.Eventually(t, within, "two alarms raised", func() bool { return f.blue.Status().Alarms == 2 })
 
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitServing("app.example.test")
 	f.waitReport("a report with the grant", func(r *grant.Report) bool { return r.Grant != nil && r.Grant.Serial == f.serial })
 
@@ -400,7 +400,7 @@ func TestAlarmLines(t *testing.T) {
 	sink := newSink(false)
 	f := startFixture(t, fixtureOpts{config: withAlarm(sink), fake: func(fc *fakeCerts) { fc.life = time.Hour }})
 	f.sendRefused()
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	testutil.Eventually(t, within, "two lines", func() bool {
 		sink.mu.Lock()
 		defer sink.mu.Unlock()

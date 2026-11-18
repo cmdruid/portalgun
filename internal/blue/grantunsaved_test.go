@@ -78,7 +78,7 @@ func TestGrantUnsavedTakesEffect(t *testing.T) {
 	fail.Store(true)
 	w.forgetLinks(linkHostB)
 	next := entriesWith(w.entries, openHost, func(*grant.Entry) bool { return false })
-	next = append(next, static(added, grant.ModeOpen, w.entries[2].Port))
+	next = append(next, static(added, grant.AccessOpen, w.entries[2].Port))
 	w.sendAccepted(t, next, nil)
 
 	if l, s := w.linkLives(t, b, unusedB, cookie); l || s {
@@ -169,9 +169,9 @@ func TestGrantUnsavedAcrossRestart(t *testing.T) {
 		also(func(c *Config) { c.LinksEvery = 10 * time.Millisecond })(o)
 	}
 	w.startOn(s, c, opts)
-	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute)
+	base := keyedEntry(keyPort, grant.AccessRestricted, w.port, "", portRoute)
 	w.sendAccepted(t, []grant.Entry{base}, nil)
-	k := w.newKey(t, keyPort, 0, "")
+	k := w.newKey(t, keyPort, 0)
 	old := w.serial
 	w.forgetKeys(keyPort)
 	refused := func(what string) {

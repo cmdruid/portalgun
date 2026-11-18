@@ -69,9 +69,9 @@ func startLife(t *testing.T, more func(*fixtureOpts)) *lifeWorld {
 		more(&o)
 	}
 	w.fixture = startFixture(t, o)
-	a := static(linkHost, grant.ModeLink, port)
-	b := static(linkHostB, grant.ModeLink, portB)
-	w.entries = []grant.Entry{a, b, static(openHost, grant.ModeOpen, port)}
+	a := static(linkHost, grant.AccessRestricted, port)
+	b := static(linkHostB, grant.AccessRestricted, portB)
+	w.entries = []grant.Entry{a, b, static(openHost, grant.AccessOpen, port)}
 	w.sendGrant(w.entries...)
 	w.waitServing(linkHost, linkHostB, openHost)
 	return w
@@ -470,7 +470,7 @@ func TestConfirmTryLater(t *testing.T) {
 	// Sessions of the link itself, which the grant keeps, made through
 	// another token.
 	many := &link.Listed{ID: link.ID(made.ID), Since: 1, Expires: now.Add(time.Hour).Unix(), Uses: link.MaxSessions,
-		Session: link.DefaultSession, Idle: link.DefaultIdle, Place: link.Place{Mode: grant.ModeLink, Port: w.entries[0].Port}}
+		Session: link.DefaultSession, Idle: link.DefaultIdle, Place: link.Place{Access: grant.AccessRestricted, Port: w.entries[0].Port}}
 	p.lmu.Lock()
 	for range link.MaxSessions {
 		if _, _, _, err := p.links.Confirm(app, other, many, link.Window{CredentialsUntil: now.Add(time.Hour).Unix()}, now, rand.Reader); err != nil {
@@ -986,7 +986,7 @@ func TestActivitySavedByThePass(t *testing.T) {
 			c.LinksEvery = 10 * time.Millisecond
 		}
 	}
-	e := static(linkHost, grant.ModeLink, servicePort(t, svc))
+	e := static(linkHost, grant.AccessRestricted, servicePort(t, svc))
 	f := s.start(c, cfg)
 	f.sendGrant(e)
 	f.waitServing(linkHost)
@@ -1029,7 +1029,7 @@ func TestActivitySavedAtStop(t *testing.T) {
 		}
 	}
 	f := s.start(c, cfg)
-	f.sendGrant(static(linkHost, grant.ModeLink, servicePort(t, svc)))
+	f.sendGrant(static(linkHost, grant.AccessRestricted, servicePort(t, svc)))
 	f.waitServing(linkHost)
 	_, token := f.makeLink(t, linkHost, link.DefaultOptions())
 	cookie := f.confirm(t, linkHost, token)
@@ -1094,7 +1094,7 @@ func TestSessionsSurviveRestart(t *testing.T) {
 			c.LinksEvery = time.Hour
 		}
 	}
-	e := static(linkHost, grant.ModeLink, servicePort(t, svc))
+	e := static(linkHost, grant.AccessRestricted, servicePort(t, svc))
 	f := s.start(c, cfg)
 	f.sendGrant(e)
 	f.waitServing(linkHost)

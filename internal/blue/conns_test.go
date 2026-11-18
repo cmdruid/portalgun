@@ -20,7 +20,7 @@ import (
 func TestStillServed(t *testing.T) {
 	app, www := mustName(t, "app.example.test"), mustName(t, "www.example.test")
 	g := func(entries ...grant.Entry) *grant.Grant { return &grant.Grant{Entries: entries} }
-	was := servedAs{ok: true, port: 8080, mode: grant.ModeOpen}
+	was := servedAs{ok: true, port: 8080, mode: ways{}}
 	cases := []struct {
 		name string
 		was  servedAs
@@ -29,19 +29,19 @@ func TestStillServed(t *testing.T) {
 		want bool
 	}{
 		// Proves SPEC §5: a connection stays open while the grant in force serves its name as it did.
-		{"same", was, g(static("app.example.test", grant.ModeOpen, 8080)), app, true},
+		{"same", was, g(static("app.example.test", grant.AccessOpen, 8080)), app, true},
 		// Proves SPEC §5: a connection stays open when a grant changes only other names.
-		{"other names changed", was, g(static("app.example.test", grant.ModeOpen, 8080), static("www.example.test", grant.ModeOpen, 9090)), app, true},
+		{"other names changed", was, g(static("app.example.test", grant.AccessOpen, 8080), static("www.example.test", grant.AccessOpen, 9090)), app, true},
 		// Proves SPEC §5: a connection is closed when a grant no longer holds its name.
-		{"name removed", was, g(static("www.example.test", grant.ModeOpen, 8080)), app, false},
+		{"name removed", was, g(static("www.example.test", grant.AccessOpen, 8080)), app, false},
 		// Proves SPEC §5: a connection is closed when a grant changes its entry's port.
-		{"port changed", was, g(static("app.example.test", grant.ModeOpen, 8081)), app, false},
-		// Proves SPEC §5: a connection is closed when a grant changes its entry's mode.
-		{"mode changed", was, g(static("app.example.test", grant.ModeLink, 8080)), app, false},
+		{"port changed", was, g(static("app.example.test", grant.AccessOpen, 8081)), app, false},
+		// Proves SPEC §6 ("Proposed for phase O"): a connection is closed when a grant changes its entry's access.
+		{"access changed", was, g(static("app.example.test", grant.AccessRestricted, 8080)), app, false},
 		// Proves SPEC §5: a connection is closed when the grant in force has expired (none is in force).
 		{"expired", was, nil, app, false},
 		// Proves SPEC §5: a connection recorded as not served is never kept.
-		{"never served", servedAs{}, g(static("www.example.test", grant.ModeOpen, 8080)), www, false},
+		{"never served", servedAs{}, g(static("www.example.test", grant.AccessOpen, 8080)), www, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -155,7 +155,7 @@ func startConns(t *testing.T) (*fixture, *wsService, int) {
 	t.Cleanup(svc.Close)
 	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.AlarmEvery = 5 * time.Millisecond }})
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port), static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test", "www.example.test")
 	return f, ws, port
 }
@@ -189,7 +189,7 @@ func TestRemovedNameClosesConnections(t *testing.T) {
 	}
 
 	before := f.sweptCount("app.example.test")
-	f.sendGrant(static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("www.example.test", grant.AccessOpen, port))
 	wsClosedBySweep(t, f, app, "app.example.test", before)
 	select {
 	case <-svc.ended:
@@ -219,7 +219,7 @@ func TestChangedPortClosesConnections(t *testing.T) {
 	wsEchoes(t, app)
 	other := okService(t)
 	beforeApp, beforeWWW := f.sweptCount("app.example.test"), f.sweptCount("www.example.test")
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, other)), static("www.example.test", grant.ModeOpen, deadPort(t)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, other)), static("www.example.test", grant.AccessOpen, deadPort(t)))
 	wsClosedBySweep(t, f, app, "app.example.test", beforeApp)
 	wsClosedBySweep(t, f, www, "www.example.test", beforeWWW)
 	if res, body := get(t, f.client("app.example.test", false), "https://app.example.test/", nil); res.StatusCode != http.StatusOK || body != "hello from the service" {
@@ -232,7 +232,7 @@ func TestChangedPortClosesConnections(t *testing.T) {
 func TestExpiredGrantClosesConnections(t *testing.T) {
 	f, _, port := startConns(t)
 	f.serial++
-	f.sendEnvelope(grantFor(t, f.admin, f.keys.Portal, f.serial, []grant.Entry{static("app.example.test", grant.ModeOpen, port)}, func(g *grant.Grant) {
+	f.sendEnvelope(grantFor(t, f.admin, f.keys.Portal, f.serial, []grant.Entry{static("app.example.test", grant.AccessOpen, port)}, func(g *grant.Grant) {
 		g.Expires = g.Signed + 7200
 	}))
 	testutil.Eventually(t, within, "the short grant in force", func() bool {
@@ -260,7 +260,7 @@ func startSweepRace(t *testing.T) (f *fixture, port int, reached, release chan s
 	svc := okService(t)
 	f = startFixture(t, fixtureOpts{})
 	port = servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port), static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test", "www.example.test")
 	reached, release = make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -306,7 +306,7 @@ func TestSweepCannotBeEscapedRemoved(t *testing.T) {
 	case <-time.After(within):
 		t.Fatal("the handshake goroutine did not reach the registration")
 	}
-	f.sendGrant(static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("www.example.test", grant.AccessOpen, port))
 	f.sweptFor("app.example.test")
 	close(release)
 	_ = tc.SetReadDeadline(time.Now().Add(within))
@@ -330,7 +330,7 @@ func TestSweepCannotBeEscapedPortChanged(t *testing.T) {
 		t.Fatal("the handshake goroutine did not reach the registration")
 	}
 	// www moves to another port; app goes, so that the sweep can be seen.
-	f.sendGrant(static("www.example.test", grant.ModeOpen, servicePort(t, other)))
+	f.sendGrant(static("www.example.test", grant.AccessOpen, servicePort(t, other)))
 	f.sweptFor("app.example.test")
 	close(release)
 	br := bufio.NewReader(tc)

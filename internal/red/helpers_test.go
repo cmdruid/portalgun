@@ -212,7 +212,7 @@ func (f *fixture) grantSigned(p *testPortal, serial int64, signer signed.Signer,
 				g.Wildcard = w
 			}
 		}
-		g.Entries = append(g.Entries, grant.Entry{Kind: kind, Name: h, Mode: grant.ModeOpen, Port: 8080})
+		g.Entries = append(g.Entries, grant.Entry{Kind: kind, Name: h, Access: grant.AccessOpen, Port: 8080})
 	}
 	payload, err := g.Marshal()
 	if err != nil {

@@ -307,7 +307,7 @@ func pushedFile(t *testing.T, admin signed.Signer, redKey signed.PublicKey) []by
 	g, err := (&grant.Grant{
 		Format: grant.Format, Portal: "p", PortalKey: ps.Public().String(),
 		Tunnel: "tunnel." + zoneName, Serial: 1, Signed: now, Expires: expires, CredentialsUntil: grant.CredentialsUntil(now, expires),
-		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: "a." + zoneName, Mode: grant.ModeOpen, Port: 8080}},
+		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: "a." + zoneName, Access: grant.AccessOpen, Port: 8080}},
 	}).Marshal()
 	if err != nil {
 		t.Fatal(err)

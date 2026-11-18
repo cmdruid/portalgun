@@ -32,7 +32,6 @@ Set\-up, once:
 .B machine rm \fImachine\fB
 .B machine issuer\-account \fImachine line\fB
 .B machine wildcard \fImachine\fB \-\-label \fIlabel\fB
-.B upgrade\-registry [\-\-socket \fIold\-name\fB=\fIpath\fB]... [\-\-yes]
 .fi
 .PP
 Every day:
@@ -43,11 +42,10 @@ Every day:
 .B "         | \-\-key \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB \-\-link)"
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
 .B "         [\-\-max\-body \fIbytes\fB]"
-.B "         [\-\-key\-max\-ttl \fIduration\fB|\fIdays\fBd]"
 .B close \fIportal\fB
 .B list
 .B verify \fIportal\fB
-.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd] [\-\-payload \fItext\fB]
+.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd]
 .B key list \fIportal\fB
 .B key revoke \fIportal id\fB | key revoke \fIportal\fB \-\-all
 .B link new \fIportal\fB [\-\-ttl \fIduration\fB] [\-\-uses \fIn\fB]
@@ -347,23 +345,6 @@ finds the three records right.
 The last line printed is the command
 .B verify
 to run next.
-.TP
-\fBupgrade\-registry\fR [\fB\-\-socket\fR \fIold-name\fR\fB=\fR\fIpath\fR]... [\fB\-\-yes\fR]
-Takes a registry made by the previous version (schema 10 or 11) to the
-current one, once, in one transaction: a run that fails or is interrupted
-changes nothing. Every other command refuses an old registry and names this
-command. The first line it prints says to copy the admin directory first
-(\fBcp \-a\fR, while no portalgun runs); it then asks, and runs only on the
-answer \fBy\fR or with \fB\-\-yes\fR. A socket portal that named its socket in
-the old shared directory needs \fB\-\-socket\fR \fIold-name\fR\fB=\fR\fIpath\fR,
-an absolute path, which applies to that name on every machine; without one
-the upgrade refuses and lists the names that need one. A path that is not
-plain, a name given twice, or a name no socket portal uses is refused. Every
-portal keeps its name, every key and serial counter of the gateways and
-machines and the wildcard's issuer account are kept as they were; the
-accounts, generations, requests, random names, the formats columns and
-stored reports of the old version are dropped. It prints one line for each
-portal kept. A second run refuses: the registry is already upgraded.
 .SS Portals
 .TP
 .B open \fImachine\fB \fIdestination\fB \fIaccess\fB [options]
@@ -388,9 +369,7 @@ see
 is the route a key reaches: the text before the first colon is the
 comma\-separated methods, the rest the path, and both are required;
 .B \-\-max\-body
-and
-.B \-\-key\-max\-ttl
-go with
+goes with
 .BR \-\-key .
 One of the three accesses is required;
 .B \-\-public
@@ -586,19 +565,6 @@ header, never the key.
 It removes the
 .B Referer
 header and asks that none be sent on.
-.B \-\-key\-max\-ttl
-of
-.B open
-sets the longest life any key of the portal may be given, and the life of a
-key made without
-.BR \-\-ttl ;
-without it such a key has no end of its own.
-It is a duration such as
-.B 90m
-or
-.BR 12h ,
-or whole days such as
-.BR 90d .
 .PP
 A portal with
 .B key
@@ -786,7 +752,7 @@ the grant it next takes, and
 .B status
 says so while such a link is listed.
 .TP
-.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd] [\-\-payload \fItext\fB]
+.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd]
 Makes a key of an active portal with
 .BR key ,
 signs the machine's grant with it and pushes it.
@@ -803,16 +769,13 @@ is the key's life: a duration such as
 .BR 12h ,
 or whole days such as
 .BR 90d ,
-at most the portal's
-.B \-\-key\-max\-ttl
-when it has one, which is also the life of a key made without
-.BR \-\-ttl .
+at most ten years; without it the key has no end of its own.
 Keep the address out of logs and of client configuration that others can
 read.
 .TP
 .B key list \fIportal\fB
-One line for each key: its identifier, when it was made, its expiry and its
-payload; never the key or its hash.
+One line for each key: its identifier, when it was made and its expiry;
+never the key or its hash. A key has no payload.
 .TP
 .B key revoke \fIportal id\fB | key revoke \fIportal\fB \-\-all
 Ends one key, named by the start of its identifier (8 to 32 hex digits, of

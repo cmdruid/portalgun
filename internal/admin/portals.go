@@ -22,7 +22,7 @@ const (
 	msgPublicAlone     = "--public goes alone"
 	msgKeyOnce         = "--key is given once"
 	msgBadKey          = "--key is <METHOD>[,<METHOD>...]:<path>, with both the methods and the path"
-	msgKeyFlags        = "--max-body and --key-max-ttl go with --key"
+	msgKeyFlags        = "--max-body goes with --key"
 	msgPublicNeedsName = "--public needs --name: an unlisted name is not a credential"
 	msgNameShape       = "--name is one label, or two labels for a portal under the machine's wildcard, and never holds the zone"
 	msgNoMatch         = "refused: no portal matches"
@@ -36,15 +36,24 @@ const (
 	msgSocketLine = "portal-blue on that machine must reach this socket: give it access to that socket and to nothing else (deploy/README.md has the recipes). `portalgun status` shows why a socket is not served."
 )
 
-// accessWord is the word every listing prints for a grant's mode.
-func accessWord(m grant.Mode) string {
-	switch m {
-	case grant.ModeOpen:
+// hasLink and hasKey are the ways in to the portal n, read from its access
+// and route, until the commands speak of open and restricted portals and
+// keys are bearer tokens (SPEC §6, "Proposed for phase O"; step O3): every
+// restricted portal takes links (O-9), and a restricted portal with a route
+// takes keys in the path, as blue reads it until step O2.
+func hasLink(n registry.Name) bool { return n.Access.Restricted() }
+func hasKey(n registry.Name) bool  { return n.Access.Restricted() && n.Route != nil }
+
+// accessWord is the word every listing prints for a portal's access, in the
+// words of the commands until step O3: public, link, or link+key.
+func accessWord(n registry.Name) string {
+	switch {
+	case !n.Access.Restricted():
 		return "public"
-	case grant.ModeLinkKey:
+	case hasKey(n):
 		return "link+key"
 	}
-	return string(m)
+	return "link"
 }
 
 // parseDest reads the destination of `open`: one that begins with / is a
@@ -104,8 +113,9 @@ func splitName(name string) (label, wildcard string, ok bool) {
 
 // parseOpen reads `open <machine> <socket path | port> (--key <METHODS>:<path>
 // | --link | --public | --key <METHODS>:<path> --link) [--name <label>[.<wildcard
-// label>]] [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]`: it makes
-// a portal.
+// label>]] [--max-body <bytes>]`: it makes a portal. --key makes a
+// restricted portal with that route, --link one without, --public an open
+// one (step O3 replaces these).
 func parseOpen(rest []string) parsed {
 	fs := newFlagSet("open")
 	var keys listFlag
@@ -114,7 +124,6 @@ func parseOpen(rest []string) parsed {
 	public := fs.Bool("public", false, "")
 	name := fs.String("name", "", "")
 	maxBody := fs.String("max-body", "", "")
-	keyTTL := fs.String("key-max-ttl", "", "")
 	pos, ok := parseMixed(fs, rest)
 	if !ok || len(pos) != 2 {
 		return usageErr("")
@@ -136,14 +145,9 @@ func parseOpen(rest []string) parsed {
 	case *public && !given["name"]:
 		return usageErr(msgPublicNeedsName)
 	}
-	mode := grant.ModeLink
-	switch {
-	case *public:
-		mode = grant.ModeOpen
-	case *link && len(keys) == 1:
-		mode = grant.ModeLinkKey
-	case len(keys) == 1:
-		mode = grant.ModeKey
+	access := grant.AccessRestricted
+	if *public {
+		access = grant.AccessOpen
 	}
 	label, wildLabel := "", ""
 	unlisted := !given["name"]
@@ -153,11 +157,11 @@ func parseOpen(rest []string) parsed {
 			return usageErr(msgNameShape)
 		}
 	}
-	o := registry.NameOptions{Mode: mode, Port: port, Socket: socket}
-	if !mode.HasKey() && (given["max-body"] || given["key-max-ttl"]) {
+	o := registry.NameOptions{Access: access, Port: port, Socket: socket}
+	if len(keys) == 0 && given["max-body"] {
 		return usageErr(msgKeyFlags)
 	}
-	if mode.HasKey() {
+	if len(keys) == 1 {
 		methods, path, okRoute := parseRoute(keys[0])
 		if !okRoute {
 			return usageErr(msgBadKey)
@@ -171,13 +175,6 @@ func parseOpen(rest []string) parsed {
 			rt.MaxBody = n
 		}
 		o.Route = &rt
-		if *keyTTL != "" {
-			secs, err := parseLife(*keyTTL)
-			if err != nil {
-				return usageErr("--key-max-ttl is a duration such as 90m or 12h, or whole days such as 90d")
-			}
-			o.KeyMaxTTL = secs
-		}
 	}
 	if unlisted {
 		return parsed{act: func(r *runner) int { return r.addUnlisted(machine, o) }}
@@ -254,18 +251,10 @@ func (r *runner) accessNote(n registry.Name) {
 		r.say("An unlisted portal is not secret: anyone who learns its name can reach what it leads to, subject to its access.")
 	}
 	switch {
-	case n.Mode.HasKey():
-		route := ""
-		if n.Route != nil {
-			route = n.Route.Path
-		}
-		if n.Mode.HasLink() {
-			r.say("Link+key access: once the portal is active, nobody reaches the service without a link or a key, which `portalgun link new %s` and `portalgun key new %s` make on this host.", n.Name, n.Name)
-		} else {
-			r.say("Key access: once the portal is active, a program reaches the service only with a key, which `portalgun key new %s` makes on this host.", n.Name)
-		}
-		r.say("The client's address is https://%s/<key>%s. Keep that address out of logs.", n.Name, route)
-	case n.Mode == grant.ModeOpen:
+	case hasKey(n):
+		r.say("Link+key access: once the portal is active, nobody reaches the service without a link or a key, which `portalgun link new %s` and `portalgun key new %s` make on this host.", n.Name, n.Name)
+		r.say("The client's address is https://%s/<key>%s. Keep that address out of logs.", n.Name, n.Route.Path)
+	case !n.Access.Restricted():
 		r.say("Warning: once the portal is active, a service that trusts local callers is exposed to the whole internet.")
 	default:
 		r.say("Link access: once the portal is active, nobody reaches the service without a link, which `portalgun link new %s` makes on this host.", n.Name)
@@ -273,7 +262,7 @@ func (r *runner) accessNote(n registry.Name) {
 	switch {
 	case n.Dest.Kind == registry.DestSocket:
 		r.say("%s", msgSocketLine)
-	case n.Mode != grant.ModeOpen:
+	case n.Access.Restricted():
 		r.say("%s", msgPortLine)
 	}
 }
@@ -282,10 +271,10 @@ func (r *runner) accessNote(n registry.Name) {
 // links (L-13), which the admin makes on this host once the portal is
 // active.
 func (r *runner) sayNextAccess(n registry.Name) {
-	if n.Mode.HasLink() {
+	if hasLink(n) {
 		r.say("Next: portalgun link new %s", n.Name)
 	}
-	if n.Mode.HasKey() {
+	if hasKey(n) {
 		r.say("Next: portalgun key new %s", n.Name)
 	}
 }
@@ -493,7 +482,7 @@ func (r *runner) cmdRevoke(arg string, keys, links bool) int {
 		return code
 	}
 	count := func(k credKind) (int, error) {
-		if !k.has(n.Mode) || n.Kind == registry.KindWildcard {
+		if !k.has(n) || n.Kind == registry.KindWildcard {
 			return 0, nil
 		}
 		cs, err := r.reg.PortalCredentials(n.Name, k.kind)

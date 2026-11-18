@@ -92,14 +92,8 @@ func TestGrantEndsLinks(t *testing.T) {
 	}{
 		// Proves SPEC §6 ("Proposed for phase N"): a link name gone from the grant loses its sessions and links.
 		{name: "name gone", to: func(*grant.Entry) bool { return false }, ends: true},
-		// Proves SPEC §6 ("Proposed for phase N"): a name whose mode changes from link to open loses its sessions and links.
-		{name: "mode link to open", to: func(e *grant.Entry) bool { e.Mode = grant.ModeOpen; return true }, ends: true},
-		// Proves SPEC §6 ("Proposed for phase N"): a session ends when its name's mode changes, though its link is still listed.
-		{name: "mode link to link,key", to: func(e *grant.Entry) bool {
-			e.Mode = grant.ModeLinkKey
-			e.Route = &grant.Route{Path: "/k", Methods: []string{"POST"}}
-			return true
-		}, ends: true, linkLives: true},
+		// Proves SPEC §6 ("Proposed for phase O"): a portal whose access changes from restricted to open loses its sessions and links.
+		{name: "restricted to open", to: func(e *grant.Entry) bool { e.Access = grant.AccessOpen; return true }, ends: true},
 		// Proves SPEC §6 ("Proposed for phase N"): a session ends when its name's destination changes.
 		{name: "port changed", to: keep, port: true, ends: true, linkLives: true},
 		// Proves SPEC §6 ("Proposed for phase N"): a session ends when the grant no longer lists its link.
@@ -166,7 +160,7 @@ func TestGrantEndsLinks(t *testing.T) {
 				if !logged(w.log, "sessions ended", "reason=the grant no longer keeps them", "sessions=1") {
 					t.Fatal("the ending is not logged")
 				}
-				if e, ok := lookupServed(w.blue.impl.inForce(), app); ok && e.Mode.HasLink() {
+				if e, ok := lookupServed(w.blue.impl.inForce(), app); ok && waysOf(e).HasLink() {
 					if s := w.statusWith(t, linkHost, "/", cookie); s != http.StatusUnauthorized {
 						t.Fatalf("the cookie after the change: %d", s)
 					}
@@ -296,7 +290,7 @@ func TestGrantEndsLinksAcrossRestart(t *testing.T) {
 	svc := httptest.NewServer(ws)
 	t.Cleanup(svc.Close)
 	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.OwnUID = selfUID } }
-	e := static(linkHost, grant.ModeLink, servicePort(t, svc))
+	e := static(linkHost, grant.AccessRestricted, servicePort(t, svc))
 	f := s.start(c, cfg)
 	f.sendGrant(e)
 	f.waitServing(linkHost)
@@ -331,7 +325,7 @@ func TestStartEndsLinksTheGrantDoesNotServe(t *testing.T) {
 	c := testutil.NewClock(time.Now())
 	cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.OwnUID = selfUID } }
 	f := s.start(c, cfg)
-	f.sendGrant(static(linkHost, grant.ModeLink, 8080))
+	f.sendGrant(static(linkHost, grant.AccessRestricted, 8080))
 	f.waitServing(linkHost)
 	kept, token := f.makeLink(t, linkHost, link.DefaultOptions())
 	f.showPage(t, linkHost, token)
@@ -350,7 +344,7 @@ func TestStartEndsLinksTheGrantDoesNotServe(t *testing.T) {
 	}
 	now := c.Now()
 	w := link.Window{CredentialsUntil: now.Add(time.Hour).Unix()}
-	place := link.Place{Mode: grant.ModeLink, Port: 8080}
+	place := link.Place{Access: grant.AccessRestricted, Port: 8080}
 	stray := map[string]string{}
 	for i, n := range []string{"stray.example.test", openHost, linkHost} {
 		tok, err := link.NewToken(rand.Reader)
@@ -401,22 +395,22 @@ func TestStartEndsLinksTheGrantDoesNotServe(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase N"): the rule of which sessions a
 // grant keeps, by itself: the session's name is a link name of the grant,
-// leading to the same mode and destination and listing the session's link;
+// leading to the same access and destination and listing the session's link;
 // and the grant in force keeps a session only before its credentials_until,
 // by blue's time.
 func TestSessionsKeptByGrant(t *testing.T) {
 	l := grant.Link{ID: strings.Repeat("a", 32), Hash: tokenOf(t, strings.Repeat("A", link.SecretLen)).Hash().Text(),
 		Since: 1, Expires: 50, Uses: 1, Session: 60, Idle: 60}
 	mk := func(edit func(*grant.Entry)) *grant.Grant {
-		e := static(linkHost, grant.ModeLink, 8080)
+		e := static(linkHost, grant.AccessRestricted, 8080)
 		e.Links = []grant.Link{l}
 		if edit != nil {
 			edit(&e)
 		}
-		return &grant.Grant{Serial: 1, Signed: 1, Expires: 200, CredentialsUntil: 100, Entries: []grant.Entry{e, static(openHost, grant.ModeOpen, 8081)}}
+		return &grant.Grant{Serial: 1, Signed: 1, Expires: 200, CredentialsUntil: 100, Entries: []grant.Entry{e, static(openHost, grant.AccessOpen, 8081)}}
 	}
 	app := mustName(t, linkHost)
-	sess := link.Session{ID: link.ID(strings.Repeat("b", 32)), Link: link.ID(l.ID), Name: app, Place: link.Place{Mode: grant.ModeLink, Port: 8080}}
+	sess := link.Session{ID: link.ID(strings.Repeat("b", 32)), Link: link.ID(l.ID), Name: app, Place: link.Place{Access: grant.AccessRestricted, Port: 8080}}
 	for _, c := range []struct {
 		name string
 		g    *grant.Grant
@@ -428,8 +422,7 @@ func TestSessionsKeptByGrant(t *testing.T) {
 		{"no grant", nil, 1, false},
 		{"another port", mk(func(e *grant.Entry) { e.Port = 9 }), 1, false},
 		{"a socket", mk(func(e *grant.Entry) { e.Port, e.Socket = 0, "/run/a/a.sock" }), 1, false},
-		{"another mode", mk(func(e *grant.Entry) { e.Mode = grant.ModeLinkKey }), 1, false},
-		{"open", mk(func(e *grant.Entry) { e.Mode, e.Links = grant.ModeOpen, nil }), 1, false},
+		{"open", mk(func(e *grant.Entry) { e.Access, e.Links = grant.AccessOpen, nil }), 1, false},
 		{"link not listed", mk(func(e *grant.Entry) { e.Links = nil }), 1, false},
 		{"another link listed", mk(func(e *grant.Entry) { e.Links[0].ID = strings.Repeat("c", 32) }), 1, false},
 		{"another name", mk(func(e *grant.Entry) { e.Name = "other.example.test" }), 1, false},

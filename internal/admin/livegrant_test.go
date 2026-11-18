@@ -80,7 +80,7 @@ func (f *fixture) pushedPayload(blue string) []byte {
 }
 
 // Proves SPEC §6 ("Proposed for phase N", V-10): the grant of the live
-// shape is written in format 3, in one fixed spelling for the same registry,
+// shape is written in format 4, in one fixed spelling for the same registry,
 // and its wildcard and issuer are byte for byte those the phase-M grant
 // carried (as testdata/grant-live-shape-phase-m.golden holds it, written by
 // that version), so that the machine orders no new certificate.
@@ -95,8 +95,8 @@ func TestGrantOfTheLiveShape(t *testing.T) {
 	if !strings.Contains(string(old), wild) || !strings.Contains(string(got), wild) {
 		t.Fatalf("the wildcard and its issuer are not the phase-M grant's:\n%s", got)
 	}
-	if !strings.HasPrefix(string(got), `{"format":3,"portal":"b1",`) {
-		t.Fatalf("not format 3: %s", got)
+	if !strings.HasPrefix(string(got), `{"format":4,"portal":"b1",`) {
+		t.Fatalf("not format 4: %s", got)
 	}
 	path := filepath.Join("testdata", "grant-live-shape.golden")
 	if os.Getenv("PORTALGUN_WRITE_GOLDEN") == "1" {

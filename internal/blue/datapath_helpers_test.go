@@ -29,7 +29,7 @@ func startData(t *testing.T, cfg func(*Config), handler http.Handler) (*fixture,
 	t.Cleanup(svc.Close)
 	f := startFixture(t, fixtureOpts{config: cfg})
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port), static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test", "www.example.test")
 	return f, svc
 }

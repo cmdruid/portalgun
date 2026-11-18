@@ -72,8 +72,8 @@ func (w *world) wildcardGrant(serial, signedAt, expires int64, label, fixed stri
 	w.t.Helper()
 	port := w.service.Listener.Addr().(*net.TCPAddr).Port
 	es := []grant.Entry{
-		{Kind: grant.KindStatic, Name: w.name, Mode: grant.ModeOpen, Port: port},
-		{Kind: grant.KindFixed, Name: fixed, Mode: grant.ModeOpen, Port: port},
+		{Kind: grant.KindStatic, Name: w.name, Access: grant.AccessOpen, Port: port},
+		{Kind: grant.KindFixed, Name: fixed, Access: grant.AccessOpen, Port: port},
 	}
 	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
 	g := &grant.Grant{Format: grant.Format, Portal: "private",

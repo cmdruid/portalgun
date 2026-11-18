@@ -91,7 +91,7 @@ func (f *fixture) newLink(args ...string) (string, result) {
 // Proves SPEC §6 ("Proposed for phase N"): `key new` prints, alone on standard output, the whole address with the key, and on standard error the push's verdict, the key's identifier and expiry and that the address is the key, shown once; the grant pushed lists the key under its portal with the tagged hash of the key, never the key, and credentials_until seven days after signing.
 func TestKeyNewOutput(t *testing.T) {
 	f := credFixture(t)
-	r := f.must(0, "key", "new", "k.example.test", "--payload", "tenant-7")
+	r := f.must(0, "key", "new", "k.example.test")
 	if r.out != "https://k.example.test/jUeyuxD6NUw6Mw_4W1xElXYkVRhCG60dKCzK5xbse-A/api/v1\n" {
 		t.Fatalf("stdout %q", r.out)
 	}
@@ -107,12 +107,12 @@ func TestKeyNewOutput(t *testing.T) {
 	}
 	e := f.pushedEntry("k.example.test")
 	if len(e.Keys) != 1 || e.Keys[0].ID != "73d29902bb011ed48ed9921bace4c662" || e.Keys[0].Expires != 0 ||
-		e.Keys[0].Payload != "tenant-7" || e.Keys[0].Hash != taggedHash("portalgun/key\x00", key) {
+		!e.Keys[0].Minted || e.Keys[0].Hash != taggedHash("portalgun/key\x00", key) {
 		t.Fatalf("%+v", e.Keys)
 	}
-	// Proves SPEC §6 ("Proposed for phase N"): `key list` shows the identifier, when it was made, its expiry and its payload, never the key or its hash.
+	// Proves SPEC §6 ("Proposed for phase O"): `key list` shows the identifier, when it was made and its expiry, never the key or its hash; a key has no payload (O-14).
 	l := f.must(0, "key", "list", "k.example.test")
-	if l.out != "73d29902bb011ed48ed9921bace4c662 made 2027-01-15T08:01:03Z expires never payload \"tenant-7\"\n" || l.err != "" {
+	if l.out != "73d29902bb011ed48ed9921bace4c662 made 2027-01-15T08:01:03Z expires never\n" || l.err != "" {
 		t.Fatalf("%q %q", l.out, l.err)
 	}
 }
@@ -175,7 +175,7 @@ func TestCredentialDefaults(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): neither a key nor a token is in the registry's file, its record of actions or anything printed but the one line on standard output.
 func TestSecretsAreKeptNowhere(t *testing.T) {
 	f := credFixture(t)
-	key, kr := f.newKey("--payload", "p")
+	key, kr := f.newKey()
 	f.clk.Advance(time.Minute)
 	token, lr := f.newLink()
 	f.clk.Advance(time.Minute)
@@ -285,13 +285,15 @@ func TestNothingShownUnsignedNothingKeptUnshown(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a payload is at most 128 bytes of printable ASCII, not beginning or ending with a space: 128 bytes are taken, 129 and a leading space are usage errors that change nothing.
+// Proves SPEC §6 ("Proposed for phase N"): a link's payload is at most 128 bytes of printable ASCII, not beginning or ending with a space: 128 bytes are taken, 129 and a control byte are usage errors that change nothing.
+// Proves SPEC §6 ("Proposed for phase O"): a key takes no payload (O-14): --payload on `key new` is a usage error.
 func TestPayloadRule(t *testing.T) {
 	f := credFixture(t)
-	f.newKey("--payload", strings.Repeat("p", 128))
+	f.newLink("--payload", strings.Repeat("p", 128))
+	if r := f.run("key", "new", "k.example.test", "--payload", "p"); r.code != exitUsage || r.out != "" {
+		t.Fatalf("key new --payload: %d %q %q", r.code, r.out, r.err)
+	}
 	for _, args := range [][]string{
-		{"key", "new", "k.example.test", "--payload", strings.Repeat("p", 129)},
-		{"key", "new", "k.example.test", "--payload", " p"},
 		{"link", "new", "l.example.test", "--payload", "p\x01"},
 		{"link", "new", "l.example.test", "--payload", strings.Repeat("p", 129)},
 	} {
@@ -304,7 +306,8 @@ func TestPayloadRule(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a portal holds at most 16 keys and 16 links; the 17th is refused with a fixed text and nothing changes, nothing is signed or pushed.
+// Proves SPEC §6 ("Proposed for phase N"): a portal holds at most 16 links; the 17th is refused with a fixed text and nothing changes, nothing is signed or pushed.
+// Proves SPEC §6 ("Proposed for phase O"): a portal has no number of keys of its own (O-11): a 17th key is made.
 func TestPortalCaps(t *testing.T) {
 	f := credFixture(t)
 	for i := 0; i < 16; i++ {
@@ -312,37 +315,32 @@ func TestPortalCaps(t *testing.T) {
 		f.newLink()
 		f.clk.Advance(time.Second)
 	}
+	f.newKey()
 	before := f.red.pushedBytes()
-	for _, c := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"key", "new", "k.example.test"}, msgKeysFull},
-		{[]string{"link", "new", "l.example.test"}, msgLinksFull},
-	} {
-		if r := f.run(c.args...); r.code != exitFail || r.out != "" || r.err != "portalgun: "+c.want+"\n" {
-			t.Fatalf("%d %q %q", r.code, r.out, r.err)
-		}
+	if r := f.run("link", "new", "l.example.test"); r.code != exitFail || r.out != "" || r.err != "portalgun: "+msgLinksFull+"\n" {
+		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
-	if cs := f.creds("b1"); len(cs) != 32 || !bytes.Equal(f.red.pushedBytes(), before) {
+	if cs := f.creds("b1"); len(cs) != 33 || !bytes.Equal(f.red.pushedBytes(), before) {
 		t.Fatalf("%d kept", len(cs))
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a machine's grant holds at most 300 keys and links; one more is refused with a fixed text and nothing changes.
+// Proves SPEC §6 ("Proposed for phase O"): a machine's grant holds at most 300 links, counted apart from its keys (O-11); one more link is refused with a fixed text and nothing changes, and a key is still made.
 func TestPoolCap(t *testing.T) {
 	f := credFixture(t)
 	for i := 0; i < 18; i++ {
-		f.activeProtected(string(rune('a'+i))+"x.example.test", "b1", strconv.Itoa(9000+i), "--key", "GET:/")
+		f.activeProtected(string(rune('a'+i))+"x.example.test", "b1", strconv.Itoa(9000+i), "--link")
 	}
+	now := f.clk.Now().Unix()
 	f.withReg(func(r *registry.Registry) {
-		for i := 0; i < 300; i++ {
+		for i := 0; i < grant.MaxLinks; i++ {
 			name := string(rune('a'+i/16)) + "x.example.test"
 			if i >= 18*16 {
-				name = "k.example.test"
+				name = "l.example.test"
 			}
 			id := strings.Repeat("0", 24) + hex8(i)
-			c := registry.Credential{ID: id, Name: name, Kind: registry.CredentialKey, Hash: taggedHash("x", id), Made: f.clk.Now().Unix()}
+			c := registry.Credential{ID: id, Name: name, Kind: registry.CredentialLink, Hash: taggedHash("x", id), Made: now,
+				Expires: now + 3600, Uses: 1, Session: 60, Idle: 60}
 			if err := r.AddCredential(c); err != nil {
 				t.Fatalf("%d: %v", i, err)
 			}
@@ -351,21 +349,23 @@ func TestPoolCap(t *testing.T) {
 	f.clk.Advance(time.Minute)
 	f.must(0, "push")
 	before := f.red.pushedBytes()
-	for _, args := range [][]string{{"key", "new", "k.example.test"}, {"link", "new", "l.example.test"}} {
-		if r := f.run(args...); r.code != exitFail || r.out != "" || r.err != "portalgun: "+msgPoolFull+"\n" {
-			t.Fatalf("%d %q %q", r.code, r.out, r.err)
-		}
+	if r := f.run("link", "new", "l.example.test"); r.code != exitFail || r.out != "" || r.err != "portalgun: "+msgLinksPoolFull+"\n" {
+		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
-	if cs := f.creds("b1"); len(cs) != 300 || !bytes.Equal(f.red.pushedBytes(), before) {
+	if cs := f.creds("b1"); len(cs) != grant.MaxLinks || !bytes.Equal(f.red.pushedBytes(), before) {
 		t.Fatalf("%d kept", len(cs))
 	}
 	g := f.pushedGrant("b1")
 	n := 0
 	for _, e := range g.Entries {
-		n += len(e.Keys) + len(e.Links)
+		n += len(e.Links)
 	}
-	if n != 300 {
+	if n != grant.MaxLinks {
 		t.Fatalf("%d listed", n)
+	}
+	f.newKey()
+	if cs := f.creds("b1"); len(cs) != grant.MaxLinks+1 {
+		t.Fatalf("%d kept after a key", len(cs))
 	}
 }
 
@@ -391,9 +391,9 @@ func TestPlanGrantMeasures(t *testing.T) {
 	}
 	b := registry.Blue{Name: "b1", Pair: pairing.Pair{PortalKey: s.Public().String()}}
 	act := []registry.Name{
-		{Name: "k.example.test", Kind: registry.KindStatic, Mode: grant.ModeKey, Port: 8081,
+		{Name: "k.example.test", Kind: registry.KindStatic, Access: grant.AccessRestricted, Port: 8081,
 			Route: &grant.Route{Path: "/", Methods: []string{"GET"}, MaxBody: 1}, State: registry.StateActive},
-		{Name: "l.example.test", Kind: registry.KindStatic, Mode: grant.ModeLink, Port: 8082,
+		{Name: "l.example.test", Kind: registry.KindStatic, Access: grant.AccessRestricted, Port: 8082,
 			State: registry.StateActive},
 	}
 	now := int64(1_800_000_000)
@@ -597,22 +597,25 @@ func TestLateLinkLeftOut(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): `key new --ttl` may not pass the longest key life the admin set for the portal, which is also the life of a key made without --ttl.
-func TestKeyMaxTTL(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase O"): `key new --ttl` sets the key's life, up to ten years; a key made without it has no end of its own (O-14: there is no longest life set on the portal).
+func TestKeyTTL(t *testing.T) {
 	f := credFixture(t)
-	f.activeProtected("m.example.test", "b1", "--key", "GET:/", "8090", "--key-max-ttl", "1h")
-	if r := f.run("key", "new", "m.example.test", "--ttl", "61m"); r.code != exitFail || r.out != "" || r.err != "portalgun: "+msgKeyTTL+"\n" {
-		t.Fatalf("%d %q %q", r.code, r.out, r.err)
-	}
-	f.must(0, "key", "new", "m.example.test")
+	f.activeProtected("m.example.test", "b1", "--key", "GET:/", "8090")
+	f.must(0, "key", "new", "m.example.test", "--ttl", "61m")
 	cs := f.creds("b1")
-	if k := f.pushedEntry("m.example.test").Keys; len(cs) != 1 || len(k) != 1 || k[0].Expires != cs[0].Made+3600 {
+	if k := f.pushedEntry("m.example.test").Keys; len(cs) != 1 || len(k) != 1 || k[0].Expires != cs[0].Made+61*60 {
 		t.Fatalf("%+v", k)
 	}
 	f.clk.Advance(time.Minute)
-	f.must(0, "key", "new", "m.example.test", "--ttl", "30m")
+	f.must(0, "key", "new", "m.example.test")
+	if k := f.pushedEntry("m.example.test").Keys; len(k) != 2 || k[0].Expires != 0 && k[1].Expires != 0 {
+		t.Fatalf("%+v", k)
+	}
 	if r := f.run("key", "new", "m.example.test", "--ttl", "soon"); r.code != exitUsage || r.err != "portalgun: "+msgKeyTTLUsage+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
+	}
+	if r := f.run("open", "b1", "8091", "--key", "GET:/", "--name", "n", "--key-max-ttl", "1h"); r.code != exitUsage {
+		t.Fatalf("--key-max-ttl: %d %q", r.code, r.err)
 	}
 }
 
@@ -630,9 +633,9 @@ func TestCredentialRefusals(t *testing.T) {
 		{[]string{"key", "new", "nosuch.example.test"}, exitFail, "refused: no portal matches"},
 		{[]string{"key", "new", "l.example.test"}, exitFail, msgNoKeyAccess},
 		{[]string{"key", "new", "o.example.test"}, exitFail, msgNoKeyAccess},
-		{[]string{"link", "new", "k.example.test"}, exitFail, msgNoLinkAccess},
+		{[]string{"link", "new", "o.example.test"}, exitFail, msgNoLinkAccess},
 		{[]string{"key", "list", "l.example.test"}, exitFail, msgNoKeyAccess},
-		{[]string{"link", "revoke", "k.example.test", "--all"}, exitFail, msgNoLinkAccess},
+		{[]string{"link", "revoke", "k.example.test", "--all"}, exitFail, msgNoLinks},
 		{[]string{"key", "new", "p.example.test"}, exitFail, msgCredPending},
 		{[]string{"key", "revoke", "k.example.test", "--all"}, exitFail, msgNoKeys},
 		{[]string{"link", "revoke", "l.example.test", "--all"}, exitFail, msgNoLinks},

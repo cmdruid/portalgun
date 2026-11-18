@@ -316,7 +316,7 @@ func TestMaxRequests(t *testing.T) {
 	t.Cleanup(svc.Close)
 	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.MaxRequests = 2 }})
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port), static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test", "www.example.test")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -375,7 +375,7 @@ func TestMaxRequestsCountsWebSockets(t *testing.T) {
 	t.Cleanup(svc.Close)
 	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.MaxRequests = 1 }})
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test")
 	conn := f.openWS(t, "app.example.test")
 	wsEchoes(t, conn)
@@ -477,7 +477,7 @@ func TestUnservedNameSilent(t *testing.T) {
 	svc := okService(t)
 	f := startFixture(t, fixtureOpts{})
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test")
 	for _, c := range []struct {
 		name  string

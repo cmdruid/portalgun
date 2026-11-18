@@ -178,7 +178,7 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 func listLine(n registry.Name, keys, links int) string {
 	dest, access, route, maxBody, unlisted := "wildcard", "-", "-", "-", "-"
 	if n.Kind != registry.KindWildcard {
-		access = accessWord(n.Mode)
+		access = accessWord(n)
 		dest = "port:" + strconv.Itoa(n.Port)
 		if n.Dest.Kind == registry.DestSocket {
 			dest = n.Socket
