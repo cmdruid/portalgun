@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
@@ -124,7 +125,7 @@ func TestOpenKeepsEverything(t *testing.T) {
 	r, d := openDir(t, path)
 	addRed(t, r, "red1", "example.test")
 	p := addBlue(t, r, "blue1", "red1")
-	if err := r.AddName("app.example.test", "blue1", grant.ModeLink, 8080, 100); err != nil {
+	if err := r.AddName("app.example.test", "blue1", grant.AccessRestricted, 8080, 100); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName("app.example.test", 101); err != nil {
@@ -189,12 +190,22 @@ func TestSchemaVersionRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE meta SET value = '99' WHERE key = 'schema_version'`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	if _, err := Open(d); !errors.Is(err, ErrSchema) {
-		t.Fatalf("got %v", err)
+	defer db.Close()
+	// Proves SPEC §6 ("Proposed for phase O"): a registry of another version, 12 (the build before) and 11 (the last installed) included, is refused with the one refusal and left as it was: there is no upgrade.
+	for _, v := range []string{"99", "14", "12", "11", "10", "1"} {
+		if _, err := db.Exec(`UPDATE meta SET value = ? WHERE key = 'schema_version'`, v); err != nil {
+			t.Fatal(err)
+		}
+		was, err := os.ReadFile(filepath.Join(d.Path(), FileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(d); !errors.Is(err, ErrSchema) || err.Error() != "registry: of another version of portalgun" {
+			t.Fatalf("version %s: got %v", v, err)
+		}
+		if now, err := os.ReadFile(filepath.Join(d.Path(), FileName)); err != nil || !bytes.Equal(now, was) {
+			t.Fatalf("version %s: the file changed", v)
+		}
 	}
 	// Proves SPEC §7: a file that is not a registry is refused.
 	if err := os.WriteFile(filepath.Join(d.Path(), FileName), []byte("this is not a database, but long enough to be read as a header"), 0o600); err != nil {
@@ -400,12 +411,12 @@ func TestNameRules(t *testing.T) {
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
 	addBlue(t, r, "blue2", "red1")
-	open, link := grant.ModeOpen, grant.ModeLink
+	open, link := grant.AccessOpen, grant.AccessRestricted
 	rows := []struct {
 		proof string
 		name  string
 		blue  string
-		mode  grant.Mode
+		mode  grant.Access
 		port  int
 		want  error
 	}{
@@ -480,7 +491,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	addBlue(t, r, "blue2", "red1")
 	const nm = "app.example.test"
 	// Proves SPEC §5: a name that was only ever pending leaves no history and is not held back.
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 10); err != nil {
+	if err := r.AddName(nm, "blue1", grant.AccessOpen, 80, 10); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(nm, 11); err != nil {
@@ -489,14 +500,14 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	if h, _ := r.History(nm); len(h) != 0 {
 		t.Fatal("history for pending name")
 	}
-	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, 12); err != nil {
+	if err := r.AddName(nm, "blue2", grant.AccessOpen, 80, 12); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(nm, 13); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §8: activation opens a history row with the blue's keys.
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 20); err != nil {
+	if err := r.AddName(nm, "blue1", grant.AccessOpen, 80, 20); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName(nm, 21); err != nil {
@@ -519,11 +530,11 @@ func TestHistoryAndHeldBack(t *testing.T) {
 		t.Fatal("not held back")
 	}
 	// Proves SPEC §5 Held back: another blue cannot take the name until it is released.
-	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName(nm, "blue2", grant.AccessOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatal(err)
 	}
 	// Proves SPEC §5 Held back: the last holder's own key may take it again.
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 32); err != nil {
+	if err := r.AddName(nm, "blue1", grant.AccessOpen, 80, 32); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(nm, 33); err != nil {
@@ -536,7 +547,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	if err := r.Release(nm, 41); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := r.AddName(nm, "blue2", grant.ModeOpen, 80, 42); err != nil {
+	if err := r.AddName(nm, "blue2", grant.AccessOpen, 80, 42); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Release("never.example.test", 41); !errors.Is(err, ErrNotFound) {
@@ -553,7 +564,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	if err := r.RemoveName(nm, 50); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName(nm, "blue1", grant.ModeOpen, 80, 51); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName(nm, "blue1", grant.AccessOpen, 80, 51); !errors.Is(err, ErrHeldBack) {
 		t.Fatal(err)
 	}
 }
@@ -563,7 +574,7 @@ func TestRePairAndRemoveBlueHistory(t *testing.T) {
 	addRed(t, r, "red1", "example.test")
 	p1 := addBlue(t, r, "blue1", "red1")
 	for _, n := range []string{"a.example.test", "b.example.test", "c.example.test"} {
-		if err := r.AddName(n, "blue1", grant.ModeOpen, 80, 10); err != nil {
+		if err := r.AddName(n, "blue1", grant.AccessOpen, 80, 10); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -605,10 +616,10 @@ func TestRePairAndRemoveBlueHistory(t *testing.T) {
 	}
 	// Proves SPEC §5 Held back: a removed blue's names are held back from other machines.
 	addBlue(t, r, "blue2", "red1")
-	if err := r.AddName("b.example.test", "blue2", grant.ModeOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName("b.example.test", "blue2", grant.AccessOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatal(err)
 	}
-	if err := r.AddName("c.example.test", "blue2", grant.ModeOpen, 80, 31); err != nil {
+	if err := r.AddName("c.example.test", "blue2", grant.AccessOpen, 80, 31); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §4: a red that lost all its blue machines can be removed.
@@ -726,7 +737,7 @@ func TestPendingFlag(t *testing.T) {
 		if s.do == nil {
 			// Proves SPEC §4: adding a pending name leaves the flag alone.
 			clearPending(t, r, "red1")
-			if err := r.AddName("a.example.test", "blue1", grant.ModeOpen, 80, 4); err != nil {
+			if err := r.AddName("a.example.test", "blue1", grant.AccessOpen, 80, 4); err != nil {
 				t.Fatal(err)
 			}
 			if pending(t, r, "red1") {
@@ -746,7 +757,7 @@ func TestPendingFlag(t *testing.T) {
 	if err := r.AddBlueAt("blue9", "red1", newPair(t), 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("z.example.test", "blue9", grant.ModeOpen, 80, 4); err != nil {
+	if err := r.AddName("z.example.test", "blue9", grant.AccessOpen, 80, 4); err != nil {
 		t.Fatal(err)
 	}
 	clearPending(t, r, "red1")
@@ -930,9 +941,9 @@ func TestErrorsDoNotRepeatInput(t *testing.T) {
 	p := newPair(t)
 	p.Authority = secret
 	errs = append(errs, r.AddBlueAt("b2", "red1", p, 1))
-	errs = append(errs, r.AddName(secret+"!.example.test", "blue1", grant.ModeOpen, 1, 1))
-	errs = append(errs, r.AddName("a."+secret+".example.test", "blue1", grant.ModeOpen, 1, 1))
-	errs = append(errs, r.AddName("a.example.test", secret, grant.ModeOpen, 1, 1))
+	errs = append(errs, r.AddName(secret+"!.example.test", "blue1", grant.AccessOpen, 1, 1))
+	errs = append(errs, r.AddName("a."+secret+".example.test", "blue1", grant.AccessOpen, 1, 1))
+	errs = append(errs, r.AddName("a.example.test", secret, grant.AccessOpen, 1, 1))
 	errs = append(errs, r.ActivateName(secret, 1), r.RemoveName(secret, 1), r.Release(secret, 1))
 	errs = append(errs, r.SetSigner(secret+"!", ecKey(t)), r.SetSigner("file", secret))
 	errs = append(errs, r.LogAction(1, secret+"\n"), r.RecordPush("red1", 1, Outcome(secret), "", nil))

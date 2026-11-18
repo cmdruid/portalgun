@@ -37,18 +37,18 @@ func TestAddRefusedAtMaxNames(t *testing.T) {
 	for i := 0; i < grant.MaxNames; i++ {
 		var err error
 		if i%2 == 0 {
-			err = r.AddName(fmt.Sprintf("s%d.example.test", i), "blue1", grant.ModeOpen, 3000+i, 10)
+			err = r.AddName(fmt.Sprintf("s%d.example.test", i), "blue1", grant.AccessOpen, 3000+i, 10)
 		} else {
-			err = r.AddFixed(fmt.Sprintf("f%d.apps.example.test", i), grant.ModeOpen, 3000+i, 10)
+			err = r.AddFixed(fmt.Sprintf("f%d.apps.example.test", i), grant.AccessOpen, 3000+i, 10)
 		}
 		if err != nil {
 			t.Fatalf("name %d: %v", i, err)
 		}
 	}
-	if err := r.AddName("extra.example.test", "blue1", grant.ModeOpen, 4000, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddName("extra.example.test", "blue1", grant.AccessOpen, 4000, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("AddName: %v", err)
 	}
-	if err := r.AddFixed("extra.apps.example.test", grant.ModeOpen, 4000, 10); !errors.Is(err, ErrInvalid) {
+	if err := r.AddFixed("extra.apps.example.test", grant.AccessOpen, 4000, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("AddFixed: %v", err)
 	}
 	for _, n := range []string{"extra.example.test", "extra.apps.example.test"} {
@@ -58,7 +58,7 @@ func TestAddRefusedAtMaxNames(t *testing.T) {
 	}
 	// Another machine is not affected.
 	addBlue(t, r, "blue2", "red1")
-	if err := r.AddName("other.example.test", "blue2", grant.ModeOpen, 4000, 10); err != nil {
+	if err := r.AddName("other.example.test", "blue2", grant.AccessOpen, 4000, 10); err != nil {
 		t.Fatalf("another machine: %v", err)
 	}
 }

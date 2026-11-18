@@ -46,11 +46,11 @@ func TestAddWildcardRules(t *testing.T) {
 	// Proves SPEC §8: a wildcard is registered once, whichever machine asks.
 	bad(ErrExists, wName, "blue2")
 	// Proves SPEC §8: a wildcard's label and a static name are never the same word, in either order.
-	if err := r.AddName("shop.example.test", "blue2", grant.ModeOpen, 8080, 10); err != nil {
+	if err := r.AddName("shop.example.test", "blue2", grant.AccessOpen, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
 	bad(ErrExists, "*.shop.example.test", "blue2")
-	if err := r.AddName("apps.example.test", "blue2", grant.ModeOpen, 8080, 10); !errors.Is(err, ErrExists) {
+	if err := r.AddName("apps.example.test", "blue2", grant.AccessOpen, 8080, 10); !errors.Is(err, ErrExists) {
 		t.Fatalf("static name with a wildcard's label: %v", err)
 	}
 	if got, err := r.WildcardFor("x.apps.example.test"); err != nil || got.Name != wName {
@@ -69,18 +69,18 @@ func TestAddWildcardRules(t *testing.T) {
 
 func TestAddFixedRules(t *testing.T) {
 	r := wildReg(t)
-	bad := func(name string, mode grant.Mode, port int, want error) {
+	bad := func(name string, mode grant.Access, port int, want error) {
 		t.Helper()
 		if err := r.AddFixed(name, mode, port, 10); !errors.Is(err, want) {
 			t.Fatalf("%q %d: got %v, want %v", name, port, err, want)
 		}
 	}
 	// Proves SPEC §8: a fixed name stands under a wildcard that is registered.
-	bad("x.apps.example.test", grant.ModeOpen, 8080, ErrInvalid)
+	bad("x.apps.example.test", grant.AccessOpen, 8080, ErrInvalid)
 	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddFixed("x.apps.example.test", grant.ModeLink, 8080, 10); err != nil {
+	if err := r.AddFixed("x.apps.example.test", grant.AccessRestricted, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
 	n, err := r.GetName("x.apps.example.test")
@@ -89,24 +89,24 @@ func TestAddFixedRules(t *testing.T) {
 		n.Dest != (Dest{Kind: DestPort, Value: "8080"}) || n.State != StatePending {
 		t.Fatalf("%+v %v", n, err)
 	}
-	bad("x.apps.example.test", grant.ModeOpen, 8081, ErrExists)
-	bad("a.b.apps.example.test", grant.ModeOpen, 8081, ErrInvalid)
-	bad("Y.apps.example.test", grant.ModeOpen, 8081, ErrInvalid)
+	bad("x.apps.example.test", grant.AccessOpen, 8081, ErrExists)
+	bad("a.b.apps.example.test", grant.AccessOpen, 8081, ErrInvalid)
+	bad("Y.apps.example.test", grant.AccessOpen, 8081, ErrInvalid)
 	bad("y.apps.example.test", "keys", 8081, ErrInvalid)
-	bad("y.apps.example.test", grant.ModeOpen, 0, ErrInvalid)
-	bad("y.other.example.test", grant.ModeOpen, 8081, ErrInvalid)
+	bad("y.apps.example.test", grant.AccessOpen, 0, ErrInvalid)
+	bad("y.other.example.test", grant.AccessOpen, 8081, ErrInvalid)
 	// Proves SPEC §8: names that are both open, or both not open, may share a port; an open name and a name that is not open may not.
-	if err := r.AddFixed("z.apps.example.test", grant.ModeLink, 8080, 10); err != nil {
+	if err := r.AddFixed("z.apps.example.test", grant.AccessRestricted, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 9000, 10); err != nil {
+	if err := r.AddName("shop.example.test", "blue1", grant.AccessOpen, 9000, 10); err != nil {
 		t.Fatal(err)
 	}
-	bad("w.apps.example.test", grant.ModeLink, 9000, ErrInvalid)
-	if err := r.AddName("shop2.example.test", "blue1", grant.ModeOpen, 8080, 10); !errors.Is(err, ErrInvalid) {
+	bad("w.apps.example.test", grant.AccessRestricted, 9000, ErrInvalid)
+	if err := r.AddName("shop2.example.test", "blue1", grant.AccessOpen, 8080, 10); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("static onto a fixed name's port: %v", err)
 	}
-	if err := r.AddName("shop3.example.test", "blue1", grant.ModeLink, 8080, 10); err != nil {
+	if err := r.AddName("shop3.example.test", "blue1", grant.AccessRestricted, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
 	// Proves SPEC §8: a fixed name cannot be activated alone.
@@ -122,7 +122,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddFixed("x.apps.example.test", grant.ModeOpen, 8080, 10); err != nil {
+	if err := r.AddFixed("x.apps.example.test", grant.AccessOpen, 8080, 10); err != nil {
 		t.Fatal(err)
 	}
 	clearPending(t, r, "red1")
@@ -145,7 +145,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	}
 	clearPending(t, r, "red1")
 	// A fixed name added to an active wildcard is active at once.
-	if err := r.AddFixed("y.apps.example.test", grant.ModeOpen, 8081, 21); err != nil {
+	if err := r.AddFixed("y.apps.example.test", grant.AccessOpen, 8081, 21); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := r.GetName("y.apps.example.test"); n.State != StateActive {
@@ -179,7 +179,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if err := r.AddWildcard(wName, "blue2", 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatalf("%v", err)
 	}
-	if err := r.AddName("apps.example.test", "blue2", grant.ModeOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
+	if err := r.AddName("apps.example.test", "blue2", grant.AccessOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatalf("a static name of the held label: %v", err)
 	}
 	if held, err := r.HeldBackFor(wName, "blue1"); err != nil || held {
@@ -218,17 +218,17 @@ func TestPendingWildcardRemovalLeavesNoHold(t *testing.T) {
 
 func TestFixedNameCheck(t *testing.T) {
 	// Proves SPEC §8: a fixed name's own values follow a name's rules.
-	if err := CheckFixed("x.apps.example.test", grant.ModeLink, 80); err != nil {
+	if err := CheckFixed("x.apps.example.test", grant.AccessRestricted, 80); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
 		name string
-		mode grant.Mode
+		mode grant.Access
 		port int
 	}{
-		{"X.apps.example.test", grant.ModeOpen, 80},
+		{"X.apps.example.test", grant.AccessOpen, 80},
 		{"x.apps.example.test", "keys", 80},
-		{"x.apps.example.test", grant.ModeOpen, 70000},
+		{"x.apps.example.test", grant.AccessOpen, 70000},
 	} {
 		if err := CheckFixed(c.name, c.mode, c.port); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: %v", c, err)

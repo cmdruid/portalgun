@@ -24,11 +24,11 @@ func WildcardLabel(name string) string {
 }
 
 // CheckFixed applies the rules of a fixed name's own values, which need no
-// zone and no wildcard: the name valid and in canonical form, the mode one of
-// the four, the port 1 to 65535. A mode that has key needs CheckFixedWith,
-// for its route.
-func CheckFixed(name string, mode grant.Mode, port int) error {
-	return CheckFixedWith(name, NameOptions{Mode: mode, Port: port})
+// zone and no wildcard: the name valid and in canonical form, the access
+// open or restricted, the port 1 to 65535. A route or a socket needs
+// CheckFixedWith.
+func CheckFixed(name string, access grant.Access, port int) error {
+	return CheckFixedWith(name, NameOptions{Access: access, Port: port})
 }
 
 // CheckFixedWith is CheckFixed for every option of a fixed name: see
@@ -120,7 +120,7 @@ func (t *tx) freeOfWildcard(name string, b Blue) error {
 
 // destFree applies the rule of one destination among the names of blue
 // machine blue, for a new static or fixed name with options o: an open name
-// never shares a destination with a name that is not open, whichever was
+// never shares a destination with a restricted one (O-9), whichever was
 // there first. A name's destination is the port or the socket it leads to,
 // compared by kind and value.
 func (t *tx) destFree(blue string, o NameOptions) error {
@@ -128,22 +128,23 @@ func (t *tx) destFree(blue string, o NameOptions) error {
 	if o.Socket != "" {
 		dk, dv = DestSocket, o.Socket
 	}
-	return t.scanAll(`SELECT mode FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?)`,
+	return t.scanAll(`SELECT access FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?)`,
 		[]any{blue, string(dk), dv, string(KindStatic), string(KindFixed)}, func(rs *sql.Rows) error {
-			var mode string
-			if err := rs.Scan(&mode); err != nil {
+			var access string
+			if err := rs.Scan(&access); err != nil {
 				return err
 			}
-			return CheckSharedDest(o.Mode, grant.Mode(mode))
+			return CheckSharedDest(o.Access, grant.Access(access))
 		})
 }
 
 // CheckSharedDest is the rule of two names of one machine that lead to one
-// destination: they are both open or both not open. It returns nil or
-// ErrInvalid wrapped with a fixed text. It is pure.
-func CheckSharedDest(modeA, modeB grant.Mode) error {
-	if (modeA == grant.ModeOpen) != (modeB == grant.ModeOpen) {
-		return invalid("an open name and a name that is not open cannot lead to one destination")
+// destination (SPEC §6, "Proposed for phase O", O-9): an open portal never
+// shares a destination with a restricted one. It returns nil or ErrInvalid
+// wrapped with a fixed text. It is pure.
+func CheckSharedDest(a, b grant.Access) error {
+	if a.Restricted() != b.Restricted() {
+		return invalid("an open portal and a restricted one cannot lead to one destination")
 	}
 	return nil
 }
@@ -215,15 +216,15 @@ func (r *Registry) AddWildcard(name, blue string, at int64) error {
 				return ErrHeldBack
 			}
 		}
-		return t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Mode: grant.ModeOpen,
+		return t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Access: grant.AccessOpen,
 			Dest: Dest{Kind: DestNone}, State: StatePending, Added: at})
 	})
 }
 
 // AddFixed registers a fixed name, "<label>.<wildcard label>.<zone>", under the
 // registered wildcard it stands under, leading to a port. See AddFixedWith.
-func (r *Registry) AddFixed(name string, mode grant.Mode, port int, at int64) error {
-	return r.AddFixedWith(name, NameOptions{Mode: mode, Port: port}, at)
+func (r *Registry) AddFixed(name string, access grant.Access, port int, at int64) error {
+	return r.AddFixedWith(name, NameOptions{Access: access, Port: port}, at)
 }
 
 // AddFixedWith registers a fixed name, "<label>.<wildcard label>.<zone>",
