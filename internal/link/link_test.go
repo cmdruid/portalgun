@@ -37,7 +37,7 @@ func secret(c byte) string { return strings.Repeat(string(c), SecretLen) }
 func at(n int) time.Time { return t0.Add(time.Duration(n) * time.Second) }
 
 // placeA is where the tests' link names lead.
-var placeA = Place{Mode: grant.ModeLink, Port: 8080}
+var placeA = Place{Access: grant.AccessRestricted, Port: 8080}
 
 // listed is a link as a grant would list it: first listed by grant 5,
 // expiring an hour after t0, with uses, sessions of ten minutes and an idle
@@ -532,7 +532,7 @@ func TestLookupAndTouch(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase N"): a grant accepted ends every
 // session whose name it no longer serves as a link name, whose name leads
-// elsewhere (another mode, port or socket), or whose link it no longer
+// elsewhere (another access, port or socket), or whose link it no longer
 // lists under the name; it keeps the others, and never forgets a use.
 func TestEndOthers(t *testing.T) {
 	a := mustName(t, "a.example.test")
@@ -545,9 +545,9 @@ func TestEndOthers(t *testing.T) {
 		{"same", map[names.Name]Served{a: keep}, false},
 		{"name gone", map[names.Name]Served{}, true},
 		{"link not listed", map[names.Name]Served{a: {Place: placeA, Links: map[ID]bool{ID(hexN(2)): true}}}, true},
-		{"mode changed", map[names.Name]Served{a: {Place: Place{Mode: grant.ModeLinkKey, Port: 8080}, Links: keep.Links}}, true},
-		{"port changed", map[names.Name]Served{a: {Place: Place{Mode: grant.ModeLink, Port: 8081}, Links: keep.Links}}, true},
-		{"socket in place of port", map[names.Name]Served{a: {Place: Place{Mode: grant.ModeLink, Socket: "/run/a/a.sock"}, Links: keep.Links}}, true},
+		{"access changed", map[names.Name]Served{a: {Place: Place{Access: grant.AccessOpen, Port: 8080}, Links: keep.Links}}, true},
+		{"port changed", map[names.Name]Served{a: {Place: Place{Access: grant.AccessRestricted, Port: 8081}, Links: keep.Links}}, true},
+		{"socket in place of port", map[names.Name]Served{a: {Place: Place{Access: grant.AccessRestricted, Socket: "/run/a/a.sock"}, Links: keep.Links}}, true},
 	}
 	for _, row := range rows {
 		s, r := NewStore(), newRand()
@@ -589,7 +589,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	ta, tb := token(t, 'a'), token(t, 'b')
 	_, ca := confirm(t, s, a, ta, listed(hexN(1), 2), t0, r)
 	sock := &Listed{ID: ID(hexN(2)), Since: 1, Expires: at(100).Unix(), Uses: 1, Session: time.Hour, Idle: time.Hour,
-		Payload: `a "quoted" <payload> & more`, Place: Place{Mode: grant.ModeLinkKey, Socket: "/run/b/b.sock"}}
+		Payload: `a "quoted" <payload> & more`, Place: Place{Access: grant.AccessRestricted, Socket: "/run/b/b.sock"}}
 	_, cb := confirm(t, s, b, tb, sock, t0, r)
 	data := encodeOf(t, s)
 	for _, secretText := range []string{ta.Reveal(), tb.Reveal(), ca, cb} {
@@ -694,8 +694,9 @@ func TestDecodeRefuses(t *testing.T) {
 		{"spaced", strings.Replace(good, `"version":3,`, `"version": 3,`, 1), ErrState},
 		{"payload escaped", strings.Replace(good, `"payload":"p"`, `"payload":"`+"\\"+`u0070"`, 1), ErrState},
 		{"payload control", strings.Replace(good, `"payload":"p"`, `"payload":"p\u0001"`, 1), ErrState},
-		{"mode open", strings.Replace(good, `"mode":"link"`, `"mode":"open"`, 1), ErrState},
-		{"mode key", strings.Replace(good, `"mode":"link"`, `"mode":"key"`, 1), ErrState},
+		{"access open", strings.Replace(good, `"access":"restricted"`, `"access":"open"`, 1), ErrState},
+		{"old access word", strings.Replace(good, `"access":"restricted"`, `"access":"link"`, 1), ErrState},
+		{"old field mode", strings.Replace(good, `"access":"restricted"`, `"mode":"link"`, 1), ErrState},
 		{"no destination", strings.Replace(good, `"port":8080,`, ``, 1), ErrState},
 		{"port and socket", strings.Replace(good, `"port":8080,`, `"port":8080,"socket":"/a/b",`, 1), ErrState},
 		{"socket not plain", strings.Replace(good, `"port":8080,`, `"socket":"/a/../b",`, 1), ErrState},

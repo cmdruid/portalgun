@@ -2,25 +2,28 @@ package grant
 
 import "testing"
 
-// Proves SPEC §6 ("Proposed for phase K": `mode` is one of four texts, and
-// no other spelling is valid): each mode's ways in, and that `key,link` and
-// other spellings are no mode.
-func TestModeWaysIn(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase O"): a portal is open or restricted,
+// spelled "open" and "restricted", and no other text is an access.
+func TestAccessWords(t *testing.T) {
 	for _, tc := range []struct {
-		m                           Mode
-		known, link, key, protected bool
+		a                 Access
+		known, restricted bool
 	}{
-		{ModeOpen, true, false, false, false},
-		{ModeLink, true, true, false, true},
-		{ModeKey, true, false, true, true},
-		{ModeLinkKey, true, true, true, true},
-		{"key,link", false, false, false, false},
-		{"link, key", false, false, false, false},
-		{"", false, false, false, false},
-		{"Link", false, false, false, false},
+		{AccessOpen, true, false},
+		{AccessRestricted, true, true},
+		{"link", false, false},
+		{"key", false, false},
+		{"link,key", false, false},
+		{"public", false, false},
+		{"Restricted", false, false},
+		{"restricted ", false, false},
+		{"", false, false},
 	} {
-		if tc.m.Known() != tc.known || tc.m.HasLink() != tc.link || tc.m.HasKey() != tc.key || tc.m.Protected() != tc.protected {
-			t.Errorf("%q: known %v link %v key %v protected %v", tc.m, tc.m.Known(), tc.m.HasLink(), tc.m.HasKey(), tc.m.Protected())
+		if tc.a.Known() != tc.known || tc.a.Restricted() != tc.restricted {
+			t.Errorf("%q: known %v restricted %v", tc.a, tc.a.Known(), tc.a.Restricted())
 		}
+	}
+	if AccessOpen != "open" || AccessRestricted != "restricted" {
+		t.Fatal("the wire values changed")
 	}
 }

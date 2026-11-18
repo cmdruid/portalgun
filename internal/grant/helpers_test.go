@@ -19,7 +19,7 @@ func allRules() []string {
 		ruleNil, rulePortal, ruleKey, ruleTunnel, ruleSerial,
 		ruleSigned, ruleExpires, ruleWildcard, ruleWildcardRsvd, ruleWildcardZone,
 		ruleEntriesNil, ruleKind, ruleStaticName, ruleStaticRsvd, ruleStaticWild,
-		ruleFixedNoWild, ruleFixedName, ruleMode, rulePort,
+		ruleFixedNoWild, ruleFixedName, ruleAccess, rulePort,
 		ruleNamesDup, ruleOrder,
 		ruleReportTime, ruleHeldSerial, ruleHeldHash, ruleCertsNil, ruleCertName,
 		ruleCertNumber, ruleCertError, ruleCertDup, ruleCertOrder, ruleRefusalWhat,
@@ -30,12 +30,12 @@ func allRules() []string {
 		ruleServedNil, ruleServedMany, ruleServedName, ruleServedDup,
 		ruleServedOrder, ruleServedDest, ruleServedPort, ruleServedSocket,
 		ruleTooManyNames, ruleDestOne, ruleSocketPath, ruleServedPath, ruleStateWord,
-		ruleRoute, ruleRoutePath, ruleRouteMethods, ruleRouteBody, ruleDoor,
+		ruleRoutePath, ruleRouteMethods, ruleRouteBody, ruleDoor,
 		ruleIssuerNoWild, ruleIssuerForm, ruleIssuerDoorsOnly,
 		ruleDoorOpen,
-		ruleCredentialsUntil, ruleCredentialsMany,
+		ruleCredentialsUntil,
 		ruleCredentialIDDup, ruleCredentialHashDup, ruleCredentialID, ruleCredentialHash,
-		ruleKeysPlace, ruleLinksPlace, ruleKeysMany, ruleLinksMany, ruleKeysOrder, ruleLinksOrder,
+		ruleKeysPlace, ruleLinksPlace, ruleKeysMany, ruleLinksGrant, ruleLinksMany, ruleKeysOrder, ruleLinksOrder,
 		ruleKeyExpires, rulePayload, ruleLinkSince, ruleLinkExpires, ruleLinkWindow,
 		ruleLinkUses, ruleLinkSession, ruleLinkIdle,
 	}
@@ -125,10 +125,10 @@ func validGrant(t testing.TB) *Grant {
 		CredentialsUntil: 2000,
 		Wildcard:         "w",
 		Entries: []Entry{
-			{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeLink, Port: 8080},
-			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
-			{Kind: KindFixed, Name: "b.w.example.test", Mode: ModeOpen, Port: 8081},
-			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3001},
+			{Kind: KindFixed, Name: "a.w.example.test", Access: AccessRestricted, Port: 8080},
+			{Kind: KindStatic, Name: "app.example.test", Access: AccessOpen, Port: 3000},
+			{Kind: KindFixed, Name: "b.w.example.test", Access: AccessOpen, Port: 8081},
+			{Kind: KindStatic, Name: "web.example.test", Access: AccessRestricted, Port: 3001},
 		},
 	}
 }
@@ -185,7 +185,7 @@ func backslashU(hex string) string { return string(rune(92)) + "u" + hex }
 // esc is a substring of the payload whose first letter may be escaped.
 func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][]byte {
 	p := string(valid)
-	const head = `{"format":3,`
+	const head = `{"format":4,`
 	if !strings.HasPrefix(p, head) {
 		panic("payload does not start with format")
 	}
@@ -197,13 +197,13 @@ func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][
 		"trailing newline":    []byte(p + "\n"),
 		"leading space":       []byte(" " + p),
 		"space after colon":   []byte(strings.Replace(p, `":`, `": `, 1)),
-		"swapped fields":      []byte("{" + second + `,"format":3` + tail),
-		"repeated same":       []byte(head + `"format":3,` + rest),
-		"repeated different":  []byte(`{"format":2,"format":3,` + rest),
+		"swapped fields":      []byte("{" + second + `,"format":4` + tail),
+		"repeated same":       []byte(head + `"format":4,` + rest),
+		"repeated different":  []byte(`{"format":2,"format":4,` + rest),
 		"unknown field":       []byte(head + `"zzz":1,` + rest),
 		"unicode escape":      []byte(escaped),
-		"number 3.0":          []byte(strings.Replace(p, `"format":3,`, `"format":3.0,`, 1)),
-		"number 3e0":          []byte(strings.Replace(p, `"format":3,`, `"format":3e0,`, 1)),
+		"number 3.0":          []byte(strings.Replace(p, `"format":4,`, `"format":4.0,`, 1)),
+		"number 3e0":          []byte(strings.Replace(p, `"format":4,`, `"format":4e0,`, 1)),
 		"second value":        []byte(p + p),
 		"second value spaced": []byte(p + " {}"),
 		"empty input":         {},
@@ -213,8 +213,8 @@ func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][
 		"number":              []byte("1"),
 		"deeply nested":       []byte(`{"format":` + strings.Repeat("[", 100000)),
 		"unterminated":        []byte(p[:len(p)-1]),
-		"overflowing number":  []byte(strings.Replace(p, `"format":3,`, `"format":99999999999999999999999,`, 1)),
-		"negative number":     []byte(strings.Replace(p, `"format":3,`, `"format":-3,`, 1)),
+		"overflowing number":  []byte(strings.Replace(p, `"format":4,`, `"format":99999999999999999999999,`, 1)),
+		"negative number":     []byte(strings.Replace(p, `"format":4,`, `"format":-3,`, 1)),
 		"capitalised field":   []byte(strings.Replace(p, `"format":`, `"Format":`, 1)),
 	}
 	if nullVariant != nil {

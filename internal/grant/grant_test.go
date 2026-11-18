@@ -87,11 +87,13 @@ func TestGrantValidateRefusals(t *testing.T) {
 	rows := []grantRow{
 		// Proves SPEC §10: format 0 is not a format this program reads.
 		{"format 0", func(g *Grant) { g.Format = 0 }, true, ""},
-		// Proves SPEC §6 ("Proposed for phase N"): a format before 3 is not one this program reads.
+		// Proves SPEC §6 ("Proposed for phase N"): a format before 4 is not one this program reads.
 		{"format 2", func(g *Grant) { g.Format = 2 }, true, ""},
 		{"format 1", func(g *Grant) { g.Format = 1 }, true, ""},
-		// Proves SPEC §6 ("Proposed for phase N"): a format after 3 is not one this program reads.
-		{"format 4", func(g *Grant) { g.Format = 4 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase N"): a format after 4 is not one this program reads.
+		{"format 5", func(g *Grant) { g.Format = 5 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase O"): format 3, which the build before was written in, is another version and is refused.
+		{"format 3", func(g *Grant) { g.Format = 3 }, true, ""},
 		// Proves SPEC §10: the machine is one label, so no dot.
 		{"machine with dot", func(g *Grant) { g.Portal = "a.b" }, false, rulePortal},
 		// Proves SPEC §10: the machine label has no capital letter.
@@ -155,9 +157,9 @@ func TestGrantValidateRefusals(t *testing.T) {
 		// Proves SPEC §10: a fixed name is not the wildcard's name itself.
 		{"fixed is wildcard zone", func(g *Grant) { g.Entries[0].Name = "w.example.test" }, false, ruleFixedName},
 		// Proves SPEC §10: a static entry's mode is open or link, not login.
-		{"mode login", func(g *Grant) { g.Entries[1].Mode = "login" }, false, ruleMode},
+		{"access login", func(g *Grant) { g.Entries[1].Access = "login" }, false, ruleAccess},
 		// Proves SPEC §10: a static entry has a mode.
-		{"mode empty", func(g *Grant) { g.Entries[1].Mode = "" }, false, ruleMode},
+		{"access empty", func(g *Grant) { g.Entries[1].Access = "" }, false, ruleAccess},
 		// Proves SPEC §6 ("Proposed for phase N"): an entry leads to exactly one of a port and a socket (port 0 is none).
 		{"port 0", func(g *Grant) { g.Entries[1].Port = 0 }, false, ruleDestOne},
 		// Proves SPEC §10: a port is at least 1.
@@ -281,7 +283,7 @@ func TestGrantSize(t *testing.T) {
 	g.Wildcard = ""
 	g.Entries = nil
 	for i := 0; i < 4000; i++ {
-		g.Entries = append(g.Entries, Entry{Kind: KindStatic, Name: fmt.Sprintf("s%05d.example.test", i), Mode: ModeOpen, Port: 80})
+		g.Entries = append(g.Entries, Entry{Kind: KindStatic, Name: fmt.Sprintf("s%05d.example.test", i), Access: AccessOpen, Port: 80})
 	}
 	// Proves SPEC §8 ("The most names a machine holds"): Marshal refuses
 	// more than MaxNames names, so no valid grant reaches MaxGrant.

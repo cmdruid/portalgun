@@ -37,9 +37,12 @@ import (
 const Protocol = "portalgun-tunnel/1"
 
 const (
-	// MaxMessage is the longest control message, in bytes. It leaves room
-	// for the envelope of a grant of the largest size.
-	MaxMessage = 400_000
+	// MaxMessage is the longest control message, in bytes (SPEC §6,
+	// "Proposed for phase O", O-11). It leaves room for the envelope of a
+	// grant of grant.MaxGrant bytes: base64 of 512,000 bytes is 682,667,
+	// and the envelope and the message add a few hundred
+	// (TestLargestGrantFitsAMessage).
+	MaxMessage = 720_000
 	// MaxAddressLine is the longest opening line of a browser stream,
 	// including its line feed.
 	MaxAddressLine = 64

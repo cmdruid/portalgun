@@ -58,9 +58,9 @@ func FuzzParseGrant(f *testing.F) {
 	}
 	seedFuzz(f, valid, "tunnel")
 	keyed := validGrant(f)
-	keyed.Entries[1] = Entry{Kind: KindStatic, Name: "app.example.test", Mode: ModeLinkKey, Socket: "/run/s-1/s-1.sock",
+	keyed.Entries[1] = Entry{Kind: KindStatic, Name: "app.example.test", Access: AccessRestricted, Socket: "/run/s-1/s-1.sock",
 		Route: &Route{Path: "/a/b", Methods: []string{"GET", "PUT"}, MaxBody: 99}}
-	keyed.Entries[2] = Entry{Kind: KindFixed, Name: "bbbbbbbbbbbbbbbbbbbbbbbbbb.w.example.test", Mode: ModeKey, Port: 8081,
+	keyed.Entries[2] = Entry{Kind: KindFixed, Name: "bbbbbbbbbbbbbbbbbbbbbbbbbb.w.example.test", Access: AccessRestricted, Port: 8081,
 		Route: &Route{Path: "/", Methods: []string{"POST"}}, Unlisted: true}
 	if p, err := keyed.Marshal(); err == nil {
 		f.Add(p)
@@ -100,21 +100,21 @@ func FuzzParseGrant(f *testing.F) {
 	// An unlisted portal of open mode is refused; the phase-M grant, and
 	// today's in the formats around it, are refused whole.
 	for _, mutate := range []func(g *Grant){
-		func(g *Grant) { g.Entries[2].Mode, g.Entries[2].Route = ModeOpen, nil },
+		func(g *Grant) { g.Entries[2].Access, g.Entries[2].Route = AccessOpen, nil },
 	} {
 		g := issuerGrant(f)
 		mutate(g)
 		f.Add(canonical(g))
 	}
 	f.Add(oldPayload(f, "grant-format1.json"))
-	for _, n := range []string{"1", "2", "4"} {
-		f.Add(bytes.Replace(valid, []byte(`{"format":3,`), []byte(`{"format":`+n+`,`), 1))
+	for _, n := range []string{"1", "2", "3", "5"} {
+		f.Add(bytes.Replace(valid, []byte(`{"format":4,`), []byte(`{"format":`+n+`,`), 1))
 	}
 	// Credentials (SPEC §6, "Proposed for phase N"): a grant that lists keys
 	// and links, and each of their refusals.
 	if p, err := credGrant(f).Marshal(); err == nil {
 		f.Add(p)
-		f.Add(bytes.Replace(p, []byte(`{"format":3,`), []byte(`{"format":2,`), 1))
+		f.Add(bytes.Replace(p, []byte(`{"format":4,`), []byte(`{"format":2,`), 1))
 	} else {
 		f.Fatal(err)
 	}
@@ -126,7 +126,9 @@ func FuzzParseGrant(f *testing.F) {
 		func(g *Grant) { g.Entries[1].Links[0].Since = g.Serial + 1 },
 		func(g *Grant) { g.Entries[1].Links[0].Expires = g.Signed + CredentialWindow + 1 },
 		func(g *Grant) { g.Entries[1].Links[0].Idle = g.Entries[1].Links[0].Session + 1 },
-		func(g *Grant) { g.Entries[0].Keys[0].Payload = strings.Repeat("\"", MaxPayload+1) },
+		func(g *Grant) { g.Entries[1].Links[0].Payload = strings.Repeat("\"", MaxPayload+1) },
+		func(g *Grant) { g.Entries[2].Links = []Link{} },
+		func(g *Grant) { g.Entries[1].Links = make([]Link, MaxLinksPerPortal+1) },
 		func(g *Grant) { g.Entries[2].Keys = []Key{} },
 		func(g *Grant) {
 			g.Entries[0].Keys[0], g.Entries[0].Keys[1] = g.Entries[0].Keys[1], g.Entries[0].Keys[0]
@@ -182,8 +184,8 @@ func FuzzParseReport(f *testing.F) {
 	}
 	seedFuzz(f, valid, "grant")
 	f.Add(oldPayload(f, "report-format1.json"))
-	for _, n := range []string{"1", "2", "4"} {
-		f.Add(bytes.Replace(valid, []byte(`{"format":3,`), []byte(`{"format":`+n+`,`), 1))
+	for _, n := range []string{"1", "2", "3", "5"} {
+		f.Add(bytes.Replace(valid, []byte(`{"format":4,`), []byte(`{"format":`+n+`,`), 1))
 	}
 	for _, mutate := range []func(r *Report){
 		func(r *Report) { r.Served = []Served{} },
@@ -230,11 +232,11 @@ func FuzzOpenPushed(f *testing.F) {
 	f.Add(good)
 	f.Add(fx.file(f))
 	f.Add(append(append([]byte(nil), good...), '\n'))
-	f.Add(bytes.Replace(good, []byte(`"format":3`), []byte(`"format":2`), 1))
-	f.Add(bytes.Replace(good, []byte(`"format":3`), []byte(`"format":4`), 1))
+	f.Add(bytes.Replace(good, []byte(`"format":4`), []byte(`"format":2`), 1))
+	f.Add(bytes.Replace(good, []byte(`"format":4`), []byte(`"format":5`), 1))
 	f.Add(oldPayload(f, "pushed-format1.json"))
 	f.Add(bytes.Replace(good, []byte(`"grants":[`), []byte(`"grants":null,"x":[`), 1))
-	f.Add([]byte(`{"format":3,"statement":null,"grants":[]}`))
+	f.Add([]byte(`{"format":4,"statement":null,"grants":[]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p, err := OpenPushed(data, fx.adminKey, fx.redKey)
 		if err != nil {

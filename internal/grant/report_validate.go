@@ -36,7 +36,7 @@ func (r *Report) validateLinks() error {
 	if r.Links == nil {
 		return invalid(ruleLinksNil)
 	}
-	if len(r.Links) > MaxCredentials {
+	if len(r.Links) > MaxLinks {
 		return invalid(ruleLinksReported)
 	}
 	for i, l := range r.Links {

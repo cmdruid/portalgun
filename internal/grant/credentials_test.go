@@ -20,9 +20,10 @@ const (
 	credExpires = credSigned + 30*24*3600
 )
 
-// credGrant is a valid grant that lists credentials: a key name
-// with two keys, a link name with two links, and a name with both ways in
-// holding one of each.
+// credGrant is a valid grant that lists credentials: a restricted portal
+// with a route and two keys (one minted), a restricted portal with a route
+// holding a key and a link, an open portal, and a restricted portal with two
+// links and no route.
 func credGrant(t testing.TB) *Grant {
 	t.Helper()
 	route := &Route{Path: "/hook", Methods: []string{"POST"}, MaxBody: 1024}
@@ -31,16 +32,16 @@ func credGrant(t testing.TB) *Grant {
 		Tunnel: "tunnel.example.test", Serial: 9, Signed: credSigned, Expires: credExpires,
 		CredentialsUntil: CredentialsUntil(credSigned, credExpires),
 		Entries: []Entry{
-			{Kind: KindStatic, Name: "api.example.test", Mode: ModeKey, Port: 3000, Route: route,
+			{Kind: KindStatic, Name: "api.example.test", Access: AccessRestricted, Port: 3000, Route: route,
 				Keys: []Key{
 					{ID: hexID(1), Hash: credHash(1)},
-					{ID: hexID(2), Hash: credHash(2), Expires: credSigned + 60, Payload: "tenant=7"},
+					{ID: hexID(2), Hash: credHash(2), Expires: credSigned + 60, Minted: true},
 				}},
-			{Kind: KindStatic, Name: "both.example.test", Mode: ModeLinkKey, Port: 3001, Route: route,
+			{Kind: KindStatic, Name: "both.example.test", Access: AccessRestricted, Port: 3001, Route: route,
 				Keys:  []Key{{ID: hexID(3), Hash: credHash(3)}},
 				Links: []Link{{ID: hexID(4), Hash: credHash(4), Since: 9, Expires: credSigned + 3600, Uses: 1, Session: 600, Idle: 60}}},
-			{Kind: KindStatic, Name: "open.example.test", Mode: ModeOpen, Port: 3002},
-			{Kind: KindStatic, Name: "web.example.test", Mode: ModeLink, Port: 3003,
+			{Kind: KindStatic, Name: "open.example.test", Access: AccessOpen, Port: 3002},
+			{Kind: KindStatic, Name: "web.example.test", Access: AccessRestricted, Port: 3003,
 				Links: []Link{
 					{ID: hexID(5), Hash: credHash(5), Since: 1, Expires: credSigned + CredentialWindow, Uses: 10, Session: MaxLinkSession, Idle: MaxLinkSession, Payload: "a"},
 					{ID: hexID(6), Hash: credHash(6), Since: 9, Expires: 1, Uses: 1, Session: 1, Idle: 1},
@@ -49,7 +50,8 @@ func credGrant(t testing.TB) *Grant {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a grant lists keys and links with
+// Proves SPEC §6 ("Proposed for phase O"): a grant lists keys (id, hash,
+// expires and minted, no payload: O-14, O-6) and links with
 // credentials_until, writes them in one spelling and reads them back.
 func TestCredentialsRoundTrip(t *testing.T) {
 	g := credGrant(t)
@@ -60,7 +62,7 @@ func TestCredentialsRoundTrip(t *testing.T) {
 	for _, s := range []string{
 		`"expires":3592000,"credentials_until":1604800,`,
 		`"keys":[{"id":"00000000000000000000000000000001","hash":"` + credHash(1) + `"},`,
-		`{"id":"00000000000000000000000000000002","hash":"` + credHash(2) + `","expires":1000060,"payload":"tenant=7"}]`,
+		`{"id":"00000000000000000000000000000002","hash":"` + credHash(2) + `","expires":1000060,"minted":true}]`,
 		`"links":[{"id":"00000000000000000000000000000004","hash":"` + credHash(4) + `","since":9,"expires":1003600,"uses":1,"session":600,"idle":60}]`,
 	} {
 		if !strings.Contains(string(p), s) {
@@ -92,8 +94,8 @@ func TestCredentialsUntilRule(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a payload is at most 128 bytes of
-// printable ASCII, not beginning or ending with a space.
+// Proves SPEC §6 ("Proposed for phase N"): a link's payload is at most 128
+// bytes of printable ASCII, not beginning or ending with a space.
 func TestValidPayload(t *testing.T) {
 	for p, want := range map[string]bool{
 		"":                             true,
@@ -117,25 +119,28 @@ func TestValidPayload(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): the limits of a grant's
-// credentials are inclusive: 16 keys and 16 links on one portal, a payload of
-// 128 bytes, a link expiring exactly seven days after the signing, since
-// equal to the serial, credentials_until at expires, and 300 in all.
+// Proves SPEC §6 ("Proposed for phase O"): the limits of a grant's
+// credentials are inclusive: 16 links on one portal, a payload of 128 bytes
+// on a link, a link expiring exactly seven days after the signing, since
+// equal to the serial, credentials_until at expires; 2,000 keys on one
+// portal, with no smaller number for a portal (O-11); and 2,000 keys and 300
+// links in one grant, counted apart.
 func TestCredentialsBoundariesAccepted(t *testing.T) {
 	g := credGrant(t)
 	g.Entries[1].Keys, g.Entries[1].Links = nil, nil
 	g.Entries[0].Keys = nil
-	for i := range MaxKeysPerPortal {
-		g.Entries[0].Keys = append(g.Entries[0].Keys, Key{ID: hexID(100 + i), Hash: credHash(100 + i), Payload: strings.Repeat("\"", MaxPayload)})
+	for i := range MaxKeys {
+		g.Entries[0].Keys = append(g.Entries[0].Keys, Key{ID: hexID(10_000 + i), Hash: credHash(10_000 + i), Minted: i%2 == 0})
 	}
 	g.Entries[3].Links = nil
 	for i := range MaxLinksPerPortal {
 		g.Entries[3].Links = append(g.Entries[3].Links, Link{ID: hexID(200 + i), Hash: credHash(200 + i), Since: g.Serial,
-			Expires: g.Signed + CredentialWindow, Uses: MaxLinkUses, Session: MaxLinkSession, Idle: MaxLinkSession})
+			Expires: g.Signed + CredentialWindow, Uses: MaxLinkUses, Session: MaxLinkSession, Idle: MaxLinkSession,
+			Payload: strings.Repeat("\"", MaxPayload)})
 	}
 	g.CredentialsUntil = g.Signed + CredentialWindow
 	if _, err := g.Marshal(); err != nil {
-		t.Fatalf("16 keys and 16 links: %v", err)
+		t.Fatalf("2,000 keys on one portal and 16 links: %v", err)
 	}
 	short := credGrant(t)
 	short.Expires = short.Signed + 3600
@@ -146,20 +151,34 @@ func TestCredentialsBoundariesAccepted(t *testing.T) {
 	if err := short.Validate(); err != nil {
 		t.Fatalf("credentials_until at expires: %v", err)
 	}
-	all := poolGrant(t, MaxCredentials)
+	all := poolGrant(t, MaxLinks)
+	all.Entries[0].Keys = nil
+	for i := range MaxKeys {
+		all.Entries[0].Keys = append(all.Entries[0].Keys, Key{ID: hexID(10_000 + i), Hash: credHash(10_000 + i)})
+	}
 	if err := all.Validate(); err != nil {
-		t.Fatalf("300 credentials: %v", err)
+		t.Fatalf("2,000 keys and 300 links: %v", err)
 	}
 }
 
-// poolGrant is a valid grant of MaxNames link names listing n links in
-// all, at most 16 on a name.
+// manyKeys returns n keys whose identifiers and hashes start at from,
+// ascending.
+func manyKeys(from, n int) []Key {
+	out := make([]Key, n)
+	for i := range out {
+		out[i] = Key{ID: hexID(from + i), Hash: credHash(from + i)}
+	}
+	return out
+}
+
+// poolGrant is a valid grant of MaxNames restricted names listing n links
+// in all, at most 16 on a name.
 func poolGrant(t testing.TB, n int) *Grant {
 	t.Helper()
 	g := credGrant(t)
 	g.Entries = nil
 	for i := range MaxNames {
-		e := Entry{Kind: KindStatic, Name: fmt.Sprintf("n%02d.example.test", i), Mode: ModeLink, Port: 3000 + i}
+		e := Entry{Kind: KindStatic, Name: fmt.Sprintf("n%02d.example.test", i), Access: AccessRestricted, Port: 3000 + i}
 		for j := 0; j < MaxLinksPerPortal && n > 0; j++ {
 			k := i*100 + j
 			e.Links = append(e.Links, Link{ID: hexID(k), Hash: credHash(k), Since: 1, Expires: g.Signed + 60, Uses: 1, Session: 60, Idle: 60})
@@ -197,22 +216,20 @@ func TestCredentialsRefusals(t *testing.T) {
 				g.Entries[i].Keys, g.Entries[i].Links = nil, nil
 			}
 		}, ruleCredentialsUntil},
-		// Proves SPEC §6 ("Proposed for phase N"): keys only on a name whose mode has key.
-		{"keys on a link name", func(g *Grant) { g.Entries[3].Keys = []Key{{ID: hexID(50), Hash: credHash(50)}} }, ruleKeysPlace},
-		// Proves SPEC §6 ("Proposed for phase N"): no credential on a public portal.
-		{"keys on a public portal", func(g *Grant) { g.Entries[2].Keys = []Key{{ID: hexID(50), Hash: credHash(50)}} }, ruleKeysPlace},
-		// Proves SPEC §6 ("Proposed for phase N"): links only on a name whose mode has link.
-		{"links on a key name", func(g *Grant) { g.Entries[0].Links = g.Entries[1].Links; g.Entries[1].Links = nil }, ruleLinksPlace},
-		// Proves SPEC §6 ("Proposed for phase N"): no link on a public portal.
-		{"links on a public portal", func(g *Grant) { g.Entries[2].Links = g.Entries[1].Links; g.Entries[1].Links = nil }, ruleLinksPlace},
+		// Proves SPEC §6 ("Proposed for phase O"): keys are allowed only on a restricted portal.
+		{"keys on an open portal", func(g *Grant) { g.Entries[2].Keys = []Key{{ID: hexID(50), Hash: credHash(50)}} }, ruleKeysPlace},
+		// Proves SPEC §6 ("Proposed for phase O"): links are allowed only on a restricted portal.
+		{"links on an open portal", func(g *Grant) { g.Entries[2].Links = g.Entries[1].Links; g.Entries[1].Links = nil }, ruleLinksPlace},
 		// Proves SPEC §6 ("Proposed for phase N"): an empty list is not an absent one.
-		{"empty keys on a public portal", func(g *Grant) { g.Entries[2].Keys = []Key{} }, ruleKeysPlace},
-		// Proves SPEC §6 ("Proposed for phase N"): a portal holds at most 16 keys.
-		{"17 keys", func(g *Grant) {
-			g.Entries[0].Keys = nil
-			for i := range MaxKeysPerPortal + 1 {
-				g.Entries[0].Keys = append(g.Entries[0].Keys, Key{ID: hexID(100 + i), Hash: credHash(100 + i)})
-			}
+		{"empty keys on an open portal", func(g *Grant) { g.Entries[2].Keys = []Key{} }, ruleKeysPlace},
+		// Proves SPEC §6 ("Proposed for phase O"): an empty list of links is not an absent one either.
+		{"empty links on an open portal", func(g *Grant) { g.Entries[2].Links = []Link{} }, ruleLinksPlace},
+		// Proves SPEC §6 ("Proposed for phase O"): a grant holds at most 2,000 keys, on one portal.
+		{"2001 keys on one portal", func(g *Grant) { g.Entries[0].Keys = manyKeys(10_000, MaxKeys+1) }, ruleKeysMany},
+		// Proves SPEC §6 ("Proposed for phase O"): a grant holds at most 2,000 keys, counted across portals.
+		{"2001 keys across portals", func(g *Grant) {
+			g.Entries[0].Keys = manyKeys(10_000, MaxKeys)
+			g.Entries[1].Keys = manyKeys(20_000, 1)
 		}, ruleKeysMany},
 		// Proves SPEC §6 ("Proposed for phase N"): a portal holds at most 16 links.
 		{"17 links", func(g *Grant) {
@@ -254,12 +271,12 @@ func TestCredentialsRefusals(t *testing.T) {
 		{"hash hex", func(g *Grant) { g.Entries[0].Keys[0].Hash = strings.Repeat("a", 64) }, ruleCredentialHash},
 		// Proves SPEC §6 ("Proposed for phase N"): a key's expires is 0 or at least 1.
 		{"key expires negative", func(g *Grant) { g.Entries[0].Keys[0].Expires = -1 }, ruleKeyExpires},
-		// Proves SPEC §6 ("Proposed for phase N"): a key's payload is at most 128 bytes.
-		{"key payload 129", func(g *Grant) { g.Entries[0].Keys[0].Payload = strings.Repeat("x", 129) }, rulePayload},
+		// Proves SPEC §6 ("Proposed for phase N"): a link's payload is at most 128 bytes.
+		{"link payload 129", func(g *Grant) { g.Entries[1].Links[0].Payload = strings.Repeat("x", 129) }, rulePayload},
 		// Proves SPEC §6 ("Proposed for phase N"): a link's payload is printable ASCII.
 		{"link payload control", func(g *Grant) { g.Entries[1].Links[0].Payload = "a\nb" }, rulePayload},
 		// Proves SPEC §6 ("Proposed for phase N"): a payload does not begin with a space.
-		{"payload leading space", func(g *Grant) { g.Entries[0].Keys[0].Payload = " a" }, rulePayload},
+		{"payload leading space", func(g *Grant) { g.Entries[3].Links[0].Payload = " a" }, rulePayload},
 		// Proves SPEC §6 ("Proposed for phase N"): since is at least 1.
 		{"since 0", func(g *Grant) { g.Entries[1].Links[0].Since = 0 }, ruleLinkSince},
 		// Proves SPEC §6 ("Proposed for phase N"): a link was first listed by this grant or an earlier one.
@@ -283,8 +300,8 @@ func TestCredentialsRefusals(t *testing.T) {
 		{"idle 0", func(g *Grant) { g.Entries[1].Links[0].Idle = 0 }, ruleLinkIdle},
 		// Proves SPEC §6 ("Proposed for phase N"): idle is at most the session.
 		{"idle past session", func(g *Grant) { g.Entries[1].Links[0].Idle = g.Entries[1].Links[0].Session + 1 }, ruleLinkIdle},
-		// Proves SPEC §6 ("Proposed for phase N"): a grant holds at most 300 keys and links.
-		{"301 credentials", func(g *Grant) { *g = *poolGrant(t, MaxCredentials+1) }, ruleCredentialsMany},
+		// Proves SPEC §6 ("Proposed for phase O"): a grant holds at most 300 links.
+		{"301 links", func(g *Grant) { *g = *poolGrant(t, MaxLinks+1) }, ruleLinksGrant},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -308,11 +325,12 @@ func strayBit(c byte) string {
 	return string(alphabet[(i&^3)|1])
 }
 
-// worstCredGrant is the largest grant the caps allow: MaxNames static
-// entries of every field at its largest (names of 253 bytes, socket paths of
-// 256, a route of 256 bytes with seven methods, numbers of 19 digits), and
-// MaxCredentials links, each at its largest, payloads of 128 '"' that
-// escape to 256 bytes.
+// worstCredGrant is the largest grant the caps allow (SPEC §6, "Proposed
+// for phase O", O-11): MaxNames unlisted entries of every field at its
+// largest (names of 253 bytes, socket paths of 256, a route of 256 bytes
+// with seven methods, numbers of 19 digits); MaxLinks links, each at its
+// largest, payloads of 128 '"' that escape to 256 bytes; and MaxKeys keys,
+// each at its largest: an expiry of 19 digits, minted.
 func worstCredGrant(t testing.TB) *Grant {
 	t.Helper()
 	g := worstGrant(t, MaxNames)
@@ -323,45 +341,54 @@ func worstCredGrant(t testing.TB) *Grant {
 	route := "/" + strings.Repeat("r", MaxRoutePath-1)
 	sock := "/" + strings.Repeat("s", 127) + "/" + strings.Repeat("s", MaxSocketPath-129)
 	payload := strings.Repeat("\"", MaxPayload)
-	left := MaxCredentials
+	links, keys := MaxLinks, MaxKeys
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		// Unlisted portals under the wildcard: names of 253 bytes as long as
 		// a static one's, and the "unlisted" field besides.
 		label := strings.Repeat("a", 24) + string(rune('a'+i/26)) + string(rune('a'+i%26))
 		e.Kind, e.Name, e.Unlisted = KindFixed, label+"."+worstWildcard()+"."+worstZone(), true
-		e.Mode, e.Port, e.Socket = ModeLinkKey, 0, sock
+		e.Access, e.Port, e.Socket = AccessRestricted, 0, sock
 		e.Route = &Route{Path: route, Methods: append([]string(nil), routeMethods...), MaxBody: MaxRouteBody}
-		for j := 0; j < MaxLinksPerPortal && left > 0; j++ {
-			k := i*100 + j
+		for j := 0; j < MaxLinksPerPortal && links > 0; j++ {
+			k := 1_000_000 + i*100 + j
 			e.Links = append(e.Links, Link{ID: hexID(k), Hash: credHash(k), Since: g.Serial, Expires: g.Signed + CredentialWindow,
 				Uses: MaxLinkUses, Session: MaxLinkSession, Idle: MaxLinkSession, Payload: payload})
-			left--
+			links--
 		}
+		for j := 0; j < MaxKeys/MaxNames && keys > 0; j++ {
+			k := 2_000_000 + i*1000 + j
+			e.Keys = append(e.Keys, Key{ID: hexID(k), Hash: credHash(k), Expires: 9_000_000_000_000_000_000, Minted: true})
+			keys--
+		}
+	}
+	if links != 0 || keys != 0 {
+		t.Fatalf("worst grant: %d links and %d keys left over", links, keys)
 	}
 	return g
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): the caps on names and
-// credentials alone keep every valid grant under its limit: the worst grant
-// they allow is at most 200,000 bytes, against MaxGrant of 256,000.
+// worstGrantBound is what TestWorstCredentialGrantFits holds the worst
+// grant to.
+const worstGrantBound = 480_000
+
+// Proves SPEC §6 ("Proposed for phase O"): the caps on names and
+// credentials alone keep every valid grant under its limit (O-11): the
+// worst grant they allow, 40 entries at their longest with 2,000 keys and
+// 300 links at their largest, is at most 480,000 bytes, against MaxGrant of
+// 512,000.
 func TestWorstCredentialGrantFits(t *testing.T) {
 	g := worstCredGrant(t)
 	p, err := g.Marshal()
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
-	t.Logf("worst grant with %d links: %d bytes", MaxCredentials, len(p))
-	if len(p) > 200_000 {
-		t.Fatalf("worst grant is %d bytes; more than 200,000", len(p))
+	t.Logf("worst grant with %d keys and %d links: %d bytes; a worst key %d bytes, a worst link %d",
+		MaxKeys, MaxLinks, len(p), len(canonical(g.Entries[0].Keys[0])), len(canonical(g.Entries[0].Links[0])))
+	if len(p) > worstGrantBound {
+		t.Fatalf("worst grant is %d bytes; more than %d", len(p), worstGrantBound)
 	}
 	if _, err := ParseGrant(p); err != nil {
 		t.Fatalf("ParseGrant: %v", err)
-	}
-	// A key is smaller than a link: keys in place of links cannot do worse.
-	worstKey := Key{ID: hexID(1), Hash: credHash(1), Expires: 9_000_000_000_000_000_000, Payload: strings.Repeat("\"", MaxPayload)}
-	worstLink := g.Entries[0].Links[0]
-	if len(canonical(worstKey)) >= len(canonical(worstLink)) {
-		t.Fatalf("a worst key (%d bytes) is not smaller than a worst link (%d bytes)", len(canonical(worstKey)), len(canonical(worstLink)))
 	}
 }

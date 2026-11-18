@@ -8,9 +8,9 @@ import (
 
 const doorLabel = "abcdefghijklmnopqrstuvwxyz"
 
-// keyEntry is a valid static key-mode entry with a socket.
+// keyEntry is a valid static restricted entry with a socket and a route.
 func keyEntry(name string) Entry {
-	return Entry{Kind: KindStatic, Name: name, Mode: ModeKey, Socket: "/run/app/app.sock",
+	return Entry{Kind: KindStatic, Name: name, Access: AccessRestricted, Socket: "/run/app/app.sock",
 		Route: &Route{Path: "/hook", Methods: []string{"GET", "POST"}, MaxBody: 1 << 20}}
 }
 
@@ -23,20 +23,26 @@ func grantWith(t testing.TB, es ...Entry) *Grant {
 	return g
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): every mode, with a port and with a
-// socket, is a valid entry, and the grant round-trips in one spelling.
-func TestGrantModesAndDestinationsAccepted(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase O"): each access, with a port and
+// with a socket, with a route and without one (O-10: the route is optional
+// on any portal), is a valid entry, and the grant round-trips in one
+// spelling.
+func TestGrantAccessesAndDestinationsAccepted(t *testing.T) {
 	var es []Entry
-	for i, mode := range []Mode{ModeOpen, ModeLink, ModeKey, ModeLinkKey} {
-		for j, socket := range []bool{false, true} {
-			e := Entry{Kind: KindStatic, Name: "m" + string(rune('a'+i)) + string(rune('a'+j)) + ".example.test", Mode: mode, Port: 9000 + i*2 + j}
-			if socket {
-				e.Port, e.Socket = 0, "/run/sock-"+string(rune('a'+i))
+	i := 0
+	for _, access := range []Access{AccessOpen, AccessRestricted} {
+		for _, socket := range []bool{false, true} {
+			for _, route := range []bool{false, true} {
+				e := Entry{Kind: KindStatic, Name: "m" + string(rune('a'+i)) + ".example.test", Access: access, Port: 9000 + i}
+				if socket {
+					e.Port, e.Socket = 0, "/run/sock-"+string(rune('a'+i))
+				}
+				if route {
+					e.Route = &Route{Path: "/", Methods: []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}, MaxBody: MaxRouteBody}
+				}
+				es = append(es, e)
+				i++
 			}
-			if mode.HasKey() {
-				e.Route = &Route{Path: "/", Methods: []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}, MaxBody: MaxRouteBody}
-			}
-			es = append(es, e)
 		}
 	}
 	g := grantWith(t, es...)
@@ -60,7 +66,7 @@ func TestGrantModesAndDestinationsAccepted(t *testing.T) {
 // routes and an unlisted portal round trips in one spelling.
 func TestGrantDoorAndEveryNewField(t *testing.T) {
 	door := keyEntry(doorLabel + ".w.example.test")
-	door.Kind, door.Unlisted, door.Mode = KindFixed, true, ModeLinkKey
+	door.Kind, door.Unlisted, door.Access = KindFixed, true, AccessRestricted
 	g := grantWith(t, door, keyEntry("kk.example.test"))
 	p, err := g.Marshal()
 	if err != nil {
@@ -92,10 +98,12 @@ func TestGrantKeyRefusals(t *testing.T) {
 		return nil
 	}
 	rows := []grantRow{
-		// Proves SPEC §6 ("Proposed for phase K"): a mode is one of open, link, key, link,key.
-		{"mode key,link", func(g *Grant) { at(g).Mode = "key,link" }, false, ruleMode},
-		// Proves SPEC §6 ("Proposed for phase K"): a mode has no spare space.
-		{"mode link, key", func(g *Grant) { at(g).Mode = "link, key" }, false, ruleMode},
+		// Proves SPEC §6 ("Proposed for phase O"): the old access word key is no access.
+		{"access key", func(g *Grant) { at(g).Access = "key" }, false, ruleAccess},
+		// Proves SPEC §6 ("Proposed for phase O"): the old access word link,key is no access.
+		{"access link,key", func(g *Grant) { at(g).Access = "link,key" }, false, ruleAccess},
+		// Proves SPEC §6 ("Proposed for phase O"): an access has no spare space.
+		{"access restricted with a space", func(g *Grant) { at(g).Access = "restricted " }, false, ruleAccess},
 		// Proves SPEC §6 ("Proposed for phase K"): an entry has a port or a socket, never both.
 		{"port and socket", func(g *Grant) { at(g).Port = 80 }, false, ruleDestOne},
 		// Proves SPEC §6 ("Proposed for phase K"): an entry has a port or a socket, never neither.
@@ -108,13 +116,6 @@ func TestGrantKeyRefusals(t *testing.T) {
 		{"socket trailing slash", func(g *Grant) { at(g).Socket = "/run/x/" }, false, ruleSocketPath},
 		// Proves SPEC §6 ("Proposed for phase N"): a socket's path is at most 256 bytes.
 		{"socket 257 bytes", func(g *Grant) { at(g).Socket = "/" + strings.Repeat("a/", 127) + "ab" }, false, ruleSocketPath},
-		// Proves SPEC §6 ("Proposed for phase K"): a key entry has a route.
-		{"key without route", func(g *Grant) { at(g).Route = nil }, false, ruleRoute},
-		// Proves SPEC §6 ("Proposed for phase K"): an entry with no key has no route.
-		{"link with route", func(g *Grant) {
-			e := at(g)
-			e.Mode = ModeLink
-		}, false, ruleRoute},
 		// Proves SPEC §6 ("Proposed for phase K"): a route's path is plain.
 		{"route path empty", func(g *Grant) { at(g).Route.Path = "" }, false, ruleRoutePath},
 		{"route path relative", func(g *Grant) { at(g).Route.Path = "hook" }, false, ruleRoutePath},
