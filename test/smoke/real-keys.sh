@@ -155,7 +155,7 @@ stop_unit() {
 # socket_is_there: the file exists, as a socket, on the private machine.
 socket_is_there() { jail "test -S $SOCKPATH" 2>/dev/null; }
 # path_word WORD: portalgun status says WORD for the socket's path.
-path_word() { portalgun status | grep -qF "serves $UNLISTED_NAME: socket $SOCKPATH, path $1"; }
+path_word() { portalgun status | grep -qF "serves $UNLISTED_NAME: restricted, socket $SOCKPATH, path $1"; }
 # echo_count: how many requests for /echo the service on the socket has had;
 # asked as root, which may open any socket.
 echo_count() {
@@ -385,7 +385,7 @@ code=$HTTP_CODE
 jail "chown $SERVICE_ACCOUNT $SOCKDIR"
 [ "$code" = 502 ] || fail "status $code with $SOCKDIR the bystander's, want 502"
 [ "$(echo_count)" = "$before" ] || fail "the service heard a request through a directory of another account"
-owner_word() { path_word "directory owner" || portalgun status | grep -qF "serves $UNLISTED_NAME: socket $SOCKPATH, path ok, last connection directory owner"; }
+owner_word() { path_word "directory owner" || portalgun status | grep -qF "serves $UNLISTED_NAME: restricted, socket $SOCKPATH, path ok, last connection directory owner"; }
 wait_for 120 "portalgun status saying directory owner" owner_word
 ok "502 with the directory the bystander's; the service heard nothing; status says directory owner"
 wait_for 60 "the key working again with the directory the owner's" works

@@ -305,7 +305,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 	testutil.Eventually(t, 40*time.Second, "status to show the portal's grant and its certificate", func() bool {
 		shown = must(0, "status")
 		return strings.Contains(shown, "private") && strings.Contains(shown, cmdName) && strings.Contains(shown, "the newest") &&
-			strings.Contains(shown, "serves "+cmdName+": port "+port)
+			strings.Contains(shown, "serves "+cmdName+": open, port "+port)
 	})
 	if strings.Contains(shown, "not the newest") {
 		t.Fatalf("the portal's newest report does not hold what the admin last signed:\n%s", shown)

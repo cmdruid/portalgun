@@ -233,8 +233,8 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	// Proves SPEC §6 ("Proposed for phase O"): `status` shows each unlisted portal and the port it leads to.
 	testutil.Eventually(t, 60*time.Second, "status to show both unlisted portals", func() bool {
 		_, out := run("status")
-		return strings.Contains(out, "serves "+wDoor+": port "+strconv.Itoa(wPort)) &&
-			strings.Contains(out, "serves "+xDoor+": port "+strconv.Itoa(xPort))
+		return strings.Contains(out, "serves "+wDoor+": restricted, port "+strconv.Itoa(wPort)) &&
+			strings.Contains(out, "serves "+xDoor+": restricted, port "+strconv.Itoa(xPort))
 	})
 
 	// Proves SPEC §6 ("Proposed for phase O"): closing x's portal leaves w's key opening w's portal.

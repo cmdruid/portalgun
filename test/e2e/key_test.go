@@ -495,7 +495,7 @@ func TestKeyEndToEnd(t *testing.T) {
 
 	// Proves SPEC §6 ("Proposed for phase N"): what the machine serves is read with `portalgun status`: the unlisted portal and its port.
 	testutil.Eventually(t, 60*time.Second, "status to show the unlisted portal and its port", func() bool {
-		return strings.Contains(must(0, "status"), "serves "+door+": port "+strconv.Itoa(svcPort))
+		return strings.Contains(must(0, "status"), "serves "+door+": restricted, port "+strconv.Itoa(svcPort))
 	})
 
 	// Proves SPEC §6 ("Proposed for phase O"): port 80 answers a request that carries an Authorization header 403 with no Location, whatever the name, and redirects one that does not.
@@ -637,7 +637,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	if sockSvc.count() != 0 {
 		t.Fatal("blue connected to a socket of its own account")
 	}
-	want := "machine private: serves " + sdoor + ": socket " + sockPath + ", path owned by portal-blue, last connection owned by portal-blue"
+	want := "machine private: serves " + sdoor + ": restricted, socket " + sockPath + ", path owned by portal-blue, last connection owned by portal-blue"
 	var status string
 	t.Cleanup(func() {
 		if t.Failed() {

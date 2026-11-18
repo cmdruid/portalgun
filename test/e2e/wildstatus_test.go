@@ -83,7 +83,9 @@ func TestWildcardStatusServesEndToEnd(t *testing.T) {
 	must("machine", "add", "private", "--gateway", "red1", "--pair", pair)
 
 	// Proves SPEC §8: the admin sees which names a machine serves and from where.
-	wantServes := "machine private: serves " + wnFixedOpen + ": port " + strconv.Itoa(fixedPort)
+	// The registry of this test holds no such name (the test signs the
+	// grant itself), so status has no state to show for it: "-".
+	wantServes := "machine private: serves " + wnFixedOpen + ": -, port " + strconv.Itoa(fixedPort)
 	testutil.Eventually(t, 30*time.Second, "status to show the fixed name served", func() bool {
 		_, out := portalgun("status")
 		return strings.Contains(out, wantServes)

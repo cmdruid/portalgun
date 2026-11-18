@@ -267,7 +267,7 @@ step "status shows what the machine serves"
 # Blue's report with its grant arrives within some seconds.
 shown=no
 for _ in $(seq 1 60); do
-	if portalgun status | grep -qF "serves $NAME: port $SERVICE_PORT"; then
+	if portalgun status | grep -qF "serves $NAME: open, port $SERVICE_PORT"; then
 		shown=yes
 		break
 	fi
@@ -489,7 +489,7 @@ printf '%s %s\n' "$SOCK_NAME" "$caa" >>"$RECORDS"
 portalgun verify "$SOCK_NAME" >/dev/null
 refused=no
 for _ in $(seq 1 60); do
-	if portalgun status | grep -qF "serves $SOCK_NAME: socket $SOCK_PATH, path owned by portal-blue"; then
+	if portalgun status | grep -qF "serves $SOCK_NAME: open, socket $SOCK_PATH, path owned by portal-blue"; then
 		refused=yes
 		break
 	fi
