@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -72,6 +74,15 @@ func (s *keyService) last(t *testing.T) keyHeard {
 	return s.heard[len(s.heard)-1]
 }
 
+// adminIn is adminSplit with standard input given.
+func adminIn(ctx context.Context, env admin.Env, stdin string, args ...string) (int, string, string) {
+	var out, errs bytes.Buffer
+	e := env
+	e.Stdin, e.Stdout, e.Stderr = strings.NewReader(stdin), &out, &errs
+	code := admin.Run(ctx, e, args)
+	return code, out.String(), errs.String()
+}
+
 // adminSplit runs the admin once with its standard output and standard error
 // apart, and returns the exit code and the two.
 func adminSplit(ctx context.Context, env admin.Env, args ...string) (int, string, string) {
@@ -82,14 +93,13 @@ func adminSplit(ctx context.Context, env admin.Env, args ...string) (int, string
 	return code, out.String(), errs.String()
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): a name of mode key on a Unix
-// socket, end to end, by commands alone. The admin adds a wildcard and a
-// unlisted portal with a route; the admin makes a key; the key opens the route
-// to the service on the socket and nothing else, every other request gets
-// the one fixed refusal and the service hears nothing of it; revoking one
-// key, and every key, ends them.
+// Proves SPEC §6 ("Proposed for phase O"): bearer keys on a restricted
+// unlisted portal with a route, end to end by commands alone. The admin adds
+// a wildcard and a restricted portal; `key generate` and `key add` list keys;
+// a key sent as a bearer token reaches the service on the route and nothing
+// else, every request without a good key gets the one 401 and the service
+// hears nothing of it; revoking one key, and every key, ends them.
 func TestKeyEndToEnd(t *testing.T) {
-	t.Skip("phase O: waits for O3")
 	if os.Getuid() == 0 {
 		t.Skip("the socket's owner must not be root")
 	}
@@ -204,8 +214,8 @@ func TestKeyEndToEnd(t *testing.T) {
 	dns.publish("keys.example.test", caa)
 	must(0, "verify", "*.keys.example.test")
 
-	// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal is made by `open` with no --name, the admin makes its label and prints its name on a line of its own.
-	out = must(0, "open", "private", strconv.Itoa(svcPort), "--key", "GET,POST:/api/v1/call", "--max-body", "1024")
+	// Proves SPEC §6 ("Proposed for phase O"): a portal made by `open` with no --name is unlisted and restricted, with a route, and its name is printed on a line of its own.
+	out = must(0, "open", "private", strconv.Itoa(svcPort), "--route", "GET,POST:/api/v1/call", "--max-body", "1024")
 	doorRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.keys\.example\.test)$`)
 	dm := doorRE.FindStringSubmatch(out)
 	if dm == nil {
@@ -238,11 +248,13 @@ func TestKeyEndToEnd(t *testing.T) {
 		resp.Body.Close()
 		return resp, string(b)
 	}
-	// A key name answers the fixed 404 to a request without a key: that is
+	bearer := func(token string) http.Header { return http.Header{"Authorization": {"Bearer " + token}} }
+	call := "https://" + door + "/api/v1/call"
+	// A restricted portal answers a request with no credential 401: that is
 	// how it shows it is served.
-	var fixed404 string
+	var fixed401 string
 	testutil.Eventually(t, 120*time.Second, door+" to be served", func() bool {
-		req, _ := http.NewRequest("GET", "https://"+door+"/", nil)
+		req, _ := http.NewRequest("GET", call, nil)
 		resp, err := browser.Do(req)
 		if err != nil {
 			browser.CloseIdleConnections()
@@ -250,60 +262,143 @@ func TestKeyEndToEnd(t *testing.T) {
 		}
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		fixed404 = string(b)
-		return resp.StatusCode == http.StatusNotFound
+		fixed401 = string(b)
+		return resp.StatusCode == http.StatusUnauthorized
 	})
-
-	// Proves SPEC §6 ("Proposed for phase K"): the admin makes a key with `key new`: the whole address, key included, is the one line on standard output, its identifier on standard error.
-	keyRE := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`)
-	idRE := regexp.MustCompile(`key ([0-9a-f]{32}) of `)
-	newKey := func(payload string) (key, id string) {
+	// refused401 is the whole of blue's refusal: the status, the challenge,
+	// the marker and the page; the service heard nothing.
+	refused401 := func(what string, resp *http.Response, body string, heardBefore int) {
 		t.Helper()
-		code, kout, kerr := adminSplit(ctx, env, "key", "new", door, "--payload", payload)
-		km, im := keyRE.FindStringSubmatch(kout), idRE.FindStringSubmatch(kerr)
-		if code != 0 || km == nil || im == nil {
-			t.Fatalf("key new: exit %d, stdout %q, stderr %q", code, kout, kerr)
+		if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != "Bearer" ||
+			len(resp.Header.Values("WWW-Authenticate")) != 1 || resp.Header.Get("X-Portalgun-Answer") != "session-required" || body != fixed401 {
+			t.Errorf("%s: %d, WWW-Authenticate %q, answer %q, body %q (want the 401 %q)", what, resp.StatusCode,
+				resp.Header.Values("WWW-Authenticate"), resp.Header.Get("X-Portalgun-Answer"), body, fixed401)
 		}
-		// The gateway holds the grant; blue receives it a little later.
-		testutil.Eventually(t, 60*time.Second, "blue to serve the new key", func() bool {
-			resp, _ := get("GET", "https://"+door+"/"+km[1]+"/api/v1/call", nil, "")
+		if svc.count() != heardBefore {
+			t.Errorf("%s: the service heard it", what)
+		}
+	}
+	// Proves SPEC §6 ("Proposed for phase O"): a request with no credential on a restricted portal gets 401 with `WWW-Authenticate: Bearer`, and the service hears nothing.
+	{
+		before := svc.count()
+		resp, body := get("GET", call, nil, "")
+		refused401("no credential", resp, body, before)
+	}
+	// servedWith waits until blue serves a token on the route.
+	servedWith := func(what, token string) {
+		t.Helper()
+		testutil.Eventually(t, 60*time.Second, "blue to serve "+what, func() bool {
+			resp, _ := get("GET", call, bearer(token), "")
 			return resp.StatusCode == http.StatusOK
 		})
-		return km[1], im[1]
-	}
-	key, keyID := newKey("tenant-7")
-	// Proves SPEC §6 ("Proposed for phase K"): `key list` shows the key by its identifier and never its text.
-	code, lout, lerr := adminSplit(ctx, env, "key", "list", door)
-	if code != 0 || strings.Count(lout, "\n") != 1 || !strings.Contains(lout, keyID) || strings.Contains(lout, key) || strings.Contains(lerr, key) {
-		t.Fatalf("key list: exit %d, %q, %q", code, lout, lerr)
 	}
 
-	// Proves SPEC §6 ("Proposed for phase K"): with the key the request reaches the service with the route's path and the query, blue's two headers and no forged one, no Referer, and the answer carries Referrer-Policy: no-referrer; the service never receives the key.
-	before := svc.count()
-	resp, body := get("GET", "https://"+door+"/"+key+"/api/v1/call?x=1", http.Header{
-		"Referer": {"https://elsewhere.example.test/" + key + "/"}, "X-Portalgun-Key": {"forged"}}, "")
-	if resp.StatusCode != http.StatusOK || body != "service on a socket" {
-		t.Fatalf("with the key: %d %q", resp.StatusCode, body)
+	tokenRE := regexp.MustCompile(`^([A-Za-z0-9_-]{43})\n$`)
+	idLineRE := regexp.MustCompile(`(?m)^key ([0-9a-f]{32}) of \S+ expires (\S+)$`)
+	// Proves SPEC §6 ("Proposed for phase O"): `key generate` prints the token alone on standard output and the identifier, expiry and warnings on standard error.
+	generate := func(args ...string) (token, id, expires string) {
+		t.Helper()
+		code, kout, kerr := adminSplit(ctx, env, append([]string{"key", "generate", door}, args...)...)
+		tm, im := tokenRE.FindStringSubmatch(kout), idLineRE.FindStringSubmatch(kerr)
+		if code != 0 || tm == nil || im == nil || !strings.Contains(kerr, "Authorization: Bearer") || strings.Contains(kerr, tm[1]) {
+			t.Fatalf("key generate: exit %d, stdout %q, stderr %q", code, kout, kerr)
+		}
+		servedWith("the generated key", tm[1])
+		return tm[1], im[1], im[2]
 	}
-	if resp.Header.Get("Referrer-Policy") != "no-referrer" {
-		t.Fatalf("Referrer-Policy is %q", resp.Header.Get("Referrer-Policy"))
+	genKey, genID, genExpires := generate()
+	// Proves SPEC §6 ("Proposed for phase O"): a generated key expires 90 days after the command by default.
+	if exp, err := time.Parse(time.RFC3339, genExpires); err != nil || exp.Sub(time.Now().Add(90*24*time.Hour)).Abs() > 10*time.Minute {
+		t.Fatalf("the generated key's expiry is %q, want 90 days from now (%v)", genExpires, err)
+	}
+
+	// Proves SPEC §6 ("Proposed for phase O"): `key add` reads a key from a 0600 file and prints the identifier alone on standard output, saying on standard error that a key must be random; the key is never in its output.
+	appKey := func() string {
+		b := make([]byte, 33)
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		return "app-" + base64.RawURLEncoding.EncodeToString(b)
+	}
+	idOnlyRE := regexp.MustCompile(`^([0-9a-f]{32})\n$`)
+	keyFile := filepath.Join(tmp, "app.key")
+	fileKey := appKey()
+	if err := os.WriteFile(keyFile, []byte(fileKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, aout, aerr := adminSplit(ctx, env, "key", "add", door, "--file", keyFile)
+	fm := idOnlyRE.FindStringSubmatch(aout)
+	if code != 0 || fm == nil || !strings.Contains(aerr, "must be random") || strings.Contains(aout+aerr, fileKey) {
+		t.Fatalf("key add --file: exit %d, stdout %q, stderr %q", code, aout, aerr)
+	}
+	fileID := fm[1]
+	servedWith("the key added from a file", fileKey)
+	// Proves SPEC §6 ("Proposed for phase O"): `key add` reads a key from standard input when it is not a terminal and prints the identifier alone.
+	stdinKey := appKey()
+	code, aout, aerr = adminIn(ctx, env, stdinKey+"\n", "key", "add", door)
+	sm := idOnlyRE.FindStringSubmatch(aout)
+	if code != 0 || sm == nil || strings.Contains(aout+aerr, stdinKey) {
+		t.Fatalf("key add from standard input: exit %d, stdout %q, stderr %q", code, aout, aerr)
+	}
+	stdinID := sm[1]
+	servedWith("the key added from standard input", stdinKey)
+	// Proves SPEC §6 ("Proposed for phase O"): a key already listed on the machine cannot be added again, and the refusal names its identifier and never the key.
+	if code, dout, derr := adminIn(ctx, env, fileKey+"\n", "key", "add", door); code == 0 || dout != "" ||
+		!strings.Contains(derr, "listed already, as key "+fileID) || strings.Contains(derr, fileKey) {
+		t.Fatalf("a key added twice: exit %d, stdout %q, stderr %q", code, dout, derr)
+	}
+
+	// Proves SPEC §6 ("Proposed for phase O"): `key list` shows each key by its identifier, its expiry and `generated` or `added`, and never its text.
+	code, lout, lerr := adminSplit(ctx, env, "key", "list", door)
+	listed := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(lout), "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			listed[f[0]] = f[len(f)-1]
+		}
+	}
+	if code != 0 || strings.Count(lout, "\n") != 3 || listed[genID] != "generated" || listed[fileID] != "added" || listed[stdinID] != "added" ||
+		!strings.Contains(lout, fileID+" made ") || !strings.Contains(lout, "expires never added") {
+		t.Fatalf("key list: exit %d, %q, %q", code, lout, lerr)
+	}
+	for _, k := range []string{genKey, fileKey, stdinKey} {
+		if strings.Contains(lout+lerr, k) {
+			t.Fatalf("key list shows a key: %q %q", lout, lerr)
+		}
+	}
+
+	// Proves SPEC §6 ("Proposed for phase O"): a request with a generated key as a bearer token reaches the service with the route's path and the query, X-Portalgun-Key set to the identifier (a forged one replaced) and no Authorization; no payload header; the key never reaches the service.
+	before := svc.count()
+	resp, body := get("GET", call+"?x=1", http.Header{"Authorization": {"Bearer " + genKey}, "X-Portalgun-Key": {"forged"},
+		"X-Portalgun-Payload": {"forged"}}, "")
+	if resp.StatusCode != http.StatusOK || body != "service on a socket" {
+		t.Fatalf("with the generated key: %d %q", resp.StatusCode, body)
 	}
 	got := svc.last(t)
 	if svc.count() != before+1 || got.method != "GET" || got.path != "/api/v1/call" || got.query != "x=1" ||
-		got.header.Get("X-Portalgun-Key") != keyID || len(got.header.Values("X-Portalgun-Key")) != 1 ||
-		got.header.Get("X-Portalgun-Payload") != "tenant-7" || got.header.Get("Referer") != "" {
+		got.header.Get("X-Portalgun-Key") != genID || len(got.header.Values("X-Portalgun-Key")) != 1 ||
+		len(got.header.Values("Authorization")) != 0 || len(got.header.Values("X-Portalgun-Payload")) != 0 {
 		t.Fatalf("the service heard %+v", got)
 	}
 	heardText := got.uri + got.host + string(got.body)
 	for k, v := range got.header {
 		heardText += k + strings.Join(v, ",")
 	}
-	if strings.Contains(heardText, key) || strings.Contains(heardText, "forged") {
+	if strings.Contains(heardText, genKey) || strings.Contains(heardText, "forged") {
 		t.Fatalf("the service heard the key or a forged header: %+v", got)
 	}
-	// A POST with a body.
+	// Proves SPEC §6 ("Proposed for phase O"): a request with a key added by `key add` reaches the service with `Authorization` unchanged and X-Portalgun-Key set to its identifier.
+	for _, c := range []struct{ key, id string }{{fileKey, fileID}, {stdinKey, stdinID}} {
+		before = svc.count()
+		resp, body = get("GET", call, http.Header{"Authorization": {"BeArEr  " + c.key}}, "")
+		got = svc.last(t)
+		if resp.StatusCode != http.StatusOK || svc.count() != before+1 || got.header.Get("Authorization") != "BeArEr  "+c.key ||
+			got.header.Get("X-Portalgun-Key") != c.id || len(got.header.Values("X-Portalgun-Payload")) != 0 {
+			t.Fatalf("with an added key: %d %q, the service heard %+v", resp.StatusCode, body, got)
+		}
+	}
+	// A POST with a body, with a bearer token.
 	before = svc.count()
-	resp, _ = get("POST", "https://"+door+"/"+key+"/api/v1/call", http.Header{"Content-Type": {"text/plain"}}, "0123456789")
+	resp, _ = get("POST", call, http.Header{"Content-Type": {"text/plain"}, "Authorization": {"Bearer " + genKey}}, "0123456789")
 	if got = svc.last(t); resp.StatusCode != http.StatusOK || svc.count() != before+1 || got.method != "POST" || string(got.body) != "0123456789" {
 		t.Fatalf("a POST with a body: %d, heard %+v", resp.StatusCode, got)
 	}
@@ -331,49 +426,67 @@ func TestKeyEndToEnd(t *testing.T) {
 	rawReq := func(method, target string, extra ...string) string {
 		return method + " " + target + " HTTP/1.1\r\nHost: " + door + "\r\nConnection: close\r\n" + strings.Join(extra, "") + "\r\n"
 	}
-	wrongKey := strings.Repeat("A", 43)
-	refusals := []struct {
+	auth := "Authorization: Bearer " + genKey + "\r\n"
+	wrongToken := strings.Repeat("A", 43)
+
+	// Proves SPEC §6 ("Proposed for phase O"): a request with a wrong token, a token with something after it, no token after the scheme, a token of the wrong length, `Basic`, two Authorization lines, a tab for the space, or the old form of the key in the path gets the 401 with `WWW-Authenticate: Bearer` and the service hears nothing; a POST with a wrong token gets 401, not 403.
+	credentialRefusals := []struct {
+		what   string
+		method string
+		target string
+		header http.Header
+		body   string
+	}{
+		{"a wrong token", "GET", call, bearer(wrongToken), ""},
+		{"a wrong token on a POST", "POST", call, http.Header{"Authorization": {"Bearer " + wrongToken}, "Content-Type": {"text/plain"}}, "abc"},
+		{"a token and something after it", "GET", call, http.Header{"Authorization": {"Bearer " + genKey + " x"}}, ""},
+		{"a scheme and no token", "GET", call, http.Header{"Authorization": {"Bearer"}}, ""},
+		{"a token too short", "GET", call, bearer("short"), ""},
+		{"Basic", "GET", call, http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+genKey))}}, ""},
+		{"a token with no scheme", "GET", call, http.Header{"Authorization": {genKey}}, ""},
+		{"two Authorization lines", "GET", call, http.Header{"Authorization": {"Bearer " + genKey, "Bearer " + genKey}}, ""},
+		{"a tab for the space", "GET", call, http.Header{"Authorization": {"Bearer\t" + genKey}}, ""},
+		{"the old form, a generated key in the path", "GET", "https://" + door + "/" + genKey + "/api/v1/call", nil, ""},
+		{"the old form, an added key in the path", "GET", "https://" + door + "/" + fileKey + "/api/v1/call", nil, ""},
+	}
+	for _, c := range credentialRefusals {
+		before = svc.count()
+		resp, body := get(c.method, c.target, c.header, c.body)
+		refused401(c.what, resp, body, before)
+	}
+	// Proves SPEC §6 ("Proposed for phase O"): without a credential every path and method on a restricted portal with a route gets the same 401: the route is not probed.
+	for _, c := range []struct{ method, path string }{{"GET", "/"}, {"GET", "/api/v1/other"}, {"DELETE", "/api/v1/call"}, {"POST", "/other"}} {
+		before = svc.count()
+		resp, body := get(c.method, "https://"+door+c.path, nil, "")
+		refused401(c.method+" "+c.path+" with no credential", resp, body, before)
+	}
+
+	// Proves SPEC §6 ("Proposed for phase O"): with a good key the route still binds: off its path, with another method, with an escaped letter, over its largest body, with an undeclared length or with an upgrade the request is refused after the credential, and the service hears nothing.
+	routeRefusals := []struct {
 		what   string
 		status int
 		do     func() (*http.Response, string)
 	}{
-		// Proves SPEC §6 ("Proposed for phase K"): [K-33] a request with no key gets the one fixed refusal.
-		{"no key", 404, func() (*http.Response, string) { return get("GET", "https://"+door+"/api/v1/call", nil, "") }},
-		// Proves SPEC §6 ("Proposed for phase K"): [K-26, K-33] a wrong key of the right form gets the fixed refusal.
-		{"a wrong key", 404, func() (*http.Response, string) {
-			return get("GET", "https://"+door+"/"+wrongKey+"/api/v1/call", nil, "")
-		}},
-		// Proves SPEC §6 ("Proposed for phase K"): [K-35] a route forwards nothing but its one path.
 		{"another path", 404, func() (*http.Response, string) {
-			return get("GET", "https://"+door+"/"+key+"/api/v1/other", nil, "")
+			return get("GET", "https://"+door+"/api/v1/other", bearer(genKey), "")
 		}},
-		// Proves SPEC §6 ("Proposed for phase K"): [K-35] a route forwards nothing but the methods it allows.
-		{"a method the route does not allow", 404, func() (*http.Response, string) {
-			return get("DELETE", "https://"+door+"/"+key+"/api/v1/call", nil, "")
-		}},
-		// Proves SPEC §6 ("Proposed for phase K"): [K-36] a path not in plainest form (an escaped letter) is refused, and compared as the client sent it.
-		{"an escaped letter in the path", 404, func() (*http.Response, string) { return raw(rawReq("GET", "/"+key+"/api/v1/c%61ll")) }},
-		// Proves SPEC §6 ("Proposed for phase K"): [K-27] a declared length over the route's largest is refused with 413 before a byte is read.
+		{"a method the route does not allow", 404, func() (*http.Response, string) { return get("DELETE", call, bearer(genKey), "") }},
+		{"an escaped letter in the path", 404, func() (*http.Response, string) { return raw(rawReq("GET", "/api/v1/c%61ll", auth)) }},
 		{"a body over the largest", 413, func() (*http.Response, string) {
-			return raw(rawReq("POST", "/"+key+"/api/v1/call", "Content-Length: 2000\r\n"))
+			return raw(rawReq("POST", "/api/v1/call", auth, "Content-Length: 2000\r\n"))
 		}},
-		// Proves SPEC §6 ("Proposed for phase K"): [K-27] a body whose length is not declared is refused with 411.
 		{"a chunked body", 411, func() (*http.Response, string) {
-			return raw(rawReq("POST", "/"+key+"/api/v1/call", "Transfer-Encoding: chunked\r\n") + "0\r\n\r\n")
+			return raw(rawReq("POST", "/api/v1/call", auth, "Transfer-Encoding: chunked\r\n") + "0\r\n\r\n")
 		}},
-		// Proves SPEC §6 ("Proposed for phase K"): [K-37] an upgrade on a key's request is refused unless the route allows it.
 		{"an upgrade", 404, func() (*http.Response, string) {
-			return raw(rawReq("GET", "/"+key+"/api/v1/call", "Upgrade: websocket\r\n", "Connection: Upgrade\r\n"))
+			return raw(rawReq("GET", "/api/v1/call", auth, "Upgrade: websocket\r\n", "Connection: Upgrade\r\n"))
 		}},
 	}
-	for _, r := range refusals {
+	for _, r := range routeRefusals {
 		before = svc.count()
 		resp, body := r.do()
 		if resp.StatusCode != r.status {
 			t.Errorf("%s: status %d, want %d (%q)", r.what, resp.StatusCode, r.status, body)
-		}
-		if r.status == 404 && body != fixed404 {
-			t.Errorf("%s: the refusal's text %q differs from the fixed %q", r.what, body, fixed404)
 		}
 		if svc.count() != before {
 			t.Errorf("%s: the service heard it", r.what)
@@ -385,50 +498,95 @@ func TestKeyEndToEnd(t *testing.T) {
 		return strings.Contains(must(0, "status"), "serves "+door+": port "+strconv.Itoa(svcPort))
 	})
 
-	// Proves SPEC §6 ("Proposed for phase K"): port 80 answers a key's address with 403 and no Location: the key is never redirected, never sent in clear.
+	// Proves SPEC §6 ("Proposed for phase O"): port 80 answers a request that carries an Authorization header 403 with no Location, whatever the name, and redirects one that does not.
 	{
-		req, _ := http.NewRequest("GET", "http://"+httpAddr+"/"+key+"/api/v1/call", nil)
+		plain := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		req, _ := http.NewRequest("GET", "http://"+httpAddr+"/api/v1/call", nil)
 		req.Host = door
-		resp, err := (&http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+		req.Header.Set("Authorization", "Bearer "+genKey)
+		resp, err := plain.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Location") != "" {
-			t.Fatalf("port 80: %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+			t.Fatalf("port 80 with Authorization: %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+		}
+		req, _ = http.NewRequest("GET", "http://"+httpAddr+"/api/v1/call", nil)
+		req.Host = door
+		resp, err = plain.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode < 300 || resp.StatusCode > 399 || !strings.HasPrefix(resp.Header.Get("Location"), "https://"+door) {
+			t.Fatalf("port 80 without Authorization: %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 
-	// Proves SPEC §6 ("Proposed for phase K"): `key revoke <portal> <id>` ends that key at once.
-	if code, rout, rerr := adminSplit(ctx, env, "key", "revoke", door, keyID); code != 0 || !strings.Contains(rout, "key "+keyID+" of "+door+" ends when the machine receives the grant") {
+	// Proves SPEC §6 ("Proposed for phase O"): `key revoke <portal> <id>` ends that key: once blue has the grant the key gets the 401 and the service hears nothing, and the portal's other keys are served.
+	if code, rout, rerr := adminSplit(ctx, env, "key", "revoke", door, genID); code != 0 || !strings.Contains(rout, "key "+genID+" of "+door+" ends when the machine receives the grant") {
 		t.Fatalf("key revoke: exit %d, %q, %q", code, rout, rerr)
 	}
+	// A still-valid key is served until the grant arrives: the count is
+	// taken once the key is refused.
 	testutil.Eventually(t, 60*time.Second, "blue to end the revoked key", func() bool {
-		resp, _ := get("GET", "https://"+door+"/"+key+"/api/v1/call", nil, "")
-		return resp.StatusCode == http.StatusNotFound
-	})
-
-	// Proves SPEC §6 ("Proposed for phase K"): [K-22] `portalgun revoke --keys` on the admin, pushed, ends every key of the name.
-	key2, _ := newKey("second")
-	if resp, _ := get("GET", "https://"+door+"/"+key2+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusOK {
-		t.Fatalf("the second key: %d", resp.StatusCode)
-	}
-	must(0, "revoke", door, "--keys")
-	// Until blue has the new grant the key is still good and its requests
-	// are served: the count is taken once the key is refused.
-	testutil.Eventually(t, 60*time.Second, "blue to end the second key by the new grant", func() bool {
-		resp, _ := get("GET", "https://"+door+"/"+key2+"/api/v1/call", nil, "")
-		return resp.StatusCode == http.StatusNotFound
+		resp, _ := get("GET", call, bearer(genKey), "")
+		return resp.StatusCode == http.StatusUnauthorized
 	})
 	before = svc.count()
-	if resp, _ := get("GET", "https://"+door+"/"+key2+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusNotFound || svc.count() != before {
-		t.Fatalf("an ended key: %d, and the service heard %d more requests", resp.StatusCode, svc.count()-before)
+	resp, body = get("GET", call, bearer(genKey), "")
+	refused401("the revoked key", resp, body, before)
+	if resp, _ := get("GET", call, bearer(fileKey), ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("another key after one was revoked: %d", resp.StatusCode)
+	}
+
+	// Proves SPEC §6 ("Proposed for phase O"): a key with a life of its own (`--ttl`) is served while it lives and refused once it has ended, with the 401 and the service hearing nothing; its expiry is the command's time plus the life.
+	{
+		start := time.Now()
+		code, kout, kerr := adminSplit(ctx, env, "key", "generate", door, "--ttl", "8s")
+		tm, im := tokenRE.FindStringSubmatch(kout), idLineRE.FindStringSubmatch(kerr)
+		if code != 0 || tm == nil || im == nil {
+			t.Fatalf("key generate --ttl 8s: exit %d, stdout %q, stderr %q", code, kout, kerr)
+		}
+		if exp, err := time.Parse(time.RFC3339, im[2]); err != nil || exp.Sub(start.Add(8*time.Second)).Abs() > 5*time.Second {
+			t.Fatalf("the expiry of a key of 8 seconds is %q (%v)", im[2], err)
+		}
+		served := false
+		testutil.Eventually(t, 60*time.Second, "the key of 8 seconds to end", func() bool {
+			resp, _ := get("GET", call, bearer(tm[1]), "")
+			switch resp.StatusCode {
+			case http.StatusOK:
+				served = true
+			case http.StatusUnauthorized:
+				return served
+			}
+			return false
+		})
+		if !served {
+			t.Fatal("the key of 8 seconds was never served before it ended")
+		}
+		before = svc.count()
+		resp, body = get("GET", call, bearer(tm[1]), "")
+		refused401("an expired key", resp, body, before)
+	}
+
+	// Proves SPEC §6 ("Proposed for phase O"): `portalgun revoke --keys` on the admin, pushed, ends every key of the portal, and `key list` is then empty.
+	must(0, "revoke", door, "--keys")
+	for _, k := range []string{fileKey, stdinKey} {
+		testutil.Eventually(t, 60*time.Second, "blue to end a key by the new grant", func() bool {
+			resp, _ := get("GET", call, bearer(k), "")
+			return resp.StatusCode == http.StatusUnauthorized
+		})
+		before = svc.count()
+		resp, body = get("GET", call, bearer(k), "")
+		refused401("an ended key", resp, body, before)
 	}
 	if code, lout, lerr := adminSplit(ctx, env, "key", "list", door); code != 0 || strings.TrimSpace(lout) != "" {
-		t.Fatalf("key list after revoke --all: exit %d, %q, %q", code, lout, lerr)
+		t.Fatalf("key list after revoke --keys: exit %d, %q, %q", code, lout, lerr)
 	}
-	// Proves AGENTS.md rule 2: blue's log holds neither key.
-	if l := blueLog.String(); strings.Contains(l, key) || strings.Contains(l, key2) {
+	// Proves AGENTS.md rule 2: blue's log holds no key.
+	if l := blueLog.String(); strings.Contains(l, genKey) || strings.Contains(l, fileKey) || strings.Contains(l, stdinKey) {
 		t.Fatal("blue's log holds a key")
 	}
 
@@ -446,12 +604,12 @@ func TestKeyEndToEnd(t *testing.T) {
 	ssrv := &http.Server{Handler: sockSvc}
 	go func() { _ = ssrv.Serve(sln) }()
 	t.Cleanup(func() { ssrv.Close() })
-	out = must(0, "open", "private", sockPath, "--key", "GET:/api/v1/call")
-	sm := doorRE.FindStringSubmatch(out)
-	if sm == nil {
+	out = must(0, "open", "private", sockPath, "--route", "GET:/api/v1/call")
+	skm := doorRE.FindStringSubmatch(out)
+	if skm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
 	}
-	sdoor := sm[1]
+	sdoor := skm[1]
 	testutil.Eventually(t, 60*time.Second, sdoor+" to be served", func() bool {
 		resp, err := browser.Get("https://" + sdoor + "/")
 		if err != nil {
@@ -459,19 +617,20 @@ func TestKeyEndToEnd(t *testing.T) {
 			return false
 		}
 		resp.Body.Close()
-		return resp.StatusCode == http.StatusNotFound
+		return resp.StatusCode == http.StatusUnauthorized
 	})
-	code, kout, kerr := adminSplit(ctx, env, "key", "new", sdoor)
-	km := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`).FindStringSubmatch(kout)
+	code, kout, kerr := adminSplit(ctx, env, "key", "generate", sdoor)
+	km := tokenRE.FindStringSubmatch(kout)
 	if code != 0 || km == nil {
-		t.Fatalf("key new: exit %d, %q, %q", code, kout, kerr)
+		t.Fatalf("key generate: exit %d, %q, %q", code, kout, kerr)
 	}
+	sockCall := "https://" + sdoor + "/api/v1/call"
 	testutil.Eventually(t, 60*time.Second, "blue to refuse the socket of its own account", func() bool {
-		resp, _ := get("GET", "https://"+sdoor+"/"+km[1]+"/api/v1/call", nil, "")
+		resp, _ := get("GET", sockCall, bearer(km[1]), "")
 		return resp.StatusCode == http.StatusBadGateway
 	})
 	for range 2 {
-		if resp, body := get("GET", "https://"+sdoor+"/"+km[1]+"/api/v1/call", nil, ""); resp.StatusCode != http.StatusBadGateway {
+		if resp, body := get("GET", sockCall, bearer(km[1]), ""); resp.StatusCode != http.StatusBadGateway {
 			t.Fatalf("a socket of blue's own: %d %q", resp.StatusCode, body)
 		}
 	}

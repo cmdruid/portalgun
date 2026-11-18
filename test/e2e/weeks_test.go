@@ -167,7 +167,7 @@ func TestWeeksEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", pair)
-	out = must(0, "open", "--name", "weeks", "private", port, "--public")
+	out = must(0, "open", "--name", "weeks", "private", port, "--open")
 	var caaValue string
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, name+". CAA 0 issue ") {

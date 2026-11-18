@@ -22,13 +22,12 @@ import (
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// Proves SPEC §6 ("Proposed for phase N"): two unlisted portals under one
-// wildcard, each leading to a port of its own, end to end by commands: each
-// is served with its own keys and refuses the other's, `status` shows what
-// the machine serves, and closing one leaves the other's key working. Keys
-// are made without waiting for any report of the machine.
+// Proves SPEC §6 ("Proposed for phase O"): two unlisted restricted portals
+// under one wildcard, each leading to a port of its own, end to end by
+// commands: each is served with its own keys and refuses the other's, `status`
+// shows what the machine serves, and closing one leaves the other's key
+// working. Keys are made without waiting for any report of the machine.
 func TestUnlistedPortalsEndToEnd(t *testing.T) {
-	t.Skip("phase O: waits for O3")
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
@@ -138,7 +137,7 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	const route = "GET,POST:/api/v1/call"
 
 	// w's unlisted portal.
-	out = must(0, "open", "private", strconv.Itoa(wPort), "--key", route, "--max-body", "1024")
+	out = must(0, "open", "private", strconv.Itoa(wPort), "--route", route, "--max-body", "1024")
 	dm := doorRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
@@ -148,113 +147,108 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	browser := (&world{t: t}).browser()
 	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	defer browser.CloseIdleConnections()
-	get := func(target string) (int, string) {
+	// getWith makes a request with a bearer token (none if empty) to a
+	// portal's route and returns the status and the page; a failed
+	// connection is -1.
+	getWith := func(door, token string) (int, string) {
 		t.Helper()
-		resp, err := browser.Get(target)
+		req, _ := http.NewRequest("GET", "https://"+door+"/api/v1/call", nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := browser.Do(req)
 		if err != nil {
-			t.Fatalf("GET: %v", err)
+			browser.CloseIdleConnections()
+			return -1, ""
 		}
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		return resp.StatusCode, string(b)
 	}
-	servedAs404 := func(door string) string {
+	// servedAs401 waits until the portal is served, which a restricted
+	// portal shows by answering a request with no credential 401, and
+	// returns the page.
+	servedAs401 := func(door string) string {
 		t.Helper()
 		var fixed string
 		testutil.Eventually(t, 120*time.Second, door+" to be served", func() bool {
-			resp, err := browser.Get("https://" + door + "/")
-			if err != nil {
-				browser.CloseIdleConnections()
-				return false
-			}
-			b, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			fixed = string(b)
-			return resp.StatusCode == http.StatusNotFound
+			status, body := getWith(door, "")
+			fixed = body
+			return status == http.StatusUnauthorized
 		})
 		return fixed
 	}
-	fixed404 := servedAs404(wDoor)
+	fixed401 := servedAs401(wDoor)
 
-	keyRE := regexp.MustCompile(`^https://[^/]+/([A-Za-z0-9_-]{43})/api/v1/call\n$`)
+	tokenRE := regexp.MustCompile(`^([A-Za-z0-9_-]{43})\n$`)
 	idRE := regexp.MustCompile(`key ([0-9a-f]{32}) of `)
 	// newKey makes a key on the admin host and waits until blue serves it.
 	newKey := func(door string) string {
 		t.Helper()
-		code, kout, kerr := adminSplit(ctx, env, "key", "new", door)
-		km := keyRE.FindStringSubmatch(kout)
+		code, kout, kerr := adminSplit(ctx, env, "key", "generate", door)
+		km := tokenRE.FindStringSubmatch(kout)
 		if code != 0 || km == nil || idRE.FindStringSubmatch(kerr) == nil {
-			t.Fatalf("key new %s: exit %d, stdout %q, stderr %q", door, code, kout, kerr)
+			t.Fatalf("key generate %s: exit %d, stdout %q, stderr %q", door, code, kout, kerr)
 		}
 		testutil.Eventually(t, 60*time.Second, "blue to serve the new key of "+door, func() bool {
-			resp, err := browser.Get("https://" + door + "/" + km[1] + "/api/v1/call")
-			if err != nil {
-				browser.CloseIdleConnections()
-				return false
-			}
-			resp.Body.Close()
-			return resp.StatusCode == http.StatusOK
+			status, _ := getWith(door, km[1])
+			return status == http.StatusOK
 		})
 		return km[1]
 	}
 
 	// x's unlisted portal.
-	xOpen := []string{"open", "private", strconv.Itoa(xPort), "--key", route, "--max-body", "1024"}
+	xOpen := []string{"open", "private", strconv.Itoa(xPort), "--route", route, "--max-body", "1024"}
 	out = must(0, xOpen...)
 	dm = doorRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
 	}
 	xDoor := dm[1]
-	if fixed := servedAs404(xDoor); fixed != fixed404 {
-		t.Fatalf("x's portal's refusal %q differs from w's %q", fixed, fixed404)
+	if fixed := servedAs401(xDoor); fixed != fixed401 {
+		t.Fatalf("x's portal's refusal %q differs from w's %q", fixed, fixed401)
 	}
 
-	// Proves SPEC §6 ("Proposed for phase N"): w's key opens w's portal.
+	// Proves SPEC §6 ("Proposed for phase O"): w's key opens w's portal.
 	wKey := newKey(wDoor)
-	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
+	if status, body := getWith(wDoor, wKey); status != http.StatusOK || body != "service on a socket" {
 		t.Fatalf("w's key on w's portal: %d %q", status, body)
 	}
 	xKey := newKey(xDoor)
-	// Proves SPEC §6 ("Proposed for phase N"): each unlisted portal is served with its own key and refuses the other's with the fixed refusal, and the other service hears nothing.
-	if status, body := get("https://" + xDoor + "/" + xKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" || xSvc.count() == 0 {
+	// Proves SPEC §6 ("Proposed for phase O"): each unlisted portal is served with its own key and refuses the other's with the 401 and `WWW-Authenticate: Bearer` refusal, and the other service hears nothing.
+	if status, body := getWith(xDoor, xKey); status != http.StatusOK || body != "service on a socket" || xSvc.count() == 0 {
 		t.Fatalf("x's key on x's portal: %d %q, x's service heard %d", status, body, xSvc.count())
 	}
 	wHeard, xHeard := wSvc.count(), xSvc.count()
-	if status, body := get("https://" + xDoor + "/" + wKey + "/api/v1/call"); status != http.StatusNotFound || body != fixed404 {
+	if status, body := getWith(xDoor, wKey); status != http.StatusUnauthorized || body != fixed401 {
 		t.Fatalf("w's key on x's portal: %d %q", status, body)
 	}
-	if status, body := get("https://" + wDoor + "/" + xKey + "/api/v1/call"); status != http.StatusNotFound || body != fixed404 {
+	if status, body := getWith(wDoor, xKey); status != http.StatusUnauthorized || body != fixed401 {
 		t.Fatalf("x's key on w's portal: %d %q", status, body)
 	}
 	if wSvc.count() != wHeard || xSvc.count() != xHeard {
 		t.Fatal("a service heard a request with the other portal's key")
 	}
 
-	// Proves SPEC §6 ("Proposed for phase N"): `status` shows each unlisted portal and the port it leads to.
+	// Proves SPEC §6 ("Proposed for phase O"): `status` shows each unlisted portal and the port it leads to.
 	testutil.Eventually(t, 60*time.Second, "status to show both unlisted portals", func() bool {
 		_, out := run("status")
 		return strings.Contains(out, "serves "+wDoor+": port "+strconv.Itoa(wPort)) &&
 			strings.Contains(out, "serves "+xDoor+": port "+strconv.Itoa(xPort))
 	})
 
-	// Proves SPEC §6 ("Proposed for phase N"): closing x's portal leaves w's key opening w's portal.
+	// Proves SPEC §6 ("Proposed for phase O"): closing x's portal leaves w's key opening w's portal.
 	must(0, "close", xDoor)
 	testutil.Eventually(t, 60*time.Second, "x's portal to be no longer served", func() bool {
-		resp, err := browser.Get("https://" + xDoor + "/" + xKey + "/api/v1/call")
-		if err != nil {
-			browser.CloseIdleConnections()
-			return true
-		}
-		resp.Body.Close()
-		return resp.StatusCode != http.StatusOK
+		status, _ := getWith(xDoor, xKey)
+		return status != http.StatusOK
 	})
-	if status, body := get("https://" + wDoor + "/" + wKey + "/api/v1/call"); status != http.StatusOK || body != "service on a socket" {
+	if status, body := getWith(wDoor, wKey); status != http.StatusOK || body != "service on a socket" {
 		t.Fatalf("w's key after x's portal closed: %d %q", status, body)
 	}
 	must(0, "revoke", wDoor, "--keys")
 	testutil.Eventually(t, 60*time.Second, "w's key to end", func() bool {
-		status, _ := get("https://" + wDoor + "/" + wKey + "/api/v1/call")
-		return status == http.StatusNotFound
+		status, _ := getWith(wDoor, wKey)
+		return status == http.StatusUnauthorized
 	})
 }

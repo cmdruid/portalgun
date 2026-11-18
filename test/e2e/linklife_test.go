@@ -120,7 +120,7 @@ func startLifeWorld(t *testing.T) *lifeWorld {
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
-	out = must(0, "open", "--name", "life", "private", port, "--link")
+	out = must(0, "open", "--name", "life", "private", port, "--restricted")
 	prefix, value := lifeName+". CAA 0 issue ", ""
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, prefix) {
@@ -182,15 +182,15 @@ func (l *lifeWorld) send(client *http.Client, method, path, body, cookie string)
 	return resp, string(b)
 }
 
-// newLink runs `link new` on the admin host with args, waits until blue
+// newLink runs `link generate` on the admin host with args, waits until blue
 // shows the link's page, and returns the link's token and identifier.
 func (l *lifeWorld) newLink(args ...string) (token, id string) {
 	l.t.Helper()
-	code, out, errs := l.admin(append([]string{"link", "new", lifeName}, args...)...)
+	code, out, errs := l.admin(append([]string{"link", "generate", lifeName}, args...)...)
 	m := regexp.MustCompile(`^https://` + regexp.QuoteMeta(lifeName) + `/\.portalgun/link\?t=([A-Za-z0-9_-]{43})\n$`).FindStringSubmatch(out)
 	idm := regexp.MustCompile(`(?m)^link ([0-9a-f]{32}) of \S+ expires \S+, uses \d+, sessions of \S+, idle \S+$`).FindStringSubmatch(errs)
 	if code != 0 || m == nil || idm == nil {
-		l.t.Fatalf("link new %q: exit %d, stdout %q, stderr %q", args, code, out, errs)
+		l.t.Fatalf("link generate %q: exit %d, stdout %q, stderr %q", args, code, out, errs)
 	}
 	// The gateway holds the grant; blue receives it a little later. Opening
 	// a link's page uses nothing.
@@ -446,12 +446,12 @@ func TestLinkLifeEndToEnd(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase N"): a payload that ends in a space is refused.
 		{[]string{"--payload", "ends in a space "}, lifeBadText},
 	} {
-		code, out, errs := l.admin(append([]string{"link", "new", lifeName}, c.args...)...)
+		code, out, errs := l.admin(append([]string{"link", "generate", lifeName}, c.args...)...)
 		if code != 2 || out != "" || errs != c.text {
-			t.Errorf("link new %q: exit %d, %q, %q", c.args, code, out, errs)
+			t.Errorf("link generate %q: exit %d, %q, %q", c.args, code, out, errs)
 		}
 	}
 	if after := l.list(); strings.Join(after, "\n") != strings.Join(before, "\n") {
-		t.Fatalf("a refused link new changed the listing: %q then %q", before, after)
+		t.Fatalf("a refused link generate changed the listing: %q then %q", before, after)
 	}
 }

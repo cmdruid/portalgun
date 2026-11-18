@@ -49,7 +49,7 @@ account, and asking for one". In part: §6's opening, "Making a link",
 "Protected names, keys and sockets", and §9's listings and rules L-1 to
 L-27; and §§4, 5, 7, 8, 10 and 11 wherever they speak of accounts,
 requests, the control socket, random names, generations or formats 1 and 2.
-Phase O (proposed 2026-11-18, not yet built) supersedes in turn phase N's
+Phase O (proposed 2026-11-18, built) supersedes in turn phase N's
 parts on keys, the four access words, the route and the cut-over, in §6
 "Open or restricted, and keys as bearer tokens" and the phase-O paragraph
 of §9.
@@ -3399,7 +3399,7 @@ portals, or two public ones, may share.
 
 ### Open or restricted, and keys as bearer tokens
 
-**Proposed for phase O (2026-11-18), not yet built.** It builds
+**Proposed for phase O (2026-11-18), built; not yet confirmed by the owner in this wording.** It builds
 `docs/proposals/auth.md` as the owner decided it on 2026-11-18, in three
 rounds of answers, after one independent review whose rules are numbered
 O-1 to O-16 there and cited here in brackets. The owner's last answers
@@ -4434,7 +4434,7 @@ limits only.
 
 ## 9. Commands (sketch)
 
-**Changes proposed for phase O (2026-11-18), not yet built** (§6, "Open
+**Changes proposed for phase O (2026-11-18), built** (§6, "Open
 or restricted, and keys as bearer tokens"). The listings below stay as
 phase N left them until it is built. The new forms:
 

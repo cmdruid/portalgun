@@ -138,7 +138,25 @@ SERVICE_PORT=$(freeport)
 mkdir "$WORK/www"
 KNOWN=hello.txt
 printf 'smoke service content\n' >"$WORK/www/$KNOWN"
-background service.log python3 -I -m http.server "$SERVICE_PORT" --bind 127.0.0.1 --directory "$WORK/www"
+# It writes the Authorization and X-Portalgun-Key headers of each request it
+# serves, one request to a line, to $WORK/service.heard.
+cat >"$WORK/service.py" <<'PY'
+import functools, http.server, sys
+
+port, directory, heard = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        with open(heard, "a") as f:
+            f.write("auth=%s key=%s\n" % (self.headers.get("Authorization", "-"), self.headers.get("X-Portalgun-Key", "-")))
+        super().do_GET()
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=directory)).serve_forever()
+PY
+: >"$WORK/service.heard"
+background service.log python3 -I "$WORK/service.py" "$SERVICE_PORT" "$WORK/www" "$WORK/service.heard"
 
 # What the operator's commands below use. On real machines these name the
 # real SSH program, a public resolver, the authority's staging directory
@@ -336,12 +354,34 @@ key_id=$(sed -n "s/^key \\([0-9a-f]\\{32\\}\\) of $KEY_NAME expires [0-9TZ:-]*\$
 grep -qxF "A program sends it in the header Authorization: Bearer <key>." "$WORK/key.err"
 if grep -qF "$key" "$WORK/key.err"; then false; fi
 portalgun key list "$KEY_NAME" | grep -q "^$key_id made .* expires .* generated\$"
-# O3: the generated key reaches the service as a bearer token, with its
-# Authorization removed, and a request without it gets 401 with
-# WWW-Authenticate: Bearer:
-#   curl ... -H "Authorization: Bearer $key" "https://$KEY_NAME/$KNOWN" -> the file
-#   curl ... "https://$KEY_NAME/$KNOWN"                                  -> 401
-ok "key generate printed the key alone and its identifier apart, and key list says generated"
+# The generated key reaches the service as a bearer token, with its
+# Authorization removed and X-Portalgun-Key set; a request without it gets
+# 401 with WWW-Authenticate: Bearer and the service hears nothing. Blue has
+# the grant a little after the command.
+keyfetch() { # TOKEN: the body on standard output, the response headers in $WORK/keyfetch.head
+	local auth=()
+	[ -z "$1" ] || auth=(-H "Authorization: Bearer $1")
+	curl --silent --max-time 5 --cacert "$AUTHORITY_ISSUER_ROOT" --dump-header "$WORK/keyfetch.head" \
+		--connect-to "$KEY_NAME:443:127.0.0.1:$TLS_PORT" "${auth[@]}" "https://$KEY_NAME/$KNOWN"
+}
+keyserved=no
+for _ in $(seq 1 60); do
+	if [ "$(keyfetch "$key" 2>/dev/null)" = "smoke service content" ]; then
+		keyserved=yes
+		break
+	fi
+	sleep 1
+done
+[ "$keyserved" = yes ] || { cat "$WORK/keyfetch.head" >&2; false; }
+[ "$(tail -n 1 "$WORK/service.heard")" = "auth=- key=$key_id" ]
+heard=$(wc -l <"$WORK/service.heard")
+keyfetch "" >/dev/null
+grep -q '^HTTP/[0-9.]* 401' "$WORK/keyfetch.head"
+grep -qi '^www-authenticate: Bearer' "$WORK/keyfetch.head"
+keyfetch "$(printf 'x%.0s' $(seq 1 43))" >/dev/null
+grep -q '^HTTP/[0-9.]* 401' "$WORK/keyfetch.head"
+[ "$(wc -l <"$WORK/service.heard")" -eq "$heard" ]
+ok "key generate printed the key alone and its identifier apart, key list says generated, the key is served as a bearer token without its Authorization and no token or a wrong one gets 401 with WWW-Authenticate: Bearer"
 
 step "key add, on the admin host"
 APP_KEY=$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')
@@ -356,8 +396,18 @@ stdin_id=$(printf '%s\n' "$APP_KEY2" | portalgun key add "$KEY_NAME" --ttl 10d 2
 portalgun key list "$KEY_NAME" | grep -q "^$added_id made .* expires never added\$"
 portalgun key list "$KEY_NAME" | grep -q "^$stdin_id made .* expires .*Z added\$"
 [ "$(portalgun key list "$KEY_NAME" | wc -l)" -eq 3 ]
-# O3: the added key reaches the service as a bearer token, and the service
-# receives its Authorization unchanged and X-Portalgun-Key: $added_id.
+# The added key reaches the service with its Authorization unchanged and
+# X-Portalgun-Key: $added_id.
+addedserved=no
+for _ in $(seq 1 60); do
+	if [ "$(keyfetch "$APP_KEY" 2>/dev/null)" = "smoke service content" ]; then
+		addedserved=yes
+		break
+	fi
+	sleep 1
+done
+[ "$addedserved" = yes ] || { cat "$WORK/keyfetch.head" >&2; false; }
+[ "$(tail -n 1 "$WORK/service.heard")" = "auth=Bearer $APP_KEY key=$added_id" ]
 ok "key add took the application's key from a file of mode 0600 and from standard input, and printed only its identifier"
 
 step "key add refusals"
@@ -396,8 +446,24 @@ step "key revoke"
 out=$(portalgun key revoke "$KEY_NAME" "$key_id")
 printf '%s\n' "$out" | grep -qxF "key $key_id of $KEY_NAME ends when the machine receives the grant"
 if portalgun key list "$KEY_NAME" | grep -qF "$key_id"; then false; fi
-# O3: the revoked key no longer reaches the service once the machine has the
-# grant.
+# The revoked key no longer reaches the service once the machine has the
+# grant: a key still valid is served until the grant arrives, so the service's
+# count is taken after the refusal.
+revoked=no
+for _ in $(seq 1 60); do
+	keyfetch "$key" >/dev/null 2>&1 || true
+	if grep -q '^HTTP/[0-9.]* 401' "$WORK/keyfetch.head"; then
+		revoked=yes
+		break
+	fi
+	sleep 1
+done
+[ "$revoked" = yes ]
+heard=$(wc -l <"$WORK/service.heard")
+keyfetch "$key" >/dev/null
+grep -q '^HTTP/[0-9.]* 401' "$WORK/keyfetch.head"
+[ "$(wc -l <"$WORK/service.heard")" -eq "$heard" ]
+[ "$(keyfetch "$APP_KEY")" = "smoke service content" ]
 portalgun key revoke "$KEY_NAME" --all >/dev/null
 [ -z "$(portalgun key list "$KEY_NAME")" ]
 portalgun close "$KEY_NAME" >/dev/null
