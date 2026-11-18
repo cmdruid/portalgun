@@ -647,11 +647,16 @@ func makeWildcardAccount(portalKey, caa, account string) (*pairing.WildcardAccou
 // configuration of another format than configFormat is ErrOtherVersion:
 // the directory is of another version of portalgun, and nothing in it is
 // read or changed. Any other file that LoadConfig would not accept as
-// current (decodeConfig, the one rule both apply) is ErrConfig. A directory that does not exist, or has no configFile (setup
-// has not run), passes: nil.
-func CheckVersion(path string) error {
+// current (decodeConfig, the one rule both apply) is ErrConfig. A directory
+// that does not exist, or has no configFile, has not been set up: with
+// setUp (`run`, `wildcard-issuer`, which need a configuration) it is
+// ErrNoConfig; without (`setup`, which makes one) it passes: nil.
+func CheckVersion(path string, setUp bool) error {
 	f, err := os.OpenFile(filepath.Join(path, configFile), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if errors.Is(err, fs.ErrNotExist) {
+		if setUp {
+			return ErrNoConfig
+		}
 		return nil
 	}
 	if err != nil {

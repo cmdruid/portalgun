@@ -92,6 +92,20 @@ That is before any other file in it is opened, created or removed: no links
 file is made, no certificate is read, no certificate authority is asked
 anything.
 Set the machine up again in a new state directory.
+.PP
+Every command but
+.B setup
+refuses a state directory that was never set up, which has no configuration,
+the same way and before anything in it is touched, with status 1 and one
+line on standard error:
+.IP
+portal\-blue: the state directory has no configuration; run setup
+.PP
+.B setup
+may run in a directory that holds other files, such as the key files copied
+into
+.BR keys/ ,
+and uses the keys it finds there.
 .TP
 .B setup \fIinvite\fB \-\-agree\-tos
 Makes the machine's keys and a certificate account, and prints the pairing

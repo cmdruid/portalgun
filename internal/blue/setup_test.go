@@ -416,9 +416,10 @@ func TestLoadConfigStrict(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase O"): the rule of a configuration's
 // format, read before anything else: format 2 passes; any other number is
 // another version; a file with no format, or not JSON, cannot be read; a
-// state directory with no configuration, or none at all, passes, to be set
-// up; a configuration that is not a regular file, or a symbolic link, cannot
-// be read; a configuration over the limit cannot be read.
+// state directory with no configuration, or none at all, passes for setup,
+// to be set up, and is not set up for any other command; a configuration
+// that is not a regular file, or a symbolic link, cannot be read; a
+// configuration over the limit cannot be read.
 func TestCheckVersion(t *testing.T) {
 	for _, tc := range []struct {
 		data string
@@ -440,14 +441,20 @@ func TestCheckVersion(t *testing.T) {
 		}
 	}
 	root := t.TempDir()
-	if err := CheckVersion(filepath.Join(root, "missing")); err != nil {
+	if err := CheckVersion(filepath.Join(root, "missing"), false); err != nil {
+		t.Fatalf("no directory, for setup: %v", err)
+	}
+	if err := CheckVersion(filepath.Join(root, "missing"), true); !errors.Is(err, ErrNoConfig) {
 		t.Fatalf("no directory: %v", err)
 	}
 	empty := filepath.Join(root, "empty")
 	if err := os.Mkdir(empty, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckVersion(empty); err != nil {
+	if err := CheckVersion(empty, false); err != nil {
+		t.Fatalf("no configuration, for setup: %v", err)
+	}
+	if err := CheckVersion(empty, true); !errors.Is(err, ErrNoConfig) {
 		t.Fatalf("no configuration: %v", err)
 	}
 	link := filepath.Join(root, "link")
@@ -461,14 +468,14 @@ func TestCheckVersion(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(link, configFile)); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckVersion(link); !errors.Is(err, ErrConfig) {
+	if err := CheckVersion(link, true); !errors.Is(err, ErrConfig) {
 		t.Fatalf("a symbolic link: %v", err)
 	}
 	dirConfig := filepath.Join(root, "dirconfig")
 	if err := os.MkdirAll(filepath.Join(dirConfig, configFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckVersion(dirConfig); !errors.Is(err, ErrConfig) {
+	if err := CheckVersion(dirConfig, true); !errors.Is(err, ErrConfig) {
 		t.Fatalf("a directory: %v", err)
 	}
 	large := filepath.Join(root, "large")
@@ -478,7 +485,7 @@ func TestCheckVersion(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(large, configFile), []byte(`{"format":2}`+strings.Repeat(" ", maxConfig)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckVersion(large); !errors.Is(err, ErrConfig) {
+	if err := CheckVersion(large, true); !errors.Is(err, ErrConfig) {
 		t.Fatalf("too large: %v", err)
 	}
 }
