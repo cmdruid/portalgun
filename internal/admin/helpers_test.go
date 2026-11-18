@@ -471,3 +471,24 @@ func (f *fixture) activeName(name, blue string) {
 	})
 	f.must(0, "verify", name)
 }
+
+// caaMatches reports whether rec is exactly the record a static name must
+// carry (SPEC §9): flag 0, tag issue, the authority as issuer, and exactly
+// the parameters accounturi=<account> and validationmethods=tls-alpn-01, in
+// either order.
+func caaMatches(rec CAARecord, authority, account string) bool {
+	return caaMatchesMethod(rec, authority, account, "tls-alpn-01")
+}
+
+// fullUsage is every command's full forms, as the man page's SYNOPSIS holds
+// them.
+func fullUsage() string {
+	var b strings.Builder
+	b.WriteString(globalUsage + "\n")
+	for _, c := range commandDocs() {
+		for _, f := range c.forms {
+			b.WriteString("  " + f + "\n")
+		}
+	}
+	return b.String()
+}

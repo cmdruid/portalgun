@@ -151,25 +151,6 @@ type Message struct {
 	Value    string          `json:"value,omitempty"`
 }
 
-// EncodeMessage returns m as it travels: JSON in one spelling, with the
-// fields in the order of the struct and no spare bytes. It refuses, with
-// ErrMessage, a message whose fields do not fit its type, an Envelope that is
-// not a single JSON object written without spare space, and a result longer
-// than MaxMessage. On the wire each message is preceded by its length as
-// four bytes, most significant first.
-func EncodeMessage(m Message) ([]byte, error) {
-	return encodeMessage(m)
-}
-
-// DecodeMessage reads what EncodeMessage writes. It refuses, with ErrMessage,
-// anything that EncodeMessage would not have written byte for byte: unknown
-// or repeated fields, other spellings, spare space, a wrong combination of
-// fields for the type, or more than MaxMessage bytes. It does not open the
-// envelope. It never panics.
-func DecodeMessage(b []byte) (Message, error) {
-	return decodeMessage(b)
-}
-
 // Red is red's end of a tunnel to one blue. Its methods are safe for
 // use by several goroutines.
 type Red struct {

@@ -13,9 +13,6 @@ type view struct {
 	idx *credIndex
 }
 
-// grantView is a view of g.
-func grantView(g *grant.Grant) view { return view{g: g, idx: indexOf(g)} }
-
 // currentView is what blue serves now.
 func (p *portal) currentView() view {
 	g := p.inForce()

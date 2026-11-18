@@ -16,14 +16,6 @@ const (
 	formsHelp   = "portal-blue help [<command>]"
 )
 
-// usageLine is the full forms of every command, one after the other: what
-// the man page's SYNOPSIS must hold. Its lines after the first are
-// indented as the first line's continuation.
-const usageLine = "usage: " + formsSetup + "\n" +
-	"       " + formsIssuer + "\n" +
-	"       " + formsRun + "\n" +
-	"       " + formsHelp
-
 // groupedUsage is what no command, an unknown command and `help` print: the
 // commands in groups, one line each, without flags.
 const groupedUsage = `usage: portal-blue <command> [...]

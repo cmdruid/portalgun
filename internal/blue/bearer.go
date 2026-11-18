@@ -147,16 +147,6 @@ func (a *keyAdmission) leave(name names.Name) {
 	}
 }
 
-// inFlight is how many requests by key for name are in flight.
-func (a *keyAdmission) inFlight(name names.Name) int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if s := a.names[name]; s != nil {
-		return s.inflight
-	}
-	return 0
-}
-
 // refused says whether a refusal of name over the limit is to be logged at
 // now (once every busyLogEvery while the name is full), and how many were
 // not logged before it.

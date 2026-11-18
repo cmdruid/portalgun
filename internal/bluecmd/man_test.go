@@ -229,3 +229,11 @@ func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 		}
 	}
 }
+
+// usageLine is the full forms of every command, one after the other: what
+// the man page's SYNOPSIS must hold. Its lines after the first are
+// indented as the first line's continuation.
+const usageLine = "usage: " + formsSetup + "\n" +
+	"       " + formsIssuer + "\n" +
+	"       " + formsRun + "\n" +
+	"       " + formsHelp

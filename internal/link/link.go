@@ -161,6 +161,7 @@ type Options struct {
 }
 
 // DefaultOptions returns the defaults, with no payload.
+// Only tests read it: the tests of blue and link, and test/e2e.
 func DefaultOptions() Options {
 	return Options{TTL: DefaultTTL, Uses: DefaultUses, Session: DefaultSession, Idle: DefaultIdle}
 }

@@ -999,3 +999,36 @@ func deadPort(t testing.TB) int {
 func isRemoteRefusal(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "remote error")
 }
+
+// inFlight is how many requests by key for name are in flight.
+func (a *keyAdmission) inFlight(name names.Name) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.names[name]; s != nil {
+		return s.inflight
+	}
+	return 0
+}
+
+// size is how many connections are recorded.
+func (b *browserConns) size() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.conns)
+}
+
+// grantView is a view of g.
+func grantView(g *grant.Grant) view { return view{g: g, idx: indexOf(g)} }
+
+// LoadKeys returns the public halves of the keys in dir, or ErrNoKeys.
+func LoadKeys(dir *state.Dir) (Keys, error) {
+	return loadKeys(dir)
+}
+
+func loadKeys(dir *state.Dir) (Keys, error) {
+	priv, err := loadPrivate(dir)
+	if err != nil {
+		return Keys{}, err
+	}
+	return priv.public()
+}

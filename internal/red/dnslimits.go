@@ -181,13 +181,6 @@ func (t *rateTable) allow(src netip.Prefix, now time.Duration) bool {
 	return !spent
 }
 
-// len returns how many sources the table holds.
-func (t *rateTable) len() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return len(t.of)
-}
-
 // answerBudget counts the full answers at a challenge name given over UDP to
 // all sources together, in windows of dnsRateWindow: at most per in each.
 // Over it a UDP question gets the truncated answer, so that the bytes red
@@ -261,11 +254,4 @@ func (g *tcpGate) leave(src netip.Prefix) {
 	defer g.mu.Unlock()
 	g.n--
 	dec(g.src, src)
-}
-
-// counts returns the connections held, and how many sources hold them.
-func (g *tcpGate) counts() (conns, sources int) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.n, len(g.src)
 }

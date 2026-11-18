@@ -178,16 +178,6 @@ func (r *Registry) GrantLifetime() (int64, error) {
 	return n, err
 }
 
-// SetGrantLifetime sets the grant lifetime in seconds, which must be from
-// MinGrantLifetime (one hour) to MaxGrantLifetime (35 days); ErrInvalid
-// otherwise.
-func (r *Registry) SetGrantLifetime(seconds int64) error {
-	if seconds < MinGrantLifetime || seconds > MaxGrantLifetime {
-		return invalid("a grant's lifetime is from one hour to 35 days")
-	}
-	return r.do(true, func(t *tx) error { return t.setMetaInt("grant_lifetime", seconds) })
-}
-
 // Action is one line of the record of admin actions.
 type Action struct {
 	At   int64
@@ -216,6 +206,7 @@ func (r *Registry) LogAction(at int64, text string) error {
 
 // Actions returns up to limit lines of the record, newest first (the order
 // they were logged in, not by their time). limit is 1 to 10000.
+// Only tests read it: the tests of registry and admin.
 func (r *Registry) Actions(limit int) ([]Action, error) {
 	if limit < 1 || limit > 10000 {
 		return nil, invalid("a limit is 1 to 10000")

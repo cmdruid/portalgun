@@ -120,14 +120,6 @@ func initKeys(dir *state.Dir) (Keys, error) {
 	return keysFromPEM(pk, ck)
 }
 
-func loadKeys(dir *state.Dir) (Keys, error) {
-	priv, err := loadPrivate(dir)
-	if err != nil {
-		return Keys{}, err
-	}
-	return priv.public()
-}
-
 // loadPrivate returns the machine's private keys and both of its certificate
 // accounts. The second account's key without its record, or its record
 // without its key, is refused (ErrWildcardHalf): blue never runs with half

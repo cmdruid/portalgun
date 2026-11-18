@@ -119,14 +119,6 @@ func ParseCAAValue(v string) (CAAValue, error) {
 	return out, nil
 }
 
-// caaMatches reports whether rec is exactly the record a static name must
-// carry (SPEC §9): flag 0, tag issue, the authority as issuer, and exactly
-// the parameters accounturi=<account> and validationmethods=tls-alpn-01, in
-// either order.
-func caaMatches(rec CAARecord, authority, account string) bool {
-	return caaMatchesMethod(rec, authority, account, "tls-alpn-01")
-}
-
 // caaMatchesMethod is caaMatches for a record that allows the one challenge
 // method named: a wildcard's allows "dns-01".
 func caaMatchesMethod(rec CAARecord, authority, account, method string) bool {

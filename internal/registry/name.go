@@ -223,12 +223,6 @@ func checkNameZone(n, zone names.Name) error {
 	return nil
 }
 
-// AddName registers a static name for blue blue, as pending, at time
-// at, leading to a port. See AddNameWith.
-func (r *Registry) AddName(name, blue string, access grant.Access, port int, at int64) error {
-	return r.AddNameWith(name, blue, NameOptions{Access: access, Port: port}, at)
-}
-
 // AddNameWith registers a static name for blue blue, as pending, at
 // time at.
 //
@@ -466,29 +460,6 @@ func (r *Registry) RemoveName(name string, at int64) error {
 	})
 }
 
-// Release ends the hold-back on a name at time at, so that any blue may
-// be given it (SPEC §5 "Held back"). The caller has already established that
-// DNS and certificates allow it. ErrNotFound if the name is not held back (it
-// was never held, or is already released).
-func (r *Registry) Release(name string, at int64) error {
-	if err := checkTime(at); err != nil {
-		return err
-	}
-	return r.do(true, func(t *tx) error {
-		res, err := t.exec(`UPDATE held_back SET released = 1, released_at = ? WHERE name = ? AND released = 0`, at, name)
-		if err != nil {
-			return err
-		}
-		if c, err := res.RowsAffected(); err != nil || c == 0 {
-			if err != nil {
-				return err
-			}
-			return ErrNotFound
-		}
-		return nil
-	})
-}
-
 // heldBackFrom reports whether name is held back from blue b: its last
 // holder's machine key is not b's and it has not been released.
 func (t *tx) heldBackFrom(name string, b Blue) (bool, error) {
@@ -502,33 +473,6 @@ func (t *tx) heldBackFrom(name string, b Blue) (bool, error) {
 		return false, err
 	}
 	return released == 0 && last != b.Pair.PortalKey, nil
-}
-
-// HeldBackFor reports whether name is held back from blue blue: whether
-// AddName would refuse that machine the name with ErrHeldBack. ErrNotFound if
-// the blue is not registered.
-func (r *Registry) HeldBackFor(name, blue string) (bool, error) {
-	var out bool
-	err := r.do(false, func(t *tx) error {
-		b, err := t.blue(blue)
-		if err != nil {
-			return err
-		}
-		out, err = t.heldBackFrom(name, b)
-		return err
-	})
-	return out, err
-}
-
-// HeldBack reports whether name is held back: its holding was closed and it
-// has not been released.
-func (r *Registry) HeldBack(name string) (bool, error) {
-	var out bool
-	err := r.do(false, func(t *tx) (err error) {
-		out, err = t.has(`SELECT 1 FROM held_back WHERE name = ? AND released = 0`, name)
-		return err
-	})
-	return out, err
 }
 
 // Holding is one period in which one blue, with one set of keys, held a

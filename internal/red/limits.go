@@ -517,17 +517,6 @@ type counts struct {
 	waiting, waitingSources, handshakes, handshakeSources             int
 }
 
-func (l *limiter) counts() counts {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return counts{
-		total: l.total, browsers: l.browsers, sources: len(l.source), portals: len(l.portal),
-		names: len(l.name), nameSources: len(l.nameSource), challenges: len(l.challenge),
-		waiting: l.waiting.len(), waitingSources: len(l.waiting.source),
-		handshakes: l.handshakes.len(), handshakeSources: len(l.handshakes.source),
-	}
-}
-
 // setKeepAlive sets the keep-alive of red's connections to browsers on conn,
 // if it is a TCP connection. A failure leaves the connection as it is.
 func setKeepAlive(conn net.Conn) {

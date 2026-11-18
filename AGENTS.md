@@ -33,7 +33,6 @@ cmd/                 one directory for each program
 internal/names       what counts as a name
 internal/state       files replaced by write-and-rename
 internal/testutil    helpers for tests: the test certificate authority, waiting
-internal/pinned      holds chosen dependencies until real code imports them
 test/e2e             the programs on loopback against the test authority
 test/smoke           the operator's commands against the built programs
 tools/               a separate module that pins the check tools

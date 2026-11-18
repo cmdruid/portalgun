@@ -23,14 +23,6 @@ func WildcardLabel(name string) string {
 	return l
 }
 
-// CheckFixed applies the rules of a fixed name's own values, which need no
-// zone and no wildcard: the name valid and in canonical form, the access
-// open or restricted, the port 1 to 65535. A route or a socket needs
-// CheckFixedWith.
-func CheckFixed(name string, access grant.Access, port int) error {
-	return CheckFixedWith(name, NameOptions{Access: access, Port: port})
-}
-
 // CheckFixedWith is CheckFixed for every option of a fixed name: see
 // CheckOptions. An unlisted name's own label is
 // names.UnlistedNameLen characters of the random alphabet.
@@ -219,12 +211,6 @@ func (r *Registry) AddWildcard(name, blue string, at int64) error {
 		return t.insertName(Name{Name: name, Blue: blue, Kind: KindWildcard, Access: grant.AccessOpen,
 			Dest: Dest{Kind: DestNone}, State: StatePending, Added: at})
 	})
-}
-
-// AddFixed registers a fixed name, "<label>.<wildcard label>.<zone>", under the
-// registered wildcard it stands under, leading to a port. See AddFixedWith.
-func (r *Registry) AddFixed(name string, access grant.Access, port int, at int64) error {
-	return r.AddFixedWith(name, NameOptions{Access: access, Port: port}, at)
 }
 
 // AddFixedWith registers a fixed name, "<label>.<wildcard label>.<zone>",

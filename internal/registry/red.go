@@ -88,20 +88,6 @@ func (t *tx) setPending(red string) error {
 	return err
 }
 
-// AddRed registers a red. It is pending (nothing has been pushed to
-// it).
-//
-// Refused: ErrInvalid for a name that is not one label (names.ValidLabel),
-// a zone that is not a valid name of at least two labels, a bad destination or
-// a bad tunnel key; ErrExists if the name or the tunnel key is registered, or
-// if the zone equals, lies under or lies above the zone of another red.
-//
-// A red added this way has no recorded name servers or DS records and Added is
-// 0; see AddSignedRed.
-func (r *Registry) AddRed(name, zone, destination, tunnelKey string) error {
-	return r.addRed(name, zone, destination, tunnelKey, nil, nil, 0)
-}
-
 // AddSignedRed registers a red as AddRed does, with every rule of
 // AddRed, and records the zone's name servers and DS records and the time it
 // was added (Red.Added). at is Unix seconds above zero. nameServers is 1 to
@@ -166,23 +152,6 @@ func encodeList(l []string) string {
 	}
 	b, _ := json.Marshal(l)
 	return string(b)
-}
-
-// SetZoneRecords replaces the recorded name servers and DS records of red
-// machine red, for a later re-check, with the rules of AddSignedRed. It does
-// not set the pending flag. ErrNotFound if red is not registered.
-func (r *Registry) SetZoneRecords(red string, nameServers, ds []string) error {
-	ns, dss, err := checkZoneRecords(nameServers, ds)
-	if err != nil {
-		return err
-	}
-	return r.do(true, func(t *tx) error {
-		if _, err := t.red(red); err != nil {
-			return err
-		}
-		_, err := t.exec(`UPDATE red SET name_servers = ?, ds = ? WHERE name = ?`, encodeList(ns), encodeList(dss), red)
-		return err
-	})
 }
 
 func (r *Registry) addRed(name, zone, destination, tunnelKey string, ns, ds []string, at int64) error {

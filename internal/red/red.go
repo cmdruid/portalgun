@@ -164,6 +164,7 @@ func New(cfg Config) (*Red, error) {
 //
 // Load judges form only: it applies no rule of time or order. The service
 // applies those (grant.AcceptPushed) and then calls LoadJudged.
+// Only tests read it: the tests of red and test/e2e.
 func (r *Red) Load(pushed []byte) (*grant.Pushed, error) {
 	return r.impl.load(pushed)
 }
@@ -221,12 +222,14 @@ func (r *Red) Serve(ctx context.Context, ln net.Listener) error {
 }
 
 // Connected reports whether the machine with this key has a tunnel up.
+// Only tests read it: the tests of red and test/e2e.
 func (r *Red) Connected(portal signed.PublicKey) bool {
 	return r.impl.connected(portal)
 }
 
 // DNSAddr returns the address red's DNS listener is bound to, or "" while it
 // is not open.
+// Only tests read it: the tests of red and test/e2e.
 func (r *Red) DNSAddr() string {
 	return r.impl.dnsAddr()
 }
@@ -235,6 +238,7 @@ func (r *Red) DNSAddr() string {
 // dropped, and how many it turned away for its limits, by reason, since it
 // was made. These counts are the only account of single questions: none is
 // logged.
+// Only tests read it: the tests of red and test/e2e.
 func (r *Red) DNSCounts() DNSCounts {
 	return r.impl.dnsCounts.load()
 }

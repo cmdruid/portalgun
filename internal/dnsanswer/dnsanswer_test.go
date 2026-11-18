@@ -1,7 +1,6 @@
 package dnsanswer
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -25,8 +24,22 @@ func txts(rrs []dns.RR) []string {
 	return out
 }
 
+// answerHeld asks AnswerValues the way red does: with the values held for the
+// name Asked returns, found among held's names without regard to letter case.
+func answerHeld(q dns.Question, held map[string][]string) Reply {
+	var values []string
+	if name, ok := Asked(q, server); ok {
+		for n, vs := range held {
+			if strings.EqualFold(dns.Fqdn(n), name) {
+				values = append(values, vs...)
+			}
+		}
+	}
+	return AnswerValues(q, values, server)
+}
+
 func TestAnswer(t *testing.T) {
-	held := Held{
+	held := map[string][]string{
 		nameW: {"one", "two"},
 		nameX: nil,
 	}
@@ -35,7 +48,7 @@ func TestAnswer(t *testing.T) {
 		q     string
 		qtype uint16
 		class uint16
-		held  Held
+		held  map[string][]string
 		rcode int
 		want  []string
 		// apex is what an answer at a challenge name with no value carries:
@@ -92,7 +105,7 @@ func TestAnswer(t *testing.T) {
 		// Proves SPEC §8: names are compared without regard to letter case.
 		{"txt, mixed case", "_ACME-Challenge.W.Example.TEST.", dns.TypeTXT, dns.ClassINET, held, dns.RcodeSuccess, []string{"one", "two"}, ""},
 		// Proves SPEC §8: names are compared without regard to letter case, whichever side is capitalised.
-		{"txt, mixed case held", nameW, dns.TypeTXT, dns.ClassINET, Held{"_Acme-CHALLENGE.w.Example.test": {"v"}}, dns.RcodeSuccess, []string{"v"}, ""},
+		{"txt, mixed case held", nameW, dns.TypeTXT, dns.ClassINET, map[string][]string{"_Acme-CHALLENGE.w.Example.test": {"v"}}, dns.RcodeSuccess, []string{"v"}, ""},
 		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer, with the SOA in the authority section.
 		{"a at challenge name", nameW, dns.TypeA, dns.ClassINET, held, dns.RcodeSuccess, nil, "empty"},
 		// Proves SPEC §8: any other kind of question at a challenge name gets an empty answer, with the SOA in the authority section.
@@ -152,22 +165,12 @@ func TestAnswer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := dns.Question{Name: tc.q, Qtype: tc.qtype, Qclass: tc.class}
-			r := Answer(q, tc.held, server)
-			// Proves SPEC §8: whether a question is answered is decided by the question alone, before anything held is read: Asked says so exactly when Answer does not refuse, and the answer from the values of that one name is the same answer.
-			name, asked := Asked(q, server)
-			if asked != (r.Rcode == dns.RcodeSuccess) {
+			r := answerHeld(q, tc.held)
+			// Proves SPEC §8: whether a question is answered is decided by the question alone, before anything held is read: Asked says so exactly when AnswerValues does not refuse.
+			if _, asked := Asked(q, server); asked != (r.Rcode == dns.RcodeSuccess) {
 				t.Fatalf("Asked %v, code %s", asked, dns.RcodeToString[r.Rcode])
 			}
-			var values []string
-			for n, vs := range tc.held {
-				if strings.EqualFold(dns.Fqdn(n), name) {
-					values = append(values, vs...)
-				}
-			}
-			if one := AnswerValues(q, values, server); one.Rcode != r.Rcode || fmt.Sprint(one.Answer) != fmt.Sprint(r.Answer) || fmt.Sprint(one.Authority) != fmt.Sprint(r.Authority) {
-				t.Fatalf("AnswerValues %v, Answer %v", one, r)
-			}
-			if !asked && len(AnswerValues(q, []string{"one"}, server).Answer) != 0 {
+			if _, asked := Asked(q, server); !asked && len(AnswerValues(q, []string{"one"}, server).Answer) != 0 {
 				t.Fatal("AnswerValues answered a question Asked refuses")
 			}
 			if r.Rcode != tc.rcode {
@@ -234,9 +237,9 @@ func checkSOA(t *testing.T, rr dns.RR, owner string) {
 // Proves SPEC §8: a mixed-case question at a challenge name gets its own spelling as the owner of the NS, the SOA and the authority SOA, while the name server's name is the server's own.
 func TestAnswerMixedCaseApex(t *testing.T) {
 	q := "_ACME-Challenge.W.Example.TEST."
-	held := Held{nameW: nil}
+	held := map[string][]string{nameW: nil}
 	for _, qt := range []uint16{dns.TypeNS, dns.TypeSOA, dns.TypeA, dns.TypeTXT} {
-		r := Answer(dns.Question{Name: q, Qtype: qt, Qclass: dns.ClassINET}, held, server)
+		r := answerHeld(dns.Question{Name: q, Qtype: qt, Qclass: dns.ClassINET}, held)
 		if len(r.Answer)+len(r.Authority) != 1 {
 			t.Fatalf("%s: %v %v", dns.TypeToString[qt], r.Answer, r.Authority)
 		}
@@ -261,7 +264,7 @@ func TestApexGain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := Answer(m.Question[0], Held{nameW: nil}, server)
+			r := answerHeld(m.Question[0], map[string][]string{nameW: nil})
 			a := new(dns.Msg)
 			a.SetReply(m)
 			a.Compress = true
@@ -302,7 +305,7 @@ func TestApexGainWorstCase(t *testing.T) {
 				m := new(dns.Msg)
 				m.SetQuestion(name, qt)
 				ql := pack(m)
-				r := Answer(m.Question[0], Held{nameW: nil}, server)
+				r := answerHeld(m.Question[0], map[string][]string{nameW: nil})
 				if r.Rcode != dns.RcodeSuccess {
 					t.Fatalf("%s %s: %s", name, dns.TypeToString[qt], dns.RcodeToString[r.Rcode])
 				}

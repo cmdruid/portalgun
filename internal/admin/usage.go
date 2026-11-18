@@ -98,19 +98,6 @@ func groupedUsage() string {
 	return b.String()
 }
 
-// fullUsage is every command's full forms, as the man page's SYNOPSIS holds
-// them.
-func fullUsage() string {
-	var b strings.Builder
-	b.WriteString(globalUsage + "\n")
-	for _, c := range commandDocs() {
-		for _, f := range c.forms {
-			b.WriteString("  " + f + "\n")
-		}
-	}
-	return b.String()
-}
-
 // formsOf is the usage text of the command or group of commands the words
 // name ("gateway add", "gateway", "open"), or "" if they name none.
 func formsOf(words []string) string {

@@ -324,11 +324,6 @@ func Init(dir *state.Dir) (Keys, error) {
 	return initKeys(dir)
 }
 
-// LoadKeys returns the public halves of the keys in dir, or ErrNoKeys.
-func LoadKeys(dir *state.Dir) (Keys, error) {
-	return loadKeys(dir)
-}
-
 // Blue is a running blue. Its methods are safe for use by several
 // goroutines.
 type Blue struct {
@@ -598,12 +593,14 @@ type Status struct {
 }
 
 // Status returns the machine's memory as it now stands.
+// Only tests read it: the tests of blue and test/e2e.
 func (b *Blue) Status() Status {
 	return b.impl.status()
 }
 
 // Serving returns the names blue is serving with a certificate in hand, in
 // ascending order.
+// Only tests read it: the tests of blue and test/e2e.
 func (b *Blue) Serving() []names.Name {
 	return b.impl.serving()
 }
@@ -611,6 +608,7 @@ func (b *Blue) Serving() []names.Name {
 // RefusedHandshakes counts the handshakes blue has closed at its gate, with
 // nothing sent, since it was made: a server name it does not serve. A name
 // red refuses itself never reaches blue and is not counted.
+// Only tests read it: test/e2e.
 func (b *Blue) RefusedHandshakes() uint64 {
 	return b.impl.refusedHandshakes.Load()
 }

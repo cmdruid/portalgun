@@ -23,11 +23,6 @@ const Prefix = "_acme-challenge"
 // TTL is the lifetime, in seconds, of a value in an answer.
 const TTL = 1
 
-// Held maps each challenge name to the values now held for it: a fully qualified name,
-// "_acme-challenge.<label>.<zone>.", in any letter case, with each value held
-// for it.
-type Held map[string][]string
-
 // The SOA red gives at a challenge name, the apex of a zone of one name
 // delegated to it (SPEC §8, "The responder's answers"). Its serial is fixed
 // and needs no clock: the zone has no secondary servers to keep in step, and
@@ -53,10 +48,28 @@ type Reply struct {
 	Authority []dns.RR
 }
 
-// Answer returns the reply to q, given what is held, from the server whose
-// name is nameServer ("tunnel.<zone>.", fully qualified, in lower case), as
-// the authoritative server of the zone of one name each challenge name is.
-// The zone is nameServer without its first label.
+// Asked returns the challenge name q asks about, fully qualified and in
+// lower case, and true, if AnswerValues answers q rather than refusing it: q is
+// in class IN, of a type that is a kind of record, at a challenge name. It
+// returns false for every question AnswerValues refuses. It reads nothing held, so
+// that a caller learns from the question alone whether what is held need be
+// read at all.
+func Asked(q dns.Question, nameServer string) (string, bool) {
+	if q.Qclass != dns.ClassINET || Meta(q.Qtype) {
+		return "", false
+	}
+	name := fqdn(q.Name)
+	if !isChallengeName(name, fqdn(nameServer)) {
+		return "", false
+	}
+	return name, true
+}
+
+// AnswerValues returns the reply to q, given the values held for q's own
+// challenge name (the name Asked returns), from the server whose name is
+// nameServer ("tunnel.<zone>.", fully qualified, in lower case), as the
+// authoritative server of the zone of one name each challenge name is. The
+// zone is nameServer without its first label.
 //
 // A challenge name is any name "_acme-challenge.<label>.<zone>." whose
 // <label> is one label by the rules of package names, whether or not
@@ -74,43 +87,9 @@ type Reply struct {
 //     IN, and every type that is not a kind of record (Meta: ANY, the zone
 //     transfers AXFR and IXFR, and the rest) is REFUSED, with no records.
 //
+// A question Asked refuses is refused here too, whatever values are given.
 // Names are compared without regard to letter case; every record's owner is
 // q's own spelling of the name.
-func Answer(q dns.Question, held Held, nameServer string) Reply {
-	name, ok := Asked(q, nameServer)
-	if !ok {
-		return Reply{Rcode: dns.RcodeRefused}
-	}
-	var values []string
-	for challenge, vs := range held {
-		if fqdn(challenge) == name {
-			values = append(values, vs...)
-		}
-	}
-	return AnswerValues(q, values, nameServer)
-}
-
-// Asked returns the challenge name q asks about, fully qualified and in
-// lower case, and true, if Answer answers q rather than refusing it: q is in
-// class IN, of a type that is a kind of record, at a challenge name. It
-// returns false for every question Answer refuses. It reads nothing held, so
-// that a caller learns from the question alone whether what is held need be
-// read at all.
-func Asked(q dns.Question, nameServer string) (string, bool) {
-	if q.Qclass != dns.ClassINET || Meta(q.Qtype) {
-		return "", false
-	}
-	name := fqdn(q.Name)
-	if !isChallengeName(name, fqdn(nameServer)) {
-		return "", false
-	}
-	return name, true
-}
-
-// AnswerValues is Answer given only the values held for q's own challenge
-// name: AnswerValues(q, held[name], ns), with name the one Asked returns, is
-// Answer(q, held, ns). A question Asked refuses is refused here too, whatever
-// values are given.
 func AnswerValues(q dns.Question, values []string, nameServer string) Reply {
 	if _, ok := Asked(q, nameServer); !ok {
 		return Reply{Rcode: dns.RcodeRefused}

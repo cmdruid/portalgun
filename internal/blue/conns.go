@@ -231,13 +231,6 @@ func (p *portal) closeSessions(ended []link.ID, spare *tls.Conn) {
 	}
 }
 
-// size is how many connections are recorded.
-func (b *browserConns) size() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.conns)
-}
-
 // closeNow closes a browser's TLS connection by closing the stream under
 // it. tls.Conn.Close would first try to send the browser a closing alert,
 // which waits up to five seconds on a browser that is not reading; the

@@ -285,6 +285,7 @@ func (r *Registry) SetWildcardAccount(blue, authority, account string) error {
 // the same blue), the grants issued for the old key, its stored report
 // and what check remembered of it are deleted, and the red becomes
 // pending.
+// Only tests read it: the tests of registry and admin.
 func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err

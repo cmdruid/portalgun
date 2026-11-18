@@ -70,6 +70,7 @@ type WildcardState struct {
 
 // Overview returns the machine's tunnel state, grant in force and names as
 // they now stand.
+// Only tests read it: the tests of blue and test/e2e.
 func (b *Blue) Overview() Overview {
 	return b.impl.overview()
 }

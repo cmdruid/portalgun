@@ -554,3 +554,28 @@ func tlsEcho(cert tls.Certificate) handler {
 		_, _ = io.Copy(tc, tc)
 	}
 }
+
+// len returns how many sources the table holds.
+func (t *rateTable) len() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.of)
+}
+
+// counts returns the connections held, and how many sources hold them.
+func (g *tcpGate) counts() (conns, sources int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.n, len(g.src)
+}
+
+func (l *limiter) counts() counts {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return counts{
+		total: l.total, browsers: l.browsers, sources: len(l.source), portals: len(l.portal),
+		names: len(l.name), nameSources: len(l.nameSource), challenges: len(l.challenge),
+		waiting: l.waiting.len(), waitingSources: len(l.waiting.source),
+		handshakes: l.handshakes.len(), handshakeSources: len(l.handshakes.source),
+	}
+}
