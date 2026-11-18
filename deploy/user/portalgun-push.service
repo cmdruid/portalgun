@@ -1,0 +1,21 @@
+# For an admin that runs from an ordinary account, with no root: install in
+# ~/.config/systemd/user/ and use `systemctl --user`. The program is
+# ~/.local/bin/portalgun and its directory ~/.local/state/portalgun (private
+# to the account: mode 0700). Change both paths here if yours differ.
+# It runs the same command as the system unit: portalgun push.
+# Without lingering a user's timers run only while the account is logged in:
+# run `loginctl enable-linger <account>` once, as root, so that the push is
+# made every day whether or not anyone is logged in. Without a push in seven
+# days every key and link stops.
+[Unit]
+Description=portalgun: re-sign everything and push it (daily, user)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/portalgun --dir %h/.local/state/portalgun push
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077

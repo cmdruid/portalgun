@@ -1,0 +1,16 @@
+# The daily push of an admin that runs from an ordinary account: install in
+# ~/.config/systemd/user/ with portalgun-push.service, then
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now portalgun-push.timer
+# and, once, as root: loginctl enable-linger <account>
+# (without it a user's timers stop when the account logs out).
+[Unit]
+Description=portalgun push, daily (user)
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

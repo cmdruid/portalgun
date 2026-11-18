@@ -1,8 +1,8 @@
 [Unit]
-Description=portalgun push, weekly
+Description=portalgun push, daily
 
 [Timer]
-OnCalendar=weekly
+OnCalendar=daily
 RandomizedDelaySec=1h
 Persistent=true
 

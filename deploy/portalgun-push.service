@@ -6,7 +6,7 @@
 # CAP_DAC_OVERRIDE could not open the TPM's device node, and the device
 # nodes are not hidden for the same reason.
 [Unit]
-Description=portalgun: re-sign everything and push it (weekly)
+Description=portalgun: re-sign everything and push it (daily)
 After=network-online.target
 Wants=network-online.target
 

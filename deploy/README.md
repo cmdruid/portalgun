@@ -6,7 +6,8 @@ reserved ones such as `example.test`.
 | File | Machine | What it is |
 |---|---|---|
 | `portal-blue.service`, `install-blue.sh` | private machine | the service and the script that installs it |
-| `portalgun-push.service`, `.timer`, `portalgun-check.service`, `.timer`, `portalgun-notify.example`, `install-admin.sh` | admin host | the two timers, an example notify program, and the script that installs them with `portalgun` |
+| `portalgun-push.service`, `.timer`, `portalgun-check.service`, `.timer`, `portalgun-notify.example`, `install-admin.sh` | admin host | the two timers (the push is daily, the check hourly), an example notify program, and the script that installs them with `portalgun` |
+| `user/portalgun-push.service`, `user/portalgun-push.timer` | admin host, no root | the daily push for `systemctl --user`, for an admin that runs from an ordinary account |
 | `portal-hello.service` | any machine used for trials | a test service, built from `cmd/portal-hello` |
 
 Nothing for the public host is here: `portalgun gateway add` installs
@@ -55,6 +56,28 @@ Nothing for the public host is here: `portalgun gateway add` installs
    reaches you: it must be an absolute path, owned by root and writable by
    nobody else.
 
+   **The push timer must keep running.** `portalgun-push.timer` runs
+   `portalgun push` once a day (`OnCalendar=daily`, a random delay of up to an
+   hour, `Persistent=true`), and every key and link stops seven days after the
+   last push: the machine accepts keys and links only for seven days after a
+   grant was signed. `portalgun check` says "no grant has been signed for it
+   for more than 26 hours; is portalgun-push.timer running?" when it has not.
+
+   An admin that runs from an ordinary account, with no root (the admin
+   directory in `~/.local/state/portalgun`, the program in
+   `~/.local/bin/portalgun`), uses the user units instead:
+
+   ```
+   mkdir -p ~/.config/systemd/user
+   cp user/portalgun-push.service user/portalgun-push.timer ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now portalgun-push.timer
+   ```
+
+   and, once, as root, `loginctl enable-linger <account>`: without lingering a
+   user's timers run only while the account is logged in. Edit the two paths in
+   `portalgun-push.service` if yours differ.
+
 To try a portal with the test service, build `go build ./cmd/portal-hello`, copy it
 to the private machine as `/usr/local/bin/portal-hello`, install
 `portal-hello.service` to `/etc/systemd/system/`, and run
@@ -64,7 +87,7 @@ and run `test/smoke/real.sh`.
 ## A service behind a socket
 
 A portal whose destination is a socket names it by its absolute path:
-`portalgun open ... --to socket:<path>`. The path is plain: it begins with
+`portalgun open <machine> <path> ...`. The path is plain: it begins with
 `/`, is at most 256 bytes, and each part between two `/` is 1 to 255 bytes
 of `A-Z a-z 0-9 . _ - @ +`, never `.` or `..`; so no empty part, no `/` at
 the end and no repeated `/`. `portalgun` refuses any other path with "a
@@ -175,6 +198,75 @@ first (above), and open its portal on the new path; then `install-blue.sh`
 removes the mount, its unit, its `tmpfiles.d` line and the group, and says
 which step is left while a socket remains there.
 
+A new service, then, is three commands: `portalgun open <machine> <socket
+path> --key <METHODS>:<path>` (or `--link`), the group above so that
+`portal-blue` can reach the socket, and `portalgun key new <portal>` (or
+`link new`), where `<portal>` may be the end of the socket's path.
+
+## A service that speaks only TCP
+
+A portal that leads to a port is open to every local account on that machine:
+any of them can connect to the port directly, without the key or the link,
+and can take the port while the service is down. Key and link access stop the
+internet, and only that. If the service can listen only on a TCP port, give it
+a socket without giving up the port's privacy: keep the port inside a private
+network namespace of the service's own, where no other account can reach it,
+and put `systemd-socket-proxyd` in front, listening on a socket in a directory
+of the service's own. This is the "namespace example" of
+`systemd-socket-proxyd(8)`. The service here is `example`, which listens on
+`127.0.0.1:8080`; the socket group is made as above (`example-sock`, with
+`portal-blue` as its other member).
+
+`/etc/systemd/system/example.service`, the service itself, whose port exists
+only inside its own network namespace:
+
+```
+[Service]
+User=example
+ExecStart=/usr/local/bin/example-server --listen 127.0.0.1:8080
+PrivateNetwork=yes
+```
+
+`/etc/systemd/system/example-proxy.socket`, which listens on a path, not a port:
+
+```
+[Socket]
+ListenStream=/run/example/example.sock
+SocketUser=example
+SocketGroup=example-sock
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+
+[Install]
+WantedBy=sockets.target
+```
+
+`/etc/systemd/system/example-proxy.service`, started by the socket, which
+joins the service's namespace and passes each connection to the port in it:
+
+```
+[Unit]
+Requires=example.service
+After=example.service
+JoinsNamespaceOf=example.service
+
+[Service]
+User=example
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8080
+PrivateNetwork=yes
+```
+
+Then `systemctl enable --now example-proxy.socket`, check it as above, and
+open the portal on the socket:
+`portalgun open <machine> /run/example/example.sock --key GET:/api/`. The
+port is now reachable only from inside `example.service`'s namespace.
+
+A service with a private network cannot make outbound connections of its own:
+it has no route out, so it cannot call another service, a database on another
+host or an API of the internet. If it must, it needs a socket of its own
+(a Unix socket to the thing it calls) or it cannot use this recipe.
+
 ## Undoing
 
 - Private machine: `./install-blue.sh --remove` stops the service and removes
@@ -184,7 +276,9 @@ which step is left while a socket remains there.
   a shared directory of sockets. After removing it, delete the machine on
   the admin host with `portalgun machine rm`.
 - Admin host: `./install-admin.sh --remove` disables the timers and removes
-  the units and the binary. It leaves `/var/lib/portalgun` (the registry and
+  the units and the binary. The user units are removed with
+  `systemctl --user disable --now portalgun-push.timer` and deleting the two
+  files. It leaves `/var/lib/portalgun` (the registry and
   keys) and the notify program.
 - Test service: `systemctl disable --now portal-hello`, then delete the unit
   and the binary. It has no account to remove.

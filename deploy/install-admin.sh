@@ -77,6 +77,8 @@ cat <<NEXT
 The timers are not enabled. To enable them:
   systemctl enable --now portalgun-push.timer
   systemctl enable --now portalgun-check.timer
+The push timer runs portalgun push every day. It must keep running: every
+key and link stops seven days after the last push.
 A sudoers line you might add by hand, with visudo -f /etc/sudoers.d/portalgun
 (it lets one named account run exactly this program; narrow it to the
 subcommands that account needs):

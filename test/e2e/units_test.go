@@ -67,3 +67,48 @@ func TestBlueUnitConfinement(t *testing.T) {
 		}
 	}
 }
+
+// unitSettings reads a unit file's settings by key, the comments and the
+// section lines left out.
+func unitSettings(t *testing.T, path ...string) map[string][]string {
+	t.Helper()
+	root, err := testutil.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(append([]string{root}, path...)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := map[string][]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "[") {
+			continue
+		}
+		k, v, _ := strings.Cut(l, "=")
+		d[k] = append(d[k], v)
+	}
+	return d
+}
+
+// Proves SPEC §6 ("Proposed for phase N", N-42): the push timer fires daily with a random delay well inside a day, and the service it starts runs portalgun push, for the system and for an admin that runs from an ordinary account.
+func TestPushTimerIsDaily(t *testing.T) {
+	for _, row := range []struct {
+		dir, exec string
+	}{
+		{"deploy", "/usr/local/sbin/portalgun push"},
+		{"deploy/user", "%h/.local/bin/portalgun --dir %h/.local/state/portalgun push"},
+	} {
+		timer := unitSettings(t, row.dir, "portalgun-push.timer")
+		for k, want := range map[string]string{"OnCalendar": "daily", "RandomizedDelaySec": "1h", "Persistent": "true"} {
+			if got := timer[k]; len(got) != 1 || got[0] != want {
+				t.Errorf("%s: %s=%q; want %q once", row.dir, k, got, want)
+			}
+		}
+		svc := unitSettings(t, row.dir, "portalgun-push.service")
+		if got := svc["ExecStart"]; len(got) != 1 || got[0] != row.exec {
+			t.Errorf("%s: ExecStart=%q; want %q", row.dir, got, row.exec)
+		}
+	}
+}
