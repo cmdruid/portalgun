@@ -124,7 +124,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "portalgun: the resolver must be an https address")
 		return exitUsage
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// An interrupt, a termination or a hang-up (the terminal closed) ends
+	// the context, so that a prompt waiting puts the terminal back.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return Run(ctx, Env{
 		Dir: *dir, Clock: clock.System(), Resolver: doh,

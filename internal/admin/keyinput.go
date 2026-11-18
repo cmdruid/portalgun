@@ -14,7 +14,10 @@ import (
 // phase O", O-12): from --file, else from standard input when that is not a
 // terminal, else from a prompt with echo turned off; never from the command
 // line. The key goes nowhere but into its hash: no text here repeats it,
-// and the buffers that held it are zeroed once it is hashed.
+// and the buffers that held it are zeroed once it is hashed, and when the
+// read fails or is cancelled. This is as far as it goes: the hash
+// function's own block buffer, which holds the key's last bytes, is not
+// ours to clear, nor are the terminal's and the kernel's buffers.
 
 // maxKeyInput is the most bytes of input a key may come in: one more is
 // read, and refused.
@@ -178,8 +181,14 @@ func terminalOf(in io.Reader) Terminal {
 // mode, with signals, so that the line comes whole and an interrupt reaches
 // the program), and puts the settings it took back with TCSETS when it
 // returns: after the line, after a failed read, and when ctx ends first,
-// as an interrupt or a termination makes Main's context end. The read then
-// left waiting ends with the program.
+// as an interrupt, a termination or a hang-up makes Main's context end.
+// The read then left waiting ends with the program.
+//
+// The quit and suspend characters (VQUIT, VSUSP) are disabled while it
+// waits: SIGQUIT ends the program without the deferred restore, and
+// SIGTSTP stops it with echo off, so either would leave the terminal not
+// echoing. With them disabled, the bytes they stood for (0x1c and 0x1a,
+// as usually set) are input, and refused as not a key.
 func (t tty) ReadHidden(ctx context.Context, limit int) ([]byte, error) {
 	fd := int(t.f.Fd())
 	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
@@ -189,26 +198,41 @@ func (t tty) ReadHidden(ctx context.Context, limit int) ([]byte, error) {
 	hidden := *old
 	hidden.Lflag &^= unix.ECHO
 	hidden.Lflag |= unix.ICANON | unix.ISIG
+	hidden.Cc[unix.VQUIT] = posixVDisable
+	hidden.Cc[unix.VSUSP] = posixVDisable
 	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
 		return nil, err
 	}
 	defer unix.IoctlSetTermios(fd, unix.TCSETS, old)
+	return readLineCtx(ctx, t.f, limit)
+}
+
+// readLineCtx reads one line from in as readLine does, and returns at once
+// with ctx's error when ctx ends first.
+func readLineCtx(ctx context.Context, in io.Reader, limit int) ([]byte, error) {
 	type line struct {
 		b   []byte
 		err error
 	}
 	done := make(chan line, 1)
 	go func() {
-		b, err := readLine(t.f, limit)
+		b, err := readLine(in, limit)
 		done <- line{b, err}
 	}()
 	select {
 	case l := <-done:
 		return l.b, l.err
 	case <-ctx.Done():
+		// The read still waiting may yet return a line: its buffer is
+		// cleared when it does.
+		go func() { clear((<-done).b) }()
 		return nil, ctx.Err()
 	}
 }
+
+// posixVDisable is _POSIX_VDISABLE on Linux: a control character set to it
+// is disabled.
+const posixVDisable = 0
 
 // readLine reads from in until a line ending, its end, or limit bytes.
 func readLine(in io.Reader, limit int) ([]byte, error) {

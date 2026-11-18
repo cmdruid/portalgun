@@ -141,3 +141,136 @@ func TestTerminalEcho(t *testing.T) {
 		t.Fatal("echo is not put back after an interrupt")
 	}
 }
+
+// termiosOf is the terminal f's settings.
+func termiosOf(t *testing.T, f *os.File) unix.Termios {
+	t.Helper()
+	tio, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return *tio
+}
+
+// hiddenFrom is the settings ReadHidden is to set from orig: echo off,
+// canonical mode with signals, and no quit or suspend character.
+func hiddenFrom(orig unix.Termios) unix.Termios {
+	h := orig
+	h.Lflag &^= unix.ECHO
+	h.Lflag |= unix.ICANON | unix.ISIG
+	h.Cc[unix.VQUIT] = 0
+	h.Cc[unix.VSUSP] = 0
+	return h
+}
+
+// Proves SPEC §6 ("Proposed for phase O"): while the prompt of `key add` waits, the terminal's quit and suspend characters are disabled as well as its echo, and nothing else of its settings changes; the quit character typed is input, so the program is not ended and the key is refused as not valid, nothing is kept, and the settings are put back exactly as they were.
+func TestPromptQuitCharIsInput(t *testing.T) {
+	f := credFixture(t)
+	ctl, term := openPTY(t)
+	orig := termiosOf(t, term)
+	if orig.Cc[unix.VQUIT] != 0x1c || orig.Cc[unix.VSUSP] != 0x1a {
+		t.Fatalf("a new pseudo-terminal's quit and suspend characters are %#x and %#x, not the usual ones", orig.Cc[unix.VQUIT], orig.Cc[unix.VSUSP])
+	}
+	f.term = tty{f: term}
+	done := make(chan result, 1)
+	go func() { done <- f.run("key", "add", "k.example.test") }()
+	testutil.Eventually(t, 10*time.Second, "echo turned off", func() bool { return !echoOn(t, term) })
+	if got := termiosOf(t, term); got != hiddenFrom(orig) {
+		t.Fatalf("while waiting the settings are %+v, want %+v", got, hiddenFrom(orig))
+	}
+	if _, err := ctl.Write([]byte(appKey[:20] + "\x1c" + appKey[20:] + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.code != exitFail || r.out != "" || r.err != msgKeyPrompt+"\nportalgun: "+msgKeyForm+"\n" {
+		t.Fatalf("%d %q %q", r.code, r.out, r.err)
+	}
+	if got := termiosOf(t, term); got != orig {
+		t.Fatalf("the settings are not put back: %+v, want %+v", got, orig)
+	}
+	if cs := f.creds("b1"); len(cs) != 0 {
+		t.Fatalf("kept %+v", cs)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase O"): the prompt of `key add` puts the terminal's settings back exactly as they were, its quit and suspend characters with its echo, after a failed read and when it is interrupted while it waits.
+func TestPromptRestoresOnFailure(t *testing.T) {
+	type line struct {
+		b   []byte
+		err error
+	}
+	done := make(chan line, 1)
+
+	// A failed read: the terminal opened without blocking, which Go then
+	// reads through its poller, so that a read deadline already past fails
+	// the read that waits.
+	_, term := openPTY(t)
+	orig := termiosOf(t, term)
+	nb, err := os.OpenFile(term.Name(), os.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nb.Close()
+	go func() {
+		b, err := tty{f: nb}.ReadHidden(context.Background(), maxKeyInput+1)
+		done <- line{b, err}
+	}()
+	testutil.Eventually(t, 10*time.Second, "echo turned off", func() bool { return !echoOn(t, term) })
+	if got := termiosOf(t, term); got != hiddenFrom(orig) {
+		t.Fatalf("a read error: while waiting %+v", got)
+	}
+	if err := nb.SetReadDeadline(time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err == nil || got.b != nil {
+		t.Fatalf("a read error: %q %v", got.b, got.err)
+	}
+	if after := termiosOf(t, term); after != orig {
+		t.Fatalf("a read error: the settings are not put back: %+v, want %+v", after, orig)
+	}
+
+	// An interrupt while it waits.
+	_, term = openPTY(t)
+	orig = termiosOf(t, term)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		b, err := tty{f: term}.ReadHidden(ctx, maxKeyInput+1)
+		done <- line{b, err}
+	}()
+	testutil.Eventually(t, 10*time.Second, "echo turned off", func() bool { return !echoOn(t, term) })
+	if got := termiosOf(t, term); got != hiddenFrom(orig) {
+		t.Fatalf("an interrupt: while waiting %+v", got)
+	}
+	cancel()
+	got := <-done
+	if got.err == nil || got.b != nil {
+		t.Fatalf("an interrupt: %q %v", got.b, got.err)
+	}
+	if after := termiosOf(t, term); after != orig {
+		t.Fatalf("an interrupt: the settings are not put back: %+v, want %+v", after, orig)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase O"): a hang-up while the prompt of `key add` waits (SIGHUP, as when the terminal is closed) is caught: the program ends the command with the terminal's settings put back exactly, and keeps nothing.
+func TestPromptHangUp(t *testing.T) {
+	f := credFixture(t)
+	_, term := openPTY(t)
+	orig := termiosOf(t, term)
+	var out, errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- Main([]string{"--dir", f.dir, "key", "add", "k.example.test"}, term, &out, &errb) }()
+	testutil.Eventually(t, 10*time.Second, "echo turned off", func() bool { return !echoOn(t, term) })
+	if err := unix.Kill(os.Getpid(), unix.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-done; code != exitFail || out.String() != "" || errb.String() != msgKeyPrompt+"\nportalgun: "+msgKeyUnread+"\n" {
+		t.Fatalf("%d %q %q", code, out.String(), errb.String())
+	}
+	if got := termiosOf(t, term); got != orig {
+		t.Fatalf("the settings are not put back: %+v, want %+v", got, orig)
+	}
+	if cs := f.creds("b1"); len(cs) != 0 {
+		t.Fatalf("kept %+v", cs)
+	}
+}
