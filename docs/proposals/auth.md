@@ -137,3 +137,14 @@ for it is moving its socket.
    commands, the tests and manuals; reviews as a hostile visitor and a
    hostile gateway; the gates.
 3. The cut-over on the machines, once, for proposals 2 and 3 together.
+
+## The owner's answers (2026-11-18, second round)
+
+- A program that can neither send a bearer token nor use a browser's
+  confirmation page is not a case to serve: "I won't be dealing with
+  programs that are unable to authenticate with a bearer token or a browser
+  confirmation page."
+- The exposure of a weak application-issued key to the gateway is
+  understood and accepted: "I am a big boy. I understand the risk here." No
+  machinery is to be added for it: the tagged hash and the 32-character
+  floor stand, and the manual says a key must be random.
