@@ -33,7 +33,7 @@ const (
 	// What `open` and `status` say of a port and of a socket (SPEC §6,
 	// "Proposed for phase N").
 	msgPortLine   = "Any local account on that machine can reach this port directly, without the key or link, and can take the port while the service is down; deploy/README.md shows how to give a TCP-only service a socket."
-	msgSocketLine = "portal-blue on that machine must reach this socket: give it access through a group for the socket whose other member is portal-blue. `portalgun status` shows why a socket is not served."
+	msgSocketLine = "portal-blue on that machine must reach this socket: give it access to that socket and to nothing else (deploy/README.md has the recipes). `portalgun status` shows why a socket is not served."
 )
 
 // accessWord is the word every listing prints for a grant's mode.
@@ -337,6 +337,9 @@ func (r *runner) addFixed(name string, o registry.NameOptions) int {
 // machine's wildcard, marked unlisted (K-54, K-55). The full name is printed
 // on a line of its own.
 func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
+	if _, err := r.reg.GetBlue(blueName); err != nil {
+		return r.regErr(err)
+	}
 	w, err := r.reg.GetWildcard(blueName)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):

@@ -568,11 +568,20 @@ A refused request is answered 502 and logged as
 with the portal and the word, never the path.
 No alarm is raised.
 .PP
-To give blue the socket: a group for the socket, whose other member is
+To give blue the socket, grant it the socket and the search bit of the socket's
+directory and nothing else.
+With systemd socket activation, a socket unit owned by the administrator
+(\fBSocketUser=\fR the service's account, \fBSocketGroup=\fR a group whose only
+member is
+.BR portal\-blue ,
+\fBSocketMode=0660\fR, \fBDirectoryMode=0755\fR) makes the socket and its
+directory; the group is set on nothing else, and never as the service's own
+group.
+For a program that binds its own socket, access control lists set by root
+after each start give
 .B portal\-blue
-and nobody else (every member can reach the service directly), as the group
-of the socket's directory (mode 0750) and of the socket (mode 0660).
-Blue has a new group only after a restart.
+search on the directory and read and write on the socket.
+With a group, blue has it only after a restart.
 .I deploy/README.md
 gives the commands and a unit for the service.
 .IP \(bu 3

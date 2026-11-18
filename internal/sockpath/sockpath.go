@@ -35,8 +35,11 @@ import (
 const RuntimeDir = "/run/portal-blue"
 
 // procFD is where the process's open descriptors are reached by number. It
-// is a variable only so that a test of this package can make it unusable;
-// nothing outside the package can change it.
+// is a variable only so that a test of this package can make it unusable.
+// It is the one exception to the rule against package-level state: it is
+// unexported; only this package's own tests assign it; it is never read
+// concurrently, because no test in the package runs in parallel (a test of
+// the package fails if one calls t.Parallel); and no program can reach it.
 var procFD = "/proc/self/fd/"
 
 // FileType is what kind of file fstat found.

@@ -8,7 +8,7 @@
 # own (deploy/README.md); there is no shared directory of sockets any more.
 # What an older install made for one (the mount of /run/portal-blue-sockets,
 # its unit, its tmpfiles line and the group portal-blue-sock) is removed
-# here once no socket remains in that directory. The service listens for no
+# here once nothing remains in that directory. The service listens for no
 # local command, so no group grants anything: the group portal-blue is the
 # service account's own, and its other members, if an older install had any,
 # are named for removal.
@@ -32,15 +32,21 @@ OLDGROUP=portal-blue-sock
 die() { echo "install-blue: $1" >&2; exit 1; }
 
 # remove_old_sockets: the old shared directory of sockets, its mount unit,
-# its tmpfiles line and its group go, but only once no socket remains in the
-# directory; else it says which step is left and changes nothing.
+# its tmpfiles line and its group go, but only once the directory holds
+# nothing at any depth (stopping the mount destroys every file in it); else it
+# says which step is left and changes nothing. The mount is stopped first and
+# checked gone with mountpoint; if it is not, the script fails and removes
+# nothing else. Safe to run twice.
 remove_old_sockets() {
-	if [ -d "$OLDDIR" ] && [ -n "$(find "$OLDDIR" -mindepth 1 -maxdepth 1 -type s -print 2>/dev/null | head -n 1)" ]; then
-		echo "install-blue: a socket remains in $OLDDIR: give its service a directory of its own (deploy/README.md), open its portal on the new path, and run this again to remove the old mount, its unit and the group $OLDGROUP" >&2
+	if [ -d "$OLDDIR" ] && [ -n "$(find "$OLDDIR" -mindepth 1 -print 2>/dev/null | head -n 1)" ]; then
+		echo "install-blue: $OLDDIR still holds files (a socket or anything else): the services using it must move to a directory of their own first (deploy/README.md), their portals be opened on the new paths, and the files removed; then run this again to remove the old mount, its unit and the group $OLDGROUP. Nothing was changed." >&2
 		return 0
 	fi
 	if [ -f "/etc/systemd/system/$OLDMOUNT" ] || mountpoint -q "$OLDDIR" 2>/dev/null; then
 		systemctl disable --now "$OLDMOUNT" >/dev/null 2>&1 || true
+		if mountpoint -q "$OLDDIR" 2>/dev/null; then
+			die "the old mount of $OLDDIR is still there and could not be stopped; nothing else was removed. Unmount it by hand, then run this again"
+		fi
 		rm -f "/etc/systemd/system/$OLDMOUNT"
 		systemctl daemon-reload
 		echo "removed the old mount of $OLDDIR and its unit"
@@ -49,12 +55,9 @@ remove_old_sockets() {
 		rm -f "$OLDTMPFILES"
 		echo "removed $OLDTMPFILES"
 	fi
-	if [ -d "$OLDDIR" ] && ! mountpoint -q "$OLDDIR" 2>/dev/null; then
-		if rmdir "$OLDDIR" 2>/dev/null; then
-			echo "removed $OLDDIR"
-		else
-			echo "install-blue: $OLDDIR still holds files that are not sockets; look at them and remove the directory by hand" >&2
-		fi
+	if [ -d "$OLDDIR" ]; then
+		rmdir "$OLDDIR" || die "$OLDDIR could not be removed; look at it and remove it by hand"
+		echo "removed $OLDDIR"
 	fi
 	if getent group "$OLDGROUP" >/dev/null 2>&1; then
 		groupdel "$OLDGROUP"

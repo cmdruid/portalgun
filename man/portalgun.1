@@ -680,8 +680,9 @@ neither by root nor by portal\-blue.
 .BR portal\-blue (1)
 gives the whole rule, and
 .I deploy/README.md
-the recipe that gives portal\-blue the socket: a group for the socket whose
-other member is portal\-blue.
+the recipes that give portal\-blue the socket and nothing else: systemd socket
+activation with a group whose only member is portal\-blue, or access control
+lists for a program that binds its own socket.
 .B open
 says so for a portal that leads to a socket, and
 .B status
@@ -717,7 +718,7 @@ give portal\-blue access to the socket, and make a key:
 .PP
 .nf
 .B portalgun open \fImachine\fB /run/svc/svc.sock \-\-key GET,POST:/api/
-.B (a group for the socket, whose other member is portal\-blue)
+.B (a grant to portal\-blue of the socket and nothing else)
 .B portalgun key new \fIportal\fB
 .fi
 .SS Unlisted portals

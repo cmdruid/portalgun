@@ -1,5 +1,5 @@
-// Command portal-blue is the private end of portalgun (SPEC §9): `init`,
-// `run` and `names`.
+// Command portal-blue is the private end of portalgun (SPEC §9): `setup`,
+// `wildcard-issuer` and `run`.
 package main
 
 import (

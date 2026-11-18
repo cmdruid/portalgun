@@ -143,11 +143,15 @@ the word when a request's connection is refused (at most once every few
 seconds for a portal). The visitor gets 502. Nothing raises an alarm. No log
 line holds the path.
 
-To give blue the socket, with `<svc>` the service's account: a group for
-the socket whose other member is `portal-blue`, and nobody else, since every
-member may connect to the service directly; that group on the socket's
-directory and on the socket; the directory searchable by the group (0750)
-and the socket writable by it (0660):
+To give blue the socket, with `<svc>` the service's account, the grant to
+`portal-blue` must cover nothing but the socket and the search bit of its
+directory. Never put a group that holds `portal-blue` on the service as its
+group (`Group=`) or under a `UMask=` that opens its files: the service's
+data, logs and new directories would become readable by a group whose other
+member is the internet-facing `portal-blue`.
+
+The main recipe is systemd socket activation. A group `<svc>-sock` has
+exactly one member, `portal-blue`, and is set on nothing but the socket:
 
 ```
 groupadd --system <svc>-sock
@@ -155,31 +159,54 @@ usermod -aG <svc>-sock portal-blue
 systemctl restart portal-blue      # blue has a new group only after a restart
 ```
 
-and in the service's unit:
+and a socket unit, owned by the machine's administrator, e.g.
+`/etc/systemd/system/<svc>.socket`:
 
 ```
-User=<svc>
-Group=<svc>-sock
-RuntimeDirectory=<svc>
-RuntimeDirectoryMode=0750
-UMask=0117
-```
-
-so that `/run/<svc>` is `<svc>:<svc>-sock` mode 0750 and the socket the
-program makes there is mode 0660 in that group (a program that sets its own
-mode must leave it 0660, as `portal-hello --socket` does). With socket
-activation, the socket unit has:
-
-```
+[Socket]
 ListenStream=/run/<svc>/<svc>.sock
 SocketUser=<svc>
 SocketGroup=<svc>-sock
 SocketMode=0660
 DirectoryMode=0755
 Accept=no
+
+[Install]
+WantedBy=sockets.target
 ```
 
-(the directory it makes is root's, which passes). Check it:
+The service's unit is unchanged: `User=<svc>` and its own primary group, no
+`Group=` and no `UMask=` for the socket. systemd makes `/run/<svc>` itself,
+root's and mode 0755, which passes blue's rule (every directory on the path
+is root's or the socket owner's, and none is writable by group or others).
+`SocketUser=` is needed: by `systemd.socket(5)`, without it the socket file
+is owned by root (the invoking user in a user manager), and blue refuses a
+socket owned by root (`owned by root`). With `SocketUser=<svc>` the file is
+`<svc>:<svc>-sock` mode 0660, which blue passes. Do not also give the
+service a `RuntimeDirectory=<svc>`.
+
+For a program that binds its own socket, keep the service's own primary
+group, make the directory the service's, and grant `portal-blue` exactly the
+directory's search bit and the socket's read and write through ACLs set by
+root after each start:
+
+```
+User=<svc>
+RuntimeDirectory=<svc>
+RuntimeDirectoryMode=0750
+ExecStartPost=+/usr/bin/setfacl -m u:portal-blue:x /run/<svc>
+ExecStartPost=+/usr/bin/setfacl -m u:portal-blue:rw /run/<svc>/<svc>.sock
+```
+
+(the `+` runs them as root; they run at each start, so they survive the
+runtime directory being recreated). A named-user entry without write on the
+directory passes blue's rule; one with write is refused, so never grant
+more than `x` on the directory. The socket must exist when the second
+command runs: a program that creates its socket late needs the
+socket-activation recipe or a path unit. The service's own umask decides the
+socket's mode.
+
+Check it:
 
 ```
 namei -l /run/<svc>/<svc>.sock            # each directory root's or <svc>'s, none group- or other-writable
@@ -199,7 +226,7 @@ removes the mount, its unit, its `tmpfiles.d` line and the group, and says
 which step is left while a socket remains there.
 
 A new service, then, is three commands: `portalgun open <machine> <socket
-path> --key <METHODS>:<path>` (or `--link`), the group above so that
+path> --key <METHODS>:<path>` (or `--link`), the grant above so that
 `portal-blue` can reach the socket, and `portalgun key new <portal>` (or
 `link new`), where `<portal>` may be the end of the socket's path.
 
@@ -215,7 +242,7 @@ and put `systemd-socket-proxyd` in front, listening on a socket in a directory
 of the service's own. This is the "namespace example" of
 `systemd-socket-proxyd(8)`. The service here is `example`, which listens on
 `127.0.0.1:8080`; the socket group is made as above (`example-sock`, with
-`portal-blue` as its other member).
+`portal-blue` as its only member, set on nothing but the socket).
 
 `/etc/systemd/system/example.service`, the service itself, whose port exists
 only inside its own network namespace:

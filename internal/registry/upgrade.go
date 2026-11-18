@@ -33,7 +33,11 @@ type Upgraded struct {
 // upgradeFault, when not nil, is called inside Upgrade's transaction right
 // after the names are copied to the new table; an error it returns makes
 // Upgrade fail there. Only tests set it, to prove that an interrupted
-// upgrade leaves the file as it was.
+// upgrade leaves the file as it was. It is the one exception to the rule
+// against package-level state: it is unexported; only this package's own
+// tests assign it; it is never read concurrently, because no test in the
+// package runs in parallel (a test of the package fails if one calls
+// t.Parallel); and no program can reach it.
 var upgradeFault func() error
 
 // The statements of the upgrade from version 11, in order. A file of

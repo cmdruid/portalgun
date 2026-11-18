@@ -50,7 +50,7 @@ func TestStatusServedWholeAndPortLine(t *testing.T) {
 func TestOpenSaysWhatPortsAndSocketsMean(t *testing.T) {
 	f := keyFixture(t)
 	const port = "Any local account on that machine can reach this port directly, without the key or link, and can take the port while the service is down; deploy/README.md shows how to give a TCP-only service a socket.\n"
-	const sock = "portal-blue on that machine must reach this socket: give it access through a group for the socket whose other member is portal-blue. `portalgun status` shows why a socket is not served.\n"
+	const sock = "portal-blue on that machine must reach this socket: give it access to that socket and to nothing else (deploy/README.md has the recipes). `portalgun status` shows why a socket is not served.\n"
 	if r := f.must(0, "open", "b1", "8080", "--link", "--name", "p"); !strings.Contains(r.out, port) || strings.Contains(r.out, sock) {
 		t.Errorf("port: %s", r.out)
 	}

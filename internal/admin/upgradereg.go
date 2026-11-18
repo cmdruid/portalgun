@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -75,6 +77,9 @@ func parseUpgradeRegistry(rest []string) parsed {
 // upgrades the registry from schema version 10 or 11 (registry.Upgrade),
 // printing one line for each portal kept.
 func (r *runner) upgradeRegistry(sockets []registry.SocketMapping, yes bool) int {
+	if code := r.checkUpgradable(); code != exitOK {
+		return code
+	}
 	r.say("%s", msgUpgradeCopy)
 	if !yes {
 		r.say("%s", msgUpgradeAsk)
@@ -117,6 +122,24 @@ func (r *runner) upgradeRegistry(sockets []registry.SocketMapping, yes bool) int
 	r.reg = reg
 	r.logAction("upgrade-registry")
 	r.say("the registry is upgraded")
+	return exitOK
+}
+
+// checkUpgradable refuses, before anything is said or asked, a directory that
+// holds no registry, one that is already upgraded and one too old to upgrade.
+// It changes nothing: it never creates the file.
+func (r *runner) checkUpgradable() int {
+	if _, err := os.Lstat(filepath.Join(r.dir.Path(), registry.FileName)); errors.Is(err, os.ErrNotExist) {
+		return r.fail(msgUpgradeNone)
+	}
+	reg, err := registry.Open(r.dir)
+	switch {
+	case err == nil:
+		reg.Close()
+		return r.fail(msgUpgradeDone)
+	case errors.Is(err, registry.ErrSchemaTooOld):
+		return r.fail(msgSchemaTooOld)
+	}
 	return exitOK
 }
 
