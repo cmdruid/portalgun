@@ -252,3 +252,20 @@ Settled by the main session where the review left a choice, for the owner
 to overrule: the same key may not be listed twice on one machine (O-12),
 as the registry and the grant already require; link limits stay as they
 are; a route binds link visitors too.
+
+## The owner's answers (2026-11-18, third round) — these override the text above
+
+- "All of these changes are good."
+- **`--ttl` stays an option for keys, and a generated key has a life by
+  default.** (This replaces O-14's "every key is the admin's own act" only
+  in that a default now exists; `--key-max-ttl` on a portal still goes.)
+- **The command is `key generate`, not `key new`.**
+- **A hard cut: "No legacy code or fallback code."**
+
+Taken by the main session until the owner says otherwise: the default life
+of a generated key is 90 days, and `--ttl never` makes one without an
+expiry; a key given with `key add` has no expiry unless `--ttl` is given
+(its life is the application's to manage); `link new` becomes
+`link generate` to match; `upgrade-registry` is kept for the one cut-over
+of the installed machines and deleted, with blue's and red's handling of
+old files, in the step after it.
