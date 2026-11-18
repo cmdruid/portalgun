@@ -51,6 +51,12 @@ const (
 // lockFile is the file in the admin directory that a run holds locked.
 const lockFile = "lock"
 
+// The fixed texts of taking the lock.
+const (
+	msgLockFile = "the admin directory's lock file cannot be opened"
+	msgLockHeld = "another run of portalgun holds the admin directory; try again when it is done"
+)
+
 // Env is everything a run depends on, so that a test can supply it.
 type Env struct {
 	// Dir is the admin directory.
@@ -308,18 +314,41 @@ func run(ctx context.Context, env Env, p parsed) int {
 	if p.local {
 		return r.finish(p.act(r))
 	}
+	// The registry's version is read, read-only, before anything in the
+	// directory is created, changed or removed: a registry of another
+	// version is refused with the directory exactly as it was (SPEC §6,
+	// "Proposed for phase O", Versions). A lock file that is there already
+	// is taken first, so that the version is not read while another run
+	// writes; flock changes nothing in the file.
+	lock, err := os.OpenFile(filepath.Join(env.Dir, lockFile), os.O_RDWR, 0)
+	switch {
+	case err == nil:
+		defer lock.Close()
+		if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+			return r.fail(msgLockHeld)
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return r.fail(msgLockFile)
+	}
+	if err := registry.CheckVersion(env.Dir); errors.Is(err, registry.ErrSchema) {
+		return r.fail(msgOtherVersion)
+	} else if err != nil {
+		return r.fail("the registry cannot be opened")
+	}
 	dir, err := state.Open(env.Dir)
 	if err != nil {
 		return r.fail("the admin directory cannot be opened, or others can read it")
 	}
 	r.dir = dir
-	lock, err := os.OpenFile(filepath.Join(dir.Path(), lockFile), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return r.fail("the admin directory's lock file cannot be opened")
-	}
-	defer lock.Close()
-	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-		return r.fail("another run of portalgun holds the admin directory; try again when it is done")
+	if lock == nil {
+		lock, err = os.OpenFile(filepath.Join(dir.Path(), lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return r.fail(msgLockFile)
+		}
+		defer lock.Close()
+		if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+			return r.fail(msgLockHeld)
+		}
 	}
 	reg, err := registry.Open(dir)
 	if errors.Is(err, registry.ErrSchema) {

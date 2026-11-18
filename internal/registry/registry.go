@@ -5,7 +5,8 @@
 //
 // # Using it
 //
-// Open a state directory with state.Open, then call Open on it. Every method
+// Call CheckVersion on the directory first, then open it with state.Open
+// and call Open on it. Every method
 // that changes anything runs in one transaction that takes the file's write
 // lock first, so two runs of the program cannot interleave: the second waits a
 // few seconds and then fails with ErrStorage. A method either does all it
@@ -256,6 +257,55 @@ func openDB(path string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	return db, nil
+}
+
+// CheckVersion reads the schema version of the registry file in the
+// directory dirPath without changing anything there, and is called before
+// anything else touches that directory (SPEC §6, "Proposed for phase O",
+// Versions). It returns nil when there is no registry file, or an empty one,
+// which Open sets up as a fresh registry, and when the file's version is
+// SchemaVersion; ErrSchema for a file of any other version, or one that is
+// not a registry; ErrStorage when the file cannot be looked at.
+//
+// The file is opened read-only and immutable ("mode=ro&immutable=1"):
+// SQLite then opens it with O_RDONLY, takes no lock, and neither reads nor
+// creates a journal or WAL file, so a hot journal of another build is left
+// as it is. It does not create the directory or the file.
+func CheckVersion(dirPath string) error {
+	abs, err := filepath.Abs(filepath.Join(dirPath, FileName))
+	if err != nil {
+		return ErrStorage
+	}
+	fi, err := os.Lstat(abs)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil || !fi.Mode().IsRegular():
+		return ErrStorage
+	case fi.Size() == 0:
+		return nil
+	}
+	u := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro&immutable=1"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return ErrStorage
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
+		return ErrSchema // not a database at all
+	}
+	if n == 0 {
+		return nil // a database with nothing in it, as Open finds a fresh one
+	}
+	var v string
+	err = db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v)
+	if err != nil || v != strconv.Itoa(SchemaVersion) {
+		return ErrSchema
+	}
+	return nil
 }
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
