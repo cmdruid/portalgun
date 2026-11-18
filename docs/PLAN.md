@@ -1045,8 +1045,16 @@ order:
 1. Blue and red stopped; `/var/lib/portal-red` and blue's state directory
    moved aside (`gateway add` refuses a red state of another admin key,
    exit 13 in `internal/admin/host/common.sh`).
+1a. On the private machine, before the new programs are installed, the
+   operator removes by hand what the old installation left there, since
+   the installer no longer does: the old shared sockets directory
+   (`/run/portal-blue-sockets`), its mount unit and its `tmpfiles.d` line,
+   the group `portal-blue-sock`, the test accounts, and the memberships of
+   the group `portal-blue`.
 2. The new binaries installed on all three hosts.
 3. A new admin directory and registry; the old directory kept beside it.
+   No command makes the directory: the first `portalgun` command creates
+   it.
 4. The gateway prepared again with `gateway add`.
 5. The machine set up with `portal-blue setup`. **Recommended, for the
    owner to confirm at the time:** copy the old `keys/` directory (its
@@ -1055,7 +1063,22 @@ order:
    a key already has, so the machine key and both accounts stay and the
    CAA record need not change. The alternative: new accounts, the CAA
    record naming the wildcard's issuer account changed by the owner, and
-   a new wildcard certificate ordered.
+   a new wildcard certificate ordered. If the keys are copied:
+   - the four files keep exactly the names `portal.pem`,
+     `certificate.pem`, `account.pem` and `wildcard-account.pem`; a key
+     under another name is ignored without a word and a new account is
+     opened;
+   - they are owned by `portal-blue`, with mode 0600, in directories of
+     mode 0700 (a state directory that others can read is refused);
+   - `portal-blue setup` must be given `--staging`, since the first
+     account is a staging account, and `wildcard-issuer` must be given
+     `--production`; with the wrong authority the key is registered as a
+     new account, its address changes, and issuance then fails on the CAA
+     record;
+   - `setup` contacts the authority and gets the existing account back;
+   - the certificate cache is not copied, so one production wildcard
+     certificate is ordered again, and every retry counts against the
+     authority's limits.
 6. `machine add` with the pairing string.
 7. The wildcard again (`machine wildcard`) and its issuer
    (`portal-blue wildcard-issuer`, `machine issuer-account`).

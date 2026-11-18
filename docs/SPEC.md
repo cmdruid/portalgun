@@ -3614,8 +3614,11 @@ for byte and forwarded as compared, a declared length required, the
 largest body, no upgrades, the headers that override a method or path
 removed. Without a route blue forwards any method and path within §11's
 request shape (`CONNECT` 405, an upgrade other than a WebSocket's 400;
-`OPTIONS *` answered by Go's server; an absolute-form target judged by
-`Host` against the server name), and the override headers pass.
+`OPTIONS *` goes through the order of checks like any request: a
+restricted portal with no credential answers it `401`, with a credential
+and no route it is forwarded, and a route refuses it; an absolute-form
+target judged by `Host` against the server name), and the override
+headers pass.
 
 **The gateway's port 80** [O-7]. A request there that carries an
 `Authorization` header is answered `403`, whatever the name, and never
@@ -3640,9 +3643,10 @@ request is redirected as built.
   (`keyAnswerHeaders`), both in `internal/blue/keypath.go`. They kept
   link sessions from the holder of a key carried in a URL. A browser never
   attaches a bearer header by itself, so both go, resting on three rules
-  that stay [O-5]: only `Bearer` counts; answers on a restricted portal
-  are still cleaned of blue's cookie and headers; blue's session cookie is
-  still removed from forwarded requests. `link.Judge` stays: with the
+  that stay [O-5]: only `Bearer` counts; every forwarded answer, on an
+  open portal too, is cleaned of blue's cookie and of blue's own answer
+  headers, and only the `frame-ancestors` line stays, on session answers;
+  blue's session cookie is still removed from forwarded requests. `link.Judge` stays: with the
   cookie at `SameSite=Lax` it is what stops a sibling portal's page from
   opening a WebSocket or a no-cors request that rides a session.
 - K-30: `Referrer-Policy: no-referrer` on answers to key requests, and the
@@ -3700,6 +3704,19 @@ is fine." (both 2026-11-18, **Decided**).
   config is of another format, is refused in one fixed sentence and never
   read (above). `push --take-over` and `gateway upgrade` are not
   cut-over code and stay.
+- The admin reads the registry's version read-only before anything else.
+  A version read and different is refused and nothing is changed. A
+  version that cannot be read, with a journal that is not empty beside the
+  file (a crash in the middle of a commit), goes on to the ordinary open,
+  which rolls the journal back and judges the version; with no journal it
+  is refused and nothing is changed.
+- The pairing string, the tunnel hello and the push answer carry no list of
+  formats. A payload of another format is refused by its own format number.
+- Blue's own answers end an HTTP/1.1 request body that was declared and
+  not sent, and the connection closes after such an answer.
+- `portal-blue run` and `wildcard-issuer` refuse a state directory that was
+  never set up, before touching it. `setup` reuses the key files already
+  in `keys/`.
 - The installed machines are set up again from nothing (`docs/PLAN.md`,
   phase O, step O6): every key, link and session of the installed build
   ends with it.
