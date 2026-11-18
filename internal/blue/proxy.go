@@ -90,6 +90,14 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	sw := newStallWriter(rw, ownStallOf(h.fwd.lim.writeStall), h.fwd.now, h.fwd.after)
 	defer sw.end()
 	var w http.ResponseWriter = sw
+	// An HTTP/1.1 body that blue's own answer leaves unread is ended by it
+	// (unreadBody), so that no answer of blue's leaves the connection held.
+	if r.ProtoMajor == 1 && r.ContentLength != 0 && r.Body != nil && r.Body != http.NoBody {
+		ub := &unreadBody{ReadCloser: r.Body, rc: sw.rc}
+		r = r.WithContext(r.Context())
+		r.Body = ub
+		sw.unread = ub
+	}
 
 	h.mu.Lock()
 	if h.closed {
@@ -139,7 +147,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		// An open portal (SPEC §6, "Proposed for phase O", O-9): every
 		// request is forwarded, /.portalgun/ included, within the portal's
 		// route if it has one. No credential is judged; Authorization passes
-		// as it came.
+		// as it came. The answer is cleaned as every answer is (forward).
 		if h.routed(sw, r, name, d, &t) {
 			h.forward(sw, r, t)
 		}
@@ -169,12 +177,6 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	defer fw.done()
 	t.session = &fw.session
-	// A service's informational answers (a 103), which the proxy writes as
-	// they come without ModifyResponse, and its trailers, which are in the
-	// header map once the proxy returns, are cleaned as its answer is (SPEC
-	// §6).
-	sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
-	defer h.fwd.removeBlues(w.Header(), name)
 	h.forward(sw, fw.r, t)
 }
 
@@ -193,6 +195,14 @@ func (h *handler) forward(sw *stallWriter, r *http.Request, t target) {
 		fixed(sw, http.StatusServiceUnavailable, bodyClosing)
 		return
 	}
+	// The body is forwarded: the slow-body rule is what bounds it now.
+	sw.unread = nil
+	// A service's informational answers (a 103), which the proxy writes as
+	// they come without ModifyResponse, and its trailers, which are in the
+	// header map once the proxy returns, are cleaned as its answer is, on
+	// every portal (SPEC §6): nothing a service says may pass for blue's.
+	sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, t.name) }
+	defer h.fwd.removeBlues(sw.Header(), t.name)
 	var once sync.Once
 	leave := func() { once.Do(h.p.admit.leave) }
 	defer leave()
@@ -383,8 +393,9 @@ type forwarder struct {
 	// Its zero value refuses every one.
 	sockets socketDialer
 	// socketRefused, if set, is told of each request whose socket refused,
-	// after it is answered (portal.socketRefused: the gated log line).
-	socketRefused func(name names.Name, word string)
+	// after it is answered, at the forwarder's time (portal.socketRefused:
+	// the gated log line).
+	socketRefused func(name names.Name, word string, now time.Time)
 	// portRecord, if set, is told of the word of each connection to a port
 	// (portal.recordPort).
 	portRecord func(port int, word string)
@@ -625,12 +636,13 @@ func (f *forwarder) modifyResponse(res *http.Response) error {
 	if res.StatusCode == http.StatusSwitchingProtocols && (!ex.websocket || !isWebSocketAnswer(res.Header)) {
 		return errSwitch
 	}
-	// On a restricted portal, a 101 included: a session's answer as a link
-	// name's (linkAnswer), a key's cleaned of what only blue may send.
-	switch {
-	case ex.session != nil:
+	// Every answer, a 101 included, open portals' too, is cleaned of what
+	// only blue may send: a service behind an open portal could otherwise
+	// set blue's cookie for a sibling restricted portal. A session's answer
+	// is also a link name's (linkAnswer).
+	if ex.session != nil {
 		f.linkAnswer(res.Header, ex.name)
-	case ex.key != nil:
+	} else {
 		f.removeBlues(res.Header, ex.name)
 	}
 	// An answer the service sent without a content type goes without one:
@@ -665,9 +677,9 @@ func (f *forwarder) linkAnswer(h http.Header, name names.Name) {
 	h.Add("Content-Security-Policy", framePolicy)
 }
 
-// removeBlues removes from a service's header lines on a link name, those
-// of an answer, of an informational answer or of trailers, what only blue
-// may send (SPEC §6). Every Set-Cookie line that would set a cookie of
+// removeBlues removes from a service's header lines on any portal, those of
+// an answer, of an informational answer or of trailers, what only blue may
+// send (SPEC §6). Every Set-Cookie line that would set a cookie of
 // blue's (link.SetsBlueCookie) is removed, and every other kept, in its
 // order. X-Portalgun-Answer is removed, in any case, so that a script can
 // trust it to be blue's. A trailer the server holds under http.TrailerPrefix
@@ -736,7 +748,7 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 		errors.As(err, &ref)
 		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleSocket)
 		if f.socketRefused != nil {
-			f.socketRefused(ex.name, ref.word)
+			f.socketRefused(ex.name, ref.word, f.now())
 		}
 	case isServiceWait(err):
 		f.refuse(w, r, ex.name, http.StatusGatewayTimeout, bodyGatewayTimeout, ruleServiceWait)

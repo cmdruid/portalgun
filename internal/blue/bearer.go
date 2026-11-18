@@ -80,11 +80,6 @@ func (h *handler) serveKey(sw *stallWriter, r *http.Request, name names.Name, d 
 		cancel(errCredentialsEnded)
 	}
 	r = r.WithContext(ctx)
-	// The service's answer on a restricted portal is cleaned of blue's
-	// cookie and headers, its informational answers and trailers included
-	// (O-5): nothing a service says there may pass for blue's.
-	sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
-	defer h.fwd.removeBlues(sw.Header(), name)
 	h.forward(sw, r, t)
 }
 

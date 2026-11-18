@@ -86,16 +86,25 @@ func newKeyWorld(t *testing.T) *keyWorld {
 	t.Helper()
 	w := &keyWorld{socks: newTestSockets(t), sockSvc: &linkService{}, portSvc: &linkService{}, openSvc: &linkService{}}
 	ln := w.socks.listen(t, "svc", 0o660)
-	srv := &http.Server{Handler: w.sockSvc}
+	// Every service sees every request blue forwards, OPTIONS * included,
+	// which Go's server would otherwise answer itself.
+	srv := &http.Server{Handler: w.sockSvc, DisableGeneralOptionsHandler: true}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { srv.Close() })
-	psrv := httptest.NewServer(w.portSvc)
-	t.Cleanup(psrv.Close)
-	w.port = servicePort(t, psrv)
-	osrv := httptest.NewServer(w.openSvc)
-	t.Cleanup(osrv.Close)
-	w.openPort = servicePort(t, osrv)
+	w.port = servicePort(t, everyRequestServer(t, w.portSvc))
+	w.openPort = servicePort(t, everyRequestServer(t, w.openSvc))
 	return w
+}
+
+// everyRequestServer is a started test server running h for every request,
+// OPTIONS * included.
+func everyRequestServer(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	s := httptest.NewUnstartedServer(h)
+	s.Config.DisableGeneralOptionsHandler = true
+	s.Start()
+	t.Cleanup(s.Close)
+	return s
 }
 
 // config is the world's configuration of blue.

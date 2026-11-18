@@ -18,7 +18,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"log/slog"
 	"net"
@@ -246,22 +245,19 @@ func absPath(p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-// openState opens the state directory. Unless create is set, a directory
-// that does not exist is not made. Before anything is made, opened or
+// openState opens the state directory. Before anything is made, opened or
 // removed in it, its configuration alone is read (blue.CheckVersion): a
 // directory of another version of portalgun is refused, unchanged, with
-// blue.ErrOtherVersion (SPEC §6, "Proposed for phase O", "Versions").
+// blue.ErrOtherVersion (SPEC §6, "Proposed for phase O", "Versions"). Only
+// setup (create) may open a directory that has not been set up, which it
+// makes if it does not exist; any other command refuses one, unchanged,
+// with blue.ErrNoConfig.
 func openState(path string, create bool) (*state.Dir, error) {
 	abs, err := absPath(path)
 	if err != nil {
 		return nil, err
 	}
-	if !create {
-		if _, err := os.Lstat(abs); errors.Is(err, fs.ErrNotExist) {
-			return nil, blue.ErrNoConfig
-		}
-	}
-	if err := blue.CheckVersion(abs); err != nil {
+	if err := blue.CheckVersion(abs, !create); err != nil {
 		return nil, err
 	}
 	return state.Open(abs)

@@ -47,8 +47,9 @@ func hintsService() http.Handler {
 
 // Proves SPEC §6: on a link name a service sets no cookie of blue's and no
 // X-Portalgun-Answer in an informational answer (a 103) or in its trailers,
-// over HTTP/1.1 and HTTP/2; its own lines there pass. On an open name they
-// pass untouched.
+// over HTTP/1.1 and HTTP/2; its own lines there pass.
+//
+// Proves SPEC §6 ("Proposed for phase O"): on an open name a service's informational answers and trailers are cleaned of blue's cookie and X-Portalgun-Answer as on a restricted one.
 func TestInformationalAndTrailersOfALinkName(t *testing.T) {
 	svc := httptest.NewServer(hintsService())
 	t.Cleanup(svc.Close)
@@ -66,7 +67,7 @@ func TestInformationalAndTrailersOfALinkName(t *testing.T) {
 				host           string
 				wantSetCookies int
 				wantAnswer     bool
-			}{{linkHost, 1, false}, {openHost, 2, true}} {
+			}{{linkHost, 1, false}, {openHost, 1, false}} {
 				client := f.client(c.host, proto.h2)
 				var mu sync.Mutex
 				var hints []textproto.MIMEHeader

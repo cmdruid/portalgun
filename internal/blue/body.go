@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -189,6 +190,40 @@ func (m *bodyMeter) finish() bool {
 	}
 	m.finished = true
 	return broken
+}
+
+// unreadBody is the body of an HTTP/1.1 request that declares one, followed
+// so that blue's own answer can end it (stallWriter). Go's server reads what
+// is left of a body nothing read to its end, up to 256 KiB, as the answer
+// is written or after the handler, with no limit of time (blue sets no
+// ReadTimeout): a client that declares a body and never sends it would hold
+// the connection, with no credential, after any answer blue gives itself.
+// An HTTP/2 stream needs none of this: the server resets a stream whose
+// body is left unread once its answer is written.
+type unreadBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+	// ended is set once a read has reached the body's end.
+	ended atomic.Bool
+}
+
+func (b *unreadBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.ended.Store(true)
+	}
+	return n, err
+}
+
+// end ends a body nothing read to its end: the connection's read deadline
+// is set long past, so that the server's own reading of the rest fails at
+// once and the connection is closed after the answer. A body read to its
+// end is left alone: the server is then waiting for the next request, by
+// deadlines of its own.
+func (b *unreadBody) end() {
+	if !b.ended.Load() {
+		_ = b.rc.SetReadDeadline(time.Unix(1, 0))
+	}
 }
 
 func isTimeout(err error) bool {

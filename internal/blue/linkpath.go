@@ -247,7 +247,7 @@ func (h *handler) noSession(w http.ResponseWriter, name names.Name) {
 	// Programs with a wrong token meet this on every request: the line is
 	// logged at most once every busyLogEvery for the name, with how many
 	// were not logged before it. The answer is given every time.
-	if due, unlogged := h.p.noSessionLog.due(name, time.Now()); due {
+	if due, unlogged := h.p.noSessionLog.due(name, h.fwd.now()); due {
 		h.fwd.log.Info("request answered by blue", "name", name.String(), "status", http.StatusUnauthorized,
 			"rule", ruleNoSession, "not_logged", unlogged)
 	}

@@ -49,7 +49,7 @@ func TestCheckVersionAgreesWithLoadConfig(t *testing.T) {
 				}
 			}
 			_, loadErr := LoadConfig(d)
-			checkErr := CheckVersion(d.Path())
+			checkErr := CheckVersion(d.Path(), true)
 			if !errors.Is(loadErr, tc.want) && !(tc.want == nil && loadErr == nil) {
 				t.Fatalf("LoadConfig: %v; want %v", loadErr, tc.want)
 			}

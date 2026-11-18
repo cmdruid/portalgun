@@ -409,6 +409,11 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{
 		Handler: h,
+		// OPTIONS * is a request like any other, judged by blue's order of
+		// checks and its limits. The server would otherwise answer it
+		// itself, outside the handler: a 200 on a restricted portal, nothing
+		// forwarded on an open one, and its body read with no limit of time.
+		DisableGeneralOptionsHandler: true,
 		// Blue completes each handshake itself, within HandshakeLimit
 		// (handshake), and hands the server finished TLS connections. This
 		// configuration is never used for a handshake: a TLS configuration

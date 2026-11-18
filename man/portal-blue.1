@@ -92,6 +92,20 @@ That is before any other file in it is opened, created or removed: no links
 file is made, no certificate is read, no certificate authority is asked
 anything.
 Set the machine up again in a new state directory.
+.PP
+Every command but
+.B setup
+refuses a state directory that was never set up, which has no configuration,
+the same way and before anything in it is touched, with status 1 and one
+line on standard error:
+.IP
+portal\-blue: the state directory has no configuration; run setup
+.PP
+.B setup
+may run in a directory that holds other files, such as the key files copied
+into
+.BR keys/ ,
+and uses the keys it finds there.
 .TP
 .B setup \fIinvite\fB \-\-agree\-tos
 Makes the machine's keys and a certificate account, and prints the pairing
@@ -462,8 +476,8 @@ A page elsewhere cannot call a restricted portal's API at all.
 A service that is meant to be called that way belongs on an open portal,
 with its own credentials.
 .SS What blue removes from your answers, and adds
-Blue removes from the service's answers on a restricted portal, to a key's
-request or a session's, any
+Blue removes from every answer of the service, on an open portal as on a
+restricted one, informational answers and trailers included, any
 .B Set\-Cookie
 whose name, trimmed and without regard to case, begins
 .BR __host\-portalgun. ,
@@ -737,7 +751,9 @@ and
 included, with these exceptions: it removes the request headers that claim
 to be its own (see above), it sets the
 .B X\-Forwarded\-
-headers, and a route, if the admin gave one, binds what is forwarded.
+headers, it removes from the answers what only blue may send (see
+.BR "What blue removes from your answers, and adds" ),
+and a route, if the admin gave one, binds what is forwarded.
 Anyone may reach the site, and every request reaches it from the loopback
 address.
 A service that gives local callers extra trust, such as an admin page or no

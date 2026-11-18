@@ -190,9 +190,9 @@ func (p *portal) socketsPass() {
 
 // socketRefused logs a connection to name's socket refused with word, at
 // most once every busyLogEvery for the name, with how many were not logged
-// before it.
-func (p *portal) socketRefused(name names.Name, word string) {
-	if due, unlogged := p.sockets.refusals.due(name, time.Now()); due {
+// before it, by now, the forwarder's clock.
+func (p *portal) socketRefused(name names.Name, word string, now time.Time) {
+	if due, unlogged := p.sockets.refusals.due(name, now); due {
 		p.log.Warn("socket refused", "name", name.String(), "word", word, "not_logged", unlogged)
 	}
 }
