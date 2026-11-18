@@ -162,6 +162,17 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer h.p.keyBusy.leave(name)
+			// The forward is recorded under its key first, then the key is
+			// looked at again by the grant in force: a key that stops
+			// between the two is either seen here or finds the forward
+			// recorded when what it let through is cut (cutCredentials).
+			ctx, cancel := context.WithCancelCause(r.Context())
+			forget := h.p.holdKeyForward(name, kr.hash, cancel)
+			defer func() { forget(); cancel(nil) }()
+			if !h.p.keyUsable(name, kr.hash) {
+				cancel(errCredentialsEnded)
+			}
+			r = r.WithContext(ctx)
 			t.key = kr
 			t.linkName = d.mode.HasLink()
 			// Both ways in share one origin (SPEC §6, K-31): the service's
@@ -585,6 +596,15 @@ func rewrite(pr *httputil.ProxyRequest) {
 			delete(pr.Out.Header, k)
 		}
 	}
+	// A request's trailers, announced in HTTP/1.1 or HTTP/2, lose the same
+	// names. Their values never reach the service (the proxy sends the
+	// trailers of its copy of the request, made before the body, and so the
+	// trailers, were read), but the names announced would.
+	for k := range pr.Out.Trailer {
+		if removed(k) {
+			delete(pr.Out.Trailer, k)
+		}
+	}
 	// What blue sets, and nothing else (SPEC §11).
 	if v, ok := visitor(pr.In.RemoteAddr); ok {
 		pr.Out.Header.Set("X-Forwarded-For", v)
@@ -749,9 +769,9 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 	case ex.meter != nil && ex.meter.broke():
 		ex.answered = true
 		f.refuse(w, r, ex.name, http.StatusRequestTimeout, bodyRequestTimeout, ruleSlowBody)
-	case errors.Is(context.Cause(r.Context()), errSessionEnded):
-		// The request's session ended while it waited for the service: it
-		// gets no answer at all. A handler that returned having written
+	case errors.Is(context.Cause(r.Context()), errSessionEnded), errors.Is(context.Cause(r.Context()), errCredentialsEnded):
+		// The request's session ended, or its credential can no longer be
+		// used, while it waited for the service: it gets no answer at all. A handler that returned having written
 		// nothing would be answered 200 by the server; this ends the stream
 		// (HTTP/2) or the connection (HTTP/1.1) instead.
 		panic(http.ErrAbortHandler)

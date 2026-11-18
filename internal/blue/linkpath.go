@@ -201,11 +201,13 @@ func (h *handler) linkName(w http.ResponseWriter, r *http.Request, name names.Na
 				// The connection and the forward are recorded first, then the
 				// session is looked at again: a session ended between the two
 				// is either seen ended here, or finds both recorded when it
-				// closes what it had open.
+				// closes what it had open. It is looked at by blue's time
+				// now, so that a credentials_until passed meanwhile is seen
+				// here if the cut (cutCredentials) came before the record.
 				ctx, cancel := context.WithCancelCause(r.Context())
 				forget := h.p.holdForward(s.ID, cancel)
 				done := func() { forget(); cancel(nil) }
-				if h.p.sessionLive(name, value, now) {
+				if h.p.sessionLive(name, value, h.p.timeNow()) {
 					return forwarding{session: s, r: r.WithContext(ctx), done: done}, true
 				}
 				done()

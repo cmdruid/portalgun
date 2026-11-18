@@ -63,8 +63,9 @@ type portal struct {
 	challenges challengeWaits
 
 	// grant is the grant last accepted, or nil. It is in force only while
-	// blue's time is before its expiry (inForce). It is set only under mu,
-	// with the memory that records it.
+	// blue's time is before its expiry (inForce). It is set only under mu
+	// and lmu, with the memory that records it and the endings of the
+	// sessions it does not keep (rememberGrant).
 	grant atomic.Pointer[grant.Grant]
 	// stmt is the statement blue holds on file: the one last accepted, or
 	// nil if none was, or its stored copy could not be read at start. It is
@@ -172,12 +173,15 @@ type portal struct {
 	// so that a save that would write the same is not made.
 	linksSaved [32]byte
 
-	// fmu guards forwards: the forwarded requests in flight of each
+	// fmu guards forwards, the forwarded requests in flight of each
 	// session, so that ending a session cancels them wherever they are
-	// (cancelForwards). It is a leaf: nothing else is taken while it is
-	// held, and it is never taken while lmu is.
-	fmu      sync.Mutex
-	forwards map[link.ID]map[*forwardHold]struct{}
+	// (cancelForwards), and keyForwards, those of keys; both are cancelled
+	// when their credential can no longer be used (cutCredentials). It is a
+	// leaf: nothing else is taken while it is held, and it is never taken
+	// while lmu is.
+	fmu         sync.Mutex
+	forwards    map[link.ID]map[*forwardHold]struct{}
+	keyForwards map[*keyHold]struct{}
 
 	// own is what the rule of a socket's path knows of blue: its own
 	// account and directories (sockpath.NewOwn), set once by newPortal.
@@ -219,7 +223,7 @@ func newPortal(cfg Config) (*portal, error) {
 	if lg == nil {
 		lg = slog.New(slog.DiscardHandler)
 	}
-	mem, err := readMemory(cfg.State)
+	mem, memMissing, err := loadMemory(cfg.State)
 	if err != nil {
 		return nil, err
 	}
@@ -237,6 +241,7 @@ func newPortal(cfg Config) (*portal, error) {
 		alarmStates: make(map[string]alarmEntry),
 		regs:        make(map[*browserConns]struct{}),
 		forwards:    make(map[link.ID]map[*forwardHold]struct{}),
+		keyForwards: make(map[*keyHold]struct{}),
 		pages:       make(map[link.Hash]time.Time),
 		own:         sockpath.NewOwn(cfg.OwnUID, cfg.State.Path()),
 	}
@@ -254,7 +259,7 @@ func newPortal(cfg Config) (*portal, error) {
 		p.mem = next
 	}
 	p.loadStored()
-	if err := p.startLinks(); err != nil {
+	if err := p.startLinks(memMissing); err != nil {
 		return nil, err
 	}
 	p.endUnservedLinks()
@@ -534,6 +539,7 @@ func (p *portal) applyGrant(envelope []byte, certs certSource) bool {
 	// Its socket paths are walked now, for the report it brings.
 	p.socketsPass()
 	p.sweepConns()
+	p.cutCredentials()
 	p.nudgeServed()
 	if certs != nil {
 		certs.set(servedSubjects(g))

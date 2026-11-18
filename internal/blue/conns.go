@@ -280,11 +280,14 @@ func (p *portal) nudgeServed() {
 const minExpiryWait = 10 * time.Millisecond
 
 // servedLoop closes the connections of names no longer served when the grant
-// in force expires by blue's time: a timer is armed for the expiry of each
-// grant put in force, and the connections are looked at again every
-// AlarmEvery as well, for a clock that was set rather than ran. A grant
-// accepted closes what it no longer serves at once (applyGrant); this loop
-// only re-arms its timer then.
+// in force expires by blue's time, and cuts what credentials let through
+// when they stop (cutCredentials): a timer is armed for the earlier of the
+// expiry of the grant in force and its credentialsDeadline, for each grant
+// put in force (the stored one at start included) and again after each
+// firing, and both are looked at again every AlarmEvery as well, for a clock
+// that was set rather than ran. A grant accepted closes and cuts what it no
+// longer serves at once (applyGrant); this loop only re-arms its timer then,
+// so that a grant with a later window moves the cut later.
 func (p *portal) servedLoop(ctx context.Context) {
 	tick := time.NewTicker(p.alarmEvery())
 	defer tick.Stop()
@@ -292,7 +295,12 @@ func (p *portal) servedLoop(ctx context.Context) {
 		var expiry *time.Timer
 		var expC <-chan time.Time
 		if g := p.inForce(); g != nil {
-			d := max(time.Unix(g.Expires, 0).Sub(p.timeNow()), minExpiryWait)
+			now := p.timeNow()
+			at := g.Expires
+			if c := credentialsDeadline(g, now.Unix()); c != 0 {
+				at = min(at, c)
+			}
+			d := max(time.Unix(at, 0).Sub(now), minExpiryWait)
 			expiry = time.NewTimer(d)
 			expC = expiry.C
 		}
@@ -310,5 +318,6 @@ func (p *portal) servedLoop(ctx context.Context) {
 			expiry.Stop()
 		}
 		p.sweepConns()
+		p.cutCredentials()
 	}
 }

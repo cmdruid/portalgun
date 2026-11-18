@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -215,8 +216,8 @@ func TestOneUseLinkStaysSpent(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): a links file of another version
 // is removed at start, logged once and alarmed never; links first listed
 // before the next grant are refused (links_from past the stored grant's
-// serial, in the memory); and an empty file of this version takes its
-// place. A links file that does not read raises the links alarm ("links
+// serial, in the memory and in the links file); and an empty file of this
+// version takes its place. A links file that does not read raises the links alarm ("links
 // unread") and is treated alike.
 func TestLinksFileLostAtStart(t *testing.T) {
 	for _, c := range []struct {
@@ -244,7 +245,7 @@ func TestLinksFileLostAtStart(t *testing.T) {
 				t.Fatalf("the memory: %+v %v", m, err)
 			}
 			b, err := os.ReadFile(filepath.Join(s.dir.Path(), linksFile))
-			if err != nil || string(b) != `{"version":3,"spent":[],"sessions":[]}` {
+			if err != nil || string(b) != `{"version":3,"links_from":`+strconv.FormatInt(f.serial+1, 10)+`,"spent":[],"sessions":[]}` {
 				t.Fatalf("the links file after start: %q %v", b, err)
 			}
 		})
