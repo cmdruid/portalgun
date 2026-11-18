@@ -53,6 +53,12 @@ func attacks() map[string]string {
 		"form": `const f = document.createElement("form"); f.method = "post"; f.action = BASE + PATH;
 const i = document.createElement("input"); i.type = "hidden"; i.name = "t"; i.value = TOK; f.appendChild(i);
 document.body.appendChild(f); f.submit();`,
+		// A fetch carrying a bearer token, which a browser's preflight must
+		// ask about first.
+		"fetchauth": `(async () => { const r = {};
+  try { const x = await fetch(BASE + PATH, {mode: "cors", headers: {"Authorization": "Bearer " + TOK}}); r.status = x.status; await x.text(); }
+  catch (e) { r.error = String(e && e.message || e); }
+  done(r); })();`,
 		"ws": `const r = {opened: false, closed: false}; const ws = new WebSocket(BASE.replace("https:", "wss:") + PATH);
 ws.onopen = () => { r.opened = true; ws.close(); };
 ws.onerror = () => { r.error = true; };

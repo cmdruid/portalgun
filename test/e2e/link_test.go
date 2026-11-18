@@ -72,7 +72,7 @@ func (s *recordingService) last(t *testing.T) heard {
 
 // Proves SPEC §15 (phase B, step B2): one link, end to end, by commands. A
 // link name is added and pushed; the admin makes a link
-// with `portalgun link new`; opening it shows the confirmation page and
+// with `portalgun link generate`; opening it shows the confirmation page and
 // uses nothing; confirming sets the session cookie; the session reaches the
 // service with blue's three headers and none the client forged; without it
 // blue answers 401 and the service sees nothing. An open name beside it is
@@ -182,8 +182,8 @@ func TestLinkEndToEnd(t *testing.T) {
 		dns.publish(name, value)
 		must(0, "verify", name)
 	}
-	addName(linkName, port, "--link")
-	addName(linkOpenName, openPort, "--public")
+	addName(linkName, port, "--restricted")
+	addName(linkOpenName, openPort, "--open")
 
 	w := &world{t: t}
 	browser := w.browser()
@@ -230,16 +230,16 @@ func TestLinkEndToEnd(t *testing.T) {
 	served(linkName, http.StatusUnauthorized)
 	served(linkOpenName, http.StatusOK)
 
-	// Proves SPEC §6 ("Proposed for phase N"): the admin makes a link with `portalgun link new`, which prints the link alone on standard output and its identifier on standard error.
-	code, linkOut, linkErr := adminSplit(ctx, env, "link", "new", linkName)
+	// Proves SPEC §6 ("Proposed for phase N"): the admin makes a link with `portalgun link generate`, which prints the link alone on standard output and its identifier on standard error.
+	code, linkOut, linkErr := adminSplit(ctx, env, "link", "generate", linkName)
 	m := linkPattern.FindStringSubmatch(linkOut)
 	if code != 0 || m == nil {
-		t.Fatalf("link new as the name's account: exit %d, stdout %q, stderr %q", code, linkOut, linkErr)
+		t.Fatalf("link generate as the name's account: exit %d, stdout %q, stderr %q", code, linkOut, linkErr)
 	}
 	token, made := m[1], strings.TrimSpace(linkOut)
 	idm := linkIDPattern.FindStringSubmatch(linkErr)
 	if idm == nil {
-		t.Fatalf("link new did not print the link's identifier: %q", linkErr)
+		t.Fatalf("link generate did not print the link's identifier: %q", linkErr)
 	}
 	linkID := idm[1]
 	// The gateway holds the grant; blue receives it a little later.

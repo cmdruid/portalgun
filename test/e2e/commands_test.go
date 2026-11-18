@@ -244,7 +244,7 @@ func TestCommandsEndToEnd(t *testing.T) {
 	}()
 
 	// A static name: pending until its records are found.
-	out = must(0, "open", "--name", "cmd", "private", port, "--public")
+	out = must(0, "open", "--name", "cmd", "private", port, "--open")
 	var caaValue string
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, cmdName+". CAA 0 issue ") {

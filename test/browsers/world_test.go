@@ -171,7 +171,7 @@ type world struct {
 	svc     *service
 	redLog  syncBuffer
 	blueLog syncBuffer
-	// linkNew makes a link on linkGateName with `portalgun link new`; it
+	// linkNew makes a link on linkGateName with `portalgun link generate`; it
 	// returns the link's address and identifier.
 	linkNew func(t *testing.T) (address, id string)
 }
@@ -357,12 +357,12 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		dns.publish(name, caaValue)
 		must(0, "verify", name)
 	}
-	addName(gateName, "--public")
+	addName(gateName, "--open")
 	if o.wildcard {
 		addWildcard(t, w, must, dns, port)
 	} else {
-		addName(linkGateName, "--link")
-		addName(siblingName, "--public")
+		addName(linkGateName, "--restricted")
+		addName(siblingName, "--open")
 	}
 
 	roots, err := authority.IssuerRoots()
@@ -377,7 +377,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		ForceAttemptHTTP2: true,
 	}}
 	defer client.CloseIdleConnections()
-	// linkNew makes a link on the admin host with `portalgun link new`, and
+	// linkNew makes a link on the admin host with `portalgun link generate`, and
 	// waits until blue serves its page: the gateway holds the grant at once,
 	// and blue receives it a little later. Opening a link's page uses nothing.
 	linkAddress := regexp.MustCompile(`^(https://` + regexp.QuoteMeta(linkName) + `/\.portalgun/link\?t=[A-Za-z0-9_-]{43})\n$`)
@@ -387,10 +387,10 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		var lout, lerr bytes.Buffer
 		e := env
 		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(""), &lout, &lerr
-		code := admin.Run(ctx, e, []string{"link", "new", linkName})
+		code := admin.Run(ctx, e, []string{"link", "generate", linkName})
 		m, id := linkAddress.FindStringSubmatch(lout.String()), linkIdentifier.FindStringSubmatch(lerr.String())
 		if code != 0 || m == nil || id == nil {
-			t.Fatalf("link new: exit %d, stdout %q, stderr %q", code, lout.String(), lerr.String())
+			t.Fatalf("link generate: exit %d, stdout %q, stderr %q", code, lout.String(), lerr.String())
 		}
 		testutil.Eventually(t, 60*time.Second, "blue to show the new link's page", func() bool {
 			resp, err := client.Get(m[1])
