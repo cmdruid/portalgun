@@ -103,31 +103,6 @@ func (f *file) lookup(n names.Name) (signed.PublicKey, *portalGrant, bool) {
 	return key, pg, true
 }
 
-// takesKey reports whether n is a static or fixed name, in a grant in force,
-// that takes a key in the path (K-80): until bearer keys replace path keys
-// (SPEC §6, "Proposed for phase O", O-7; step O2), a restricted entry with a
-// route, as blue's ways in have it. It reads the file under mu, as the
-// port-443 path does, through file.lookup.
-func (s *state) takesKey(n names.Name) bool {
-	s.mu.Lock()
-	f := s.file
-	s.mu.Unlock()
-	return f.takesKey(n)
-}
-
-// takesKey is state.takesKey on a file; a nil file holds no name.
-func (f *file) takesKey(n names.Name) bool {
-	if f == nil {
-		return false
-	}
-	_, pg, ok := f.lookup(n)
-	if !ok {
-		return false
-	}
-	e, ok := pg.grant.Lookup(n)
-	return ok && e.Access.Restricted() && e.Route != nil
-}
-
 func newState(cfg Config) (*state, error) {
 	if cfg.TunnelName.IsZero() {
 		return nil, errors.New("red: config has no tunnel name")

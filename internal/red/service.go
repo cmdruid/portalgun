@@ -195,7 +195,7 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 		httpDone := make(chan struct{})
 		go func() {
 			defer close(httpDone)
-			httpErr <- ServeRedirect(httpCtx, cfg.HTTPListener, RedirectConfig{Zone: zone, TakesKey: r.impl.takesKey, Log: log})
+			httpErr <- ServeRedirect(httpCtx, cfg.HTTPListener, RedirectConfig{Zone: zone, Log: log})
 		}()
 		defer func() {
 			stopHTTP()
