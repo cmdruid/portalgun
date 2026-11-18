@@ -379,7 +379,7 @@ func hex8(i int) string {
 	return string(b)
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): the admin makes and measures each grant before it signs: a grant that would not be valid is refused with a fixed text, and so is one that would list a link expiring more than seven days after the signing (a clock set back), with its own text; a grant whose payload is over the limit is refused with the size text. The pure measure is shown here.
+// Proves SPEC §6 ("Proposed for phase N"): the admin makes and measures each grant before it signs: a grant that would not be valid is refused with a fixed text, a link expiring more than seven days after the signing (a clock set back) is left out of it, not refused; a grant whose payload is over the limit is refused with the size text. The pure measure is shown here.
 func TestPlanGrantMeasures(t *testing.T) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -415,8 +415,25 @@ func TestPlanGrantMeasures(t *testing.T) {
 	if why := plan(k(id1, taggedHash("same", "")), k(id2, taggedHash("same", ""))); why != msgGrantInvalid {
 		t.Fatalf("a hash twice: %q", why)
 	}
-	if why := plan(l(id2, now+7*86400+1)); why != msgLinkWindow {
-		t.Fatalf("a link past the window: %q", why)
+	// Proves SPEC §6 ("Proposed for phase N"): a link expiring more than seven days after the signing is left out of the grant and reported, never a refusal; it is listed again by a signing within the window, with its since if a grant listed it, or that signing's serial if none did.
+	lateLinks := func(since int64) registry.Credential {
+		c := l(id2, now+7*86400+1)
+		c.Since = since
+		return c
+	}
+	out, why := planGrant(b, act, []registry.Credential{lateLinks(0)}, "tunnel.example.test", now, now, now+30*86400)
+	if why != "" || len(out.links) != 0 || len(out.late) != 1 || out.late[0] != (lateLink{portal: "l.example.test", id: id2}) {
+		t.Fatalf("a link past the window: %q %+v", why, out)
+	}
+	for _, c := range []struct{ since, want int64 }{{0, now + 60}, {now - 5, now - 5}} {
+		in, why := planGrant(b, act, []registry.Credential{lateLinks(c.since)}, "tunnel.example.test", now+60, now+60, now+30*86400)
+		if why != "" || len(in.late) != 0 || len(in.links) != 1 {
+			t.Fatalf("listed again: %q %+v", why, in)
+		}
+		g, err := grant.ParseGrant(in.payload)
+		if err != nil || g.Entries[1].Links[0].Since != c.want {
+			t.Fatalf("since: %v %+v", err, g.Entries)
+		}
 	}
 	// A grant whose payload would pass grant.MaxGrant: a portal's name is
 	// not checked by the measure, so a name too long to be valid stands for
@@ -483,7 +500,7 @@ func (c *capture) Status(context.Context, string) ([]byte, error) {
 	return nil, errors.New("no status")
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): after `push --reset-clock` sets the serial below a link's since, the next grant lists the link with since lowered to that grant's serial, and the registry keeps it; a link that would then expire more than seven days after the signing stops every signing for its machine with a text of its own, nothing signed or kept, until it is ended.
+// Proves SPEC §6 ("Proposed for phase N"): after `push --reset-clock` sets the serial below a link's since, the next grant lists the link with since lowered to that grant's serial, and the registry keeps it.
 func TestSinceLoweredAfterReset(t *testing.T) {
 	f := credFixture(t)
 	start := f.clk.Now()
@@ -503,25 +520,80 @@ func TestSinceLoweredAfterReset(t *testing.T) {
 	if cs := f.creds("b1"); cs[0].Since != g.Serial {
 		t.Fatalf("%+v", cs)
 	}
-	// A link of seven days, then the clock set back an hour.
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): a link expiring more than seven days after a signing (the clock set back) never stops a push: it is left out of the grant and named on standard error, by every command that signs, with its machine, portal and identifier; every machine of the gateway is still pushed; `check` finds nothing wrong; and a later signing within seven days of its expiry lists it again with its original since.
+func TestLateLinkLeftOut(t *testing.T) {
+	f := credFixture(t)
+	f.addBlue("b2")
+	f.activeProtected("m.example.test", "b2", "--key", "GET:/", "8083")
+	start := f.clk.Now()
+	c := &capture{f: f}
+	f.tr.inner = c
+	f.newLink("--ttl", "3d")
+	// A second link of seven days, made an hour later and listed then.
 	f.clk.SetWall(start.Add(time.Hour))
 	f.newLink("--ttl", "7d")
+	var early, late registry.Credential
+	for _, x := range f.creds("b1") {
+		if x.Expires > start.Unix()+7*86400+60 {
+			late = x
+		} else {
+			early = x
+		}
+	}
+	if late.Since == 0 || early.Since == 0 {
+		t.Fatalf("%+v %+v", early, late)
+	}
 	f.clk.SetWall(start)
 	files := c.files
 	r := f.runIn("reset\n", "push", "--reset-clock")
-	if r.code != exitFail || !strings.Contains(r.err, "portalgun: "+msgLinkWindow+"\n") || c.files != files {
+	if r.code != 0 || c.files != files+1 || len(c.last.Grants) != 2 {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
-	// Proves SPEC §6 ("Proposed for phase N"): a new key is then refused with the same text, and nothing is kept or pushed.
-	if r := f.run("key", "new", "k.example.test"); r.code != exitFail || r.out != "" || r.err != "portalgun: "+msgLinkWindow+"\n" {
-		t.Fatalf("%d %q %q", r.code, r.out, r.err)
+	want := "machine b1: link " + late.ID + " of l.example.test is not listed: it expires more than seven days after this signing, " +
+		"as happens after the clock was set back, and it has no sessions on the machine while it is out; " +
+		"it is listed again by itself once a signing falls within seven days of its expiry, " +
+		"or end it with portalgun link revoke l.example.test " + late.ID + "\n"
+	if !strings.Contains(r.err, want) || strings.Count(r.err, "is not listed") != 1 {
+		t.Fatalf("%q", r.err)
 	}
-	if cs := f.creds("b1"); len(cs) != 2 || c.files != files {
-		t.Fatalf("%+v", cs)
+	for _, pg := range c.last.Grants {
+		for _, e := range pg.Grant.Entries {
+			for _, l := range e.Links {
+				if l.ID == late.ID {
+					t.Fatalf("the late link is listed")
+				}
+			}
+		}
 	}
-	f.must(0, "link", "revoke", "l.example.test", "--all")
-	if c.files != files+1 || c.last.Grants[0].Grant.Entries[1].Links != nil {
-		t.Fatalf("%d", c.files)
+	// The registry keeps the row and its since; the other link is still listed.
+	for _, x := range f.creds("b1") {
+		if x.ID == late.ID && x.Since != late.Since {
+			t.Fatalf("since %d, was %d", x.Since, late.Since)
+		}
+	}
+	if ls := c.last.Grants[0].Grant.Entries[1].Links; len(ls) != 1 || ls[0].ID != early.ID {
+		t.Fatalf("%+v", ls)
+	}
+	if ck := f.run("check"); strings.Contains(ck.out+ck.err, "no grant has been signed") || strings.Contains(ck.out+ck.err, "was lost") {
+		t.Fatalf("%q %q", ck.out, ck.err)
+	}
+	// Another command that signs names it too, and still pushes.
+	if r := f.must(0, "key", "new", "m.example.test"); !strings.Contains(r.err, want) {
+		t.Fatalf("%q", r.err)
+	}
+	// A signing within seven days of its expiry lists it again, with its original since.
+	f.clk.SetWall(start.Add(2 * time.Hour))
+	f.must(0, "push")
+	ls := c.last.Grants[0].Grant.Entries[1].Links
+	if len(ls) != 2 {
+		t.Fatalf("%+v", ls)
+	}
+	for _, l := range ls {
+		if l.ID == late.ID && l.Since != late.Since {
+			t.Fatalf("since %d, was %d", l.Since, late.Since)
+		}
 	}
 }
 

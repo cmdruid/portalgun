@@ -33,7 +33,6 @@ const (
 	msgPoolFull      = "refused: the machine's grant holds 300 keys and links; end some first"
 	msgGrantSize     = "refused: the machine's grant would be larger than its limit; end some keys or links first"
 	msgGrantInvalid  = "refused: the machine's grant would not be valid; nothing was signed"
-	msgLinkWindow    = "refused: a link of the machine expires more than seven days after this signing, as a clock set back makes; end it with portalgun link revoke"
 	msgNoKeyID       = "refused: no key of this portal has that identifier"
 	msgManyKeyID     = "refused: more than one key begins so; give more of the identifier"
 	msgNoLinkID      = "refused: no link of this portal has that identifier"
@@ -77,7 +76,14 @@ func sinceAt(since, serial int64) int64 {
 type grantPlan struct {
 	payload       []byte
 	links, pruned []string
+	// late are the links left out because they expire more than
+	// grant.CredentialWindow after the signing, as a clock set back makes.
+	late []lateLink
 }
+
+// lateLink is a link a grant does not list for that reason: its portal and
+// identifier.
+type lateLink struct{ portal, id string }
 
 // planGrant makes machine b's grant from its active names act and the
 // credentials of its portals creds, in grant.Format, for the gateway's
@@ -86,8 +92,11 @@ type grantPlan struct {
 // is signed. Its credentials are good until grant.CredentialsUntil (N-3),
 // whether it lists any or not. A credential of a portal the grant does not list
 // is left as it is. It returns the refusal instead when the grant would be
-// larger than grant.MaxGrant, would not be valid, or would list a link that
-// expires more than grant.CredentialWindow after now. It is pure.
+// larger than grant.MaxGrant or would not be valid. A link that expires more
+// than grant.CredentialWindow after now is not listed (the grant's own
+// validation would refuse it) and is reported in the plan's late: it stays
+// in the registry with its since, and is listed again by itself once a
+// signing falls within the window of its expiry. It is pure.
 func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential, tunnel string, serial, now, expires int64) (grantPlan, string) {
 	entries, wildcard := grantEntries(act)
 	g := grant.Grant{
@@ -118,7 +127,8 @@ func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential
 			continue
 		}
 		if c.Expires-now > grant.CredentialWindow {
-			return grantPlan{}, msgLinkWindow
+			p.late = append(p.late, lateLink{portal: c.Name, id: c.ID})
+			continue
 		}
 		e.Links = append(e.Links, grant.Link{ID: c.ID, Hash: c.Hash, Since: sinceAt(c.Since, serial), Expires: c.Expires,
 			Uses: c.Uses, Session: c.Session, Idle: c.Idle, Payload: c.Payload})

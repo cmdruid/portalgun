@@ -763,6 +763,13 @@ without a push in seven days every key and link stops.
 Ending a key or a link takes effect when the machine receives the grant
 without it: the command pushes at once, and a push that does not go through
 leaves the key or link alive until one does, for seven days at most.
+A link that expires more than seven days after a signing, as happens after the
+admin host's clock was set back, is left out of that grant and named on
+standard error with its machine, portal and identifier; it has no sessions on
+the machine while it is out, no push is stopped by it, and it is listed again
+by itself once a signing falls within seven days of its expiry, or can be ended
+with
+.B link revoke .
 .PP
 A portal holds at most 16 keys and 16 links, and the grant of one machine at
 most 300 keys and links together.
