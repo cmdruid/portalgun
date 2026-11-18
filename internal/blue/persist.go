@@ -97,6 +97,9 @@ func (p *portal) linksPass() error {
 	if len(ended) > 0 {
 		p.closeSessions(ended, nil)
 	}
+	// The backstop of servedLoop's timer: what credentials let through is
+	// cut once they stop, whatever the timer did.
+	p.cutCredentials()
 	return err
 }
 

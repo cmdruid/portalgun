@@ -72,6 +72,8 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte(strings.Replace(good, `"port":8080,`, `"socket":"/run/a/a.sock",`, 1)))
 	f.Add([]byte(strings.Replace(good, `"mode":"link"`, `"mode":"link,key"`, 1)))
 	f.Add([]byte(strings.Replace(good, `"expires":`, `"expires":9223372036854775807,"x":`, 1)))
+	f.Add([]byte(strings.Replace(good, `"version":3,`, `"version":3,"links_from":7,`, 1)))
+	f.Add([]byte(strings.Replace(good, `"confirmed":1,`, `"confirmed":-1,`, 1)))
 	f.Add([]byte(``))
 	f.Add(bytes.Repeat([]byte("{"), 100))
 	f.Fuzz(func(t *testing.T, b []byte) {

@@ -61,8 +61,14 @@ type memory struct {
 	GrantSigned int64 `json:"grant_signed,omitempty"`
 	// LinksFrom is the serial below which blue refuses links: its record of
 	// spent uses was lost after a grant of a lower serial listed them (SPEC
-	// §6, "Proposed for phase N", N-30). 0 for none. It only goes up.
+	// §6, "Proposed for phase N", N-30). 0 for none. It only goes up. The
+	// links file carries it too, so that losing either file alone keeps it.
 	LinksFrom int64 `json:"links_from,omitempty"`
+	// LinksConfirmed is how many uses the links file had counted when blue
+	// last counted one (link.Store.Confirmed), written before that use's
+	// session cookie is sent: a links file that holds fewer is from an
+	// older moment, and its record of spent uses is not trusted.
+	LinksConfirmed int64 `json:"links_confirmed,omitempty"`
 	// LinksLost says that the record of spent uses was lost before blue had
 	// recorded any grant: the first grant accepted sets LinksFrom past its
 	// own serial, and clears it.
@@ -83,37 +89,37 @@ type memoryOnFile struct {
 	} `json:"grant"`
 }
 
-// readMemory reads the memory in dir. A missing file is an empty memory; a
-// file that is too large, does not parse strictly, or holds an impossible
-// value is an error.
-func readMemory(dir *state.Dir) (memory, error) {
+// loadMemory reads the memory in dir, and says whether the file was
+// missing. A missing file is an empty memory; a file that is too large, does
+// not parse strictly, or holds an impossible value is an error.
+func loadMemory(dir *state.Dir) (memory, bool, error) {
 	data, err := dir.Read(memoryFile, maxMemory)
 	if errors.Is(err, fs.ErrNotExist) {
-		return memory{}, nil
+		return memory{}, true, nil
 	}
 	if err != nil {
-		return memory{}, fmt.Errorf("%w: %w", errMemory, err)
+		return memory{}, false, fmt.Errorf("%w: %w", errMemory, err)
 	}
 	var f memoryOnFile
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
-		return memory{}, errMemory
+		return memory{}, false, errMemory
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return memory{}, errMemory
+		return memory{}, false, errMemory
 	}
 	m := f.memory
 	m.Grant = f.Grant.Accepted
 	if !m.valid() || f.Grant.OldestFormat < 0 {
-		return memory{}, errMemory
+		return memory{}, false, errMemory
 	}
-	return m, nil
+	return m, false, nil
 }
 
 // valid reports whether m holds only values blue itself could have written.
 func (m memory) valid() bool {
-	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.GrantSigned < 0 || m.LinksFrom < 0 {
+	if m.Grant.Serial < 0 || m.Statement.Serial < 0 || m.Floor < 0 || m.StateCreated < 0 || m.GrantSigned < 0 || m.LinksFrom < 0 || m.LinksConfirmed < 0 {
 		return false
 	}
 	if (m.Grant.Serial == 0) != (m.Grant.Hash == "") || (m.Statement.Serial == 0) != (m.Statement.Hash == "") {

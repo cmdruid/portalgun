@@ -16,9 +16,11 @@ import (
 const stateVersion = 3
 
 type stateFile struct {
-	Version  int            `json:"version"`
-	Spent    []stateSpent   `json:"spent"`
-	Sessions []stateSession `json:"sessions"`
+	Version   int            `json:"version"`
+	LinksFrom int64          `json:"links_from,omitempty"`
+	Confirmed int64          `json:"confirmed,omitempty"`
+	Spent     []stateSpent   `json:"spent"`
+	Sessions  []stateSession `json:"sessions"`
 }
 
 // stateSpent is a record of a link's spent uses, by its token's hash.
@@ -44,7 +46,7 @@ type stateSession struct {
 }
 
 func (s *Store) encode() ([]byte, error) {
-	f := stateFile{Version: stateVersion, Spent: []stateSpent{}, Sessions: []stateSession{}}
+	f := stateFile{Version: stateVersion, LinksFrom: s.linksFrom, Confirmed: s.confirmed, Spent: []stateSpent{}, Sessions: []stateSession{}}
 	for h, r := range s.spent {
 		f.Spent = append(f.Spent, stateSpent{Hash: h.Text(), Used: r.Used, Until: r.Until})
 	}
@@ -119,10 +121,11 @@ func decode(b []byte) (*Store, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, ErrState
 	}
-	if f.Spent == nil || f.Sessions == nil || len(f.Spent) > MaxSpent {
+	if f.Spent == nil || f.Sessions == nil || len(f.Spent) > MaxSpent || f.LinksFrom < 0 || f.Confirmed < 0 {
 		return nil, ErrState
 	}
 	s := NewStore()
+	s.linksFrom, s.confirmed = f.LinksFrom, f.Confirmed
 	for _, r := range f.Spent {
 		h, ok := ParseHash(r.Hash)
 		if !ok || r.Used < 1 || r.Used > MaxUses || r.Until < 1 {

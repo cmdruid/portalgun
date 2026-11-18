@@ -64,6 +64,12 @@ func wildSub(t testing.TB, base string) certSubject {
 	return wildcardSubject(mustName(t, base))
 }
 
+// readMemory is loadMemory for a test that reads what blue wrote.
+func readMemory(dir *state.Dir) (memory, error) {
+	m, _, err := loadMemory(dir)
+	return m, err
+}
+
 func newState(t testing.TB) *state.Dir {
 	t.Helper()
 	d, err := state.Open(filepath.Join(t.TempDir(), "state"))

@@ -3,6 +3,7 @@ package blue
 import (
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
@@ -107,19 +108,23 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	}
 	// Every session the new grant does not keep ends (SPEC §6, "Proposed
 	// for phase N": its link no longer listed under its name, or the name
-	// gone or leading elsewhere). The order matters (SPEC §6, "Before phase
-	// B is built", item 9): the endings first, in force in memory at once
-	// and saved if they can be, under lmu, alone, which comes after judge
-	// and is let go before rememberGrant takes wmu and mu; only then is the
-	// grant put in force, recorded or not; then what the ended sessions had
-	// open is closed, with no lock held but judge. So at no instant is a
-	// session the new grant ends usable under it. Keys need nothing: each
-	// request's key is looked up in the grant in force. Endings not saved
-	// are saved by the periodic pass (linksPass); a restart before then
-	// reads the grant recorded, whose endings at start (endUnservedLinks)
-	// end them again if it is this one.
-	ended, linksErr := p.endChangedLinks(g)
-	recordErr := p.rememberGrant(g, next, envelope)
+	// gone or leading elsewhere). The grant is recorded if it can be, and
+	// then put in force and the endings made in one step under mu and lmu
+	// (rememberGrant): a confirmation judges its link under lmu against the
+	// grant in force (confirmLink), and a request looks its session up under
+	// lmu, so at no instant is a session the new grant ends usable under it,
+	// and none is made under the grant before it once it is in force. The
+	// endings are then saved if they can be, and what the ended sessions had
+	// open is closed, with no lock held but judge. Keys need nothing: each
+	// request's key is looked up in the grant in force, and those in flight
+	// are cut by cutCredentials (applyGrant). Endings not saved are saved by
+	// the periodic pass (linksPass); a restart before then reads the grant
+	// recorded, whose endings at start (endUnservedLinks) end them again if
+	// it is this one.
+	ended, recordErr := p.rememberGrant(g, next, envelope)
+	p.lmu.Lock()
+	linksErr := p.saveLinksLocked()
+	p.lmu.Unlock()
 	p.forgetPages()
 	p.closeEnded(ended)
 	if linksErr != nil {
@@ -189,13 +194,17 @@ func (p *portal) recordable(m memory) memory {
 }
 
 // rememberGrant writes g's envelope and then the memory recording it, with
-// the floor raised for g's signing time, and in one step under mu puts g in
-// force, with the memory changed and the floor raised, whether or not the
-// writes succeeded. If one failed, g is kept as unsaved (the newest grant
-// in force, replacing any earlier one not recorded, whose record is carried
-// over) and the error is returned; if both succeeded, the grant is not
-// unsaved any more. The caller holds judge.
-func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []byte) error {
+// the floor raised for g's signing time, and in one step under mu and lmu
+// puts g in force, with the memory changed and the floor raised, whether or
+// not the writes succeeded, ends every session g does not keep
+// (link.Store.EndOthers: its name is not a link name of g, leads elsewhere,
+// or no longer lists its link) and gives the links the links_from it set. It
+// returns the sessions it ended, in force at once and not yet saved. If a
+// write failed, g is kept as unsaved (the newest grant in force, replacing
+// any earlier one not recorded, whose record is carried over) and the error
+// is returned; if both succeeded, the grant is not unsaved any more. The
+// caller holds judge.
+func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []byte) ([]link.ID, error) {
 	idx := indexOf(g)
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
@@ -217,6 +226,7 @@ func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []b
 		err = p.persistAs(m, floor)
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	var u *unsavedRecord
 	if err != nil {
 		u = unsavedAfter(p.unsaved, envelope, next, g.Signed, p.mem.Grant, p.mem.GrantSigned)
@@ -225,11 +235,14 @@ func (p *portal) rememberGrant(g *grant.Grant, next grant.Accepted, envelope []b
 	p.mem.Grant, p.mem.GrantSigned = next, g.Signed
 	p.mem.LinksFrom, p.mem.LinksLost = linksFrom, linksLost
 	p.floor = floor
+	p.lmu.Lock()
+	ended := p.links.EndOthers(idx.served)
+	p.links.RaiseLinksFrom(linksFrom)
 	p.creds.Store(idx)
 	p.grant.Store(g)
 	p.accepted = g
-	p.mu.Unlock()
-	return err
+	p.lmu.Unlock()
+	return ended, err
 }
 
 // rememberStatement is rememberGrant for a statement: written if it can be,

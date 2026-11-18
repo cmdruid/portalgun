@@ -339,9 +339,16 @@ type spentRec struct {
 // copy's Encode, and only then put the copy in the old one's place. A use
 // that could not be saved is thereby never counted, and makes no session
 // (SPEC §6: a use is counted and saved before the session cookie is sent).
+//
+// The store also carries, so that its file vouches for itself, the serial
+// below which blue refuses links (LinksFrom, which blue's memory holds too)
+// and how many uses it has counted in all (Confirmed), which blue's memory
+// records after each use: a file that holds fewer is from an older moment.
 type Store struct {
-	spent    map[Hash]spentRec
-	sessions map[Hash]sessionRec
+	spent     map[Hash]spentRec
+	sessions  map[Hash]sessionRec
+	linksFrom int64
+	confirmed int64
 }
 
 // NewStore returns an empty store.
@@ -358,8 +365,23 @@ func (s *Store) Clone() *Store {
 	for h, r := range s.sessions {
 		c.sessions[h] = r
 	}
+	c.linksFrom, c.confirmed = s.linksFrom, s.confirmed
 	return c
 }
+
+// LinksFrom is the serial below which the store's record of spent uses does
+// not vouch for links (SPEC §6, "Proposed for phase N", N-30): 0 for none.
+func (s *Store) LinksFrom() int64 { return s.linksFrom }
+
+// RaiseLinksFrom raises LinksFrom to n, if n is higher: it only goes up.
+func (s *Store) RaiseLinksFrom(n int64) { s.linksFrom = max(s.linksFrom, n) }
+
+// Confirmed is how many uses the store has counted since its record began.
+func (s *Store) Confirmed() int64 { return s.confirmed }
+
+// RaiseConfirmed raises Confirmed to n, if n is higher: a record begun anew
+// carries on from the count blue's memory holds.
+func (s *Store) RaiseConfirmed(n int64) { s.confirmed = max(s.confirmed, n) }
 
 // Used returns how many uses of the link whose token hashes to h the record
 // holds: 0 if none.
@@ -428,6 +450,7 @@ func (s *Store) Confirm(name names.Name, t Token, l *Listed, w Window, now time.
 	rec.Used++
 	rec.Until = max(rec.Until, l.Expires)
 	s.spent[h] = rec
+	s.confirmed++
 	sess := Session{
 		ID: id, Link: l.ID, Name: name, Place: l.Place, Payload: l.Payload,
 		Made: now, Expires: now.Add(l.Session), Last: now,

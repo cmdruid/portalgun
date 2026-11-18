@@ -44,10 +44,11 @@ const (
 )
 
 // keyRequest is a request that came with a live key of its name: the key,
-// as the grant lists it, and what of its request-target is forwarded: the
-// route's path and the raw query, as the client sent it.
+// as the grant lists it, and its hash, and what of its request-target is
+// forwarded: the route's path and the raw query, as the client sent it.
 type keyRequest struct {
 	key      grant.Key
+	hash     key.Hash
 	path     string
 	rawQuery string
 }
@@ -181,7 +182,7 @@ func (h *handler) keyed(w http.ResponseWriter, r *http.Request, name names.Name,
 		h.refuseKey(w, r, name, code, body, rule)
 		return nil, true
 	}
-	return &keyRequest{key: k, path: route.Path, rawQuery: rawQuery}, true
+	return &keyRequest{key: k, hash: hash, path: route.Path, rawQuery: rawQuery}, true
 }
 
 // The rule of the limit for each name, as its fixed word, and its answer:

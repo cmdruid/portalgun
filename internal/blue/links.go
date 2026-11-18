@@ -51,19 +51,25 @@ func (p *portal) random() io.Reader {
 }
 
 // startLinks reads the links file at start (SPEC §6, "Proposed for phase
-// N", N-30). A file that reads is in force. A file that is missing, of
-// another version, or does not read means that uses blue counted may be
-// forgotten: every link first listed by the grant blue last recorded, or an
-// earlier one, is refused from then on (links_from is raised past that
-// grant's serial), or, if blue has recorded no grant, every link of the
-// first grant it accepts. That is written to the memory before anything is
-// served; if it cannot be, blue does not start. Then the file of another
-// version is removed, a file that does not read raises the links alarm, and
-// an empty file of this version is written in place of what was there.
-func (p *portal) startLinks() error {
+// N", N-30). The record of spent uses it holds is trusted only as far as
+// both files vouch for it. links_from is the larger of the memory's and the
+// file's, so that losing either file alone keeps it. The file is lost when
+// it is missing, of another version, does not read, or has counted fewer
+// uses than the memory records it had (it is from an older moment: a copy
+// put back). When the file is lost, or when the memory file was missing
+// while a stored grant is taken up (blue can then no longer vouch for what
+// was spent under it), every link first listed by the grant blue holds, or
+// an earlier one, is refused from then on (links_from is raised past that
+// grant's serial), or, if blue holds no grant, every link of the first grant
+// it accepts. That is written to the memory before anything is served; if it
+// cannot be, blue does not start. Then a lost file of another version is
+// removed, one that does not read or is older raises the links alarm, and an
+// empty file of this version is written in place of a lost one; whatever
+// file is in force carries links_from and the count of uses from then on.
+func (p *portal) startLinks(memMissing bool) error {
 	b, err := p.cfg.State.Read(linksFile, link.MaxState)
 	var s *link.Store
-	missing, old, unread := false, false, false
+	missing, old, unread, older := false, false, false, false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		missing = true
@@ -73,27 +79,34 @@ func (p *portal) startLinks() error {
 		s, err = link.Decode(b)
 		old = errors.Is(err, link.ErrVersion)
 		unread = err != nil && !old
+		older = s != nil && s.Confirmed() < p.mem.LinksConfirmed
 	}
-	if s == nil {
-		s = link.NewStore()
-	}
-	p.links = s
-	if !missing && !old && !unread {
-		if data, err := s.Encode(); err == nil {
-			p.linksSaved = encodedHash(data)
-		}
-		return nil
-	}
+	lost := missing || old || unread || older
 	next := p.mem
-	if next.Grant.Serial > 0 {
-		next.LinksFrom = max(next.LinksFrom, next.Grant.Serial+1)
+	if s != nil {
+		next.LinksFrom = max(next.LinksFrom, s.LinksFrom())
+	}
+	if lost || s == nil {
+		s = link.NewStore()
 	} else {
-		next.LinksLost = true
+		p.linksSaved = encodedHash(b)
 	}
-	if err := p.persist(next, p.floor); err != nil {
-		return errMemoryWrite
+	if lost || (memMissing && p.accepted != nil) {
+		if next.Grant.Serial > 0 {
+			next.LinksFrom = max(next.LinksFrom, next.Grant.Serial+1)
+		} else {
+			next.LinksLost = true
+		}
 	}
-	p.mem = next
+	if next != p.mem {
+		if err := p.persist(next, p.floor); err != nil {
+			return errMemoryWrite
+		}
+		p.mem = next
+	}
+	s.RaiseLinksFrom(next.LinksFrom)
+	s.RaiseConfirmed(next.LinksConfirmed)
+	p.links = s
 	switch {
 	case old:
 		if err := p.cfg.State.Remove(linksFile); err != nil {
@@ -103,8 +116,13 @@ func (p *portal) startLinks() error {
 	case unread:
 		p.log.Warn("the links file is not valid; links listed before the next grant are refused", "links_from", next.LinksFrom)
 		p.alarmLinks(linksUnread, "")
-	default:
+	case older:
+		p.log.Warn("the links file is older than the memory records; links listed before the next grant are refused", "links_from", next.LinksFrom)
+		p.alarmLinks(linksUnread, "")
+	case missing:
 		p.log.Info("no links file; links listed before the next grant are refused", "links_from", next.LinksFrom)
+	case memMissing && p.accepted != nil:
+		p.log.Warn("no memory file; links listed before the next grant are refused", "links_from", next.LinksFrom)
 	}
 	p.lmu.Lock()
 	err = p.saveLinksLocked()
@@ -236,26 +254,6 @@ func (p *portal) endLinks(f func(s *link.Store) ([]link.ID, bool), spare *tls.Co
 	return ended, found, saved
 }
 
-// endChangedLinks ends every session that the grant next does not keep
-// (link.Store.EndOthers: its name is not a link name of next, leads
-// elsewhere, or no longer lists its link), and returns the sessions it
-// ended. It is an ending (SPEC §6, "Before phase B is built", item 9, as
-// changed by the owner on 2026-11-14): in force in memory at once, then
-// saved; if it cannot be saved the error is errNotSaved, and linksPass saves
-// it later. A grant that ends nothing costs no write. The caller holds
-// judge; lmu is taken and let go here.
-func (p *portal) endChangedLinks(next *grant.Grant) ([]link.ID, error) {
-	keep := indexOf(next).served
-	var err error
-	p.lmu.Lock()
-	ended := p.links.EndOthers(keep)
-	if len(ended) > 0 {
-		err = p.saveLinksLocked()
-	}
-	p.lmu.Unlock()
-	return ended, err
-}
-
 // closeEnded closes at once what the sessions in ended had open, logs how
 // many ended, and tells the report that the counts changed.
 func (p *portal) closeEnded(ended []link.ID) {
@@ -330,28 +328,56 @@ type confirmed struct {
 // recorded as served at at: the caller serves it. Judged under lmu with the
 // rest, so that a link spent meanwhile is reported spent.
 func (p *portal) confirmLink(name names.Name, tok link.Token, now time.Time, old string, hasOld bool, at time.Time, wait time.Duration) (confirmed, link.Unusable, error) {
-	g := p.inForce()
-	l, w := p.indexFor(g).listing(name, tok), p.window(g)
-	c, u, err := p.confirmLocked(name, tok, l, w, now, old, hasOld, at, wait)
-	if u == link.Full {
-		p.log.Warn("link not confirmed: the record of spent uses is full", "name", name.String())
-		p.alarmLinks(linksFull, "")
+	for {
+		g := p.inForce()
+		l, w := p.indexFor(g).listing(name, tok), p.window(g)
+		c, u, count, err := p.confirmLocked(name, tok, g, l, w, now, old, hasOld, at, wait)
+		if errors.Is(err, errGrantChanged) {
+			// Another grant was put in force meanwhile: the link is judged
+			// again, by it.
+			continue
+		}
+		if u == link.Full {
+			p.log.Warn("link not confirmed: the record of spent uses is full", "name", name.String())
+			p.alarmLinks(linksFull, "")
+		}
+		if err != nil || c.cookie == "" {
+			return c, u, err
+		}
+		// The memory records how many uses the links file has counted before
+		// the cookie is sent, so that a links file from an older moment is
+		// known at start (startLinks). A use whose count cannot be recorded
+		// stays counted, and its session's cookie is never sent.
+		if err := p.update(func(m *memory) { m.LinksConfirmed = max(m.LinksConfirmed, count) }); err != nil {
+			return confirmed{}, link.Usable, errNotSaved
+		}
+		return c, u, nil
 	}
-	return c, u, err
 }
 
-// confirmLocked is confirmLink under lmu.
-func (p *portal) confirmLocked(name names.Name, tok link.Token, l *link.Listed, w link.Window, now time.Time, old string, hasOld bool, at time.Time, wait time.Duration) (confirmed, link.Unusable, error) {
+// errGrantChanged ends a confirmation that found, once it held lmu, another
+// grant in force than the one its link was looked up in.
+var errGrantChanged = errors.New("blue: the grant in force changed")
+
+// confirmLocked is confirmLink under lmu. g is the grant in force by which
+// l and w were found: if another is in force once lmu is held, nothing is
+// done (errGrantChanged), since rememberGrant puts a grant in force, and
+// ends the sessions it does not keep, under lmu. It returns as well how many
+// uses the store has counted after a use counted.
+func (p *portal) confirmLocked(name names.Name, tok link.Token, g *grant.Grant, l *link.Listed, w link.Window, now time.Time, old string, hasOld bool, at time.Time, wait time.Duration) (confirmed, link.Unusable, int64, error) {
 	p.lmu.Lock()
 	defer p.lmu.Unlock()
+	if g != nil && p.grant.Load() != g {
+		return confirmed{}, link.Usable, 0, errGrantChanged
+	}
 	// A token that cannot be used costs no copy of the store.
 	if u := p.links.Check(tok, l, w, now); u != link.Usable {
-		return confirmed{}, u, nil
+		return confirmed{}, u, 0, nil
 	}
 	h := tok.Hash()
 	if shown, ok := p.pages[h]; !ok || at.Sub(shown) < wait {
 		p.pages[h] = at
-		return confirmed{}, link.Usable, errTooSoon
+		return confirmed{}, link.Usable, 0, errTooSoon
 	}
 	var was link.Session
 	replacing := false
@@ -374,12 +400,12 @@ func (p *portal) confirmLocked(name names.Name, tok link.Token, l *link.Listed, 
 		return err
 	})
 	if errors.Is(err, errNotUsable) {
-		return confirmed{}, u, nil
+		return confirmed{}, u, 0, nil
 	}
 	if err != nil {
-		return confirmed{}, link.Usable, err
+		return confirmed{}, link.Usable, 0, err
 	}
-	return c, link.Usable, nil
+	return c, link.Usable, p.links.Confirmed(), nil
 }
 
 // errNotUsable ends a change whose link turned out not usable.
