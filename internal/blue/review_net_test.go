@@ -91,8 +91,9 @@ func (c *h2Conn) waitHeads(ids ...uint32) {
 // A client with no key could take every place of the machine's own limit
 // (MaxRequests) and so shut out every holder of a valid key, cheaply: an
 // HTTP/2 connection whose window is zero, and requests on a restricted
-// portal that carry no credential, each answered with blue's 401 whose body
-// cannot be sent. SPEC §6 (K-38) counts the per-name limit after the key
+// portal that carry no credential, each answered by blue itself (here its
+// 404 under /.portalgun/, which keeps the connection open, as the 401 does
+// not) with a body that cannot be sent. SPEC §6 (K-38) counts the per-name limit after the key
 // "so that requests without a key take none of them", and says the
 // machine's own limit stands above it. Here MaxRequests is 4.
 //
@@ -102,7 +103,7 @@ func TestKeylessAnswersHoldNoPortalPlace(t *testing.T) {
 	k := w.newKey(t, keyPort, 0)
 	c := w.h2To(t, keyPort, zeroWindow)
 	for i := range 4 {
-		c.request(uint32(1+2*i), [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", keyPort}, {":path", portRoute}}, nil)
+		c.request(uint32(1+2*i), [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", keyPort}, {":path", "/.portalgun/x"}}, nil)
 	}
 	// Each stream's head arrives, in any order, and its body cannot.
 	c.waitHeads(1, 3, 5, 7)
