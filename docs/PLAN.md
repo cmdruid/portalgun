@@ -840,6 +840,112 @@ Deferred from phase M, none of them a fault in what is decided:
   (`TestReportFollowsChanges`, `TestWildcardBackoffEndToEnd`); both are
   in the tracker.
 
+### Phase N, step by step
+
+Phase N builds `docs/proposals/cli-2.md` as the owner directed on
+2026-11-16: one way to open a portal, by the admin ("make it a hard cut.
+If we have to plan for a refactor of the codebase to clear out the
+technical debt, then do it"); required arguments positional; a socket
+named by its full path; ports kept and plainly unprotected between local
+accounts; no accounts, no requests, no random names, no control socket
+on the machine; keys and links made on the admin host and listed in the
+grant, good for seven days after its signing, with a daily push; one
+format, 3. The specification's text is §6, "One way to open a portal,
+and no accounts", and the phase-N parts of §9. The rules were drawn up as
+a digest for the implementing agents (`spike/phase-n-digest.md`, rules
+N-1 to N-50, overridden by V-1 to V-21).
+
+**Why.** Requests, accounts, the kernel questions and two formats side by
+side had made the code large for what one operator needs; the owner
+chose to clear the debt rather than keep it. Across 312 files the phase
+deleted 41,159 lines and added 14,803 (`git diff --shortstat d0afc7e`,
+at the end of N10).
+
+**The check that proves it.** The end-to-end tests open socket and port
+portals, make, use and revoke keys and links, and close portals, with
+`portalgun` alone; a registry of schema 10 made by the phase-M build
+upgrades with `upgrade-registry`, keeps its unlisted label and issuer
+line byte for byte, and its machine takes the first format-3 grant
+without ordering its wildcard certificate again; no program accepts a
+removed command or flag; `make check-slow`, `make smoke` and `make
+browsers` pass. A socket that serves is shown only on the real machines
+(below).
+
+Found by the three readings of the design before any code, all taken into
+the digest:
+
+- **The path race for the socket's owner.** Checking a path and then
+  connecting to it would let the socket's own owner swap in a link and
+  make blue connect, as blue, to another socket: blue walks the path by
+  descriptors and connects through `/proc/self/fd`, so the kernel question
+  about who accepted could go.
+- **Spent links coming back.** A link used up must stay used up across
+  restarts and a lost links file: blue keeps a record of spent uses by
+  hash until the link's expiry, each link carries the serial that first
+  listed it, and `links_from` refuses links older than a loss.
+- **The sizes.** Sixteen keys and links on each of forty portals with
+  payloads of 256 bytes would not fit a grant: a pool of 300 credentials
+  for a machine, payloads of 128 bytes.
+- **The rollout order.** The gateway serves nothing from its upgrade
+  until a take-over push; the service's socket moves first.
+- **No socket test on a one-account machine.** A socket owned by the
+  test's own account is refused as blue's own, and no override is added:
+  blue's own uid comes from `os.Geteuid()` alone; in-process tests pass
+  another uid, end-to-end tests assert the refusal and use ports.
+
+| Step | What | Who |
+|---|---|---|
+| N0 | The digest and its three independent readings | main session; Opus reads |
+| N1 | Requests out | Sonnet |
+| N2 | Random names, port blocks, `map`, `unmap` out | Sonnet |
+| N3 | The kernel questions, held ports and the stray-socket alarm out | Sonnet |
+| N4 | Sockets by path: the walk, connecting through the descriptor, the shared directory removed | Opus |
+| N5 | Credentials in the grant: keys and links served from it, the record of spent uses, `links_from`; then `portalgun key` and `link`, the credential table, signing that prunes, sets `since` and measures; the tests moved to them | Opus (V-3: N5a and N5b as one step, N5c after it) |
+| N6 | Accounts, generations and the control socket out | Sonnet |
+| N7 | Format 3 alone (N7a), and the registry's schema 12 with `upgrade-registry` (N7b), in parallel | Opus, twice |
+| N8 | The commands: positional `open`, short portal names, `list`, `status`, `check`, the daily push timer, the manual, the README and the real-machine scripts | Sonnet |
+| N9 | Integration: end-to-end, browser and smoke tests on the final commands | main session |
+| N10 | Three security reviews of the built code (a visitor, a hostile gateway, a local account) and a code review; each finding first a failing test | Opus reads; Sonnet and Opus fix |
+| N11 | The real machines | main session, with the owner |
+
+Found by the reviews of the built code, each first shown by a test that
+failed, and fixed:
+
+- **A spent link back after two file losses.** `links_from` lived only
+  in the memory: losing the links file and later the memory brought a
+  spent link back. Both files now carry it, the memory records how many
+  uses the links file had counted, and a links file from an earlier
+  moment is not trusted.
+- **A WebSocket outliving the window.** What a session had open went on
+  past `credentials_until`, and a key's request in flight past its key's
+  end. Both are now cut at that moment, by a timer.
+- **A confirmation racing a grant.** A session made while a grant that
+  dropped its link was written survived until the next periodic pass.
+  The grant is now put in force, with its endings, in one step under the
+  lock confirmations take.
+- **The unsafe recipe for giving blue a socket.** The guide put a group
+  holding `portal-blue` on the service itself, which would have opened
+  the service's files to it. The recipes now grant the socket and its
+  directory's search bit and nothing else.
+- **The installer claimed a removal it had not done** of the old mount;
+  it now says which step is left.
+- **A push blocked by one link after a clock set back.** A link expiring
+  more than seven days after a signing made every push fail; it is now
+  left out of that grant and named, and listed again within its window.
+
+Deferred from phase N:
+
+- The wildcard portal, which replaces random names: decided in outline,
+  not built (§6 says what is open).
+- `show <portal>`, and changing a portal in place.
+- `blue.Overview()` is read only by tests.
+- Four tests failed once each under load and passed alone, and the
+  fuzzing engine stalled at times with no failing input (a fuzz test is
+  now run once more when that happens); all are in the tracker.
+- The real-machine scripts (`real.sh`, `real-links.sh`, `real-keys.sh`,
+  `real-wild.sh`) are converted to the final commands and not yet run;
+  the owner's `real.env` needs `WILD_ACCOUNT` renamed `SERVICE_ACCOUNT`.
+
 ## Part 4. Testing strategy
 
 Checks run from cheapest to dearest and stop at the first failure.
@@ -1043,3 +1149,15 @@ Phase B, step by step.
 | M0 to M4 Part B | done 2026-11-15. An unlisted portal has an account of its own (grant format 2, registry schema 9). The live shape of registry still signs, byte for byte, the grant the build before signed (pinned by a file made from the old code, and checked independently against the old admin). Read twice as an attacker: no way to another account's portal, keys or traffic; no downgrade, replay across formats or misreading by an older program. Faults found and fixed: the admin could be left unable to push after a gateway's host was replaced while a format-2 grant existed (it now asks the gateway what it reads); a refusal that told the operator to upgrade what was already upgraded. Accepted and written into §6: names under one wildcard share a parent name for cookies |
 | M5 to M8 Part C | done 2026-11-16. `portal-blue ask` for a socket, key access and an unlisted portal; `portalgun requests` and `approve` with the route, the body limit and the longest key life shown; cancel by identifier; registry schema 10. The whole flow runs end to end on loopback with the real kernel's answer about who accepts (the accounts are played). Read twice as an attacker. Faults found and fixed: a socket's name could be taken from an account whose name extends another's (`www` asking for `www-data`); eight digits of an identifier could be made to name a different request than the one last listed, and a dismissed request could be approved by them; a route's path past 200 characters was cut in what the operator saw; a request could be approved again after its portal was closed; the swap of a link under blue's connection was closed only by a kernel setting blue did not check. Decided by the owner on the way: a socket asked for is named after the asking account |
 | M9 The real machines | done 2026-11-16. Gates first, on the final tree: `make check-slow` (68 fuzz tests; it took four runs, three earlier ones each failing in a different place: two not reproduced and in the tracker, one a racy test of this phase, fixed), `make smoke`, `make units`, `make browsers` and the mixed-version smoke. Then, in the order admin, gateway, machine, with copies of the registry and of blue's state taken first: the registry migrated from schema 8 to 10; a push after each step accepted; the consumer's unlisted portal served throughout with its key intact, its grant in format 1 before and after. `real-ask.sh` passed in full with two throwaway accounts and the real kernel: an ask for a socket, the two refusals (a socket not named after the asker; a file that is the asker's but accepted by another account's process), `requests`, `approve`, the portal shown to its owner and hidden from the other account, a key whose address answered from the service, a second request withdrawn by its identifier. While its portal stood the live grant was format 2 and the consumer's key went on working. Found by the run: the script polled the admin faster than the public host's firewall admits new SSH connections (refused ones count too); it now waits twelve seconds between tries |
+| N0 The digest | done 2026-11-16. `spike/phase-n-digest.md`, rules N-1 to N-50, read independently three times before any code (the path race for the socket's owner, spent links coming back, the sizes, the rollout order, no socket test on a one-account machine); every finding taken into it as V-1 to V-14 |
+| N1 Requests out | done 2026-11-16 (Sonnet). `ask`, `requests`, `approve`, `dismiss`, their control requests, registry tables in use, end-to-end tests and smoke steps |
+| N2 Random names out | done 2026-11-16 (Sonnet). The random entry, port blocks, `map`, `unmap`, `--random`, `--ports`, the report's mapped list |
+| N3 Kernel questions out | done 2026-11-16 (Sonnet). Who listens and who accepted, held ports, the stray-socket alarm, `AF_NETLINK` and the netlink dependency |
+| N4 Sockets by path | done 2026-11-16 (Opus). `grant.ValidSocketPath`; `internal/sockpath`, the walk with `O_PATH` and no-follow and the connection through `/proc/self/fd`, a table row for each word and the race test; the shared directory out of the installer, the unit and the manuals |
+| N5 Credentials in the grant | done 2026-11-16 (Opus). Keys and links listed in the grant with `credentials_until`; blue serves them from it with its record of spent uses and `links_from`, and refuses links under an unsaved grant; `portalgun key` and `link new`, `list`, `revoke`, printed only once the gateway took the grant; the registry's credential table; signing that prunes, sets `since` and measures. `portal-blue key` and `link` removed |
+| N6 Accounts and control out | done 2026-11-16 (Sonnet). Accounts, generations and the owner out of the grant, registry and admin; blue's control socket and `portal-blue portals` out; the unit without its runtime directory |
+| N7 Format 3 and schema 12 | done 2026-11-16 (Opus, twice in parallel). Format 3 alone in every payload; the admin's format negotiation deleted; blue clears the old state files at the cut; red keeps an old pushed file unloaded until a take-over push. Registry schema 12, refused by every command but `upgrade-registry`, which a schema-10 fixture from the phase-M build proves |
+| N8 The commands | done 2026-11-18 (Sonnet). `open <machine> <destination>`, short portal names, `list` and `status` in their final forms, `check`'s two findings, the daily push timer with user units, the recipe for a TCP-only service, the manuals, README and real-machine scripts; the formats columns dropped |
+| N9 Integration | done 2026-11-18 (main session). End-to-end, browser and smoke tests on the final commands; two tests that raced fixed |
+| N10 Reviews | done 2026-11-18. Three security reviews (Opus) and a code review of the built code. Fixed, each first shown by a failing test: a spent link back after two file losses; a WebSocket and a key's request outliving the window; a confirmation racing a grant; the unsafe recipe for giving blue a socket; the installer claiming a removal it had not done; a push blocked by one link after a clock set back. Deferred above |
+| N11 The real machines | not done: waits for the owner and for the consumer's socket to move |
