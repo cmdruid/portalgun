@@ -450,7 +450,7 @@ func (f *fixture) withReg(fn func(r *registry.Registry)) {
 // activeName adds name for blue and verifies it.
 func (f *fixture) activeName(name, blue string) {
 	f.t.Helper()
-	f.must(0, "open", "--on", blue, "--to", "port:8080", "--access", "public", "--name", strings.TrimSuffix(name, "."+testZone))
+	f.must(0, "open", blue, "8080", "--public", "--name", strings.TrimSuffix(name, "."+testZone))
 	f.res.publish(name)
 	f.withReg(func(r *registry.Registry) {
 		b, err := r.GetBlue(blue)

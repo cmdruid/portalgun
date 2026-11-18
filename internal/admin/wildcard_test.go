@@ -90,7 +90,7 @@ func TestWildcardAddPrintsThreeRecords(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(lines, "\n"))
 	}
 	l := f.must(0, "list").out
-	if !strings.Contains(l, "*.apps.example.test\tb1\t-\t-\tpending\n") {
+	if !strings.Contains(l, "*.apps.example.test b1 wildcard - - - pending - keys 0 links 0\n") {
 		t.Fatalf("%q", l)
 	}
 	// Proves SPEC §8: a pending wildcard and its names are in no grant.
@@ -135,9 +135,9 @@ func TestWildcardRandomFlagsGone(t *testing.T) {
 // Proves SPEC §8: each refusal of `machine wildcard` or `open --name` under a wildcard has its fixed sentence and its exit status, and changes nothing.
 func TestWildcardAddRefusals(t *testing.T) {
 	f := wildFixture(t)
-	f.must(0, "open", "--on", "b2", "--to", "port:5005", "--access", "public", "--name", "shop")
+	f.must(0, "open", "b2", "5005", "--public", "--name", "shop")
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "known.apps")
+	f.must(0, "open", "b1", "8080", "--public", "--name", "known.apps")
 	before := f.must(0, "list").out
 	const (
 		inv    = "portalgun: refused: registry: invalid: "
@@ -155,7 +155,7 @@ func TestWildcardAddRefusals(t *testing.T) {
 		// Proves SPEC §8: a wildcard's label is never a static name's word, in either order.
 		{"label of a static name", []string{"machine", "wildcard", "b2", "--label", "shop"}, 1,
 			exists + "a static name has this label\n"},
-		{"static name of a label", []string{"open", "--on", "b2", "--to", "port:80", "--access", "public", "--name", "apps"}, 1,
+		{"static name of a label", []string{"open", "b2", "80", "--public", "--name", "apps"}, 1,
 			exists + "this label is a wildcard's\n"},
 		// Proves SPEC §8: a wildcard is one label under the zone and not reserved.
 		{"reserved", []string{"machine", "wildcard", "b2", "--label", "tunnel"}, 1,
@@ -163,11 +163,11 @@ func TestWildcardAddRefusals(t *testing.T) {
 		{"two labels", []string{"machine", "wildcard", "b2", "--label", "a.b"}, 1,
 			inv + "a wildcard is *. and one label directly under its gateway's zone\n"},
 		// Proves SPEC §9 ("Proposed for phase L"): a portal under a wildcard is opened on the wildcard's machine, else a fixed refusal.
-		{"fixed on another machine", []string{"open", "--on", "b2", "--to", "port:80", "--access", "public", "--name", "late.apps"}, 1, "portalgun: " + msgWildcardMachine + "\n"},
+		{"fixed on another machine", []string{"open", "b2", "80", "--public", "--name", "late.apps"}, 1, "portalgun: " + msgWildcardMachine + "\n"},
 		// Proves SPEC §8: a fixed name stands under a label the machine holds.
-		{"fixed under a label not held", []string{"open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "late.other"}, 1, "portalgun: refused: registry: invalid: a name is exactly one label directly under its gateway's zone\n"},
-		{"fixed twice", []string{"open", "--on", "b1", "--to", "port:8081", "--access", "public", "--name", "known.apps"}, 1, "portalgun: " + "refused: registry: already exists: this name is registered\n"},
-		{"fixed in a mode of no phase", []string{"open", "--on", "b1", "--to", "port:80", "--access", "key", "--name", "late.apps"}, 2, ""},
+		{"fixed under a label not held", []string{"open", "b1", "80", "--public", "--name", "late.other"}, 1, "portalgun: refused: registry: invalid: a name is exactly one label directly under its gateway's zone\n"},
+		{"fixed twice", []string{"open", "b1", "8081", "--public", "--name", "known.apps"}, 1, "portalgun: " + "refused: registry: already exists: this name is registered\n"},
+		{"fixed with a key and no route", []string{"open", "b1", "80", "--key", "--name", "late.apps"}, 2, ""},
 		// Proves SPEC §8: a wildcard takes no mode and no port.
 		{"wildcard with access", []string{"machine", "wildcard", "b2", "--label", "other", "--access", "public"}, 2, ""},
 	}
@@ -248,7 +248,7 @@ func TestWildcardVerifyRefusals(t *testing.T) {
 		if r.code != 1 || r.out != "" || r.err != want {
 			t.Fatalf("%s: exit %d\nstdout: %q\nstderr: %q\nwant:   %q", row.name, r.code, r.out, r.err, want)
 		}
-		if l := f.must(0, "list").out; !strings.Contains(l, "\tpending\n") || strings.Contains(l, "\tactive\n") {
+		if l := f.must(0, "list").out; !strings.Contains(l, " pending - keys 0 links 0\n") || strings.Contains(l, " active ") {
 			t.Fatalf("%s: %q", row.name, l)
 		}
 	}
@@ -262,18 +262,18 @@ func TestWildcardVerifyRefusals(t *testing.T) {
 // Proves SPEC §8: fixed names are pending with their wildcard and active with it, and a name added under an active wildcard is active at once; the pushed grant carries the wildcard's label and the fixed entries.
 func TestWildcardGrantAndActivation(t *testing.T) {
 	f := wildFixture(t)
-	f.must(0, "open", "--on", "b1", "--to", "port:9000", "--access", "public", "--name", "shop")
+	f.must(0, "open", "b1", "9000", "--public", "--name", "shop")
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	r := f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link", "--name", "www.apps")
+	r := f.must(0, "open", "b1", "8080", "--link", "--name", "www.apps")
 	if !strings.Contains(r.out, "The portal is pending with its wildcard *.apps.example.test: it needs no DNS records") ||
 		!strings.Contains(r.out, "`portalgun link new www.apps.example.test` makes on this host") {
 		t.Fatalf("%q", r.out)
 	}
-	f.must(0, "open", "--on", "b1", "--to", "port:8081", "--access", "public", "--name", "api.apps")
+	f.must(0, "open", "b1", "8081", "--public", "--name", "api.apps")
 	l := f.must(0, "list").out
 	for _, want := range []string{
-		"www.apps.example.test\tb1\tlink\tport 8080\tpending\n",
-		"api.apps.example.test\tb1\tpublic\tport 8081\tpending\n",
+		"www.apps.example.test b1 port:8080 link - - pending - keys 0 links 0\n",
+		"api.apps.example.test b1 port:8081 public - - pending - keys 0 links 0\n",
 	} {
 		if !strings.Contains(l, want) {
 			t.Fatalf("%q", l)
@@ -315,7 +315,7 @@ func TestWildcardGrantAndActivation(t *testing.T) {
 		t.Fatalf("%+v", shop)
 	}
 	// A fixed name added now is active at once and pushed.
-	r = f.must(0, "open", "--on", "b1", "--to", "port:8082", "--access", "public", "--name", "late.apps")
+	r = f.must(0, "open", "b1", "8082", "--public", "--name", "late.apps")
 	if !strings.Contains(r.out, "The portal is active at once: its wildcard *.apps.example.test is active") || !strings.Contains(r.out, "gateway r1: accepted") {
 		t.Fatalf("%q", r.out)
 	}
@@ -330,8 +330,8 @@ func TestWildcardGrantAndActivation(t *testing.T) {
 func TestWildcardRemoval(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "www.apps")
-	f.must(0, "open", "--on", "b1", "--to", "port:8081", "--access", "public", "--name", "api.apps")
+	f.must(0, "open", "b1", "8080", "--public", "--name", "www.apps")
+	f.must(0, "open", "b1", "8081", "--public", "--name", "api.apps")
 	f.publishWildcard("apps", "b1")
 	f.must(0, "verify", wildName)
 	grantEntries := func() []grant.Entry {
@@ -376,7 +376,7 @@ func TestWildcardRemoval(t *testing.T) {
 		r.err != "portalgun: refused: this name was held by another machine and is held back\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	if r := f.run("open", "--on", "b2", "--to", "port:80", "--access", "public", "--name", "apps"); r.code != 1 ||
+	if r := f.run("open", "b2", "80", "--public", "--name", "apps"); r.code != 1 ||
 		r.err != "portalgun: refused: this name was held by another machine and is held back\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
@@ -393,7 +393,7 @@ func TestCheckWildcardDNS(t *testing.T) {
 	setup := func() *world {
 		w := newWorld(t)
 		w.must(0, "machine", "wildcard", "b1", "--label", "apps")
-		w.must(0, "open", "--on", "b1", "--to", "port:8090", "--access", "public", "--name", "www.apps")
+		w.must(0, "open", "b1", "8090", "--public", "--name", "www.apps")
 		w.publishWildcard("apps", "b1")
 		w.must(0, "verify", wildName)
 		w.refresh("b1", nil)

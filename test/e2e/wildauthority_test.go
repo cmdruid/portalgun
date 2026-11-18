@@ -189,7 +189,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	staticPort, doorPort := newService("static service"), newService("door service")
 
 	// Proves SPEC §6 ("The consumer's certificate"): a static name on a machine that has a second account is added and verified as before, with the first account in its CAA record, and is served.
-	out = must(0, "open", "--name", "plain", "--on", "private", "--to", "port:"+strconv.Itoa(staticPort), "--access", "public")
+	out = must(0, "open", "--name", "plain", "private", strconv.Itoa(staticPort), "--public")
 	firstCAA, _ := caaValue(out, static)
 	firstAccount := accountURI.FindStringSubmatch(firstCAA)
 	if firstAccount == nil {
@@ -221,7 +221,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	must(0, "verify", "*."+wildBase)
 
 	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard an unlisted portal is added by command, to a listener of its own, and is served.
-	out = must(0, "open", "--on", "private", "--to", "port:"+strconv.Itoa(doorPort), "--access", "link")
+	out = must(0, "open", "private", strconv.Itoa(doorPort), "--link")
 	m := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.second\.example\.test)$`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("open with no --name printed no unlisted name:\n%s", out)
@@ -255,7 +255,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 
 	// Step 4.
 	// Proves SPEC §6 ("The consumer's certificate"): under such a wildcard a typed named portal is refused with the unlisted-only sentence.
-	out = must(1, "open", "--name", "typed.second", "--on", "private", "--to", "port:"+strconv.Itoa(doorPort), "--access", "link")
+	out = must(1, "open", "--name", "typed.second", "private", strconv.Itoa(doorPort), "--link")
 	if !strings.Contains(out, "a wildcard with an issuer of its own holds unlisted portals only") {
 		t.Errorf("typed name refusal: %q", out)
 	}

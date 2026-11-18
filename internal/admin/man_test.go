@@ -27,6 +27,25 @@ func manText(t *testing.T, file string) string {
 	return manSpaces.ReplaceAllString(s, " ")
 }
 
+// splitAlternatives splits a usage line at each " | " that stands outside
+// angle brackets: "<socket path | port>" is one word of the form.
+func splitAlternatives(line string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(line); i++ {
+		switch {
+		case line[i] == '<':
+			depth++
+		case line[i] == '>':
+			depth--
+		case depth == 0 && strings.HasPrefix(line[i:], " | "):
+			out = append(out, line[start:i])
+			start = i + 3
+		}
+	}
+	return append(out, line[start:])
+}
+
 // usageCommands returns the command word sequences of the usage text: the
 // words that stand before the first argument, option or bracket of each
 // alternative. The first line, which holds the global options, has none.
@@ -41,7 +60,7 @@ func usageCommands(usage, program string) []string {
 		if i == 0 && program == "portalgun" {
 			continue
 		}
-		for _, alt := range strings.Split(line, " | ") {
+		for _, alt := range splitAlternatives(line) {
 			var words []string
 			for _, w := range strings.Fields(alt) {
 				if strings.ContainsAny(w, "<[-|") {

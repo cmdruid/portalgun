@@ -47,7 +47,7 @@ func TestWholePath(t *testing.T) {
 	}
 
 	blueKey := f.addBlue("b1")
-	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "app")
+	f.must(0, "open", "b1", "8080", "--public", "--name", "app")
 	// A pending name is in no grant.
 	p = f.red.open(adminKey)
 	if len(p.Grants) != 1 || len(p.Grants[0].Grant.Entries) != 0 {
@@ -141,7 +141,7 @@ func TestVerifyRefusals(t *testing.T) {
 			f := newFixture(t)
 			f.initRed(nil)
 			f.addBlue("b1")
-			f.must(0, "open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", "app")
+			f.must(0, "open", "b1", "80", "--public", "--name", "app")
 			f.res.publish("app.example.test")
 			row.setup(f.res)
 			before := f.red.pushedBytes()
@@ -526,17 +526,16 @@ func TestRefusalsDoNotRepeatArguments(t *testing.T) {
 		{"machine", "add", "b9", "--gateway", badArg, "--pair", pair},
 		{"machine", "add", "b9", "--gateway", "r1", "--pair", badArg},
 		{"machine", "rm", badArg},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "public", "--name", badArg},
-		{"open", "--on", badArg, "--to", "port:80", "--access", "public", "--name", "x"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", badArg, "--name", "x"},
-		{"open", "--on", "b1", "--to", "port:" + badArg, "--access", "public", "--name", "x"},
+		{"open", "b1", "80", "--public", "--name", badArg},
+		{"open", badArg, "80", "--public", "--name", "x"},
+		{"open", "b1", badArg, "--public", "--name", "x"},
 		{"verify", badArg},
 		{"close", badArg},
 		{"push", badArg},
 		{badArg},
 		{"gateway", badArg},
 		{"--" + badArg},
-		{"open", "--on", "b1", "--" + badArg},
+		{"open", "b1", "80", "--" + badArg},
 	}
 	for _, args := range rows {
 		r := f.run(args...)
@@ -555,8 +554,8 @@ func TestUsage(t *testing.T) {
 	f.initRed(nil)
 	f.addBlue("b1")
 	for _, args := range [][]string{
-		{}, {"frobnicate"}, {"open", "--on", "b1"}, {"red"}, {"name", "add", "x"}, {"request", "approve"}, {"open", "--on", "b1", "--mode", "open", "--port", "80"},
-		{"open", "--on", "b1", "--to", "port:80", "--access", "login", "--name", "x"},
+		{}, {"frobnicate"}, {"open", "b1"}, {"red"}, {"name", "add", "x"}, {"request", "approve"}, {"open", "b1", "80", "--mode", "open", "--port", "80"},
+		{"open", "b1", "80", "--access", "login", "--name", "x"},
 		{"push", "--reset-clock", "r1"},
 		{"gateway", "add", "r2", testDest, "--prepared", "k"},
 		{"gateway", "add", "r2", testDest, "--zone", testZone, "--prepared", "k", "--by-hand"},
@@ -597,7 +596,7 @@ func TestRemovals(t *testing.T) {
 	}
 	// A pending name is just gone.
 	f.addBlue("b2")
-	f.must(0, "open", "--on", "b2", "--to", "port:80", "--access", "public", "--name", "p")
+	f.must(0, "open", "b2", "80", "--public", "--name", "p")
 	r = f.must(0, "close", "p.example.test")
 	if !strings.Contains(r.out, "gone") || strings.Contains(r.out, "CAA") {
 		t.Fatalf("%q", r.out)
@@ -612,7 +611,7 @@ func TestNameAddAndLists(t *testing.T) {
 	f.initRed(nil)
 	f.addBlue("b1")
 	before := f.red.pushedBytes()
-	r := f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "app")
+	r := f.must(0, "open", "b1", "8080", "--public", "--name", "app")
 	for _, want := range []string{
 		"app.example.test. A/AAAA", "tunnel.example.test",
 		`app.example.test. CAA 0 issue "ca.example.test; accounturi=https://ca.example.test/acct/1; validationmethods=tls-alpn-01"`,
@@ -625,7 +624,7 @@ func TestNameAddAndLists(t *testing.T) {
 	if string(f.red.pushedBytes()) != string(before) {
 		t.Fatal("open pushed")
 	}
-	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tpublic\tport 8080\tpending") {
+	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test b1 port:8080 public - - pending - keys 0 links 0\n") {
 		t.Fatalf("%q", l)
 	}
 	if l := f.must(0, "machine", "list").out; !strings.HasPrefix(l, "b1\tr1\t") || !strings.Contains(l, testAuthority) {
@@ -640,10 +639,10 @@ func TestNameAddAndLists(t *testing.T) {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// Flags may follow the positional arguments.
-	f.must(0, "open", "--on", "b1", "--to", "port:81", "--access", "public", "--name", "two")
+	f.must(0, "open", "b1", "81", "--public", "--name", "two")
 }
 
-// Proves SPEC §6: `open --access link` records a link name, and the grant carries the mode.
+// Proves SPEC §6: `open --link` records a link name, and the grant carries the mode.
 func TestNameAddLink(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -656,11 +655,11 @@ func TestNameAddLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.addBlue("b1")
-	r := f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "link", "--name", "app")
+	r := f.must(0, "open", "b1", "8080", "--link", "--name", "app")
 	if !strings.Contains(r.out, "`portalgun link new app.example.test` makes on this host") || strings.Contains(r.out, "whole internet") {
 		t.Fatalf("%q", r.out)
 	}
-	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test\tb1\tlink\tport 8080\tpending") {
+	if l := f.must(0, "list").out; !strings.Contains(l, "app.example.test b1 port:8080 link - - pending - keys 0 links 0\n") {
 		t.Fatalf("%q", l)
 	}
 	f.res.publish("app.example.test")

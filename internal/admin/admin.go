@@ -357,6 +357,8 @@ func parseCommand(args []string) parsed {
 		p = parseNoArgs(rest, cmdList)
 	case "open":
 		p = parseOpen(rest)
+	case "upgrade-registry":
+		p = parseUpgradeRegistry(rest)
 	case "revoke":
 		p = parseRevoke(rest)
 	case "gateway", "machine", "key", "link":

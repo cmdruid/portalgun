@@ -108,7 +108,7 @@ func TestTPMSignerFirstUse(t *testing.T) {
 	// Later runs use what is recorded, without the flag.
 	f.signer = ""
 	f.addBlue("b1")
-	f.must(0, "open", "--on", "b1", "--to", "port:8080", "--access", "public", "--name", "app")
+	f.must(0, "open", "b1", "8080", "--public", "--name", "app")
 	f.res.publish("app.example.test")
 	f.must(0, "verify", "app.example.test")
 	p := f.red.open(f.adminKey)

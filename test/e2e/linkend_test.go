@@ -116,7 +116,7 @@ func startEndWorld(t *testing.T) *endWorld {
 	t.Cleanup(browser.CloseIdleConnections)
 	addName := func() {
 		t.Helper()
-		out := must(0, "open", "--name", "life", "--on", "private", "--to", "port:"+port, "--access", "link")
+		out := must(0, "open", "--name", "life", "private", port, "--link")
 		prefix, value := lifeName+". CAA 0 issue ", ""
 		for _, line := range strings.Split(out, "\n") {
 			if strings.HasPrefix(line, prefix) {

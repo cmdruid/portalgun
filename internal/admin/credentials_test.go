@@ -33,8 +33,8 @@ func credFixture(t *testing.T) *fixture {
 	f.initRed(nil)
 	f.addBlue("b1")
 	f.rng = newPCG(5)
-	f.activeProtected("k.example.test", "b1", "--access", "key", "--to", "port:8081", "--route", "GET,POST:/api/v1")
-	f.activeProtected("l.example.test", "b1", "--access", "link", "--to", "port:8082")
+	f.activeProtected("k.example.test", "b1", "--key", "GET,POST:/api/v1", "8081")
+	f.activeProtected("l.example.test", "b1", "--link", "8082")
 	f.clk.Advance(time.Minute)
 	return f
 }
@@ -333,7 +333,7 @@ func TestPortalCaps(t *testing.T) {
 func TestPoolCap(t *testing.T) {
 	f := credFixture(t)
 	for i := 0; i < 18; i++ {
-		f.activeProtected(string(rune('a'+i))+"x.example.test", "b1", "--access", "key", "--to", "port:"+strconv.Itoa(9000+i), "--route", "GET:/")
+		f.activeProtected(string(rune('a'+i))+"x.example.test", "b1", strconv.Itoa(9000+i), "--key", "GET:/")
 	}
 	f.withReg(func(r *registry.Registry) {
 		for i := 0; i < 300; i++ {
@@ -528,7 +528,7 @@ func TestSinceLoweredAfterReset(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): `key new --ttl` may not pass the longest key life the admin set for the portal, which is also the life of a key made without --ttl.
 func TestKeyMaxTTL(t *testing.T) {
 	f := credFixture(t)
-	f.activeProtected("m.example.test", "b1", "--access", "key", "--to", "port:8090", "--route", "GET:/", "--key-max-ttl", "1h")
+	f.activeProtected("m.example.test", "b1", "--key", "GET:/", "8090", "--key-max-ttl", "1h")
 	if r := f.run("key", "new", "m.example.test", "--ttl", "61m"); r.code != exitFail || r.out != "" || r.err != "portalgun: "+msgKeyTTL+"\n" {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
@@ -548,14 +548,14 @@ func TestKeyMaxTTL(t *testing.T) {
 func TestCredentialRefusals(t *testing.T) {
 	f := credFixture(t)
 	f.activeName("o.example.test", "b1")
-	f.must(0, "open", "--on", "b1", "--to", "port:8095", "--access", "key", "--name", "p", "--route", "GET:/")
+	f.must(0, "open", "b1", "8095", "--key", "GET:/", "--name", "p")
 	before := f.red.pushedBytes()
 	for _, c := range []struct {
 		args []string
 		code int
 		want string
 	}{
-		{[]string{"key", "new", "nosuch.example.test"}, exitFail, "refused: no such gateway, machine or portal is registered"},
+		{[]string{"key", "new", "nosuch.example.test"}, exitFail, "refused: no portal matches"},
 		{[]string{"key", "new", "l.example.test"}, exitFail, msgNoKeyAccess},
 		{[]string{"key", "new", "o.example.test"}, exitFail, msgNoKeyAccess},
 		{[]string{"link", "new", "k.example.test"}, exitFail, msgNoLinkAccess},
@@ -644,7 +644,7 @@ func TestCredRevoke(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): `revoke --keys`, `--links` and `--all` remove the portal's credentials of that kind and push; each is refused when the portal has none of that kind, and `--all` when it has neither; `close` drops a portal's credentials with it, and `machine rm` those of its portals.
 func TestRevokeRemovesCredentials(t *testing.T) {
 	f := credFixture(t)
-	f.activeProtected("lk.example.test", "b1", "--access", "link+key", "--to", "port:8083", "--route", "GET:/")
+	f.activeProtected("lk.example.test", "b1", "--link", "--key", "GET:/", "8083")
 	f.must(0, "key", "new", "lk.example.test")
 	f.must(0, "link", "new", "lk.example.test")
 	f.clk.Advance(time.Minute)
@@ -691,8 +691,8 @@ func TestRevokeRemovesCredentials(t *testing.T) {
 func TestStatusAndListOfCredentials(t *testing.T) {
 	w := newWorld(t)
 	w.addBlueKey("b3")
-	w.activeProtected("k.example.test", "b3", "--access", "key", "--to", "port:8081", "--route", "GET:/")
-	w.activeProtected("l.example.test", "b3", "--access", "link", "--to", "port:8082")
+	w.activeProtected("k.example.test", "b3", "--key", "GET:/", "8081")
+	w.activeProtected("l.example.test", "b3", "--link", "8082")
 	w.clk.Advance(time.Minute)
 	w.must(0, "key", "new", "k.example.test")
 	w.must(0, "link", "new", "l.example.test")

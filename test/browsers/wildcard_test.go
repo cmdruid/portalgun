@@ -74,10 +74,10 @@ func addWildcard(t *testing.T, w *world, must func(int, ...string) string, dns *
 	}
 	dns.publish(wildBase, caaValue)
 	must(0, "verify", "*."+wildBase)
-	must(0, "open", "--name", "open."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
-	must(0, "open", "--name", "docs."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
-	must(0, "open", "--name", "sibling."+wildLabel, "--on", "private", "--to", "port:"+fixedPort, "--access", "public")
-	must(0, "open", "--name", "link."+wildLabel, "--on", "private", "--to", "port:"+strconv.Itoa(linkFixed), "--access", "link")
+	must(0, "open", "--name", "open."+wildLabel, "private", fixedPort, "--public")
+	must(0, "open", "--name", "docs."+wildLabel, "private", fixedPort, "--public")
+	must(0, "open", "--name", "sibling."+wildLabel, "private", fixedPort, "--public")
+	must(0, "open", "--name", "link."+wildLabel, "private", strconv.Itoa(linkFixed), "--link")
 }
 
 // idHandler answers with the name the request was made for, and lets a page

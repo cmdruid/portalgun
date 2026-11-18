@@ -294,18 +294,27 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	// destinations are ports or plain paths, its words
 	// fixed words, all in name order. shown cleans them again, so
 	// nothing from the report is printed raw.
+	portLine := false
 	for _, v := range rep.Served {
-		line := fmt.Sprintf("machine %s: serves %s: port %d", name, shown(v.Name), v.Port)
+		line := fmt.Sprintf("machine %s: serves %s: ", name, whole(v.Name))
 		if v.Socket != "" {
-			line = fmt.Sprintf("machine %s: serves %s: socket %s", name, shown(v.Name), shown(v.Socket))
-		}
-		if v.Path != "" {
-			line += ", path " + shown(v.Path)
+			line += "socket " + whole(v.Socket)
+			if v.Path != "" {
+				line += ", path " + shown(v.Path)
+			}
+		} else {
+			line += fmt.Sprintf("port %d, reachable by any local account", v.Port)
+			if n, err := r.reg.GetName(v.Name); err == nil && n.Mode != grant.ModeOpen {
+				portLine = true
+			}
 		}
 		if v.Connect != "" {
 			line += ", last connection " + shown(v.Connect)
 		}
 		r.say("%s", line)
+	}
+	if portLine {
+		r.say("machine %s: %s", name, msgPortLine)
 	}
 }
 

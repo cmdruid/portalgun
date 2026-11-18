@@ -167,27 +167,30 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 	return r.checkCAA(base, b.WildcardPair(), "dns-01"), r.checkDelegation(base, red)
 }
 
-// listLine is a line of `list`: the name, its machine, its access, its port
-// and its state, tab-separated. A wildcard has no mode and no port.
-func listLine(n registry.Name) string {
-	mode, port := accessWord(n.Mode), "-"
-	dest := func(n registry.Name) string {
+// listLine is a line of `list` (SPEC §6, "Proposed for phase N", N-39, V-12):
+// fixed fields in a fixed order, separated by one space, "-" for an empty one:
+// the name, its machine, the destination as one token (port:8080, a socket's
+// whole path, or wildcard), the access (public, link, key or link+key), the
+// route's methods and path as METHODS:path, its largest body in bytes, the
+// state, unlisted, and the counts "keys <k> links <l>". A wildcard has no
+// access, route or counts to show: its access, route and body are "-" and its
+// counts 0.
+func listLine(n registry.Name, keys, links int) string {
+	dest, access, route, maxBody, unlisted := "wildcard", "-", "-", "-", "-"
+	if n.Kind != registry.KindWildcard {
+		access = accessWord(n.Mode)
+		dest = "port:" + strconv.Itoa(n.Port)
 		if n.Dest.Kind == registry.DestSocket {
-			return "socket " + n.Socket
+			dest = n.Socket
 		}
-		return "port " + strconv.Itoa(n.Port)
+		if n.Route != nil {
+			route = strings.Join(n.Route.Methods, ",") + ":" + n.Route.Path
+			maxBody = strconv.FormatInt(n.Route.MaxBody, 10)
+		}
 	}
-	switch n.Kind {
-	case registry.KindStatic:
-		port = dest(n)
-	case registry.KindWildcard:
-		mode = "-"
-	case registry.KindFixed:
-		port = dest(n)
-	}
-	fields := []string{n.Name, n.Blue, mode, port, string(n.State)}
 	if n.Door {
-		fields = append(fields, "unlisted")
+		unlisted = "unlisted"
 	}
-	return strings.Join(fields, "\t")
+	return strings.Join([]string{n.Name, n.Blue, dest, access, route, maxBody, string(n.State), unlisted,
+		"keys", strconv.Itoa(keys), "links", strconv.Itoa(links)}, " ")
 }

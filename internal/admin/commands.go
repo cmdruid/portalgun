@@ -362,7 +362,7 @@ func parseIssuerAccount(rest []string) parsed {
 		}
 		r.logAction("machine issuer-account " + b.Name)
 		r.say("machine %s: the wildcard is issued by %s under the issuer account %s", b.Name, w.Authority, w.Account)
-		r.say("The wildcard's CAA record names this account. Under it only unlisted portals are allowed (`portalgun open --on %s` with no --name); named portals keep the machine's first account.", b.Name)
+		r.say("The wildcard's CAA record names this account. Under it only unlisted portals are allowed (`portalgun open %s <destination> --link|--key ...` with no --name); named portals keep the machine's first account.", b.Name)
 		r.say("Next: portalgun machine wildcard %s --label <label>", b.Name)
 		return exitOK
 	}}

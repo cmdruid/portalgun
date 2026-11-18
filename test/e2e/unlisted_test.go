@@ -137,7 +137,7 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	const route = "GET,POST:/api/v1/call"
 
 	// w's unlisted portal.
-	out = must(0, "open", "--on", "private", "--to", "port:"+strconv.Itoa(wPort), "--access", "key", "--route", route, "--max-body", "1024")
+	out = must(0, "open", "private", strconv.Itoa(wPort), "--key", route, "--max-body", "1024")
 	dm := doorRE.FindStringSubmatch(out)
 	if dm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)
@@ -198,8 +198,7 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	}
 
 	// x's unlisted portal.
-	xOpen := []string{"open", "--on", "private", "--to", "port:" + strconv.Itoa(xPort), "--access", "key",
-		"--route", route, "--max-body", "1024"}
+	xOpen := []string{"open", "private", strconv.Itoa(xPort), "--key", route, "--max-body", "1024"}
 	out = must(0, xOpen...)
 	dm = doorRE.FindStringSubmatch(out)
 	if dm == nil {

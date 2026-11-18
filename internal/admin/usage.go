@@ -46,10 +46,12 @@ func commandDocs() []cmdDoc {
 		{"machine wildcard", groupSetUp, "machine wildcard <machine> --label <label>", []string{
 			"machine wildcard <machine> --label <label>",
 		}},
-		{"open", groupDaily, "open --on <machine> --to port:<n>|socket:<path> --access <access>", []string{
-			"open --on <machine> --to port:<n>|socket:<path> --access public|link|key|link+key",
-			"    [--name <label>[.<wildcard label>]]",
-			"    [--route <METHOD>[,<METHOD>...]:<path>] [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]",
+		{"upgrade-registry", groupSetUp, "upgrade-registry", []string{
+			"upgrade-registry [--socket <old socket name>=<path>]... [--yes]",
+		}},
+		{"open", groupDaily, "open <machine> <socket path | port> (--key <METHODS>:<path> | --link | --public)", []string{
+			"open <machine> <socket path | port> (--key <METHODS>:<path> | --link | --public | --key <METHODS>:<path> --link)",
+			"    [--name <label>[.<wildcard label>]] [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]",
 		}},
 		{"close", groupDaily, "close <portal>", []string{"close <portal>"}},
 		{"list", groupDaily, "list", []string{"list"}},

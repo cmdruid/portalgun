@@ -17,7 +17,7 @@ func TestLinkRevokeRefusals(t *testing.T) {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	r = f.run("revoke", "nosuch.example.test", "--links")
-	if r.code != exitFail || r.err != "portalgun: refused: no such gateway, machine or portal is registered\n" {
+	if r.code != exitFail || r.err != "portalgun: refused: no portal matches\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	if string(f.red.pushedBytes()) != string(before) {

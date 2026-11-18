@@ -343,7 +343,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 			to = p
 		}
 		label, _, _ := strings.Cut(name, ".")
-		out := must(0, append([]string{"open", "--name", label, "--on", "private", "--to", "port:" + to}, args...)...)
+		out := must(0, append([]string{"open", "private", to, "--name", label}, args...)...)
 		var caaValue string
 		prefix := name + ". CAA 0 issue "
 		for _, line := range strings.Split(out, "\n") {
@@ -357,12 +357,12 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		dns.publish(name, caaValue)
 		must(0, "verify", name)
 	}
-	addName(gateName, "--access", "public")
+	addName(gateName, "--public")
 	if o.wildcard {
 		addWildcard(t, w, must, dns, port)
 	} else {
-		addName(linkGateName, "--access", "link")
-		addName(siblingName, "--access", "public")
+		addName(linkGateName, "--link")
+		addName(siblingName, "--public")
 	}
 
 	roots, err := authority.IssuerRoots()

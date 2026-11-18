@@ -204,8 +204,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	must(0, "verify", "*.keys.example.test")
 
 	// Proves SPEC §6 ("Proposed for phase K"): an unlisted portal is made by `open` with no --name, the admin makes its label and prints its name on a line of its own.
-	out = must(0, "open", "--on", "private", "--to", "port:"+strconv.Itoa(svcPort), "--access", "key",
-		"--route", "GET,POST:/api/v1/call", "--max-body", "1024")
+	out = must(0, "open", "private", strconv.Itoa(svcPort), "--key", "GET,POST:/api/v1/call", "--max-body", "1024")
 	doorRE := regexp.MustCompile(`(?m)^([a-z2-7]{26}\.keys\.example\.test)$`)
 	dm := doorRE.FindStringSubmatch(out)
 	if dm == nil {
@@ -444,7 +443,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	ssrv := &http.Server{Handler: sockSvc}
 	go func() { _ = ssrv.Serve(sln) }()
 	t.Cleanup(func() { ssrv.Close() })
-	out = must(0, "open", "--on", "private", "--to", "socket:"+sockPath, "--access", "key", "--route", "GET:/api/v1/call")
+	out = must(0, "open", "private", sockPath, "--key", "GET:/api/v1/call")
 	sm := doorRE.FindStringSubmatch(out)
 	if sm == nil {
 		t.Fatalf("open printed no unlisted name:\n%s", out)

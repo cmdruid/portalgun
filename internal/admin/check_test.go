@@ -670,8 +670,8 @@ func TestStatusServed(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
-	want := "machine b1: serves a.example.test: port 8080\n" +
-		"machine b1: serves b.example.test: port 9090\n"
+	want := "machine b1: serves a.example.test: port 8080, reachable by any local account\n" +
+		"machine b1: serves b.example.test: port 9090, reachable by any local account\n"
 	if !strings.Contains(r.out, want) {
 		t.Errorf("missing %q in\n%s", want, r.out)
 	}

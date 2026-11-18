@@ -12,40 +12,29 @@ import (
 	"github.com/cmdruid/portalgun/internal/registry"
 )
 
-// The fixed texts of the portal commands (SPEC §9, "Proposed for phase L").
-// None repeats what the operator typed.
+// The fixed texts of the portal commands (SPEC §9, "Proposed for phase L"
+// and "Proposed for phase N"). None repeats what the operator typed.
 const (
-	msgNeedOn          = "--on <machine> is required"
-	msgBadTo           = "--to is port:<n> or socket:<path>"
 	msgBadSocket       = "a socket is named by its plain absolute path, at most 256 bytes"
-	msgBadAccess       = "--access is public, link, key or link+key"
-	msgBadRoute        = "--route is <METHOD>[,<METHOD>...]:<path>, with both the methods and the path"
-	msgRouteNeedsKey   = "--route, --max-body and --key-max-ttl go with an access that has key"
-	msgKeyNeedsRoute   = "an access that has key needs --route <METHOD>[,<METHOD>...]:<path>"
-	msgUnlistedPublic  = "an unlisted portal cannot have public access: an unlisted name is not a credential"
+	msgBadPort         = "a port is a number from 1 to 65535"
+	msgBadDest         = "the destination is a socket's absolute path or a port number"
+	msgNeedAccess      = "one of --key, --link and --public is required"
+	msgPublicAlone     = "--public goes alone"
+	msgKeyOnce         = "--key is given once"
+	msgBadKey          = "--key is <METHOD>[,<METHOD>...]:<path>, with both the methods and the path"
+	msgKeyFlags        = "--max-body and --key-max-ttl go with --key"
+	msgPublicNeedsName = "--public needs --name: an unlisted name is not a credential"
 	msgNameShape       = "--name is one label, or two labels for a portal under the machine's wildcard, and never holds the zone"
 	msgNoMatch         = "refused: no portal matches"
 	msgManyMatch       = "refused: more than one portal matches; give more of the name"
-	msgWildcardMachine = "refused: a portal under a wildcard is opened on the wildcard's machine, and --on names another"
+	msgWildcardMachine = "refused: a portal under a wildcard is opened on the wildcard's machine, and the machine given is another"
 	msgRevokeOne       = "revoke takes exactly one of --keys, --links and --all"
 	msgNothingToRevoke = "refused: this portal has no keys or links to end"
+	// What `open` and `status` say of a port and of a socket (SPEC §6,
+	// "Proposed for phase N").
+	msgPortLine   = "Any local account on that machine can reach this port directly, without the key or link, and can take the port while the service is down; deploy/README.md shows how to give a TCP-only service a socket."
+	msgSocketLine = "portal-blue on that machine must reach this socket: give it access through a group for the socket whose other member is portal-blue. `portalgun status` shows why a socket is not served."
 )
-
-// accessMode reads an access word as the grant holds it: the words
-// `public`, `link`, `key` and `link+key`, and no other.
-func accessMode(word string) (grant.Mode, bool) {
-	switch word {
-	case "public":
-		return grant.ModeOpen, true
-	case "link":
-		return grant.ModeLink, true
-	case "key":
-		return grant.ModeKey, true
-	case "link+key":
-		return grant.ModeLinkKey, true
-	}
-	return "", false
-}
 
 // accessWord is the word every listing prints for a grant's mode.
 func accessWord(m grant.Mode) string {
@@ -58,24 +47,31 @@ func accessWord(m grant.Mode) string {
 	return string(m)
 }
 
-// parseTo reads `--to port:<n>` or `--to socket:<path>`: the port, or the
-// socket's absolute path. It reports false for anything else. The path is
-// judged by the caller (grant.ValidSocketPath), the port by the registry.
-func parseTo(to string) (port int, socket string, ok bool) {
-	kind, val, found := strings.Cut(to, ":")
+// parseDest reads the destination of `open`: one that begins with / is a
+// socket's path, one of digits is a port from 1 to 65535 with no leading
+// zero. It returns the fixed usage text when it is neither.
+func parseDest(s string) (port int, socket, why string) {
 	switch {
-	case !found || val == "":
-		return 0, "", false
-	case kind == "port":
-		n, err := strconv.Atoi(val)
-		return n, "", err == nil
-	case kind == "socket":
-		return 0, val, true
+	case strings.HasPrefix(s, "/"):
+		if !grant.ValidSocketPath(s) {
+			return 0, "", msgBadSocket
+		}
+		return 0, s, ""
+	case s == "":
+		return 0, "", msgBadDest
 	}
-	return 0, "", false
+	digits := strings.TrimLeft(s, "+-")
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return 0, "", msgBadDest
+	}
+	n, err := strconv.Atoi(s)
+	if digits != s || s[0] == '0' || err != nil || n < 1 || n > 65535 {
+		return 0, "", msgBadPort
+	}
+	return n, "", ""
 }
 
-// parseRoute reads `--route <METHODS>:<path>`: the text before the first
+// parseRoute reads `--key <METHODS>:<path>`: the text before the first
 // colon is the comma-separated methods, the rest the path. Both are needed.
 func parseRoute(s string) (methods []string, path string, ok bool) {
 	ms, path, found := strings.Cut(s, ":")
@@ -84,6 +80,12 @@ func parseRoute(s string) (methods []string, path string, ok bool) {
 	}
 	return strings.Split(ms, ","), path, true
 }
+
+// listFlag collects the values of a flag given any number of times.
+type listFlag []string
+
+func (l *listFlag) String() string     { return "" }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 // splitName reads `--name`: one label, or two (the second the wildcard's).
 func splitName(name string) (label, wildcard string, ok bool) {
@@ -100,67 +102,48 @@ func splitName(name string) (label, wildcard string, ok bool) {
 	return "", "", false
 }
 
-// unlistedRefusal is L-14: an unlisted portal never has public access.
-func unlistedRefusal(unlisted bool, m grant.Mode) string {
-	if unlisted && m == grant.ModeOpen {
-		return msgUnlistedPublic
-	}
-	return ""
-}
-
-// pickPortal chooses the portal a `verify` argument names among all, the
-// names the registry holds: the argument as a full name wins; else it must be
-// a prefix of exactly one of cands, the names `verify` can act on. It returns
-// the name, or the fixed refusal.
-func pickPortal(arg string, all, cands []string) (string, string) {
-	if slices.Contains(all, arg) {
-		return arg, ""
-	}
-	var found []string
-	for _, c := range cands {
-		if arg != "" && strings.HasPrefix(c, arg) {
-			found = append(found, c)
-		}
-	}
-	switch len(found) {
-	case 0:
-		return "", msgNoMatch
-	case 1:
-		return found[0], ""
-	}
-	return "", msgManyMatch
-}
-
-// parseOpen reads `open`: it makes a portal. Behind the parsing it does what
-// `open` did with the same values.
+// parseOpen reads `open <machine> <socket path | port> (--key <METHODS>:<path>
+// | --link | --public | --key <METHODS>:<path> --link) [--name <label>[.<wildcard
+// label>]] [--max-body <bytes>] [--key-max-ttl <duration>|<days>d]`: it makes
+// a portal.
 func parseOpen(rest []string) parsed {
 	fs := newFlagSet("open")
-	on := fs.String("on", "", "")
-	to := fs.String("to", "", "")
-	access := fs.String("access", "", "")
+	var keys listFlag
+	fs.Var(&keys, "key", "")
+	link := fs.Bool("link", false, "")
+	public := fs.Bool("public", false, "")
 	name := fs.String("name", "", "")
-	route := fs.String("route", "", "")
 	maxBody := fs.String("max-body", "", "")
 	keyTTL := fs.String("key-max-ttl", "", "")
 	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) != 0 {
+	if !ok || len(pos) != 2 {
 		return usageErr("")
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	if *on == "" {
-		return usageErr(msgNeedOn)
+	machine := pos[0]
+	port, socket, why := parseDest(pos[1])
+	if why != "" {
+		return usageErr(why)
 	}
-	port, socket, okTo := parseTo(*to)
-	if !okTo {
-		return usageErr(msgBadTo)
+	switch {
+	case !*public && !*link && len(keys) == 0:
+		return usageErr(msgNeedAccess)
+	case *public && (*link || len(keys) > 0):
+		return usageErr(msgPublicAlone)
+	case len(keys) > 1:
+		return usageErr(msgKeyOnce)
+	case *public && !given["name"]:
+		return usageErr(msgPublicNeedsName)
 	}
-	if socket != "" && !grant.ValidSocketPath(socket) {
-		return usageErr(msgBadSocket)
-	}
-	mode, okAccess := accessMode(*access)
-	if !okAccess {
-		return usageErr(msgBadAccess)
+	mode := grant.ModeLink
+	switch {
+	case *public:
+		mode = grant.ModeOpen
+	case *link && len(keys) == 1:
+		mode = grant.ModeLinkKey
+	case len(keys) == 1:
+		mode = grant.ModeKey
 	}
 	label, wildLabel := "", ""
 	unlisted := !given["name"]
@@ -170,21 +153,14 @@ func parseOpen(rest []string) parsed {
 			return usageErr(msgNameShape)
 		}
 	}
-	if why := unlistedRefusal(unlisted, mode); why != "" {
-		return usageErr(why)
-	}
 	o := registry.NameOptions{Mode: mode, Port: port, Socket: socket}
-	keyFlags := given["route"] || given["max-body"] || given["key-max-ttl"]
-	if keyFlags && !mode.HasKey() {
-		return usageErr(msgRouteNeedsKey)
+	if !mode.HasKey() && (given["max-body"] || given["key-max-ttl"]) {
+		return usageErr(msgKeyFlags)
 	}
 	if mode.HasKey() {
-		if !given["route"] {
-			return usageErr(msgKeyNeedsRoute)
-		}
-		methods, path, okRoute := parseRoute(*route)
+		methods, path, okRoute := parseRoute(keys[0])
 		if !okRoute {
-			return usageErr(msgBadRoute)
+			return usageErr(msgBadKey)
 		}
 		rt := grant.Route{Path: path, Methods: methods, MaxBody: defaultMaxBody}
 		if *maxBody != "" {
@@ -203,7 +179,6 @@ func parseOpen(rest []string) parsed {
 			o.KeyMaxTTL = secs
 		}
 	}
-	machine := *on
 	if unlisted {
 		return parsed{act: func(r *runner) int { return r.addUnlisted(machine, o) }}
 	}
@@ -295,6 +270,12 @@ func (r *runner) accessNote(n registry.Name) {
 	default:
 		r.say("Link access: once the portal is active, nobody reaches the service without a link, which `portalgun link new %s` makes on this host.", n.Name)
 	}
+	switch {
+	case n.Dest.Kind == registry.DestSocket:
+		r.say("%s", msgSocketLine)
+	case n.Mode != grant.ModeOpen:
+		r.say("%s", msgPortLine)
+	}
 }
 
 // sayNextAccess prints the next-step lines that make a portal's keys and
@@ -384,27 +365,12 @@ func (r *runner) addUnlisted(blueName string, o registry.NameOptions) int {
 	return r.addFixed(name, o)
 }
 
-// cmdVerify is `verify`: the argument is a full name, or a prefix of exactly
-// one name that verify can act on (L-8).
+// cmdVerify is `verify`: the argument names a portal by any of the forms
+// of resolvePortal (L-8, N-34).
 func cmdVerify(r *runner, arg string) int {
-	all, err := r.reg.ListNames("")
-	if err != nil {
-		return r.regErr(err)
-	}
-	var allNames, cands []string
-	for _, n := range all {
-		allNames = append(allNames, n.Name)
-		if n.Kind == registry.KindStatic || n.Kind == registry.KindWildcard {
-			cands = append(cands, n.Name)
-		}
-	}
-	full, why := pickPortal(arg, allNames, cands)
-	if why != "" {
-		return r.fail(why)
-	}
-	n, err := r.reg.GetName(full)
-	if err != nil {
-		return r.regErr(err)
+	n, code, ok := r.portalNamed(arg, true)
+	if !ok {
+		return code
 	}
 	if n.State == registry.StateActive {
 		r.say("portal %s is already active", n.Name)
@@ -447,11 +413,12 @@ func cmdVerify(r *runner, arg string) int {
 	return r.signAndPush(red.Name)
 }
 
-// cmdClose is `close`: the argument is the portal's full name, exactly.
+// cmdClose is `close`: the argument is the portal's full name, a port or the
+// end of a socket's path, never the start of a name.
 func cmdClose(r *runner, arg string) int {
-	n, err := r.reg.GetName(arg)
-	if err != nil {
-		return r.regErr(err)
+	n, code, ok := r.portalNamed(arg, false)
+	if !ok {
+		return code
 	}
 	b, err := r.reg.GetBlue(n.Blue)
 	if err != nil {
@@ -518,9 +485,9 @@ func btoi(b bool) int {
 // for phase N"); then it pushes once. With --all, a portal that has only one
 // of the two ends that one; one that has neither is refused.
 func (r *runner) cmdRevoke(arg string, keys, links bool) int {
-	n, err := r.reg.GetName(arg)
-	if err != nil {
-		return r.regErr(err)
+	n, code, ok := r.portalNamed(arg, true)
+	if !ok {
+		return code
 	}
 	count := func(k credKind) (int, error) {
 		if !k.has(n.Mode) || n.Kind == registry.KindWildcard {
@@ -565,14 +532,43 @@ func (r *runner) cmdRevoke(arg string, keys, links bool) int {
 	return r.signAndPush(b.Red)
 }
 
-// cmdList is `list`: one line for each portal.
+// cmdList is `list`: one line for each portal, with how many keys and links
+// of each the registry holds.
 func cmdList(r *runner) int {
 	all, err := r.reg.ListNames("")
 	if err != nil {
 		return r.regErr(err)
 	}
+	blues, err := r.reg.ListBlues("")
+	if err != nil {
+		return r.regErr(err)
+	}
+	type counts struct{ keys, links int }
+	by := map[string]*counts{}
+	for _, b := range blues {
+		creds, err := r.reg.Credentials(b.Name)
+		if err != nil {
+			return r.regErr(err)
+		}
+		for _, c := range creds {
+			n := by[c.Name]
+			if n == nil {
+				n = &counts{}
+				by[c.Name] = n
+			}
+			if c.Kind == registry.CredentialKey {
+				n.keys++
+			} else {
+				n.links++
+			}
+		}
+	}
 	for _, n := range all {
-		r.say("%s", listLine(n))
+		c := by[n.Name]
+		if c == nil {
+			c = &counts{}
+		}
+		r.say("%s", listLine(n, c.keys, c.links))
 	}
 	return exitOK
 }

@@ -295,9 +295,9 @@ func parseCredRevoke(rest []string, k credKind) parsed {
 // with the access of the kind, and active. It returns the fixed refusal
 // instead.
 func (r *runner) credPortal(arg string, k credKind) (registry.Name, int, bool) {
-	n, err := r.reg.GetName(arg)
-	if err != nil {
-		return registry.Name{}, r.regErr(err), false
+	n, code, ok := r.portalNamed(arg, true)
+	if !ok {
+		return registry.Name{}, code, false
 	}
 	if n.Kind == registry.KindWildcard || !k.has(n.Mode) {
 		return registry.Name{}, r.fail(k.noAccess), false

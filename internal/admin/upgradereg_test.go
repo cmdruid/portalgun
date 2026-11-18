@@ -2,7 +2,6 @@ package admin
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"os"
@@ -18,17 +17,11 @@ import (
 
 const upgradedSocket = "/run/example/example.sock"
 
-// upgradeRegistry runs `upgrade-registry` with args and stdin as Run would
-// once its command word is dispatched.
+// upgradeRegistry runs `upgrade-registry` with args and stdin through the
+// normal entry point.
 func (f *fixture) upgradeRegistry(stdin string, args ...string) result {
 	f.t.Helper()
-	var out, errb bytes.Buffer
-	code := run(context.Background(), Env{
-		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr, SSH: f.ssh,
-		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
-		Signer: f.signer, TPM: f.tpm, Rand: f.rng,
-	}, parseUpgradeRegistry(args))
-	return result{code, out.String(), errb.String()}
+	return f.runIn(stdin, append([]string{"upgrade-registry"}, args...)...)
 }
 
 // toSchema10 rewrites the admin's registry file as a file of schema
@@ -83,8 +76,13 @@ func (f *fixture) toSchema10(stmts ...string) {
 			}
 		}
 		cols := strings.Join(shared, ", ")
-		if table == "name" {
+		switch table {
+		case "name":
 			exec(`INSERT INTO main.name(` + cols + `, generation) SELECT ` + cols + `, 0 FROM cur.name`)
+			continue
+		case "red", "blue":
+			// The formats columns the old schema had and this one has not.
+			exec(`INSERT INTO main.` + table + `(` + cols + `, formats) SELECT ` + cols + `, '1,2' FROM cur.` + table)
 			continue
 		}
 		exec(`INSERT INTO main.` + table + `(` + cols + `) SELECT ` + cols + ` FROM cur.` + table)
@@ -176,7 +174,7 @@ func TestCommandsRefuseTheOldRegistry(t *testing.T) {
 	for _, args := range [][]string{
 		{"list"},
 		{"push"},
-		{"open", "--on", "b1", "--to", "port:9000", "--access", "public", "--name", "web"},
+		{"open", "b1", "9000", "--public", "--name", "web"},
 		{"key", "new", unlisted},
 		{"machine", "list"},
 	} {

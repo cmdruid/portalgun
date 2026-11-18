@@ -168,7 +168,7 @@ func TestLinkEndToEnd(t *testing.T) {
 	addName := func(name, port string, args ...string) {
 		t.Helper()
 		label, _, _ := strings.Cut(name, ".")
-		out := must(0, append([]string{"open", "--name", label, "--on", "private", "--to", "port:" + port}, args...)...)
+		out := must(0, append([]string{"open", "private", port, "--name", label}, args...)...)
 		prefix := name + ". CAA 0 issue "
 		value := ""
 		for _, line := range strings.Split(out, "\n") {
@@ -182,8 +182,8 @@ func TestLinkEndToEnd(t *testing.T) {
 		dns.publish(name, value)
 		must(0, "verify", name)
 	}
-	addName(linkName, port, "--access", "link")
-	addName(linkOpenName, openPort, "--access", "public")
+	addName(linkName, port, "--link")
+	addName(linkOpenName, openPort, "--public")
 
 	w := &world{t: t}
 	browser := w.browser()

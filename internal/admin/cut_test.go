@@ -123,8 +123,8 @@ func TestFirstPushAfterGatewayUpgradeIsTakeOver(t *testing.T) {
 func TestCredentialsNeedNoReport(t *testing.T) {
 	w := newWorld(t)
 	b := w.addBlueKey("b3")
-	w.activeProtected("k.example.test", "b3", "--access", "key", "--to", "port:8081", "--route", "GET:/")
-	w.activeProtected("l.example.test", "b3", "--access", "link", "--to", "port:8082")
+	w.activeProtected("k.example.test", "b3", "--key", "GET:/", "8081")
+	w.activeProtected("l.example.test", "b3", "--link", "8082")
 	w.withReg(func(reg *registry.Registry) {
 		if _, ok, err := reg.ReportAt("b3", w.nowUnix()); err != nil || ok {
 			t.Fatalf("a report is stored (%v)", err)

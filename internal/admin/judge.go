@@ -135,6 +135,11 @@ func shown(s string) string {
 	return s
 }
 
+// whole is shown without the cut: the display rule's cleaning alone. A
+// portal's name and a socket's path, both checked by the grant's rules
+// before they reach a report, are never cut.
+func whole(s string) string { return notify.Clean(s) }
+
 // judgeFindings returns the findings, in order: for each red its own, then its zone's,
 // then for each of its machines theirs.
 func judgeFindings(in checkFacts) []string {
