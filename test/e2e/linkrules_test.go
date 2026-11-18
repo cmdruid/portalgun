@@ -220,9 +220,8 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 	}
 
 	// Proves SPEC §6: a service's Set-Cookie of blue's name, in another case or with an empty name, is removed; its own cookies beside them arrive in order.
-	var own, all []string
+	var own []string
 	for _, c := range rulesCookies() {
-		all = append(all, c.line)
 		if !c.blues {
 			own = append(own, c.line)
 		}
@@ -231,20 +230,20 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 	if got := resp.Header.Values("Set-Cookie"); !slices.Equal(got, own) {
 		t.Fatalf("Set-Cookie on the link name %q; want %q", got, own)
 	}
-	// Proves SPEC §6: on an open name a service's Set-Cookie lines pass untouched.
+	// Proves SPEC §6 ("Proposed for phase O"): on an open name too a service's Set-Cookie of blue's name, in any form, is removed; its own cookies arrive in order.
 	resp, _ = rawExchange(t, w, rulesOpen, "GET", "/cookies")
-	if got := resp.Header.Values("Set-Cookie"); !slices.Equal(got, all) {
-		t.Fatalf("Set-Cookie on the open name %q", got)
+	if got := resp.Header.Values("Set-Cookie"); !slices.Equal(got, own) {
+		t.Fatalf("Set-Cookie on the open name %q; want %q", got, own)
 	}
 
-	// Proves SPEC §6: a service's X-Portalgun-Answer is removed on a link name and passes on an open name.
+	// Proves SPEC §6 ("Proposed for phase O"): a service's X-Portalgun-Answer is removed on a link name and on an open name.
 	resp, _ = rawExchange(t, w, rulesLink, "GET", "/answer", session)
 	if got := resp.Header.Values("X-Portalgun-Answer"); resp.StatusCode != http.StatusOK || len(got) != 0 {
 		t.Fatalf("X-Portalgun-Answer on the link name: %d %q", resp.StatusCode, got)
 	}
 	resp, _ = rawExchange(t, w, rulesOpen, "GET", "/answer")
-	if got := resp.Header.Values("X-Portalgun-Answer"); !slices.Equal(got, []string{"session-required"}) {
-		t.Fatalf("X-Portalgun-Answer on the open name %q", got)
+	if got := resp.Header.Values("X-Portalgun-Answer"); resp.StatusCode != http.StatusOK || len(got) != 0 {
+		t.Fatalf("X-Portalgun-Answer on the open name: %d %q", resp.StatusCode, got)
 	}
 
 	// Proves SPEC §6 ("Before phase B is built", item 7): every service answer on a link name carries a frame-ancestors line of blue's beside the service's own policy; none is added on an open name.
