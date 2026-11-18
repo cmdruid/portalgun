@@ -307,6 +307,9 @@ type fixture struct {
 	accounts int
 	// rng is passed as Env.Rand; nil is the system's.
 	rng io.Reader
+	// term is passed as Env.Terminal: nil when standard input is not a
+	// terminal.
+	term Terminal
 }
 
 // nextAccount is the authority account of the next machine.
@@ -343,7 +346,7 @@ func (f *fixture) runIn(stdin string, args ...string) result {
 	}
 	code := Run(context.Background(), Env{
 		Dir: f.dir, Clock: f.clk, Resolver: f.res, Transport: f.tr, SSH: f.ssh, Wait: wait,
-		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
+		Stdin: strings.NewReader(stdin), Terminal: f.term, Stdout: &out, Stderr: &errb,
 		Signer: f.signer, TPM: f.tpm, Rand: f.rng,
 	}, args)
 	return result{code, out.String(), errb.String()}
@@ -450,7 +453,7 @@ func (f *fixture) withReg(fn func(r *registry.Registry)) {
 // activeName adds name for blue and verifies it.
 func (f *fixture) activeName(name, blue string) {
 	f.t.Helper()
-	f.must(0, "open", blue, "8080", "--public", "--name", strings.TrimSuffix(name, "."+testZone))
+	f.must(0, "open", blue, "8080", "--open", "--name", strings.TrimSuffix(name, "."+testZone))
 	f.res.publish(name)
 	f.withReg(func(r *registry.Registry) {
 		b, err := r.GetBlue(blue)

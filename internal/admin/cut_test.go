@@ -11,42 +11,6 @@ import (
 	"github.com/cmdruid/portalgun/internal/state"
 )
 
-// phaseMReport is the envelope of a report about b as the programs of
-// phase M wrote it, signed by b: format 2, with requests and the served
-// names in their old shape.
-func phaseMReport(t *testing.T, b *blueKey, when int64) []byte {
-	t.Helper()
-	payload := fmt.Appendf(nil, `{"format":2,"portal_key":%q,"time":%d,"state_created":%d,"certificates":[],"links":[],`+
-		`"requests":[],"counts":{"grants_refused":0,"displacements":0,"alarms":0},`+
-		`"served":[{"name":"app.example.test","to":{"kind":"port","port":8080}}]}`, b.pub.String(), when, testStateCreated)
-	env, err := signed.Seal(signed.Report, payload, b.signer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return env
-}
-
-// Proves SPEC §6 ("Proposed for phase N", N-29): a report of an earlier
-// format that the registry holds from before the cut is not read: status
-// says the machine has no report, and check finds nothing in it.
-func TestOldStoredReportIgnored(t *testing.T) {
-	w := newWorld(t)
-	b := w.keys["b1"]
-	now := w.nowUnix()
-	w.withReg(func(reg *registry.Registry) {
-		if kept, err := reg.SaveReport("b1", phaseMReport(t, b, now), now, now); err != nil || !kept {
-			t.Fatalf("kept %v: %v", kept, err)
-		}
-	})
-	// The gateway relays nothing for it (a gateway of this version keeps
-	// no report of an earlier format).
-	w.entries["b1"] = &entry{key: b, connected: true, last: now}
-	if r := w.run("status"); r.code != exitOK || !strings.Contains(r.out, "machine b1: no report\n") {
-		t.Fatalf("exit %d\n%s", r.code, r.all())
-	}
-	w.wantCheck()
-}
-
 // adminSigner is the admin's signing key, as the admin directory holds it.
 func (f *fixture) adminSigner() signed.Signer {
 	f.t.Helper()
@@ -116,28 +80,21 @@ func TestFirstPushAfterGatewayUpgradeIsTakeOver(t *testing.T) {
 	f.must(exitOK, "push")
 }
 
-// Proves SPEC §6 ("Proposed for phase N", V-17): `key new` and `link new`
-// do not depend on any report: a machine of which the registry holds no
-// report, or only one of an earlier format, gets its key and its link at
-// once.
+// Proves SPEC §6 ("Proposed for phase N", V-17): `key generate` and `link
+// generate` do not depend on any report: a machine of which the registry
+// holds no report gets its key and its link at once.
 func TestCredentialsNeedNoReport(t *testing.T) {
 	w := newWorld(t)
-	b := w.addBlueKey("b3")
-	w.activeProtected("k.example.test", "b3", "--key", "GET:/", "8081")
-	w.activeProtected("l.example.test", "b3", "--link", "8082")
+	w.addBlueKey("b3")
+	w.activeProtected("k.example.test", "b3", "--route", "GET:/", "8081")
+	w.activeProtected("l.example.test", "b3", "8082")
 	w.withReg(func(reg *registry.Registry) {
 		if _, ok, err := reg.ReportAt("b3", w.nowUnix()); err != nil || ok {
 			t.Fatalf("a report is stored (%v)", err)
 		}
 	})
-	w.must(exitOK, "key", "new", "k.example.test")
-	now := w.nowUnix()
-	w.withReg(func(reg *registry.Registry) {
-		if kept, err := reg.SaveReport("b3", phaseMReport(t, b, now), now, now); err != nil || !kept {
-			t.Fatalf("kept %v: %v", kept, err)
-		}
-	})
-	w.must(exitOK, "link", "new", "l.example.test")
+	w.must(exitOK, "key", "generate", "k.example.test")
+	w.must(exitOK, "link", "generate", "l.example.test")
 	if cs := w.creds("b3"); len(cs) != 2 {
 		t.Fatalf("credentials %+v", cs)
 	}

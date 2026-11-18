@@ -56,9 +56,9 @@ func liveShape(t *testing.T) *fixture {
 	f.publishWildcard("apps", "b1")
 	f.res.caa["apps.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
 	f.must(0, "verify", wildName)
-	f.must(0, "open", "b1", "/run/svc/svc.sock", "--key", "GET,POST:/api/")
+	f.must(0, "open", "b1", "/run/svc/svc.sock", "--route", "GET,POST:/api/")
 	f.activeName("shop.example.test", "b1")
-	f.activeProtected("notes.example.test", "b1", "--link", "8081")
+	f.activeProtected("notes.example.test", "b1", "8081")
 	return f
 }
 
@@ -80,21 +80,11 @@ func (f *fixture) pushedPayload(blue string) []byte {
 }
 
 // Proves SPEC §6 ("Proposed for phase N", V-10): the grant of the live
-// shape is written in format 4, in one fixed spelling for the same registry,
-// and its wildcard and issuer are byte for byte those the phase-M grant
-// carried (as testdata/grant-live-shape-phase-m.golden holds it, written by
-// that version), so that the machine orders no new certificate.
+// shape is written in format 4, in one fixed spelling for the same registry
+// (testdata/grant-live-shape.golden).
 func TestGrantOfTheLiveShape(t *testing.T) {
 	f := liveShape(t)
 	got := f.pushedPayload("b1")
-	old, err := os.ReadFile(filepath.Join("testdata", "grant-live-shape-phase-m.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const wild = `"wildcard":"apps","wildcard_issuer":"https://ca2.example.test/acct/901","entries":`
-	if !strings.Contains(string(old), wild) || !strings.Contains(string(got), wild) {
-		t.Fatalf("the wildcard and its issuer are not the phase-M grant's:\n%s", got)
-	}
 	if !strings.HasPrefix(string(got), `{"format":4,"portal":"b1",`) {
 		t.Fatalf("not format 4: %s", got)
 	}

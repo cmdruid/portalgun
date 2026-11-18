@@ -64,7 +64,7 @@ func TestUnvouchedAnswers(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
 	f.addBlue("b1")
-	f.must(0, "open", "b1", "80", "--public", "--name", "app")
+	f.must(0, "open", "b1", "80", "--open", "--name", "app")
 	f.res.publish("app.example.test")
 	f.res.caaErr["app.example.test"] = ErrNotValidated
 	r := f.run("verify", "app.example.test")

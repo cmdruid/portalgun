@@ -79,7 +79,7 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	f.must(0, "verify", wildName)
 
 	// A static name keeps the first pair, in the record printed and in the check.
-	r = f.must(0, "open", "b1", "9000", "--public", "--name", "shop")
+	r = f.must(0, "open", "b1", "9000", "--open", "--name", "shop")
 	if !strings.Contains(r.out, `"`+testAuthority+"; accounturi="+f.accountOf("b1")+`; validationmethods=tls-alpn-01"`) {
 		t.Fatalf("%q", r.out)
 	}
@@ -95,7 +95,7 @@ func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	if g := f.pushedGrant("b1"); g.Wildcard != "apps" || g.WildcardIssuer != wildAcct1 {
 		t.Fatalf("%+v", g)
 	}
-	r = f.must(0, "open", "b1", "8081", "--link")
+	r = f.must(0, "open", "b1", "8081")
 	g := f.pushedGrant("b1")
 	if g.WildcardIssuer != wildAcct1 || g.Validate() != nil || !strings.Contains(r.out, ".apps.example.test") {
 		t.Fatalf("%v %+v", g.Validate(), g)
@@ -200,11 +200,11 @@ func TestWildcardOwnAuthorityHoldsDoorsOnly(t *testing.T) {
 	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	refused := "portalgun: refused: registry: invalid: " + ownAuthRule + "\n"
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	if r := f.run("open", "b1", "8080", "--public", "--name", "www.apps"); r.code != 1 || r.err != refused {
+	if r := f.run("open", "b1", "8080", "--open", "--name", "www.apps"); r.code != 1 || r.err != refused {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	if r := f.run("open", "b1", "/run/app/app.sock", "--link", "--name", "www.apps"); r.code != 1 || r.err != refused {
+	if r := f.run("open", "b1", "/run/app/app.sock", "--name", "www.apps"); r.code != 1 || r.err != refused {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	f.must(0, "open", "b1", "8080", "--link")
+	f.must(0, "open", "b1", "8080")
 }

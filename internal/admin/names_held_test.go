@@ -20,14 +20,14 @@ func TestNameAddRefusedAtMaxNames(t *testing.T) {
 	w.clk.Advance(60e9)
 	// app.example.test is the world's first name of b1.
 	for i := 1; i < grant.MaxNames; i++ {
-		w.must(0, "open", "b1", fmt.Sprint(3000+i), "--public", "--name", fmt.Sprintf("s%d", i))
+		w.must(0, "open", "b1", fmt.Sprint(3000+i), "--open", "--name", fmt.Sprintf("s%d", i))
 	}
 	before := w.must(0, "list").out
 	want := "portalgun: refused: registry: invalid: " + fullRule + "\n"
-	if r := w.run("open", "b1", "4000", "--public", "--name", "extra"); r.code != 1 || r.out != "" || r.err != want {
+	if r := w.run("open", "b1", "4000", "--open", "--name", "extra"); r.code != 1 || r.out != "" || r.err != want {
 		t.Fatalf("static: exit %d, %q, %q", r.code, r.out, r.err)
 	}
-	if r := w.run("open", "b1", "4000", "--public", "--name", "extra.apps"); r.code != 1 || r.out != "" || r.err != want {
+	if r := w.run("open", "b1", "4000", "--open", "--name", "extra.apps"); r.code != 1 || r.out != "" || r.err != want {
 		t.Fatalf("fixed: exit %d, %q, %q", r.code, r.out, r.err)
 	}
 	if after := w.must(0, "list").out; after != before {

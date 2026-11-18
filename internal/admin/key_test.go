@@ -49,17 +49,25 @@ func keyFixture(t *testing.T) *fixture {
 	return f
 }
 
-// Proves SPEC §6 ("Proposed for phase K") K-2, K-4, K-9, K-10, K-11, K-43: the new flags are accepted, and the pushed grant's entry holds the mode, the socket, the route with its methods ascending, and the longest life.
-func TestNameAddKeyFlags(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase O"): `open` makes a restricted portal unless --open is given, says that it serves no one until a key or a link is added, with the next-step lines `key add`, `key generate` and `link generate`; the pushed grant's entry holds the state, the socket, and the optional route with its methods ascending and its largest body.
+func TestOpenRestrictedSaysWhatIsNext(t *testing.T) {
 	f := keyFixture(t)
-	r := f.must(0, "open", "b1", "/run/app/app.sock", "--key", "POST,GET:/api/", "--name", "k", "--max-body", "2048")
-	for _, want := range []string{
-		"`portalgun key new k.example.test` make on this host", "https://k.example.test/<key>/api/", "Keep that address out of logs",
-		"Next: portalgun key new k.example.test",
-	} {
-		if !strings.Contains(r.out, want) {
-			t.Errorf("missing %q in %q", want, r.out)
-		}
+	r := f.must(0, "open", "b1", "/run/app/app.sock", "--route", "POST,GET:/api/", "--name", "k", "--max-body", "2048")
+	want := "Add these two records:\n" +
+		"k.example.test. A/AAAA <the same address records as tunnel.example.test.>\n" +
+		"k.example.test. CAA 0 issue \"ca.example.test; accounturi=" + testAccount + "; validationmethods=tls-alpn-01\"\n" +
+		"The portal is pending until `portalgun verify` finds them.\n" +
+		msgRestrictedNote + "\n" +
+		msgSocketLine + "\n" +
+		"Next: portalgun verify k.example.test\n" +
+		"Next: portalgun key add k.example.test\n" +
+		"Next: portalgun key generate k.example.test\n" +
+		"Next: portalgun link generate k.example.test\n"
+	if r.out != want || r.err != "" {
+		t.Fatalf("got:\n%s\nwant:\n%s\nstderr %q", r.out, want, r.err)
+	}
+	if !strings.Contains(msgRestrictedNote, "serves no one until a key or a link is added") {
+		t.Fatal(msgRestrictedNote)
 	}
 	f.res.publish("k.example.test")
 	f.withReg(func(reg *registry.Registry) {
@@ -74,27 +82,43 @@ func TestNameAddKeyFlags(t *testing.T) {
 		t.Fatalf("%+v %+v", e, e.Route)
 	}
 	l := f.must(0, "list").out
-	if !strings.Contains(l, "k.example.test b1 /run/app/app.sock link+key GET,POST:/api/ 2048 active - keys 0 links 0\n") {
+	if !strings.Contains(l, "k.example.test b1 /run/app/app.sock restricted GET,POST:/api/ 2048 active - keys 0 links 0\n") {
 		t.Fatalf("%q", l)
 	}
 
-	// link,key on a port, with the default body and no longest life.
-	r = f.must(0, "open", "b1", "8082", "--link", "--key", "GET:/", "--name", "lk")
-	if !strings.Contains(r.out, "Link+key access") || !strings.Contains(r.out, "`portalgun link new lk.example.test`") ||
-		!strings.Contains(r.out, "`portalgun key new lk.example.test`") {
+	// --restricted says the same as nothing; a port gets the port line; no route is no route.
+	r = f.must(0, "open", "b1", "8082", "--restricted", "--name", "lk")
+	if !strings.Contains(r.out, msgRestrictedNote+"\n"+msgPortLine+"\n") ||
+		!strings.HasSuffix(r.out, "Next: portalgun key add lk.example.test\nNext: portalgun key generate lk.example.test\nNext: portalgun link generate lk.example.test\n") {
 		t.Fatalf("%q", r.out)
 	}
 	f.res.publish("lk.example.test")
 	f.res.caa["lk.example.test"] = f.res.caa["k.example.test"]
 	f.must(0, "verify", "lk.example.test")
-	e = f.pushedEntry("lk.example.test")
-	if e.Access != grant.AccessRestricted || e.Port != 8082 ||
-		e.Route == nil || e.Route.MaxBody != 1<<20 {
+	if e := f.pushedEntry("lk.example.test"); e.Access != grant.AccessRestricted || e.Port != 8082 || e.Route != nil {
 		t.Fatalf("%+v %+v", e, e.Route)
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"), N-33: open takes the machine and the destination as positional arguments; a destination that begins with / is a socket's path, one of digits a port from 1 to 65535 (not 0, not with a leading 0, not signed); exactly one of --public, --link, --key (alone or with --link) is given; --public goes alone and needs --name; --max-body goes with --key; and each refusal is one fixed text that repeats nothing.
+// Proves SPEC §6 ("Proposed for phase O"): `open --open` makes an open portal, which has a warning and no next-step lines for keys or links, and the port line is printed only for a restricted portal on a port; the route is optional on an open portal too, with the default largest body of 1 MiB.
+func TestOpenOpen(t *testing.T) {
+	f := keyFixture(t)
+	r := f.must(0, "open", "b1", "8080", "--open", "--name", "p", "--route", "GET:/")
+	want := "Add these two records:\n" +
+		"p.example.test. A/AAAA <the same address records as tunnel.example.test.>\n" +
+		"p.example.test. CAA 0 issue \"ca.example.test; accounturi=" + testAccount + "; validationmethods=tls-alpn-01\"\n" +
+		"The portal is pending until `portalgun verify` finds them.\n" +
+		msgOpenNote + "\n" +
+		"Next: portalgun verify p.example.test\n"
+	if r.out != want || r.err != "" {
+		t.Fatalf("got:\n%s\nwant:\n%s", r.out, want)
+	}
+	if l := f.must(0, "list").out; l != "p.example.test b1 port:8080 open GET:/ 1048576 pending - keys 0 links 0\n" {
+		t.Fatalf("%q", l)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase O"): open takes the machine and the destination as positional arguments; a destination that begins with / is a socket's path, one of digits a port from 1 to 65535 (not 0, not with a leading 0, not signed); --open and --restricted together are a usage error; --open needs --name (an unlisted portal is never open); --route is given at most once and is <METHODS>:<path>; --max-body goes only with --route; --key, --link, --public and --key-max-ttl are unknown flags, with no alias; each refusal is one fixed text that repeats nothing.
 func TestOpenUsage(t *testing.T) {
 	f := keyFixture(t)
 	for _, row := range []struct {
@@ -102,42 +126,44 @@ func TestOpenUsage(t *testing.T) {
 		args []string
 		want string // the fixed text, "" for the general usage
 	}{
-		{"no destination", []string{"open", "b1", "--link"}, ""},
-		{"no machine or destination", []string{"open", "--link"}, ""},
-		{"three positionals", []string{"open", "b1", "80", "81", "--link"}, ""},
-		{"dest is a word", []string{"open", "b1", "http", "--link"}, msgBadDest},
-		{"dest is empty", []string{"open", "b1", "", "--link"}, msgBadDest},
-		{"dest is the old form", []string{"open", "b1", "port:80", "--link"}, msgBadDest},
-		{"port zero", []string{"open", "b1", "0", "--link"}, msgBadPort},
-		{"port with a leading zero", []string{"open", "b1", "080", "--link"}, msgBadPort},
-		{"port with a plus", []string{"open", "b1", "+80", "--link"}, msgBadPort},
-		{"port with a minus", []string{"open", "b1", "-80", "--link"}, ""},
-		{"port above 65535", []string{"open", "b1", "65536", "--link"}, msgBadPort},
-		{"port far above", []string{"open", "b1", strings.Repeat("9", 30), "--link"}, msgBadPort},
-		{"no access", []string{"open", "b1", "80", "--name", "k"}, msgNeedAccess},
-		{"public with link", []string{"open", "b1", "80", "--public", "--link", "--name", "k"}, msgPublicAlone},
-		{"public with key", []string{"open", "b1", "80", "--public", "--key", "GET:/", "--name", "k"}, msgPublicAlone},
-		{"key twice", []string{"open", "b1", "80", "--key", "GET:/", "--key", "POST:/", "--name", "k"}, msgKeyOnce},
-		{"public without a name", []string{"open", "b1", "80", "--public"}, msgPublicNeedsName},
-		{"key without methods", []string{"open", "b1", "80", "--key", ":/", "--name", "k"}, msgBadKey},
-		{"key without path", []string{"open", "b1", "80", "--key", "GET:", "--name", "k"}, msgBadKey},
-		{"key without colon", []string{"open", "b1", "80", "--key", "/", "--name", "k"}, msgBadKey},
-		{"key without a value", []string{"open", "b1", "80", "--name", "k", "--key"}, ""},
-		{"max body without key", []string{"open", "b1", "80", "--link", "--max-body", "5", "--name", "k"}, msgKeyFlags},
-		{"no --key-max-ttl", []string{"open", "b1", "80", "--key", "GET:/", "--key-max-ttl", "1h", "--name", "k"}, ""},
-		{"three labels", []string{"open", "b1", "80", "--link", "--name", "a.b.c"}, msgNameShape},
-		{"the zone held", []string{"open", "b1", "80", "--link", "--name", "k.example.test"}, msgNameShape},
-		{"old --on", []string{"open", "--on", "b1", "80", "--link", "--name", "k"}, ""},
-		{"old --to", []string{"open", "b1", "--to", "port:80", "--link", "--name", "k"}, ""},
+		{"no destination", []string{"open", "b1"}, ""},
+		{"no machine or destination", []string{"open"}, ""},
+		{"three positionals", []string{"open", "b1", "80", "81"}, ""},
+		{"dest is a word", []string{"open", "b1", "http"}, msgBadDest},
+		{"dest is empty", []string{"open", "b1", ""}, msgBadDest},
+		{"dest is the old form", []string{"open", "b1", "port:80"}, msgBadDest},
+		{"port zero", []string{"open", "b1", "0"}, msgBadPort},
+		{"port with a leading zero", []string{"open", "b1", "080"}, msgBadPort},
+		{"port with a plus", []string{"open", "b1", "+80"}, msgBadPort},
+		{"port with a minus", []string{"open", "b1", "-80"}, ""},
+		{"port above 65535", []string{"open", "b1", "65536"}, msgBadPort},
+		{"port far above", []string{"open", "b1", strings.Repeat("9", 30)}, msgBadPort},
+		{"open and restricted", []string{"open", "b1", "80", "--open", "--restricted", "--name", "k"}, msgOpenBoth},
+		{"open without a name", []string{"open", "b1", "80", "--open"}, msgOpenNeedsName},
+		{"route twice", []string{"open", "b1", "80", "--route", "GET:/", "--route", "POST:/", "--name", "k"}, msgRouteOnce},
+		{"route without methods", []string{"open", "b1", "80", "--route", ":/", "--name", "k"}, msgBadRoute},
+		{"route without path", []string{"open", "b1", "80", "--route", "GET:", "--name", "k"}, msgBadRoute},
+		{"route without colon", []string{"open", "b1", "80", "--route", "/", "--name", "k"}, msgBadRoute},
+		{"route without a value", []string{"open", "b1", "80", "--name", "k", "--route"}, ""},
+		{"max body without route", []string{"open", "b1", "80", "--max-body", "5", "--name", "k"}, msgMaxBodyRoute},
+		{"max body not a number", []string{"open", "b1", "80", "--route", "GET:/", "--max-body", "5k", "--name", "k"}, msgMaxBodyNumber},
+		{"three labels", []string{"open", "b1", "80", "--name", "a.b.c"}, msgNameShape},
+		{"the zone held", []string{"open", "b1", "80", "--name", "k.example.test"}, msgNameShape},
+		// Proves SPEC §6 ("Proposed for phase O"): the removed flags of open are unknown, with no alias (O-14).
+		{"no --key", []string{"open", "b1", "80", "--key", "GET:/", "--name", "k"}, ""},
+		{"no --link", []string{"open", "b1", "80", "--link", "--name", "k"}, ""},
+		{"no --public", []string{"open", "b1", "80", "--public", "--name", "k"}, ""},
+		{"no --key-max-ttl", []string{"open", "b1", "80", "--key-max-ttl", "1h", "--name", "k"}, ""},
+		{"old --on", []string{"open", "--on", "b1", "80", "--name", "k"}, ""},
+		{"old --to", []string{"open", "b1", "--to", "port:80", "--name", "k"}, ""},
 		{"old --access", []string{"open", "b1", "80", "--access", "link", "--name", "k"}, ""},
-		{"old --route", []string{"open", "b1", "80", "--key", "GET:/", "--route", "GET:/", "--name", "k"}, ""},
-		{"old --door", []string{"open", "b1", "80", "--door", "--link"}, ""},
-		{"socket a name", []string{"open", "b1", "app", "--link", "--name", "k"}, msgBadDest},
-		{"socket relative", []string{"open", "b1", "run/app.sock", "--link", "--name", "k"}, msgBadDest},
-		{"socket dot dot", []string{"open", "b1", "/run/../app.sock", "--link", "--name", "k"}, msgBadSocket},
-		{"socket trailing slash", []string{"open", "b1", "/run/app/", "--link", "--name", "k"}, msgBadSocket},
-		{"socket too long", []string{"open", "b1", "/" + strings.Repeat("a/", 127) + "ab", "--link", "--name", "k"}, msgBadSocket},
-		{"socket control byte", []string{"open", "b1", "/run/a\nb", "--link", "--name", "k"}, msgBadSocket},
+		{"old --door", []string{"open", "b1", "80", "--door"}, ""},
+		{"socket a name", []string{"open", "b1", "app", "--name", "k"}, msgBadDest},
+		{"socket relative", []string{"open", "b1", "run/app.sock", "--name", "k"}, msgBadDest},
+		{"socket dot dot", []string{"open", "b1", "/run/../app.sock", "--name", "k"}, msgBadSocket},
+		{"socket trailing slash", []string{"open", "b1", "/run/app/", "--name", "k"}, msgBadSocket},
+		{"socket too long", []string{"open", "b1", "/" + strings.Repeat("a/", 127) + "ab", "--name", "k"}, msgBadSocket},
+		{"socket control byte", []string{"open", "b1", "/run/a\nb", "--name", "k"}, msgBadSocket},
 	} {
 		r := f.run(row.args...)
 		if r.code != exitUsage || r.out != "" {
@@ -152,7 +178,7 @@ func TestOpenUsage(t *testing.T) {
 		}
 	}
 	// A method that is not one of the seven is refused by the registry, not a usage error.
-	r := f.run("open", "b1", "80", "--key", "TRACE:/", "--name", "k")
+	r := f.run("open", "b1", "80", "--route", "TRACE:/", "--name", "k")
 	if r.code != exitFail {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
@@ -161,40 +187,42 @@ func TestOpenUsage(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"), N-33: the three accesses are made by --public, --link, --key and --link with --key, and a destination of digits is a port and one beginning with / a socket.
+// Proves SPEC §6 ("Proposed for phase O"): the forms of open: nothing or --restricted makes a restricted portal and --open an open one, each with or without a route; flags may stand anywhere; a destination of digits is a port and one beginning with / a socket; `list` prints open or restricted.
 func TestOpenForms(t *testing.T) {
 	f := keyFixture(t)
 	for _, args := range [][]string{
-		{"open", "b1", "8080", "--public", "--name", "p"},
-		{"open", "b1", "8081", "--link", "--name", "l"},
-		{"open", "b1", "/run/k/k.sock", "--key", "POST,GET:/api/", "--max-body", "2048", "--name", "k"},
-		{"open", "--link", "b1", "--key", "GET:/", "8082", "--name", "lk"},
+		{"open", "b1", "8080", "--open", "--name", "p"},
+		{"open", "b1", "8081", "--name", "l"},
+		{"open", "b1", "/run/k/k.sock", "--route", "POST,GET:/api/", "--max-body", "2048", "--name", "k"},
+		{"open", "--restricted", "b1", "--route", "GET:/", "8082", "--name", "lk"},
+		{"open", "--open", "b1", "--route", "GET:/", "8083", "--name", "po"},
 	} {
 		f.must(0, args...)
 	}
-	want := "k.example.test b1 /run/k/k.sock link+key GET,POST:/api/ 2048 pending - keys 0 links 0\n" +
-		"l.example.test b1 port:8081 link - - pending - keys 0 links 0\n" +
-		"lk.example.test b1 port:8082 link+key GET:/ 1048576 pending - keys 0 links 0\n" +
-		"p.example.test b1 port:8080 public - - pending - keys 0 links 0\n"
+	want := "k.example.test b1 /run/k/k.sock restricted GET,POST:/api/ 2048 pending - keys 0 links 0\n" +
+		"l.example.test b1 port:8081 restricted - - pending - keys 0 links 0\n" +
+		"lk.example.test b1 port:8082 restricted GET:/ 1048576 pending - keys 0 links 0\n" +
+		"p.example.test b1 port:8080 open - - pending - keys 0 links 0\n" +
+		"po.example.test b1 port:8083 open GET:/ 1048576 pending - keys 0 links 0\n"
 	if got := f.must(0, "list").out; got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 
-// Proves SPEC §9 ("Proposed for phase L"): the words of access every listing prints, until step O3 changes them: public for an open portal, link for a restricted one, link+key for a restricted one with a route (L-7).
-func TestAccessWords(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase O"): the two words every listing prints for a portal's access are open and restricted, whatever its route (O-9).
+func TestStateWords(t *testing.T) {
 	route := &grant.Route{Path: "/", Methods: []string{"GET"}}
 	for _, row := range []struct {
 		word string
 		n    registry.Name
 	}{
-		{"public", registry.Name{Access: grant.AccessOpen}},
-		{"public", registry.Name{Access: grant.AccessOpen, Route: route}},
-		{"link", registry.Name{Access: grant.AccessRestricted}},
-		{"link+key", registry.Name{Access: grant.AccessRestricted, Route: route}},
+		{"open", registry.Name{Access: grant.AccessOpen}},
+		{"open", registry.Name{Access: grant.AccessOpen, Route: route}},
+		{"restricted", registry.Name{Access: grant.AccessRestricted}},
+		{"restricted", registry.Name{Access: grant.AccessRestricted, Route: route}},
 	} {
-		if accessWord(row.n) != row.word {
-			t.Errorf("%+v: printed %q", row.n, accessWord(row.n))
+		if stateWord(row.n) != row.word {
+			t.Errorf("%+v: printed %q", row.n, stateWord(row.n))
 		}
 	}
 }
@@ -207,21 +235,21 @@ func TestNameAddKeyRefusals(t *testing.T) {
 		return f.must(want, append([]string{"open", "b1"}, args...)...)
 	}
 	sock := "/run/app/app.sock"
-	add(0, sock, "--name", "a", "--key", "GET:/")
-	add(0, sock, "--name", "b", "--key", "GET:/")
-	r := add(1, sock, "--name", "c", "--public")
+	add(0, sock, "--name", "a", "--route", "GET:/")
+	add(0, sock, "--name", "b", "--route", "GET:/")
+	r := add(1, sock, "--name", "c", "--open")
 	if !strings.Contains(r.err, "an open portal and a restricted one") {
 		t.Fatalf("%q", r.err)
 	}
 	// Under a wildcard.
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	r = add(1, sock, "--name", "d.apps", "--public")
+	r = add(1, sock, "--name", "d.apps", "--open")
 	if !strings.Contains(r.err, "an open portal and a restricted one") {
 		t.Fatalf("fixed open on a protected socket: %q", r.err)
 	}
-	add(0, sock, "--name", "e.apps", "--key", "GET:/")
+	add(0, sock, "--name", "e.apps", "--route", "GET:/")
 	// The registry holds a name added directly to the same rules: an open name on a protected name's port.
-	add(0, "9000", "--name", "g", "--link")
+	add(0, "9000", "--name", "g")
 	if err := addOpenName(f, "h.example.test", 9000); err == nil {
 		t.Fatal("an open name on a protected name's port was added")
 	}
@@ -240,7 +268,7 @@ func addOpenName(f *fixture, name string, port int) error {
 func TestNameAddDoor(t *testing.T) {
 	f := keyFixture(t)
 	f.addBlue("b2")
-	door := []string{"open", "b1", "8080", "--link"}
+	door := []string{"open", "b1", "8080"}
 	if r := f.run(door...); r.code != exitFail || r.err != "portalgun: "+msgUnlistedNoWildcard+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
@@ -248,7 +276,7 @@ func TestNameAddDoor(t *testing.T) {
 	f.publishWildcard("apps", "b1")
 	f.must(0, "verify", wildName)
 	var got []string
-	for _, args := range [][]string{door, {"open", "b1", "8081", "--link"}} {
+	for _, args := range [][]string{door, {"open", "b1", "8081", "--restricted"}} {
 		r := f.must(0, args...)
 		var found string
 		for _, line := range strings.Split(r.out, "\n") {
@@ -274,11 +302,11 @@ func TestNameAddDoor(t *testing.T) {
 	if e := f.pushedEntry(got[1]); !e.Unlisted || e.Access != grant.AccessRestricted {
 		t.Fatalf("%+v", e)
 	}
-	if l := f.must(0, "list").out; !strings.Contains(l, got[0]+" b1 port:8080 link - - active unlisted keys 0 links 0\n") {
+	if l := f.must(0, "list").out; !strings.Contains(l, got[0]+" b1 port:8080 restricted - - active unlisted keys 0 links 0\n") {
 		t.Fatalf("%q", l)
 	}
 	// b2 has no wildcard.
-	if r := f.run("open", "b2", "80", "--link"); r.code != exitFail {
+	if r := f.run("open", "b2", "80"); r.code != exitFail {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 }

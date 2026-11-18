@@ -86,9 +86,9 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 		args []string
 		line string
 	}{
-		{[]string{"open", "b1", "80", "--public", "--name", "App"},
+		{[]string{"open", "b1", "80", "--open", "--name", "App"},
 			"portalgun: refused: registry: invalid: a name must be valid and in canonical form\n"},
-		{[]string{"open", "b1", "80", "--public", "--name", "app.Wild"},
+		{[]string{"open", "b1", "80", "--open", "--name", "app.Wild"},
 			"portalgun: refused: registry: invalid: a name must be valid and in canonical form\n"},
 		{[]string{"machine", "add", "Bcap", "--gateway", "r1", "--pair", pair},
 			"portalgun: refused: registry: invalid: a machine's name is one label in canonical form\n"},
@@ -111,7 +111,7 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 		}
 	}
 	// The same commands with the names in lower case are not refused for it.
-	if got := f.run("open", "b1", "80", "--public", "--name", "app"); got.code != 0 {
+	if got := f.run("open", "b1", "80", "--open", "--name", "app"); got.code != 0 {
 		t.Errorf("the lower-case name: exit %d %q", got.code, got.err)
 	}
 }

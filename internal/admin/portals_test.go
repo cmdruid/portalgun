@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,7 +40,9 @@ func TestUsageIsGrouped(t *testing.T) {
 	}
 	// help <command> shows that command's full forms, on standard output.
 	r = f.run("help", "open")
-	if r.code != exitOK || r.err != "" || !strings.Contains(r.out, "open <machine> <socket path | port> (--key <METHODS>:<path> | --link | --public | --key <METHODS>:<path> --link)") {
+	if r.code != exitOK || r.err != "" || r.out != "usage: portalgun <command>\n"+
+		"  open <machine> <socket path | port> [--open | --restricted]\n"+
+		"      [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]\n" {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	r = f.run("help", "gateway", "add")
@@ -73,9 +76,9 @@ func TestOldWordsAreUnknown(t *testing.T) {
 		{"request", "list"},
 		{"gateway", "init", "r2", testDest},
 		{"machine", "wildcard-account", "b1"},
-		{"open", "b1", "80", "--link", "--name", "x", "--port", "80"},
-		{"open", "b1", "80", "--link", "--name", "x", "--socket", "app"},
-		{"open", "b1", "80", "--link", "--name", "x", "--mode", "link"},
+		{"open", "b1", "80", "--name", "x", "--port", "80"},
+		{"open", "b1", "80", "--name", "x", "--socket", "app"},
+		{"open", "b1", "80", "--name", "x", "--mode", "link"},
 		{"machine", "add", "b9", "--red", "r1", "--pair", "x"},
 	} {
 		r := f.run(args...)
@@ -114,20 +117,20 @@ func TestMachineWildcardBuildsTheName(t *testing.T) {
 // Proves SPEC §9 ("Proposed for phase L"): `open --name <label>` makes <label>.<zone>, the zone that of the machine's gateway, and the zone is never typed, so a name that holds it, or has more than two labels, is refused in fixed words (L-3).
 func TestOpenNameIsBuiltFromTheZone(t *testing.T) {
 	f := wildFixture(t)
-	r := f.must(0, "open", "b1", "8080", "--public", "--name", "shop")
+	r := f.must(0, "open", "b1", "8080", "--open", "--name", "shop")
 	if !strings.Contains(r.out, "shop.example.test. A/AAAA") {
 		t.Fatalf("%q", r.out)
 	}
 	// Proves SPEC §9 ("Proposed for phase L"): a --name with an empty label is refused in the fixed words.
 	for _, name := range []string{"shop.example.test", "a.b.c", "shop.example.test.example.test", "wiki.", ".apps", "."} {
-		r := f.run("open", "b1", "8081", "--public", "--name", name)
+		r := f.run("open", "b1", "8081", "--open", "--name", name)
 		if r.code != exitUsage || r.err != "portalgun: "+msgNameShape+"\n" {
 			t.Errorf("%s: %d %q", name, r.code, r.err)
 		}
 	}
 	// A wildcard label that is not the machine's wildcard gets the registry's refusal for a name under no wildcard.
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	r = f.run("open", "b1", "8082", "--public", "--name", "x.nowild")
+	r = f.run("open", "b1", "8082", "--open", "--name", "x.nowild")
 	if r.code != exitFail || !strings.Contains(r.err, "a name is exactly one label directly under its gateway's zone") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
@@ -137,8 +140,8 @@ func TestOpenNameIsBuiltFromTheZone(t *testing.T) {
 func TestOpenMachineUnderAWildcard(t *testing.T) {
 	f := wildFixture(t)
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	f.must(0, "open", "b1", "80", "--link")
-	r := f.run("open", "b2", "80", "--link", "--name", "x.apps")
+	f.must(0, "open", "b1", "80")
+	r := f.run("open", "b2", "80", "--name", "x.apps")
 	if r.code != exitFail || r.err != "portalgun: "+msgWildcardMachine+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
@@ -147,9 +150,9 @@ func TestOpenMachineUnderAWildcard(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"), N-34: `verify` takes a full name or a prefix of exactly one name; none and more than one are two fixed refusals that do not repeat the input; a short form is answered with the full name on standard error.
 func TestVerifyTakesAPrefix(t *testing.T) {
 	f := wildFixture(t)
-	f.must(0, "open", "b1", "80", "--public", "--name", "alpha")
-	f.must(0, "open", "b1", "81", "--public", "--name", "alps")
-	f.must(0, "open", "b2", "82", "--public", "--name", "beta")
+	f.must(0, "open", "b1", "80", "--open", "--name", "alpha")
+	f.must(0, "open", "b1", "81", "--open", "--name", "alps")
+	f.must(0, "open", "b2", "82", "--open", "--name", "beta")
 	for _, row := range []struct {
 		arg, err string
 	}{
@@ -182,10 +185,10 @@ func TestVerifyTakesAPrefix(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): `revoke` ends credentials by removing them from the grant.
 func TestRevokeAll(t *testing.T) {
 	f := credFixture(t)
-	f.activeProtected("lk.example.test", "b1", "--link", "--key", "GET:/", "8083")
+	f.activeProtected("lk.example.test", "b1", "--route", "GET:/", "8083")
 	f.activeName("o.example.test", "b1")
-	f.must(0, "key", "new", "lk.example.test")
-	f.must(0, "link", "new", "lk.example.test")
+	f.must(0, "key", "generate", "lk.example.test")
+	f.must(0, "link", "generate", "lk.example.test")
 	f.newLink()
 	f.clk.Advance(60e9)
 	r := f.must(0, "revoke", "lk.example.test", "--all")
@@ -197,7 +200,7 @@ func TestRevokeAll(t *testing.T) {
 	if e := f.pushedEntry("lk.example.test"); e.Keys != nil || e.Links != nil {
 		t.Fatalf("%+v", e)
 	}
-	// A link portal has no keys: --all ends its links, --keys is refused.
+	// A portal with only links: --all ends its links, --keys is refused.
 	f.clk.Advance(60e9)
 	if r := f.must(0, "revoke", "l.example.test", "--all"); strings.Contains(r.out, "every key") || !strings.Contains(r.out, "every link and session of l.example.test ends") {
 		t.Fatalf("%q", r.out)
@@ -205,7 +208,7 @@ func TestRevokeAll(t *testing.T) {
 	if r := f.run("revoke", "l.example.test", "--keys"); r.code != exitFail || !strings.Contains(r.err, "has no keys") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	// A public portal has neither.
+	// An open portal has neither.
 	before := f.red.pushedBytes()
 	if r := f.run("revoke", "o.example.test", "--all"); r.code != exitFail || r.err != "portalgun: "+msgNothingToRevoke+"\n" {
 		t.Fatalf("%d %q", r.code, r.err)
@@ -233,13 +236,13 @@ func TestNextStepLines(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	// A portal under a wildcard that is not yet active: verify the wildcard.
-	// Proves SPEC §6 ("Proposed for phase N"): the next-step lines of a portal with link or key access name `portalgun link new` and `portalgun key new` on the admin host.
-	r = f.must(0, "open", "b1", "8080", "--link", "--name", "www.apps")
-	if got := lastLines(r.out, 2); got[0] != "Next: portalgun verify '*.apps.example.test'" || got[1] != "Next: portalgun link new www.apps.example.test" {
+	// Proves SPEC §6 ("Proposed for phase O"): the next-step lines of a restricted portal name `portalgun key add`, `portalgun key generate` and `portalgun link generate` on the admin host.
+	r = f.must(0, "open", "b1", "8080", "--name", "www.apps")
+	if got := lastLines(r.out, 4); !slices.Equal(got, append([]string{"Next: portalgun verify '*.apps.example.test'"}, []string{"Next: portalgun key add www.apps.example.test", "Next: portalgun key generate www.apps.example.test", "Next: portalgun link generate www.apps.example.test"}...)) {
 		t.Fatalf("%q", got)
 	}
 	// A named portal that needs DNS: the records, then verify.
-	r = f.must(0, "open", "b2", "8081", "--public", "--name", "shop")
+	r = f.must(0, "open", "b2", "8081", "--open", "--name", "shop")
 	ls := lastLines(r.out, 2)
 	if !strings.Contains(r.out, "shop.example.test. CAA 0 issue") || ls[1] != "Next: portalgun verify shop.example.test" {
 		t.Fatalf("%q", r.out)
@@ -248,21 +251,16 @@ func TestNextStepLines(t *testing.T) {
 	f.must(0, "verify", wildName)
 	f.clk.Advance(60e9)
 	// Already active: the key and link steps, on the admin host.
-	r = f.must(0, "open", "b1", "8082", "--key", "GET:/", "--name", "k.apps")
-	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun key new k.apps.example.test" {
+	r = f.must(0, "open", "b1", "8082", "--route", "GET:/", "--name", "k.apps")
+	if got := lastLines(r.out, 3); !slices.Equal(got, []string{"Next: portalgun key add k.apps.example.test", "Next: portalgun key generate k.apps.example.test", "Next: portalgun link generate k.apps.example.test"}) {
 		t.Fatalf("%q", r.out)
 	}
-	r = f.must(0, "open", "b1", "8083", "--link", "--name", "l.apps")
-	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun link new l.apps.example.test" {
+	r = f.must(0, "open", "b1", "8083", "--restricted", "--name", "l.apps")
+	if got := lastLines(r.out, 3); !slices.Equal(got, []string{"Next: portalgun key add l.apps.example.test", "Next: portalgun key generate l.apps.example.test", "Next: portalgun link generate l.apps.example.test"}) {
 		t.Fatalf("%q", r.out)
 	}
-	r = f.must(0, "open", "b1", "8084", "--link", "--key", "GET:/", "--name", "lk.apps")
-	ls = lastLines(r.out, 2)
-	if ls[0] != "Next: portalgun link new lk.apps.example.test" || ls[1] != "Next: portalgun key new lk.apps.example.test" {
-		t.Fatalf("%q", r.out)
-	}
-	// A public portal has nothing to do.
-	r = f.must(0, "open", "b1", "8085", "--public", "--name", "p.apps")
+	// An open portal has nothing to do.
+	r = f.must(0, "open", "b1", "8085", "--open", "--name", "p.apps")
 	if strings.Contains(r.out, "Next") {
 		t.Fatalf("%q", r.out)
 	}

@@ -1,0 +1,229 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+
+	"golang.org/x/sys/unix"
+)
+
+// How `key add` reads the key an application made (SPEC §6, "Proposed for
+// phase O", O-12): from --file, else from standard input when that is not a
+// terminal, else from a prompt with echo turned off; never from the command
+// line. The key goes nowhere but into its hash: no text here repeats it,
+// and the buffers that held it are zeroed once it is hashed.
+
+// maxKeyInput is the most bytes of input a key may come in: one more is
+// read, and refused.
+const maxKeyInput = 4096
+
+// The fixed texts of reading a key. None repeats the input.
+const (
+	msgKeyForm      = "refused: a key is 32 to 512 bytes, each from 0x21 to 0x7E (visible ASCII, no space), on one line"
+	msgKeyLines     = "refused: the input holds more than the key's one line; give the key alone, with at most one line ending"
+	msgKeyUnread    = "refused: the key could not be read"
+	msgKeyFileOpen  = "refused: --file cannot be opened"
+	msgKeyFileLink  = "refused: --file is a symbolic link; give the file itself"
+	msgKeyFileKind  = "refused: --file is not a regular file"
+	msgKeyFileOwner = "refused: --file is not owned by the account running portalgun"
+	msgKeyFileMode  = "refused: --file may be read or written by others than its owner; make it mode 0600 or 0400"
+	msgKeyPrompt    = "key (not shown): "
+)
+
+// Terminal is standard input when it is a terminal: `key add` prompts
+// there with echo turned off. It is a seam, so that a test can stand in for
+// a terminal.
+type Terminal interface {
+	// ReadHidden turns echo off, reads one line of at most limit bytes,
+	// and turns echo back on before it returns, also when ctx ends first.
+	ReadHidden(ctx context.Context, limit int) ([]byte, error)
+}
+
+// keyOfInput judges the input a key came in and returns the key's bytes,
+// which are in, or the fixed refusal (SPEC §6, "Proposed for phase O",
+// O-12): exactly one line ending, \n or \r\n, is removed from the end;
+// anything after the first line ending is refused, and so is input of more
+// than maxKeyInput bytes. Whether the bytes left are a key (key.ValidKey) is
+// judged by key.HashOf. It is pure.
+func keyOfInput(in []byte) ([]byte, string) {
+	if len(in) > maxKeyInput {
+		return nil, msgKeyForm
+	}
+	i := bytes.IndexByte(in, '\n')
+	if i < 0 {
+		return in, ""
+	}
+	if i != len(in)-1 {
+		return nil, msgKeyLines
+	}
+	line := in[:i]
+	if n := len(line); n > 0 && line[n-1] == '\r' {
+		line = line[:n-1]
+	}
+	return line, ""
+}
+
+// keyFileWhy judges the file --file names by the status of its open
+// descriptor, never its path: a regular file, owned by the effective user
+// euid, with no group or other bits. It returns the fixed refusal, or "".
+// It is pure.
+func keyFileWhy(st unix.Stat_t, euid int) string {
+	switch {
+	case st.Mode&unix.S_IFMT != unix.S_IFREG:
+		return msgKeyFileKind
+	case int64(st.Uid) != int64(euid):
+		return msgKeyFileOwner
+	case st.Mode&0o077 != 0:
+		return msgKeyFileMode
+	}
+	return ""
+}
+
+// readKeyInput reads the input of `key add`, up to maxKeyInput+1 bytes:
+// from the file path when it is not "", else from the terminal, else from
+// standard input. It returns the bytes read, which the caller zeroes, or the
+// fixed refusal.
+func (r *runner) readKeyInput(path string) ([]byte, string) {
+	switch {
+	case path != "":
+		return readKeyFile(path)
+	case r.env.Terminal != nil:
+		r.env.Stderr.Write([]byte(msgKeyPrompt))
+		in, err := r.env.Terminal.ReadHidden(r.ctx, maxKeyInput+1)
+		r.env.Stderr.Write([]byte("\n"))
+		if err != nil {
+			clear(in)
+			return nil, msgKeyUnread
+		}
+		return in, ""
+	case r.env.Stdin == nil:
+		return nil, msgKeyForm
+	}
+	return readUpTo(r.env.Stdin)
+}
+
+// readKeyFile opens path with O_NOFOLLOW and O_NONBLOCK, so that neither a
+// symbolic link nor a FIFO is followed or waited on, judges the open
+// descriptor (keyFileWhy), and reads from that same descriptor: a file
+// swapped between the judging and the reading is not read.
+func readKeyFile(path string) ([]byte, string) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	switch {
+	case errors.Is(err, unix.ELOOP):
+		return nil, msgKeyFileLink
+	case err != nil:
+		return nil, msgKeyFileOpen
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, msgKeyFileOpen
+	}
+	if why := keyFileWhy(st, unix.Geteuid()); why != "" {
+		return nil, why
+	}
+	return readUpTo(fdReader(fd))
+}
+
+// readUpTo reads from in until its end, or maxKeyInput+1 bytes.
+func readUpTo(in io.Reader) ([]byte, string) {
+	buf := make([]byte, maxKeyInput+1)
+	n, err := io.ReadFull(in, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		clear(buf)
+		return nil, msgKeyUnread
+	}
+	return buf[:n], ""
+}
+
+// fdReader reads a descriptor with read(2).
+type fdReader int
+
+func (f fdReader) Read(p []byte) (int, error) {
+	for {
+		n, err := unix.Read(int(f), p)
+		switch {
+		case errors.Is(err, unix.EINTR):
+			continue
+		case err != nil:
+			return 0, err
+		case n == 0 && len(p) > 0:
+			return 0, io.EOF
+		}
+		return n, nil
+	}
+}
+
+// tty is standard input when it is a terminal.
+type tty struct{ f *os.File }
+
+// terminalOf returns in as a Terminal if it is a terminal, which is when
+// the TCGETS request succeeds on it, and nil otherwise.
+func terminalOf(in io.Reader) Terminal {
+	f, ok := in.(*os.File)
+	if !ok {
+		return nil
+	}
+	if _, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS); err != nil {
+		return nil
+	}
+	return tty{f: f}
+}
+
+// ReadHidden reads one line with echo turned off: it takes the terminal's
+// settings with TCGETS, sets them again without ECHO (and in canonical
+// mode, with signals, so that the line comes whole and an interrupt reaches
+// the program), and puts the settings it took back with TCSETS when it
+// returns: after the line, after a failed read, and when ctx ends first,
+// as an interrupt or a termination makes Main's context end. The read then
+// left waiting ends with the program.
+func (t tty) ReadHidden(ctx context.Context, limit int) ([]byte, error) {
+	fd := int(t.f.Fd())
+	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		return nil, err
+	}
+	hidden := *old
+	hidden.Lflag &^= unix.ECHO
+	hidden.Lflag |= unix.ICANON | unix.ISIG
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
+		return nil, err
+	}
+	defer unix.IoctlSetTermios(fd, unix.TCSETS, old)
+	type line struct {
+		b   []byte
+		err error
+	}
+	done := make(chan line, 1)
+	go func() {
+		b, err := readLine(t.f, limit)
+		done <- line{b, err}
+	}()
+	select {
+	case l := <-done:
+		return l.b, l.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// readLine reads from in until a line ending, its end, or limit bytes.
+func readLine(in io.Reader, limit int) ([]byte, error) {
+	buf := make([]byte, limit)
+	n := 0
+	for n < limit {
+		m, err := in.Read(buf[n:])
+		n += m
+		if bytes.IndexByte(buf[n-m:n], '\n') >= 0 || errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			clear(buf)
+			return nil, err
+		}
+	}
+	return buf[:n], nil
+}

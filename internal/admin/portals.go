@@ -18,12 +18,12 @@ const (
 	msgBadSocket       = "a socket is named by its plain absolute path, at most 256 bytes"
 	msgBadPort         = "a port is a number from 1 to 65535"
 	msgBadDest         = "the destination is a socket's absolute path or a port number"
-	msgNeedAccess      = "one of --key, --link and --public is required"
-	msgPublicAlone     = "--public goes alone"
-	msgKeyOnce         = "--key is given once"
-	msgBadKey          = "--key is <METHOD>[,<METHOD>...]:<path>, with both the methods and the path"
-	msgKeyFlags        = "--max-body goes with --key"
-	msgPublicNeedsName = "--public needs --name: an unlisted name is not a credential"
+	msgOpenBoth        = "--open and --restricted go apart: give --open, or nothing for a restricted portal"
+	msgRouteOnce       = "--route is given once"
+	msgBadRoute        = "--route is <METHOD>[,<METHOD>...]:<path>, with both the methods and the path"
+	msgMaxBodyRoute    = "--max-body goes with --route"
+	msgMaxBodyNumber   = "--max-body is a number of bytes"
+	msgOpenNeedsName   = "--open needs --name: an unlisted name is not a credential"
 	msgNameShape       = "--name is one label, or two labels for a portal under the machine's wildcard, and never holds the zone"
 	msgNoMatch         = "refused: no portal matches"
 	msgManyMatch       = "refused: more than one portal matches; give more of the name"
@@ -32,28 +32,20 @@ const (
 	msgNothingToRevoke = "refused: this portal has no keys or links to end"
 	// What `open` and `status` say of a port and of a socket (SPEC §6,
 	// "Proposed for phase N").
-	msgPortLine   = "Any local account on that machine can reach this port directly, without the key or link, and can take the port while the service is down; deploy/README.md shows how to give a TCP-only service a socket."
+	msgPortLine   = "Any local account on that machine can reach this port directly, without a key or a link, and can take the port while the service is down; deploy/README.md shows how to give a TCP-only service a socket."
 	msgSocketLine = "portal-blue on that machine must reach this socket: give it access to that socket and to nothing else (deploy/README.md has the recipes). `portalgun status` shows why a socket is not served."
+	// What `open` says of each state (SPEC §6, "Proposed for phase O").
+	msgOpenNote       = "Warning: once the portal is active, a service that trusts local callers is exposed to the whole internet."
+	msgRestrictedNote = "Restricted: once the portal is active, only a request with a key of its access list, or a session of one of its links, reaches the service. The list is empty: the portal serves no one until a key or a link is added."
 )
 
-// hasLink and hasKey are the ways in to the portal n, read from its access
-// and route, until the commands speak of open and restricted portals and
-// keys are bearer tokens (SPEC §6, "Proposed for phase O"; step O3): every
-// restricted portal takes links (O-9), and a restricted portal with a route
-// takes keys in the path, as blue reads it until step O2.
-func hasLink(n registry.Name) bool { return n.Access.Restricted() }
-func hasKey(n registry.Name) bool  { return n.Access.Restricted() && n.Route != nil }
-
-// accessWord is the word every listing prints for a portal's access, in the
-// words of the commands until step O3: public, link, or link+key.
-func accessWord(n registry.Name) string {
-	switch {
-	case !n.Access.Restricted():
-		return "public"
-	case hasKey(n):
-		return "link+key"
+// stateWord is the word every listing prints for a portal's access (SPEC
+// §6, "Proposed for phase O"): open or restricted.
+func stateWord(n registry.Name) string {
+	if n.Access.Restricted() {
+		return "restricted"
 	}
-	return "link"
+	return "open"
 }
 
 // parseDest reads the destination of `open`: one that begins with / is a
@@ -80,7 +72,7 @@ func parseDest(s string) (port int, socket, why string) {
 	return n, "", ""
 }
 
-// parseRoute reads `--key <METHODS>:<path>`: the text before the first
+// parseRoute reads `--route <METHODS>:<path>`: the text before the first
 // colon is the comma-separated methods, the rest the path. Both are needed.
 func parseRoute(s string) (methods []string, path string, ok bool) {
 	ms, path, found := strings.Cut(s, ":")
@@ -111,17 +103,19 @@ func splitName(name string) (label, wildcard string, ok bool) {
 	return "", "", false
 }
 
-// parseOpen reads `open <machine> <socket path | port> (--key <METHODS>:<path>
-// | --link | --public | --key <METHODS>:<path> --link) [--name <label>[.<wildcard
-// label>]] [--max-body <bytes>]`: it makes a portal. --key makes a
-// restricted portal with that route, --link one without, --public an open
-// one (step O3 replaces these).
+// parseOpen reads `open <machine> <socket path | port> [--open |
+// --restricted] [--name <label>[.<wildcard label>]] [--route
+// <METHODS>:<path>] [--max-body <bytes>]`: it makes a portal (SPEC §6,
+// "Proposed for phase O"). The portal is restricted unless --open is given;
+// --open needs --name, since an unlisted name is not a credential; both
+// flags at once are a usage error. The route is optional on either state,
+// and --max-body goes only with it.
 func parseOpen(rest []string) parsed {
 	fs := newFlagSet("open")
-	var keys listFlag
-	fs.Var(&keys, "key", "")
-	link := fs.Bool("link", false, "")
-	public := fs.Bool("public", false, "")
+	open := fs.Bool("open", false, "")
+	restricted := fs.Bool("restricted", false, "")
+	var routes listFlag
+	fs.Var(&routes, "route", "")
 	name := fs.String("name", "", "")
 	maxBody := fs.String("max-body", "", "")
 	pos, ok := parseMixed(fs, rest)
@@ -136,17 +130,17 @@ func parseOpen(rest []string) parsed {
 		return usageErr(why)
 	}
 	switch {
-	case !*public && !*link && len(keys) == 0:
-		return usageErr(msgNeedAccess)
-	case *public && (*link || len(keys) > 0):
-		return usageErr(msgPublicAlone)
-	case len(keys) > 1:
-		return usageErr(msgKeyOnce)
-	case *public && !given["name"]:
-		return usageErr(msgPublicNeedsName)
+	case *open && *restricted:
+		return usageErr(msgOpenBoth)
+	case *open && !given["name"]:
+		return usageErr(msgOpenNeedsName)
+	case len(routes) > 1:
+		return usageErr(msgRouteOnce)
+	case len(routes) == 0 && given["max-body"]:
+		return usageErr(msgMaxBodyRoute)
 	}
 	access := grant.AccessRestricted
-	if *public {
+	if *open {
 		access = grant.AccessOpen
 	}
 	label, wildLabel := "", ""
@@ -158,19 +152,16 @@ func parseOpen(rest []string) parsed {
 		}
 	}
 	o := registry.NameOptions{Access: access, Port: port, Socket: socket}
-	if len(keys) == 0 && given["max-body"] {
-		return usageErr(msgKeyFlags)
-	}
-	if len(keys) == 1 {
-		methods, path, okRoute := parseRoute(keys[0])
+	if len(routes) == 1 {
+		methods, path, okRoute := parseRoute(routes[0])
 		if !okRoute {
-			return usageErr(msgBadKey)
+			return usageErr(msgBadRoute)
 		}
 		rt := grant.Route{Path: path, Methods: methods, MaxBody: defaultMaxBody}
-		if *maxBody != "" {
+		if given["max-body"] {
 			n, err := strconv.ParseInt(*maxBody, 10, 64)
 			if err != nil {
-				return usageErr("--max-body is a number of bytes")
+				return usageErr(msgMaxBodyNumber)
 			}
 			rt.MaxBody = n
 		}
@@ -243,21 +234,17 @@ func (r *runner) addName(name, blueName string, o registry.NameOptions) int {
 	return exitOK
 }
 
-// accessNote says what the access of a portal means for the service behind
-// it, and how its keys and links are made: on this host, by the admin (SPEC
-// §6, "Proposed for phase N").
+// accessNote says what the state of a portal means for the service behind
+// it, and how a restricted portal's keys and links are made: on this host,
+// by the admin (SPEC §6, "Proposed for phase O").
 func (r *runner) accessNote(n registry.Name) {
 	if n.Door {
-		r.say("An unlisted portal is not secret: anyone who learns its name can reach what it leads to, subject to its access.")
+		r.say("An unlisted portal is not secret: anyone who learns its name can reach what it leads to, subject to its access list.")
 	}
-	switch {
-	case hasKey(n):
-		r.say("Link+key access: once the portal is active, nobody reaches the service without a link or a key, which `portalgun link new %s` and `portalgun key new %s` make on this host.", n.Name, n.Name)
-		r.say("The client's address is https://%s/<key>%s. Keep that address out of logs.", n.Name, n.Route.Path)
-	case !n.Access.Restricted():
-		r.say("Warning: once the portal is active, a service that trusts local callers is exposed to the whole internet.")
-	default:
-		r.say("Link access: once the portal is active, nobody reaches the service without a link, which `portalgun link new %s` makes on this host.", n.Name)
+	if n.Access.Restricted() {
+		r.say("%s", msgRestrictedNote)
+	} else {
+		r.say("%s", msgOpenNote)
 	}
 	switch {
 	case n.Dest.Kind == registry.DestSocket:
@@ -267,16 +254,16 @@ func (r *runner) accessNote(n registry.Name) {
 	}
 }
 
-// sayNextAccess prints the next-step lines that make a portal's keys and
-// links (L-13), which the admin makes on this host once the portal is
-// active.
+// sayNextAccess prints the next-step lines that fill a restricted portal's
+// access list (L-13), which the admin does on this host once the portal is
+// active: the application's own key, a key portalgun makes, or a link.
 func (r *runner) sayNextAccess(n registry.Name) {
-	if hasLink(n) {
-		r.say("Next: portalgun link new %s", n.Name)
+	if !n.Access.Restricted() {
+		return
 	}
-	if hasKey(n) {
-		r.say("Next: portalgun key new %s", n.Name)
-	}
+	r.say("Next: portalgun key add %s", n.Name)
+	r.say("Next: portalgun key generate %s", n.Name)
+	r.say("Next: portalgun link generate %s", n.Name)
 }
 
 // addFixed is what `open --name <label>.<wildcard label>` does with its
@@ -482,7 +469,7 @@ func (r *runner) cmdRevoke(arg string, keys, links bool) int {
 		return code
 	}
 	count := func(k credKind) (int, error) {
-		if !k.has(n) || n.Kind == registry.KindWildcard {
+		if !n.Access.Restricted() || n.Kind == registry.KindWildcard {
 			return 0, nil
 		}
 		cs, err := r.reg.PortalCredentials(n.Name, k.kind)

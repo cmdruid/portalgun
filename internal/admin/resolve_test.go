@@ -62,10 +62,10 @@ func TestResolvePortal(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"), N-34: a command that was given a short form prints the full name it resolved to on standard error before it acts, and one given the full name prints nothing of the kind.
 func TestShortNamesAreAnswered(t *testing.T) {
 	f := keyFixture(t)
-	f.activeProtected("notes.example.test", "b1", "8081", "--link")
-	f.must(0, "open", "b1", "/run/svc/svc.sock", "--link", "--name", "sock")
+	f.activeProtected("notes.example.test", "b1", "8081")
+	f.must(0, "open", "b1", "/run/svc/svc.sock", "--name", "sock")
 	for _, arg := range []string{"8081", "notes"} {
-		r := f.run("link", "new", arg)
+		r := f.run("link", "generate", arg)
 		if r.code != exitOK || !strings.Contains(r.err, "portal notes.example.test\n") || !strings.HasPrefix(r.out, "https://notes.example.test/.portalgun/link?t=") {
 			t.Fatalf("%s: %d %q %q", arg, r.code, r.out, r.err)
 		}

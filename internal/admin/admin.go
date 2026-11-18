@@ -63,10 +63,15 @@ type Env struct {
 	SSH string
 	// Wait waits for d, or until ctx ends; nil is a real timer. `gateway add`
 	// waits with it between looks at the zone's records.
-	Wait   func(ctx context.Context, d time.Duration) error
-	Stdin  io.Reader
-	Stdout io.Writer
-	Stderr io.Writer
+	Wait  func(ctx context.Context, d time.Duration) error
+	Stdin io.Reader
+	// Terminal is standard input when it is a terminal, through which `key
+	// add` prompts with echo turned off; nil when standard input is not a
+	// terminal, and `key add` then reads it as it comes. Main sets it from
+	// standard input (terminalOf).
+	Terminal Terminal
+	Stdout   io.Writer
+	Stderr   io.Writer
 	// Signer is the kind of grant key to make at first use, "file" or
 	// "tpm", or "" when the operator did not say, which means "file". Once
 	// the registry records a kind, that kind is used, and a Signer that
@@ -118,7 +123,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return Run(ctx, Env{
 		Dir: *dir, Clock: clock.System(), Resolver: doh,
 		Transport: ExecTransport{SSH: *ssh, Dir: *dir}, SSH: *ssh,
-		Stdin: stdin, Stdout: stdout, Stderr: stderr,
+		Stdin: stdin, Terminal: terminalOf(stdin), Stdout: stdout, Stderr: stderr,
 		Signer: *signer, TPM: *tpm,
 	}, fs.Args())
 }
@@ -183,8 +188,8 @@ type runner struct {
 	// for (ErrNotValidated); unvouchedSaid when the run has said so itself.
 	// Otherwise the run ends by saying so (see vouchWatch).
 	unvouched, unvouchedSaid bool
-	// toStderr sends what say prints to standard error: `key new` and `link
-	// new` keep standard output for the one line that holds the secret.
+	// toStderr sends what say prints to standard error: `key add`, `key
+	// generate` and `link generate` keep standard output for their one line.
 	toStderr bool
 }
 
@@ -383,14 +388,16 @@ func parseCommand(args []string) parsed {
 			p = parseIssuerAccount(rest)
 		case "machine wildcard":
 			p = parseMachineWildcard(rest)
-		case "key new":
-			p = parseKeyNew(rest)
+		case "key add":
+			p = parseKeyAdd(rest)
+		case "key generate":
+			p = parseKeyGenerate(rest)
 		case "key list":
 			p = parseCredList(rest, keyKind)
 		case "key revoke":
 			p = parseCredRevoke(rest, keyKind)
-		case "link new":
-			p = parseLinkNew(rest)
+		case "link generate":
+			p = parseLinkGenerate(rest)
 		case "link list":
 			p = parseCredList(rest, linkKind)
 		case "link revoke":

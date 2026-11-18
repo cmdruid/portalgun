@@ -280,9 +280,9 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 			Signed: now, Expires: expires,
 		})
 	}
-	file, err := grant.MarshalPushed(stmtEnv, envs)
-	if err != nil {
-		return fail(r.fail("the file to push is too large"))
+	file, why := pushedFile(stmtEnv, envs)
+	if why != "" {
+		return fail(r.fail(why))
 	}
 
 	// Recorded before the push goes out: a grant red took but did not
@@ -355,6 +355,28 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 		r.explainHeldDiffers(red.Name, v.Reply.Held, ours)
 	}
 	return fail(exitPending)
+}
+
+// The refusals of a pushed file that cannot be built (SPEC §6, "Proposed
+// for phase O", O-11).
+const (
+	msgPushedTooLarge = "refused: the gateway's machines hold too many keys and links for one pushed file; end some keys or links first; nothing was pushed"
+	msgPushedUnbuilt  = "the file to push cannot be written; nothing was pushed"
+)
+
+// pushedFile builds the file pushed to a gateway from the statement's
+// envelope and its machines' grants' envelopes, or returns the fixed
+// refusal: msgPushedTooLarge when it would be larger than grant.MaxPushed.
+// It is pure.
+func pushedFile(stmtEnv []byte, envs [][]byte) ([]byte, string) {
+	file, err := grant.MarshalPushed(stmtEnv, envs)
+	switch {
+	case errors.Is(err, grant.ErrSize):
+		return nil, msgPushedTooLarge
+	case err != nil:
+		return nil, msgPushedUnbuilt
+	}
+	return file, ""
 }
 
 // grantEntries turns a machine's active names into the entries of its grant,

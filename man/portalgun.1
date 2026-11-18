@@ -1,4 +1,4 @@
-.TH PORTALGUN 1 "2026-11-15" "portalgun" "User Commands"
+.TH PORTALGUN 1 "2026-11-18" "portalgun" "User Commands"
 .nh
 .SH NAME
 portalgun \- the admin program of portalgun
@@ -37,18 +37,17 @@ Set\-up, once:
 Every day:
 .PP
 .nf
-.B open \fImachine\fB \fIsocket\-path\fB|\fIport\fB
-.B "         (\-\-key \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB | \-\-link | \-\-public"
-.B "         | \-\-key \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB \-\-link)"
+.B open \fImachine\fB \fIsocket\-path\fB|\fIport\fB [\-\-open | \-\-restricted]
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
-.B "         [\-\-max\-body \fIbytes\fB]"
+.B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB] [\-\-max\-body \fIbytes\fB]"
 .B close \fIportal\fB
 .B list
 .B verify \fIportal\fB
-.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd]
+.B key add \fIportal\fB [\-\-file \fIpath\fB] [\-\-ttl \fIduration\fB|\fIdays\fBd|never]
+.B key generate \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd|never]
 .B key list \fIportal\fB
 .B key revoke \fIportal id\fB | key revoke \fIportal\fB \-\-all
-.B link new \fIportal\fB [\-\-ttl \fIduration\fB] [\-\-uses \fIn\fB]
+.B link generate \fIportal\fB [\-\-ttl \fIduration\fB] [\-\-uses \fIn\fB]
 .B "         [\-\-session \fIduration\fB] [\-\-idle \fIduration\fB] [\-\-payload \fItext\fB]"
 .B link list \fIportal\fB
 .B link revoke \fIportal id\fB | link revoke \fIportal\fB \-\-all
@@ -72,8 +71,8 @@ machines at public names.
 It runs on the admin host, as root, usually through
 .BR sudo .
 It is the only place where anything is decided: which public hosts (gateways)
-and private machines exist, which portals each machine holds, the access
-and of each portal.
+and private machines exist, which portals each machine holds, and whether each
+portal is open or restricted, with the keys and links of its access list.
 It signs what it decides and pushes it to the gateway over SSH.
 It listens on nothing.
 A gateway and a machine cannot alter or invent what it signs.
@@ -347,7 +346,7 @@ The last line printed is the command
 to run next.
 .SS Portals
 .TP
-.B open \fImachine\fB \fIdestination\fB \fIaccess\fB [options]
+.B open \fImachine\fB \fIdestination\fB [\-\-open | \-\-restricted] [options]
 Opens a portal of a machine.
 The machine and the destination are the two arguments that are not options.
 A destination that begins with
@@ -355,29 +354,30 @@ A destination that begins with
 is a socket's absolute path, and one of digits is a port, 1 to 65535 (not
 0, not with a leading 0, not signed); see
 .BR Destinations .
-The access is given by one of
-.BR "\-\-key \fImethods\fB:\fIpath" ,
+The portal is restricted unless
+.B \-\-open
+is given;
+.B \-\-restricted
+says the same as nothing, and the two together are a usage error; see
+.BR "Open and restricted portals" .
+.B \-\-open
+needs
+.BR \-\-name ,
+since an unlisted name is not a credential.
+.B \-\-route
+narrows the portal, open or restricted, to one route: the text before the
+first colon is the comma\-separated methods, the rest the path, and both are
+required; it is given once at most, and
+.B \-\-max\-body
+goes only with it; see
+.BR Routes .
+There is no
+.BR \-\-key ,
 .BR \-\-link ,
 .B \-\-public
-and
-.B \-\-key
-with
-.BR \-\-link ;
-see
-.BR Access .
-.B \-\-key
-is the route a key reaches: the text before the first colon is the
-comma\-separated methods, the rest the path, and both are required;
-.B \-\-max\-body
-goes with
-.BR \-\-key .
-One of the three accesses is required;
-.B \-\-public
-goes alone and needs
-.BR \-\-name ,
-since an unlisted name is not a credential;
-.B \-\-key
-is given once.
+or
+.BR \-\-key\-max\-ttl :
+each is an unknown option.
 Options may stand anywhere.
 Each usage error is one fixed line that repeats nothing.
 .IP
@@ -393,24 +393,14 @@ and a CAA record that lets only that machine's certificate account obtain a
 certificate.
 The portal is in no grant until
 .B verify
-finds the records right, and the last line printed is the command
+finds the records right, and the line after the records is the command
 .B verify
 to run.
-For a
-.B public
-portal it warns that a service that trusts local callers is exposed to the
-whole internet.
-For a
-.B link
-portal it says that links are made on this host, with
-.BR "link new" .
-For a portal with
-.B key
-it says that keys are made on this host, with
-.BR "key new" ,
-and what address a client uses,
-.BI https:// name / key route\fR,
-with a reminder to keep it out of logs.
+For an open portal it warns that a service that trusts local callers is
+exposed to the whole internet.
+For a restricted portal it says that only a request with a key of its access
+list, or a session of one of its links, reaches the service, and that the
+list is empty: the portal serves no one until a key or a link is added.
 It refuses a name that already exists, a name held back, and any value that
 breaks a rule of names; the refusal says which rule and never repeats the
 input.
@@ -421,13 +411,11 @@ With
 it opens a portal under the machine's wildcard,
 .IR label.wildcard\-label.zone .
 The machine named must be the wildcard's.
-A
-.B public
-portal is refused on a port or socket that a protected portal of the machine
-leads to.
+An open portal is refused on a port or socket that a restricted portal of the
+machine leads to.
 Such a portal needs no DNS records: it is active when its wildcard is, and
 pending with it.
-The output says which; when it is pending, the last line is the command
+The output says which; when it is pending, the next line is the command
 .B verify
 to run for the wildcard.
 .IP
@@ -436,20 +424,19 @@ Without
 it makes an unlisted portal: a name under the machine's wildcard whose label
 the admin draws itself, 26 random letters and digits, so none is typed.
 The machine must have a wildcard.
-An unlisted portal is never
-.BR public :
-an unlisted name is not a credential, and the combination is refused.
+An unlisted portal is never open: an unlisted name is not a credential.
 It prints the whole name on a line of its own, to copy, and then what
 .B open
 prints for a portal under a wildcard.
 See
 .BR "Unlisted portals" .
 .IP
-When the portal has key or link access, the last lines name the next step,
-on this host, once the portal is active:
-.B portalgun key new
-or
-.B portalgun link new
+For a restricted portal the last lines name the next steps, on this host,
+once the portal is active:
+.BR "portalgun key add" ,
+.B portalgun key generate
+and
+.B portalgun link generate
 with the portal's name.
 .TP
 .B close \fIportal
@@ -477,8 +464,10 @@ the name, its machine, the destination as one token
 .RB ( port:\fIN\fR ,
 a socket's whole path, or
 .B wildcard
-for a wildcard), the access (one of the four words of
-.BR Access ),
+for a wildcard), the access
+.RB ( open
+or
+.BR restricted ),
 the route as
 .IB METHODS : path
 and its largest body in bytes, the state
@@ -520,57 +509,106 @@ address record answering for it does not count as; and the CAA records at
 are exactly the one printed.
 When all pass, the wildcard and every portal under it become active.
 A portal under a wildcard is not verified on its own.
-.SS Access
-A portal has one of four accesses, which say what the machine checks before a
+.SS Open and restricted portals
+A portal is open or restricted, which says what the machine checks before a
 request reaches the service:
 .TP
-.B public
+.B open
 Nothing.
+Every request reaches the service as it came, its
+.B Authorization
+header and the paths under
+.B /.portalgun/
+included.
 Anyone on the internet reaches the service, and the service's own sign\-in
 faces everyone.
-This is the dangerous access: a service that trusts callers on the private
+This is the dangerous state: a service that trusts callers on the private
 machine, because it takes them for local, is exposed to everyone.
-A
-.B public
-portal is as open as that.
 .TP
-.B link
-Only a browser with a session from a magic link.
-.TP
-.B key
-Only a program that carries a key.
-.TP
-.B link+key
-Both ways in.
-A request whose first path segment is a live key of the portal is a program's
-and is judged by the rules of keys; any other request is judged by the rules
-of links.
+.B restricted
+A request reaches the service only if it carries a key of the portal's
+access list as a bearer token, or a live session of one of its links.
+Anything else gets the machine's refusal, status 401 with
+.BR "WWW\-Authenticate: Bearer" ,
+whatever its method, and never reaches the service; so does the preflight of
+a script of another site, so a restricted portal cannot be called by scripts
+of other sites.
+A restricted portal whose list is empty serves no one.
 .PP
-A portal that is not
-.B public
-is protected.
-Only the admin sets an access, and nothing changes a portal's access or
+Only the admin sets a portal's state, and nothing changes a portal's state or
 destination in place: the portal is closed and opened again, which ends its
-links and keys.
+keys and links.
+The admin refuses what would let a restricted portal's traffic be taken or
+mixed: an open portal on a port or socket that a restricted portal leads to.
+.SS Keys as bearer tokens
+A key is for a program.
+It is any 32 to 512 bytes, each from 0x21 to 0x7E (visible ASCII, no space);
+portalgun does not interpret it.
+A program sends it in a header, never in the path:
 .PP
-A key is made on the admin host with
-.B key new
-(see
-.BR "Links and keys" ).
-A client carries it as the first segment of the path:
-.BI https:// name / key route\fR.
-The machine looks the key up among the keys the grant lists for that portal,
-removes it from the path, and tells the service the key's identifier, in a
-header, never the key.
-It removes the
-.B Referer
-header and asks that none be sent on.
+.nf
+.B curl \-H \(aqAuthorization: Bearer \fIkey\fB\(aq https://\fIname\fB/api/
+.fi
 .PP
-A portal with
-.B key
-has a narrow route, which
-.B \-\-key
+Only the scheme
+.B Bearer
+counts, in any letter case, in exactly one
+.B Authorization
+header: the scheme, one or more spaces, the key, and nothing after.
+The machine looks the key's hash up among the keys the grant lists for that
+portal; a token that is malformed, not listed or ended is no key.
+For each request a key carries it tells the service the key's identifier in
+.BR X\-Portalgun\-Key ,
+never the key.
+A key the application made
+.RB ( "key add" )
+reaches the service unchanged in
+.BR Authorization ,
+so that the application checks the same token itself.
+A key portalgun made
+.RB ( "key generate" )
+is removed from the request, and a service that checks
+.B Authorization
+itself must accept
+.B X\-Portalgun\-Key
+instead.
+.B X\-Portalgun\-Key
+is trustworthy only on a socket: on a port another local account can send it
+directly.
+A WebSocket may be opened with a key on a portal without a route; while it is
+open it holds one of the portal's places for requests in flight.
+.PP
+A key should be random.
+The grant lists its hash and passes through the gateway, which is not
+trusted: the gateway, or anyone who reads a grant it relays, can test guesses
+against the hash offline, at the speed of SHA\-256, without making a request.
+A key needs about 80 bits of real randomness; the floor of 32 characters is a
+floor and not a measure of strength, since 32 characters of a timestamp or of
+a few words hold far less.
+.B key generate
+makes 256 random bits.
+.PP
+Ending a key at portalgun
+.RB ( "key revoke" ,
+.BR revoke ,
+.BR close )
+takes effect when the machine receives the grant without it.
+An application that made its own key ends it at once by refusing the token
+itself, which is the sure end: a request that a link's session carries passes
+its
+.B Authorization
+header to the service as it came, whatever token it holds.
+.PP
+Port 80 of the gateway answers a request that carries an
+.B Authorization
+header with a refusal, and never redirects it: its token has crossed the
+network in the clear.
+.SS Routes
+A route narrows a portal, open or restricted, to one path, which
+.B \-\-route
 gives.
+It binds every request the machine forwards on the portal, whatever its
+credential, links' visitors included, and is judged after the credential.
 The route is one path, compared whole, as text, and must be in its plainest
 form.
 Nothing else of the service is reachable.
@@ -587,25 +625,15 @@ and
 of
 .B open
 is the largest body in bytes, at most 16 MiB; the default is one MiB.
-A request must declare the length of its body, or it is refused; a body
-longer than the largest is refused before it is read.
-.PP
-Port 80 does not redirect a portal that takes keys, since the key would then
-travel in the clear: it gives a fixed refusal.
-A key in an address is easily kept by a log or a client's settings.
-Keep the address out of logs and of client configuration that others can
-read.
-.PP
-The admin refuses what would let a protected portal's traffic be taken or
-mixed: a
-.B public
-portal on a port or socket that a protected portal leads to.
+A request on a routed portal must declare the length of its body, or it is
+refused; a body longer than the largest is refused before it is read.
+Without a route the machine forwards any method and path.
 .SS Naming a portal
 .B verify ,
 .B revoke ,
-.B "key new|list|revoke"
+.B "key add|generate|list|revoke"
 and
-.B "link new|list|revoke"
+.B "link generate|list|revoke"
 take a portal by its full name, or by a short form.
 The forms are tried in this order, and the first that matches exactly one
 portal wins: the exact full name; all digits, the one portal that leads to
@@ -663,11 +691,7 @@ Any account on the private machine can connect to a port, and so pass
 portal\-blue by, going straight to the service, and can take the port while
 the service is down; a socket can be opened only by the accounts its
 directory and its mode admit.
-For a portal with
-.B key
-or
-.B link
-access that leads to a port,
+For a restricted portal that leads to a port,
 .B open
 and
 .B status
@@ -680,13 +704,23 @@ in front of it; a service with a private network cannot make outbound
 connections of its own.
 .SS A new service
 A new service that listens on a socket is three commands: open the portal,
-give portal\-blue access to the socket, and make a key:
+which is restricted, give portal\-blue access to the socket, and add the
+application's own key, or make one:
 .PP
 .nf
-.B portalgun open \fImachine\fB /run/svc/svc.sock \-\-key GET,POST:/api/
+.B portalgun open \fImachine\fB /run/svc/svc.sock
 .B (a grant to portal\-blue of the socket and nothing else)
-.B portalgun key new \fIportal\fB
+.B portalgun key add \fIportal\fB \-\-file \fIkey\-file\fB
 .fi
+.PP
+A service that checks its own bearer tokens gets them unchanged.
+A service with no keys of its own takes one that
+.B key generate
+makes, and trusts
+.B X\-Portalgun\-Key
+on its socket.
+Its clients send the key as
+.BR "Authorization: Bearer \fIkey" .
 .SS Unlisted portals
 An unlisted portal is a name under the wildcard whose label the admin draws:
 26 random letters and digits, made by
@@ -699,23 +733,31 @@ It travels in the clear, in the TLS handshake and in DNS, and the public host
 sees and may log it.
 What it does is keep strangers' traffic off the private machine: the gateway
 refuses every name that is not granted, and nobody guesses the label.
-The link or the key is the lock; the unlisted name only hides the portal.
+A key or a link is the lock; the unlisted name only hides the portal.
 The wildcard's certificate keeps the name out of the public logs of
 certificates, which a certificate for the name itself would not.
 .SS Links and keys
-A key, for a program, and a magic link, for a browser, are made on the admin
-host, by the admin.
-Each is 32 random bytes, written as 43 characters, shown once in the address
-the command prints and kept nowhere: the registry keeps only its
-identifier, a hash of it, its expiry, its payload and, for a link, its uses
-and the lives of its sessions.
-That hash, with the identifier, the expiry and the payload, is signed into
-the machine's grant; the private machine knows a key or a link only by the
-grant it holds.
+A restricted portal's access list holds keys, for programs, and magic links,
+for a person with a browser.
+Each is the admin's act on the admin host.
+The registry keeps of a key its identifier, the hash of the key, its expiry
+and whether portalgun generated it, and of a link its identifier, the hash of
+its token, its expiry, its payload, its uses and the lives of its sessions;
+never a key or a token.
+That is signed into the machine's grant; the private machine knows a key or a
+link only by the grant it holds.
 The gateway carries the grant and can read it: it sees the identifiers, the
-hashes, the expiries and the payloads, never a key or a token.
-A payload is told to the service with every request, and must never hold a
-secret.
+hashes, the expiries, the payloads and which keys were generated, never a key
+or a token, and so how many keys each portal has and when each is added and
+ended.
+The same key added on two machines has the same hash in both grants.
+A link's payload is told to the service with every request of its sessions,
+and must never hold a secret; a key has none.
+.PP
+A link is for a person with a browser: it is exchanged on a page for a
+session cookie.
+A program without a browser cannot use one, and sends a key instead.
+A link is not a way to hand a program a token.
 .PP
 A grant is good for keys and links for seven days after it is signed: past
 that the machine refuses them all until it receives a newer grant.
@@ -738,12 +780,16 @@ by itself once a signing falls within seven days of its expiry, or can be ended
 with
 .B link revoke .
 .PP
-A portal holds at most 16 keys and 16 links, and the grant of one machine at
-most 300 keys and links together.
-A payload is at most 128 bytes of printable ASCII, not beginning or ending
-with a space.
+A machine's grant holds at most 2000 keys, with no smaller number for one
+portal, and apart from them at most 300 links, 16 for one portal.
+A link's payload is at most 128 bytes of printable ASCII, not beginning or
+ending with a space.
 Before signing, the admin measures each grant, and refuses, signing and
 changing nothing, a grant that would be larger than its limit or not valid.
+The file pushed to a gateway holds the grants of all its machines and is at
+most 16,000,000 bytes, about 23 of the largest grants; a push over that is
+refused, in words that say the gateway's machines hold too many keys and
+links for one file, and nothing is pushed.
 Each signing drops a key at its expiry and a link once none of its sessions
 can be alive any more: at its expiry plus the life of a session.
 A link a grant lists for the first time carries that grant's serial number;
@@ -751,42 +797,96 @@ a machine that lost its record of links refuses links first listed before
 the grant it next takes, and
 .B status
 says so while such a link is listed.
-.TP
-.B key new \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd]
-Makes a key of an active portal with
-.BR key ,
-signs the machine's grant with it and pushes it.
-Only once the gateway has taken that grant does it print, alone on standard
-output, the client's whole address,
-.BI https:// name / key route\fR;
-on standard error it prints the key's identifier and expiry and that the
-address is the key, shown this once.
+.PP
+Adding or making a key or a link is refused, before anything is kept, when
+the portal is open, pending or a wildcard, when the machine's grant holds the
+most of its kind, or when the grant would not fit.
+Then it is recorded, the machine's grant is signed with it and pushed, and
+only once the gateway has taken that grant is anything printed.
 If the grant cannot be signed, the push does not go through, or the gateway
-leaves the machine's grant out, the key is removed again, nothing of it is
-printed, and the status is 1.
-.B \-\-ttl
-is the key's life: a duration such as
-.BR 12h ,
-or whole days such as
-.BR 90d ,
-at most ten years; without it the key has no end of its own.
-Keep the address out of logs and of client configuration that others can
+leaves the machine's grant out, the record is removed again, nothing of it is
+printed, and the status is 1: nothing is shown that was not signed and
+taken, and nothing kept that was not shown.
+.TP
+.B key add \fIportal\fB [\-\-file \fIpath\fB] [\-\-ttl \fIduration\fB|\fIdays\fBd|never]
+Lists a key the application made under a restricted portal, so that the
+application's own clients reach it through the portal with the token they
+already send.
+The key is never an argument.
+It is read from
+.B \-\-file
+when given, else from standard input when that is not a terminal, else from a
+prompt on standard error, with the terminal's echo turned off while it is
+typed and put back on after, also when the command is interrupted.
+At most 4096 bytes are read.
+The input is one line: exactly one line ending,
+.B \en
+or
+.BR \er\en ,
+is removed from its end, and anything after the first line ending is refused.
+A key outside the bounds of
+.B Keys as bearer tokens
+is refused in words that give the bounds and never the input, and a key
+listed already is refused with the identifier it has.
+.B \-\-file
+is opened without following a symbolic link and without waiting on a FIFO,
+and judged by the file opened, never by its name: it must be a regular file
+owned by the account that runs portalgun, with no permission for its group or
+others (mode 0600 or 0400).
+So
+.I /dev/stdin
+is refused, and a file swapped for another after the check is not the one
 read.
+The key goes nowhere but into its hash: not the registry, the record of
+actions, any output or any error.
+Once the gateway has taken the grant, it prints the key's identifier alone on
+standard output, and on standard error its expiry and that a key must be
+random.
+Without
+.B \-\-ttl
+the key has no expiry: its life is the application's to manage.
+.TP
+.B key generate \fIportal\fB [\-\-ttl \fIduration\fB|\fIdays\fBd|never]
+Makes a key of 256 random bits, written as 43 characters of base64url, for a
+service that has no keys of its own.
+Once the gateway has taken the grant, it prints the key alone on standard
+output, and on standard error its identifier, its expiry, that a program sends
+it as
+.BR "Authorization: Bearer \fIkey" ,
+and that it is shown this once and kept nowhere.
+Keep it out of logs and of client configuration that others can read.
+.TP
+.BR \-\-ttl " of a key"
+The key's life from the admin's clock when the command runs: a duration such
+as
+.BR 12h ,
+whole days such as
+.BR 90d ,
+at most ten years, or
+.B never
+for no expiry.
+A generated key lives 90 days unless it is given; an added key has no expiry
+unless it is given.
+A key's expiry is fixed when it is made: no signing moves it, and it is apart
+from the grant's seven days; a key works only while both hold.
 .TP
 .B key list \fIportal\fB
-One line for each key: its identifier, when it was made and its expiry;
-never the key or its hash. A key has no payload.
+One line for each key: its identifier, when it was made, its expiry or
+.BR never ,
+and
+.B generated
+or
+.BR added ;
+never the key or its hash.
 .TP
 .B key revoke \fIportal id\fB | key revoke \fIportal\fB \-\-all
 Ends one key, named by the start of its identifier (8 to 32 hex digits, of
 exactly one key), or every key of the portal, and pushes.
 .TP
-.B link new \fIportal\fB [\-\-ttl \fId\fB] [\-\-uses \fIn\fB] [\-\-session \fId\fB]
+.B link generate \fIportal\fB [\-\-ttl \fId\fB] [\-\-uses \fIn\fB] [\-\-session \fId\fB]
 .B "         [\-\-idle \fId\fB] [\-\-payload \fItext\fB]"
-Makes a link of an active portal with
-.BR link ,
-as
-.B key new
+Makes a link of an active restricted portal, as
+.B key generate
 makes a key, and prints, alone on standard output,
 .BI https:// name /.portalgun/link?t= token\fR.
 .B \-\-ttl
@@ -848,20 +948,19 @@ It says what that means and goes on only when the words
 .B take over
 are typed on standard input.
 Otherwise it signs and sends nothing and exits with status 1.
-.SS Grant formats
-Every grant, tunnel statement, pushed file and report is written in format 3,
-and each program reads format 3 alone.
-A program of an earlier version refuses what this one writes, and this one
-refuses what an earlier one wrote: nothing is translated.
+.SS Formats
+Every grant, tunnel statement, pushed file and report is written in format
+4, and each program reads format 4 alone; the registry is of schema 13.
+A program of another version refuses what this one writes, and this one
+refuses what another one wrote: nothing is translated, and a registry of
+another schema is refused in one line, unread.
 After
 .B gateway upgrade
 the gateway holds no tunnel statement and serves nothing (it keeps the file
 an earlier version pushed, and does not load it), so the push right after an
 upgrade is
 .BR "push \-\-take\-over" .
-A machine of an earlier version refuses the new tunnel statement and serves
-nothing until it is upgraded; upgraded, it ignores the grant it stored
-before and serves again once it receives a grant of format 3.
+The machines of an earlier version are set up again from nothing.
 .SS Watching
 .TP
 .B status [\fIgateway\fB]
@@ -879,17 +978,10 @@ for portal\-blue's last walk of the path, and then
 .BI ", last connection " word
 once one was tried, the words separated by
 .BR ", " ;
-for a portal with
-.B key
-or
-.B link
-access that leads to a port, the line that any local account on that machine
-can reach the port directly, without the key or link, and can take the port
-while the service is down;
-how many links and sessions each portal has, and, for
-a portal with
-.BR key ,
-how many keys.
+for a restricted portal that leads to a port, the line that any local account
+on that machine can reach the port directly, without a key or a link, and can
+take the port while the service is down;
+how many keys, links and sessions each portal has.
 The gateway's own words are marked as its word.
 It exits with status 1 if a gateway cannot be read back.
 .TP

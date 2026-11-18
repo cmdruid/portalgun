@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -17,32 +18,40 @@ import (
 )
 
 // The fixed texts of the key and link commands and of signing (SPEC §6,
-// "Proposed for phase N"). None repeats what the operator typed.
+// "Proposed for phase N" and "Proposed for phase O"). None repeats what the
+// operator typed.
 const (
 	msgPayload       = "the payload is at most 128 bytes of printable ASCII, not beginning or ending with a space"
-	msgKeyTTLUsage   = "--ttl is a duration such as 90m or 12h, or whole days such as 90d, of at most ten years"
+	msgKeyTTLUsage   = "--ttl is never, a duration such as 90m or 12h, or whole days such as 90d, of at most ten years"
 	msgLinkOptions   = "the link's options are not allowed: ttl and session up to 7 days, uses 1 to 10, idle up to the session"
 	msgIDUsage       = "an identifier is 8 to 32 lower-case hex digits"
 	msgCredRevokeOne = "give one identifier, or --all"
-	msgNoKeyAccess   = "refused: this portal has no key access"
-	msgNoLinkAccess  = "refused: this portal has no link access"
-	msgCredPending   = "refused: this portal is pending; keys and links are made once it is active"
+	msgCredOpen      = "refused: this portal is open; keys and links are for a restricted portal"
+	msgCredWildcard  = "refused: a wildcard has no keys or links; the portals under it have them"
+	msgCredPending   = "refused: this portal is pending; keys and links are added once it is active"
 	msgLinksFull     = "refused: this portal has 16 links; end one first"
 	msgKeysPoolFull  = "refused: the machine's grant holds 2000 keys; end some first"
 	msgLinksPoolFull = "refused: the machine's grant holds 300 links; end some first"
 	msgGrantSize     = "refused: the machine's grant would be larger than its limit; end some keys or links first"
 	msgGrantInvalid  = "refused: the machine's grant would not be valid; nothing was signed"
+	msgKeyTaken      = "refused: this key is listed already, as key %s of %s"
 	msgNoKeyID       = "refused: no key of this portal has that identifier"
 	msgManyKeyID     = "refused: more than one key begins so; give more of the identifier"
 	msgNoLinkID      = "refused: no link of this portal has that identifier"
 	msgManyLinkID    = "refused: more than one link begins so; give more of the identifier"
 	msgNoKeys        = "refused: this portal has no keys to end"
 	msgNoLinks       = "refused: this portal has no links to end"
-	msgKeyNotMade    = "the key was not made: the machine's grant did not reach the gateway, and nothing of the key was kept"
+	msgKeyNotMade    = "the key was not added: the machine's grant did not reach the gateway, and nothing of the key was kept"
 	msgLinkNotMade   = "the link was not made: the machine's grant did not reach the gateway, and nothing of the link was kept"
-	msgKeyShown      = "The address is the key: it is shown this once and kept nowhere. Keep it out of logs."
+	msgKeyBearer     = "A program sends it in the header Authorization: Bearer <key>."
+	msgKeyShown      = "The key is shown this once and kept nowhere. Keep it out of logs."
+	msgKeyRandom     = "A key must be random: the grant lists its hash and passes through the gateway, which can test guesses against it offline. Give one of at least 80 random bits; 32 characters are a floor, not a measure of strength."
 	msgLinkShown     = "The address is the link: anyone who holds it can use it. It is shown this once and kept nowhere."
 )
+
+// defaultKeyLife is the life of a key `key generate` makes without --ttl:
+// 90 days (SPEC §6, "Proposed for phase O", Decided).
+const defaultKeyLife = 90 * 86400
 
 // ---- what a signing does to the credentials ----
 
@@ -170,30 +179,59 @@ type credKind struct {
 	most, pool int
 	// poolFull is the refusal when the machine's portals hold pool.
 	poolFull string
-	// The fixed texts: the access missing, no room, no identifier and more
-	// than one that matches, nothing to end, and the credential not made;
-	// all ends every one, one ends one.
-	noAccess, full, noID, manyID, noneToEnd, notMade, all, one string
-	has                                                        func(registry.Name) bool
+	// The fixed texts: no room, no identifier and more than one that
+	// matches, nothing to end, and the credential not made; all ends every
+	// one, one ends one.
+	full, noID, manyID, noneToEnd, notMade, all, one string
 }
 
 var (
 	keyKind = credKind{kind: registry.CredentialKey, word: "key", pool: grant.MaxKeys, poolFull: msgKeysPoolFull,
-		noAccess: msgNoKeyAccess, noID: msgNoKeyID, manyID: msgManyKeyID,
+		noID: msgNoKeyID, manyID: msgManyKeyID,
 		noneToEnd: msgNoKeys, notMade: msgKeyNotMade,
 		all: "every key of %s ends when the machine receives the grant",
-		one: "key %s of %s ends when the machine receives the grant", has: hasKey}
+		one: "key %s of %s ends when the machine receives the grant"}
 	linkKind = credKind{kind: registry.CredentialLink, word: "link", most: grant.MaxLinksPerPortal, pool: grant.MaxLinks, poolFull: msgLinksPoolFull,
-		noAccess: msgNoLinkAccess, full: msgLinksFull, noID: msgNoLinkID, manyID: msgManyLinkID,
+		full: msgLinksFull, noID: msgNoLinkID, manyID: msgManyLinkID,
 		noneToEnd: msgNoLinks, notMade: msgLinkNotMade,
 		all: "every link and session of %s ends when the machine receives the grant",
-		one: "link %s of %s ends with its sessions when the machine receives the grant", has: hasLink}
+		one: "link %s of %s ends with its sessions when the machine receives the grant"}
 )
 
-// parseKeyNew reads `key new <portal> [--ttl <duration>|<days>d]`. A key
-// has no payload (O-14).
-func parseKeyNew(rest []string) parsed {
-	fs := newFlagSet("key new")
+// parseKeyTTL reads --ttl of a key: never, which is no expiry (0), or a
+// life parseLife reads, of at most grant.MaxKeyTTL seconds.
+func parseKeyTTL(s string) (int64, bool) {
+	if s == "never" {
+		return 0, true
+	}
+	life, err := parseLife(s)
+	return life, err == nil
+}
+
+// parseKeyAdd reads `key add <portal> [--file <path>] [--ttl
+// <duration>|<days>d|never]`: a key the application made, with no expiry
+// unless --ttl gives one. The key itself is never an argument.
+func parseKeyAdd(rest []string) parsed {
+	fs := newFlagSet("key add")
+	file := fs.String("file", "", "")
+	ttl := fs.String("ttl", "never", "")
+	pos, ok := parseMixed(fs, rest)
+	if !ok || len(pos) != 1 {
+		return usageErr("")
+	}
+	life, ok := parseKeyTTL(*ttl)
+	if !ok {
+		return usageErr(msgKeyTTLUsage)
+	}
+	name, path := pos[0], *file
+	return parsed{act: func(r *runner) int { return r.cmdKeyAdd(name, path, life) }}
+}
+
+// parseKeyGenerate reads `key generate <portal> [--ttl
+// <duration>|<days>d|never]`: a key portalgun makes, with a life of
+// defaultKeyLife unless --ttl gives another. A key has no payload (O-14).
+func parseKeyGenerate(rest []string) parsed {
+	fs := newFlagSet("key generate")
 	ttl := fs.String("ttl", "", "")
 	pos, ok := parseMixed(fs, rest)
 	if !ok || len(pos) != 1 {
@@ -201,22 +239,21 @@ func parseKeyNew(rest []string) parsed {
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	var life int64
+	life := int64(defaultKeyLife)
 	if given["ttl"] {
-		var err error
-		if life, err = parseLife(*ttl); err != nil {
+		if life, ok = parseKeyTTL(*ttl); !ok {
 			return usageErr(msgKeyTTLUsage)
 		}
 	}
 	name := pos[0]
-	return parsed{act: func(r *runner) int { return r.cmdKeyNew(name, life) }}
+	return parsed{act: func(r *runner) int { return r.cmdKeyGenerate(name, life) }}
 }
 
-// parseLinkNew reads `link new <portal> [--ttl <d>] [--uses <n>] [--session
-// <d>] [--idle <d>] [--payload <text>]`: the options of link.Options, each
-// default when not given, and checked by its rules.
-func parseLinkNew(rest []string) parsed {
-	fs := newFlagSet("link new")
+// parseLinkGenerate reads `link generate <portal> [--ttl <d>] [--uses <n>]
+// [--session <d>] [--idle <d>] [--payload <text>]`: the options of
+// link.Options, each default when not given, and checked by its rules.
+func parseLinkGenerate(rest []string) parsed {
+	fs := newFlagSet("link generate")
 	ttl := fs.String("ttl", "", "")
 	uses := fs.String("uses", "", "")
 	session := fs.String("session", "", "")
@@ -257,7 +294,7 @@ func parseLinkNew(rest []string) parsed {
 		return usageErr(msgLinkOptions)
 	}
 	name := pos[0]
-	return parsed{act: func(r *runner) int { return r.cmdLinkNew(name, o) }}
+	return parsed{act: func(r *runner) int { return r.cmdLinkGenerate(name, o) }}
 }
 
 // parseCredList reads `key list <portal>` and `link list <portal>`.
@@ -301,23 +338,68 @@ func parseCredRevoke(rest []string, k credKind) parsed {
 }
 
 // credPortal is the portal a key or link command acts on: registered,
-// with the access of the kind, and active. It returns the fixed refusal
-// instead.
-func (r *runner) credPortal(arg string, k credKind) (registry.Name, int, bool) {
+// not a wildcard, and restricted. It returns the fixed refusal instead.
+func (r *runner) credPortal(arg string) (registry.Name, int, bool) {
 	n, code, ok := r.portalNamed(arg, true)
-	if !ok {
+	switch {
+	case !ok:
 		return registry.Name{}, code, false
-	}
-	if n.Kind == registry.KindWildcard || !k.has(n) {
-		return registry.Name{}, r.fail(k.noAccess), false
+	case n.Kind == registry.KindWildcard:
+		return registry.Name{}, r.fail(msgCredWildcard), false
+	case !n.Access.Restricted():
+		return registry.Name{}, r.fail(msgCredOpen), false
 	}
 	return n, exitOK, true
 }
 
-// cmdKeyNew is `key new`: a key of portal arg, made by portalgun (minted),
-// that lives for life seconds (0: for ever).
-func (r *runner) cmdKeyNew(arg string, life int64) int {
-	n, code, ok := r.credPortal(arg, keyKind)
+// cmdKeyAdd is `key add`: the key an application made, read from the file
+// path, standard input or a prompt (readKeyInput), is listed under portal
+// arg by its hash, not minted, for life seconds (0: for ever). The portal is
+// judged before the key is read. The key's bytes go into its hash and are
+// zeroed; it prints the key's identifier alone on standard output.
+func (r *runner) cmdKeyAdd(arg, path string, life int64) int {
+	n, code, ok := r.credPortal(arg)
+	if !ok {
+		return code
+	}
+	if n.State != registry.StateActive {
+		return r.fail(msgCredPending)
+	}
+	in, why := r.readKeyInput(path)
+	defer clear(in)
+	if why != "" {
+		return r.fail(why)
+	}
+	line, why := keyOfInput(in)
+	if why != "" {
+		return r.fail(why)
+	}
+	h, ok := key.HashOf(string(line))
+	clear(in)
+	if !ok {
+		return r.fail(msgKeyForm)
+	}
+	id, err := key.NewID(r.random())
+	if err != nil {
+		return r.fail("no random bytes could be read")
+	}
+	now := r.now()
+	c := registry.Credential{ID: id, Name: n.Name, Kind: registry.CredentialKey, Hash: h.Text(), Made: now}
+	if life != 0 {
+		c.Expires = now + life
+	}
+	return r.makeCredential(n, c, keyKind, "key add", func() {
+		r.say("%s", c.ID)
+		r.warn("key " + c.ID + " of " + n.Name + " expires " + when(c.Expires))
+		r.warn(msgKeyRandom)
+	})
+}
+
+// cmdKeyGenerate is `key generate`: a key of portal arg, made by portalgun
+// (minted) from 256 random bits, that lives for life seconds (0: for ever)
+// from now. It prints the key alone on standard output.
+func (r *runner) cmdKeyGenerate(arg string, life int64) int {
+	n, code, ok := r.credPortal(arg)
 	if !ok {
 		return code
 	}
@@ -335,21 +417,18 @@ func (r *runner) cmdKeyNew(arg string, life int64) int {
 	if life != 0 {
 		c.Expires = now + life
 	}
-	route := ""
-	if n.Route != nil {
-		route = n.Route.Path
-	}
-	return r.makeCredential(n, c, keyKind, func() {
-		r.say("https://%s/%s%s", n.Name, secret.Reveal(), route)
+	return r.makeCredential(n, c, keyKind, "key generate", func() {
+		r.say("%s", secret.Reveal())
 		r.warn("key " + c.ID + " of " + n.Name + " expires " + when(c.Expires))
+		r.warn(msgKeyBearer)
 		r.warn(msgKeyShown)
 	})
 }
 
-// cmdLinkNew is `link new`: a link of portal arg with the options o, which
-// are filled and valid.
-func (r *runner) cmdLinkNew(arg string, o link.Options) int {
-	n, code, ok := r.credPortal(arg, linkKind)
+// cmdLinkGenerate is `link generate`: a link of portal arg with the
+// options o, which are filled and valid.
+func (r *runner) cmdLinkGenerate(arg string, o link.Options) int {
+	n, code, ok := r.credPortal(arg)
 	if !ok {
 		return code
 	}
@@ -365,7 +444,7 @@ func (r *runner) cmdLinkNew(arg string, o link.Options) int {
 	c := registry.Credential{ID: string(id), Name: n.Name, Kind: registry.CredentialLink, Hash: tok.Hash().Text(),
 		Made: now, Expires: now + int64(o.TTL/time.Second), Payload: o.Payload,
 		Uses: o.Uses, Session: int64(o.Session / time.Second), Idle: int64(o.Idle / time.Second)}
-	return r.makeCredential(n, c, linkKind, func() {
+	return r.makeCredential(n, c, linkKind, "link generate", func() {
 		r.say("https://%s%s?t=%s", n.Name, link.Path, tok.Reveal())
 		r.warn("link " + c.ID + " of " + n.Name + " expires " + when(c.Expires) + ", uses " + strconv.Itoa(c.Uses) +
 			", sessions of " + (time.Duration(c.Session) * time.Second).String() + ", idle " + (time.Duration(c.Idle) * time.Second).String())
@@ -375,7 +454,8 @@ func (r *runner) cmdLinkNew(arg string, o link.Options) int {
 
 // makeCredential keeps c, a new credential of the active portal n, signs
 // the machine's grant with it and pushes it, and only once the gateway has
-// accepted that grant runs show, which prints the secret. In this order
+// accepted that grant runs show, which prints the secret or, for a key the
+// application made, its identifier. In this order
 // nothing is printed that is not in a signed grant the gateway took, and
 // nothing is kept that was not printed: when the grant cannot be made, the
 // push does not go through, or the gateway leaves the machine's grant out,
@@ -384,9 +464,11 @@ func (r *runner) cmdLinkNew(arg string, o link.Options) int {
 // line is the first and only line on standard output.
 //
 // Before anything is kept, the portal must be active, have room for one
-// more of its kind, the machine's grant room for one more credential, and
-// the grant with it must be one that can be signed (planGrant measures it).
-func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKind, show func()) int {
+// more of its kind, the machine's grant room for one more credential, a key
+// must not be listed already, and the grant with it must be one that can be
+// signed (planGrant measures it). act names the command in the record of
+// actions.
+func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKind, act string, show func()) int {
 	if n.State != registry.StateActive {
 		return r.fail(msgCredPending)
 	}
@@ -399,7 +481,10 @@ func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKi
 	} else if why != "" {
 		return r.fail(why)
 	}
-	if err := r.reg.AddCredential(c); err != nil {
+	var taken *registry.KeyTaken
+	if err := r.reg.AddCredential(c); errors.As(err, &taken) {
+		return r.fail(fmt.Sprintf(msgKeyTaken, taken.ID, taken.Name))
+	} else if err != nil {
 		return r.regErr(err)
 	}
 	r.toStderr = true
@@ -412,15 +497,16 @@ func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKi
 		}
 		return r.fail(k.notMade)
 	}
-	r.logAction(k.word + " new " + n.Name + " " + c.ID)
+	r.logAction(act + " " + n.Name + " " + c.ID)
 	show()
 	return exitOK
 }
 
-// roomFor returns the refusal for adding c to machine b, or "": the
-// portal's keys (or links) and the machine's credentials must have room for
-// one more, and the machine's grant with c in it must be one that can be
-// signed now. Only a registry failure is an error.
+// roomFor returns the refusal for adding c to machine b, or "": a key must
+// not be listed on the machine already (naming the identifier it has), the
+// portal's links and the machine's keys (or links) must have room for one
+// more, and the machine's grant with c in it must be one that can be signed
+// now. Only a registry failure is an error.
 func (r *runner) roomFor(b registry.Blue, c registry.Credential, k credKind) (string, error) {
 	creds, err := r.reg.Credentials(b.Name)
 	if err != nil {
@@ -428,6 +514,9 @@ func (r *runner) roomFor(b registry.Blue, c registry.Credential, k credKind) (st
 	}
 	mine, pool := 0, 0
 	for _, o := range creds {
+		if o.Kind == registry.CredentialKey && c.Kind == registry.CredentialKey && o.Hash == c.Hash {
+			return fmt.Sprintf(msgKeyTaken, o.ID, o.Name), nil
+		}
 		if o.Kind == c.Kind {
 			pool++
 			if o.Name == c.Name {
@@ -468,7 +557,7 @@ func (r *runner) roomFor(b registry.Blue, c registry.Credential, k credKind) (st
 // link's line has what the machine's newest report says of it, and a last
 // line says how old that report is.
 func (r *runner) cmdCredList(arg string, k credKind) int {
-	n, code, ok := r.credPortal(arg, k)
+	n, code, ok := r.credPortal(arg)
 	if !ok {
 		return code
 	}
@@ -533,9 +622,15 @@ func shownPayload(p string) string {
 	return strconv.Quote(p)
 }
 
-// keyLine is a key's line in `key list`.
+// keyLine is a key's line in `key list`: its identifier, when it was made,
+// its expiry or never, and generated (portalgun made it) or added (the
+// application did); never its hash.
 func keyLine(c registry.Credential) string {
-	return c.ID + " made " + rfc3339(c.Made) + " expires " + when(c.Expires)
+	who := "added"
+	if c.Minted {
+		who = "generated"
+	}
+	return c.ID + " made " + rfc3339(c.Made) + " expires " + when(c.Expires) + " " + who
 }
 
 // linkLine is a link's line in `link list`; row is the report's row for it,
@@ -554,7 +649,7 @@ func linkLine(c registry.Credential, row grant.LinkUse, ok bool) string {
 // kind whose identifier begins with id, or with id empty every one, is
 // removed, and the machine's grant is signed and pushed.
 func (r *runner) cmdCredRevoke(arg, id string, k credKind) int {
-	n, code, ok := r.credPortal(arg, k)
+	n, code, ok := r.credPortal(arg)
 	if !ok {
 		return code
 	}

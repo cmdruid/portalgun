@@ -46,22 +46,25 @@ func commandDocs() []cmdDoc {
 		{"machine wildcard", groupSetUp, "machine wildcard <machine> --label <label>", []string{
 			"machine wildcard <machine> --label <label>",
 		}},
-		{"open", groupDaily, "open <machine> <socket path | port> (--key <METHODS>:<path> | --link | --public)", []string{
-			"open <machine> <socket path | port> (--key <METHODS>:<path> | --link | --public | --key <METHODS>:<path> --link)",
-			"    [--name <label>[.<wildcard label>]] [--max-body <bytes>]",
+		{"open", groupDaily, "open <machine> <socket path | port>", []string{
+			"open <machine> <socket path | port> [--open | --restricted]",
+			"    [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]",
 		}},
 		{"close", groupDaily, "close <portal>", []string{"close <portal>"}},
 		{"list", groupDaily, "list", []string{"list"}},
 		{"verify", groupDaily, "verify <portal>", []string{"verify <portal>"}},
-		{"key new", groupDaily, "key new <portal>", []string{
-			"key new <portal> [--ttl <duration>|<days>d]",
+		{"key add", groupDaily, "key add <portal>", []string{
+			"key add <portal> [--file <path>] [--ttl <duration>|<days>d|never]",
+		}},
+		{"key generate", groupDaily, "key generate <portal>", []string{
+			"key generate <portal> [--ttl <duration>|<days>d|never]",
 		}},
 		{"key list", groupDaily, "key list <portal>", []string{"key list <portal>"}},
 		{"key revoke", groupDaily, "key revoke <portal> <id> | --all", []string{
 			"key revoke <portal> <id> | key revoke <portal> --all",
 		}},
-		{"link new", groupDaily, "link new <portal>", []string{
-			"link new <portal> [--ttl <duration>] [--uses <n>] [--session <duration>] [--idle <duration>] [--payload <text>]",
+		{"link generate", groupDaily, "link generate <portal>", []string{
+			"link generate <portal> [--ttl <duration>] [--uses <n>] [--session <duration>] [--idle <duration>] [--payload <text>]",
 		}},
 		{"link list", groupDaily, "link list <portal>", []string{"link list <portal>"}},
 		{"link revoke", groupDaily, "link revoke <portal> <id> | --all", []string{

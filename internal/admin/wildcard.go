@@ -67,7 +67,7 @@ func (r *runner) addWildcard(name, blueName string) int {
 		r.say("%s", line)
 	}
 	r.say("The wildcard is pending until `portalgun verify` finds them.")
-	r.say("Warning: once the wildcard is active, a service that trusts local callers is exposed to the whole internet through any public portal under it.")
+	r.say("Warning: once the wildcard is active, a service that trusts local callers is exposed to the whole internet through any open portal under it.")
 	if n.State == registry.StateActive {
 		return r.signAndPush(red.Name)
 	}
@@ -170,15 +170,15 @@ func (r *runner) wildcardDNS(n registry.Name, b registry.Blue, red registry.Red)
 // listLine is a line of `list` (SPEC §6, "Proposed for phase N", N-39, V-12):
 // fixed fields in a fixed order, separated by one space, "-" for an empty one:
 // the name, its machine, the destination as one token (port:8080, a socket's
-// whole path, or wildcard), the access (public, link, key or link+key), the
-// route's methods and path as METHODS:path, its largest body in bytes, the
-// state, unlisted, and the counts "keys <k> links <l>". A wildcard has no
+// whole path, or wildcard), the access (open or restricted), the route's
+// methods and path as METHODS:path, its largest body in bytes, pending or
+// active, unlisted, and the counts "keys <k> links <l>". A wildcard has no
 // access, route or counts to show: its access, route and body are "-" and its
 // counts 0.
 func listLine(n registry.Name, keys, links int) string {
 	dest, access, route, maxBody, unlisted := "wildcard", "-", "-", "-", "-"
 	if n.Kind != registry.KindWildcard {
-		access = accessWord(n)
+		access = stateWord(n)
 		dest = "port:" + strconv.Itoa(n.Port)
 		if n.Dest.Kind == registry.DestSocket {
 			dest = n.Socket
