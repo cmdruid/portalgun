@@ -228,12 +228,6 @@ func TestSecretsAreKeptNowhere(t *testing.T) {
 	})
 }
 
-// failingPush is a far end that answers every push with answer, or fails
-// with an error when answer is nil.
-func failingPush(answer func(file []byte) ([]byte, error)) Transport {
-	return transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) { return answer(file) })
-}
-
 // thenRed is a far end that answers the first push with first and passes
 // the pushes after it to red, or answers them too with first when failAll
 // is set; it keeps every file pushed.
