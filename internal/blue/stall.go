@@ -138,6 +138,21 @@ type stallWriter struct {
 	// informational answer (1xx but 101) before it is written. Set before
 	// the request is forwarded.
 	informational func(http.Header)
+
+	// unread, if not nil, is an HTTP/1.1 request's body that blue's own
+	// answer ends before it is written (unreadBody.end). It is set before
+	// anything is written and cleared, by the handler's goroutine, once the
+	// request is forwarded: from then on the body is the slow-body rule's.
+	unread *unreadBody
+}
+
+// own ends, before the first write of blue's own answer, the request's body
+// if it is still to be ended.
+func (w *stallWriter) own() {
+	if w.unread != nil {
+		w.unread.end()
+		w.unread = nil
+	}
 }
 
 // newStallWriter wraps w. A write deadline that an earlier request on the
@@ -191,6 +206,7 @@ func (w *stallWriter) WriteHeader(code int) {
 	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols && w.informational != nil {
 		w.informational(w.ResponseWriter.Header())
 	}
+	w.own()
 	// An informational answer (1xx) is written at once.
 	_ = w.timed(func() error {
 		w.ResponseWriter.WriteHeader(code)
@@ -199,6 +215,7 @@ func (w *stallWriter) WriteHeader(code int) {
 }
 
 func (w *stallWriter) Write(p []byte) (int, error) {
+	w.own()
 	n := 0
 	for len(p) > 0 {
 		k := min(len(p), writePiece)

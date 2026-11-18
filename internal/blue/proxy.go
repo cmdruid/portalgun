@@ -90,6 +90,14 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	sw := newStallWriter(rw, ownStallOf(h.fwd.lim.writeStall), h.fwd.now, h.fwd.after)
 	defer sw.end()
 	var w http.ResponseWriter = sw
+	// An HTTP/1.1 body that blue's own answer leaves unread is ended by it
+	// (unreadBody), so that no answer of blue's leaves the connection held.
+	if r.ProtoMajor == 1 && r.ContentLength != 0 && r.Body != nil && r.Body != http.NoBody {
+		ub := &unreadBody{ReadCloser: r.Body, rc: sw.rc}
+		r = r.WithContext(r.Context())
+		r.Body = ub
+		sw.unread = ub
+	}
 
 	h.mu.Lock()
 	if h.closed {
@@ -193,6 +201,8 @@ func (h *handler) forward(sw *stallWriter, r *http.Request, t target) {
 		fixed(sw, http.StatusServiceUnavailable, bodyClosing)
 		return
 	}
+	// The body is forwarded: the slow-body rule is what bounds it now.
+	sw.unread = nil
 	var once sync.Once
 	leave := func() { once.Do(h.p.admit.leave) }
 	defer leave()
