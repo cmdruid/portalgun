@@ -597,7 +597,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 			t.Fatal("the saved form holds a secret")
 		}
 	}
-	if !bytes.HasPrefix(data, []byte(`{"version":3,"spent":[{"hash":"`)) || !bytes.Contains(data, []byte(`"payload":"a \"quoted\" <payload> & more"`)) {
+	if !bytes.HasPrefix(data, []byte(`{"version":3,"confirmed":2,"spent":[{"hash":"`)) || !bytes.Contains(data, []byte(`"payload":"a \"quoted\" <payload> & more"`)) {
 		t.Fatalf("form: %s", data)
 	}
 	back := decodeOf(t, data)
@@ -620,6 +620,36 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	empty := encodeOf(t, NewStore())
 	if string(empty) != `{"version":3,"spent":[],"sessions":[]}` {
 		t.Fatalf("empty store: %s", empty)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase N"): the links file carries the serial
+// below which blue refuses links, which only goes up, and the count of uses
+// it has recorded, which each use raises and a record begun anew carries on
+// from; both outlive a save and a clone.
+func TestStoreCarriesLinksFromAndCount(t *testing.T) {
+	s, r := NewStore(), newRand()
+	s.RaiseLinksFrom(7)
+	s.RaiseLinksFrom(3)
+	s.RaiseConfirmed(5)
+	s.RaiseConfirmed(2)
+	if s.LinksFrom() != 7 || s.Confirmed() != 5 {
+		t.Fatalf("raised: %d %d", s.LinksFrom(), s.Confirmed())
+	}
+	confirm(t, s, mustName(t, "a.example.test"), token(t, 'a'), listed(hexN(1), 2), t0, r)
+	if s.Confirmed() != 6 {
+		t.Fatalf("a use counted: %d", s.Confirmed())
+	}
+	data := encodeOf(t, s)
+	if !bytes.HasPrefix(data, []byte(`{"version":3,"links_from":7,"confirmed":6,"spent":[`)) {
+		t.Fatalf("form: %s", data)
+	}
+	back := decodeOf(t, data)
+	if back.LinksFrom() != 7 || back.Confirmed() != 6 {
+		t.Fatalf("read back: %d %d", back.LinksFrom(), back.Confirmed())
+	}
+	if c := back.Clone(); c.LinksFrom() != 7 || c.Confirmed() != 6 {
+		t.Fatalf("cloned: %d %d", c.LinksFrom(), c.Confirmed())
 	}
 }
 
@@ -673,6 +703,10 @@ func TestDecodeRefuses(t *testing.T) {
 		{"name upper", strings.Replace(good, `"name":"a.example.test"`, `"name":"A.example.test"`, 1), ErrState},
 		{"id short", strings.Replace(good, `"link":"`+hexN(1)+`"`, `"link":"abc"`, 1), ErrState},
 		{"hash hex", strings.Replace(good, `"spent":[{"hash":"`, `"spent":[{"hash":"00`, 1), ErrState},
+		{"links_from negative", strings.Replace(good, `"version":3,`, `"version":3,"links_from":-1,`, 1), ErrState},
+		{"links_from 0 written", strings.Replace(good, `"version":3,`, `"version":3,"links_from":0,`, 1), ErrState},
+		{"confirmed negative", strings.Replace(good, `"confirmed":1,`, `"confirmed":-1,`, 1), ErrState},
+		{"confirmed after spent", strings.Replace(strings.Replace(good, `"confirmed":1,`, ``, 1), `"sessions":[`, `"confirmed":1,"sessions":[`, 1), ErrState},
 	}
 	for _, row := range rows {
 		_, err := Decode([]byte(row.in))
