@@ -59,7 +59,7 @@ func (s *sameRed) start(c *testutil.Clock, more func(*fixtureOpts)) *fixture {
 // grantAt is a grant for app.example.test signed at signedAt.
 func (s *sameRed) grantAt(serial int64, signedAt time.Time) []byte {
 	s.t.Helper()
-	return grantFor(s.t, s.admin, s.keys.Portal, serial, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, func(g *grant.Grant) {
+	return grantFor(s.t, s.admin, s.keys.Portal, serial, []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)}, func(g *grant.Grant) {
 		g.Signed, g.Expires = signedAt.Unix(), signedAt.Unix()+lifetime
 	})
 }

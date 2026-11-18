@@ -69,7 +69,7 @@ func (u *unit) config(c *testutil.Clock) Config {
 func (u *unit) grantEnv(serial int64, edit func(*grant.Grant)) []byte {
 	u.t.Helper()
 	now := u.clock.Now().Unix()
-	return grantFor(u.t, u.admin, u.keys.Portal, serial, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, func(g *grant.Grant) {
+	return grantFor(u.t, u.admin, u.keys.Portal, serial, []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)}, func(g *grant.Grant) {
 		g.Signed, g.Expires = now, now+lifetime
 		if edit != nil {
 			edit(g)
@@ -311,7 +311,7 @@ func TestHigherSerialReplaces(t *testing.T) {
 	if !u.p.applyGrant(u.grantEnv(1, nil), nil) {
 		t.Fatal("first grant refused")
 	}
-	second := u.grantEnv(2, func(g *grant.Grant) { g.Entries = []grant.Entry{static("www.example.test", grant.ModeOpen, 8081)} })
+	second := u.grantEnv(2, func(g *grant.Grant) { g.Entries = []grant.Entry{static("www.example.test", grant.AccessOpen, 8081)} })
 	if !u.p.applyGrant(second, nil) {
 		t.Fatal("second grant refused")
 	}
@@ -334,7 +334,7 @@ func TestHigherSerialReplaces(t *testing.T) {
 func TestTimeFromFloor(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	svc := okService(t)
-	entries := []grant.Entry{static("app.example.test", grant.ModeOpen, servicePort(t, svc))}
+	entries := []grant.Entry{static("app.example.test", grant.AccessOpen, servicePort(t, svc))}
 	start := f.clock.Now()
 	at := func(serial int64, signedAt time.Time) []byte {
 		return grantFor(t, f.admin, f.keys.Portal, serial, entries, func(g *grant.Grant) {
@@ -449,7 +449,7 @@ func TestGrantNotRecordedIsInForce(t *testing.T) {
 	p.judge.Lock()
 	p.write = func(string, []byte) error { return errors.New("disk full") }
 	p.judge.Unlock()
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitServing("app.example.test")
 	if g := p.inForce(); g == nil || g.Serial != f.serial {
 		t.Fatal("the grant that was not recorded is not in force")

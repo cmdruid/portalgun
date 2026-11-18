@@ -305,10 +305,10 @@ func TestWildcardGrantAndActivation(t *testing.T) {
 		t.Fatalf("%+v", g.Entries)
 	}
 	api, shop, www := g.Entries[0], g.Entries[1], g.Entries[2]
-	if api.Kind != grant.KindFixed || api.Name != "api.apps.example.test" || api.Mode != grant.ModeOpen || api.Port != 8081 {
+	if api.Kind != grant.KindFixed || api.Name != "api.apps.example.test" || api.Access != grant.AccessOpen || api.Port != 8081 {
 		t.Fatalf("%+v", api)
 	}
-	if www.Kind != grant.KindFixed || www.Name != "www.apps.example.test" || www.Mode != grant.ModeLink || www.Port != 8080 {
+	if www.Kind != grant.KindFixed || www.Name != "www.apps.example.test" || www.Access != grant.AccessRestricted || www.Port != 8080 {
 		t.Fatalf("%+v", www)
 	}
 	if shop.Kind != grant.KindStatic || shop.Name != "shop.example.test" {
@@ -437,9 +437,9 @@ func TestCheckWildcardDNS(t *testing.T) {
 func TestGrantEntries(t *testing.T) {
 	act := []registry.Name{
 		{Name: wildName, Kind: registry.KindWildcard},
-		{Name: "zzz.example.test", Kind: registry.KindStatic, Mode: grant.ModeOpen, Port: 80},
-		{Name: "bbb.apps.example.test", Kind: registry.KindFixed, Mode: grant.ModeLink, Port: 81},
-		{Name: "aaa.apps.example.test", Kind: registry.KindFixed, Mode: grant.ModeOpen, Port: 82},
+		{Name: "zzz.example.test", Kind: registry.KindStatic, Access: grant.AccessOpen, Port: 80},
+		{Name: "bbb.apps.example.test", Kind: registry.KindFixed, Access: grant.AccessRestricted, Port: 81},
+		{Name: "aaa.apps.example.test", Kind: registry.KindFixed, Access: grant.AccessOpen, Port: 82},
 	}
 	entries, label := grantEntries(act)
 	if label != "apps" {

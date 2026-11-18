@@ -68,7 +68,7 @@ func TestWholePath(t *testing.T) {
 		t.Fatalf("entries: %+v", g.Entries)
 	}
 	e := g.Entries[0]
-	if e.Kind != grant.KindStatic || e.Name != "app.example.test" || e.Mode != grant.ModeOpen || e.Port != 8080 {
+	if e.Kind != grant.KindStatic || e.Name != "app.example.test" || e.Access != grant.AccessOpen || e.Port != 8080 {
 		t.Fatalf("entry: %+v", e)
 	}
 	f.withReg(func(r *registry.Registry) {
@@ -296,7 +296,7 @@ func TestJudge(t *testing.T) {
 	// oldRed is answer as a red of phase M writes it: it states the grant
 	// formats [1,2].
 	oldRed := func(mut func(a *push.Answer)) []byte {
-		return []byte(strings.Replace(string(answer(mut)), `"formats":[3]`, `"formats":[1,2]`, 1))
+		return []byte(strings.Replace(string(answer(mut)), `"formats":[4]`, `"formats":[1,2]`, 1))
 	}
 	rows := []struct {
 		name  string
@@ -669,7 +669,7 @@ func TestNameAddLink(t *testing.T) {
 		t.Fatalf("grants: %+v", p.Grants)
 	}
 	e := p.Grants[0].Grant.Entries[0]
-	if e.Mode != grant.ModeLink {
+	if e.Access != grant.AccessRestricted {
 		t.Fatalf("entry: %+v", e)
 	}
 }

@@ -304,7 +304,7 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 			}
 		} else {
 			line += fmt.Sprintf("port %d, reachable by any local account", v.Port)
-			if n, err := r.reg.GetName(v.Name); err == nil && n.Mode != grant.ModeOpen {
+			if n, err := r.reg.GetName(v.Name); err == nil && n.Access.Restricted() {
 				portLine = true
 			}
 		}

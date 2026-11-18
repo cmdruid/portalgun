@@ -34,7 +34,7 @@ func startOwners(t *testing.T, more func(*fixtureOpts)) *ownerWorld {
 		more(&o)
 	}
 	w.fixture = startFixture(t, o)
-	w.sendGrant(static(linkHost, grant.ModeLink, 8080))
+	w.sendGrant(static(linkHost, grant.AccessRestricted, 8080))
 	w.waitServing(linkHost)
 	return w
 }

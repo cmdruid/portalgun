@@ -13,16 +13,17 @@ import (
 
 func newRand() io.Reader { return mrand.NewChaCha8([32]byte{1}) }
 
-// Proves SPEC §6 ("Proposed for phase N"): a key is 32 random bytes written
-// as 43 base64url characters, with an identifier of 16 random bytes in
-// lower-case hex, and no String method.
+// Proves SPEC §6 ("Proposed for phase O"): a key portalgun makes is 256
+// random bits written as 43 base64url characters, which ValidKey takes (O-13),
+// with an identifier of 16 random bytes in lower-case hex, and no String
+// method.
 func TestSecret(t *testing.T) {
 	r := newRand()
 	sec, err := NewSecret(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sec.Reveal()) != SecretLen || !validSecret(sec.Reveal()) {
+	if len(sec.Reveal()) != SecretLen || !validSecret(sec.Reveal()) || !ValidKey(sec.Reveal()) {
 		t.Fatalf("secret %q", sec.Reveal())
 	}
 	id, err := NewID(r)
@@ -44,9 +45,10 @@ func TestSecret(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a key's hash is SHA-256 of
-// "portalgun/key", a zero byte and the 43 characters, so that it is never
-// the plain hash nor a link token's.
+// Proves SPEC §6 ("Proposed for phase O"): a key's hash is SHA-256 of
+// "portalgun/key", a zero byte and the key's bytes, so that it is never
+// the plain hash nor a link token's (O-1: the hash stays plain), whatever
+// the key's form.
 func TestHashTagged(t *testing.T) {
 	sec, err := NewSecret(newRand())
 	if err != nil {
@@ -62,6 +64,11 @@ func TestHashTagged(t *testing.T) {
 	}
 	if sec.Hash() == Hash(sha256.Sum256([]byte("portalgun/link\x00"+s))) {
 		t.Fatal("hash is a link token's")
+	}
+	app := strings.Repeat("~!", 100) + "sk_live.app-issued/token=="
+	h, ok := HashOf(app)
+	if !ok || h != Hash(sha256.Sum256([]byte("portalgun/key\x00"+app))) {
+		t.Fatal("an application's key is not hashed with the tag")
 	}
 }
 
@@ -84,28 +91,61 @@ func TestHashText(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase K"): a candidate is a key only if it is
-// exactly 43 characters of the base64url alphabet.
-func TestHashOfRefusals(t *testing.T) {
-	ok43 := strings.Repeat("a", SecretLen)
-	for _, c := range []struct {
+// validKeyRows are the rows of TestValidKey.
+func validKeyRows() []struct {
+	name, in string
+	ok       bool
+} {
+	a := func(n int) string { return strings.Repeat("a", n) }
+	return []struct {
 		name, in string
 		ok       bool
 	}{
-		{"43", ok43, true},
-		{"alphabet", strings.Repeat("-_Az09", 7) + "a", true},
-		{"42", ok43[1:], false},
-		{"44", ok43 + "a", false},
+		// Proves SPEC §6 ("Proposed for phase O"): a key is at least 32 bytes.
+		{"31 bytes", a(31), false},
+		{"32 bytes", a(32), true},
+		{"43 bytes", a(43), true},
+		// Proves SPEC §6 ("Proposed for phase O"): a key is at most 512 bytes.
+		{"512 bytes", a(512), true},
+		{"513 bytes", a(513), false},
 		{"empty", "", false},
-		{"padding", ok43[1:] + "=", false},
-		{"plus", ok43[1:] + "+", false},
-		{"slash", ok43[1:] + "/", false},
-		{"percent", ok43[1:] + "%", false},
-		{"nul", ok43[1:] + "\x00", false},
-	} {
+		// Proves SPEC §6 ("Proposed for phase O"): a key is any bytes from 0x21 to 0x7E, of any form.
+		{"every visible byte", func() string {
+			var b strings.Builder
+			for c := byte(0x21); c <= 0x7E; c++ {
+				b.WriteByte(c)
+			}
+			return b.String()
+		}(), true},
+		{"base64 with padding", a(40) + "+/==", true},
+		{"dots and colons", "app:" + a(30) + ".x", true},
+		// Proves SPEC §6 ("Proposed for phase O"): a key has no space.
+		{"space", a(20) + " " + a(20), false},
+		{"leading space", " " + a(40), false},
+		{"trailing space", a(40) + " ", false},
+		// Proves SPEC §6 ("Proposed for phase O"): a key has no control byte, no DEL and nothing outside ASCII.
+		{"tab", a(20) + "\t" + a(20), false},
+		{"nul", a(40) + "\x00", false},
+		{"newline", a(40) + "\n", false},
+		{"carriage return", a(40) + "\r", false},
+		{"del", a(40) + "\x7f", false},
+		{"non-ASCII", a(40) + "é", false},
+		{"byte 0x80", a(40) + "\x80", false},
+		{"byte 0xff", a(40) + "\xff", false},
+	}
+}
+
+// TestValidKey is the table of ValidKey (SPEC §6, "Proposed for phase O",
+// O-3, O-12), and HashOf hashes exactly what ValidKey takes.
+func TestValidKey(t *testing.T) {
+	for _, c := range validKeyRows() {
 		t.Run(c.name, func(t *testing.T) {
-			if _, ok := HashOf(c.in); ok != c.ok {
-				t.Fatalf("HashOf(%q) = %v", c.in, ok)
+			if got := ValidKey(c.in); got != c.ok {
+				t.Fatalf("ValidKey(%.60q) = %v", c.in, got)
+			}
+			h, ok := HashOf(c.in)
+			if ok != c.ok || !ok && h != (Hash{}) {
+				t.Fatalf("HashOf(%.60q) = %v", c.in, ok)
 			}
 		})
 	}

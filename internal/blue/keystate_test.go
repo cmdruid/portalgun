@@ -80,8 +80,8 @@ func TestKeysSurviveRestart(t *testing.T) {
 	w := newKeyWorld(t)
 	w.startOn(s, c, nil)
 	w.sendAccepted(t, w.entries(), nil)
-	kept := w.newKey(t, keyPort, 0, "kept")
-	gone := w.newKey(t, keyPort, 0, "gone")
+	kept := w.newKey(t, keyPort, 0)
+	gone := w.newKey(t, keyPort, 0)
 	w.dropKey(keyPort, gone.ID)
 	if _, err := os.Stat(filepath.Join(s.dir.Path(), accessKeysFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("blue keeps a file of keys: %v", err)
@@ -111,7 +111,7 @@ func TestKeysSurviveRestart(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body != "from the service" {
 		t.Fatalf("the kept key after a restart: %d %q", resp.StatusCode, body)
 	}
-	if got := w.portSvc.last(t); got.header.Get(headerKey) != kept.ID || got.header.Get(headerPayload) != "kept" {
+	if got := w.portSvc.last(t); got.header.Get(headerKey) != kept.ID || got.header.Values(headerPayload) != nil {
 		t.Fatalf("the service was told %v", got.header)
 	}
 	for _, r := range []*recorder{logs, w.log} {
@@ -122,8 +122,8 @@ func TestKeysSurviveRestart(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): a key lives exactly while the
 // grant in force lists it under its name: a grant that no longer lists it
 // ends it at the edge at once and after a restart, the service never
-// contacted; a grant that still lists it under a changed entry (its mode,
-// its port, its route's path) keeps it, and it works at the new route, at
+// contacted; a grant that still lists it under a changed entry (its port,
+// its route's path) keeps it, and it works at the new route, at
 // once and after a restart. (The admin ends a portal's keys when its
 // destination or access changes, by closing it.)
 func TestKeyEntryChangesAtTheEdge(t *testing.T) {
@@ -138,10 +138,6 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 		path string // the route's path after the change
 	}{
 		{"no longer listed", func(_ *world, e *grant.Entry) { e.Keys = []grant.Key{} }, true, portRoute},
-		{"no longer listed, the mode key to link,key", func(_ *world, e *grant.Entry) {
-			e.Mode, e.Keys = grant.ModeLinkKey, []grant.Key{}
-		}, true, portRoute},
-		{"the mode, key to link,key", func(_ *world, e *grant.Entry) { e.Mode = grant.ModeLinkKey }, false, portRoute},
 		{"the port", func(w *world, e *grant.Entry) { e.Port = w.morePorts[0] }, false, portRoute},
 		{"the route's path", func(_ *world, e *grant.Entry) {
 			r := *e.Route
@@ -157,9 +153,9 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 			t.Cleanup(second.Close)
 			w.morePorts = []int{servicePort(t, second)}
 			w.startOn(s, c, nil)
-			base := keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute)
+			base := keyedEntry(keyPort, grant.AccessRestricted, w.port, "", portRoute)
 			w.sendAccepted(t, []grant.Entry{base}, nil)
-			k := w.newKey(t, keyPort, 0, "")
+			k := w.newKey(t, keyPort, 0)
 			next := base
 			tc.edit(w, &next)
 			if next.Keys != nil {
@@ -173,7 +169,7 @@ func TestKeyEntryChangesAtTheEdge(t *testing.T) {
 				before := w.portSvc.count() + w.other.count()
 				resp, body := w.keyStatus(t, keyPort, k.Key, tc.path)
 				if tc.ends {
-					if next.Mode.HasLink() {
+					if waysOf(&next).HasLink() {
 						// No live key: judged by the rules for links (K-39).
 						if resp.StatusCode != http.StatusUnauthorized || body != wantNoSession {
 							t.Fatalf("%s: %d %q; want the link name's 401", when, resp.StatusCode, body)
@@ -233,11 +229,11 @@ func TestLinkKeyCleaning(t *testing.T) {
 	t.Cleanup(srv.Close)
 	w.morePorts = []int{servicePort(t, srv)}
 	w.fixture = startFixture(t, fixtureOpts{config: w.config})
-	both := keyedEntry(linkKey, grant.ModeLinkKey, w.morePorts[0], "", sockRoute)
+	both := keyedEntry(linkKey, grant.AccessRestricted, w.morePorts[0], "", sockRoute)
 	w.sendAccepted(t, []grant.Entry{both}, nil)
 	m, token := w.makeLink(t, linkKey, link.DefaultOptions())
 	cookie := w.confirm(t, linkKey, token)
-	k := w.newKey(t, linkKey, 0, "prog")
+	k := w.newKey(t, linkKey, 0)
 	cookies := http.Header{"Cookie": {"own=1; " + link.CookieName + "=" + cookie + "; other=2"}}
 
 	for _, proto := range protocols {
@@ -252,7 +248,7 @@ func TestLinkKeyCleaning(t *testing.T) {
 		if c := strings.Join(got.header.Values("Cookie"), "; "); !strings.Contains(c, "own=1") || !strings.Contains(c, "other=2") {
 			t.Fatalf("%s: the other cookies did not pass: %q", proto.name, c)
 		}
-		if got.header.Get(headerKey) != k.ID || got.header.Get(headerPayload) != "prog" {
+		if got.header.Get(headerKey) != k.ID || got.header.Values(headerPayload) != nil {
 			t.Fatalf("%s: the key's headers: %v", proto.name, got.header)
 		}
 		for _, h := range []string{headerLink, headerSession} {
@@ -401,17 +397,17 @@ func TestKeyRequestsLimit(t *testing.T) {
 		w.config(c)
 		c.MaxKeyRequests = limit
 	}})
-	held := keyedEntry(hold, grant.ModeKey, w.morePorts[0], "", route)
+	held := keyedEntry(hold, grant.AccessRestricted, w.morePorts[0], "", route)
 	w.sendAccepted(t, []grant.Entry{
 		held,
-		keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute),
-		static(openFor, grant.ModeOpen, servicePort(t, openSvc)),
+		keyedEntry(keyPort, grant.AccessRestricted, w.port, "", portRoute),
+		static(openFor, grant.AccessOpen, servicePort(t, openSvc)),
 	}, nil)
 	name := mustName(t, hold)
-	k := w.newKey(t, hold, 0, "")
-	revoked := w.newKey(t, hold, 0, "")
+	k := w.newKey(t, hold, 0)
+	revoked := w.newKey(t, hold, 0)
 	w.dropKey(hold, revoked.ID)
-	other := w.newKey(t, keyPort, 0, "")
+	other := w.newKey(t, keyPort, 0)
 	target := "https://" + hold + "/" + k.Key + route
 	p := w.blue.impl
 

@@ -26,7 +26,7 @@ func worstStatic(n int) []string {
 	return out
 }
 
-// worstGrant is a grant holding n static entries, each link-mode.
+// worstGrant is a grant holding n static entries, each restricted.
 func worstGrant(t testing.TB, n int) *Grant {
 	t.Helper()
 	g := &Grant{
@@ -36,7 +36,7 @@ func worstGrant(t testing.TB, n int) *Grant {
 		Entries:  []Entry{},
 	}
 	for _, name := range worstStatic(n) {
-		g.Entries = append(g.Entries, Entry{Kind: KindStatic, Name: name, Mode: ModeLink, Port: 65535})
+		g.Entries = append(g.Entries, Entry{Kind: KindStatic, Name: name, Access: AccessRestricted, Port: 65535})
 	}
 	return g
 }
@@ -57,7 +57,7 @@ func worstReport(t testing.TB, n int) *Report {
 		Links:       []LinkUse{}, LinksFrom: big, Certificates: []Certificate{},
 		Served: []Served{},
 	}
-	for i := range MaxCredentials {
+	for i := range MaxLinks {
 		r.Links = append(r.Links, LinkUse{ID: hexID(i), Used: MaxLinkUses, Sessions: MaxSessionsPerName})
 	}
 	cert := func(name string, wild bool) Certificate {
@@ -88,7 +88,7 @@ func worstReport(t testing.TB, n int) *Report {
 }
 
 // Proves SPEC §8 ("The most names a machine holds"): the largest valid
-// format-3 report for a grant of MaxNames static names, every name and field
+// format-4 report for a grant of MaxNames static names, every name and field
 // at its largest, fits in nine tenths of MaxReport.
 func TestWorstReportFitsAtMaxNames(t *testing.T) {
 	r := worstReport(t, MaxNames)
@@ -129,6 +129,6 @@ func TestGrantMaxNames(t *testing.T) {
 	// Fixed entries count as well as static ones.
 	g = worstGrant(t, MaxNames)
 	w := worstWildcard() + "." + worstZone()
-	g.Entries = append([]Entry{{Kind: KindFixed, Name: "a." + w, Mode: ModeOpen, Port: 80}}, g.Entries...)
+	g.Entries = append([]Entry{{Kind: KindFixed, Name: "a." + w, Access: AccessOpen, Port: 80}}, g.Entries...)
 	wantRefusal(t, g.Validate(), false, ruleTooManyNames)
 }

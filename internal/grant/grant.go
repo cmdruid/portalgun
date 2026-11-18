@@ -31,12 +31,13 @@ import (
 const (
 	// Format is the one format of every payload of this package: grant,
 	// tunnel statement, pushed file and report are written in it and read
-	// in it alone (SPEC §6, "Proposed for phase N", N-1). A payload in any
-	// other format is ErrFormat.
-	Format = 3
+	// in it alone (SPEC §6, "Proposed for phase O": a new number, so that
+	// what an older build wrote is refused unread). A payload in any other
+	// format is ErrFormat.
+	Format = 4
 
 	// Size limits on payloads, in bytes (SPEC §10, §11).
-	MaxGrant     = 256_000
+	MaxGrant     = 512_000
 	MaxStatement = 4_000
 	MaxReport    = 256_000
 	MaxPushed    = 16_000_000
@@ -56,36 +57,25 @@ var (
 	ErrInvalid = errors.New("grant: invalid")
 )
 
-// Mode is an access mode.
-type Mode string
+// Access says who may reach a portal (SPEC §6, "Proposed for phase O",
+// O-9): everyone, or only the holders of the keys and links the entry lists.
+type Access string
 
-// The access modes a grant may carry.
+// The two accesses a grant may carry. They are the wire values.
 const (
-	ModeOpen Mode = "open"
-	ModeLink Mode = "link"
-	// ModeKey is a protected name that programs reach with a key in the
-	// path (SPEC §6, "Protected names, keys and sockets").
-	ModeKey Mode = "key"
-	// ModeLinkKey is a protected name with both ways in. It has this one
-	// spelling.
-	ModeLinkKey Mode = "link,key"
+	// AccessOpen: blue forwards every request; no key or link is listed.
+	AccessOpen Access = "open"
+	// AccessRestricted: blue forwards a request only with a key or a link's
+	// session that the entry lists. With an empty list it serves no one.
+	AccessRestricted Access = "restricted"
 )
 
-// Known reports whether m is one of the four modes.
-func (m Mode) Known() bool {
-	return m == ModeOpen || m == ModeLink || m == ModeKey || m == ModeLinkKey
-}
+// Known reports whether a is one of the two accesses.
+func (a Access) Known() bool { return a == AccessOpen || a == AccessRestricted }
 
-// HasLink reports whether a link is a way in to a name of mode m. Code that
-// asks "is this a link name" asks this, never m == ModeLink.
-func (m Mode) HasLink() bool { return m == ModeLink || m == ModeLinkKey }
-
-// HasKey reports whether a key is a way in to a name of mode m.
-func (m Mode) HasKey() bool { return m == ModeKey || m == ModeLinkKey }
-
-// Protected reports whether nothing reaches a name of mode m without a
-// credential that blue checks: every known mode but open.
-func (m Mode) Protected() bool { return m.HasLink() || m.HasKey() }
+// Restricted reports whether nothing reaches a portal of access a without a
+// credential that blue checks.
+func (a Access) Restricted() bool { return a == AccessRestricted }
 
 // EntryKind says what an entry of a grant is.
 type EntryKind string
@@ -99,10 +89,11 @@ const (
 )
 
 // MaxNames is the most static and fixed entries a grant may hold (N-4).
-// With the caps on credentials it keeps every valid grant within MaxGrant:
-// the largest, MaxNames unlisted entries and MaxCredentials links with every
-// name, path, number and payload at its largest, is 177,825 bytes, and a
-// test holds it to at most 200,000 (TestWorstCredentialGrantFits). The
+// With the caps on credentials it keeps every valid grant within MaxGrant
+// (O-11): the largest, MaxNames unlisted entries, MaxKeys keys (138 bytes
+// each at their largest) and MaxLinks links with every name, path, number
+// and payload at its largest, is 456,345 bytes, and a test holds it to at
+// most 480,000 (TestWorstCredentialGrantFits). The
 // largest valid report about such a grant is 68,189 bytes, within nine
 // tenths of MaxReport (TestWorstReportFitsAtMaxNames). MaxServed is
 // MaxNames, so that every name is served.
@@ -114,27 +105,29 @@ const MaxNames = 40
 type Entry struct {
 	Kind     EntryKind `json:"kind"`
 	Name     string    `json:"name"`               // the full name
-	Mode     Mode      `json:"mode"`               // open, link, key or link,key
+	Access   Access    `json:"access"`             // open or restricted
 	Port     int       `json:"port,omitempty"`     // the service's port on 127.0.0.1; set instead of Socket
 	Socket   string    `json:"socket,omitempty"`   // the socket's absolute path (ValidSocketPath); set instead of Port
-	Route    *Route    `json:"route,omitempty"`    // present exactly when Mode.HasKey()
+	Route    *Route    `json:"route,omitempty"`    // optional on any entry (O-10)
 	Unlisted bool      `json:"unlisted,omitempty"` // fixed entries only: the name is unlisted, 26 random characters
-	// Keys are the keys of a name whose mode has key, and Links the links of
-	// a name whose mode has link, each ascending by ID; omitted for none.
+	// Keys and Links are the keys and links of a restricted entry, each
+	// ascending by ID; omitted for none, and always on an open entry.
 	Keys  []Key  `json:"keys,omitempty"`
 	Links []Link `json:"links,omitempty"`
 }
 
 // The limits of the credentials a grant lists (SPEC §6, "Proposed for phase
-// N"): a key or a link is a credential.
+// O", O-11): a key or a link is a credential. Keys and links are counted
+// apart, never pooled.
 const (
-	// MaxKeysPerPortal and MaxLinksPerPortal are the most keys, and the most
-	// links, one entry lists.
-	MaxKeysPerPortal  = 16
+	// MaxKeys is the most keys a grant lists, with no smaller number for one
+	// entry.
+	MaxKeys = 2000
+	// MaxLinks is the most links a grant lists, and MaxLinksPerPortal the
+	// most one entry lists.
+	MaxLinks          = 300
 	MaxLinksPerPortal = 16
-	// MaxCredentials is the most keys and links a grant lists together.
-	MaxCredentials = 300
-	// MaxPayload is the most bytes of a credential's payload (ValidPayload).
+	// MaxPayload is the most bytes of a link's payload (ValidPayload).
 	MaxPayload = 128
 	// CredentialWindow is the longest time, in seconds, after a grant's
 	// signing that its credentials may be used: seven days. A grant's
@@ -146,14 +139,17 @@ const (
 	MaxLinkSession = 7 * 24 * 3600
 )
 
-// Key is a key as a grant lists it: a program's way in to the name of its
-// entry (SPEC §6, "Proposed for phase N"). The grant holds the key's hash,
-// never the key.
+// Key is a key as a grant lists it: a program's way in to the restricted
+// portal of its entry, sent as a bearer token (SPEC §6, "Proposed for phase
+// O"). The grant holds the key's hash, never the key, and no payload (O-14).
 type Key struct {
 	ID      string `json:"id"`                // 16 random bytes as 32 lower-case hex digits
 	Hash    string `json:"hash"`              // the tagged hash of the key (key.Hash.Text), base64url of 32 bytes
 	Expires int64  `json:"expires,omitempty"` // seconds since 1970; 0 for none
-	Payload string `json:"payload,omitempty"` // ValidPayload; told to the service with every request
+	// Minted is true for a key portalgun made (key new), and left out for a
+	// key the application made (key add): blue removes the Authorization
+	// header for the first and passes it to the service for the second (O-6).
+	Minted bool `json:"minted,omitempty"`
 }
 
 // Link is a magic link as a grant lists it (SPEC §6, "Proposed for phase
@@ -166,7 +162,7 @@ type Link struct {
 	Uses    int    `json:"uses"`              // how many confirmations it allows, 1 to MaxLinkUses
 	Session int64  `json:"session"`           // the life of each of its sessions, seconds, 1 to MaxLinkSession
 	Idle    int64  `json:"idle"`              // how long a session may go unused, seconds, 1 to Session
-	Payload string `json:"payload,omitempty"` // as a key's
+	Payload string `json:"payload,omitempty"` // ValidPayload; told to the service with every request of its sessions
 }
 
 // CredentialsUntil is the CredentialsUntil an admin writes in a grant signed
@@ -176,26 +172,26 @@ func CredentialsUntil(signed, expires int64) int64 {
 	return min(signed+CredentialWindow, expires)
 }
 
-// ValidPayload reports whether p may be a credential's payload: at most
+// ValidPayload reports whether p may be a link's payload: at most
 // MaxPayload bytes, each from 0x20 to 0x7E, neither beginning nor ending with
 // a space.
 func ValidPayload(p string) bool {
 	return len(p) <= MaxPayload && printable(p) && !strings.HasPrefix(p, " ") && !strings.HasSuffix(p, " ")
 }
 
-// Limits of a key name's route and keys.
+// Limits of a portal's route, and of a key's life.
 const (
 	// MaxRoutePath is the most bytes a route's path may have.
 	MaxRoutePath = 256
 	// MaxRouteBody is the largest body a route may allow, in bytes.
 	MaxRouteBody = 16 << 20
-	// MaxKeyTTL is the longest life the admin may set for a name's keys, in
-	// seconds: ten years. A grant does not carry it.
+	// MaxKeyTTL is the longest life the admin may give a key, in seconds:
+	// ten years. A grant does not carry it.
 	MaxKeyTTL = 10 * 365 * 24 * 3600
 )
 
-// Route is the one route of a key name: one path, compared whole, with the
-// methods allowed and the largest body.
+// Route is the one route of a portal that has one (O-10): one path,
+// compared whole, with the methods allowed and the largest body.
 type Route struct {
 	Path    string   `json:"path"`     // one path, compared whole; see PlainPath
 	Methods []string `json:"methods"`  // ascending, no repeats, not empty
@@ -250,21 +246,20 @@ type Grant struct {
 //     is not reserved and is not the Wildcard label.
 //   - A fixed entry needs a Wildcard, and its Name is exactly one label under
 //     "<wildcard>.<zone>".
-//   - Each entry has a known Mode (open, link, key or link,key); exactly
-//     one of Port (1 to 65535) and Socket (ValidSocketPath); a Route
-//     exactly when Mode.HasKey, as CheckRoute takes it; Unlisted true only
-//     on a fixed entry whose own label is names.DoorNameLen characters of
-//     the random alphabet, and whose Mode is not open.
-//   - An entry lists Keys only when its mode has key, at most
-//     MaxKeysPerPortal, and Links only when its mode has link, at most
-//     MaxLinksPerPortal, each list ascending by ID; the grant lists at most
-//     MaxCredentials in all. No ID and no Hash appears twice in the grant.
-//     A key's ID is 32 lower-case hex digits, its Hash base64url of exactly
-//     32 bytes, its Expires 0 or at least 1, its Payload ValidPayload. A
-//     link's ID, Hash and Payload are as a key's; its Since is from 1 to
+//   - Each entry has a known Access (open or restricted); exactly one of
+//     Port (1 to 65535) and Socket (ValidSocketPath); a Route or none, as
+//     CheckRoute takes it, whatever its Access; Unlisted true only on a
+//     fixed entry whose own label is names.DoorNameLen characters of the
+//     random alphabet, and whose Access is restricted.
+//   - An entry lists Keys and Links only when it is restricted, Links at
+//     most MaxLinksPerPortal, each list ascending by ID; the grant lists at
+//     most MaxKeys keys and, apart, at most MaxLinks links. No ID and no
+//     Hash appears twice in the grant. A key's ID is 32 lower-case hex
+//     digits, its Hash base64url of exactly 32 bytes, its Expires 0 or at
+//     least 1. A link's ID and Hash are as a key's; its Since is from 1 to
 //     Serial, its Expires from 1 to Signed plus CredentialWindow, its Uses
-//     from 1 to MaxLinkUses, its Session from 1 to MaxLinkSession and its
-//     Idle from 1 to Session.
+//     from 1 to MaxLinkUses, its Session from 1 to MaxLinkSession, its
+//     Idle from 1 to Session and its Payload ValidPayload.
 func (g *Grant) Validate() error {
 	return g.validate()
 }

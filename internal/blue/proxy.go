@@ -619,8 +619,9 @@ func rewrite(pr *httputil.ProxyRequest) {
 	// the request-target's decoded form; the raw query as it came; the key
 	// itself never. Opaque carries the path's bytes to the request line
 	// unescaped. Referer, which may hold the address and so the key, is
-	// removed; the key's identifier and payload are set by blue alone,
-	// after every x-portalgun- header the client sent was removed above.
+	// removed; the key's identifier is set by blue alone, after every
+	// x-portalgun- header the client sent was removed above. A key has no
+	// payload (SPEC §6, "Proposed for phase O", O-14).
 	if ex := exchangeFrom(pr.In.Context()); ex != nil && ex.key != nil {
 		pr.Out.URL.Path = ex.key.path
 		pr.Out.URL.RawPath = ""
@@ -628,7 +629,6 @@ func rewrite(pr *httputil.ProxyRequest) {
 		pr.Out.URL.RawQuery = ex.key.rawQuery
 		delete(pr.Out.Header, "Referer")
 		pr.Out.Header.Set(headerKey, ex.key.key.ID)
-		pr.Out.Header.Set(headerPayload, ex.key.key.Payload)
 		// Blue's session cookie is removed, as from a link name's
 		// request, every other cookie passing as it came (SPEC §6, K-31):
 		// on a name with both ways in a client may hold a session too.

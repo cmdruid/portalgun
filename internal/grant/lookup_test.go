@@ -10,8 +10,8 @@ func TestLookup(t *testing.T) {
 	g := &Grant{
 		Wildcard: "hive",
 		Entries: []Entry{
-			{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
-			{Kind: KindFixed, Name: "grafana.hive.example.test", Mode: ModeOpen, Port: 3001},
+			{Kind: KindStatic, Name: "app.example.test", Access: AccessOpen, Port: 3000},
+			{Kind: KindFixed, Name: "grafana.hive.example.test", Access: AccessOpen, Port: 3001},
 		},
 	}
 	rows := []struct {

@@ -565,7 +565,7 @@ func TestServiceWait(t *testing.T) {
 // a fixed body, and says so in its log.
 func TestServiceUnreachable(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, deadPort(t)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, deadPort(t)))
 	f.waitServing("app.example.test")
 	for _, p := range protocols {
 		t.Run(p.name, func(t *testing.T) {

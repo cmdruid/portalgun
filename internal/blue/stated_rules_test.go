@@ -31,7 +31,7 @@ func TestDefaultsAreTheTable(t *testing.T) {
 func TestTLSVersionFloor(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	svc := okService(t)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 	dial := func(min, max uint16) (*tls.Conn, error) {
 		ctx := ctxWithin(t)
@@ -65,7 +65,7 @@ func TestCertificateAskedAtTheGrantNotTheVisitor(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	granted := nameSub(t, "app.example.test")
 	svc := okService(t)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	// Asked for at the grant: no visitor has come yet.
 	testutil.Eventually(t, within, "the granted name is asked for", func() bool {
 		f.fake.mu.Lock()

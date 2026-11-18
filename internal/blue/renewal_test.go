@@ -104,7 +104,7 @@ func TestRenewalReplacesCertificate(t *testing.T) {
 		c.ReportSoon, c.ReportEvery = 50*time.Millisecond, time.Hour
 	})
 	svc := okService(t)
-	f.sendGrant(static(name, grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static(name, grant.AccessOpen, servicePort(t, svc)))
 	testutil.Eventually(t, 25*time.Second, "certificate obtained", func() bool { return f.servingIs(name) })
 	first := servedLeaf(t, f, name)
 	if life := first.NotAfter.Sub(first.NotBefore); life < 40*time.Second || life > 50*time.Second {
@@ -162,7 +162,7 @@ func TestExpiredCertificateNotServed(t *testing.T) {
 		},
 	})
 	svc := okService(t)
-	f.sendGrant(static(name, grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static(name, grant.AccessOpen, servicePort(t, svc)))
 	f.waitReport("a failed attempt", func(r *grant.Report) bool {
 		c, ok := certFor(r, name)
 		return ok && c.Failures >= 1 && c.LastError == certErrUnreachable

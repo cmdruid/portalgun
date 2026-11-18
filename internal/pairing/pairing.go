@@ -79,7 +79,7 @@ type Pair struct {
 // GrantFormat is the one grant format a machine reads, grant.Format (this
 // package cannot import grant, which imports it; grant's tests hold the two
 // equal). A pairing string that states any other list is refused.
-const GrantFormat = 3
+const GrantFormat = 4
 
 // accountPattern is an https address made only of characters that may stand
 // in a CAA record's parameter value (RFC 8659) without quoting: no space,

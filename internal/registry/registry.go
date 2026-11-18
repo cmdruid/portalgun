@@ -53,7 +53,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 12
+const SchemaVersion = 13
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -78,20 +78,10 @@ var (
 	// ErrSignerChanged: the registry records which kind of key signs and
 	// which key; a different one is refused (SPEC §12).
 	ErrSignerChanged = errors.New("registry: the signer is not the one on record")
-	// ErrSchema: the file's schema version is not one this program knows, or
-	// the file is not a registry.
-	ErrSchema = errors.New("registry: unknown schema version")
-	// ErrSchemaOld: the file is of schema version 10 or 11, which only
-	// Upgrade opens.
-	ErrSchemaOld = errors.New("registry: schema of the previous version")
-	// ErrSchemaTooOld: the file is of a schema version below 10, which
-	// Upgrade does not take in one step.
-	ErrSchemaTooOld = errors.New("registry: schema too old to upgrade in one step")
-	// ErrUpgraded: Upgrade found the file at the current version already.
-	ErrUpgraded = errors.New("registry: already upgraded")
-	// ErrUnmapped: Upgrade found socket portals whose socket is an old name
-	// with no path given for it; Upgraded.Unmapped lists those names.
-	ErrUnmapped = errors.New("registry: socket names without a path")
+	// ErrSchema: the file is a registry of another version of portalgun (its
+	// schema version is not SchemaVersion), or not a registry. Nothing in it
+	// is read or changed.
+	ErrSchema = errors.New("registry: of another version of portalgun")
 	// ErrStorage: the database failed. The cause is deliberately not kept.
 	ErrStorage = errors.New("registry: storage failure")
 )
@@ -102,8 +92,7 @@ func exists(rule string) error  { return fmt.Errorf("%w: %s", ErrExists, rule) }
 // isOurs reports whether err is one of this package's own errors.
 func isOurs(err error) bool {
 	for _, s := range []error{ErrNotFound, ErrExists, ErrInUse, ErrInvalid, ErrHeldBack,
-		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrSchemaOld, ErrSchemaTooOld, ErrUpgraded,
-		ErrUnmapped, ErrStorage} {
+		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrStorage} {
 		if errors.Is(err, s) {
 			return true
 		}
@@ -117,9 +106,7 @@ type Registry struct {
 	db *sql.DB
 }
 
-// schema is the schema text of a fresh file at SchemaVersion. A file that
-// Upgrade takes from version 10 or 11 has the same tables, columns, indexes
-// and constraints.
+// schema is the schema text of a fresh file at SchemaVersion.
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE red (
@@ -215,19 +202,17 @@ CREATE TABLE check_memory (
 ) WITHOUT ROWID;
 ` + credentialTable
 
-// nameTable is the table of names after its name: Upgrade creates it as
-// name_new and renames it. A row is a
-// static name, a machine's wildcard, or a fixed name under it (door set for
+// nameTable is the table of names after its name. A row is a static name, a machine's wildcard, or a fixed name under it (door set for
 // an unlisted portal). A destination is a kind and a value: a port as
-// decimal text, a socket's absolute path, or none for a wildcard. A name
-// whose mode has key has a route (path, methods as one text ascending and
-// comma-separated, largest body) and the longest life of its keys in
-// seconds, 0 for none.
+// decimal text, a socket's absolute path, or none for a wildcard. The access
+// is open or restricted; a wildcard's is open. A name may have a route (path,
+// methods as one text ascending and comma-separated, largest body); one
+// without has an empty path and methods and a body of 0.
 const nameTable = `(
   name TEXT PRIMARY KEY,
   blue TEXT NOT NULL REFERENCES blue(name),
   kind TEXT NOT NULL CHECK (kind IN ('static', 'wildcard', 'fixed')),
-  mode TEXT NOT NULL,
+  access TEXT NOT NULL,
   dest_kind TEXT NOT NULL,
   dest_value TEXT NOT NULL,
   state TEXT NOT NULL,
@@ -235,24 +220,25 @@ const nameTable = `(
   route_path TEXT NOT NULL,
   route_methods TEXT NOT NULL,
   route_max_body INTEGER NOT NULL,
-  key_max_ttl INTEGER NOT NULL,
   door INTEGER NOT NULL
 ) WITHOUT ROWID;`
 
 // credentialTable holds the keys and links of each portal, made on the admin
-// host (SPEC §6, "Proposed for phase N"). A row holds a credential's
+// host (SPEC §6, "Proposed for phase O"). A row holds a credential's
 // identifier, its kind, the tagged hash of its secret (never the secret),
-// when it was made, its expiry (0 for a key that has none) and its payload; a
-// link also its uses, the life of each session, its idle time and since, the
-// serial of the grant that first listed it (0 until one has). A row goes
-// with its portal.
+// when it was made, its expiry (0 for a key that has none) and a link's
+// payload (empty for a key, which has none); a link also its uses, the life
+// of each session, its idle time and since, the serial of the grant that
+// first listed it (0 until one has); a key whether portalgun made it
+// (minted, 0 or 1; always 0 for a link). A row goes with its portal.
 const credentialTable = `
 CREATE TABLE credential (
   id TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES name(name) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('key','link')), hash TEXT NOT NULL UNIQUE,
   made INTEGER NOT NULL, expires INTEGER NOT NULL, payload TEXT NOT NULL,
   since INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0,
-  session INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+  session INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0,
+  minted INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 CREATE INDEX credential_name ON credential(name);
 `
 
@@ -271,11 +257,10 @@ func openDB(path string) (*sql.DB, error) {
 }
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the
-// current schema, if dir has none. It never changes the schema of a file
-// that exists: a file of version 10 or 11 is refused with ErrSchemaOld (only
-// Upgrade takes it), one of version 1 to 9 with ErrSchemaTooOld, and a file
-// of any other version, a higher one included, or one that is not a
-// registry, with ErrSchema.
+// current schema, if dir has none. It never changes a file that exists: one
+// of any other schema version, older or newer, or one that is not a
+// registry, is refused with ErrSchema. There is no upgrade from an older
+// version (SPEC §6, "Proposed for phase O").
 func Open(dir *state.Dir) (*Registry, error) {
 	if dir == nil {
 		return nil, invalid("no state directory")
@@ -312,25 +297,10 @@ func initSchema(t *tx) error {
 		return t.setMeta("schema_version", strconv.Itoa(SchemaVersion))
 	}
 	v, ok, err := t.meta("schema_version")
-	if err != nil || !ok {
+	if err != nil || !ok || v != strconv.Itoa(SchemaVersion) {
 		return ErrSchema
 	}
-	return judgeVersion(v)
-}
-
-// judgeVersion is the rule of a file's schema version for Open: nil for
-// the current one, ErrSchemaOld for one Upgrade takes, ErrSchemaTooOld for
-// an older one, ErrSchema for any other text.
-func judgeVersion(v string) error {
-	switch v {
-	case strconv.Itoa(SchemaVersion):
-		return nil
-	case "10", "11":
-		return ErrSchemaOld
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-		return ErrSchemaTooOld
-	}
-	return ErrSchema
+	return nil
 }
 
 // Close closes the file.

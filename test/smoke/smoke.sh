@@ -343,7 +343,7 @@ for _ in $(seq 1 60); do
 done
 [ "$served" = yes ]
 if keyfetch "https://$KEY_NAME/$KNOWN" >/dev/null 2>&1; then false; fi
-portalgun key list "$KEY_NAME" | grep -q "^$key_id made .* expires never payload -\$"
+portalgun key list "$KEY_NAME" | grep -q "^$key_id made .* expires never\$"
 ok "key new printed the address alone and the key's identifier apart; the key reaches the service, no key does not"
 
 step "key revoke"

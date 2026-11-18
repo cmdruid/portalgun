@@ -63,7 +63,7 @@ func TestRunRefusesBadStatement(t *testing.T) {
 func TestRunStops(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	svc := okService(t)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 	f.cancel()
 	select {
@@ -96,14 +96,14 @@ func TestRunStops(t *testing.T) {
 func TestRefusedGrantThroughTunnel(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	svc := okService(t)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 	bad := []func(){
 		func() { // another signer
-			f.sendEnvelope(grantFor(t, newAdmin(t), f.keys.Portal, 9, []grant.Entry{static("evil.example.test", grant.ModeOpen, 22)}, nil))
+			f.sendEnvelope(grantFor(t, newAdmin(t), f.keys.Portal, 9, []grant.Entry{static("evil.example.test", grant.AccessOpen, 22)}, nil))
 		},
 		func() { // another machine's key
-			f.sendEnvelope(grantFor(t, f.admin, newRedID(t).Public(), 9, []grant.Entry{static("evil.example.test", grant.ModeOpen, 22)}, nil))
+			f.sendEnvelope(grantFor(t, f.admin, newRedID(t).Public(), 9, []grant.Entry{static("evil.example.test", grant.AccessOpen, 22)}, nil))
 		},
 		func() { // another tunnel
 			f.sendEnvelope(grantFor(t, f.admin, f.keys.Portal, 9, nil, func(g *grant.Grant) { g.Tunnel = "tunnel.other.test" }))
@@ -131,10 +131,10 @@ func TestHandshakeGate(t *testing.T) {
 	port := servicePort(t, svc)
 	f := startFixture(t, fixtureOpts{})
 	f.sendGrant(
-		static("app.example.test", grant.ModeOpen, port),
-		static("secret.example.test", grant.ModeLink, port),
+		static("app.example.test", grant.AccessOpen, port),
+		static("secret.example.test", grant.AccessRestricted, port),
 		fixedEntry("grafana.hive.example.test", port),
-		grant.Entry{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: port},
+		grant.Entry{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Access: grant.AccessRestricted, Port: port},
 	)
 	f.waitServing("app.example.test", "grafana.hive.example.test", "secret.example.test", "wiki.hive.example.test")
 	cases := []struct {
@@ -221,7 +221,7 @@ func TestRequestRule(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	svc := okService(t)
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port), static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test", "www.example.test")
 
 	cases := []struct {
@@ -279,7 +279,7 @@ func TestRequestAfterNameRemoved(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
 	svc := okService(t)
 	port := servicePort(t, svc)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, port), static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, port), static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("app.example.test", "www.example.test")
 	tc, err := f.dialTLS(ctxWithin(t), "app.example.test")
 	if err != nil {
@@ -290,7 +290,7 @@ func TestRequestAfterNameRemoved(t *testing.T) {
 	if code, _ := rawRequest(t, tc, br, "app.example.test"); code != 200 {
 		t.Fatalf("status %d before the new grant", code)
 	}
-	f.sendGrant(static("www.example.test", grant.ModeOpen, port))
+	f.sendGrant(static("www.example.test", grant.AccessOpen, port))
 	f.waitServing("www.example.test")
 	_ = tc.SetDeadline(time.Now().Add(within))
 	if _, err := io.WriteString(tc, "GET / HTTP/1.1\r\nHost: app.example.test\r\n\r\n"); err == nil {
@@ -319,7 +319,7 @@ func TestForwarding(t *testing.T) {
 	}))
 	defer svc.Close()
 	f := startFixture(t, fixtureOpts{})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 
 	for _, h2 := range []bool{false, true} {
@@ -362,7 +362,7 @@ func TestForwardingStreams(t *testing.T) {
 	defer svc.Close()
 	defer close(release)
 	f := startFixture(t, fixtureOpts{})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 
 	resp, err := f.client("app.example.test", true).Get("https://app.example.test/stream")
@@ -385,7 +385,7 @@ func TestForwardingStreams(t *testing.T) {
 // fixed body that holds nothing of the error.
 func TestForwardingServiceDown(t *testing.T) {
 	f := startFixture(t, fixtureOpts{})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, deadPort(t)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, deadPort(t)))
 	f.waitServing("app.example.test")
 	resp, err := f.client("app.example.test", false).Get("https://app.example.test/")
 	if err != nil {

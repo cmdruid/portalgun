@@ -372,7 +372,7 @@ func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string) 
 			if n.Kind == registry.KindFixed {
 				kind = grant.KindFixed
 			}
-			e := grant.Entry{Kind: kind, Name: n.Name, Mode: n.Mode, Port: n.Port, Socket: n.Socket, Unlisted: n.Door}
+			e := grant.Entry{Kind: kind, Name: n.Name, Access: n.Access, Port: n.Port, Socket: n.Socket, Unlisted: n.Door}
 			if n.Route != nil {
 				e.Route = &grant.Route{Path: n.Route.Path, Methods: slices.Clone(n.Route.Methods), MaxBody: n.Route.MaxBody}
 			}

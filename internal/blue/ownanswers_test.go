@@ -31,7 +31,7 @@ func TestOwnAnswersHoldNoPortalPlaceOpen(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase K"): requests being forwarded still hold the machine's places, a stalled one included; the next forwarded request gets blue's fixed 503 with the key's referrer policy, and requests without a key are still answered.
 func TestForwardedRequestsHoldPortalPlaces(t *testing.T) {
 	w := startKeysWith(t, func(c *Config) { c.MaxRequests = 4 })
-	k := w.newKey(t, keyPort, 0, "")
+	k := w.newKey(t, keyPort, 0)
 	c := w.h2To(t, keyPort, zeroWindow)
 	for i := range 4 {
 		c.request(uint32(1+2*i), [][2]string{{":method", "GET"}, {":scheme", "https"}, {":authority", keyPort}, {":path", "/" + k.Key + portRoute}}, nil)
@@ -43,7 +43,7 @@ func TestForwardedRequestsHoldPortalPlaces(t *testing.T) {
 	if res.StatusCode != http.StatusServiceUnavailable || body != bodyClosing || res.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("the fifth forwarded request: %d %q %v", res.StatusCode, body, res.Header)
 	}
-	if res, body := getRaw(t, cl, keyPort, portRoute); res.StatusCode != http.StatusNotFound || body != bodyNotFoundKey {
+	if res, body := getRaw(t, cl, keyPort, portRoute); res.StatusCode != http.StatusUnauthorized || body != wantNoSession {
 		t.Fatalf("a request without a key: %d %q", res.StatusCode, body)
 	}
 	// The browser goes; the places come back.

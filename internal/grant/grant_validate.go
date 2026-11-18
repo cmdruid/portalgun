@@ -87,7 +87,7 @@ func (g *Grant) validate() error {
 }
 
 // validCredentials checks the credentials g lists (SPEC §6, "Proposed for
-// phase N", N-4 to N-6). The entries' own fields have been checked.
+// phase O", O-9 and O-11). The entries' own fields have been checked.
 func (g *Grant) validCredentials() error {
 	ids, hashes := map[string]bool{}, map[string]bool{}
 	seen := func(id, hash string) error {
@@ -98,24 +98,25 @@ func (g *Grant) validCredentials() error {
 			return invalid(ruleCredentialHashDup)
 		}
 		ids[id], hashes[hash] = true, true
-		if len(ids) > MaxCredentials {
-			return invalid(ruleCredentialsMany)
-		}
 		return nil
 	}
+	keys, links := 0, 0
 	for i := range g.Entries {
 		e := &g.Entries[i]
-		if e.Keys != nil && !e.Mode.HasKey() {
+		if e.Keys != nil && !e.Access.Restricted() {
 			return invalid(ruleKeysPlace)
 		}
-		if e.Links != nil && !e.Mode.HasLink() {
+		if e.Links != nil && !e.Access.Restricted() {
 			return invalid(ruleLinksPlace)
-		}
-		if len(e.Keys) > MaxKeysPerPortal {
-			return invalid(ruleKeysMany)
 		}
 		if len(e.Links) > MaxLinksPerPortal {
 			return invalid(ruleLinksMany)
+		}
+		if keys += len(e.Keys); keys > MaxKeys {
+			return invalid(ruleKeysMany)
+		}
+		if links += len(e.Links); links > MaxLinks {
+			return invalid(ruleLinksGrant)
 		}
 		for j, k := range e.Keys {
 			if err := validKeyListed(k); err != nil {
@@ -159,8 +160,6 @@ func validKeyListed(k Key) error {
 		return invalid(ruleCredentialHash)
 	case k.Expires < 0:
 		return invalid(ruleKeyExpires)
-	case !ValidPayload(k.Payload):
-		return invalid(rulePayload)
 	}
 	return nil
 }
@@ -216,8 +215,8 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 			return invalid(ruleFixedName)
 		}
 	}
-	if !e.Mode.Known() {
-		return invalid(ruleMode)
+	if !e.Access.Known() {
+		return invalid(ruleAccess)
 	}
 	switch {
 	case (e.Socket != "") == (e.Port != 0):
@@ -227,13 +226,13 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	case e.Socket == "" && (e.Port < 1 || e.Port > 65535):
 		return invalid(rulePort)
 	}
-	if err := CheckRoute(e.Mode, e.Route); err != nil {
+	if err := CheckRoute(e.Route); err != nil {
 		return err
 	}
 	if e.Unlisted && (e.Kind != KindFixed || !isDoorName(e.Name)) {
 		return invalid(ruleDoor)
 	}
-	if e.Unlisted && e.Mode == ModeOpen {
+	if e.Unlisted && !e.Access.Restricted() {
 		return invalid(ruleDoorOpen)
 	}
 	return nil
@@ -250,15 +249,12 @@ func isDoorName(name string) bool {
 
 var routeMethods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}
 
-// CheckRoute checks the route r of a name of mode m, as a grant's entry
-// holds it: present exactly when m.HasKey(); its Path is
+// CheckRoute checks a portal's route r, as a grant's entry holds it: nil
+// for none, on a portal of either access (O-10); otherwise its Path is
 // PlainPath; its Methods are from DELETE, GET, HEAD, OPTIONS, PATCH, POST,
 // PUT in ascending order, none twice, at least one; its MaxBody is from 0 to
 // MaxRouteBody. It returns nil or a wrapped ErrInvalid with a fixed text.
-func CheckRoute(m Mode, r *Route) error {
-	if m.HasKey() != (r != nil) {
-		return invalid(ruleRoute)
-	}
+func CheckRoute(r *Route) error {
 	if r == nil {
 		return nil
 	}

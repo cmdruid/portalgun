@@ -105,8 +105,8 @@ func startLinks(t *testing.T, more func(*fixtureOpts)) *linkWorld {
 		more(&o)
 	}
 	w.fixture = startFixture(t, o)
-	e := static(linkHost, grant.ModeLink, port)
-	w.sendGrant(e, static(openHost, grant.ModeOpen, port))
+	e := static(linkHost, grant.AccessRestricted, port)
+	w.sendGrant(e, static(openHost, grant.AccessOpen, port))
 	w.waitServing(linkHost, openHost)
 	return w
 }
@@ -757,7 +757,7 @@ func TestLinksSurviveRestart(t *testing.T) {
 		o.config = func(c *Config) { c.OwnUID = selfUID }
 	}
 	port := servicePort(t, srv)
-	e := static(linkHost, grant.ModeLink, port)
+	e := static(linkHost, grant.AccessRestricted, port)
 	f := s.start(c, cfg)
 	f.sendGrant(e)
 	f.waitServing(linkHost)

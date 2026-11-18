@@ -102,15 +102,15 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 	if err := r.AddWildcard(wName, "blue1", 10); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddFixed("www.apps.example.test", grant.ModeOpen, 8080, 12); !errors.Is(err, ErrInvalid) {
+	if err := r.AddFixed("www.apps.example.test", grant.AccessOpen, 8080, 12); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("typed fixed: %v", err)
 	}
 	door := randomLabel(t, names.DoorNameLen) + ".apps.example.test"
-	if err := r.AddFixedWith(door, NameOptions{Mode: grant.ModeOpen, Port: 8081, Door: true}, 13); err != nil {
+	if err := r.AddFixedWith(door, NameOptions{Access: grant.AccessRestricted, Port: 8081, Door: true}, 13); err != nil {
 		t.Fatalf("door: %v", err)
 	}
 	// Activation records the wildcard's account in the history, a static name's the first.
-	if err := r.AddName("shop.example.test", "blue1", grant.ModeOpen, 9000, 14); err != nil {
+	if err := r.AddName("shop.example.test", "blue1", grant.AccessOpen, 9000, 14); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{wName, "shop.example.test"} {
@@ -128,7 +128,7 @@ func TestOwnAuthorityWildcardNames(t *testing.T) {
 	if err := r.AddWildcard("*.other.example.test", "blue2", 10); err != nil {
 		t.Fatalf("no wildcard account: %v", err)
 	}
-	if err := r.AddFixed("www.other.example.test", grant.ModeOpen, 8080, 12); err != nil {
+	if err := r.AddFixed("www.other.example.test", grant.AccessOpen, 8080, 12); err != nil {
 		t.Fatalf("no wildcard account, fixed: %v", err)
 	}
 }

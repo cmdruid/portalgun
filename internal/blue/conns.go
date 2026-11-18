@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
 )
@@ -19,7 +18,7 @@ type servedAs struct {
 	ok     bool
 	port   int
 	socket string
-	mode   grant.Mode
+	mode   ways
 }
 
 // servedAsIn returns how v serves n; a view without a grant serves nothing.

@@ -27,10 +27,9 @@ const (
 	msgNoKeyAccess   = "refused: this portal has no key access"
 	msgNoLinkAccess  = "refused: this portal has no link access"
 	msgCredPending   = "refused: this portal is pending; keys and links are made once it is active"
-	msgKeyTTL        = "refused: --ttl is longer than the longest key life the admin set for this portal"
-	msgKeysFull      = "refused: this portal has 16 keys; end one first"
 	msgLinksFull     = "refused: this portal has 16 links; end one first"
-	msgPoolFull      = "refused: the machine's grant holds 300 keys and links; end some first"
+	msgKeysPoolFull  = "refused: the machine's grant holds 2000 keys; end some first"
+	msgLinksPoolFull = "refused: the machine's grant holds 300 links; end some first"
 	msgGrantSize     = "refused: the machine's grant would be larger than its limit; end some keys or links first"
 	msgGrantInvalid  = "refused: the machine's grant would not be valid; nothing was signed"
 	msgNoKeyID       = "refused: no key of this portal has that identifier"
@@ -123,7 +122,7 @@ func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential
 		}
 		e := &g.Entries[i]
 		if c.Kind == registry.CredentialKey {
-			e.Keys = append(e.Keys, grant.Key{ID: c.ID, Hash: c.Hash, Expires: c.Expires, Payload: c.Payload})
+			e.Keys = append(e.Keys, grant.Key{ID: c.ID, Hash: c.Hash, Expires: c.Expires, Minted: c.Minted})
 			continue
 		}
 		if c.Expires-now > grant.CredentialWindow {
@@ -165,34 +164,37 @@ func (r *runner) random() io.Reader {
 type credKind struct {
 	kind registry.CredentialKind
 	word string // "key" or "link"
-	// most is how many of the kind one portal holds at most.
-	most int
+	// most is how many of the kind one portal holds at most, 0 for no
+	// number of its own, and pool how many one machine's portals hold at
+	// most (keys and links apart: O-11).
+	most, pool int
+	// poolFull is the refusal when the machine's portals hold pool.
+	poolFull string
 	// The fixed texts: the access missing, no room, no identifier and more
 	// than one that matches, nothing to end, and the credential not made;
 	// all ends every one, one ends one.
 	noAccess, full, noID, manyID, noneToEnd, notMade, all, one string
-	has                                                        func(grant.Mode) bool
+	has                                                        func(registry.Name) bool
 }
 
 var (
-	keyKind = credKind{kind: registry.CredentialKey, word: "key", most: grant.MaxKeysPerPortal,
-		noAccess: msgNoKeyAccess, full: msgKeysFull, noID: msgNoKeyID, manyID: msgManyKeyID,
+	keyKind = credKind{kind: registry.CredentialKey, word: "key", pool: grant.MaxKeys, poolFull: msgKeysPoolFull,
+		noAccess: msgNoKeyAccess, noID: msgNoKeyID, manyID: msgManyKeyID,
 		noneToEnd: msgNoKeys, notMade: msgKeyNotMade,
 		all: "every key of %s ends when the machine receives the grant",
-		one: "key %s of %s ends when the machine receives the grant", has: grant.Mode.HasKey}
-	linkKind = credKind{kind: registry.CredentialLink, word: "link", most: grant.MaxLinksPerPortal,
+		one: "key %s of %s ends when the machine receives the grant", has: hasKey}
+	linkKind = credKind{kind: registry.CredentialLink, word: "link", most: grant.MaxLinksPerPortal, pool: grant.MaxLinks, poolFull: msgLinksPoolFull,
 		noAccess: msgNoLinkAccess, full: msgLinksFull, noID: msgNoLinkID, manyID: msgManyLinkID,
 		noneToEnd: msgNoLinks, notMade: msgLinkNotMade,
 		all: "every link and session of %s ends when the machine receives the grant",
-		one: "link %s of %s ends with its sessions when the machine receives the grant", has: grant.Mode.HasLink}
+		one: "link %s of %s ends with its sessions when the machine receives the grant", has: hasLink}
 )
 
-// parseKeyNew reads `key new <portal> [--ttl <duration>|<days>d] [--payload
-// <text>]`.
+// parseKeyNew reads `key new <portal> [--ttl <duration>|<days>d]`. A key
+// has no payload (O-14).
 func parseKeyNew(rest []string) parsed {
 	fs := newFlagSet("key new")
 	ttl := fs.String("ttl", "", "")
-	payload := fs.String("payload", "", "")
 	pos, ok := parseMixed(fs, rest)
 	if !ok || len(pos) != 1 {
 		return usageErr("")
@@ -206,11 +208,8 @@ func parseKeyNew(rest []string) parsed {
 			return usageErr(msgKeyTTLUsage)
 		}
 	}
-	if !grant.ValidPayload(*payload) {
-		return usageErr(msgPayload)
-	}
-	name, p := pos[0], *payload
-	return parsed{act: func(r *runner) int { return r.cmdKeyNew(name, life, p) }}
+	name := pos[0]
+	return parsed{act: func(r *runner) int { return r.cmdKeyNew(name, life) }}
 }
 
 // parseLinkNew reads `link new <portal> [--ttl <d>] [--uses <n>] [--session
@@ -309,25 +308,18 @@ func (r *runner) credPortal(arg string, k credKind) (registry.Name, int, bool) {
 	if !ok {
 		return registry.Name{}, code, false
 	}
-	if n.Kind == registry.KindWildcard || !k.has(n.Mode) {
+	if n.Kind == registry.KindWildcard || !k.has(n) {
 		return registry.Name{}, r.fail(k.noAccess), false
 	}
 	return n, exitOK, true
 }
 
-// cmdKeyNew is `key new`: a key of portal arg that lives for life seconds
-// (0: the portal's longest key life, or for ever when the admin set none),
-// with payload.
-func (r *runner) cmdKeyNew(arg string, life int64, payload string) int {
+// cmdKeyNew is `key new`: a key of portal arg, made by portalgun (minted),
+// that lives for life seconds (0: for ever).
+func (r *runner) cmdKeyNew(arg string, life int64) int {
 	n, code, ok := r.credPortal(arg, keyKind)
 	if !ok {
 		return code
-	}
-	if n.KeyMaxTTL != 0 && life > n.KeyMaxTTL {
-		return r.fail(msgKeyTTL)
-	}
-	if life == 0 {
-		life = n.KeyMaxTTL
 	}
 	secret, err := key.NewSecret(r.random())
 	if err != nil {
@@ -339,7 +331,7 @@ func (r *runner) cmdKeyNew(arg string, life int64, payload string) int {
 	}
 	now := r.now()
 	c := registry.Credential{ID: id, Name: n.Name, Kind: registry.CredentialKey, Hash: secret.Hash().Text(),
-		Made: now, Payload: payload}
+		Made: now, Minted: true}
 	if life != 0 {
 		c.Expires = now + life
 	}
@@ -434,17 +426,20 @@ func (r *runner) roomFor(b registry.Blue, c registry.Credential, k credKind) (st
 	if err != nil {
 		return "", err
 	}
-	mine := 0
+	mine, pool := 0, 0
 	for _, o := range creds {
-		if o.Name == c.Name && o.Kind == c.Kind {
-			mine++
+		if o.Kind == c.Kind {
+			pool++
+			if o.Name == c.Name {
+				mine++
+			}
 		}
 	}
 	switch {
-	case mine >= k.most:
+	case k.most > 0 && mine >= k.most:
 		return k.full, nil
-	case len(creds) >= grant.MaxCredentials:
-		return msgPoolFull, nil
+	case pool >= k.pool:
+		return k.poolFull, nil
 	}
 	act, err := r.reg.ActiveNames(b.Name)
 	if err != nil {
@@ -540,7 +535,7 @@ func shownPayload(p string) string {
 
 // keyLine is a key's line in `key list`.
 func keyLine(c registry.Credential) string {
-	return c.ID + " made " + rfc3339(c.Made) + " expires " + when(c.Expires) + " payload " + shownPayload(c.Payload)
+	return c.ID + " made " + rfc3339(c.Made) + " expires " + when(c.Expires)
 }
 
 // linkLine is a link's line in `link list`; row is the report's row for it,

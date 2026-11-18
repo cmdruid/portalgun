@@ -13,28 +13,28 @@ import (
 
 // Proves SPEC §6 ("Proposed for phase N"): a pairing string states the one
 // grant format, the format of every payload here.
-func TestPairingStatesFormat3(t *testing.T) {
+func TestPairingStatesFormat4(t *testing.T) {
 	if pairing.GrantFormat != Format {
 		t.Fatalf("pairing.GrantFormat is %d; grant.Format is %d", pairing.GrantFormat, Format)
 	}
 }
 
 // otherFormats are the formats every payload is refused in: the two before
-// the cut and the one after.
-var otherFormats = []int{1, 2, 4}
+// phase N, phase N's own (3), and the one after.
+var otherFormats = []int{1, 2, 3, 5}
 
-// withFormat is payload, which begins {"format":3, with another format.
+// withFormat is payload, which begins {"format":4, with another format.
 func withFormat(t *testing.T, payload []byte, f int) []byte {
 	t.Helper()
-	const head = `{"format":3,`
+	const head = `{"format":4,`
 	if !strings.HasPrefix(string(payload), head) {
-		t.Fatalf("payload does not begin with format 3: %.40s", payload)
+		t.Fatalf("payload does not begin with format 4: %.40s", payload)
 	}
 	return []byte(`{"format":` + strconv.Itoa(f) + `,` + string(payload[len(head):]))
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): a grant, a tunnel statement, a
-// report and a pushed file in format 1, 2 or 4 are refused with ErrFormat,
+// report and a pushed file in format 1, 2, 3 or 5 are refused with ErrFormat,
 // both when parsed and when written.
 func TestEveryPayloadRefusesOtherFormats(t *testing.T) {
 	g, err := validGrant(t).Marshal()
@@ -62,7 +62,7 @@ func TestEveryPayloadRefusesOtherFormats(t *testing.T) {
 	}
 	for kind, c := range parse {
 		if err := c.parse(c.payload); err != nil {
-			t.Fatalf("%s in format 3 refused: %v", kind, err)
+			t.Fatalf("%s in format 4 refused: %v", kind, err)
 		}
 		for _, n := range otherFormats {
 			if err := c.parse(withFormat(t, c.payload, n)); !errors.Is(err, ErrFormat) {
@@ -101,7 +101,7 @@ func oldPayload(t testing.TB, name string) []byte {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): the payloads the phase-M
-// programs wrote (format 1, with the fields format 3 no longer has) are
+// programs wrote (format 1, with the fields format 4 no longer has) are
 // refused whole, each with a fixed error that holds none of the input.
 func TestOldPayloadsRefused(t *testing.T) {
 	read := func(name string) []byte { return oldPayload(t, name) }
@@ -138,16 +138,18 @@ func TestOldPayloadsRefused(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): a grant holds exactly the fields
-// of format 3, in their order; the fields gone at the cut (oldest_format,
+// of format 4, in their order; the fields gone at the cut (oldest_format,
 // wildcard_account, an entry's account, generation, key_generation,
 // key_max_ttl, door, request, names, first_port, last_port) are unknown
 // fields and refused as a spelling.
-func TestGrantFieldsOfFormat3(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase O"): an entry's "mode" and a key's
+// "payload" are gone (O-9, O-14): unknown fields, refused as a spelling.
+func TestGrantFieldsOfFormat4(t *testing.T) {
 	p, err := goldenGrant(t).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const head = `{"format":3,"portal":"alpha","portal_key":`
+	const head = `{"format":4,"portal":"alpha","portal_key":`
 	if !strings.HasPrefix(string(p), head) {
 		t.Fatalf("payload: %.80s", p)
 	}
@@ -157,20 +159,28 @@ func TestGrantFieldsOfFormat3(t *testing.T) {
 		}
 	}
 	gone := map[string]string{
-		"oldest_format":    `"format":3,"oldest_format":3,`,
+		"oldest_format":    `"format":4,"oldest_format":3,`,
 		"wildcard_account": `"wildcard_account":{"name":"carol","uid":1002},"entries":`,
-		"account":          `"mode":"open","account":{"name":"alice","uid":1000},"port":3000`,
-		"generation":       `"mode":"open","port":3000,"generation":1`,
+		"account":          `"access":"open","account":{"name":"alice","uid":1000},"port":3000`,
+		"generation":       `"access":"open","port":3000,"generation":1`,
+		"mode":             `"mode":"open","port":3000`,
+		"mode besides":     `"access":"open","mode":"open","port":3000`,
+		"key payload":      `"expires":1500,"minted":true,"payload":"client=7"}`,
+		"minted false":     `"expires":1500,"minted":false}`,
 		"key_generation":   `"socket":"/run/api/api.sock","key_generation":1,"route"`,
 		"key_max_ttl":      `"max_body":4096},"key_max_ttl":3600,"unlisted":true`,
 		"door":             `"door":true,"keys":[`,
 		"request":          `"unlisted":true,"request":"00000000000000000000000000000009","keys":[`,
 	}
 	cut := map[string]string{
-		"oldest_format":    `"format":3,`,
+		"oldest_format":    `"format":4,`,
 		"wildcard_account": `"entries":`,
-		"account":          `"mode":"open","port":3000`,
-		"generation":       `"mode":"open","port":3000`,
+		"account":          `"access":"open","port":3000`,
+		"generation":       `"access":"open","port":3000`,
+		"mode":             `"access":"open","port":3000`,
+		"mode besides":     `"access":"open","port":3000`,
+		"key payload":      `"expires":1500,"minted":true}`,
+		"minted false":     `"expires":1500,"minted":true}`,
 		"key_generation":   `"socket":"/run/api/api.sock","route"`,
 		"key_max_ttl":      `"max_body":4096},"unlisted":true`,
 		"door":             `"unlisted":true,"keys":[`,
@@ -188,14 +198,14 @@ func TestGrantFieldsOfFormat3(t *testing.T) {
 	}
 	// A random entry is of an unknown kind.
 	g := goldenGrant(t)
-	g.Entries = append(g.Entries, Entry{Kind: "random", Name: "x.example.test", Mode: ModeOpen, Port: 1})
+	g.Entries = append(g.Entries, Entry{Kind: "random", Name: "x.example.test", Access: AccessOpen, Port: 1})
 	wantRefusal(t, g.Validate(), false, ruleKind)
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): a report holds exactly the fields
-// of format 3; requests, mapped, an owner on a served name, the old per-name
+// of format 4; requests, mapped, an owner on a served name, the old per-name
 // link counts and a served name's "to" are refused as a spelling.
-func TestReportFieldsOfFormat3(t *testing.T) {
+func TestReportFieldsOfFormat4(t *testing.T) {
 	p, err := validReport(t).Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -220,29 +230,24 @@ func TestReportFieldsOfFormat3(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): CheckRoute is the grant's route
-// rule: a route exactly with key access, and a valid one.
+// Proves SPEC §6 ("Proposed for phase O"): CheckRoute is the grant's route
+// rule: a route is optional (O-10), and when present a valid one.
 func TestCheckRoute(t *testing.T) {
 	ok := &Route{Path: "/v1/", Methods: []string{"GET"}, MaxBody: 0}
 	rows := []struct {
 		name string
-		mode Mode
 		r    *Route
 		rule string
 	}{
-		{"key with route", ModeKey, ok, ""},
-		{"link,key with route", ModeLinkKey, ok, ""},
-		{"open without route", ModeOpen, nil, ""},
-		{"link without route", ModeLink, nil, ""},
-		{"key without route", ModeKey, nil, ruleRoute},
-		{"open with route", ModeOpen, ok, ruleRoute},
-		{"bad path", ModeKey, &Route{Path: "v1", Methods: []string{"GET"}}, ruleRoutePath},
-		{"unknown method", ModeKey, &Route{Path: "/", Methods: []string{"TRACE"}}, ruleRouteMethods},
-		{"negative body", ModeKey, &Route{Path: "/", Methods: []string{"GET"}, MaxBody: -1}, ruleRouteBody},
+		{"a route", ok, ""},
+		{"no route", nil, ""},
+		{"bad path", &Route{Path: "v1", Methods: []string{"GET"}}, ruleRoutePath},
+		{"unknown method", &Route{Path: "/", Methods: []string{"TRACE"}}, ruleRouteMethods},
+		{"negative body", &Route{Path: "/", Methods: []string{"GET"}, MaxBody: -1}, ruleRouteBody},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			err := CheckRoute(r.mode, r.r)
+			err := CheckRoute(r.r)
 			if r.rule == "" {
 				if err != nil {
 					t.Fatal(err)

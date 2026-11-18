@@ -121,7 +121,7 @@ func servedInThisStep(e *grant.Entry) bool {
 	}
 	switch e.Kind {
 	case grant.KindStatic, grant.KindFixed:
-		return e.Mode.Known()
+		return e.Access.Known()
 	}
 	return false
 }

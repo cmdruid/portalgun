@@ -45,7 +45,7 @@ func indexOf(g *grant.Grant) *credIndex {
 		if !ok {
 			continue
 		}
-		if e.Mode.HasKey() {
+		if waysOf(e).HasKey() {
 			ks := map[key.Hash]*grant.Key{}
 			for i := range e.Keys {
 				if h, ok := key.ParseHash(e.Keys[i].Hash); ok {
@@ -54,7 +54,7 @@ func indexOf(g *grant.Grant) *credIndex {
 			}
 			x.keys[n] = ks
 		}
-		if e.Mode.HasLink() {
+		if waysOf(e).HasLink() {
 			ls := map[link.Hash]*grant.Link{}
 			ids := map[link.ID]bool{}
 			for i := range e.Links {
@@ -73,7 +73,7 @@ func indexOf(g *grant.Grant) *credIndex {
 
 // placeOf is where the entry e leads, as a session records it.
 func placeOf(e *grant.Entry) link.Place {
-	return link.Place{Mode: e.Mode, Port: e.Port, Socket: e.Socket}
+	return link.Place{Access: e.Access, Port: e.Port, Socket: e.Socket}
 }
 
 // listedExpiries is, by hash, the expiry of each link x lists: what the

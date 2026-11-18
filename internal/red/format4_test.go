@@ -25,7 +25,7 @@ func (f *fixture) doorGrant(p *testPortal, serial int64) []byte {
 		Wildcard: "w",
 		Entries: []grant.Entry{{
 			Kind: grant.KindFixed, Name: "abcdefghijklmnopqrstuvwxyz.w." + zone, Unlisted: true,
-			Mode: grant.ModeLink, Port: 8080,
+			Access: grant.AccessRestricted, Port: 8080,
 		}},
 	}
 	payload, err := g.Marshal()
@@ -51,7 +51,7 @@ func reportOfFormat(t *testing.T, p *testPortal, format string, when int64) []by
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload = bytes.Replace(payload, []byte(`{"format":3,`), []byte(`{"format":`+format+`,`), 1)
+	payload = bytes.Replace(payload, []byte(`{"format":4,`), []byte(`{"format":`+format+`,`), 1)
 	s, err := signed.Ed25519Signer(p.key)
 	if err != nil {
 		t.Fatal(err)
@@ -64,17 +64,17 @@ func reportOfFormat(t *testing.T, p *testPortal, format string, when int64) []by
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): red reads a pushed file of
-// format 3, answers that it reads [3], leaves nothing out, relays the grant
-// to its machine byte for byte, and relays the machine's format-3 report in
-// its status byte for byte; a report of format 1, 2 or 4 is refused and the
+// format 4, answers that it reads [4], leaves nothing out, relays the grant
+// to its machine byte for byte, and relays the machine's format-4 report in
+// its status byte for byte; a report of format 1, 2, 3 or 5 is refused and the
 // last good one kept.
-func TestFormat3Relayed(t *testing.T) {
+func TestFormat4Relayed(t *testing.T) {
 	h, _ := statusHost(t)
 	h.run()
 	a := newPortal(t, "alpha")
 	g := h.doorGrant(a, 1)
 	ans := h.push(h.file(h.goodStatement(1), g))
-	if ans.Result != push.Accepted || len(ans.LeftOut) != 0 || !slices.Equal(ans.Formats, []int{3}) {
+	if ans.Result != push.Accepted || len(ans.LeftOut) != 0 || !slices.Equal(ans.Formats, []int{4}) {
 		t.Fatalf("answer %+v", ans)
 	}
 	bl, err := h.dialBlue(a, nil)
@@ -84,13 +84,13 @@ func TestFormat3Relayed(t *testing.T) {
 	if m := bl.next(t); m.Type != tunnel.TypeGrant || !bytes.Equal(m.Envelope, g) {
 		t.Fatal("the machine was not sent its grant byte for byte")
 	}
-	good := reportOfFormat(t, a, "3", 100)
+	good := reportOfFormat(t, a, "4", 100)
 	sendEnv(t, bl, good)
-	e := h.waitEntry(a, "the format-3 report", func(e push.PortalStatus) bool { return len(e.Report) > 0 })
+	e := h.waitEntry(a, "the format-4 report", func(e push.PortalStatus) bool { return len(e.Report) > 0 })
 	if !bytes.Equal(e.Report, good) {
-		t.Fatal("the format-3 report was not relayed byte for byte")
+		t.Fatal("the format-4 report was not relayed byte for byte")
 	}
-	for i, f := range []string{"1", "2", "4"} {
+	for i, f := range []string{"1", "2", "3", "5"} {
 		sendEnv(t, bl, reportOfFormat(t, a, f, int64(200+i)))
 		testutil.Eventually(t, within, "the report of format "+f+" refused", func() bool {
 			return strings.Count(h.log.String(), "report refused") == i+1

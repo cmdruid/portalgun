@@ -78,7 +78,7 @@ func (w *world) grantWith(serial, signedAt, expires int64) []byte {
 	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
 		CredentialsUntil: grant.CredentialsUntil(signedAt, expires),
-		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: w.name, Mode: grant.ModeOpen,
+		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: w.name, Access: grant.AccessOpen,
 			Port: w.service.Listener.Addr().(*net.TCPAddr).Port}}}
 	payload, err := g.Marshal()
 	if err != nil {

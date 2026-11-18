@@ -90,7 +90,7 @@ func TestCertificateThroughTunnel(t *testing.T) {
 	}()
 
 	svc := okService(t)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	testutil.Eventually(t, 25*time.Second, "certificate obtained", func() bool { return f.servingIs("app.example.test") })
 
 	resp, err := f.client("app.example.test", true).Get("https://app.example.test/")

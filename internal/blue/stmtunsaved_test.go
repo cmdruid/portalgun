@@ -43,9 +43,9 @@ func TestStatementUnsavedHandshake(t *testing.T) {
 		also(func(c *Config) { c.LinksEvery = 10 * time.Millisecond })(o)
 	}
 	w.startOn(s, c, opts)
-	base := keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute)
+	base := keyedEntry(keyPort, grant.AccessRestricted, w.port, "", portRoute)
 	w.sendAccepted(t, []grant.Entry{base}, nil)
-	k := w.newKey(t, keyPort, 0, "")
+	k := w.newKey(t, keyPort, 0)
 	p := w.blue.impl
 	held := w.blue.Status().Statement.Serial
 	refusedBefore := w.blue.Status().Refused

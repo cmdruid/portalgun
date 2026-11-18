@@ -134,12 +134,12 @@ func statementWith(t testing.TB, admin signed.Signer, tunnelName string, key sig
 	return env
 }
 
-func static(name string, mode grant.Mode, port int) grant.Entry {
-	return grant.Entry{Kind: grant.KindStatic, Name: name, Mode: mode, Port: port}
+func static(name string, mode grant.Access, port int) grant.Entry {
+	return grant.Entry{Kind: grant.KindStatic, Name: name, Access: mode, Port: port}
 }
 
 func fixedEntry(name string, port int) grant.Entry {
-	return grant.Entry{Kind: grant.KindFixed, Name: name, Mode: grant.ModeOpen, Port: port}
+	return grant.Entry{Kind: grant.KindFixed, Name: name, Access: grant.AccessOpen, Port: port}
 }
 
 // grantFor builds a grant for machine with entries (in any order), signed now

@@ -27,7 +27,7 @@ import (
 func TestUsableKey(t *testing.T) {
 	a, b := key.Hash{1}, key.Hash{2}
 	keys := map[key.Hash]*grant.Key{
-		a: {ID: strings.Repeat("a", 32), Payload: "pa"},
+		a: {ID: strings.Repeat("a", 32), Minted: true},
 		b: {ID: strings.Repeat("b", 32), Expires: 100},
 	}
 	for _, c := range []struct {
@@ -82,14 +82,14 @@ func TestKeyFromGrant(t *testing.T) {
 			t.Fatalf("%s: the service was contacted", what)
 		}
 	}
-	k := w.newKey(t, keyPort, 0, "p")
+	k := w.newKey(t, keyPort, 0)
 	ok("a listed key", k.Key)
-	if got := w.portSvc.last(t); got.header.Get(headerKey) != k.ID || got.header.Get(headerPayload) != "p" {
+	if got := w.portSvc.last(t); got.header.Get(headerKey) != k.ID || got.header.Values(headerPayload) != nil {
 		t.Fatalf("the service was told %v", got.header)
 	}
 	never, _ := key.NewSecret(rand.Reader)
 	refused("a key never listed", never.Reveal())
-	other := w.newKey(t, keySock, 0, "")
+	other := w.newKey(t, keySock, 0)
 	refused("another name's key", other.Key)
 
 	// The tags: a token listed as a link of the name with both ways in is no
@@ -100,7 +100,7 @@ func TestKeyFromGrant(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized || body != wantNoSession || w.portSvc.count() != before {
 		t.Fatalf("a link's token as a key: %d %q", resp.StatusCode, body)
 	}
-	both := w.newKey(t, linkKey, 0, "")
+	both := w.newKey(t, linkKey, 0)
 	if st := w.statusWith(t, linkKey, link.Path+"?t="+both.Key); st != http.StatusForbidden {
 		t.Fatalf("a key as a link's token: %d", st)
 	}
@@ -109,7 +109,7 @@ func TestKeyFromGrant(t *testing.T) {
 	}
 
 	// Expiry by blue's time, and a clock set back.
-	short := w.newKey(t, keyPort, time.Minute, "")
+	short := w.newKey(t, keyPort, time.Minute)
 	ok("a key before its expiry", short.Key)
 	w.clock.Advance(time.Minute + time.Second)
 	refused("a key past its expiry", short.Key)
@@ -157,7 +157,7 @@ func TestOneUseLinkStaysSpent(t *testing.T) {
 	cfg := func(o *fixtureOpts) {
 		o.config = func(c *Config) { c.OwnUID = selfUID; c.ReportSoon = 10 * time.Millisecond }
 	}
-	e := static(linkHost, grant.ModeLink, servicePort(t, srv))
+	e := static(linkHost, grant.AccessRestricted, servicePort(t, srv))
 	f := s.start(c, cfg)
 	f.sendAccepted(t, []grant.Entry{e}, nil)
 	made, tok := f.makeLink(t, linkHost, link.DefaultOptions())
@@ -232,7 +232,7 @@ func TestLinksFileLostAtStart(t *testing.T) {
 			clk := testutil.NewClock(time.Now())
 			cfg := func(o *fixtureOpts) { o.config = func(c *Config) { c.OwnUID = selfUID } }
 			f := s.start(clk, cfg)
-			f.sendAccepted(t, []grant.Entry{static(linkHost, grant.ModeLink, 8080)}, nil)
+			f.sendAccepted(t, []grant.Entry{static(linkHost, grant.AccessRestricted, 8080)}, nil)
 			f.stop()
 			if err := s.dir.Write(linksFile, []byte(c.content)); err != nil {
 				t.Fatal(err)
@@ -272,7 +272,7 @@ func TestLinksLostBeforeAnyGrant(t *testing.T) {
 	if m, err := readMemory(s.dir); err != nil || !m.LinksLost {
 		t.Fatalf("the memory after a restart before any grant: %+v %v", m, err)
 	}
-	e := static(linkHost, grant.ModeLink, 8080)
+	e := static(linkHost, grant.AccessRestricted, 8080)
 	l, tok := mintLink(t, 1, g.blueTime().Unix(), link.DefaultOptions())
 	g.creds.links = map[string][]grant.Link{linkHost: {l}}
 	g.sendAccepted(t, []grant.Entry{e}, nil)

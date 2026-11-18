@@ -23,10 +23,10 @@ import (
 // sendRefused sends a grant blue must refuse: it is for another machine key.
 func (f *fixture) sendRefused() {
 	f.t.Helper()
-	f.sendEnvelope(grantFor(f.t, f.admin, f.redID.Public(), f.serial+100, []grant.Entry{static("app.example.test", grant.ModeOpen, 8080)}, nil))
+	f.sendEnvelope(grantFor(f.t, f.admin, f.redID.Public(), f.serial+100, []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)}, nil))
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): blue's tunnel hello offers the grant format it reads, [3].
+// Proves SPEC §6 ("Proposed for phase N"): blue's tunnel hello offers the grant format it reads, [4].
 func TestHelloOffersFormats(t *testing.T) {
 	f := startFixture(t, fixtureOpts{noTunnel: true})
 	var r *tunnel.Red
@@ -41,8 +41,8 @@ func TestHelloOffersFormats(t *testing.T) {
 	if err != nil || m.Type != tunnel.TypeHello {
 		t.Fatalf("hello: %v", err)
 	}
-	if !slices.Equal(m.Formats, []int{3}) {
-		t.Fatalf("the hello offers %v; want [3]", m.Formats)
+	if !slices.Equal(m.Formats, []int{4}) {
+		t.Fatalf("the hello offers %v; want [4]", m.Formats)
 	}
 }
 
@@ -106,8 +106,8 @@ func TestReportWhenTunnelUp(t *testing.T) {
 	if r.PortalKey != f.keys.Portal.String() {
 		t.Fatal("the report names another key")
 	}
-	// Proves SPEC §6 ("Proposed for phase N"): blue's report is of format 3.
-	if r.Format != grant.Format || grant.Format != 3 {
+	// Proves SPEC §6 ("Proposed for phase N"): blue's report is of format 4.
+	if r.Format != grant.Format || grant.Format != 4 {
 		t.Fatalf("format %d", r.Format)
 	}
 	if r.Time != p.blueNow() {
@@ -136,7 +136,7 @@ func TestReportWhenTunnelUp(t *testing.T) {
 func TestReportFollowsChanges(t *testing.T) {
 	f := startFixture(t, fixtureOpts{config: fastReports(20*time.Millisecond, time.Hour)})
 	f.waitReport("the first report", func(*grant.Report) bool { return true })
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitServing("app.example.test")
 	s := f.blue.Status()
 	r := f.waitReport("a report with the grant", func(r *grant.Report) bool {
@@ -170,8 +170,8 @@ func TestReportsCoalesce(t *testing.T) {
 	f.waitReport("the first report", func(*grant.Report) bool { return true })
 
 	// Three changes, all well within ReportSoon of the first report.
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080), static("b.example.test", grant.ModeOpen, 8081))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080), static("b.example.test", grant.AccessOpen, 8081))
 	f.sendRefused()
 	testutil.Eventually(t, within, "three changes judged", func() bool {
 		s := f.blue.Status()
@@ -186,7 +186,7 @@ func TestReportsCoalesce(t *testing.T) {
 	}
 
 	// One more change: its report also keeps its distance.
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitReport("a report with the fourth change", func(r *grant.Report) bool { return r.Grant != nil && r.Grant.Serial == 3 })
 	sent := f.log.when("report sent")
 	if len(sent) != 3 {
@@ -275,7 +275,7 @@ func TestReportFailingCertificate(t *testing.T) {
 		config: fastReports(20*time.Millisecond, time.Hour),
 		fake:   func(fc *fakeCerts) { fc.failing = true },
 	})
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	r := f.waitReport("one failure", func(r *grant.Report) bool {
 		c, ok := certFor(r, "app.example.test")
 		return ok && c.Failures == 1
@@ -401,7 +401,7 @@ func TestStatementOnOpenTunnel(t *testing.T) {
 		t.Fatalf("the statement held changed after a refusal: %+v", r.Statement)
 	}
 	// The tunnel is still up: a grant sent now is taken.
-	f.sendGrant(static("app.example.test", grant.ModeOpen, 8080))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitServing("app.example.test")
 }
 
@@ -412,11 +412,11 @@ func TestMakeReportServed(t *testing.T) {
 	g := &grant.Grant{
 		Wildcard: "hive",
 		Entries: []grant.Entry{
-			{Kind: grant.KindStatic, Name: "web.example.test", Mode: grant.ModeOpen, Port: 3001},
-			{Kind: grant.KindStatic, Name: "app.example.test", Mode: grant.ModeLink, Port: 3000},
+			{Kind: grant.KindStatic, Name: "web.example.test", Access: grant.AccessOpen, Port: 3001},
+			{Kind: grant.KindStatic, Name: "app.example.test", Access: grant.AccessRestricted, Port: 3000},
 			fixedEntry("grafana.hive.example.test", 3002),
-			{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Mode: grant.ModeLink, Port: 3003},
-			{Kind: grant.KindStatic, Name: "sock.example.test", Mode: grant.ModeOpen, Socket: "/run/s/s.sock"},
+			{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Access: grant.AccessRestricted, Port: 3003},
+			{Kind: grant.KindStatic, Name: "sock.example.test", Access: grant.AccessOpen, Socket: "/run/s/s.sock"},
 		},
 	}
 	// Proves SPEC §6 ("Proposed for phase N"): a socket is listed by its path, with the words of its last walk and last connection.

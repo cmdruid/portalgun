@@ -41,7 +41,7 @@ func grantFor(t testing.TB, key signed.PublicKey, portal string) *Grant {
 		// A second machine holds names of its own: no two grants in a file
 		// may hold the same name or the same wildcard.
 		g.Wildcard = ""
-		g.Entries = []Entry{{Kind: KindStatic, Name: portal + ".example.test", Mode: ModeOpen, Port: 3000}}
+		g.Entries = []Entry{{Kind: KindStatic, Name: portal + ".example.test", Access: AccessOpen, Port: 3000}}
 	}
 	return g
 }
@@ -62,11 +62,11 @@ func TestOpenPushedNameHeldTwice(t *testing.T) {
 	}
 	claims := map[string]func(g *Grant){
 		"the same static name": func(g *Grant) {
-			g.Entries = []Entry{{Kind: KindStatic, Name: static, Mode: ModeOpen, Port: 3000}}
+			g.Entries = []Entry{{Kind: KindStatic, Name: static, Access: AccessOpen, Port: 3000}}
 		},
 		"the same wildcard": func(g *Grant) { g.Wildcard, g.Entries = a.Wildcard, []Entry{} },
 		"a static name that is the other's wildcard label": func(g *Grant) {
-			g.Entries = []Entry{{Kind: KindStatic, Name: a.Wildcard + "." + zone, Mode: ModeOpen, Port: 3000}}
+			g.Entries = []Entry{{Kind: KindStatic, Name: a.Wildcard + "." + zone, Access: AccessOpen, Port: 3000}}
 		},
 	}
 	for what, change := range claims {
@@ -125,12 +125,12 @@ func (f *pushedFixture) file(t testing.TB, grants ...[]byte) []byte {
 func TestMarshalPushedLayout(t *testing.T) {
 	f := newPushedFixture(t)
 	got := f.file(t, f.grantA, f.grantB)
-	want := `{"format":3,"statement":` + string(f.stmt) + `,"grants":[` + string(f.grantA) + `,` + string(f.grantB) + `]}`
+	want := `{"format":4,"statement":` + string(f.stmt) + `,"grants":[` + string(f.grantA) + `,` + string(f.grantB) + `]}`
 	if string(got) != want {
 		t.Fatalf("layout:\n%s", got)
 	}
 	empty := f.file(t)
-	if string(empty) != `{"format":3,"statement":`+string(f.stmt)+`,"grants":[]}` {
+	if string(empty) != `{"format":4,"statement":`+string(f.stmt)+`,"grants":[]}` {
 		t.Fatalf("empty layout: %s", empty)
 	}
 	// Proves SPEC §10: MarshalPushed does not open the envelopes.
@@ -321,19 +321,20 @@ func TestOpenPushedFileRefused(t *testing.T) {
 		// Proves SPEC §10: an unknown member of a pushed file is refused.
 		{"unknown member", []byte(strings.Replace(good, `,"grants"`, `,"extra":1,"grants"`, 1)), ErrSpelling},
 		// Proves SPEC §10: grants null in a pushed file is refused as a spelling.
-		{"grants null", []byte(`{"format":3,"statement":` + string(f.stmt) + `,"grants":null}`), ErrSpelling},
-		{"grants missing", []byte(`{"format":3,"statement":` + string(f.stmt) + `}`), ErrSpelling},
-		{"statement missing", []byte(`{"format":3,"grants":[]}`), ErrSpelling},
+		{"grants null", []byte(`{"format":4,"statement":` + string(f.stmt) + `,"grants":null}`), ErrSpelling},
+		{"grants missing", []byte(`{"format":4,"statement":` + string(f.stmt) + `}`), ErrSpelling},
+		{"statement missing", []byte(`{"format":4,"grants":[]}`), ErrSpelling},
 		// Proves SPEC §10: members of a pushed file in another order are refused.
-		{"swapped members", []byte(`{"statement":` + string(f.stmt) + `,"format":3,"grants":[]}`), ErrSpelling},
-		{"repeated member", []byte(`{"format":3,"format":3,"statement":` + string(f.stmt) + `,"grants":[]}`), ErrSpelling},
+		{"swapped members", []byte(`{"statement":` + string(f.stmt) + `,"format":4,"grants":[]}`), ErrSpelling},
+		{"repeated member", []byte(`{"format":4,"format":4,"statement":` + string(f.stmt) + `,"grants":[]}`), ErrSpelling},
 		// Proves SPEC §10: a pushed file of a format newer than this program reads is refused with ErrFormat.
-		{"format 4", []byte(strings.Replace(good, `"format":3`, `"format":4`, 1)), ErrFormat},
+		{"format 5", []byte(strings.Replace(good, `"format":4`, `"format":5`, 1)), ErrFormat},
+		{"format 3", []byte(strings.Replace(good, `"format":4`, `"format":3`, 1)), ErrFormat},
 		// Proves SPEC §6 ("Proposed for phase N"): a pushed file of a format before 3 is refused with ErrFormat.
-		{"format 2", []byte(strings.Replace(good, `"format":3`, `"format":2`, 1)), ErrFormat},
-		{"format 1", []byte(strings.Replace(good, `"format":3`, `"format":1`, 1)), ErrFormat},
-		{"format 0", []byte(strings.Replace(good, `"format":3`, `"format":0`, 1)), ErrFormat},
-		{"format 3.0", []byte(strings.Replace(good, `"format":3`, `"format":3.0`, 1)), ErrSpelling},
+		{"format 2", []byte(strings.Replace(good, `"format":4`, `"format":2`, 1)), ErrFormat},
+		{"format 1", []byte(strings.Replace(good, `"format":4`, `"format":1`, 1)), ErrFormat},
+		{"format 0", []byte(strings.Replace(good, `"format":4`, `"format":0`, 1)), ErrFormat},
+		{"format 4.0", []byte(strings.Replace(good, `"format":4`, `"format":4.0`, 1)), ErrSpelling},
 		{"second value", []byte(good + good), ErrSpelling},
 		{"empty", nil, ErrSpelling},
 		{"null", []byte("null"), ErrSpelling},

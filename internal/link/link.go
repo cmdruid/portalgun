@@ -207,11 +207,11 @@ func wholeSeconds(d, max time.Duration) bool {
 	return d > 0 && d <= max && d%time.Second == 0
 }
 
-// Place is where a link name led when a session was made: its entry's mode
+// Place is where a link name led when a session was made: its entry's access
 // and destination (exactly one of Port and Socket). A session lives only
 // while its name leads to the same place.
 type Place struct {
-	Mode   grant.Mode
+	Access grant.Access
 	Port   int
 	Socket string
 }

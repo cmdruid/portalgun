@@ -112,7 +112,7 @@ type Counts struct {
 //   - LastRefusal, if present: What is "grant" or "statement"; Serial not
 //     negative; Reason from 1 to 100 bytes of printable ASCII; Time at
 //     least 1.
-//   - Links not nil, at most MaxCredentials, ascending by ID with no ID
+//   - Links not nil, at most MaxLinks, ascending by ID with no ID
 //     twice; each ID 32 lower-case hex digits, Used from 0 to MaxLinkUses
 //     and Sessions from 0 to MaxSessionsPerName. LinksFrom not negative.
 //   - Served not nil, at most MaxServed, in ascending order of Name with no

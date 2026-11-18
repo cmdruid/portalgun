@@ -54,7 +54,7 @@ func TestInformationalAndTrailersOfALinkName(t *testing.T) {
 	t.Cleanup(svc.Close)
 	f := startFixture(t, fixtureOpts{config: func(c *Config) { c.OwnUID = selfUID }})
 	port := servicePort(t, svc)
-	f.sendGrant(static(linkHost, grant.ModeLink, port), static(openHost, grant.ModeOpen, port))
+	f.sendGrant(static(linkHost, grant.AccessRestricted, port), static(openHost, grant.AccessOpen, port))
 	f.waitServing(linkHost, openHost)
 	_, token := f.makeLink(t, linkHost, link.DefaultOptions())
 	cookie := f.confirm(t, linkHost, token)

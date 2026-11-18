@@ -81,7 +81,9 @@ func TestReportValidateRefusals(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase N"): a report in a format other than 3 is refused.
 		{"format 1", func(r *Report) { r.Format = 1 }, true, ""},
 		{"format 2", func(r *Report) { r.Format = 2 }, true, ""},
-		{"format 4", func(r *Report) { r.Format = 4 }, true, ""},
+		{"format 5", func(r *Report) { r.Format = 5 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase O"): format 3, which the build before was written in, is another version and is refused.
+		{"format 3", func(r *Report) { r.Format = 3 }, true, ""},
 		// Proves SPEC §10: the machine key is Ed25519, not P-256.
 		{"key p256", func(r *Report) { r.PortalKey = newAdmin(t).Public().String() }, false, ruleKey},
 		// Proves SPEC §10: time is at least 1.
@@ -167,7 +169,7 @@ func TestReportValidateRefusals(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase N"): a report holds at most 300 links.
 		{"301 links", func(r *Report) {
 			r.Links = nil
-			for i := range MaxCredentials + 1 {
+			for i := range MaxLinks + 1 {
 				r.Links = append(r.Links, LinkUse{ID: hexID(i)})
 			}
 		}, false, ruleLinksReported},

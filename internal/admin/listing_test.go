@@ -13,7 +13,7 @@ func TestListShowsCounts(t *testing.T) {
 	f.must(0, "key", "new", "k.example.test")
 	f.must(0, "key", "new", "k.example.test")
 	f.must(0, "link", "new", "l.example.test")
-	want := "k.example.test b1 port:8081 key GET,POST:/api/v1 1048576 active - keys 2 links 0\n" +
+	want := "k.example.test b1 port:8081 link+key GET,POST:/api/v1 1048576 active - keys 2 links 0\n" +
 		"l.example.test b1 port:8082 link - - active - keys 0 links 1\n"
 	if got := f.must(0, "list").out; got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)

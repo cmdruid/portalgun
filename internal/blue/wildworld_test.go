@@ -28,7 +28,7 @@ func wildGrant(fixedPort int) *grant.Grant {
 		Wildcard: "hive",
 		Entries: []grant.Entry{
 			fixedEntry(fixedOpen, fixedPort),
-			{Kind: grant.KindFixed, Name: fixedLink, Mode: grant.ModeLink, Port: fixedPort},
+			{Kind: grant.KindFixed, Name: fixedLink, Access: grant.AccessRestricted, Port: fixedPort},
 		},
 	}
 }

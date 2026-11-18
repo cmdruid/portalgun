@@ -45,7 +45,7 @@ type linkMade struct {
 }
 
 // mintKey makes a key as the admin does: its secret and its listing.
-func mintKey(t testing.TB, expires int64, payload string) (grant.Key, string) {
+func mintKey(t testing.TB, expires int64) (grant.Key, string) {
 	t.Helper()
 	sec, err := key.NewSecret(rand.Reader)
 	if err != nil {
@@ -55,7 +55,7 @@ func mintKey(t testing.TB, expires int64, payload string) (grant.Key, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return grant.Key{ID: id, Hash: sec.Hash().Text(), Expires: expires, Payload: payload}, sec.Reveal()
+	return grant.Key{ID: id, Hash: sec.Hash().Text(), Expires: expires, Minted: true}, sec.Reveal()
 }
 
 // mintLink makes a link as the admin does, first listed by the grant of
@@ -88,10 +88,10 @@ func (c *fixtureCreds) withCreds(entries []grant.Entry) []grant.Entry {
 	out := append([]grant.Entry(nil), entries...)
 	for i := range out {
 		e := &out[i]
-		if e.Mode.HasKey() && e.Keys == nil && len(c.keys[e.Name]) > 0 {
+		if waysOf(e).HasKey() && e.Keys == nil && len(c.keys[e.Name]) > 0 {
 			e.Keys = slices.Clone(c.keys[e.Name])
 		}
-		if e.Mode.HasLink() && e.Links == nil && len(c.links[e.Name]) > 0 {
+		if waysOf(e).HasLink() && e.Links == nil && len(c.links[e.Name]) > 0 {
 			e.Links = slices.Clone(c.links[e.Name])
 		}
 	}
@@ -147,15 +147,15 @@ func (f *fixture) makeLink(t *testing.T, host string, o link.Options) (linkMade,
 	return linkMade{ID: l.ID, URL: "https://" + host + link.Path + "?t=" + tok, Expires: time.Unix(l.Expires, 0)}, tok
 }
 
-// makeKey makes a key of host living ttl (0 for no expiry) with payload,
-// lists it in a new grant and waits until blue has taken it up.
-func (f *fixture) makeKey(t *testing.T, host string, ttl time.Duration, payload string) keyMade {
+// makeKey makes a key of host living ttl (0 for no expiry), lists it in a
+// new grant and waits until blue has taken it up.
+func (f *fixture) makeKey(t *testing.T, host string, ttl time.Duration) keyMade {
 	t.Helper()
 	var expires int64
 	if ttl > 0 {
 		expires = f.blueTime().Add(ttl).Unix()
 	}
-	k, sec := mintKey(t, expires, payload)
+	k, sec := mintKey(t, expires)
 	f.creds.mu.Lock()
 	if f.creds.keys == nil {
 		f.creds.keys = map[string][]grant.Key{}

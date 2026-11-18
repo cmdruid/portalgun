@@ -104,7 +104,9 @@ func (f *file) lookup(n names.Name) (signed.PublicKey, *portalGrant, bool) {
 }
 
 // takesKey reports whether n is a static or fixed name, in a grant in force,
-// whose entry's mode has a key (K-80). It reads the file under mu, as the
+// that takes a key in the path (K-80): until bearer keys replace path keys
+// (SPEC §6, "Proposed for phase O", O-7; step O2), a restricted entry with a
+// route, as blue's ways in have it. It reads the file under mu, as the
 // port-443 path does, through file.lookup.
 func (s *state) takesKey(n names.Name) bool {
 	s.mu.Lock()
@@ -123,7 +125,7 @@ func (f *file) takesKey(n names.Name) bool {
 		return false
 	}
 	e, ok := pg.grant.Lookup(n)
-	return ok && e.Mode.HasKey()
+	return ok && e.Access.Restricted() && e.Route != nil
 }
 
 func newState(cfg Config) (*state, error) {

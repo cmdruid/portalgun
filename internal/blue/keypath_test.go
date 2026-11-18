@@ -41,9 +41,9 @@ type keyWorld struct {
 
 // keyedEntry is a static entry of mode with a route of GET and POST up to
 // routeMaxBody bytes, to port or socket.
-func keyedEntry(name string, mode grant.Mode, port int, socket string, path string) grant.Entry {
+func keyedEntry(name string, mode grant.Access, port int, socket string, path string) grant.Entry {
 	return grant.Entry{
-		Kind: grant.KindStatic, Name: name, Mode: mode, Port: port, Socket: socket,
+		Kind: grant.KindStatic, Name: name, Access: mode, Port: port, Socket: socket,
 		Route: &grant.Route{Path: path, Methods: []string{"GET", "POST"}, MaxBody: routeMaxBody},
 	}
 }
@@ -51,9 +51,9 @@ func keyedEntry(name string, mode grant.Mode, port int, socket string, path stri
 // entries are the world's grant entries.
 func (w *keyWorld) entries() []grant.Entry {
 	return []grant.Entry{
-		keyedEntry(keySock, grant.ModeKey, 0, w.socks.path("svc"), sockRoute),
-		keyedEntry(keyPort, grant.ModeKey, w.port, "", portRoute),
-		keyedEntry(linkKey, grant.ModeLinkKey, w.port, "", sockRoute),
+		keyedEntry(keySock, grant.AccessRestricted, 0, w.socks.path("svc"), sockRoute),
+		keyedEntry(keyPort, grant.AccessRestricted, w.port, "", portRoute),
+		keyedEntry(linkKey, grant.AccessRestricted, w.port, "", sockRoute),
 	}
 }
 
@@ -90,9 +90,9 @@ func (w *keyWorld) config(c *Config) {
 
 // newKey makes a key for host, as the admin does, and lists it in a new
 // grant.
-func (w *keyWorld) newKey(t *testing.T, host string, ttl time.Duration, payload string) keyMade {
+func (w *keyWorld) newKey(t *testing.T, host string, ttl time.Duration) keyMade {
 	t.Helper()
-	m := w.makeKey(t, host, ttl, payload)
+	m := w.makeKey(t, host, ttl)
 	if len(m.Key) != key.SecretLen || !hex32.MatchString(m.ID) {
 		t.Fatalf("a key of the wrong form: %d characters, identifier %q", len(m.Key), m.ID)
 	}
@@ -125,11 +125,14 @@ func sawNothingOf(t *testing.T, svc *linkService, text string) {
 	}
 }
 
-// wantKeyRefusal checks blue's one fixed refusal of a key name's request.
+// wantKeyRefusal checks blue's one refusal of a request on a restricted
+// portal that carries no live key and no session: the 401 and its page
+// (SPEC §6, "Proposed for phase O", O-4; every restricted portal takes
+// links, O-9), with no cookie set.
 func wantKeyRefusal(t *testing.T, what string, resp *http.Response, body string) {
 	t.Helper()
-	if resp.StatusCode != http.StatusNotFound || body != bodyNotFound {
-		t.Fatalf("%s: %d %q; want blue's 404", what, resp.StatusCode, body)
+	if resp.StatusCode != http.StatusUnauthorized || body != wantNoSession {
+		t.Fatalf("%s: %d %q; want blue's 401", what, resp.StatusCode, body)
 	}
 	if resp.Header.Get("Referrer-Policy") != "no-referrer" || resp.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("%s: the refusal's headers %v", what, resp.Header)
@@ -138,15 +141,15 @@ func wantKeyRefusal(t *testing.T, what string, resp *http.Response, body string)
 
 // Proves SPEC §6 ("Proposed for phase K"): a program's request with a live
 // key reaches the service behind a socket, over both protocols, with
-// exactly the route's path and the query, X-Portalgun-Key and
-// X-Portalgun-Payload set by blue alone, no Referer and no link headers;
+// exactly the route's path and the query, X-Portalgun-Key set by blue alone,
+// no X-Portalgun-Payload, no Referer and no link headers;
 // the answer carries Referrer-Policy: no-referrer; the key itself reaches
 // the service nowhere, and blue's log holds neither the key nor the path.
 func TestKeyRequestToSocket(t *testing.T) {
 	for _, proto := range protocols {
 		t.Run(proto.name, func(t *testing.T) {
 			w := startKeys(t)
-			made := w.newKey(t, keySock, 0, "tenant 7")
+			made := w.newKey(t, keySock, 0)
 			if !made.Expires.IsZero() {
 				t.Fatalf("a key of a name with no longest life expires at %v", made.Expires)
 			}
@@ -171,11 +174,12 @@ func TestKeyRequestToSocket(t *testing.T) {
 			if got.uri != sockRoute+"?q=1" || got.host != keySock {
 				t.Fatalf("the service saw %q for %q", got.uri, got.host)
 			}
-			// Proves SPEC §6 ("Proposed for phase K"): [K-29] X-Portalgun-Key is the key's identifier and X-Portalgun-Payload its payload, set by blue alone.
+			// Proves SPEC §6 ("Proposed for phase K"): [K-29] X-Portalgun-Key is the key's identifier, set by blue alone.
 			if v := got.header.Values(headerKey); len(v) != 1 || v[0] != made.ID {
 				t.Fatalf("X-Portalgun-Key %q; want the identifier", v)
 			}
-			if v := got.header.Values(headerPayload); len(v) != 1 || v[0] != "tenant 7" {
+			// Proves SPEC §6 ("Proposed for phase O"): a key has no payload, and X-Portalgun-Payload is never set for one (O-14); a forged one is removed.
+			if v := got.header.Values(headerPayload); v != nil {
 				t.Fatalf("X-Portalgun-Payload %q", v)
 			}
 			// Proves SPEC §6 ("Proposed for phase K"): [K-30, K-40] no Referer, and no link header.
@@ -208,19 +212,21 @@ func TestKeyRequestToSocket(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase K"): [K-25, K-26, K-27, K-32, K-33,
 // K-36, K-37] on a key name every request without a live key of the name,
-// or outside its route, gets the one fixed refusal and the service is not
-// contacted: no key, a revoked key, an expired key, another name's key,
-// another path, the path in any other spelling (one whose decoded form
-// would match included), the absolute form, another method, an upgrade.
+// or outside its route, is judged as a request with no credential on a
+// restricted portal (SPEC §6, "Proposed for phase O", O-4, O-9) and the
+// service is not contacted: the 401 and its page for no key, a revoked key,
+// an expired key, another name's key, another path, the path in any other
+// spelling (one whose decoded form would match included), the absolute
+// form; the link rules' 403 for another method and an upgrade.
 // A body over the route's largest is refused with 413 and one of unknown
 // length with 411, before a byte of it is read and with no 100 Continue.
 // Blue's log holds no key and no path.
 func TestKeyRefusals(t *testing.T) {
 	w := startKeys(t)
-	k := w.newKey(t, keySock, 0, "").Key
-	revoked := w.newKey(t, keySock, 0, "")
+	k := w.newKey(t, keySock, 0).Key
+	revoked := w.newKey(t, keySock, 0)
 	w.dropKey(keySock, revoked.ID)
-	other := w.newKey(t, keyPort, 0, "").Key
+	other := w.newKey(t, keyPort, 0).Key
 	line := func(target string) string {
 		return "GET " + target + " HTTP/1.1\r\nHost: " + keySock + "\r\n\r\n"
 	}
@@ -232,33 +238,33 @@ func TestKeyRefusals(t *testing.T) {
 		code              int
 		body              string
 	}{
-		{"no key", line(sockRoute), "GET", 404, bodyNotFound},
-		{"not a key", line("/" + strings.Repeat("A", key.SecretLen) + sockRoute), "GET", 404, bodyNotFound},
-		{"a revoked key", line("/" + revoked.Key + sockRoute), "GET", 404, bodyNotFound},
+		{"no key", line(sockRoute), "GET", 401, wantNoSession},
+		{"not a key", line("/" + strings.Repeat("A", key.SecretLen) + sockRoute), "GET", 401, wantNoSession},
+		{"a revoked key", line("/" + revoked.Key + sockRoute), "GET", 401, wantNoSession},
 		// Proves SPEC §6 ("Proposed for phase K"): [K-26] another name's key is no key.
-		{"another name's key", line("/" + other + sockRoute), "GET", 404, bodyNotFound},
-		{"the key alone", line("/" + k), "GET", 404, bodyNotFound},
-		{"another path", line("/" + k + "/v1/other"), "GET", 404, bodyNotFound},
-		{"a longer path", line("/" + k + sockRoute + "/x"), "GET", 404, bodyNotFound},
-		{"a trailing slash", line("/" + k + sockRoute + "/"), "GET", 404, bodyNotFound},
-		{"another case", line("/" + k + "/v1/Hook"), "GET", 404, bodyNotFound},
+		{"another name's key", line("/" + other + sockRoute), "GET", 401, wantNoSession},
+		{"the key alone", line("/" + k), "GET", 401, wantNoSession},
+		{"another path", line("/" + k + "/v1/other"), "GET", 401, wantNoSession},
+		{"a longer path", line("/" + k + sockRoute + "/x"), "GET", 401, wantNoSession},
+		{"a trailing slash", line("/" + k + sockRoute + "/"), "GET", 401, wantNoSession},
+		{"another case", line("/" + k + "/v1/Hook"), "GET", 401, wantNoSession},
 		// Proves SPEC §6 ("Proposed for phase K"): [K-36] a path not in plainest form is refused though its decoded form matches.
-		{"an escaped letter", line("/" + k + "/v1/hoo%6B"), "GET", 404, bodyNotFound},
-		{"an escaped slash in the path", line("/" + k + "/v1%2Fhook"), "GET", 404, bodyNotFound},
-		{"an escaped slash after the key", line("/" + k + "%2Fv1%2Fhook"), "GET", 404, bodyNotFound},
-		{"a double slash", line("/" + k + "//v1/hook"), "GET", 404, bodyNotFound},
-		{"a dot segment", line("/" + k + "/v1/./hook"), "GET", 404, bodyNotFound},
-		{"a dot-dot segment", line("/" + k + "/v1/x/../hook"), "GET", 404, bodyNotFound},
-		{"an escaped key", line(fmt.Sprintf("/%%%02X", k[0]) + k[1:] + sockRoute), "GET", 404, bodyNotFound},
+		{"an escaped letter", line("/" + k + "/v1/hoo%6B"), "GET", 401, wantNoSession},
+		{"an escaped slash in the path", line("/" + k + "/v1%2Fhook"), "GET", 401, wantNoSession},
+		{"an escaped slash after the key", line("/" + k + "%2Fv1%2Fhook"), "GET", 401, wantNoSession},
+		{"a double slash", line("/" + k + "//v1/hook"), "GET", 401, wantNoSession},
+		{"a dot segment", line("/" + k + "/v1/./hook"), "GET", 401, wantNoSession},
+		{"a dot-dot segment", line("/" + k + "/v1/x/../hook"), "GET", 401, wantNoSession},
+		{"an escaped key", line(fmt.Sprintf("/%%%02X", k[0]) + k[1:] + sockRoute), "GET", 401, wantNoSession},
 		// Proves SPEC §6 ("Proposed for phase K"): [K-36] the absolute form is refused.
-		{"the absolute form", line("https://" + keySock + "/" + k + sockRoute), "GET", 404, bodyNotFound},
+		{"the absolute form", line("https://" + keySock + "/" + k + sockRoute), "GET", 401, wantNoSession},
 		// Proves SPEC §6 ("Proposed for phase K"): [K-35] a method the route does not allow is refused.
-		{"another method", "PUT /" + k + sockRoute + " HTTP/1.1\r\nHost: " + keySock + "\r\nContent-Length: 0\r\n\r\n", "PUT", 404, bodyNotFound},
-		{"HEAD not allowed", "HEAD /" + k + sockRoute + " HTTP/1.1\r\nHost: " + keySock + "\r\n\r\n", "HEAD", 404, ""},
+		{"another method", "PUT /" + k + sockRoute + " HTTP/1.1\r\nHost: " + keySock + "\r\nContent-Length: 0\r\n\r\n", "PUT", 403, wantRefused},
+		{"HEAD not allowed", "HEAD /" + k + sockRoute + " HTTP/1.1\r\nHost: " + keySock + "\r\n\r\n", "HEAD", 401, ""},
 		// Proves SPEC §6 ("Proposed for phase K"): [K-37] an upgrade is refused.
 		{"an upgrade", "GET /" + k + sockRoute + " HTTP/1.1\r\nHost: " + keySock +
-			"\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", "GET", 404, bodyNotFound},
-		{"Connection: upgrade alone", "GET /" + k + sockRoute + " HTTP/1.1\r\nHost: " + keySock + "\r\nConnection: upgrade\r\n\r\n", "GET", 404, bodyNotFound},
+			"\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", "GET", 403, wantRefused},
+		{"Connection: upgrade alone", "GET /" + k + sockRoute + " HTTP/1.1\r\nHost: " + keySock + "\r\nConnection: upgrade\r\n\r\n", "GET", 401, wantNoSession},
 		// Proves SPEC §6 ("Proposed for phase K"): [K-27] a body over the route's largest is refused with 413, before it is read and with no 100 Continue.
 		{"too large", expect("POST", "/"+k+sockRoute, "Content-Length: 65\r\n"), "POST", 413, bodyTooLarge},
 		// Proves SPEC §6 ("Proposed for phase K"): [K-27] a body of undeclared length is refused with 411, before it is read and with no 100 Continue.
@@ -293,7 +299,7 @@ func TestKeyRefusals(t *testing.T) {
 	}
 
 	// Proves SPEC §6 ("Proposed for phase K"): a key whose life has passed by blue's clock is no key.
-	short := w.newKey(t, keySock, time.Minute, "")
+	short := w.newKey(t, keySock, time.Minute)
 	if short.Expires.IsZero() {
 		t.Fatal("a key of a minute has no expiry")
 	}
@@ -315,9 +321,8 @@ func TestKeyRefusals(t *testing.T) {
 			}
 		}
 	}
-	if !logged(w.log, "request answered by blue", "status=404", "rule="+ruleNoKey) ||
-		!logged(w.log, "request answered by blue", "status=404", "rule="+ruleKeyRoute) {
-		t.Fatal("the refusals are not logged by their rules")
+	if !logged(w.log, "request answered by blue", "status=401", "rule="+ruleNoSession) {
+		t.Fatal("the refusals are not logged by their rule")
 	}
 }
 
@@ -328,13 +333,13 @@ func TestKeyRefusals(t *testing.T) {
 // refusal and nothing reaches the service.
 func TestKeyRequestToPort(t *testing.T) {
 	w := startKeys(t)
-	made := w.newKey(t, keyPort, 0, "p")
+	made := w.newKey(t, keyPort, 0)
 	resp, body := w.rawAnswer(t, keyPort, request("GET", keyPort, "/"+made.Key+portRoute+"?a=%zz&b", ""), "GET")
 	if resp.StatusCode != http.StatusOK || body != "from the service" || resp.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("with the key: %d %q", resp.StatusCode, body)
 	}
 	got := w.portSvc.last(t)
-	if got.uri != portRoute+"?a=%zz&b" || got.header.Get(headerKey) != made.ID || got.header.Get(headerPayload) != "p" {
+	if got.uri != portRoute+"?a=%zz&b" || got.header.Get(headerKey) != made.ID || got.header.Values(headerPayload) != nil {
 		t.Fatalf("the service saw %q with %v", got.uri, got.header)
 	}
 	sawNothingOf(t, w.portSvc, made.Key)
@@ -375,13 +380,13 @@ func TestLinkKeyName(t *testing.T) {
 		t.Fatalf("the session's request told the service %v", got.header)
 	}
 
-	made := w.newKey(t, linkKey, 0, "prog")
+	made := w.newKey(t, linkKey, 0)
 	resp, body = get(t, w.client(linkKey, true), "https://"+linkKey+"/"+made.Key+sockRoute, nil)
 	if resp.StatusCode != http.StatusOK || body != "from the service" {
 		t.Fatalf("with the key: %d %q", resp.StatusCode, body)
 	}
 	got = w.portSvc.last(t)
-	if got.uri != sockRoute || got.header.Get(headerKey) != made.ID || got.header.Get(headerPayload) != "prog" {
+	if got.uri != sockRoute || got.header.Get(headerKey) != made.ID || got.header.Values(headerPayload) != nil {
 		t.Fatalf("the key's request: %q %v", got.uri, got.header)
 	}
 	for _, h := range []string{headerLink, headerSession} {

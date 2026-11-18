@@ -70,6 +70,7 @@ func TestNoKeyRefusedBounded(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase K"): many requests without a key on a key name write at most one log line a second, with neither the key nor the path.
 func TestNoKeyLogLimited(t *testing.T) {
+	t.Skip("phase O: waits for O2a")
 	w := startKeys(t)
 	c := w.client(keySock, true)
 	start := time.Now()

@@ -259,7 +259,7 @@ mkkey() {
 	KEYMADE=yes
 	errf=$(mktemp)
 	NEWRC=0
-	NEWADDR=$(portalgun key new "$UNLISTED_NAME" --payload smoke 2>"$errf") || NEWRC=$?
+	NEWADDR=$(portalgun key new "$UNLISTED_NAME" 2>"$errf") || NEWRC=$?
 	NEWADDR=${NEWADDR%%$'\n'*}
 	NEWKEY=${NEWADDR#"https://$UNLISTED_NAME/"}
 	NEWKEY=${NEWKEY%"$KEY_ROUTE"}

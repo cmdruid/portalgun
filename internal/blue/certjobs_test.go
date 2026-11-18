@@ -270,7 +270,7 @@ func (r *magicRig) sendGrant(ss ...string) {
 	r.grant++
 	var es []grant.Entry
 	for _, s := range ss {
-		es = append(es, static(s, grant.ModeOpen, 8080))
+		es = append(es, static(s, grant.AccessOpen, 8080))
 	}
 	if !r.p.applyGrant(grantFor(r.t, r.admin, r.p.pub.Portal, r.grant, es, nil), r.m) {
 		r.t.Fatal("grant not accepted")

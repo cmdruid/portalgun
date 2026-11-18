@@ -18,10 +18,10 @@ func issuerGrant(t testing.TB) *Grant {
 	g := validGrant(t)
 	g.WildcardIssuer = issuerURI
 	g.Entries = []Entry{
-		{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Mode: ModeKey, Port: 8080,
+		{Kind: KindFixed, Name: doorLabel1 + ".w.example.test", Access: AccessRestricted, Port: 8080,
 			Route: &Route{Path: "/", Methods: []string{"POST"}}, Unlisted: true},
-		{Kind: KindStatic, Name: "app.example.test", Mode: ModeOpen, Port: 3000},
-		{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Mode: ModeKey, Port: 8081,
+		{Kind: KindStatic, Name: "app.example.test", Access: AccessOpen, Port: 3000},
+		{Kind: KindFixed, Name: doorLabel2 + ".w.example.test", Access: AccessRestricted, Port: 8081,
 			Route: &Route{Path: "/", Methods: []string{"POST"}}, Unlisted: true},
 	}
 	return g
@@ -74,7 +74,7 @@ func TestGrantIssuerRefusals(t *testing.T) {
 		{"issuer too long", func(g *Grant) { g.WildcardIssuer = "https://" + strings.Repeat("a", 501) }, false, ruleIssuerForm},
 		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds unlisted portals only (a fixed name that is not a door).
 		{"issuer with plain fixed entry", func(g *Grant) {
-			g.Entries[0] = Entry{Kind: KindFixed, Name: "a.w.example.test", Mode: ModeOpen, Port: 8082}
+			g.Entries[0] = Entry{Kind: KindFixed, Name: "a.w.example.test", Access: AccessOpen, Port: 8082}
 		}, false, ruleIssuerDoorsOnly},
 		// Proves SPEC §6 ("The consumer's certificate"): a wildcard with an issuer of its own holds unlisted portals only (a door-shaped name without the door flag).
 		{"issuer with door name not flagged", func(g *Grant) { g.Entries[2].Unlisted = false }, false, ruleIssuerDoorsOnly},

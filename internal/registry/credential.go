@@ -3,6 +3,7 @@ package registry
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -12,16 +13,17 @@ import (
 type CredentialKind string
 
 const (
-	// CredentialKey is a key: a program's way in to a portal whose access has
-	// key.
+	// CredentialKey is a key: a program's way in to a restricted portal, sent
+	// as a bearer token.
 	CredentialKey CredentialKind = "key"
-	// CredentialLink is a magic link to a portal whose access has link.
+	// CredentialLink is a magic link to a restricted portal.
 	CredentialLink CredentialKind = "link"
 )
 
-// Credential is a key or a link of a portal, as the admin made it (SPEC §6,
-// "Proposed for phase N"). The registry holds its tagged hash, never its
-// secret: the secret is shown once, when it is made, and kept nowhere.
+// Credential is a key or a link of a portal, as the admin made or was given
+// it (SPEC §6, "Proposed for phase O"). The registry holds its tagged hash,
+// never its secret: a secret portalgun made is shown once, when it is made,
+// and kept nowhere.
 type Credential struct {
 	// ID is 16 random bytes as 32 lower-case hex digits, unique in the
 	// registry.
@@ -36,7 +38,8 @@ type Credential struct {
 	Made int64
 	// Expires is when it ends, Unix seconds; 0 for a key that has no end.
 	Expires int64
-	// Payload is told to the service with every request (grant.ValidPayload).
+	// Payload is a link's, told to the service with every request of its
+	// sessions (grant.ValidPayload); a key has none (O-14).
 	Payload string
 	// Since is, for a link, the serial of the first grant that listed it; 0
 	// until a grant has. Always 0 for a key.
@@ -44,21 +47,38 @@ type Credential struct {
 	// Uses, Session and Idle are a link's (grant.Link); 0 for a key.
 	Uses          int
 	Session, Idle int64
+	// Minted is true for a key portalgun made (key new) and false for one
+	// the application made (key add); always false for a link (O-6).
+	Minted bool
 }
+
+// KeyTaken is the refusal of a key whose hash the registry holds already
+// (SPEC §6, "Proposed for phase O", O-12). It names the identifier the key
+// has and its portal, from the registry, which is the admin's own; its text
+// is fixed and holds neither. It wraps ErrExists.
+type KeyTaken struct {
+	ID   string // the identifier of the key registered
+	Name string // its portal
+}
+
+func (e *KeyTaken) Error() string { return ErrExists.Error() + ": this key is registered" }
+
+// Unwrap makes a KeyTaken an ErrExists.
+func (e *KeyTaken) Unwrap() error { return ErrExists }
 
 // The rules of a credential's own values (CheckCredential).
 const (
 	ruleCredID      = "a credential's identifier is 32 lower-case hex digits"
 	ruleCredHash    = "a credential's hash is base64url of 32 bytes"
 	ruleCredKind    = "a credential is a key or a link"
-	ruleCredPayload = "a payload is at most 128 bytes of printable ASCII, not beginning or ending with a space"
-	ruleCredKey     = "a key has an expiry of 0 or after it was made, and no uses, session, idle or since"
-	ruleCredLink    = "a link expires after it was made and at most seven days after, has 1 to 10 uses, a session of up to seven days and an idle time up to its session, and since 0"
-	ruleCredAccess  = "a key is made for a portal whose access has key, and a link for one whose access has link"
+	ruleCredPayload = "a link's payload is at most 128 bytes of printable ASCII, not beginning or ending with a space"
+	ruleCredKey     = "a key has an expiry of 0 or after it was made, and no payload, uses, session, idle or since"
+	ruleCredLink    = "a link expires after it was made and at most seven days after, has 1 to 10 uses, a session of up to seven days and an idle time up to its session, since 0, and is not minted"
+	ruleCredAccess  = "a key or a link is made for a restricted portal"
 	ruleCredActive  = "a key or a link is made for an active portal"
-	ruleCredKeys    = "a portal holds at most 16 keys"
+	ruleCredKeys    = "a machine holds at most 2000 keys"
 	ruleCredLinks   = "a portal holds at most 16 links"
-	ruleCredPool    = "a machine holds at most 300 keys and links"
+	ruleCredPool    = "a machine holds at most 300 links"
 )
 
 func lowerHex32(s string) bool {
@@ -75,12 +95,12 @@ func lowerHex32(s string) bool {
 
 // CheckCredential applies the rules of a new credential's own values: an
 // identifier of 32 lower-case hex digits; a hash that is base64url of 32
-// bytes in its one spelling; a time made above zero; a payload by
-// grant.ValidPayload; a key with Expires 0 or after Made and no link field;
-// a link with Expires after Made and at most grant.CredentialWindow after
-// it, Uses 1 to grant.MaxLinkUses, Session 1 to grant.MaxLinkSession, Idle 1
-// to Session, and Since 0. It returns nil or ErrInvalid wrapped with a fixed
-// text, never any part of c. It is pure.
+// bytes in its one spelling; a time made above zero; a key with Expires 0
+// or after Made, no payload and no link field; a link with a payload by
+// grant.ValidPayload, Expires after Made and at most grant.CredentialWindow
+// after it, Uses 1 to grant.MaxLinkUses, Session 1 to grant.MaxLinkSession,
+// Idle 1 to Session, Since 0 and Minted false. It returns nil or ErrInvalid
+// wrapped with a fixed text, never any part of c. It is pure.
 func CheckCredential(c Credential) error {
 	if !lowerHex32(c.ID) {
 		return invalid(ruleCredID)
@@ -91,19 +111,19 @@ func CheckCredential(c Credential) error {
 	if err := checkTime(c.Made); err != nil {
 		return err
 	}
-	if !grant.ValidPayload(c.Payload) {
-		return invalid(ruleCredPayload)
-	}
 	switch c.Kind {
 	case CredentialKey:
-		if c.Expires != 0 && c.Expires <= c.Made || c.Uses != 0 || c.Session != 0 || c.Idle != 0 || c.Since != 0 {
+		if c.Expires != 0 && c.Expires <= c.Made || c.Payload != "" || c.Uses != 0 || c.Session != 0 || c.Idle != 0 || c.Since != 0 {
 			return invalid(ruleCredKey)
 		}
 	case CredentialLink:
+		if !grant.ValidPayload(c.Payload) {
+			return invalid(ruleCredPayload)
+		}
 		if c.Expires <= c.Made || c.Expires-c.Made > grant.CredentialWindow ||
 			c.Uses < 1 || c.Uses > grant.MaxLinkUses ||
 			c.Session < 1 || c.Session > grant.MaxLinkSession ||
-			c.Idle < 1 || c.Idle > c.Session || c.Since != 0 {
+			c.Idle < 1 || c.Idle > c.Session || c.Since != 0 || c.Minted {
 			return invalid(ruleCredLink)
 		}
 	default:
@@ -112,13 +132,14 @@ func CheckCredential(c Credential) error {
 	return nil
 }
 
-const credCols = `id, name, kind, hash, made, expires, payload, since, uses, session, idle`
+const credCols = `id, name, kind, hash, made, expires, payload, since, uses, session, idle, minted`
 
 func scanCredential(s scanner) (Credential, error) {
 	var c Credential
 	var kind string
-	err := s.Scan(&c.ID, &c.Name, &kind, &c.Hash, &c.Made, &c.Expires, &c.Payload, &c.Since, &c.Uses, &c.Session, &c.Idle)
-	c.Kind = CredentialKind(kind)
+	var minted int
+	err := s.Scan(&c.ID, &c.Name, &kind, &c.Hash, &c.Made, &c.Expires, &c.Payload, &c.Since, &c.Uses, &c.Session, &c.Idle, &minted)
+	c.Kind, c.Minted = CredentialKind(kind), minted != 0
 	return c, err
 }
 
@@ -126,12 +147,14 @@ func scanCredential(s scanner) (Credential, error) {
 // portal's red becomes pending.
 //
 // Refused, with nothing changed: ErrInvalid for values CheckCredential
-// refuses, a portal that is not active, a key of a portal whose access has
-// no key or a link of one whose access has no link, a portal that holds
-// grant.MaxKeysPerPortal keys (or grant.MaxLinksPerPortal links) already,
-// and a machine whose portals hold grant.MaxCredentials keys and links
-// already; ErrNotFound if the portal is not registered; ErrExists if the
-// identifier or the hash is registered.
+// refuses, a portal that is not active, a portal that is not restricted
+// (O-9), a key when the machine's portals hold grant.MaxKeys keys already,
+// a link when the portal holds grant.MaxLinksPerPortal links or the
+// machine's portals grant.MaxLinks links already (keys and links counted
+// apart, O-11); ErrNotFound if the portal is not registered; a *KeyTaken,
+// which is ErrExists, naming the key registered, if c is a key whose hash
+// is a key's already (O-12); ErrExists if the identifier or the hash is
+// otherwise registered.
 func (r *Registry) AddCredential(c Credential) error {
 	if err := CheckCredential(c); err != nil {
 		return err
@@ -141,7 +164,7 @@ func (r *Registry) AddCredential(c Credential) error {
 		if err != nil {
 			return err
 		}
-		if n.Kind == KindWildcard || c.Kind == CredentialKey && !n.Mode.HasKey() || c.Kind == CredentialLink && !n.Mode.HasLink() {
+		if n.Kind == KindWildcard || !n.Access.Restricted() {
 			return invalid(ruleCredAccess)
 		}
 		if n.State != StateActive {
@@ -151,16 +174,27 @@ func (r *Registry) AddCredential(c Credential) error {
 		if err := t.row(`SELECT count(*) FROM credential WHERE name = ? AND kind = ?`, c.Name, string(c.Kind)).Scan(&mine); err != nil {
 			return err
 		}
-		if err := t.row(`SELECT count(*) FROM credential WHERE name IN (SELECT name FROM name WHERE blue = ?)`, n.Blue).Scan(&pool); err != nil {
+		if err := t.row(`SELECT count(*) FROM credential WHERE kind = ? AND name IN (SELECT name FROM name WHERE blue = ?)`,
+			string(c.Kind), n.Blue).Scan(&pool); err != nil {
 			return err
 		}
 		switch {
-		case c.Kind == CredentialKey && mine >= grant.MaxKeysPerPortal:
+		case c.Kind == CredentialKey && pool >= grant.MaxKeys:
 			return invalid(ruleCredKeys)
 		case c.Kind == CredentialLink && mine >= grant.MaxLinksPerPortal:
 			return invalid(ruleCredLinks)
-		case pool >= grant.MaxCredentials:
+		case c.Kind == CredentialLink && pool >= grant.MaxLinks:
 			return invalid(ruleCredPool)
+		}
+		if c.Kind == CredentialKey {
+			var taken KeyTaken
+			err := t.row(`SELECT id, name FROM credential WHERE kind = 'key' AND hash = ?`, c.Hash).Scan(&taken.ID, &taken.Name)
+			if err == nil {
+				return &taken
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		if ok, err := t.has(`SELECT 1 FROM credential WHERE id = ? OR hash = ?`, c.ID, c.Hash); err != nil || ok {
 			if err != nil {
@@ -168,8 +202,12 @@ func (r *Registry) AddCredential(c Credential) error {
 			}
 			return exists("this identifier or hash is registered")
 		}
-		if _, err := t.exec(`INSERT INTO credential(`+credCols+`) VALUES(?,?,?,?,?,?,?,0,?,?,?)`,
-			c.ID, c.Name, string(c.Kind), c.Hash, c.Made, c.Expires, c.Payload, c.Uses, c.Session, c.Idle); err != nil {
+		minted := 0
+		if c.Minted {
+			minted = 1
+		}
+		if _, err := t.exec(`INSERT INTO credential(`+credCols+`) VALUES(?,?,?,?,?,?,?,0,?,?,?,?)`,
+			c.ID, c.Name, string(c.Kind), c.Hash, c.Made, c.Expires, c.Payload, c.Uses, c.Session, c.Idle, minted); err != nil {
 			return err
 		}
 		return t.setPendingOfBlue(n.Blue)

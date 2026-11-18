@@ -65,8 +65,8 @@ type Name struct {
 	// Blue is the blue that holds (or will hold) it.
 	Blue string
 	Kind Kind
-	// Mode is one of the four modes of grant.Mode.
-	Mode grant.Mode
+	// Access is open or restricted (grant.Access); a wildcard's is open.
+	Access grant.Access
 	// Dest is where it leads.
 	Dest Dest
 	// Port is the destination's port, 1 to 65535, if Dest is a port, else 0.
@@ -74,11 +74,9 @@ type Name struct {
 	// Socket is the destination's socket name if Dest is a socket, else "".
 	Socket string
 	State  State
-	// Route is the one route of a name whose mode has key; nil otherwise.
+	// Route is the portal's one route, or nil for none (SPEC §6, "Proposed
+	// for phase O", O-10).
 	Route *grant.Route
-	// KeyMaxTTL is the longest life of a key the admin set, in seconds; 0
-	// for none.
-	KeyMaxTTL int64
 	// Door marks a fixed name made by open with no --name.
 	Door bool
 	// Added is the time it was added, Unix seconds.
@@ -86,18 +84,18 @@ type Name struct {
 }
 
 // nameCols are the columns of a name row.
-const nameCols = `name, blue, kind, mode, dest_kind, dest_value, state, added, route_path, route_methods, route_max_body, key_max_ttl, door`
+const nameCols = `name, blue, kind, access, dest_kind, dest_value, state, added, route_path, route_methods, route_max_body, door`
 
 func scanName(s scanner) (Name, error) {
 	var n Name
-	var kind, mode, st, dk, dv, rpath, rmeth string
-	var rbody, ttl int64
+	var kind, access, st, dk, dv, rpath, rmeth string
+	var rbody int64
 	var door int
-	if err := s.Scan(&n.Name, &n.Blue, &kind, &mode, &dk, &dv, &st, &n.Added,
-		&rpath, &rmeth, &rbody, &ttl, &door); err != nil {
+	if err := s.Scan(&n.Name, &n.Blue, &kind, &access, &dk, &dv, &st, &n.Added,
+		&rpath, &rmeth, &rbody, &door); err != nil {
 		return Name{}, err
 	}
-	n.Kind, n.Mode, n.State = Kind(kind), grant.Mode(mode), State(st)
+	n.Kind, n.Access, n.State = Kind(kind), grant.Access(access), State(st)
 	n.Dest = Dest{Kind: DestKind(dk), Value: dv}
 	if n.Dest.Kind == DestPort {
 		port, err := strconv.Atoi(dv)
@@ -109,7 +107,7 @@ func scanName(s scanner) (Name, error) {
 	if n.Dest.Kind == DestSocket {
 		n.Socket = dv
 	}
-	n.KeyMaxTTL, n.Door = ttl, door != 0
+	n.Door = door != 0
 	if rpath != "" {
 		n.Route = &grant.Route{Path: rpath, Methods: strings.Split(rmeth, ","), MaxBody: rbody}
 	}
@@ -125,19 +123,16 @@ func (t *tx) name(name string) (Name, error) {
 }
 
 // NameOptions are the values of a static or fixed name that the admin sets:
-// the mode, where it leads (exactly one of Port and Socket), and, when the mode has key, the route and the longest life
-// of a key. Door marks a fixed name made by open with no --name.
+// the access, where it leads (exactly one of Port and Socket), and the route,
+// if it has one. Door marks a fixed name made by open with no --name.
 type NameOptions struct {
-	Mode   grant.Mode
+	Access grant.Access
 	Port   int    // 1 to 65535, or 0 with Socket
 	Socket string // a grant.ValidSocketPath, or "" with Port
-	// Route is given exactly when Mode has key. Its Methods may be in any
-	// order; they are stored ascending.
+	// Route is optional, whatever the access (O-10). Its Methods may be in
+	// any order; they are stored ascending.
 	Route *grant.Route
-	// KeyMaxTTL is the longest life of a key in seconds, 0 for none; only
-	// with a mode that has key, at most grant.MaxKeyTTL.
-	KeyMaxTTL int64
-	Door      bool // a fixed name only
+	Door  bool // a fixed, restricted name only
 }
 
 // routeMethods are the methods a route may allow, ascending.
@@ -168,17 +163,16 @@ func canonicalRoute(r grant.Route) (grant.Route, bool) {
 }
 
 // CheckOptions applies the rules of a static or fixed name's own options,
-// which need no zone and no other name (SPEC §6, "Proposed for phase K"): the
-// mode is one of the four; exactly one of a port (1 to 65535) and a socket
-// (grant.ValidSocketPath); a route
-// (plain path, methods, body to grant.MaxRouteBody) exactly when the mode has
-// key; a longest life of a key (0 to grant.MaxKeyTTL) only then; a door only
-// on a fixed name. kind is KindStatic or KindFixed. It returns nil or
-// ErrInvalid wrapped with a fixed text, never any part of the input. It is
-// pure.
+// which need no zone and no other name (SPEC §6, "Proposed for phase O"):
+// the access is open or restricted (O-9); exactly one of a port (1 to 65535)
+// and a socket (grant.ValidSocketPath); a route, if any, of a plain path,
+// methods and a body to grant.MaxRouteBody, on either access (O-10); a door
+// only on a fixed name, and never open. kind is KindStatic or KindFixed. It
+// returns nil or ErrInvalid wrapped with a fixed text, never any part of the
+// input. It is pure.
 func CheckOptions(kind Kind, o NameOptions) error {
-	if !o.Mode.Known() {
-		return invalid("a name's mode is open, link, key or link,key")
+	if !o.Access.Known() {
+		return invalid("a name's access is open or restricted")
 	}
 	if o.Port != 0 && o.Socket != "" {
 		return invalid("a name leads to exactly one of a port and a socket")
@@ -189,22 +183,16 @@ func CheckOptions(kind Kind, o NameOptions) error {
 	if o.Socket != "" && !grant.ValidSocketPath(o.Socket) {
 		return invalid("a socket is a plain absolute path of at most 256 bytes")
 	}
-	if o.Mode.HasKey() != (o.Route != nil) {
-		return invalid("a route is given exactly when the mode has key")
-	}
 	if o.Route != nil {
 		if _, ok := canonicalRoute(*o.Route); !ok {
 			return invalid("a route is a plain path, one or more of DELETE GET HEAD OPTIONS PATCH POST PUT, and a body of 0 to 16 MiB")
 		}
 	}
-	if o.KeyMaxTTL != 0 && !o.Mode.HasKey() {
-		return invalid("a key's longest life is given only when the mode has key")
-	}
-	if o.KeyMaxTTL < 0 || o.KeyMaxTTL > grant.MaxKeyTTL {
-		return invalid("a key's longest life is 0 to ten years")
-	}
 	if o.Door && kind != KindFixed {
 		return invalid("only a named portal can be unlisted")
+	}
+	if o.Door && !o.Access.Restricted() {
+		return invalid("an unlisted portal is restricted")
 	}
 	return nil
 }
@@ -237,8 +225,8 @@ func checkNameZone(n, zone names.Name) error {
 
 // AddName registers a static name for blue blue, as pending, at time
 // at, leading to a port. See AddNameWith.
-func (r *Registry) AddName(name, blue string, mode grant.Mode, port int, at int64) error {
-	return r.AddNameWith(name, blue, NameOptions{Mode: mode, Port: port}, at)
+func (r *Registry) AddName(name, blue string, access grant.Access, port int, at int64) error {
+	return r.AddNameWith(name, blue, NameOptions{Access: access, Port: port}, at)
 }
 
 // AddNameWith registers a static name for blue blue, as pending, at
@@ -304,14 +292,13 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 
 // insertOptions stores a new static or fixed name.
 func (t *tx) insertOptions(name, blue string, kind Kind, o NameOptions, st State, at int64) error {
-	n := Name{Name: name, Blue: blue, Kind: kind, Mode: o.Mode, State: st, Added: at,
-		KeyMaxTTL: o.KeyMaxTTL, Door: o.Door}
+	n := Name{Name: name, Blue: blue, Kind: kind, Access: o.Access, State: st, Added: at, Door: o.Door}
 	if o.Socket != "" {
 		n.Dest = Dest{Kind: DestSocket, Value: o.Socket}
 	} else {
 		n.Dest = Dest{Kind: DestPort, Value: strconv.Itoa(o.Port)}
 	}
-	if o.Mode.HasKey() {
+	if o.Route != nil {
 		rt, _ := canonicalRoute(*o.Route)
 		n.Route = &rt
 	}
@@ -329,10 +316,10 @@ func (t *tx) insertName(n Name) error {
 	if n.Door {
 		door = 1
 	}
-	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		n.Name, n.Blue, string(n.Kind), string(n.Mode), string(n.Dest.Kind), n.Dest.Value,
+	_, err := t.exec(`INSERT INTO name(`+nameCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		n.Name, n.Blue, string(n.Kind), string(n.Access), string(n.Dest.Kind), n.Dest.Value,
 		string(n.State), n.Added,
-		rpath, rmeth, rbody, n.KeyMaxTTL, door)
+		rpath, rmeth, rbody, door)
 	return err
 }
 

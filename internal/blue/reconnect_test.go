@@ -154,7 +154,7 @@ func (f *fixture) stillRunning() {
 func TestReconnectAfterTunnelEnds(t *testing.T) {
 	f := startFixture(t, fixtureOpts{config: reconnectFast(20*time.Millisecond, 40*time.Millisecond)})
 	svc := okService(t)
-	f.sendGrant(static("app.example.test", grant.ModeOpen, servicePort(t, svc)))
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
 	f.waitServing("app.example.test")
 	if res, body := get(t, f.client("app.example.test", false), "https://app.example.test/", nil); res.StatusCode != http.StatusOK || body != "hello from the service" {
 		t.Fatalf("before: %d %q", res.StatusCode, body)

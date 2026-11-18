@@ -75,8 +75,8 @@ func writePhaseM(t *testing.T, dir *state.Dir, admin signed.Signer, g, st []byte
 // longer keeps, raises no alarm and counts no refusal, keeps the memory's
 // serial numbers (its oldest_format read and dropped), refuses links listed
 // before the next grant (links_from), and serves nothing until a grant of
-// format 3 arrives. A replayed grant of format 2 with a higher serial is
-// refused for its form and changes nothing; a grant of format 3 is taken and
+// format 4 arrives. A replayed grant of format 2 with a higher serial is
+// refused for its form and changes nothing; a grant of format 4 is taken and
 // raises the serial floor, below which a later grant is refused.
 func TestStartAfterTheCut(t *testing.T) {
 	s := newSameRed(t)
@@ -109,7 +109,7 @@ func TestStartAfterTheCut(t *testing.T) {
 	if b, err := s.dir.Read(memoryFile, maxMemory); err != nil || strings.Contains(string(b), "oldest_format") {
 		t.Fatalf("the memory written again holds oldest_format (%v): %s", err, b)
 	}
-	// The statement of format 3 that red holds is taken.
+	// The statement of format 4 that red holds is taken.
 	testutil.Eventually(t, within, "the new statement", func() bool { return f.blue.Status().Statement.Serial == was+1 })
 
 	// A grant of format 2 replayed with a higher serial is refused.
@@ -126,7 +126,7 @@ func TestStartAfterTheCut(t *testing.T) {
 		t.Fatal("the replayed grant is in force")
 	}
 
-	// A grant of format 3 is taken and raises the floor.
+	// A grant of format 4 is taken and raises the floor.
 	f.sendEnvelope(s.grantAt(was+2, time.Now()))
 	f.waitServing("app.example.test")
 	if st := f.blue.Status(); st.Grant.Serial != was+2 {
@@ -143,7 +143,7 @@ func TestStartAfterTheCut(t *testing.T) {
 	f.stop()
 
 	// At the next start nothing of the cut is logged again, and the grant
-	// of format 3 is taken up from the state.
+	// of format 4 is taken up from the state.
 	g := s.start(testutil.NewClock(time.Now()), nil)
 	g.waitServing("app.example.test")
 	for _, line := range []string{"stored grant ignored", "stored statement ignored", "links of an older version removed", "a file of an older version removed"} {
@@ -156,7 +156,7 @@ func TestStartAfterTheCut(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N", N-29, V-10): a blue holding the
 // wildcard's certificate obtained under a format-2 grant that named the
 // second account keeps it across the cut: started again with that grant
-// stored, it ignores the grant, and when a format-3 grant with the same
+// stored, it ignores the grant, and when a format-4 grant with the same
 // wildcard and issuer arrives it serves the certificate it holds and
 // places no order with either authority.
 func TestWildcardKeptAcrossTheCut(t *testing.T) {
@@ -203,10 +203,10 @@ func TestWildcardKeptAcrossTheCut(t *testing.T) {
 	aReq, _ := r.a.counts()
 	bReq, _ := r.b.counts()
 	door := fixedEntry(doorFixed, 3000)
-	door.Unlisted, door.Mode = true, grant.ModeLink
+	door.Unlisted, door.Access = true, grant.AccessRestricted
 	env := grantFor(t, r.admin, p.pub.Portal, was+1, []grant.Entry{door}, func(g *grant.Grant) { g.WildcardIssuer = secondAddr })
 	if !p.applyGrant(env, m) {
-		t.Fatal("the format-3 grant was refused")
+		t.Fatal("the format-4 grant was refused")
 	}
 	if m.configFor(wild) != m.wildCfg {
 		t.Fatal("the wildcard is not under the second account")

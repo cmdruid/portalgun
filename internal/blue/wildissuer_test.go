@@ -110,8 +110,8 @@ func (r *issuerRig) sendDoorGrant(issuer string) {
 	r.t.Helper()
 	r.grant++
 	door := fixedEntry(doorFixed, 3000)
-	door.Unlisted, door.Mode = true, grant.ModeLink
-	es := []grant.Entry{door, static("app.example.test", grant.ModeOpen, 8080)}
+	door.Unlisted, door.Access = true, grant.AccessRestricted
+	es := []grant.Entry{door, static("app.example.test", grant.AccessOpen, 8080)}
 	env := grantFor(r.t, r.admin, r.p.pub.Portal, r.grant, es, func(g *grant.Grant) { g.WildcardIssuer = issuer })
 	if !r.p.applyGrant(env, r.m) {
 		r.t.Fatal("grant not accepted")

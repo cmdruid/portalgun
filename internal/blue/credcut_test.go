@@ -92,7 +92,7 @@ func hangingKey(t *testing.T) *fixture {
 		c.ReportSoon = 10 * time.Millisecond
 		timerOnly(c)
 	}})
-	f.sendGrant(keyedEntry(keyPort, grant.ModeKey, servicePort(t, svc), "", "/hang"))
+	f.sendGrant(keyedEntry(keyPort, grant.AccessRestricted, servicePort(t, svc), "", "/hang"))
 	f.waitServing(keyPort)
 	return f
 }
@@ -119,8 +119,8 @@ func hang(t *testing.T, f *fixture, k keyMade, n int) *rawConn {
 func TestKeyRequestsCutWhenTheKeyEnds(t *testing.T) {
 	t.Run("removed", func(t *testing.T) {
 		f := hangingKey(t)
-		gone := f.makeKey(t, keyPort, 0, "")
-		kept := f.makeKey(t, keyPort, 0, "")
+		gone := f.makeKey(t, keyPort, 0)
+		kept := f.makeKey(t, keyPort, 0)
 		rc := hang(t, f, gone, 1)
 		hang(t, f, kept, 2)
 		f.dropKey(keyPort, gone.ID)
@@ -135,14 +135,14 @@ func TestKeyRequestsCutWhenTheKeyEnds(t *testing.T) {
 	})
 	t.Run("expired", func(t *testing.T) {
 		f := hangingKey(t)
-		k := f.makeKey(t, keyPort, 2*time.Second, "")
+		k := f.makeKey(t, keyPort, 2*time.Second)
 		rc := hang(t, f, k, 1)
 		f.clock.Advance(3 * time.Second)
 		rc.closed()
 	})
 	t.Run("window", func(t *testing.T) {
 		f := hangingKey(t)
-		k := f.makeKey(t, keyPort, 0, "")
+		k := f.makeKey(t, keyPort, 0)
 		now := f.blueTime().Unix()
 		f.creds.mu.Lock()
 		es := append([]grant.Entry(nil), f.creds.entries...)

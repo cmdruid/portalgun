@@ -31,18 +31,18 @@ type stateSpent struct {
 }
 
 type stateSession struct {
-	ID      string     `json:"id"`
-	Link    string     `json:"link"`
-	Hash    string     `json:"hash"`
-	Name    string     `json:"name"`
-	Mode    grant.Mode `json:"mode"`
-	Port    int        `json:"port,omitempty"`
-	Socket  string     `json:"socket,omitempty"`
-	Payload string     `json:"payload"`
-	Made    int64      `json:"made"`
-	Expires int64      `json:"expires"`
-	Last    int64      `json:"last"`
-	Idle    int64      `json:"idle"` // seconds
+	ID      string       `json:"id"`
+	Link    string       `json:"link"`
+	Hash    string       `json:"hash"`
+	Name    string       `json:"name"`
+	Access  grant.Access `json:"access"`
+	Port    int          `json:"port,omitempty"`
+	Socket  string       `json:"socket,omitempty"`
+	Payload string       `json:"payload"`
+	Made    int64        `json:"made"`
+	Expires int64        `json:"expires"`
+	Last    int64        `json:"last"`
+	Idle    int64        `json:"idle"` // seconds
 }
 
 func (s *Store) encode() ([]byte, error) {
@@ -53,7 +53,7 @@ func (s *Store) encode() ([]byte, error) {
 	for h, r := range s.sessions {
 		f.Sessions = append(f.Sessions, stateSession{
 			ID: string(r.ID), Link: string(r.Link), Hash: h.Text(), Name: r.Name.String(),
-			Mode: r.Place.Mode, Port: r.Place.Port, Socket: r.Place.Socket, Payload: r.Payload,
+			Access: r.Place.Access, Port: r.Place.Port, Socket: r.Place.Socket, Payload: r.Payload,
 			Made: r.Made.Unix(), Expires: r.Expires.Unix(), Last: r.Last.Unix(), Idle: int64(r.Idle / time.Second),
 		})
 	}
@@ -85,10 +85,10 @@ func parseName(s string) (names.Name, bool) {
 	return n, true
 }
 
-// validPlace reports whether p could be where a link name led: a mode with
-// link, and exactly one of a port from 1 to 65535 and a socket path.
+// validPlace reports whether p could be where a link name led: a restricted
+// portal, and exactly one of a port from 1 to 65535 and a socket path.
 func validPlace(p Place) bool {
-	if !p.Mode.Known() || !p.Mode.HasLink() {
+	if !p.Access.Restricted() {
 		return false
 	}
 	if p.Socket != "" {
@@ -141,7 +141,7 @@ func decode(b []byte) (*Store, error) {
 		h, ok := ParseHash(r.Hash)
 		name, nok := parseName(r.Name)
 		id, lid := ID(r.ID), ID(r.Link)
-		place := Place{Mode: r.Mode, Port: r.Port, Socket: r.Socket}
+		place := Place{Access: r.Access, Port: r.Port, Socket: r.Socket}
 		if !ok || !nok || !id.Valid() || !lid.Valid() || ids[id] || !validPlace(place) || !grant.ValidPayload(r.Payload) {
 			return nil, ErrState
 		}

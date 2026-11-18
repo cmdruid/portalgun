@@ -21,7 +21,7 @@ func acceptAll(formats string) Transport {
 	return transportFunc(func(_ context.Context, _ string, file []byte) ([]byte, error) {
 		a := push.Answer{Format: push.Format, Formats: push.SupportedFormats(), File: push.FileHash(file), Result: push.Accepted, Held: stmtHashOf(file), LeftOut: []push.LeftOut{}}
 		b, err := a.Marshal()
-		return []byte(strings.Replace(string(b), `"formats":[3]`, `"formats":`+formats, 1)), err
+		return []byte(strings.Replace(string(b), `"formats":[4]`, `"formats":`+formats, 1)), err
 	})
 }
 
@@ -104,7 +104,7 @@ func TestSerialsInABurst(t *testing.T) {
 			}
 		}
 	})
-	f.tr.inner = acceptAll("[3]")
+	f.tr.inner = acceptAll("[4]")
 	for range pushes {
 		f.must(exitOK, "push")
 	}

@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -382,7 +383,7 @@ func TestWrongMessageTypeCloses(t *testing.T) {
 // (a truncated one, and a declared length above MaxMessage).
 func TestBadControlFrameCloses(t *testing.T) {
 	for name, raw := range map[string][]byte{
-		"length above the limit": {0, 0x06, 0x1a, 0x81}, // 400_001
+		"length above the limit": binary.BigEndian.AppendUint32(nil, MaxMessage+1),
 		"not one spelling":       frame([]byte(`{"type":"grant", "envelope":{}}`)),
 		"zero length":            {0, 0, 0, 0},
 	} {
