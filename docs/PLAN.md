@@ -984,11 +984,11 @@ browsers` pass.
 | Step | What | Who | Gate |
 |---|---|---|---|
 | O0 | The proposal and its independent review | main session; Opus reads | done 2026-11-18 |
-| O1 | Formats and stores. `internal/grant` (`grant.go`, `grant_validate.go`): two states, key entries without payload and with the generated mark, `MaxGrant` 512,000, 2,000 keys and 300 links not pooled. `internal/key`: what a key is (32 to 512 bytes, 0x21 to 0x7E), its hash, the bearer parser of O-3, generation. `internal/tunnel`: largest message 720,000. `internal/registry` (`credential.go`, `name.go`, `registry.go`): states, credentials without payload, no longest key life, schema 12 in place; `upgrade.go`, `internal/admin/upgradereg.go` and their fixtures deleted. | Opus | slice for each package; fuzz for grant and key |
-| O2a | Blue and the gateway. `internal/blue`: the bearer check before the session path (`proxy.go`, `linkpath.go`, `creds.go`), the refusal with `WWW-Authenticate: Bearer`, forwarding by who made the key, WebSockets and `inflight.go` cuts, the route optional on any portal, `/.portalgun/` on every restricted portal; `keypath.go`'s path-key code, the cross-site rule for keys and the sandbox headers deleted; blue's handling of older files at start (`links.go`, `stored.go`, `memory.go`) deleted, another version refused. `internal/red`: `redirect.go` 403 for `Authorization`; `state.go`'s old pushed file deleted. | Opus | slice for `internal/blue`, `internal/red`; fuzz for the parser's callers |
-| O2b | The admin, in parallel with O2a. `internal/admin`: `open --open\|--restricted` (`portals.go`, `usage.go`, `resolve.go`), `key add` with O-12's reading, `key generate` with the 90-day default and `--ttl never`, `link generate` (`credentials.go`), `sign.go` for the new entries and limits, `check.go`, `list` and `status` words, next-step lines; anything kept only for a cut-over deleted; `man/portalgun.1`, `man/portal-blue.1`, `man/portal-red.8`. | Opus | slice for `internal/admin`; `go test ./cmd/...` for the man-page tests |
-| O3 | Integration: `test/e2e`, `test/browsers`, `test/smoke` (`smoke.sh` and the real-machine scripts) on the new commands; `deploy/README.md`; the specification's text moved from "not yet built" to "built". | Sonnet, with the main session | `make check`, `make smoke`, `make browsers` |
-| O4 | Three readings: as a visitor on the internet; as a hostile gateway; and of the code for leftovers of the path-key form and the old build (a grep-level audit that no removed word, flag, field, file handling or fallback remains). Each finding first a failing test. | Opus | each fix's failing test, then slice |
+| O1 | Formats and stores. `internal/grant` (`grant.go`, `grant_validate.go`): two states, key entries without payload and with the generated mark, `MaxGrant` 512,000, 2,000 keys and 300 links not pooled, format 4 for grants, statements, reports and pushed files. `internal/key`: what a key is (32 to 512 bytes, 0x21 to 0x7E), its hash, the bearer parser of O-3, generation. `internal/tunnel`: largest message 720,000. `internal/registry` (`credential.go`, `name.go`, `registry.go`): states, credentials without payload, no longest key life, schema 13; `upgrade.go`, `upgrade_test.go`, `testdata/schema10.sql` and `internal/admin/upgradereg.go` deleted. Every caller of `grant.Mode` and `Key.Payload` fixed mechanically so that `make check` passes: `internal/link` (`link.go`, `state.go`), `internal/red/state.go`, `internal/push` and `internal/redcmd` tests, about 50 files in `internal/blue`, `internal/admin` and `internal/registry`. Each test it skips carries `t.Skip("phase O: waits for O2a")` or `t.Skip("phase O: waits for O2b")` and is listed in its status row; O2a and O2b remove every skip. The main session makes the `test/e2e` edits (`linkrules`, `skeleton`, `wildcard`, `wildnames`) (AGENTS rule 9). | Opus | `make check`; slice for each package; fuzz for grant and key |
+| O2a | Blue and the gateway. `internal/blue`: the order on a restricted portal (`/.portalgun/` with `link.Judge`, then a valid token, then a session with `link.Judge`, then the 401) in `proxy.go`, `linkpath.go`, `creds.go`; the refusal with `WWW-Authenticate: Bearer`; forwarding by who made the key; WebSockets and `inflight.go` cuts; the route optional on any portal; `/.portalgun/` on every restricted portal. Deleted: `keypath.go`'s path-key code, `browserCrossSite`, `keyAnswerHeaders`, K-30's `Referrer-Policy` and `Referer` removal on key requests; then `key.Target` and `key.SecretLen` in `internal/key`. Blue's config format 2, read first at start and in every `portal-blue` command, with the one sentence and exit before any other file is opened, created or removed. Deleted older-file handling: `oldFiles` and `removeOldFiles`, `links.go`'s `case old`, `memory.go`'s `OldestFormat`. `internal/link`: the session records the portal's state (`Place`, O-16), links-file version 4. `internal/red`: `redirect.go` 403 for `Authorization`, and `TakesKey` removed (`service.go`, `state.go`); `heldOf` and `holdWhatIsLeft` are general and stay. | Opus | slice for `internal/blue`, `internal/link`, `internal/key`, `internal/red`; fuzz for the parser's callers |
+| O2b | The admin, in parallel with O2a. `internal/admin`: `open --open\|--restricted` (`portals.go`, `usage.go`, `resolve.go`), `key add` with the reading of §6 (the `--file` descriptor rule; a terminal detected and echo turned off with `golang.org/x/sys/unix` termios, `TCGETS`/`TCSETS`, already a direct dependency, no `x/term`; a seam for tests, which cannot fake a terminal), `key generate` with the 90-day default and `--ttl never`, `link generate` (`credentials.go`), `sign.go` for the new entries and limits and the refusal over `MaxPushed`, `check.go`, `list` and `status` words, next-step lines. Deleted, exactly: `testdata/grant-live-shape-phase-m.golden` and `TestOldStoredReportIgnored` (`cut_test.go`). `push --take-over` and `gateway upgrade` stay. `man/portalgun.1`, `man/portal-blue.1`, `man/portal-red.8` from the specification. | Opus | slice for `internal/admin`; the man tests in `internal/admin`, `internal/bluecmd`, `internal/redcmd` (`man_test.go`) |
+| O3 | Integration: `test/e2e`, `test/browsers`, `test/smoke` (`smoke.sh` and the real-machine scripts) on the new commands; `deploy/README.md`; the manual pages checked against the built behaviour, since O2b wrote `portal-blue.1` and `portal-red.8` while O2a built it; the specification's text moved from "not yet built" to "built". | Sonnet, with the main session | `make check`, `make smoke`, `make browsers` |
+| O4 | Five readings: as a visitor on the internet; as a hostile gateway; as another local account (a port collecting headers, a forged `X-Portalgun-Key`); as a link visitor holding a revoked key; and of the code for leftovers of the path-key form and the old build (a grep-level audit that no removed word, flag, field, file handling or fallback remains). Each finding first a failing test. | Opus | each fix's failing test, then slice |
 | O5 | The gates on the final tree. | main session | `make check-slow`, `make smoke`, `make units`, `make browsers` |
 | O6 | The installed machines set up again from scratch, once, for phases N and O together (below). | main session, with the owner | `real.sh`, `real-links.sh`, `real-keys.sh` on the machines |
 
@@ -997,61 +997,94 @@ The tests each step adds or deletes:
 - **O1** adds table rows for each state, each key bound (31, 32, 512, 513
   bytes; 0x20, 0x7F), the generated mark, the limits (2,000 keys on one
   portal; the 2,001st refused; 17 links refused), the bearer parser's
-  rows of O-3 and a fuzz test for it, and the worst-case grant measured
-  under `MaxGrant`; deletes the payload rows for keys, the four-word mode
-  rows, `upgradereg_test.go` and the schema-10 fixture.
-- **O2a** adds, in `internal/blue`, a row for each of O-2 to O-8 (token
-  before session, token wins over session, malformed equals none,
-  header passed or removed by who made the key, `WWW-Authenticate`,
-  preflight refused, WebSocket with a key cut at its end, route binding a
-  link's visitor) and in `internal/red` the 403 for `Authorization` on
-  any name; deletes `keypath_test.go`, `keyframe_test.go`,
-  `otherpages_test.go`'s key cases, `cut_test.go` and the tests of old
-  files at start.
-- **O2b** adds rows for `open`'s states and refusals, `key add` from each
-  source and each refusal of O-12 (a file group-readable; a key twice),
-  that no key byte reaches the registry, actions or output, the 90-day
-  default, `--ttl never`, `link generate`; and a row for each removed
-  word or flag refused; deletes `cut_test.go` and the tests of `key new`,
-  `--payload` on keys and `--key-max-ttl`.
+  rows of O-3 and a fuzz test for it, a row refusing each older format
+  and schema, and the worst case measured: the largest grant under
+  `MaxGrant` and a pushed file of such grants against `MaxPushed`;
+  deletes the payload rows for keys, the four-word mode rows,
+  `upgradereg_test.go`, `upgrade_test.go` and the schema-10 fixture.
+- **O2a** adds, in `internal/blue`, a row for each step of the order and
+  each of O-2 to O-8 (a program's POST with a wrong token gets 401, not
+  403; token wins over session and leaves it untouched; malformed equals
+  none; header passed or removed by who made the key;
+  `WWW-Authenticate`; preflight refused; a WebSocket with a key cut at
+  its end and counted in `MaxKeyRequests`; route binding a link's
+  visitor), blue refusing a config of format 1 before touching any other
+  file, and in `internal/red` the 403 for `Authorization` on any name.
+  It rewrites or deletes `keypath_test.go`, `keyframe_test.go`,
+  `keyheaders_test.go`, `keystate_test.go`, `nokeylog_test.go`,
+  `credcut_test.go`, `creds_test.go`, `datapath_test.go`,
+  `rules_test.go`, `trailers_test.go`, `serviceconn_test.go`,
+  `otherpages_test.go`'s key cases and blue's `cut_test.go`; in
+  `internal/red`, `redirect_key_test.go` and `format3_test.go`.
+- **O2b** adds rows for `open`'s states and refusals (both flags a usage
+  error), `key add` from each source through the seam and each refusal
+  (a file group-readable, a symbolic link, a FIFO, a second line, a key
+  twice), that no key byte reaches the registry, actions or output, the
+  identifier alone on standard output, the 90-day default, `--ttl never`,
+  the ten-year cap, `link generate`, the push refused over `MaxPushed`;
+  and a row for each removed word or flag refused; deletes
+  `TestOldStoredReportIgnored`, the phase-M golden file, and the tests of
+  `key new`, `--payload` on keys and `--key-max-ttl`.
 - **O3** converts `test/e2e/key_test.go` and the browser worlds to bearer
-  keys and two states, adds the check above end to end, and drops every
-  path-key address from the scripts.
+  keys and two states, adds the check above end to end, drops every
+  path-key address from the scripts, and adds two browser tests: a
+  sibling page's `fetch` with `Authorization` (its preflight refused) and
+  a sibling's WebSocket carrying the session cookie (refused by
+  `link.Judge`).
 - **O4** adds a failing test for each finding.
 
 **O6, what setting the machines up again means.** Nothing of the
-installed build is read again, so the owner sees the whole cost:
+installed build is read again, so the owner sees the whole cost. In this
+order:
 
-1. A new admin directory and registry on the admin host (the signing key
-   may be kept or made anew); the old directory kept beside it.
-2. The gateway prepared again with `gateway add`.
-3. The machine paired again with `portal-blue setup`: a new state
-   directory, so new certificate-authority accounts. The owner updates
-   the CAA record that names the wildcard's issuer account, and a new
-   wildcard certificate is ordered.
-4. Every named portal opened again with `open` and verified again with
+0. On the admin host, the old push and check timers stopped and
+   disabled: if the signing key is kept, the old registry would
+   otherwise go on pushing. Keeping the admin's signing key (the TPM) is
+   recommended, for the owner to confirm at the time; the alternative is
+   a new one.
+1. Blue and red stopped; `/var/lib/portal-red` and blue's state directory
+   moved aside (`gateway add` refuses a red state of another admin key,
+   exit 13 in `internal/admin/host/common.sh`).
+2. The new binaries installed on all three hosts.
+3. A new admin directory and registry; the old directory kept beside it.
+4. The gateway prepared again with `gateway add`.
+5. The machine set up with `portal-blue setup`. **Recommended, for the
+   owner to confirm at the time:** copy the old `keys/` directory (its
+   four `.pem` files) into the new state directory before `setup`; blue
+   reuses existing keys and the certificate authority returns the account
+   a key already has, so the machine key and both accounts stay and the
+   CAA record need not change. The alternative: new accounts, the CAA
+   record naming the wildcard's issuer account changed by the owner, and
+   a new wildcard certificate ordered.
+6. `machine add` with the pairing string.
+7. The wildcard again (`machine wildcard`) and its issuer
+   (`portal-blue wildcard-issuer`, `machine issuer-account`).
+8. Every named portal opened again with `open` and verified with
    `verify`.
-5. A new unlisted name for the consumer's portal, which the consumer's
-   clients are given.
-6. The consumer's socket in a directory of its own, blue given access by
-   a recipe in `deploy/README.md` (blue restarted for its group).
-7. The consumer's own token added with `key add`.
-8. The daily push timer installed (`deploy/portalgun-push.timer`, or the
-   user units under `deploy/user/`).
+9. A new unlisted portal for the consumer, whose clients are given the
+   new name.
+10. The consumer's socket in a directory of its own, blue given access by
+    a recipe in `deploy/README.md` (blue restarted for its group).
+11. The consumer's own token added with `key add`.
+12. The daily push timer and the check timer installed
+    (`deploy/portalgun-push.timer`, `deploy/portalgun-check.timer`, or the
+    user units under `deploy/user/`).
 
-Every portal is down from the old gateway's removal until the new
-machine takes its first grant; every key, link and session of the
-installed build ends.
+Every portal is down from step 1 until the first wildcard certificate is
+issued; every key, link and session of the installed build ends.
 
 **Settled with the owner before O2b (2026-11-18).** The three points the
-main session first took as defaults were answered the same day: a
-generated key lives 90 days by default ("90 days is fine"), `--ttl never`
-makes one with no expiry, and a key from `key add` has none unless `--ttl`
-is given; `link new` becomes `link generate` ("Yes"); and there is no
-upgrade path, the machines being set up again ("Don't worry about setting
-up the machines from scratch. That is fine."), so `upgrade-registry` and
-every reading of an older build's files go in O1 and O2a, and no step is
-left after O6.
+main session first took as defaults were answered the same day. A
+generated key lives 90 days by default: "90 days is fine". Taken with it,
+and the owner may still change them: `--ttl never` makes a key with no
+expiry, and a key from `key add` has none unless `--ttl` is given. `link
+new` becomes `link generate` ("Yes"). There is no upgrade path, the
+machines being set up again ("Don't worry about setting up the machines
+from scratch. That is fine."), so `upgrade-registry` and every reading of
+an older build's files go in O1 and O2a, and no step is left after O6.
+Decided by the main session after the second reading, for the owner to
+overrule: a link session's requests on a restricted portal still pass a
+`Bearer` header the grant does not list (§6, "A key ends").
 
 ## Part 4. Testing strategy
 

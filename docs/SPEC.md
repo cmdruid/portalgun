@@ -3403,8 +3403,9 @@ portals, or two public ones, may share.
 `docs/proposals/auth.md` as the owner decided it on 2026-11-18, in three
 rounds of answers, after one independent review whose rules are numbered
 O-1 to O-16 there and cited here in brackets. The owner's last answers
-(**Decided**, 2026-11-18) settle the default life of a generated key,
-`link generate`, and that there is no upgrade path. Where this section and
+(**Decided**, 2026-11-18) settle the 90-day life of a generated key,
+`link generate`, and that there is no upgrade path; a second independent
+reading of this text (2026-11-18) is taken in. Where this section and
 "One way to open a portal, and no accounts" disagree, this section holds
 once it is built. Tests of these rules carry `// Proves SPEC §6
 ("Proposed for phase O"): <the rule>.`
@@ -3456,23 +3457,32 @@ keys differently. Keep `portalgun` agnostic." (2026-11-18).
   and nothing after. Anything else (another scheme, two lines, a token out
   of bounds) is no key. Only `Bearer` ever counts. The header is never
   logged.
-- **Judged first** [O-2]. On a restricted portal a request whose token is
-  listed under the name asked for, not expired, while blue's time is
-  before the grant's `credentials_until`, is forwarded, and the rules for
-  browsers' cross-site requests do not apply to it. Any other request
-  goes through the session path. A token that is malformed, unlisted or
-  ended gets exactly the answer a request with no credential gets; a
-  request forwarded for another reason (a live session) passes its
-  `Authorization` to the service as it came. With both a valid token and
-  a session the token wins: blue sets only `X-Portalgun-Key` and removes
-  its cookie.
-- **The refusal** [O-4]. A request without a credential on a restricted
-  portal gets the one refusal blue gives today for no session (`401`,
-  `X-Portalgun-Answer: session-required`, and its page), with
-  `WWW-Authenticate: Bearer` added and never any other scheme. A CORS
-  preflight is refused like any request without a credential: a
-  restricted portal cannot be called by scripts of another origin; a
-  service meant to be is open, with credentials of its own.
+- **The order on a restricted portal** [O-2, O-4]. A token is *valid*
+  when it is listed under the name asked for, not expired, and blue's time
+  is before the grant's `credentials_until`. Blue judges in this order:
+  1. A path under `/.portalgun/`: the rule on requests other pages cause
+     (`link.Judge`, as built), then blue's own answer, whatever
+     `Authorization` holds.
+  2. A valid bearer token: forwarded. The rule on requests other pages
+     cause does not apply to it.
+  3. A live session cookie: `link.Judge` as built, then forwarded.
+  4. Anything else: the refusal below, whatever its fetch marks;
+     preflights included.
+
+  A token that is malformed, unlisted or ended is no credential: the
+  request goes on to step 3 or 4 as if it had none. A request forwarded
+  by a live session passes its `Authorization` to the service as it came.
+  With both a valid token and a session the token wins: blue sets only
+  `X-Portalgun-Key`, sets no `X-Portalgun-Link`, `-Session` or `-Payload`,
+  removes its cookie from what is forwarded, and leaves the session
+  untouched.
+- **The refusal** [O-4]. `401`, `X-Portalgun-Answer: session-required`
+  and the page blue gives today for no session, with `WWW-Authenticate:
+  Bearer` added and never any other scheme. A program's request with a
+  wrong or ended token, of any method, gets exactly this. A CORS
+  preflight carries no credential and gets it too: a restricted portal
+  cannot be called by scripts of another origin; a service meant to be is
+  open, with credentials of its own.
 - **The grant lists, for each key,** under its portal's entry: an
   identifier portalgun makes (16 random bytes as 32 lower-case hex
   digits); the tagged hash, SHA-256 of `portalgun/key`, a zero byte and
@@ -3486,16 +3496,33 @@ keys differently. Keep `portalgun` agnostic." (2026-11-18).
   generate`) blue removes it: the service has no use for it, and on a port
   another local account could collect it. For both, blue sets
   `X-Portalgun-Key: <identifier>`, for a service with no check of its own,
-  and no `X-Portalgun-Payload`.
+  and no `X-Portalgun-Payload`. A service that checks `Authorization`
+  itself sees none on a generated key's request, and must accept
+  `X-Portalgun-Key` instead. `X-Portalgun-Key` is trustworthy only on a
+  socket: on a port another local account can send it directly (phase N,
+  "Ports").
+- **Requests in flight.** `MaxKeyRequests` (K-38, 250) stays, for each
+  name, and counts every request carried by a bearer token and every
+  WebSocket opened with one.
 - **WebSockets** [O-8] are allowed with a bearer token on a portal without
   a route. Each holds one of the name's places for requests in flight
   while it is open; the manual says so.
+- **A key's expiry** is the admin's clock when the command runs plus the
+  life given. Signings never move it, and it is independent of the
+  seven-day window: a key works only while both hold. `--ttl` is at most
+  ten years (`MaxKeyTTL`, as today).
 - **A key ends** when it leaves the grant (`key revoke`, `revoke --keys`
   or `--all`, `close`), at its expiry, when the grant's window lapses, or
   with its portal (closed, or opened again with another destination or
   state). Its requests in flight and WebSockets are cut, with no answer,
   the moment it ends. An application can end a key it made at once, by
-  refusing the token itself: "I consider this a plus."
+  refusing the token itself: "I consider this a plus." Ending a key at
+  portalgun does not stop the token on requests a link session carries,
+  which pass `Authorization` as it came (above): for a key the
+  application made, the application ending it is the sure end. **Decided
+  by the main session (2026-11-18), for the owner to overrule:** this is
+  kept, since stripping the header would break a same-origin page that
+  holds its own token.
 
 **Adding and generating keys.** Each is the admin's act on the admin host,
 and a push. It is refused before anything is kept when the portal is
@@ -3506,17 +3533,26 @@ not go through the record is removed: nothing is shown that was not
 signed and accepted, and nothing kept that was not shown.
 
 - **`key add <portal> [--file <path>] [--ttl …]`** [O-12] lists a key the
-  application made. It reads at most 4 KiB: from `--file`, refused unless
-  a regular file of the user's own that group and others can neither read
-  nor write ("however we should also have an option to read it from a
-  file"); else from standard input when that is not a terminal, one line
-  only; else from a prompt without echo; never from the command line.
-  Exactly one line ending is removed. A byte outside 0x21 to 0x7E, or a
-  length under 32 or over 512, is refused in words that give the bounds
-  and never the input; a key already listed on the machine is refused,
-  naming the identifier it has. The key goes nowhere but into its hash:
-  not the registry, the recorded actions, any output or error. It prints
-  the identifier, and says each time that a key must be random.
+  application made. It reads at most 4 KiB, never from the command line:
+  - from `--file` ("however we should also have an option to read it from
+    a file"): opened with `O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, then
+    judged by `fstat` of the open descriptor, never the path; refused
+    unless a regular file owned by the effective uid with no group or
+    other bits (`mode & 0o077 == 0`); at most 4,097 bytes read from that
+    descriptor. Symbolic links, `/dev/stdin`, FIFOs and a swap between
+    the check and the read are so refused;
+  - else from standard input when that is not a terminal;
+  - else from a prompt with echo turned off.
+
+  The input is one line: exactly one line ending, `\n` or `\r\n`, is
+  removed from its end, and anything after the first line ending is
+  refused. A byte outside 0x21 to 0x7E, or a length under 32 or over 512,
+  is refused in words that give the bounds and never the input; a key
+  already listed on the machine is refused, naming the identifier it has.
+  The key goes nowhere but into its hash: not the registry, the recorded
+  actions, any output or error. It prints the identifier alone on
+  standard output, and says on standard error each time that a key must
+  be random.
 - **`key generate <portal> [--ttl …]`** [O-13] makes 256 random bits (43
   characters of base64url, as built), prints the token alone on standard
   output and the identifier, expiry and warnings on standard error; it is
@@ -3524,13 +3560,18 @@ signed and accepted, and nothing kept that was not shown.
   keys."
 - **`--ttl`** stays: "We can still retain `--ttl` as an option for keys
   (and make it default for generated keys)." **Decided (2026-11-18):** a
-  generated key lives 90 days unless `--ttl` is given ("90 days is
-  fine"), and `--ttl never` makes one with no expiry; a key given with
-  `key add` has no expiry unless `--ttl` is given, its life being the
-  application's to manage. `--key-max-ttl` on a portal goes.
-- **`key list <portal>`** shows each key's identifier, expiry and whether
-  portalgun generated it; `key revoke <portal> <id>` and `key revoke
+  generated key lives 90 days unless `--ttl` is given: "90 days is fine."
+  Taken with it, and the owner may still change them: `--ttl never` makes
+  a key with no expiry, and a key given with `key add` has no expiry
+  unless `--ttl` is given, its life being the application's to manage.
+  `--key-max-ttl` on a portal goes.
+- **`key list <portal>`** prints, for each key, its identifier, its expiry
+  and `generated` or `added`; `key revoke <portal> <id>` and `key revoke
   <portal> --all` are as built.
+- **`open`** with both `--open` and `--restricted` is a usage error.
+  `list` and `status` print the words `open` and `restricted`. A portal's
+  state is changed by `close` and `open` again, which ends every key and
+  link it had.
 
 **The risk the owner accepted.** The grant passes through the gateway,
 which is not trusted, and lists each key's tagged hash. A generated key
@@ -3546,6 +3587,11 @@ keys, at about 200 lines, a change to pairing and a secret in the
 registry. It is not built: "I am a big boy. I understand the risk here."
 The grant lists the plain tagged SHA-256; the manual says a key must be
 random.
+
+**What the gateway sees now**, beyond phase N's list: each key's hash,
+expiry and generated mark, and so how many keys each portal has and when
+each is added and ended. The same application key listed on two machines
+has the same hash in both grants, so the gateway can tell it is one key.
 
 **Links** are unchanged but for their command: listed under a restricted
 portal, made on the admin host, exchanged in a browser into a session,
@@ -3566,8 +3612,10 @@ and after `/.portalgun/`, so a visitor without a credential cannot probe
 it. On a routed portal the rules stay as built: the path compared byte
 for byte and forwarded as compared, a declared length required, the
 largest body, no upgrades, the headers that override a method or path
-removed. Without a route blue forwards any method and path, and the
-override headers pass.
+removed. Without a route blue forwards any method and path within §11's
+request shape (`CONNECT` 405, an upgrade other than a WebSocket's 400;
+`OPTIONS *` answered by Go's server; an absolute-form target judged by
+`Host` against the server name), and the override headers pass.
 
 **The gateway's port 80** [O-7]. A request there that carries an
 `Authorization` header is answered `403`, whatever the name, and never
@@ -3586,14 +3634,21 @@ request is redirected as built.
   and `link new`; the words `public`, `link`, `key`, `link+key`, and
   inside formats `link`, `key` and `link,key`.
 - On a portal with both ways in, the rule that a browser's cross-site or
-  framed request is not a program's, and the headers
+  framed request is not a program's (`browserCrossSite`), and the headers
   `Content-Security-Policy: sandbox; frame-ancestors 'none'` and
-  `X-Content-Type-Options: nosniff` on answers to key requests. They kept
+  `X-Content-Type-Options: nosniff` on answers to key requests
+  (`keyAnswerHeaders`), both in `internal/blue/keypath.go`. They kept
   link sessions from the holder of a key carried in a URL. A browser never
   attaches a bearer header by itself, so both go, resting on three rules
   that stay [O-5]: only `Bearer` counts; answers on a restricted portal
   are still cleaned of blue's cookie and headers; blue's session cookie is
-  still removed from forwarded requests.
+  still removed from forwarded requests. `link.Judge` stays: with the
+  cookie at `SameSite=Lax` it is what stops a sibling portal's page from
+  opening a WebSocket or a no-cors request that rides a session.
+- K-30: `Referrer-Policy: no-referrer` on answers to key requests, and the
+  removal of `Referer` from key requests. Both protected a key carried in
+  the URL, and only key requests had them; blue's own pages on a portal
+  with links keep their `Referrer-Policy: no-referrer`.
 - The declared body length required of key requests, kept only where a
   route sets a largest body.
 
@@ -3603,16 +3658,27 @@ most 2,000 keys, with no smaller number for one portal, and separately
 300 links, 16 for one portal; 40 portals, as built. The review measured a
 key in the grant at 95 to about 125 bytes. `MaxGrant` becomes 512,000
 bytes and the tunnel's largest message 720,000; what follows `MaxGrant`
-follows by itself. Each `key add` signs and sends the whole grant again.
-These are the review's sizes: the build measures the worst case again in
-a test (40 unlisted portals at their largest, 300 links, 2,000 keys) and
-holds it below the limit.
+follows by itself. `MaxPushed` stays 16,000,000: at about 690 KB for the
+largest grant's envelope, a gateway's pushed file holds about 23 largest
+grants (about 46 before), and the admin refuses a push over `MaxPushed`.
+Each `key add` signs and sends the whole grant again. These are the
+review's sizes: the build measures the worst case again in a test (40
+unlisted portals at their largest, 300 links, 2,000 keys, and a pushed
+file of such grants) and holds it below the limits.
 
-**The registry** [O-15, as changed by the owner]. Schema 12 was never
-installed: it changes in place, with the state for the access, keys
-without payloads and with the mark of who made them, and no longest key
-life. Grant format 3, never installed either, changes in place in the
-same way. `upgrade-registry` is deleted, not changed.
+**Versions** [O-15, as changed by the owner]. Every stored or sent form
+that changes takes a new number, so that what another build wrote is
+told apart: **registry schema 13**; **format 4** for grants, statements,
+reports and pushed files; **links-file version 4**; **blue's config
+format 2**. The registry holds the state for the access, keys without
+payloads and with the mark of who made them, and no longest key life.
+`upgrade-registry` is deleted, not changed. At start, and in every
+`portal-blue` command, blue reads its `config.json` first; on any other
+format it exits non-zero with the one sentence, before it opens, creates
+or removes any other file: no links file, no certificate cache, no
+certificate authority. Red's config and tunnel key keep their form; a
+pushed file of another format is not loaded (the general rule), so red's
+state is never of another version.
 
 **Sessions** [O-16]. A link's session records the portal's state and
 destination, and ends when either differs.
@@ -3627,11 +3693,13 @@ is fine." (both 2026-11-18, **Decided**).
   on an open one.
 - No alias for a removed word, command or flag; no reading of a removed
   field; no fallback for a program of another build.
-- No legacy code at all: `upgrade-registry`, blue's handling of an older
-  build's state files and stored grant at start, red's handling of an old
-  pushed file, and whatever in the admin exists only for a cut-over, are
-  deleted. A registry or a state directory written by another version is
-  refused in one fixed sentence and never read.
+- No legacy code at all: `upgrade-registry` and its fixtures, and blue's
+  handling of an older build's state files at start (its removal of old
+  files, the links file's old version, the memory's `oldest_format`), are
+  deleted. A registry of another schema, or a blue state directory whose
+  config is of another format, is refused in one fixed sentence and never
+  read (above). `push --take-over` and `gateway upgrade` are not
+  cut-over code and stay.
 - The installed machines are set up again from nothing (`docs/PLAN.md`,
   phase O, step O6): every key, link and session of the installed build
   ends with it.
