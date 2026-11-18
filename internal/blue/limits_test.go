@@ -561,3 +561,22 @@ func TestOwnAnswersHoldNothingOfRequest(t *testing.T) {
 		t.Fatalf("421 entry %q", lines[0])
 	}
 }
+
+// Proves SPEC §11: an answer whose headers are larger than the header limit
+// is not passed on (the visitor is told the service did not answer, 502),
+// and one within the limit is.
+func TestAnswerHeaderSizeLimit(t *testing.T) {
+	big := 0
+	svc := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Big", strings.Repeat("b", big))
+	})
+	f, _ := startData(t, nil, svc)
+	for _, tc := range []struct{ size, want int }{{80 << 10, 502}, {32 << 10, 200}} {
+		big = tc.size
+		c := f.raw(t)
+		c.write("GET / HTTP/1.1\r\nHost: app.example.test\r\n\r\n")
+		if resp, _ := c.response("GET"); resp.StatusCode != tc.want {
+			t.Fatalf("an answer with %d bytes of header: status %d; want %d", tc.size, resp.StatusCode, tc.want)
+		}
+	}
+}

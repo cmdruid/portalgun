@@ -551,6 +551,10 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 		// How long a service may take to begin its answer once the request
 		// is sent (SPEC §11); then the round trip ends with a timeout error.
 		ResponseHeaderTimeout: lim.serviceWait,
+		// A service's answer may hold no more header than a request may:
+		// the standard library's own limit is 10 MiB for each answer, and
+		// a hundred streams of that would pass blue's memory limit.
+		MaxResponseHeaderBytes: int64(lim.maxHeaderBytes),
 	}
 	f.proxy = &httputil.ReverseProxy{
 		Rewrite:        rewrite,
