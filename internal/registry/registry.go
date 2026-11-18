@@ -271,6 +271,11 @@ func openDB(path string) (*sql.DB, error) {
 // SQLite then opens it with O_RDONLY, takes no lock, and neither reads nor
 // creates a journal or WAL file, so a hot journal of another build is left
 // as it is. It does not create the directory or the file.
+//
+// One case is left to Open: a file whose version cannot be read while a
+// journal that is not empty lies beside it. A crash in the middle of a
+// commit leaves the file torn and its journal hot, and only an ordinary open
+// rolls the journal back; Open then judges the version (versionVerdict).
 func CheckVersion(dirPath string) error {
 	abs, err := filepath.Abs(filepath.Join(dirPath, FileName))
 	if err != nil {
@@ -285,6 +290,8 @@ func CheckVersion(dirPath string) error {
 	case fi.Size() == 0:
 		return nil
 	}
+	ji, jerr := os.Lstat(abs + journalSuffix)
+	journal := jerr == nil && ji.Mode().IsRegular() && ji.Size() > 0
 	u := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro&immutable=1"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -295,17 +302,36 @@ func CheckVersion(dirPath string) error {
 	ctx := context.Background()
 	var n int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
-		return ErrSchema // not a database at all
+		return versionVerdict("", err, journal) // not a database at all, or torn
 	}
 	if n == 0 {
 		return nil // a database with nothing in it, as Open finds a fresh one
 	}
 	var v string
 	err = db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v)
-	if err != nil || v != strconv.Itoa(SchemaVersion) {
+	return versionVerdict(v, err, journal)
+}
+
+// journalSuffix is what SQLite adds to the file's name for its rollback
+// journal.
+const journalSuffix = "-journal"
+
+// versionVerdict is CheckVersion's decision, from the read of the version
+// (v, readErr) and whether a journal that is not empty lies beside the file.
+// A version read and equal to SchemaVersion passes; one read and different is
+// ErrSchema, whatever lies beside the file; a read that failed is ErrSchema,
+// unless a journal that is not empty lies beside the file, when it passes so
+// that Open rolls the journal back and judges the version itself.
+func versionVerdict(v string, readErr error, journal bool) error {
+	switch {
+	case readErr == nil && v == strconv.Itoa(SchemaVersion):
+		return nil
+	case readErr == nil:
 		return ErrSchema
+	case journal:
+		return nil
 	}
-	return nil
+	return ErrSchema
 }
 
 // Open opens the registry file in dir, creating it, with mode 0600 and the

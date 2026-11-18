@@ -72,14 +72,19 @@ func TestOtherVersionChangesNothing(t *testing.T) {
 		what   string
 		damage func(t *testing.T, dir string)
 		noLock bool
+		// noJournal leaves the registry's own journal out: a file whose
+		// version cannot be read is refused only when no journal lies beside
+		// it (a journal that is not empty is the mid-write case, which Open
+		// judges).
+		noJournal bool
 	}{
-		{"schema 12", func(t *testing.T, dir string) { setSchema(t, dir, 12) }, false},
-		{"schema 10, no lock file", func(t *testing.T, dir string) { setSchema(t, dir, 10) }, true},
+		{"schema 12", func(t *testing.T, dir string) { setSchema(t, dir, 12) }, false, false},
+		{"schema 10, no lock file", func(t *testing.T, dir string) { setSchema(t, dir, 10) }, true, false},
 		{"not a database", func(t *testing.T, dir string) {
 			if err := os.WriteFile(filepath.Join(dir, registry.FileName), []byte("this is not a SQLite file at all, but text of some length\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, false},
+		}, false, true},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			f := credFixture(t)
@@ -90,6 +95,9 @@ func TestOtherVersionChangesNothing(t *testing.T) {
 				registry.FileName + "-journal":           "a journal of another build",
 				knownHostsFile:                           "[tunnel.example.test]:22 ssh-ed25519 AAAA\n",
 			} {
+				if c.noJournal && name == registry.FileName+"-journal" {
+					continue
+				}
 				if err := os.WriteFile(filepath.Join(f.dir, name), []byte(data), 0o600); err != nil {
 					t.Fatal(err)
 				}

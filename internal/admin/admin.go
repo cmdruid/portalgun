@@ -321,7 +321,10 @@ func run(ctx context.Context, env Env, p parsed) int {
 	// version is refused with the directory exactly as it was (SPEC §6,
 	// "Proposed for phase O", Versions). A lock file that is there already
 	// is taken first, so that the version is not read while another run
-	// writes; flock changes nothing in the file.
+	// writes; flock changes nothing in the file. A registry whose version
+	// cannot be read, with a journal that is not empty beside it (a crash in
+	// the middle of a commit), is let through: the open below rolls the
+	// journal back and judges the version.
 	lock, err := os.OpenFile(filepath.Join(env.Dir, lockFile), os.O_RDWR, 0)
 	switch {
 	case err == nil:

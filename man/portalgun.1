@@ -976,6 +976,9 @@ refuses what another one wrote: nothing is translated, and a registry of
 another schema, or a file that is not a registry, is refused in one line; its
 version is read read-only before anything in the admin directory is created,
 changed or removed, so nothing there changes.
+A registry whose version cannot be read, with a journal that is not empty beside
+it (a crash in the middle of a commit), is not refused: the ordinary open
+rolls the journal back and judges the version then.
 After
 .B gateway upgrade
 the gateway holds no tunnel statement and serves nothing (it keeps the file
