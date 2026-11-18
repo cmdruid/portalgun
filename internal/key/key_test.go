@@ -2,6 +2,7 @@ package key
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +24,7 @@ func TestSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sec.Reveal()) != SecretLen || !validSecret(sec.Reveal()) || !ValidKey(sec.Reveal()) {
+	if b, err := base64.RawURLEncoding.DecodeString(sec.Reveal()); err != nil || len(b) != 32 || len(sec.Reveal()) != 43 || !ValidKey(sec.Reveal()) {
 		t.Fatalf("secret %q", sec.Reveal())
 	}
 	id, err := NewID(r)

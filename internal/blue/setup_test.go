@@ -363,14 +363,14 @@ func TestLoadConfigStrict(t *testing.T) {
 	if _, err := LoadConfig(dir); !errors.Is(err, ErrNoConfig) {
 		t.Fatalf("%v; want ErrNoConfig", err)
 	}
-	good := configJSON{Format: 1, Tunnel: testTunnel, AdminKey: newAdmin(t).Public().String(), Authority: "https://ca.example.test/dir", Profile: "shortlived"}
+	good := configJSON{Format: configFormat, Tunnel: testTunnel, AdminKey: newAdmin(t).Public().String(), Authority: "https://ca.example.test/dir", Profile: "shortlived"}
 	b, _ := json.Marshal(good)
 	for _, tc := range []struct {
 		name string
 		data string
 	}{
 		// Proves SPEC §7: an unknown field is refused.
-		{"unknown field", strings.Replace(string(b), `"format":1`, `"format":1,"x":1`, 1)},
+		{"unknown field", strings.Replace(string(b), `"format":2`, `"format":2,"x":1`, 1)},
 		// Proves SPEC §7: something after the object is refused.
 		{"trailing", string(b) + "{}"},
 		// Proves SPEC §7: an authority that is not https is refused.
@@ -392,11 +392,94 @@ func TestLoadConfigStrict(t *testing.T) {
 			}
 		})
 	}
+	// Proves SPEC §6 ("Proposed for phase O"): a configuration of another format is of another version of portalgun, told apart from one that cannot be read.
+	for _, f := range []string{`"format":1`, `"format":3`, `"format":0`} {
+		d := newState(t)
+		if err := d.Write(configFile, []byte(strings.Replace(string(b), `"format":2`, f, 1))); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(d); !errors.Is(err, ErrOtherVersion) {
+			t.Fatalf("%s: %v; want ErrOtherVersion", f, err)
+		}
+	}
 	if err := dir.Write(configFile, b); err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(string(b), `{"format":2,`) {
+		t.Fatalf("the configuration is written in format %s", b)
+	}
 	if _, err := LoadConfig(dir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase O"): the rule of a configuration's
+// format, read before anything else: format 2 passes; any other number is
+// another version; a file with no format, or not JSON, cannot be read; a
+// state directory with no configuration, or none at all, passes, to be set
+// up; a configuration that is not a regular file, or a symbolic link, cannot
+// be read; a configuration over the limit cannot be read.
+func TestCheckVersion(t *testing.T) {
+	for _, tc := range []struct {
+		data string
+		want error
+	}{
+		{`{"format":2}`, nil},
+		{`{"format":2,"tunnel":"x"}`, nil},
+		{`{"format":1,"tunnel":"x"}`, ErrOtherVersion},
+		{`{"format":3}`, ErrOtherVersion},
+		{`{"format":-1}`, ErrOtherVersion},
+		{`{"tunnel":"x"}`, ErrConfig},
+		{`{"format":"2"}`, ErrConfig},
+		{`{"format":null}`, ErrConfig},
+		{`format`, ErrConfig},
+		{``, ErrConfig},
+	} {
+		if err := configVersion([]byte(tc.data)); !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+			t.Errorf("%s: %v; want %v", tc.data, err, tc.want)
+		}
+	}
+	root := t.TempDir()
+	if err := CheckVersion(filepath.Join(root, "missing")); err != nil {
+		t.Fatalf("no directory: %v", err)
+	}
+	empty := filepath.Join(root, "empty")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckVersion(empty); err != nil {
+		t.Fatalf("no configuration: %v", err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Mkdir(link, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"format":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(link, configFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckVersion(link); !errors.Is(err, ErrConfig) {
+		t.Fatalf("a symbolic link: %v", err)
+	}
+	dirConfig := filepath.Join(root, "dirconfig")
+	if err := os.MkdirAll(filepath.Join(dirConfig, configFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckVersion(dirConfig); !errors.Is(err, ErrConfig) {
+		t.Fatalf("a directory: %v", err)
+	}
+	large := filepath.Join(root, "large")
+	if err := os.Mkdir(large, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(large, configFile), []byte(`{"format":2}`+strings.Repeat(" ", maxConfig)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckVersion(large); !errors.Is(err, ErrConfig) {
+		t.Fatalf("too large: %v", err)
 	}
 }
 

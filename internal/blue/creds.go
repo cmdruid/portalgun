@@ -18,9 +18,9 @@ import (
 
 // credIndex is what blue looks the credentials of one grant up by, made
 // once when the grant is taken up (indexOf): the keys and links of each name
-// by their hash, every link the grant lists by its hash, and, for each link
-// name, where it leads and which links it lists (link.Served). A nil grant
-// has an empty index.
+// by their hash, every link the grant lists by its hash, and, for each
+// restricted portal, where it leads and which links it lists (link.Served).
+// A nil grant has an empty index.
 type credIndex struct {
 	g      *grant.Grant
 	keys   map[names.Name]map[key.Hash]*grant.Key
@@ -45,33 +45,34 @@ func indexOf(g *grant.Grant) *credIndex {
 		if !ok {
 			continue
 		}
-		if waysOf(e).HasKey() {
-			ks := map[key.Hash]*grant.Key{}
-			for i := range e.Keys {
-				if h, ok := key.ParseHash(e.Keys[i].Hash); ok {
-					ks[h] = &e.Keys[i]
-				}
-			}
-			x.keys[n] = ks
+		if !e.Access.Restricted() {
+			// An open portal lists no credential, and none is judged on it.
+			continue
 		}
-		if waysOf(e).HasLink() {
-			ls := map[link.Hash]*grant.Link{}
-			ids := map[link.ID]bool{}
-			for i := range e.Links {
-				if h, ok := link.ParseHash(e.Links[i].Hash); ok {
-					ls[h] = &e.Links[i]
-					x.listed[h] = &e.Links[i]
-					ids[link.ID(e.Links[i].ID)] = true
-				}
+		ks := map[key.Hash]*grant.Key{}
+		for i := range e.Keys {
+			if h, ok := key.ParseHash(e.Keys[i].Hash); ok {
+				ks[h] = &e.Keys[i]
 			}
-			x.links[n] = ls
-			x.served[n] = link.Served{Place: placeOf(e), Links: ids}
 		}
+		x.keys[n] = ks
+		ls := map[link.Hash]*grant.Link{}
+		ids := map[link.ID]bool{}
+		for i := range e.Links {
+			if h, ok := link.ParseHash(e.Links[i].Hash); ok {
+				ls[h] = &e.Links[i]
+				x.listed[h] = &e.Links[i]
+				ids[link.ID(e.Links[i].ID)] = true
+			}
+		}
+		x.links[n] = ls
+		x.served[n] = link.Served{Place: placeOf(e), Links: ids}
 	}
 	return x
 }
 
-// placeOf is where the entry e leads, as a session records it.
+// placeOf is where the entry e leads, and its state, as a session records
+// them (SPEC §6, "Proposed for phase O", O-16).
 func placeOf(e *grant.Entry) link.Place {
 	return link.Place{Access: e.Access, Port: e.Port, Socket: e.Socket}
 }

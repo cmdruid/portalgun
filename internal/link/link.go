@@ -313,9 +313,6 @@ var (
 	ErrSessionsFull = errors.New("link: the name has as many sessions as it may")
 	// ErrState: saved state could not be read back.
 	ErrState = errors.New("link: saved state not valid")
-	// ErrVersion: saved state is of another version than this program
-	// writes.
-	ErrVersion = errors.New("link: saved state of another version")
 )
 
 // MaxState is the largest saved state Decode accepts, and Encode writes, in
@@ -587,7 +584,7 @@ func (s *Store) Prune(now time.Time, listed map[Hash]int64) (ended []ID) {
 
 func sortIDs(ids []ID) { sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] }) }
 
-// Encode returns the store in its one saved form, version 3: JSON with the
+// Encode returns the store in its one saved form, version 4: JSON with the
 // records of spent uses in ascending order of hash and the sessions in
 // ascending order of ID, times in seconds since 1970, hashes in base64url.
 // It holds no token and no cookie value. A store whose form would be longer
@@ -597,8 +594,8 @@ func (s *Store) Encode() ([]byte, error) { return s.encode() }
 // Decode reads what Encode wrote, strictly: at most MaxState bytes, no
 // unknown field, nothing after the value, every field valid, no hash and no
 // session ID twice, at most MaxSpent records, and one spelling only (what is
-// read, saved again, is the same bytes). A file of another version is
-// ErrVersion; anything else is ErrState. Neither repeats the input.
+// read, saved again, is the same bytes). Anything else, a file of another
+// version included, is ErrState, which does not repeat the input.
 func Decode(b []byte) (*Store, error) { return decode(b) }
 
 // SessionCookie returns the value of the session cookie among a request's

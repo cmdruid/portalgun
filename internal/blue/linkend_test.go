@@ -160,7 +160,7 @@ func TestGrantEndsLinks(t *testing.T) {
 				if !logged(w.log, "sessions ended", "reason=the grant no longer keeps them", "sessions=1") {
 					t.Fatal("the ending is not logged")
 				}
-				if e, ok := lookupServed(w.blue.impl.inForce(), app); ok && waysOf(e).HasLink() {
+				if e, ok := lookupServed(w.blue.impl.inForce(), app); ok && e.Access.Restricted() {
 					if s := w.statusWith(t, linkHost, "/", cookie); s != http.StatusUnauthorized {
 						t.Fatalf("the cookie after the change: %d", s)
 					}

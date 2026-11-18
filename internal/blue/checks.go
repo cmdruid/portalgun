@@ -110,11 +110,11 @@ func reason(err error) string {
 }
 
 // servedInThisStep reports whether blue serves an entry by the grant alone:
-// static entries, and fixed names under the wildcard, of any of the four
-// modes, whose destination is a port or a socket. A protected name gets its
+// static entries, and fixed names under the wildcard, open or restricted,
+// whose destination is a port or a socket. A restricted portal gets its
 // certificate as an open one does; what differs is its request path
-// (handler.linkName, handler.keyed). A fixed name is served with the
-// wildcard's certificate (subjectOf).
+// (handler.ServeHTTP). A fixed name is served with the wildcard's
+// certificate (subjectOf).
 func servedInThisStep(e *grant.Entry) bool {
 	if e == nil {
 		return false

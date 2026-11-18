@@ -128,6 +128,7 @@ func parseWithOne(fl *flag.FlagSet, args []string) ([]string, error) {
 // The errors whose own text is fixed and may be printed. Anything else is
 // printed as the command's fixed line.
 var printable = []error{
+	blue.ErrOtherVersion,
 	blue.ErrNotAgreed, blue.ErrConfigDiffers, blue.ErrNoConfig, blue.ErrConfig,
 	blue.ErrInvite, blue.ErrAuthorityURL, blue.ErrProfile, blue.ErrRootsFile,
 	blue.ErrDirectory, blue.ErrNoCAAIdentity, blue.ErrCAAIdentity, blue.ErrAccount,
@@ -246,7 +247,10 @@ func absPath(p string) (string, error) {
 }
 
 // openState opens the state directory. Unless create is set, a directory
-// that does not exist is not made.
+// that does not exist is not made. Before anything is made, opened or
+// removed in it, its configuration alone is read (blue.CheckVersion): a
+// directory of another version of portalgun is refused, unchanged, with
+// blue.ErrOtherVersion (SPEC §6, "Proposed for phase O", "Versions").
 func openState(path string, create bool) (*state.Dir, error) {
 	abs, err := absPath(path)
 	if err != nil {
@@ -256,6 +260,9 @@ func openState(path string, create bool) (*state.Dir, error) {
 		if _, err := os.Lstat(abs); errors.Is(err, fs.ErrNotExist) {
 			return nil, blue.ErrNoConfig
 		}
+	}
+	if err := blue.CheckVersion(abs); err != nil {
+		return nil, err
 	}
 	return state.Open(abs)
 }

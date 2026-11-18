@@ -109,10 +109,11 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		h.fwd.refuse(w, r, name, http.StatusMisdirectedRequest, bodyMisdirected, ruleMisdirected)
 		return
 	}
+	restricted := d.restricted()
 	up, code := requestShape(r.Method, r.ProtoMajor, r.ProtoMinor, r.Header)
-	if code != 0 && d.mode.HasLink() {
-		// Every answer blue gives by itself on a link name carries its own
-		// headers (SPEC §6, "Before phase B is built", item 7).
+	if code != 0 && restricted {
+		// Every answer blue gives by itself on a restricted portal carries
+		// its own headers (SPEC §6, "Before phase B is built", item 7).
 		ownHeaders(w.Header())
 	}
 	switch code {
@@ -125,9 +126,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	// The destination is the one the request was routed by (view.lookup),
 	// never the grant read again.
-	t := target{port: d.port, socket: d.socket, name: name, websocket: up == upgradeWebSocket}
-	// A link name's own paths and its sessions (SPEC §6). An open name's
-	// traffic is untouched: there /.portalgun/ is a path like any other.
+	t := target{port: d.port, socket: d.socket, name: name, websocket: up == upgradeWebSocket, restricted: restricted}
 	// A connection given up to a WebSocket has been closed by the proxy
 	// once serve returns, or has panicked to end its answer; the registry
 	// forgets it.
@@ -136,76 +135,47 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			h.conns.handlerDone(c)
 		}
 	}()
-	// A name that takes keys (SPEC §6, "Proposed for phase K"): a request
-	// whose request-target begins with a live key of the name is a
-	// program's, judged by the key rules alone. Any other is refused with
-	// the one fixed answer on a key name, and on a name with both ways in
-	// judged by the rules for links, below, as is there a live key's request
-	// outside its route or with a browser's cross-site marks (keyed).
-	if d.mode.HasKey() {
-		kr, handled := h.keyed(w, r, name, d)
-		if handled {
-			if kr == nil {
-				return
-			}
-			// At most MaxKeyRequests by key in flight for the name (SPEC
-			// §6, K-38), counted only now that the key is live and the
-			// request within its route. The place is given back however
-			// the request ends: answered, the client gone, the service
-			// refused or unreachable, a panic (http.ErrAbortHandler).
-			if !h.p.keyBusy.enter(name, h.fwd.lim.maxKeyRequests) {
-				if d.mode.HasLink() {
-					ownHeaders(w.Header())
-					keyAnswerHeaders(w.Header())
-				}
-				h.keyBusy(w, name)
-				return
-			}
-			defer h.p.keyBusy.leave(name)
-			// The forward is recorded under its key first, then the key is
-			// looked at again by the grant in force: a key that stops
-			// between the two is either seen here or finds the forward
-			// recorded when what it let through is cut (cutCredentials).
-			ctx, cancel := context.WithCancelCause(r.Context())
-			forget := h.p.holdKeyForward(name, kr.hash, cancel)
-			defer func() { forget(); cancel(nil) }()
-			if !h.p.keyUsable(name, kr.hash) {
-				cancel(errCredentialsEnded)
-			}
-			r = r.WithContext(ctx)
-			t.key = kr
-			t.linkName = d.mode.HasLink()
-			// Both ways in share one origin (SPEC §6, K-31): the service's
-			// answer to a program is cleaned of blue's cookie and headers as
-			// on a link name, its informational answers and trailers
-			// included. On a name that takes keys alone the cleaning is the
-			// same: nothing a service says there may pass for blue's.
-			sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
-			defer h.fwd.removeBlues(w.Header(), name)
+	if !restricted {
+		// An open portal (SPEC §6, "Proposed for phase O", O-9): every
+		// request is forwarded, /.portalgun/ included, within the portal's
+		// route if it has one. No credential is judged; Authorization passes
+		// as it came.
+		if h.routed(sw, r, name, d, &t) {
 			h.forward(sw, r, t)
-			return
 		}
-		if !d.mode.HasLink() {
-			h.noKey(w, name)
-			return
-		}
+		return
 	}
-	if d.mode.HasLink() {
-		fw, ok := h.linkName(w, r, name, up == upgradeWebSocket)
-		if !ok {
-			return
-		}
-		defer fw.done()
-		t.session = &fw.session
-		r = fw.r
-		// A service's informational answers (a 103), which the proxy writes
-		// as they come without ModifyResponse, and its trailers, which are in
-		// the header map once the proxy returns, are cleaned as its answer is
-		// (SPEC §6).
-		sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
-		defer h.fwd.removeBlues(w.Header(), name)
+	// A restricted portal (SPEC §6, "Proposed for phase O", O-2, O-4): the
+	// order of the four steps.
+	//
+	// 1. A path under /.portalgun/ is blue's own, whatever Authorization
+	// holds: the rule on requests other pages cause, then blue's answer.
+	if isOwnPath(r.URL.Path) {
+		h.ownPath(w, r, name, up == upgradeWebSocket)
+		return
 	}
-	h.forward(sw, r, t)
+	// 2. A valid bearer token: forwarded, the rule on requests other pages
+	// cause not applied. A token that is malformed, unlisted or ended is no
+	// credential: the request goes on as if it had none.
+	if kr, ok := bearerKey(r.Header["Authorization"], d, h.p.timeNow().Unix()); ok {
+		h.serveKey(sw, r, name, d, t, kr)
+		return
+	}
+	// 3. A live session: the rule on requests other pages cause, then
+	// forwarded. 4. Anything else: blue's 401.
+	fw, ok := h.sessionRequest(w, r, name, d, &t)
+	if !ok {
+		return
+	}
+	defer fw.done()
+	t.session = &fw.session
+	// A service's informational answers (a 103), which the proxy writes as
+	// they come without ModifyResponse, and its trailers, which are in the
+	// header map once the proxy returns, are cleaned as its answer is (SPEC
+	// §6).
+	sw.informational = func(hd http.Header) { h.fwd.removeBlues(hd, name) }
+	defer h.fwd.removeBlues(w.Header(), name)
+	h.forward(sw, fw.r, t)
 }
 
 // forward forwards r to t, holding a place in the machine's MaxRequests
@@ -234,18 +204,12 @@ func (h *handler) forward(sw *stallWriter, r *http.Request, t target) {
 }
 
 // ownAnswerHeaders are the header lines of an answer blue writes itself to
-// a request bound for t: on a link name its own headers (SPEC §6, "Before
-// phase B is built", item 7), and to a key's request the referrer policy
-// (SPEC §6, K-30) and, on a name with both ways in, keyAnswerHeaders.
+// a request bound for t: on a restricted portal its own headers (SPEC §6,
+// "Before phase B is built", item 7), whatever the request's credential;
+// on an open portal none.
 func ownAnswerHeaders(h http.Header, t target) {
-	if t.session != nil || t.linkName {
+	if t.restricted {
 		ownHeaders(h)
-	}
-	if t.key != nil {
-		h.Set("Referrer-Policy", "no-referrer")
-		if t.linkName {
-			keyAnswerHeaders(h)
-		}
 	}
 }
 
@@ -320,25 +284,6 @@ func removedRequestHeader(name string) bool {
 // headers read it: in lower case, each "_" read as "-".
 func headerRuleName(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
-}
-
-// removedKeyRequestHeader is the rule for the request headers blue removes
-// from a key's request (SPEC §6, "Proposed for phase K": a narrow route
-// forwards nothing but its one path and the methods it allows): those of
-// removedRequestHeader, and those by which common frameworks take another
-// method or another path than the request's, read as removedRequestHeader
-// reads names. X-Forwarded-Method, -Uri, -Path and -Prefix are among the
-// "x-forwarded-" names already.
-func removedKeyRequestHeader(name string) bool {
-	if removedRequestHeader(name) {
-		return true
-	}
-	switch headerRuleName(name) {
-	case "x-http-method-override", "x-http-method", "x-method-override",
-		"x-original-url", "x-rewrite-url", "x-original-method":
-		return true
-	}
-	return false
 }
 
 // upgrade is what a request asks for by its Upgrade header.
@@ -452,15 +397,18 @@ type target struct {
 	socket    string
 	name      names.Name
 	websocket bool
-	// session is the live session a request on a link name came with, or
-	// nil on an open name.
+	// restricted says the portal is restricted: blue's own answers carry
+	// its headers (ownHeaders), whatever the request's credential.
+	restricted bool
+	// session is the live session a request on a restricted portal was
+	// forwarded by, or nil.
 	session *link.Session
-	// key is the live key a program's request came with, and what of its
-	// request-target is forwarded, or nil.
+	// key is the valid key a request on a restricted portal was forwarded
+	// by, or nil. At most one of session and key is set.
 	key *keyRequest
-	// linkName says the name has link among its ways in: blue's own
-	// answers carry its headers (ownHeaders), a program's included.
-	linkName bool
+	// route is what of a request on a route is forwarded, or nil on a
+	// portal without one.
+	route *routedRequest
 }
 
 // exchange is one forwarded request, carried in its context from serve to
@@ -588,12 +536,13 @@ func rewrite(pr *httputil.ProxyRequest) {
 	// HTTP/2 request carries beside its authority is discarded.
 	pr.Out.Host = pr.In.Host
 	delete(pr.Out.Header, "Host")
-	// A key's request loses as well the headers that would ask the service
-	// for another method or path than its route's; an open or a link name's
-	// request keeps them.
+	ex := exchangeFrom(pr.In.Context())
+	// A request on a route loses as well the headers that would ask the
+	// service for another method or path than the route's; without a route
+	// they pass.
 	removed := removedRequestHeader
-	if ex := exchangeFrom(pr.In.Context()); ex != nil && ex.key != nil {
-		removed = removedKeyRequestHeader
+	if ex != nil && ex.route != nil {
+		removed = removedRoutedRequestHeader
 	}
 	for k := range pr.Out.Header {
 		if removed(k) {
@@ -614,44 +563,54 @@ func rewrite(pr *httputil.ProxyRequest) {
 		pr.Out.Header.Set("X-Forwarded-For", v)
 	}
 	pr.Out.Header.Set("X-Forwarded-Proto", "https")
-	// A program's request (SPEC §6, "Proposed for phase K"): the path sent
-	// is the route's, exactly as it was compared, and nothing taken from
-	// the request-target's decoded form; the raw query as it came; the key
-	// itself never. Opaque carries the path's bytes to the request line
-	// unescaped. Referer, which may hold the address and so the key, is
-	// removed; the key's identifier is set by blue alone, after every
-	// x-portalgun- header the client sent was removed above. A key has no
-	// payload (SPEC §6, "Proposed for phase O", O-14).
-	if ex := exchangeFrom(pr.In.Context()); ex != nil && ex.key != nil {
-		pr.Out.URL.Path = ex.key.path
-		pr.Out.URL.RawPath = ""
-		pr.Out.URL.Opaque = ex.key.path
-		pr.Out.URL.RawQuery = ex.key.rawQuery
-		delete(pr.Out.Header, "Referer")
-		pr.Out.Header.Set(headerKey, ex.key.key.ID)
-		// Blue's session cookie is removed, as from a link name's
-		// request, every other cookie passing as it came (SPEC §6, K-31):
-		// on a name with both ways in a client may hold a session too.
-		if c := link.WithoutSession(pr.Out.Header["Cookie"]); c != nil {
-			pr.Out.Header["Cookie"] = c
-		} else {
-			delete(pr.Out.Header, "Cookie")
-		}
+	if ex == nil {
+		return
 	}
-	// On a link name, the three headers of SPEC §6, set by blue alone after
-	// every x-portalgun- header the client sent was removed above. The
-	// payload's header is always sent, empty if there is none.
-	if ex := exchangeFrom(pr.In.Context()); ex != nil && ex.session != nil {
+	// A request on a route (SPEC §6, "Proposed for phase O", O-10): the
+	// path sent is the route's, exactly as it was compared, and nothing
+	// taken from the request-target's decoded form; the raw query as it
+	// came. Opaque carries the path's bytes to the request line unescaped.
+	if ex.route != nil {
+		pr.Out.URL.Path = ex.route.path
+		pr.Out.URL.RawPath = ""
+		pr.Out.URL.Opaque = ex.route.path
+		pr.Out.URL.RawQuery = ex.route.rawQuery
+	}
+	// A request forwarded by a key (SPEC §6, "Proposed for phase O", O-6):
+	// the key's identifier, set by blue alone after every x-portalgun-
+	// header the client sent was removed above; no payload, no link
+	// header. Authorization passes untouched for a key the application made,
+	// so that it checks the same token itself, and is removed for a key
+	// portalgun generated. Blue's session cookie is removed, every other
+	// cookie passing as it came; a session the request also carried is not
+	// told of and not touched.
+	if ex.key != nil {
+		if ex.key.key.Minted {
+			delete(pr.Out.Header, "Authorization")
+		}
+		pr.Out.Header.Set(headerKey, ex.key.key.ID)
+		withoutSessionCookie(pr.Out.Header)
+	}
+	// A request forwarded by a session: the three headers of SPEC §6, set
+	// by blue alone after every x-portalgun- header the client sent was
+	// removed above. The payload's header is always sent, empty if there is
+	// none. Authorization passes as it came, whatever it holds.
+	if ex.session != nil {
 		pr.Out.Header.Set(headerLink, string(ex.session.Link))
 		pr.Out.Header.Set(headerPayload, ex.session.Payload)
 		pr.Out.Header.Set(headerSession, string(ex.session.ID))
-		// The session cookie is blue's alone: the service never sees it.
-		// Every other cookie passes as it came (SPEC §6).
-		if c := link.WithoutSession(pr.Out.Header["Cookie"]); c != nil {
-			pr.Out.Header["Cookie"] = c
-		} else {
-			delete(pr.Out.Header, "Cookie")
-		}
+		withoutSessionCookie(pr.Out.Header)
+	}
+}
+
+// withoutSessionCookie removes blue's session cookie from h's Cookie
+// lines: it is blue's alone, and the service never sees it. Every other
+// cookie passes as it came (SPEC §6).
+func withoutSessionCookie(h http.Header) {
+	if c := link.WithoutSession(h["Cookie"]); c != nil {
+		h["Cookie"] = c
+	} else {
+		delete(h, "Cookie")
 	}
 }
 
@@ -666,22 +625,13 @@ func (f *forwarder) modifyResponse(res *http.Response) error {
 	if res.StatusCode == http.StatusSwitchingProtocols && (!ex.websocket || !isWebSocketAnswer(res.Header)) {
 		return errSwitch
 	}
-	// On a link name, a 101 included.
-	if ex.session != nil {
+	// On a restricted portal, a 101 included: a session's answer as a link
+	// name's (linkAnswer), a key's cleaned of what only blue may send.
+	switch {
+	case ex.session != nil:
 		f.linkAnswer(res.Header, ex.name)
-	}
-	// A program's request: the client is asked not to send the address,
-	// which holds the key, on to anyone (SPEC §6, K-30).
-	if ex.key != nil {
-		// Cleaned as on a link name (SPEC §6, K-31), a 101 included.
+	case ex.key != nil:
 		f.removeBlues(res.Header, ex.name)
-		res.Header.Set("Referrer-Policy", "no-referrer")
-		// On a name with both ways in the answer is served in the origin
-		// of the browsers' sessions: if a browser ever renders it, it has
-		// no origin and no page may frame it.
-		if ex.linkName {
-			keyAnswerHeaders(res.Header)
-		}
 	}
 	// An answer the service sent without a content type goes without one:
 	// a nil value keeps the server from guessing one from the body. (Date is

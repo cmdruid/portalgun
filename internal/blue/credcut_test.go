@@ -81,7 +81,7 @@ func TestLaterWindowKeepsWhatIsOpen(t *testing.T) {
 	wsEchoes(t, ws)
 }
 
-// hangingKey is a blue serving keyPort, mode key, on a port whose service
+// hangingKey is a blue serving keyPort, restricted, on a port whose service
 // answers the route /hang only when the request ends.
 func hangingKey(t *testing.T) *fixture {
 	t.Helper()
@@ -102,7 +102,7 @@ func hangingKey(t *testing.T) *fixture {
 func hang(t *testing.T, f *fixture, k keyMade, n int) *rawConn {
 	t.Helper()
 	rc := f.rawTo(t, keyPort)
-	rc.write("GET /" + k.Key + "/hang HTTP/1.1\r\nHost: " + keyPort + "\r\n\r\n")
+	rc.write("GET /hang HTTP/1.1\r\nHost: " + keyPort + "\r\nAuthorization: Bearer " + k.Key + "\r\n\r\n")
 	p := f.blue.impl
 	testutil.Eventually(t, within, "the key's request in flight", func() bool {
 		p.fmu.Lock()
@@ -112,10 +112,11 @@ func hang(t *testing.T, f *fixture, k keyMade, n int) *rawConn {
 	return rc
 }
 
-// Proves SPEC §6 ("Proposed for phase N", N-16): a key's request in flight
-// is cut, with no answer, when its key leaves the grant, when the key
-// expires (by the timer armed for its expiry), and when blue's time reaches
-// the grant's credentials_until; a key that stays listed keeps its request.
+// Proves SPEC §6 ("Proposed for phase O"): a request in flight carried by a
+// bearer key is cut, with no answer, when its key leaves the grant, when the
+// key expires (by the timer armed for its expiry), and when blue's time
+// reaches the grant's credentials_until; a key that stays listed keeps its
+// request (N-16).
 func TestKeyRequestsCutWhenTheKeyEnds(t *testing.T) {
 	t.Run("removed", func(t *testing.T) {
 		f := hangingKey(t)

@@ -191,7 +191,7 @@ type portal struct {
 	sockets socketState
 
 	// keyBusy counts the requests by key in flight for each name (SPEC §6,
-	// K-38: at most MaxKeyRequests).
+	// K-38: at most MaxKeyRequests), WebSockets opened with a key included.
 	keyBusy keyAdmission
 }
 
@@ -248,9 +248,8 @@ func newPortal(cfg Config) (*portal, error) {
 	p.write = cfg.State.Write
 	p.refusedOnDisk = mem.Refused
 	if p.mem.StateCreated == 0 {
-		// A new state directory, or one whose memory was written before
-		// blue kept this: it is set now, written before it is taken up, and
-		// kept for ever after.
+		// A new state directory: it is set now, written before it is taken
+		// up, and kept for ever after.
 		next := p.mem
 		next.StateCreated = p.floor.Now(c)
 		if err := p.persist(next, p.floor); err != nil {
@@ -263,7 +262,6 @@ func newPortal(cfg Config) (*portal, error) {
 		return nil, err
 	}
 	p.endUnservedLinks()
-	p.removeOldFiles()
 	p.checkClock()
 	return p, nil
 }

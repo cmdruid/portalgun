@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/caddyserver/certmagic"
@@ -34,12 +36,18 @@ const (
 	maxConfig   = 8 << 10
 	maxAccount  = 4 << 10
 
-	// configFormat is the format of configFile and accountFile.
-	configFormat = 1
+	// configFormat is the format of configFile (SPEC §6, "Proposed for
+	// phase O", "Versions"): the one this program writes and the only one it
+	// reads. A state directory whose configFile is of another format is of
+	// another version of portalgun, and nothing else in it is read
+	// (CheckVersion).
+	configFormat = 2
+	// accountFormat is the format of accountFile and wildcardAccountFile.
+	accountFormat = 1
 )
 
 // wildcardAccountFile is the second account's record, written once by
-// SetupWildcard, in configFormat.
+// SetupWildcard, in accountFormat.
 const wildcardAccountFile = "wildcard-account.json"
 
 // The errors of Setup and LoadConfig. None holds any part of the input or
@@ -55,6 +63,9 @@ var (
 	ErrNoConfig = errors.New("blue: the state directory has no configuration; run setup")
 	// ErrConfig: a configuration or account file cannot be trusted.
 	ErrConfig = errors.New("blue: a configuration file in the state directory cannot be read")
+	// ErrOtherVersion: the state directory's configuration is of another
+	// format than this program's (CheckVersion).
+	ErrOtherVersion = errors.New("blue: the state directory is of another version of portalgun; nothing was changed")
 	// ErrInvite: the invite is not valid.
 	ErrInvite = errors.New("blue: the invite is not valid")
 	// ErrAuthorityURL: the authority's directory address is not an https
@@ -191,6 +202,9 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 	have, err := dir.Read(configFile, maxConfig)
 	switch {
 	case err == nil:
+		if err := configVersion(have); err != nil {
+			return nil, err
+		}
 		if !bytes.Equal(have, wantBytes) {
 			return nil, ErrConfigDiffers
 		}
@@ -287,7 +301,7 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 			return nil, err
 		}
 	}
-	recBytes, err := json.Marshal(accountJSON{Format: configFormat, Account: acct.Location, CAAIdentity: caa})
+	recBytes, err := json.Marshal(accountJSON{Format: accountFormat, Account: acct.Location, CAAIdentity: caa})
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +404,7 @@ func SetupWildcard(ctx context.Context, dir *state.Dir, opts WildcardOptions) (*
 		return nil, errNoState
 	}
 	want := wildcardAccountJSON{
-		Format:    configFormat,
+		Format:    accountFormat,
 		Authority: opts.Authority.DirectoryURL,
 		Profile:   opts.Authority.Profile,
 		Roots:     opts.AuthorityRootsFile,
@@ -598,7 +612,7 @@ func readWildcardRecord(dir *state.Dir) (*wildcardAccountJSON, error) {
 	if err := strictJSON(data, &w); err != nil {
 		return nil, ErrConfig
 	}
-	if w.Format != configFormat || w.checkAuthority() != nil || !validCAAIdentity(w.CAAIdentity) || !pairing.ValidAccount(w.Account) {
+	if w.Format != accountFormat || w.checkAuthority() != nil || !validCAAIdentity(w.CAAIdentity) || !pairing.ValidAccount(w.Account) {
 		return nil, ErrConfig
 	}
 	return &w, nil
@@ -622,8 +636,58 @@ func makeWildcardAccount(portalKey, caa, account string) (*pairing.WildcardAccou
 	return w, nil
 }
 
+// CheckVersion is what every portal-blue command that reads the state
+// directory at path does first (SPEC §6, "Proposed for phase O",
+// "Versions"), before the directory is opened (state.Open removes what a
+// write cut short left) and before any other file in it is opened, created,
+// truncated or removed: it opens configFile alone, read-only and without
+// following a symbolic link, and reads at most maxConfig bytes of it. A
+// configuration of another format than configFormat is ErrOtherVersion:
+// the directory is of another version of portalgun, and nothing in it is
+// read or changed. One that cannot be read, or holds no format, is
+// ErrConfig. A directory that does not exist, or has no configFile (setup
+// has not run), passes: nil.
+func CheckVersion(path string) error {
+	f, err := os.OpenFile(filepath.Join(path, configFile), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return ErrConfig
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return ErrConfig
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
+	if err != nil || len(data) > maxConfig {
+		return ErrConfig
+	}
+	return configVersion(data)
+}
+
+// configVersion is the rule of a configuration's format (SPEC §6,
+// "Proposed for phase O", "Versions"): data must be a JSON object with a
+// numeric format, read leniently so that a configuration any version wrote
+// is told apart from one that is not valid; configFormat passes (nil),
+// another number is ErrOtherVersion, anything else ErrConfig. It is a pure
+// function.
+func configVersion(data []byte) error {
+	var v struct {
+		Format *int `json:"format"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil || v.Format == nil {
+		return ErrConfig
+	}
+	if *v.Format != configFormat {
+		return ErrOtherVersion
+	}
+	return nil
+}
+
 // LoadConfig returns the configuration Setup recorded in dir, or
-// ErrNoConfig. A file that is too large, is not in the spelling Setup
+// ErrNoConfig. A configuration of another format is ErrOtherVersion
+// (configVersion). A file that is too large, is not in the spelling Setup
 // writes, or holds a value Setup would refuse gives ErrConfig.
 func LoadConfig(dir *state.Dir) (StoredConfig, error) {
 	if dir == nil {
@@ -635,6 +699,9 @@ func LoadConfig(dir *state.Dir) (StoredConfig, error) {
 	}
 	if err != nil {
 		return StoredConfig{}, ErrConfig
+	}
+	if err := configVersion(data); err != nil {
+		return StoredConfig{}, err
 	}
 	var c configJSON
 	if err := strictJSON(data, &c); err != nil {
@@ -690,7 +757,7 @@ func readAccountRecord(dir *state.Dir) (*accountJSON, error) {
 	if err := strictJSON(data, &a); err != nil {
 		return nil, ErrConfig
 	}
-	if a.Format != configFormat || !validCAAIdentity(a.CAAIdentity) {
+	if a.Format != accountFormat || !validCAAIdentity(a.CAAIdentity) {
 		return nil, ErrConfig
 	}
 	// The address must be one the pairing string carries; checked with a

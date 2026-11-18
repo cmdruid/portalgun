@@ -2,8 +2,6 @@ package blue
 
 import (
 	"crypto/rand"
-	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,7 +57,7 @@ func TestUsableKey(t *testing.T) {
 // Proves SPEC §6 ("Proposed for phase N"): a program's key is the one the
 // grant in force lists under the name: it reaches the service; a key of
 // another name, one never listed, and one the grant no longer lists get the
-// one fixed 404; a link's token presented as a key is no key, and a key
+// 401; a link's token presented as a key is no key, and a key
 // presented as a link's token is no link (their hashes have other tags); a
 // key past its expiry, or past the grant's credentials_until, by blue's time,
 // is refused, and a wall clock set back gives it no more life; a new grant
@@ -92,8 +90,8 @@ func TestKeyFromGrant(t *testing.T) {
 	other := w.newKey(t, keySock, 0)
 	refused("another name's key", other.Key)
 
-	// The tags: a token listed as a link of the name with both ways in is no
-	// key there, and a key listed there is no link.
+	// The tags: a token listed as a link of a restricted portal is no key
+	// there, and a key listed there is no link.
 	_, tok := w.makeLink(t, linkKey, link.DefaultOptions())
 	before := w.portSvc.count()
 	resp, body := w.keyStatus(t, linkKey, tok, sockRoute)
@@ -213,18 +211,19 @@ func TestOneUseLinkStaysSpent(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): a links file of another version
-// is removed at start, logged once and alarmed never; links first listed
-// before the next grant are refused (links_from past the stored grant's
-// serial, in the memory and in the links file); and an empty file of this
-// version takes its place. A links file that does not read raises the links alarm ("links
-// unread") and is treated alike.
+// Proves SPEC §6 ("Proposed for phase O"): a links file of another version
+// (here 3, the one before) is not read and is a links file that does not
+// read, as any other: it raises the links alarm ("links unread") and is
+// logged once; links first listed before the next grant are refused
+// (links_from past the stored grant's serial, in the memory and in the links
+// file); and an empty file of this version takes its place. No code tells
+// another version apart (the hard cut).
 func TestLinksFileLostAtStart(t *testing.T) {
 	for _, c := range []struct {
 		name, content, log string
 		alarm              bool
 	}{
-		{"another version", `{"version":1,"links":[],"sessions":[]}`, "links of an older version removed", false},
+		{"another version", `{"version":3,"spent":[],"sessions":[]}`, "the links file is not valid; links listed before the next grant are refused", true},
 		{"not valid", "not a store", "the links file is not valid; links listed before the next grant are refused", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -245,7 +244,7 @@ func TestLinksFileLostAtStart(t *testing.T) {
 				t.Fatalf("the memory: %+v %v", m, err)
 			}
 			b, err := os.ReadFile(filepath.Join(s.dir.Path(), linksFile))
-			if err != nil || string(b) != `{"version":3,"links_from":`+strconv.FormatInt(f.serial+1, 10)+`,"spent":[],"sessions":[]}` {
+			if err != nil || string(b) != `{"version":4,"links_from":`+strconv.FormatInt(f.serial+1, 10)+`,"spent":[],"sessions":[]}` {
 				t.Fatalf("the links file after start: %q %v", b, err)
 			}
 		})
@@ -288,38 +287,6 @@ func TestLinksLostBeforeAnyGrant(t *testing.T) {
 	_, fresh := g.makeLink(t, linkHost, link.DefaultOptions())
 	if _, u := g.blue.impl.checkLink(mustName(t, linkHost), tokenOf(t, fresh), g.blue.impl.timeNow()); u != link.Usable {
 		t.Fatalf("a link of the second grant: %v", u)
-	}
-}
-
-// Proves SPEC §6 ("Proposed for phase N", N-29): the files of an earlier
-// version that this one does not keep (the keys blue made itself, the
-// mappings, the requests) are removed at start, with one log line each and
-// no alarm, and none is logged again at the next start.
-func TestOldFilesRemoved(t *testing.T) {
-	s := newSameRed(t)
-	for _, f := range []string{accessKeysFile, mappingsFile, requestsFile} {
-		if err := s.dir.Write(f, []byte(`{"version":1}`)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	f := s.start(testutil.NewClock(time.Now()), nil)
-	if f.log.count("a file of an older version removed") != 3 || logged(f.log, "alarm raised") {
-		t.Fatalf("%q", f.log.all())
-	}
-	for _, what := range []string{"keys", "mappings", "requests"} {
-		if !logged(f.log, "a file of an older version removed", "file="+what) {
-			t.Fatalf("no line for %s: %q", what, f.log.all())
-		}
-	}
-	for _, name := range []string{accessKeysFile, mappingsFile, requestsFile} {
-		if _, err := os.Stat(filepath.Join(s.dir.Path(), name)); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("%s is still there: %v", name, err)
-		}
-	}
-	f.stop()
-	g := s.start(testutil.NewClock(time.Now()), nil)
-	if g.log.count("a file of an older version removed") != 0 {
-		t.Fatal("logged again with no file")
 	}
 }
 
