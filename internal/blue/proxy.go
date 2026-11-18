@@ -393,8 +393,9 @@ type forwarder struct {
 	// Its zero value refuses every one.
 	sockets socketDialer
 	// socketRefused, if set, is told of each request whose socket refused,
-	// after it is answered (portal.socketRefused: the gated log line).
-	socketRefused func(name names.Name, word string)
+	// after it is answered, at the forwarder's time (portal.socketRefused:
+	// the gated log line).
+	socketRefused func(name names.Name, word string, now time.Time)
 	// portRecord, if set, is told of the word of each connection to a port
 	// (portal.recordPort).
 	portRecord func(port int, word string)
@@ -747,7 +748,7 @@ func (f *forwarder) failed(w http.ResponseWriter, r *http.Request, err error) {
 		errors.As(err, &ref)
 		f.refuse(w, r, ex.name, http.StatusBadGateway, bodyBadGateway, ruleSocket)
 		if f.socketRefused != nil {
-			f.socketRefused(ex.name, ref.word)
+			f.socketRefused(ex.name, ref.word, f.now())
 		}
 	case isServiceWait(err):
 		f.refuse(w, r, ex.name, http.StatusGatewayTimeout, bodyGatewayTimeout, ruleServiceWait)
