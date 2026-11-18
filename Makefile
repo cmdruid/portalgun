@@ -89,7 +89,13 @@ check-slow: check
 	@set -e; for pkg in $$($(GO) list ./...); do \
 	  for f in $$($(GO) test -list '^Fuzz' $$pkg | grep '^Fuzz' || true); do \
 	    echo "fuzz $$pkg $$f for $(FUZZTIME)"; \
-	    $(GO) test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) $$pkg; \
+	    if ! $(GO) test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) $$pkg >bin/fuzz.out 2>&1; then \
+	      cat bin/fuzz.out; \
+	      if grep -q 'context deadline exceeded' bin/fuzz.out && ! grep -q 'Failing input written' bin/fuzz.out; then \
+	        echo "fuzz $$pkg $$f: the fuzzing engine ran out of time with no failing input; once more"; \
+	        $(GO) test -run '^$$' -fuzz "^$$f\$$" -fuzztime $(FUZZTIME) $$pkg; \
+	      else exit 1; fi; \
+	    else tail -2 bin/fuzz.out; fi; \
 	  done; \
 	done
 	$(GO) tool $(TOOLS) govulncheck ./...
