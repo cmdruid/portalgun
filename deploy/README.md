@@ -32,18 +32,14 @@ Nothing for the public host is here: `portalgun gateway add` installs
    `portal-blue.service` there, with the invite from `portalgun gateway show`.
    As root, run `./install-blue.sh ./portal-blue`. It makes the account
    `portal-blue` and its state directory, installs the binary, the manual
-   page and the unit, and removes what an older install made for a shared
-   directory of sockets once no socket remains there (see "A service behind
-   a socket"). It prints the binary's SHA-256; compare it with the one from
+   page and the unit. It prints the binary's SHA-256; compare it with the one from
    step 1. It does not start or restart the service. Then, as the
    `portal-blue` account, run `portal-blue setup <invite> --agree-tos` (add
    `--staging` while trying things). It prints a pairing string.
    The service listens for no local command, and no group of accounts may
    ask it anything: what a machine serves is read on the admin host with
    `portalgun status`. The group `portal-blue` is the service account's own and
-   grants nothing; an older install made accounts members of it so that they
-   could use a control socket, and `install-blue.sh` lists those members so
-   that you can remove them (`gpasswd -d <account> portal-blue`).
+   grants nothing.
 4. Back on the admin host: `portalgun machine add <machine> --gateway <gateway> --pair <string>`.
 5. On the private machine: `systemctl enable --now portal-blue`.
 6. When the owner decides, on the admin host, as root:
@@ -93,8 +89,7 @@ of `A-Z a-z 0-9 . _ - @ +`, never `.` or `..`; so no empty part, no `/` at
 the end and no repeated `/`. `portalgun` refuses any other path with "a
 socket is named by its plain absolute path, at most 256 bytes".
 
-There is no shared directory of sockets. The socket lives in a directory of
-its service's own, for example `/run/<svc>/<svc>.sock`. Not anywhere:
+The socket lives in a directory of its service's own, for example `/run/<svc>/<svc>.sock`. Not anywhere:
 
 - not under `/home`, `/root` or `/run/user`: `portal-blue.service` has
   `ProtectHome=yes`, so blue cannot see them (the word is `missing`);
@@ -219,12 +214,6 @@ Socket paths are not secret: the gateway sees them in the grant, and every
 account on the machine can read `/proc/net/unix`. A path must never hold an
 unlisted portal's label, or anything else that is secret.
 
-An older install made a shared directory, `/run/portal-blue-sockets`, with a
-mount unit and the group `portal-blue-sock`. Move each service out of it
-first (above), and open its portal on the new path; then `install-blue.sh`
-removes the mount, its unit, its `tmpfiles.d` line and the group, and says
-which step is left while a socket remains there.
-
 A new service, then, is three commands: `portalgun open <machine> <socket
 path>`, which makes a restricted portal (add `--route <METHODS>:<path>` to
 narrow it to one route), the grant above so that `portal-blue` can reach the
@@ -318,8 +307,7 @@ host or an API of the internet. If it must, it needs a socket of its own
 - Private machine: `./install-blue.sh --remove` stops the service and removes
   the unit and the binary. It leaves `/var/lib/portal-blue` and the
   account, because the keys are in that directory, and says so.
-  `--remove --purge` removes those too, with what an older install left for
-  a shared directory of sockets. After removing it, delete the machine on
+  `--remove --purge` removes those too. After removing it, delete the machine on
   the admin host with `portalgun machine rm`.
 - Admin host: `./install-admin.sh --remove` disables the timers and removes
   the units and the binary. The user units are removed with
