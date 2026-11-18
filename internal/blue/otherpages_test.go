@@ -348,6 +348,7 @@ func serviceCookies() []struct {
 		{"__host-PORTALGUN.session=evil", true},
 		{"=" + link.CookieName + "=evil", true},
 		{" \t__Host-portalgun.other=evil", true},
+		{link.CookieName + "; Path=/", true},
 		{"__Host-portalgunx=2", false},
 		{"own2=3; Max-Age=60", false},
 	}
@@ -418,7 +419,7 @@ func startRules(t *testing.T) (*fixture, *ruleService) {
 // cookie of blue's, while its own beside them arrive in order; its
 // X-Portalgun-Answer is removed; and each of its answers carries one
 // frame-ancestors line of blue's beside its own content policy. On an open
-// name none of this is done.
+// name the service's answer is cleaned the same way, with no policy added.
 func TestServiceSideOfALinkName(t *testing.T) {
 	f, svc := startRules(t)
 	_, token := f.makeLink(t, linkHost, link.DefaultOptions())
@@ -456,7 +457,7 @@ func TestServiceSideOfALinkName(t *testing.T) {
 	if v := resp.Header.Values("Set-Cookie"); !slices.Equal(v, wantKept) {
 		t.Fatalf("Set-Cookie on the link name %q; want %q", v, wantKept)
 	}
-	if !logged(f.log, "service answer changed", "rule="+ruleServiceCookie, "lines=4") {
+	if !logged(f.log, "service answer changed", "rule="+ruleServiceCookie, "lines=5") {
 		t.Fatal("the removal is not logged")
 	}
 	for _, l := range f.log.all() {
@@ -464,14 +465,10 @@ func TestServiceSideOfALinkName(t *testing.T) {
 			t.Fatalf("a log line repeats the service's line: %s", l)
 		}
 	}
-	// Proves SPEC §6: on an open name a service's Set-Cookie lines pass untouched.
+	// Proves SPEC §6 ("Proposed for phase O"): on an open name too a service's Set-Cookie of blue's name, in any form, is removed; its own lines arrive in order.
 	resp, _ = f.sendRaw(t, openHost, "GET", raw1("GET", openHost, "/cookies", ""))
-	var all []string
-	for _, c := range serviceCookies() {
-		all = append(all, c.line)
-	}
-	if v := resp.Header.Values("Set-Cookie"); len(v) != len(all) {
-		t.Fatalf("Set-Cookie on the open name %q", v)
+	if v := resp.Header.Values("Set-Cookie"); !slices.Equal(v, wantKept) {
+		t.Fatalf("Set-Cookie on the open name %q; want %q", v, wantKept)
 	}
 
 	// Proves SPEC §6: a service's X-Portalgun-Answer is removed on the link name.
@@ -479,10 +476,10 @@ func TestServiceSideOfALinkName(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || len(resp.Header.Values(headerAnswer)) != 0 {
 		t.Fatalf("X-Portalgun-Answer on the link name: %q", resp.Header.Values(headerAnswer))
 	}
-	// Proves SPEC §6: a service's X-Portalgun-Answer passes on an open name.
+	// Proves SPEC §6 ("Proposed for phase O"): a service's X-Portalgun-Answer is removed on an open name too.
 	resp, _ = f.sendRaw(t, openHost, "GET", raw1("GET", openHost, "/answer", ""))
-	if v := resp.Header.Values(headerAnswer); !slices.Equal(v, []string{"session-required"}) {
-		t.Fatalf("X-Portalgun-Answer on the open name: %q", v)
+	if resp.StatusCode != http.StatusOK || len(resp.Header.Values(headerAnswer)) != 0 {
+		t.Fatalf("X-Portalgun-Answer on the open name: %q", resp.Header.Values(headerAnswer))
 	}
 
 	// Proves SPEC §6 ("Before phase B is built", item 7): blue adds one frame-ancestors line beside the service's own policy, never in its place.
@@ -523,15 +520,15 @@ func TestServiceSideOfALinkName(t *testing.T) {
 	if v := r101.Header.Values("Content-Security-Policy"); !slices.Equal(v, []string{"frame-ancestors 'self'"}) {
 		t.Fatalf("the 101's content policy %q", v)
 	}
-	// Proves SPEC §6: an open name's 101 is untouched.
+	// Proves SPEC §6 ("Proposed for phase O"): an open name's 101 loses blue's cookie and X-Portalgun-Answer, keeps the service's own cookie, and has no content policy added.
 	ro := f.rawTo(t, openHost)
 	ro.write(raw1("GET", openHost, "/ws101", "", append(upgradeLines(), "Origin: https://"+openHost)...))
 	o101, err := http.ReadResponse(ro.br, &http.Request{Method: "GET"})
 	if err != nil || o101.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("the open name's WebSocket answer: %v", err)
 	}
-	if len(o101.Header.Values("Set-Cookie")) != 2 || len(o101.Header.Values(headerAnswer)) != 1 || len(o101.Header.Values("Content-Security-Policy")) != 0 {
-		t.Fatalf("the open name's 101 was changed: %q", o101.Header)
+	if !slices.Equal(o101.Header.Values("Set-Cookie"), []string{"own=1"}) || len(o101.Header.Values(headerAnswer)) != 0 || len(o101.Header.Values("Content-Security-Policy")) != 0 {
+		t.Fatalf("the open name's 101: %q", o101.Header)
 	}
 
 	// Proves SPEC §6: a refused request never reaches the service, so its answer sets no cookie.

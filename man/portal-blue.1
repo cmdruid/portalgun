@@ -462,8 +462,8 @@ A page elsewhere cannot call a restricted portal's API at all.
 A service that is meant to be called that way belongs on an open portal,
 with its own credentials.
 .SS What blue removes from your answers, and adds
-Blue removes from the service's answers on a restricted portal, to a key's
-request or a session's, any
+Blue removes from every answer of the service, on an open portal as on a
+restricted one, informational answers and trailers included, any
 .B Set\-Cookie
 whose name, trimmed and without regard to case, begins
 .BR __host\-portalgun. ,
@@ -737,7 +737,9 @@ and
 included, with these exceptions: it removes the request headers that claim
 to be its own (see above), it sets the
 .B X\-Forwarded\-
-headers, and a route, if the admin gave one, binds what is forwarded.
+headers, it removes from the answers what only blue may send (see
+.BR "What blue removes from your answers, and adds" ),
+and a route, if the admin gave one, binds what is forwarded.
 Anyone may reach the site, and every request reaches it from the loopback
 address.
 A service that gives local callers extra trust, such as an admin page or no
