@@ -26,14 +26,17 @@ const (
 
 // Memory: each stream starts with the library's 256 kB receive window.
 // Windows grow beyond that, as the library tunes them to the round trip,
-// only while the session's whole growth stays under windowGrowthBudget.
-// maxStreamWindow is the largest one stream's window may become.
+// only while the session's whole growth stays under windowGrowthBudget, and,
+// on red, while all its windows stay under Config.WindowMemory and the
+// shared Memory (memory.go). maxStreamWindow is the largest one stream's
+// window may become.
 const (
-	initialWindow      = 256 << 10
-	maxStreamWindow    = 16 << 20
-	windowGrowthBudget = 64 << 20
-	pingBacklog        = 32
-	maxFrame           = 64 << 10
+	initialWindow       = 256 << 10
+	maxStreamWindow     = 16 << 20
+	windowGrowthBudget  = 64 << 20
+	defaultWindowMemory = 128 << 20
+	pingBacklog         = 32
+	maxFrame            = 64 << 10
 )
 
 // withDefaults returns cfg with each zero (or negative) field set to its
@@ -50,6 +53,9 @@ func (cfg Config) withDefaults() Config {
 	}
 	if cfg.MaxStreams <= 0 {
 		cfg.MaxStreams = defaultMaxStreams
+	}
+	if cfg.WindowMemory <= 0 {
+		cfg.WindowMemory = defaultWindowMemory
 	}
 	if cfg.KeepAlive >= cfg.DeadAfter {
 		cfg.KeepAlive = max(cfg.DeadAfter/3, time.Millisecond)
@@ -161,80 +167,13 @@ func (c *muxConn) ping() error {
 
 func (c *muxConn) Close() error { return c.raw.Close() }
 
-// budget bounds the growth of a session's receive windows beyond their
-// initial size. The library asks it through its MemoryManager interface: one
-// span for each stream.
-type budget struct {
-	mu   sync.Mutex
-	used int
-}
-
-type span struct {
-	b        *budget
-	mu       sync.Mutex
-	reserved int
-	done     bool
-}
-
-func (b *budget) newSpan() (yamux.MemoryManager, error) { return &span{b: b}, nil }
-
-var errBudget = errors.New("tunnel: window growth budget spent")
-
-// ReserveMemory always grants a stream's initial window (the library asks
-// for it at the highest priority, and the stream limit bounds how many), and
-// grants growth only within the session's budget.
-func (s *span) ReserveMemory(size int, prio uint8) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.done || size < 0 {
-		return errBudget
-	}
-	if prio < 255 {
-		s.b.mu.Lock()
-		if s.b.used+size > windowGrowthBudget {
-			s.b.mu.Unlock()
-			return errBudget
-		}
-		s.b.used += size
-		s.b.mu.Unlock()
-		s.reserved += size
-	}
-	return nil
-}
-
-func (s *span) ReleaseMemory(size int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.done || size <= 0 {
-		return
-	}
-	size = min(size, s.reserved)
-	s.reserved -= size
-	s.b.mu.Lock()
-	s.b.used -= size
-	s.b.mu.Unlock()
-}
-
-// Done may be called more than once by the library; only the first counts.
-func (s *span) Done() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.done {
-		return
-	}
-	s.done = true
-	s.b.mu.Lock()
-	s.b.used -= s.reserved
-	s.b.mu.Unlock()
-	s.reserved = 0
-}
-
 // core is what both ends share: the multiplexer, its watchdog and the
 // control stream.
 type core struct {
-	cfg  Config
-	mux  *yamux.Session
-	live *liveConn
+	cfg    Config
+	mux    *yamux.Session
+	live   *liveConn
+	budget *budget
 
 	ctl    *yamux.Stream
 	sendMu sync.Mutex
@@ -252,6 +191,9 @@ type core struct {
 func startCore(transport net.Conn, live *liveConn, blue bool, cfg Config) (*core, error) {
 	mc := &muxConn{Conn: transport, raw: live, writeTimeout: cfg.DeadAfter}
 	b := &budget{}
+	if !blue {
+		b.limit, b.shared = cfg.WindowMemory, cfg.Memory
+	}
 	var (
 		mux *yamux.Session
 		err error
@@ -264,7 +206,7 @@ func startCore(transport net.Conn, live *liveConn, blue bool, cfg Config) (*core
 	if err != nil {
 		return nil, err
 	}
-	c := &core{cfg: cfg, mux: mux, live: live, inbox: make(chan Message)}
+	c := &core{cfg: cfg, mux: mux, live: live, budget: b, inbox: make(chan Message)}
 	go c.watchdog()
 	go c.keepAlive(mc)
 	return c, nil
@@ -531,7 +473,16 @@ func (r *redSession) open(ctx context.Context, browser netip.AddrPort) (net.Conn
 	if r.mux.IsClosed() {
 		return nil, r.closedErr()
 	}
+	// The stream's initial window is held before the library is asked, and
+	// refused here when it does not fit: refused inside the library, it
+	// would cost the session one of its places for streams not yet
+	// acknowledged (see budget). By the time OpenStream returns, the
+	// stream's own span carries the window, or the stream was not made.
+	if !r.budget.hold() {
+		return nil, ErrMemory
+	}
 	st, err := r.mux.OpenStream(ctx)
+	r.budget.unhold()
 	if err != nil {
 		if r.mux.IsClosed() {
 			return nil, r.closedErr()

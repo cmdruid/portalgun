@@ -65,6 +65,18 @@ type Config struct {
 	// MaxStreams is the most browser streams blue holds open at once; red's
 	// further streams are refused until one closes. Default 1000.
 	MaxStreams int
+	// WindowMemory is the most bytes red grants in receive windows on one
+	// tunnel, its streams' initial windows included (SPEC §11, "Proposed
+	// for phase P", P-C15): what blue may send that red has not yet read.
+	// Red's Open refuses a stream whose initial window does not fit
+	// (ErrMemory), and windows stop growing. Default 128 MiB. Blue ignores
+	// it.
+	WindowMemory int
+	// Memory is the budget for receive windows that all of one red
+	// process's tunnels share (P-C15). Red's caller makes one with NewMemory
+	// and gives the same one to every Accept. Nil sets no limit beyond each
+	// tunnel's own WindowMemory. Blue ignores it.
+	Memory *Memory
 }
 
 // The reasons a tunnel is not set up or a message is refused. Errors from
@@ -87,6 +99,10 @@ var (
 	// ErrAddress: the browser's address given to Open is not one an opening
 	// line can carry: it is not valid, or it has a zone.
 	ErrAddress = errors.New("tunnel: not an address an opening line can carry")
+	// ErrMemory: Open found no room for a new stream's receive window in
+	// the tunnel's WindowMemory or in the shared Memory. Nothing was sent
+	// to blue, and the tunnel and its other streams carry on.
+	ErrMemory = errors.New("tunnel: no room for another stream's window")
 )
 
 // Identity is a key with the self-made certificate that carries it.
@@ -233,7 +249,10 @@ func (r *Red) Receive(ctx context.Context) (Message, error) {
 // usable. Flow control is per stream: a stream whose other end does not read
 // does not slow any other. An open not done by ctx's deadline returns an
 // error wrapping context.DeadlineExceeded, whether or not ctx has yet noticed
-// its deadline passing.
+// its deadline passing. An open that finds no room for the stream's receive
+// window returns ErrMemory at once, having sent nothing (Config.WindowMemory,
+// Config.Memory); the window is given back when the stream is closed or
+// reset, by either side, or the tunnel ends.
 func (r *Red) Open(ctx context.Context, browser netip.AddrPort) (net.Conn, error) {
 	return r.impl.open(ctx, browser)
 }

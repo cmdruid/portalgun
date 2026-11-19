@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/signed"
+	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
 // fuzzConn delivers the fuzz input as if the multiplexer peer sent it, and
@@ -120,6 +121,10 @@ func fuzzEnd(t *testing.T, start func(ctx context.Context, c *liveConn) (*core, 
 	case <-time.After(5 * time.Second):
 		t.Fatal("HANG: calls still blocked 5 s after the session ended")
 	}
+	// Every window is given back once the session has ended (P-C15).
+	testutil.Eventually(t, 5*time.Second, "the session's window budget back at zero", func() bool {
+		return c.budget.inUse() == 0 && (c.budget.shared == nil || c.budget.shared.Used() == 0)
+	})
 	runtime.ReadMemStats(&ms)
 	if d := ms.TotalAlloc - before; d > fuzzAllocLimit {
 		t.Fatalf("allocated %d MB for a %d-byte input", d>>20, len(input))
@@ -228,6 +233,8 @@ func FuzzBlueReader(f *testing.F) {
 
 // Proves SPEC §10: whatever blue sends, red does not panic, hang, or use
 // unbounded memory.
+//
+// Proves SPEC §11 ("Proposed for phase P"): whatever blue sends, every window red counted is given back when the tunnel ends, with a stream refused for its window among them (P-C15).
 func FuzzRedReader(f *testing.F) {
 	for _, s := range hostileSeeds(2) {
 		f.Add(s)
@@ -239,7 +246,10 @@ func FuzzRedReader(f *testing.F) {
 	portal := newID(f).Public()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fuzzEnd(t, func(ctx context.Context, live *liveConn) (*core, func(*sync.WaitGroup), error) {
-			r, err := startRed(ctx, live, live, portal, stmt, fuzzConfig())
+			cfg := fuzzConfig()
+			cfg.WindowMemory = 2 * initialWindow // the control stream and one of the two
+			cfg.Memory = NewMemory(0)
+			r, err := startRed(ctx, live, live, portal, stmt, cfg)
 			if err != nil {
 				return nil, nil, err
 			}
