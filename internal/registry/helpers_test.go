@@ -103,6 +103,12 @@ func (r *Registry) SetZoneRecords(red string, nameServers, ds []string) error {
 	})
 }
 
+// Grant lifetime limits for SetGrantLifetime, in seconds.
+const (
+	MinGrantLifetime = 3600
+	MaxGrantLifetime = grant.MaxLifetime
+)
+
 // SetGrantLifetime sets the grant lifetime in seconds, which must be from
 // MinGrantLifetime (one hour) to MaxGrantLifetime (35 days); ErrInvalid
 // otherwise.

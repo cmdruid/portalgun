@@ -160,12 +160,8 @@ func (r *Registry) ResetClock(now int64) error {
 	})
 }
 
-// Grant lifetime limits, in seconds, and its default.
-const (
-	MinGrantLifetime     = 3600
-	MaxGrantLifetime     = grant.MaxLifetime
-	DefaultGrantLifetime = 30 * 24 * 3600
-)
+// DefaultGrantLifetime is how long a new grant is valid for, in seconds.
+const DefaultGrantLifetime = 30 * 24 * 3600
 
 // GrantLifetime returns how long a new grant is valid for, in seconds. It is
 // DefaultGrantLifetime (30 days) until set.
