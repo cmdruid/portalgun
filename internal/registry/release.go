@@ -68,6 +68,21 @@ var letsEncryptHosts = []struct {
 	{"acme-v02.api.letsencrypt.org", authorityLetsEncrypt},
 }
 
+// KnownAuthorityHost reports whether host is the host of a directory in the
+// build's table of known authorities (Let's Encrypt's production and
+// staging), spelled exactly so. The admin lists only such hosts in a
+// grant's authorities: a machine's pairing string chooses its account
+// addresses, and so must not choose what the gateway's relay of stage (iii)
+// would dial (stage (ii) review, finding 8).
+func KnownAuthorityHost(host string) bool {
+	for _, h := range letsEncryptHosts {
+		if host == h.host {
+			return true
+		}
+	}
+	return false
+}
+
 // Issuer is the authority and the account a holding's CAA record named,
 // as the admin published it: "<Authority>; accounturi=<Account>". An empty
 // Authority is one no longer known.

@@ -2186,11 +2186,17 @@ machine's name and key: the field names are older than the word
   `wildcard_issuer`: an account address, only with a wildcard, and then
   every fixed entry is unlisted.
 - `authorities`: the hosts of the machine's account addresses, which
-  the admin derives from its first and, if it has one, second account:
-  at most two (`grant.MaxAuthorities`), each a name in canonical form
-  (lower case, no port, no trailing dot; an address given as a number is
-  left out), strictly ascending; omitted for none. For stage (iii)'s
-  relay (§14); nothing reads it in this version.
+  the admin derives from its first and, if it has one, second account,
+  keeping only hosts of the build's table of known authorities (Let's
+  Encrypt's production and staging directories,
+  `registry.KnownAuthorityHost`): the pairing string that supplies those
+  addresses is the machine's word, and must not choose what the relay
+  dials (stage (ii) security review, finding 8). At most two
+  (`grant.MaxAuthorities`), each a name in canonical form (lower case, no
+  port, no trailing dot; an address given as a number is left out),
+  strictly ascending; omitted for none, as for a test authority. For
+  stage (iii)'s relay (§14), which must still refuse every address that is
+  not public; nothing reads it in this version.
 - `entries`: never null, at most 40 (`grant.MaxNames`), static, fixed and
   wildcard entries together, ascending by name, no name twice. Each is
   `{"kind","name","access","port"|"socket","issuer"?,"route"?,
@@ -2996,6 +3002,18 @@ makes one; given, the flags replace the file's list), and
 `allow-ports.conf` for a machine set up with `--allow-ports`. The gateway's
 unit (`portal-red.service`) has `MemoryMax=1G`, `TasksMax=256`,
 `LimitNOFILE=8192`, `Restart=always` and `RestartSec=5`.
+
+**What blue's unit does not keep from a compromised blue** (stage (ii)
+security review, finding 4). The empty `/run` is a view of the file
+system, not a fence. A compromised blue still reaches every abstract Unix
+socket of the host (no path; `PrivateNetwork=` is not set, as blue dials
+out, and `AF_UNIX` is allowed), and `/proc/self/net/unix` lists them;
+every socket outside `/run` that the account may write; all TCP on
+loopback, the local network and the internet until stage (iii); and every
+socket in a bound directory, whatever its owner or mode: the socket walk's
+rules are blue's own policy, not confinement, so a bound directory should
+hold only its one service's socket. It may write only its state
+directory, its `/tmp` and `/dev/shm`.
 
 **Upgrading. There is no upgrade path between versions** (**Decided
 2026-11-18**: "Don't worry about setting up the machines from scratch.

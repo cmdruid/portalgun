@@ -257,9 +257,27 @@ socket is named by its plain absolute path, at most 256 bytes".
 
 `portal-blue.service` is confined. Blue sees the system read-only, no home
 directory, a `/tmp` of its own, no other process, and **an empty `/run` of
-its own**: no socket of the machine is in sight but those in the directories
+its own**: no socket under `/run` is in sight but those in the directories
 named in the drop-in `/etc/systemd/system/portal-blue.service.d/sockets.conf`,
-each bound read-only into blue's `/run` at the same path. `install-blue.sh`
+each bound read-only into blue's `/run` at the same path. That is a view of
+the file system, not a fence round blue. What a compromised blue can still
+reach under this unit (stage (ii)):
+
+- **every abstract Unix socket on the host**, such as X11's, containerd
+  shims' and some D-Bus session buses': they have no path, the unit has no
+  `PrivateNetwork=` (blue dials out) and allows `AF_UNIX`, and
+  `/proc/self/net/unix` lists them all;
+- every socket outside `/run` that the account `portal-blue` may write
+  (below);
+- all of loopback's TCP, the local network's and the internet, until the
+  network layer of stage (iii);
+- **every socket in a bound directory**: the socket walk's rules on owners
+  and modes (below) are blue's own policy, which a compromised blue does not
+  follow, not confinement. Bind a directory that holds only the one
+  service's socket.
+
+It may write only its state directory, its own `/tmp` and `/dev/shm`.
+`install-blue.sh`
 writes that drop-in from its `--socket-dir` flags (one for each directory;
 given again, they replace the list; not given, the drop-in is kept):
 

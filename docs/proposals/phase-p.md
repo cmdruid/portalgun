@@ -968,6 +968,29 @@ Before it: spikes S-A, S-C, S-D and S-E run.
 | 7c | integrator | `deploy/` (`IPAddressDeny`, `SocketBindDeny`, `gateway.conf`, D-15 text), `units_test.go`, `real-confined.sh` | D-7, D-8's stage (iii) rows, D-11, D-15 | opus: the unit, read against S-C |
 | 8 | integrator | the full gates, `real-confined.sh` on the admin host, SPEC | as stage (ii) | opus, whole phase |
 
+**Open design points for stage (iii)** (stage (ii) security review,
+findings 4 and 8; not decisions):
+
+- `IPAddressDeny=` does not stop abstract Unix sockets: they are not IP,
+  and blue's unit allows `AF_UNIX` and must (its socket destinations).
+  `PrivateNetwork=` would hide them but is impossible, since blue dials
+  out to its gateway. What could: Landlock's scope for abstract Unix
+  sockets (`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, kernel 6.12), which blue
+  would apply to itself at start; or a seccomp rule refusing `connect` to
+  an abstract address (one whose `sun_path` begins with a zero byte),
+  which needs a filter that reads the address, beyond what
+  `SystemCallFilter=` expresses. Which, and what blue does where neither
+  is there, is open.
+- The relay's allow-list must not be a grant's `authorities` as derived
+  from account addresses the machine supplied in its pairing string: a
+  machine could list `localhost`, a name on the gateway's own network or
+  a host its attacker runs. The admin derives `authorities` only from a
+  fixed table of known authorities (Let's Encrypt's production and staging
+  hosts; built in stage (ii), `registry.KnownAuthorityHost`) or, later, a
+  list the operator gives; and the gateway still refuses every address
+  that is not public, judged on the address it connects to, whatever the
+  list says.
+
 7a and 7b share no file. **The owner can then:** run blue on the admin host
 reaching only its socket directory and the gateway, with no listener of its
 own, and a start that refuses when the host does not enforce this. The

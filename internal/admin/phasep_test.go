@@ -189,7 +189,9 @@ func TestWildPortalIssuerAccount(t *testing.T) {
 	if e := f.pushedEntryOf("b1", wpEntry); e == nil || e.Issuer != wildAcct1 {
 		t.Fatalf("%+v", e)
 	}
-	if g := f.pushedGrant("b1"); !slices.Equal(g.Authorities, []string{"ca.example.test", "ca2.example.test"}) || g.WildcardIssuer != "" {
+	// The test's authorities are in no table of known ones: the grant
+	// lists neither (stage (ii) review, finding 8).
+	if g := f.pushedGrant("b1"); len(g.Authorities) != 0 || g.WildcardIssuer != "" {
 		t.Fatalf("%+v", g)
 	}
 	// The issuer account cannot change while the wildcard portal is held.
@@ -490,8 +492,14 @@ func TestStatusAndCheckOfTheNetwork(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase P"): a grant's authorities are the hosts of the machine's account addresses, lower case, without a port, one for each host, ascending, at most two; an address given as a number is not listed (D-12.4).
+// Proves SPEC §6 ("Proposed for phase P"): a grant's authorities are the hosts of the machine's account addresses that are known authorities' hosts (Let's Encrypt's production and staging), lower case, without a port, one for each host, ascending, at most two; an address given as a number is not listed (D-12.4; stage (ii) review, finding 8).
 func TestGrantAuthorities(t *testing.T) {
+	const (
+		prodHost    = "acme-v02.api.letsencrypt.org"
+		stagingHost = "acme-staging-v02.api.letsencrypt.org"
+		prodAcct    = "https://" + prodHost + "/acme/acct/1"
+		stagingAcct = "https://" + stagingHost + "/acme/acct/1"
+	)
 	blue := func(first, second string) registry.Blue {
 		b := registry.Blue{Pair: pairing.Pair{Account: first}}
 		if second != "" {
@@ -503,12 +511,18 @@ func TestGrantAuthorities(t *testing.T) {
 		b    registry.Blue
 		want []string
 	}{
-		{blue("https://acme.example.test/acct/1", ""), []string{"acme.example.test"}},
-		{blue("https://zz.example.test/acct/1", "https://aa.example.test/acct/2"), []string{"aa.example.test", "zz.example.test"}},
-		{blue("https://acme.example.test/acct/1", "https://acme.example.test/acct/2"), []string{"acme.example.test"}},
-		{blue("https://ACME.Example.Test:14000/acct/1", ""), []string{"acme.example.test"}},
-		{blue("https://127.0.0.1:14000/acct/1", "https://acme.example.test/a"), []string{"acme.example.test"}},
+		{blue(prodAcct, ""), []string{prodHost}},
+		{blue(prodAcct, stagingAcct), []string{stagingHost, prodHost}},
+		{blue(stagingAcct, prodAcct), []string{stagingHost, prodHost}},
+		{blue(prodAcct, "https://acme-v02.api.letsencrypt.org/acme/acct/2"), []string{prodHost}},
+		{blue("https://ACME-V02.Api.LetsEncrypt.Org:443/acme/acct/1", ""), []string{prodHost}},
+		{blue("https://127.0.0.1:14000/acct/1", prodAcct), []string{prodHost}},
 		{blue("https://[::1]:14000/acct/1", ""), nil},
+		// Proves SPEC §6 ("Proposed for phase P"): a host the machine's pairing string chose that is not a known authority's is never listed: not another name, not localhost, not a name on the gateway's own network (D-12.4; stage (ii) review, finding 8).
+		{blue("https://acme.example.test/acct/1", ""), nil},
+		{blue("https://localhost/acct/1", "https://internal.example.test/a"), nil},
+		{blue("https://letsencrypt.org.example.test/acct/1", prodAcct), []string{prodHost}},
+		{blue("https://api.letsencrypt.org/acct/1", ""), nil},
 	} {
 		if got := grantAuthorities(c.b); !slices.Equal(got, c.want) {
 			t.Errorf("%+v: %q", c.b, got)

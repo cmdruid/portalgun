@@ -85,17 +85,20 @@ func (f *fixture) pushedPayload(blue string) []byte {
 // Proves SPEC §6 ("Proposed for phase N", V-10): the grant of the live
 // shape is written in format 5, in one fixed spelling for the same registry
 // (testdata/grant-live-shape.golden).
-// Proves SPEC §6 ("Proposed for phase P"): the grant lists the hosts of the
-// machine's two accounts, ascending (D-12.4), and its wildcard portal as a
-// wildcard entry issued under the machine's wildcard account (P-C4, P-C9).
+// Proves SPEC §6 ("Proposed for phase P"): the grant lists no authority
+// for accounts at hosts that are not known authorities' (D-12.4; stage (ii)
+// review, finding 8), and its wildcard portal as a wildcard entry issued
+// under the machine's wildcard account (P-C4, P-C9).
 func TestGrantOfTheLiveShape(t *testing.T) {
 	f := liveShape(t)
 	got := f.pushedPayload("b1")
 	if !strings.HasPrefix(string(got), `{"format":5,"portal":"b1",`) {
 		t.Fatalf("not format 5: %s", got)
 	}
+	if strings.Contains(string(got), `"authorities"`) {
+		t.Errorf("the grant lists authorities the machine chose:\n%s", got)
+	}
 	for _, want := range []string{
-		`"authorities":["ca.example.test","ca2.example.test"]`,
 		`{"kind":"wildcard","name":"sites.example.test","access":"open","socket":"/run/router/http.sock","issuer":"` + wildAcct1 + `"}`,
 	} {
 		if !strings.Contains(string(got), want) {

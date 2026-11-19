@@ -422,9 +422,11 @@ func grantEntries(act []registry.Name, issuer string) (entries []grant.Entry, wi
 // "Proposed for phase P", D-12.4): the hosts of the account addresses the
 // registry holds for it, its first account's and, after `machine
 // issuer-account`, its second's; each lower case, without a port, and only
-// when it is a name (an address given as a number has none to list);
-// strictly ascending, one for each host, so at most grant.MaxAuthorities.
-// It is pure.
+// when it is a host of the build's table of known authorities
+// (registry.KnownAuthorityHost): the machine's pairing string supplies its
+// account addresses, and must not choose what the relay of stage (iii)
+// dials (stage (ii) review, finding 8). Strictly ascending, one for each
+// host, so at most grant.MaxAuthorities. It is pure.
 func grantAuthorities(b registry.Blue) []string {
 	accounts := []string{b.Pair.Account}
 	if b.OwnAuthority() {
@@ -442,6 +444,9 @@ func grantAuthorities(b registry.Blue) []string {
 			continue
 		}
 		if _, err := netip.ParseAddr(host); err == nil {
+			continue
+		}
+		if !registry.KnownAuthorityHost(host) {
 			continue
 		}
 		out = append(out, host)
