@@ -24,6 +24,28 @@ func TestFrameAlloc(t *testing.T) {
 	}
 }
 
+func TestFramePiece(t *testing.T) {
+	rows := []struct{ n, want int }{
+		// Proves SPEC §11 ("Proposed for phase P"): a write of 256 bytes or less goes as one frame (P-C15b).
+		{1, 1}, {255, 255}, {256, 256},
+		// Proves SPEC §11 ("Proposed for phase P"): a write whose buffer would waste more than an eighth of its bytes goes out from its largest power of two (P-C15b).
+		{16406, 16 << 10}, {22, 22}, {1448, 1024}, {424, 256}, {168, 168}, {257, 256},
+		// Proves SPEC §11 ("Proposed for phase P"): a write whose buffer wastes an eighth of its bytes or less goes whole (P-C15b).
+		{16372, 16372}, {1000, 1000}, {4096, 4096}, {7232, 4096}, {32767, 32767},
+		// Proves SPEC §11 ("Proposed for phase P"): no frame is longer than the library's largest, 64 KiB less its header (P-C15b).
+		{32 << 10, 32 << 10}, {40000, 32 << 10}, {65524, 65524}, {65536, 65524}, {1 << 20, 65524},
+	}
+	for _, r := range rows {
+		got := framePiece(r.n)
+		if got != r.want {
+			t.Errorf("framePiece(%d) = %d, want %d", r.n, got, r.want)
+		}
+		if got > pieceMin && frameAlloc(uint32(got))-got > got/8 {
+			t.Errorf("framePiece(%d) = %d wastes %d", r.n, got, frameAlloc(uint32(got))-got)
+		}
+	}
+}
+
 func TestStreamExcess(t *testing.T) {
 	rows := []struct {
 		name               string

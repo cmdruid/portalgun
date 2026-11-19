@@ -184,7 +184,11 @@ func goroutinesBack(t testing.TB, base int) {
 	})
 }
 
+// liveHeap is the heap still in use, without the spare buffers of the
+// library's pool: they survive one collection in sync.Pool's victim cache,
+// and are dropped by the second.
 func liveHeap() uint64 {
+	runtime.GC()
 	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)

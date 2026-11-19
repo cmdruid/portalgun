@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"errors"
+	"math/bits"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -88,13 +89,51 @@ func (s *stream) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// write writes p on the library's stream.
+// write writes p on the library's stream, in pieces that framePiece cuts.
 func (s *stream) write(p []byte) (int, error) {
 	st := s.mux.Load()
 	if st == nil {
 		return 0, net.ErrClosed
 	}
-	return st.Write(p)
+	sent := 0
+	for len(p) > 0 {
+		n, err := st.Write(p[:framePiece(len(p))])
+		sent += n
+		if err != nil {
+			return sent, err
+		}
+		p = p[n:]
+	}
+	return sent, nil
+}
+
+// The pieces a write goes out in (P-C15b). The other side keeps each frame
+// it has not read in a buffer of the next power of two (ledger.go), so a
+// write of 2^k+1 bytes would cost it twice its bytes: a TLS record of
+// 16,406 bytes, the size crypto/tls writes in bulk, took 32 KiB. A write is
+// cut instead into frames that waste at most an eighth of their bytes: whole
+// when it already does, else its largest power of two first. Writes of
+// pieceMin bytes and less go whole, so small writes stay one frame each.
+const (
+	pieceMin = 256
+	// pieceMax is the most one frame carries, 64 KiB less the frame's
+	// 12-byte header (the library's MaxMessageSize, maxFrame): a buffer of
+	// 64 KiB on either side.
+	pieceMax = maxFrame - frameHeaderSize
+)
+
+// framePiece returns how many of the n bytes still to write go in the next
+// frame.
+func framePiece(n int) int {
+	switch {
+	case n <= pieceMin:
+		return n
+	case n >= pieceMax:
+		return pieceMax
+	case frameAlloc(uint32(n))-n <= n/8:
+		return n
+	}
+	return 1 << (bits.Len(uint(n)) - 1)
 }
 
 // LocalAddr and RemoteAddr are the session's addresses.
@@ -149,20 +188,21 @@ func (s *stream) Write(p []byte) (int, error) {
 	if s.closed {
 		return 0, net.ErrClosed
 	}
+	now := time.Now()
+	if s.timer == nil && now.Sub(s.round) >= s.gather {
+		s.round, s.quick = now, 0
+	}
+	if len(p) >= coalesceSize {
+		return s.writeLarge(p, now)
+	}
 	if len(s.buf)+len(p) > coalesceSize {
 		if s.flushLocked() != nil {
 			return 0, s.takeErr()
 		}
 	}
-	now := time.Now()
-	if s.timer == nil && now.Sub(s.round) >= s.gather {
-		s.round, s.quick = now, 0
-	}
-	if len(p) >= coalesceSize || len(s.buf) == 0 && s.timer == nil && s.quick < coalesceBurst {
+	if len(s.buf) == 0 && s.timer == nil && s.quick < coalesceBurst {
 		n, err := s.write(p)
-		if len(p) < coalesceSize {
-			s.quick++
-		}
+		s.quick++
 		if err != nil && !timedOut(err) {
 			s.err = err
 		}
@@ -174,9 +214,63 @@ func (s *stream) Write(p []byte) (int, error) {
 		_ = s.flushLocked()
 		return len(p), nil
 	}
+	s.keepLocked(now)
+	return len(p), nil
+}
+
+// keepLocked makes sure what is kept goes out at the end of the round. The
+// caller holds mu.
+func (s *stream) keepLocked(now time.Time) {
 	if s.timer == nil {
 		s.timer = time.AfterFunc(max(s.round.Add(s.gather).Sub(now), 0), s.flushLater)
 	}
+}
+
+// writeLarge sends p, of coalesceSize bytes or more, after what is kept, in
+// the pieces framePiece cuts, but for a last piece of pieceMin bytes or less
+// (the 22 bytes past 16 KiB of a TLS record, say), which is a small write:
+// at once while fewer than coalesceBurst went at once in this round, or kept
+// to go first in the frame of what follows. So bulk writes go out as frames
+// of powers of two without a frame more for each. The caller holds mu.
+func (s *stream) writeLarge(p []byte, now time.Time) (int, error) {
+	st := s.mux.Load()
+	if st == nil {
+		return 0, net.ErrClosed
+	}
+	kept := len(s.buf)
+	data := p
+	if kept > 0 {
+		s.buf = append(s.buf, p...)
+		data = s.buf
+	}
+	sent := 0
+	for len(data)-sent > pieceMin {
+		n, err := st.Write(data[sent : sent+framePiece(len(data)-sent)])
+		sent += n
+		if err != nil {
+			if !timedOut(err) {
+				s.err = err
+			}
+			if sent < kept {
+				// What was kept and not sent stays kept; none of p went.
+				s.buf = s.buf[:copy(s.buf, s.buf[sent:kept])]
+				return 0, err
+			}
+			s.buf = s.buf[:0]
+			return sent - kept, err
+		}
+	}
+	s.buf = append(s.buf[:0], data[sent:]...)
+	if len(s.buf) == 0 {
+		return len(p), nil
+	}
+	if s.timer == nil && s.quick < coalesceBurst {
+		s.quick++
+		// p is taken; an error is the next call's.
+		_ = s.flushLocked()
+		return len(p), nil
+	}
+	s.keepLocked(now)
 	return len(p), nil
 }
 

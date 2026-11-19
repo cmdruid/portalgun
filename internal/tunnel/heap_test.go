@@ -35,13 +35,6 @@ func held(g *frameLedger) (bytes, excess int) {
 	return bytes, excess
 }
 
-// settledHeap is the live heap with the buffer pool's spares gone: they
-// survive one collection in its victim cache.
-func settledHeap() uint64 {
-	runtime.GC()
-	return liveHeap()
-}
-
 // attached waits until the application has each of streams ids.
 func attached(t *testing.T, g *frameLedger, ids []uint32) {
 	t.Helper()
@@ -76,7 +69,7 @@ func fillHostile(w *bufio.Writer, ids []uint32, size, sent int) {
 // counts against the stated budget: windows plus excess.
 func checkHeld(t *testing.T, what string, before uint64, g *frameLedger, b *budget, windowLimit, excessLimit int) float64 {
 	t.Helper()
-	grew := int64(settledHeap()) - int64(before)
+	grew := int64(liveHeap()) - int64(before)
 	bytes, excess := held(g)
 	count := bytes + excess
 	factor := float64(grew) / float64(max(count, 1))
@@ -127,7 +120,7 @@ func TestHostileFramesHeldWithinBudgetAtRed(t *testing.T) {
 				w.Write(frameHdr(frWindow, flACK, id, 0))
 			}
 			w.Flush()
-			before := settledHeap()
+			before := liveHeap()
 			fillHostile(w, ids, size, 0)
 			log.awaitPong(t, raw, 11)
 			if isClosed(r.Done()) {
@@ -167,7 +160,7 @@ func TestHostileFramesHeldWithinBudgetAtBlue(t *testing.T) {
 			w.Flush()
 			log.awaitPong(t, raw, 5)
 			attached(t, b.impl.ledger, ids)
-			before := settledHeap()
+			before := liveHeap()
 			fillHostile(w, ids, size, len(line))
 			log.awaitPong(t, raw, 7)
 			if isClosed(b.Done()) {
@@ -213,16 +206,16 @@ func TestResetStreamsLetGoAtRed(t *testing.T) {
 	}
 	w.Flush()
 	base := r.impl.budget.inUse()
-	before := settledHeap()
+	before := liveHeap()
 	fillHostile(w, ids, 129, 0)
 	log.awaitPong(t, raw, 11)
-	full := int64(settledHeap()) - int64(before)
+	full := int64(liveHeap()) - int64(before)
 	for _, id := range ids {
 		w.Write(frameHdr(frWindow, flRST, id, 0))
 	}
 	w.Flush()
 	log.awaitPong(t, raw, 13)
-	after := int64(settledHeap()) - int64(before)
+	after := int64(liveHeap()) - int64(before)
 	_, excess := held(r.impl.ledger)
 	t.Logf("15 full streams: heap %+d kB; reset, still kept by the application: %+d kB; excess %d, windows %d kB", full>>10, after>>10, excess, r.impl.budget.inUse()>>10)
 	if after > 256<<10 || excess != 0 || r.impl.budget.inUse() >= base {
@@ -234,4 +227,82 @@ func TestResetStreamsLetGoAtRed(t *testing.T) {
 		}
 	}
 	runtime.KeepAlive(w)
+}
+
+// unshaped writes straight to the library's stream, whole, as a stage-2
+// build's streams did.
+type unshaped struct{ *browserConn }
+
+func (u unshaped) Write(p []byte) (int, error) { return u.mux.Load().Write(p) }
+
+// senderRecord is what the sending side of TestHonestFramesCost keeps for
+// each stream in the test's own heap: crypto/tls's buffer for the record
+// being written, and the stream's buffer for the record it gathers.
+const senderRecord = 48 << 10
+
+// Honest TLS traffic, the bulk of what the tunnel carries, toward a red that
+// does not read it (browsers that have stopped reading a download). Records
+// of 16,406 bytes went whole in one frame each and took 32 KiB buffers: a
+// stalled window held 1.7 times its bytes. Cut by framePiece, a window holds
+// about its bytes. Either way the budget counts what is held.
+//
+// Proves SPEC §11 ("Proposed for phase P"): honest TLS records cost the side that does not read them about their bytes, an excess of a few per cent, and what they cost is what the budget counts (P-C15b).
+func TestHonestFramesCost(t *testing.T) {
+	const streams = 8
+	for _, c := range []struct {
+		name   string
+		shaped bool
+		excess float64 // the most excess, for each byte unread
+	}{{"cut into pieces", true, 0.05}, {"whole, as stage 2 sent them", false, 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			p := newPair(t, pairOpts{cfg: fastConfig()})
+			var ids []uint32
+			var srvs []net.Conn
+			for range streams {
+				rs, bs := p.open(t, "203.0.113.7:4005")
+				var under net.Conn = bs
+				if !c.shaped {
+					under = unshaped{bs.(*browserConn)}
+				}
+				srv, cli := tlsServer(under, newID(t)), tlsClient(rs, newID(t), nil)
+				go srv.Handshake()
+				if err := cli.Handshake(); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, rs.(*stream).StreamID())
+				srvs = append(srvs, srv)
+			}
+			chunk := make([]byte, 64<<10)
+			before := liveHeap()
+			for _, srv := range srvs {
+				go func() {
+					for {
+						if _, err := srv.Write(chunk); err != nil {
+							return
+						}
+					}
+				}()
+			}
+			testutil.Eventually(t, within, "red holds every window full", func() bool {
+				for _, id := range ids {
+					if _, b, _ := p.red.impl.ledger.unread(id); b < initialWindow-16<<10 {
+						return false
+					}
+				}
+				return true
+			})
+			grew := int64(liveHeap()) - int64(before)
+			bytes, excess := held(p.red.impl.ledger)
+			red := grew - streams*senderRecord
+			t.Logf("%s: %d streams, %d kB unread; excess %d kB (%.3f); red's heap %+d kB: %.3f times the bytes, %.3f times what is counted",
+				c.name, streams, bytes>>10, excess>>10, float64(excess)/float64(bytes), red>>10, float64(red)/float64(bytes), float64(red)/float64(bytes+excess))
+			if float64(excess) > c.excess*float64(bytes) {
+				t.Errorf("excess %d for %d bytes", excess, bytes)
+			}
+			if float64(red) > heapTolerance*float64(bytes+excess) {
+				t.Errorf("heap grew %d kB, counted %d kB", red>>10, (bytes+excess)>>10)
+			}
+			runtime.KeepAlive(chunk)
+		})
+	}
 }
