@@ -1093,3 +1093,10 @@ section of this document says otherwise, this section stands.
   for sign-off. P-C7's label-wide lockout is accepted and stated.
 - The audit's D2 and D6 are folded into stage (ii). Three stages; P-D's
   formats ride P-C's one cut; the spikes are S-A…S-E and S-3.
+- Stage (i)'s security review: P-A3's CAA check became RFC 8659's walk to
+  the relevant record set, from the name up to the zone's apex.
+- Stage (i)'s security review: P-A4's wait is classed by the authority
+  published in the holding's record and its account together, not the
+  account's host.
+- Stage (i)'s security review: every holding's window ends at the release,
+  not at its own close.

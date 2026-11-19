@@ -530,22 +530,35 @@ run out by the admin's clock:
   count on it. A failed or unvouched lookup at any step, or an alias,
   refuses.
 - *The wait, by authority* (`registry.FreeFrom`, pure). An authority may
-  rely on a CAA lookup up to eight hours old (`CAAReuse`). The authority
-  is the host of the account the registry's history records for the
-  name's newest holding, and for a wildcard also the other account of
-  that holding's machine while the machine exists: a staging directory
-  (`acme-staging-v02.api.letsencrypt.org`, one row of a table in the
-  build) is free at once; Let's Encrypt production
-  (`acme-v02.api.letsencrypt.org`) 90 days and eight hours after the
-  release; any other authority, and a wildcard whose machine is gone, by
-  the Baseline Requirements' cap on the date of issue (398 days before
-  2026-03-15, 200 days from then, 100 days from 2027-03-15, 47 days from
-  2029-03-15), over every moment from the holding's start to eight hours
-  after the release. Every earlier holding in the history counts the same
-  way, its span ending at its own end (eight hours after it, for an
-  authority's reuse of a lookup): the name is free from the latest of all
-  these bounds, and a holding whose bound is past costs nothing. Nothing a
-  machine reports enters the wait.
+  rely on a CAA lookup up to eight hours old (`CAAReuse`). Every holding
+  in the name's history counts, each from its start to eight hours after
+  the release, not to its own close: its CAA record may have stayed
+  published, and only the admin's lookup now shows that none lets an
+  authority issue. Each holding is classed by the issuer its record
+  named, `<authority>; accounturi=<account>`: the account is the one the
+  history records, and the authority, which the history does not hold, is
+  the one the holding's machine, found by its machine key, pairs with that
+  account, while the machine exists and was added no later than the
+  holding began; otherwise it is unknown. A wildcard also has both pairs
+  of its machine while it is known that way, and an unknown one
+  otherwise. The issuer is Let's Encrypt staging only when the authority
+  is exactly `letsencrypt.org` and the account's host is
+  `acme-staging-v02.api.letsencrypt.org`, and costs no wait: no other
+  authority may issue under that record, and Let's Encrypt production
+  enforces `accounturi`, which no production account matches, so only the
+  staging directory, which no browser trusts, can issue. It is Let's
+  Encrypt production only when the authority is `letsencrypt.org` and the
+  host `acme-v02.api.letsencrypt.org` (one row each of a table in the
+  build): 90 days and eight hours after the release. Any other issuer,
+  another authority with a Let's Encrypt account, a mismatch or an unknown
+  authority among them, has the Baseline Requirements' cap on the date of
+  issue (398 days before 2026-03-15, 200 days from then, 100 days from
+  2027-03-15, 47 days from 2029-03-15) over every moment of the holding's
+  span, and 48 hours more, a margin for a `notBefore` set after the
+  signing. The name is free from the longest of these waits. Nothing a
+  machine reports enters the wait. A release at a time before the start
+  or the end of the name's newest holding, as a clock set back would
+  give, is refused.
 - *The record.* `held_back.released` becomes 1 and `released_at` the time
   from which the name is free; a name is held back from machine key `k` at
   time `t` when a row exists, its key is not `k`, and it is not released
@@ -1279,8 +1292,10 @@ them.
   grants signed by an intruder are found by `check` through the hashes
   machines report (§12).
 - **Releasing a held-back name** (§5) trusts the admin host's clock: a
-  clock running ahead frees a name early. Let's Encrypt's 90 days is its
-  policy, which the admin does not check. A hostile DNS host or registrar
+  clock running ahead frees a name early; one set back before the name's
+  last holding is refused. Let's Encrypt's 90 days, and its enforcing
+  `accounturi`, on which a staging holding's freedom from the wait rests,
+  are its policy, which the admin does not check. A hostile DNS host or registrar
   can serve or certify any name today, released or not. `release
   --accept-old-certificates` frees a name at once: whoever holds the old
   machine's keys, with the gateway or the network path, can serve the
@@ -1517,7 +1532,9 @@ first"; "refused: no gateway's zone holds this name"; "refused: the CAA
 records that govern the name, at it or the nearest above it in its zone,
 do not forbid every authority to issue for it; make them do so, then
 release"; "refused: the name's CAA records could not be looked up, or the
-resolver did not vouch for them; nothing was changed"; and, without the flag, for a name released and not yet free,
+resolver did not vouch for them; nothing was changed"; "refused: this
+host's clock is before the name's last holding; nothing was changed";
+and, without the flag, for a name released and not yet free,
 "refused: this name is released already; it is free from <time>". It
 prints `name <name> is released; another machine may have it from
 <time>`, or `name <name> is released now` when it is free at once. With
