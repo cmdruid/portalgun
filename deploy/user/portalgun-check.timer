@@ -1,0 +1,11 @@
+# See portalgun-check.service beside this file.
+[Unit]
+Description=portalgun check, hourly (user)
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,20 @@
+# portalgun check, for an admin that runs from an ordinary account without
+# root (systemctl --user). The system-wide unit is ../portalgun-check.service.
+# It needs the user's manager to run while they are logged out:
+#   loginctl enable-linger <user>
+# A finding makes the unit fail: `systemctl --user --failed` shows it, and
+# `journalctl --user -u portalgun-check` holds the findings. To be told of
+# findings, add `--notify <absolute path of a program>` to the command (see
+# ../portalgun-notify.example).
+[Unit]
+Description=portalgun: look for anything that needs attention (hourly, user)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/portalgun --dir %h/.local/state/portalgun check
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
