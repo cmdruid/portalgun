@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -32,6 +33,13 @@ type portal struct {
 	// fullLog gates the line logged for a challenge value not taken because
 	// the wildcard holds the most. Only the receiver uses it.
 	fullLog logGate
+	// When the receiver last handled a report (measured time), whether it
+	// ever has, and how many it dropped as too soon after (ReportGap).
+	// Only the receiver uses the first two; the count is read when the
+	// tunnel ends.
+	reportAt       time.Duration
+	reported       bool
+	reportsDropped atomic.Uint64
 }
 
 // logGateEvery is the least measured time between two lines a logGate
@@ -173,7 +181,11 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	for _, c := range victims {
 		c.close()
 	}
-	s.log.Info("tunnel down", "portal", pt.name)
+	if n := pt.reportsDropped.Load(); n > 0 {
+		s.log.Info("tunnel down", "portal", pt.name, "reports_dropped", n)
+	} else {
+		s.log.Info("tunnel down", "portal", pt.name)
+	}
 	if ended {
 		s.changed(key)
 	}
@@ -278,7 +290,8 @@ func (s *state) sendBy(pt *portal, send func(context.Context) error) bool {
 
 // receiver reads the machine's control messages until the tunnel ends. The
 // tunnel bounds each message; red keeps one report, each replacing the
-// last, so nothing the machine sends grows red's memory. A hello carries
+// last, so nothing the machine sends grows red's memory. It handles at most
+// one report each ReportGap. A hello carries
 // nothing and is not kept.
 func (s *state) receiver(pt *portal) {
 	for {
@@ -296,6 +309,15 @@ func (s *state) receiver(pt *portal) {
 		case tunnel.TypeChallengeWithdraw:
 			s.withdrawValue(pt, m.Value)
 		case tunnel.TypeReport:
+			// At most one report a ReportGap is handled: one sooner is
+			// dropped unread, and counted, so that a machine cannot make
+			// red verify reports as fast as it can send them.
+			now := s.cfg.Clock.Elapsed()
+			if pt.reported && now-pt.reportAt < s.cfg.ReportGap {
+				pt.reportsDropped.Add(1)
+				continue
+			}
+			pt.reportAt, pt.reported = now, true
 			if !reportFrom(m.Envelope, pt.key) {
 				// A machine that proved its key sends only its own
 				// reports: anything else breaks the protocol, and is said

@@ -172,7 +172,7 @@ func TestStatusBeforeAnyPush(t *testing.T) {
 // status document byte for byte, as the machine sent it; a machine red has
 // never seen is listed with nothing.
 func TestStatusReportComesBack(t *testing.T) {
-	h, _ := statusHost(t)
+	h, clk := statusHost(t)
 	h.run()
 	a, b := h.twoPortals()
 	bl, err := h.dialBlue(a, nil)
@@ -186,6 +186,7 @@ func TestStatusReportComesBack(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 	// A newer one replaces it: only the newest is kept.
+	clk.Advance(time.Second)
 	env2 := reportEnv(t, a, a.pub.String(), 200)
 	sendEnv(t, bl, env2)
 	h.waitEntry(a, "newer report", func(e push.PortalStatus) bool { return bytes.Equal(e.Report, env2) })
@@ -202,6 +203,55 @@ func TestStatusReportComesBack(t *testing.T) {
 	if _, err := signed.Open(signed.Report, e.Report, a.pub, grant.MaxReport); err != nil {
 		t.Errorf("the report does not open: %v", err)
 	}
+}
+
+// Proves SPEC §11 ("Red's limits"): red handles at most one report a second from a machine's tunnel; those sooner are dropped unread, counted, and the count logged once when the tunnel ends, never a line for each.
+func TestStatusReportRate(t *testing.T) {
+	f := newWildcardFixture(t)
+	a, b, bl := f.holder(t)
+	s := f.r.impl
+	kept := func() []byte {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if n := s.notes[a.pub]; n != nil {
+			return n.report
+		}
+		return nil
+	}
+	dropped := func() uint64 {
+		s.mu.Lock()
+		pt := s.portals[a.pub]
+		s.mu.Unlock()
+		if pt == nil {
+			return 0
+		}
+		return pt.reportsDropped.Load()
+	}
+	first := reportEnv(t, a, a.pub.String(), 100)
+	sendEnv(t, bl, first)
+	testutil.Eventually(t, within, "the first report kept", func() bool { return bytes.Equal(kept(), first) })
+	// Within the second: dropped, even one that would not verify, which
+	// would otherwise close the tunnel.
+	f.clock.Advance(time.Second - time.Nanosecond)
+	for i := range int64(5) {
+		sendEnv(t, bl, reportEnv(t, a, a.pub.String(), 200+i))
+	}
+	sendEnv(t, bl, reportEnv(t, b, a.pub.String(), 250)) // signed by another key
+	testutil.Eventually(t, within, "six reports dropped", func() bool { return dropped() == 6 })
+	if !bytes.Equal(kept(), first) {
+		t.Fatal("a report within the second was kept")
+	}
+	f.clock.Advance(time.Nanosecond)
+	last := reportEnv(t, a, a.pub.String(), 300)
+	sendEnv(t, bl, last)
+	testutil.Eventually(t, within, "the report a second later kept", func() bool { return bytes.Equal(kept(), last) })
+	if strings.Contains(f.log.String(), "report") {
+		t.Fatalf("a dropped report was logged:\n%s", f.log.String())
+	}
+	bl.close()
+	testutil.Eventually(t, within, "the count logged", func() bool {
+		return strings.Contains(f.log.String(), "reports_dropped=6")
+	})
 }
 
 // Proves SPEC §9: connected and last_connected follow the tunnel: while it is
@@ -274,7 +324,7 @@ func TestStatusDisplaced(t *testing.T) {
 // previous report stays.
 // Proves SPEC §8 ("A compromised machine"): such a report closes the machine's tunnel, with one line logged, so that a machine cannot flood red's log with them.
 func TestStatusRefusesReports(t *testing.T) {
-	h, _ := statusHost(t)
+	h, clk := statusHost(t)
 	h.run()
 	a, b := h.twoPortals()
 	bl, err := h.dialBlue(a, nil)
@@ -303,6 +353,7 @@ func TestStatusRefusesReports(t *testing.T) {
 		huge,
 		junk,
 	}
+	clk.Advance(time.Second) // past the second after the good one
 	for i, env := range bad {
 		if i > 0 {
 			if bl, err = h.dialBlue(a, nil); err != nil {

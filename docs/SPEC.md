@@ -1982,6 +1982,7 @@ address or an IPv6 /64.
 | Challenge values for one wildcard; their life | 4; 10 min | `MaxChallengeValues`, `ChallengeLife` |
 | Status records written for one machine | once a minute | `defaultStatusEvery` |
 | Spool: a request is refused when more than this many wait (so nine can wait); entries read at a look | 8; 64 | `push.maxWaiting`, `push.nextBatch` |
+| Reports handled from one machine's tunnel (blue sends at most one in ten seconds) | one a second; one sooner is dropped unread and counted, and the count logged when the tunnel ends | `defaultReportGap` |
 
 **Decided (2026-11-12): a full house.** A connection is *waiting* until
 its hello is read, then a client's connection, a challenge handshake or

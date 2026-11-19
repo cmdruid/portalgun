@@ -47,6 +47,11 @@ type Config struct {
 	// may take. A machine that does not take it in time has its tunnel
 	// closed; it reconnects and is sent what is current then. Default 10 s.
 	SendTimeout time.Duration
+	// ReportGap is the least time, by Clock's measured time, between two
+	// reports red handles from one tunnel. A report sooner after the last
+	// one handled is dropped unread and counted, and the count is logged
+	// when the tunnel ends. Default 1 s (SPEC §11); it may not be negative.
+	ReportGap time.Duration
 
 	// The connection limits (SPEC §11, "A full house"). Each is the default
 	// when zero; none may be negative. A source is one IPv4 address or one

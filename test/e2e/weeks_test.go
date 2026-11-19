@@ -134,7 +134,9 @@ func TestWeeksEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	tunnel := mustName(t, "tunnel.example.test")
-	if far.red, err = red.New(red.Config{TunnelName: tunnel, AdminKey: adminKey, Key: redPriv, Clock: clk}); err != nil {
+	// Blue reports every 100 ms here, so red's one second between reports
+	// is shortened to match.
+	if far.red, err = red.New(red.Config{TunnelName: tunnel, AdminKey: adminKey, Key: redPriv, Clock: clk, ReportGap: time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", tlsPort))

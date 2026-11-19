@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/push"
@@ -67,7 +68,7 @@ func reportOfFormat(t *testing.T, p *testPortal, format string, when int64) []by
 // its status byte for byte; a report of format 1, 2, 3 or 5 is refused and the
 // last good one kept.
 func TestFormat4Relayed(t *testing.T) {
-	h, _ := statusHost(t)
+	h, clk := statusHost(t)
 	h.run()
 	a := newPortal(t, "alpha")
 	g := h.unlistedGrant(a, 1)
@@ -88,6 +89,7 @@ func TestFormat4Relayed(t *testing.T) {
 	if !bytes.Equal(e.Report, good) {
 		t.Fatal("the format-4 report was not relayed byte for byte")
 	}
+	clk.Advance(time.Second) // past the second after the good one
 	for i, f := range []string{"1", "2", "3", "5"} {
 		// Each closes its tunnel (SPEC §8): the next comes on a new one.
 		if i > 0 {
