@@ -83,7 +83,13 @@ esac
 FIXED_UNIT=pg-wild-fixed
 HELLO=/usr/local/bin/portal-hello
 
-portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
+# Every run of portalgun may open an SSH connection to the public host, whose
+# firewall may limit new connections (6 in 30 s, counting the ones it
+# refuses): each run waits ADMIN_PACE seconds first (0 for none).
+portalgun() {
+	sleep "${ADMIN_PACE:-7}"
+	"${PG[@]}" --dir "$PORTALGUN_DIR" "$@"
+}
 # jail COMMAND: run one shell command on the private machine, as root.
 jail() { ssh -o BatchMode=yes "$JAIL_SSH" "sudo sh -c $(printf '%q' "$1")"; }
 CURL=(curl --silent --show-error --max-time 15 --cacert "$CA_ROOT")

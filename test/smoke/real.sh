@@ -58,7 +58,13 @@ read -r -a PG <<<"$PORTALGUN"
 command -v "${PG[0]}" >/dev/null 2>&1 || not_ready "PORTALGUN names no program: ${PG[0]}"
 command -v curl >/dev/null 2>&1 || not_ready "curl is not installed"
 
-portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
+# Every run of portalgun may open an SSH connection to the public host, whose
+# firewall may limit new connections (6 in 30 s, counting the ones it
+# refuses): each run waits ADMIN_PACE seconds first (0 for none).
+portalgun() {
+	sleep "${ADMIN_PACE:-7}"
+	"${PG[@]}" --dir "$PORTALGUN_DIR" "$@"
+}
 
 if [ "$MODE" = remove ]; then
 	step "close"

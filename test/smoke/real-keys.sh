@@ -109,7 +109,13 @@ SOCKGROUP=$KEY_SOCKET-sock
 UNIT=pg-key-hello
 HELLO=/usr/local/bin/portal-hello
 
-portalgun() { "${PG[@]}" --dir "$PORTALGUN_DIR" "$@"; }
+# Every run of portalgun may open an SSH connection to the public host, whose
+# firewall may limit new connections (6 in 30 s, counting the ones it
+# refuses): each run waits ADMIN_PACE seconds first (0 for none).
+portalgun() {
+	sleep "${ADMIN_PACE:-7}"
+	"${PG[@]}" --dir "$PORTALGUN_DIR" "$@"
+}
 # sq WORD: WORD in single quotes, for any POSIX shell (no bash-only $'...').
 sq() {
 	local s=$1 q="'\\''"

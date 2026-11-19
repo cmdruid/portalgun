@@ -3399,7 +3399,7 @@ portals, or two public ones, may share.
 
 ### Open or restricted, and keys as bearer tokens
 
-**Proposed for phase O (2026-11-18), built; not yet confirmed by the owner in this wording.** It builds
+**Proposed for phase O (2026-11-18), built, then confirmed by the owner (2026-11-18).** It builds
 `docs/proposals/auth.md` as the owner decided it on 2026-11-18, in three
 rounds of answers, after one independent review whose rules are numbered
 O-1 to O-16 there and cited here in brackets. The owner's last answers
