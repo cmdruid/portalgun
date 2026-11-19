@@ -140,6 +140,10 @@ func TestSameWildcardPortal(t *testing.T) {
 		{"from fixed to wildcard", fixedOpen, sitesA, false},
 		// Proves SPEC §6 ("Proposed for phase P"): an unserved label is refused.
 		{"unknown label", sitesA, "a.nobody.example.test", false},
+		// Proves SPEC §6 ("Proposed for phase P"): on an exact-name portal's connection a name one label under that portal is refused: only a wildcard portal's connection takes a sibling (P-C10).
+		{"one label under an exact-name portal, on its connection", appName, "x." + appName, false},
+		// Proves SPEC §6 ("Proposed for phase P"): on a fixed name's connection a name one label under it is refused (P-C10).
+		{"one label under a fixed name, on its connection", fixedOpen, "x." + fixedOpen, false},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -151,6 +155,27 @@ func TestSameWildcardPortal(t *testing.T) {
 				t.Fatalf("sameWildcardPortal = %v; want %v", got, r.want)
 			}
 		})
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase P"): an exact name wins over a wildcard portal one label above it, also as another Host on that portal's connection: blue does not lean on the grant's own rule that no such pair is valid (P-C10).
+//
+// With a grant that passes its rules, any two of sameWildcardPortal's three
+// conditions imply the third (an entry one label above the Host is found
+// only for a wildcard portal, and only for a name exactly one label under
+// it), so no valid grant makes one alone decide. This grant, built by hand,
+// holds an exact name under the label, which the grant's rules refuse:
+// only the check that the Host's entry is the connection's decides it.
+func TestSameWildcardPortalExactWins(t *testing.T) {
+	g := wildPortalGrant()
+	g.Entries = append(g.Entries, static(sitesB, grant.AccessOpen, 8082))
+	v := view{g: g}
+	_, d, _, ok := gate(sitesA, v)
+	if !ok {
+		t.Fatal("the connection's name is not served")
+	}
+	if sameWildcardPortal(v, d, mustName(t, sitesB)) {
+		t.Fatal("an exact name under the label was taken as a sibling")
 	}
 }
 
@@ -281,6 +306,8 @@ func TestWildcardPortalHostRule(t *testing.T) {
 		{"from fixed to wildcard", fixedOpen, sitesB, 421, "", ""},
 		// Proves SPEC §6 ("Proposed for phase P"): a name under another wildcard portal reaches its own service, not sites' (P-C10).
 		{"other portal's own", otherX, otherX, 200, "other", otherX},
+		// Proves SPEC §6 ("Proposed for phase P"): on an exact-name portal's connection a Host one label under that portal is 421 (P-C10).
+		{"one label under the exact portal, on its connection", appName, "x." + appName, 421, "", ""},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -322,6 +349,11 @@ func TestWildcardPortalHTTP2Reuse(t *testing.T) {
 	resp, _ := get(t, c, "https://"+otherX+"/", nil)
 	if resp.StatusCode != http.StatusMisdirectedRequest {
 		t.Fatalf("another wildcard portal's name on the connection: %d", resp.StatusCode)
+	}
+	// Proves SPEC §6 ("Proposed for phase P"): over HTTP/2, on an exact-name portal's connection, a name one label under that portal is 421 (P-C10).
+	resp, _ = get(t, f.client(appName, true), "https://x."+appName+"/", nil)
+	if resp.StatusCode != http.StatusMisdirectedRequest || resp.ProtoMajor != 2 {
+		t.Fatalf("one label under the exact portal on its connection: %d over HTTP/%d", resp.StatusCode, resp.ProtoMajor)
 	}
 }
 
