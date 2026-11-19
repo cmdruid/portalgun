@@ -310,6 +310,9 @@ func TestJudgeFindings(t *testing.T) {
 		// Proves SPEC §9: a report relayed dated ahead of the admin's clock is a finding though it was not kept.
 		{"relayed ahead", func(f *checkFacts) { f.Reds[0].Blues[0].RelayAhead = true },
 			[]string{"machine b1: its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind"}},
+		// Proves SPEC §8 ("A compromised machine"): a machine that reports serving a name the registry gives to another machine is a finding.
+		{"served elsewhere", func(f *checkFacts) { f.Reds[0].Blues[0].ServedElsewhere = true },
+			[]string{"machine b1: it reports that it serves a name the registry gives to another machine; portalgun status marks it not this machine's"}},
 		// Proves SPEC §9: a zone lookup the resolver did not vouch for is a finding of its own, said once.
 		{"zone unvouched", func(f *checkFacts) {
 			f.Reds[0].NSUnvouched, f.Reds[0].DSUnvouched = true, true

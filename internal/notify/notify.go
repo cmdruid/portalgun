@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -103,8 +104,33 @@ func Clean(line string) string {
 	return string(out)
 }
 
+// msgMore is the last line given when lines are left out: %d is how many.
+const msgMore = "%d more lines were left out"
+
+// input is what the program reads: the lines, one to a line, each made fit
+// by Clean. Of more than MaxLines, the first MaxLines-1 are given and a
+// last line (msgMore) says how many more were left out: a cut is never
+// silent.
+func input(lines []string) []byte {
+	more := 0
+	if len(lines) > MaxLines {
+		more = len(lines) - (MaxLines - 1)
+		lines = lines[:MaxLines-1]
+	}
+	var in bytes.Buffer
+	for _, l := range lines {
+		in.WriteString(Clean(l))
+		in.WriteByte('\n')
+	}
+	if more > 0 {
+		fmt.Fprintf(&in, msgMore+"\n", more)
+	}
+	return in.Bytes()
+}
+
 // Run checks program (Check) and runs it with the lines on its standard
-// input, one to a line, each made fit by Clean, at most MaxLines of them. It
+// input, as input gives them: at most MaxLines, the last saying how many
+// more were left out. It
 // has no arguments, an empty environment, and nowhere to write. It is
 // stopped when timeout has passed (DefaultTimeout if zero) or ctx ends.
 func Run(ctx context.Context, program string, lines []string, timeout time.Duration) error {
@@ -114,21 +140,14 @@ func Run(ctx context.Context, program string, lines []string, timeout time.Durat
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	if len(lines) > MaxLines {
-		lines = lines[:MaxLines]
-	}
-	var in bytes.Buffer
-	for _, l := range lines {
-		in.WriteString(Clean(l))
-		in.WriteByte('\n')
-	}
+	in := bytes.NewReader(input(lines))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program)
 	cmd.Args = []string{program}
 	cmd.Env = []string{}
 	cmd.Dir = "/"
-	cmd.Stdin = &in
+	cmd.Stdin = in
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	// A child that keeps the pipes open after the program is stopped must
 	// not keep Run waiting.

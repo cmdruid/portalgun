@@ -314,6 +314,38 @@ func TestChallengeFifthValueNotTaken(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8 ("A compromised machine"): values beyond the four held are logged at most once a second for the tunnel, with the count of those not logged, so that a machine cannot flood red's log with them.
+func TestChallengeValuesNotTakenLogGated(t *testing.T) {
+	f := newWildcardFixture(t)
+	_, _, hb := f.holder(t)
+	for i := 1; i <= 4; i++ {
+		hb.send(t, tunnel.TypeChallenge, challengeValue(i))
+		hb.nextOf(t, tunnel.TypeChallengeServed)
+	}
+	// sync waits until red has handled every message sent before it: a
+	// held value is confirmed again, in order.
+	sync := func() {
+		hb.send(t, tunnel.TypeChallenge, challengeValue(1))
+		if m := hb.nextOf(t, tunnel.TypeChallengeServed); m.Value != challengeValue(1) {
+			t.Fatalf("served %q", m.Value)
+		}
+	}
+	const line = "challenge value not taken"
+	for i := 5; i < 15; i++ {
+		hb.send(t, tunnel.TypeChallenge, challengeValue(i))
+	}
+	sync()
+	if n := strings.Count(f.log.String(), line); n != 1 {
+		t.Fatalf("%d lines logged for ten values within a second", n)
+	}
+	f.clock.Advance(time.Second)
+	hb.send(t, tunnel.TypeChallenge, challengeValue(15))
+	sync()
+	if n := strings.Count(f.log.String(), line); n != 2 || !strings.Contains(f.log.String(), "not_logged=9") {
+		t.Fatalf("%d lines logged a second later:\n%s", n, f.log.String())
+	}
+}
+
 // Proves SPEC §8: red given a DNS address listens while it serves, whether or not its file holds a wildcard, not before Serve and not after it ends; with no wildcard granted it answers the NS question at the challenge name of any label under its zone, over UDP and TCP, and a TXT question there with no value.
 func TestDNSListensWhileServing(t *testing.T) {
 	f := newWildcardFixture(t)

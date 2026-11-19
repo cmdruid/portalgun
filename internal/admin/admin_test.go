@@ -591,6 +591,12 @@ func TestRemovals(t *testing.T) {
 	if !strings.Contains(r.out, "b.example.test. CAA 0 issue") || !strings.Contains(r.out, "backup") {
 		t.Fatalf("%q", r.out)
 	}
+	// Proves SPEC §8 ("A compromised machine"): machine rm says, on standard error, what outlives it: certificates issued for its names, its keys, and the names held back.
+	const outlives = "the machine's certificates already issued stay valid until they expire, up to 90 days, and nothing revokes them; " +
+		"its keys must never be used again; the names it held are held back, and no other machine may be given them\n"
+	if r.err != outlives {
+		t.Fatalf("standard error %q", r.err)
+	}
 	if n := len(f.red.open(f.adminKey).Grants); n != 0 {
 		t.Fatalf("grants after blue rm: %d", n)
 	}

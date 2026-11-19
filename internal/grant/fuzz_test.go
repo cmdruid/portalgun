@@ -204,6 +204,8 @@ func FuzzParseReport(f *testing.F) {
 		func(r *Report) { r.LinksFrom = 0 },
 		func(r *Report) { r.LinksFrom = -1 },
 		func(r *Report) { r.Served = servedN(MaxServed) },
+		func(r *Report) { r.Certificates = certificatesN(MaxCertificates) },
+		func(r *Report) { r.Certificates = certificatesN(MaxCertificates + 1) },
 	} {
 		r := validReport(f)
 		mutate(r)
@@ -220,6 +222,12 @@ func FuzzParseReport(f *testing.F) {
 		out, err := r.Marshal()
 		if err != nil || !bytes.Equal(out, data) {
 			t.Fatalf("parsed report does not marshal to its input: %v", err)
+		}
+		// Every list a machine reports is bounded, so that the admin's work
+		// on one report is.
+		if len(r.Certificates) > MaxCertificates || len(r.Served) > MaxServed || len(r.Links) > MaxLinks {
+			t.Fatalf("a parsed report holds %d certificates, %d served names, %d links",
+				len(r.Certificates), len(r.Served), len(r.Links))
 		}
 	})
 }

@@ -616,7 +616,11 @@ Keep `portalgun` agnostic."
   SHA-256(`portalgun/key`, a zero byte, the key's bytes), an expiry (none,
   or seconds since 1970), and `minted` for a key portalgun generated.
   Identifiers and hashes are unique across the grant; the same key is
-  never listed twice on one machine. The admin keeps the hash and never
+  never listed twice on one machine. `key add` also refuses a key that a
+  portal of another machine lists ("refused: this key is listed on a
+  portal of another machine, which sees it in clear; give each machine
+  keys of its own"), since a machine sees its portals' keys in clear and
+  could use them on the other. The admin keeps the hash and never
   the key; blue stores nothing of keys.
 - **Generated or added.** `portalgun key generate` makes 256 random bits,
   43 characters of base64url, prints them once and keeps them nowhere;
@@ -1142,6 +1146,25 @@ make, or reach the admin host. Recovery: `machine rm`, which prints the
 CAA records to remove, and the names stay held back (§5). A copy of a
 machine's state directory, such as an image or a backup, is a working
 second machine: keys are left out of such copies.
+
+Its reports are its own word. What `status` and `check` show about a
+machine is what that machine says (its certificates, the names it serves,
+its links, what it holds, its counts and its time), except the gateway's
+notes of when it was connected, last connected and displaced, and the
+admin's own DNS lookups; so `check` cannot find what such a machine hides.
+What it says cannot crowd out what others say: one machine gives `check`
+at most 20 findings and then one that says how many more were left out,
+the notify program is given each machine's fair share of its 1,000 lines
+and a last line that says how many were left out, and a name it reports
+serving that the registry gives to another machine is marked "not this
+machine's" in `status` and is a finding.
+
+What survives `machine rm`: certificates already issued for its names
+stay valid until they expire, up to 90 days, and nothing revokes them;
+its machine key and account keys can still prove themselves wherever
+they are kept, so they must never be used again; and the names it held
+are held back (§5), so that only that key could take them again. `machine
+rm` says so on standard error.
 
 ### A service behind a portal
 
@@ -1980,6 +2003,7 @@ address or an IPv6 /64.
 | Challenge values for one wildcard; their life | 4; 10 min | `MaxChallengeValues`, `ChallengeLife` |
 | Status records written for one machine | once a minute | `defaultStatusEvery` |
 | Spool: a request is refused when more than this many wait (so nine can wait); entries read at a look | 8; 64 | `push.maxWaiting`, `push.nextBatch` |
+| Reports handled from one machine's tunnel (blue sends at most one in ten seconds) | one a second; one sooner is dropped unread and counted, and the count logged when the tunnel ends | `defaultReportGap` |
 
 **Decided (2026-11-12): a full house.** A connection is *waiting* until
 its hello is read, then a client's connection, a challenge handshake or
@@ -2062,6 +2086,9 @@ when its table of 65,536 sources is full it lets new sources through
 | A route's path; its body | 256 bytes; 16 MiB | `grant.MaxRoutePath`, `grant.MaxRouteBody` |
 | A socket's path | 256 bytes | `grant.MaxSocketPath` |
 | The links file | 16 MiB | `link.MaxState` |
+| Certificates in one report: one for each name and one for the wildcard | 41 | `grant.MaxCertificates` |
+| `check`'s findings about one machine, then one that says how many more | 20 | `admin.maxMachineFindings` |
+| Lines given to the notify program, the last saying how many were left out | 1,000 | `notify.MaxLines` |
 
 **Measured worst cases.** The largest valid grant (40 unlisted entries,
 2,000 keys and 300 links, every name, path and payload at its largest) is

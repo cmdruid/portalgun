@@ -31,6 +31,10 @@ const (
 	msgTunnelLook  = "the tunnel name's addresses could not be looked up"
 	msgEarlyAnswer = "a resolver asked before the records existed may go on answering \"no such name\" for as long as the zone allows, which can be an hour; run the command again later"
 	msgBackup      = "a new backup of the admin directory is due"
+	// msgMachineOutlives is what machine rm says outlives the machine
+	// (SPEC §8, "A compromised machine").
+	msgMachineOutlives = "the machine's certificates already issued stay valid until they expire, up to 90 days, and nothing revokes them; " +
+		"its keys must never be used again; the names it held are held back, and no other machine may be given them"
 )
 
 // regErr prints the fixed line for a registry error and returns the exit
@@ -318,6 +322,7 @@ func cmdMachineRm(r *runner, arg string) int {
 		}
 	}
 	r.say("%s", msgBackup)
+	r.warn(msgMachineOutlives)
 	return r.signAndPush(b.Red)
 }
 

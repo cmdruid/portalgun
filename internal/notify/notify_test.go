@@ -129,3 +129,20 @@ func TestRunEnds(t *testing.T) {
 		t.Errorf("the program was not stopped in time")
 	}
 }
+
+// Proves SPEC §9: the program is given at most MaxLines lines; of more, the
+// last line given says how many were left out, so a cut is never silent.
+func TestInputSaysWhatWasLeftOut(t *testing.T) {
+	lines := make([]string, MaxLines)
+	for i := range lines {
+		lines[i] = "x"
+	}
+	if got := string(input(lines)); got != strings.Repeat("x\n", MaxLines) {
+		t.Fatal("MaxLines lines were not given whole")
+	}
+	lines = append(lines, "y", "z")
+	got := strings.Split(strings.TrimSuffix(string(input(lines)), "\n"), "\n")
+	if len(got) != MaxLines || got[MaxLines-2] != "x" || got[MaxLines-1] != "3 more lines were left out" {
+		t.Fatalf("%d lines, the last two %q", len(got), got[len(got)-2:])
+	}
+}

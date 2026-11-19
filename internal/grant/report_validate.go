@@ -8,6 +8,9 @@ func (r *Report) validateCertificates() error {
 	if r.Certificates == nil {
 		return invalid(ruleCertsNil)
 	}
+	if len(r.Certificates) > MaxCertificates {
+		return invalid(ruleCertsMany)
+	}
 	for i, c := range r.Certificates {
 		if _, err := names.Parse(c.Name); err != nil {
 			return invalid(ruleCertName)

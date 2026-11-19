@@ -273,7 +273,9 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	}
 
 	// Red, on the port the authority connects to.
-	redCfg := red.Config{TunnelName: mustName(t, tunnelName), AdminKey: w.admin.Public(), Key: redKey}
+	// Tests shorten blue's ReportSoon below red's one second between
+	// reports, so red's is shortened to match.
+	redCfg := red.Config{TunnelName: mustName(t, tunnelName), AdminKey: w.admin.Public(), Key: redKey, ReportGap: time.Millisecond}
 	if o.red != nil {
 		o.red(&redCfg)
 	}

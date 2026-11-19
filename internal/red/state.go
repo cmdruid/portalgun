@@ -20,6 +20,10 @@ const (
 	defaultHelloTimeout = 10 * time.Second
 	defaultOpenTimeout  = 10 * time.Second
 	defaultSendTimeout  = 10 * time.Second
+	// defaultReportGap is ReportGap's default (SPEC §11, "Red's limits"):
+	// blue reports at most once every ten seconds (ReportSoon's default),
+	// so an honest machine loses nothing to it.
+	defaultReportGap = time.Second
 )
 
 // state is a red: its configuration, the file in force, and the
@@ -110,7 +114,7 @@ func newState(cfg Config) (*state, error) {
 	if cfg.AdminKey.Algorithm() != signed.ECDSAP256 {
 		return nil, errors.New("red: config's admin key is not an ECDSA P-256 key")
 	}
-	if cfg.HelloTimeout < 0 || cfg.OpenTimeout < 0 || cfg.SendTimeout < 0 {
+	if cfg.HelloTimeout < 0 || cfg.OpenTimeout < 0 || cfg.SendTimeout < 0 || cfg.ReportGap < 0 {
 		return nil, errors.New("red: config has a negative time limit")
 	}
 	if cfg.HelloTimeout == 0 {
@@ -121,6 +125,9 @@ func newState(cfg Config) (*state, error) {
 	}
 	if cfg.SendTimeout == 0 {
 		cfg.SendTimeout = defaultSendTimeout
+	}
+	if cfg.ReportGap == 0 {
+		cfg.ReportGap = defaultReportGap
 	}
 	lim, err := limitsOf(cfg)
 	if err != nil {

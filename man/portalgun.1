@@ -281,6 +281,10 @@ Removes the machine and its portals.
 For each active named portal it prints the CAA record to remove from DNS, and
 for an active wildcard its three records,
 says a new backup of the admin directory is due, and pushes.
+On standard error it says what outlives the machine: certificates already
+issued for its names stay valid until they expire, up to 90 days, and
+nothing revokes them; its keys must never be used again; and the names it
+held are held back, so that no other machine may be given them.
 .TP
 .B machine list
 Prints one line for each machine, the fields separated by tabs: its name,
@@ -850,6 +854,9 @@ A key outside the bounds of
 .B Keys as bearer tokens
 is refused in words that give the bounds and never the input, and a key
 listed already is refused with the identifier it has.
+A key listed on a portal of another machine is refused with one fixed
+sentence: a machine sees its portals' keys in clear, so a key on two
+machines is one either could use on the other.
 .B \-\-file
 is opened without following a symbolic link and without waiting on a FIFO,
 and judged by the file opened, never by its name: it must be a regular file
@@ -1003,11 +1010,14 @@ cut, with its state, as
 .B list
 prints it (\fBopen\fR or \fBrestricted\fR, or
 .B \-
-for a name the registry does not hold) and its destination, written
+for a name the registry does not hold, or
+.B not this machine's
+for one the registry gives to another machine) and its destination, written
 .BI "port " N
 (followed by
 .B ", reachable by any local account"
-for a restricted portal, or a name the registry does not hold; an open
+for a restricted portal, or a name the registry does not hold or gives to
+another machine; an open
 portal is public anyway)
 or
 .BI "socket " path ", path " word
@@ -1040,15 +1050,20 @@ displacements of a machine than before, machines that have been
 disconnected for more than three days, a grant that the gateway left out of
 its last push, certificates with less than two days left or that failed three
 attempts in a row, an active portal whose machine reports no certificate for it
-an hour after it became active, and the DNS records of the zone (its name
+an hour after it became active, a machine that reports serving a name the
+registry gives to another machine, and the DNS records of the zone (its name
 servers, its DS records and its CAA records) and of each active portal.
 For an active wildcard these are the CAA records at its label and the
 delegation of its challenge name, whose name servers must be exactly
 .BR tunnel.\fIzone\fB ,
 each reported on its own line.
+What a machine reports is its own word: one machine gives at most 20
+findings, and then one that says how many more were left out.
 It gives its lines to the
 .B \-\-notify
 program on standard input, and exits with status 1 when it has any.
+Of more than 1,000 lines the program is given each gateway's and each
+machine's fair share, and a last line that says how many were left out.
 The program must be an absolute path to an executable file owned by root or
 the account that runs it and writable by nobody else; it is run with no
 arguments and an empty environment, and is stopped after 30 seconds.

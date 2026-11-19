@@ -376,6 +376,39 @@ func TestKeyAddDuplicate(t *testing.T) {
 	}
 }
 
+// Proves SPEC §6 ("Keys"): a key listed on a portal of one machine is never listed on a portal of another.
+func TestKeyAddOtherMachine(t *testing.T) {
+	f := credFixture(t)
+	f.addBlue("b2")
+	f.activeProtected("m.example.test", "b2", "8083")
+	added := f.runIn(appKey+"\n", "key", "add", "k.example.test")
+	if added.code != exitOK {
+		t.Fatalf("%q", added.err)
+	}
+	generated, _ := f.newKey()
+	const refusal = "portalgun: refused: this key is listed on a portal of another machine, which sees it in clear; give each machine keys of its own\n"
+	rows := []struct {
+		name, key string
+	}{
+		// Proves SPEC §6 ("Keys"): `key add` refuses a key an application made that a portal of another machine lists, with one fixed sentence; nothing is kept or pushed.
+		{"added on another machine", appKey},
+		// Proves SPEC §6 ("Keys"): `key add` refuses a key portalgun generated for a portal of another machine, with the same sentence.
+		{"generated on another machine", generated},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			before := f.red.pushedBytes()
+			r := f.runIn(row.key+"\n", "key", "add", "m.example.test")
+			if r.code != exitFail || r.out != "" || r.err != refusal {
+				t.Fatalf("%d %q %q", r.code, r.out, r.err)
+			}
+			if cs := f.creds("b2"); len(cs) != 0 || !bytes.Equal(f.red.pushedBytes(), before) {
+				t.Fatalf("a refused key was kept or pushed: %+v", cs)
+			}
+		})
+	}
+}
+
 // Proves SPEC §6 ("Proposed for phase O"): a machine's grant holds at most 2000 keys, with no smaller number for one portal and counted apart from its links (O-11): one more key, added or generated, is refused with a fixed text before the key is read, and a link is still made.
 func TestKeyPoolCap(t *testing.T) {
 	f := credFixture(t)
