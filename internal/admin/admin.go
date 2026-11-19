@@ -389,8 +389,10 @@ func parseCommand(args []string) parsed {
 		p = parseOne(rest, cmdVerify)
 	case "close":
 		p = parseOne(rest, cmdClose)
+	case "release":
+		p = parseRelease(rest)
 	case "list":
-		p = parseNoArgs(rest, cmdList)
+		p = parseList(rest)
 	case "open":
 		p = parseOpen(rest)
 	case "revoke":

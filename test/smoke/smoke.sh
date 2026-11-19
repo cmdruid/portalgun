@@ -335,6 +335,22 @@ done
 [ "$gone" = yes ]
 ok "after close the name is no longer served"
 
+step "release"
+portalgun list --held | grep -q "^$NAME private closed .* held\$"
+code=0
+out=$(portalgun release "$NAME" 2>&1) || code=$?
+[ "$code" -eq 1 ]
+[ "$out" = "portalgun: refused: a CAA record at the name still lets an authority issue for it; remove it, then release" ]
+grep -v "^$NAME " "$RECORDS" >"$RECORDS.new"
+mv "$RECORDS.new" "$RECORDS"
+out=$(portalgun release "$NAME")
+printf '%s\n' "$out" | grep -q "^name $NAME is released; another machine may have it from "
+portalgun list --held | grep -q "^$NAME private closed .* free from "
+out=$(portalgun release "$NAME" --accept-old-certificates 2>"$WORK/release.err")
+[ "$out" = "name $NAME is released now" ]
+grep -q "^the old machine may still hold a certificate for this name, valid until at most " "$WORK/release.err"
+ok "release refuses while the CAA record allows, then frees the name after the wait, or at once with the flag"
+
 step "a restricted portal, on the admin host"
 KEY_NAME=keyed.$ZONE
 out=$(portalgun open private "$SERVICE_PORT" --route "GET:/$KNOWN" --name keyed)
