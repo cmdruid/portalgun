@@ -23,6 +23,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/link"
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/red"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
@@ -248,9 +249,7 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 		t.Fatal(err)
 	}
 	w.blueDir = dir
-	if w.keys, err = blue.Init(dir); err != nil {
-		t.Fatal(err)
-	}
+	w.keys = setUpBlue(t, dir, w.admin.Public())
 	// As setup leaves it: an empty links file, so that the first grant's
 	// links are not refused as lost (SPEC §6, "Proposed for phase N").
 	emptyLinks, err := link.NewStore().Encode()
@@ -502,4 +501,26 @@ func TestAcceptanceEndToEnd(t *testing.T) {
 	})
 	client.CloseIdleConnections()
 	w.stop()
+}
+
+// setUpBlue sets up a machine's state directory as `portal-blue setup` does:
+// its keys, and a certificate account opened at the test authority. Blue's
+// certificate source is not built without the account's key (the library
+// would otherwise make an account of its own on first use), so every world
+// holds one, made for it alone.
+func setUpBlue(t *testing.T, dir *state.Dir, admin signed.PublicKey) blue.Keys {
+	t.Helper()
+	invite := &pairing.Invite{Format: pairing.Format, Tunnel: tunnelName, AdminKey: admin.String()}
+	opts := blue.SetupOptions{
+		Authority: blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+		AgreeTOS:  true,
+	}
+	if _, err := blue.Setup(context.Background(), dir, invite, opts); err != nil {
+		t.Fatalf("setting up blue's state: %v", err)
+	}
+	keys, err := blue.Init(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
 }

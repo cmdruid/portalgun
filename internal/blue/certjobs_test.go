@@ -237,7 +237,7 @@ type magicRig struct {
 func newMagicRig(t *testing.T) *magicRig {
 	t.Helper()
 	dir := newState(t)
-	if _, err := Init(dir); err != nil {
+	if _, err := initWithAccount(dir); err != nil {
 		t.Fatal(err)
 	}
 	r := &magicRig{t: t, clock: testutil.NewClock(time.Now()), admin: newAdmin(t), log: &recorder{}, ca: newTestCA(t)}

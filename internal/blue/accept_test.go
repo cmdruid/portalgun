@@ -33,7 +33,7 @@ type unit struct {
 func newUnit(t *testing.T) *unit {
 	t.Helper()
 	dir := newState(t)
-	keys, err := Init(dir)
+	keys, err := initWithAccount(dir)
 	if err == nil {
 		// As setup leaves it: an empty links file.
 		err = initLinks(dir)

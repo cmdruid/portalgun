@@ -28,6 +28,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/state"
 	"github.com/cmdruid/portalgun/internal/testutil"
@@ -523,6 +524,9 @@ type fixtureOpts struct {
 	// authority, if set, is used with blue's own certificate source in place
 	// of the testCA.
 	authority *Authority
+	// opened, with authority, has the state's certificate account opened at
+	// that authority, as Setup does: the library only looks an account up.
+	opened bool
 	// state, if set, is the state directory blue runs with, in place of a
 	// new one that only Init has made.
 	state *state.Dir
@@ -578,9 +582,16 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 			t.Fatal(err)
 		}
 	}
-	keys, err := Init(dir)
+	keys, err := initWithAccount(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if o.opened {
+		inv := &pairing.Invite{Format: pairing.Format, Tunnel: testTunnel, AdminKey: newAdmin(t).Public().String()}
+		opts := SetupOptions{Authority: *o.authority, AgreeTOS: true, CAAIdentity: testCAA}
+		if _, err := Setup(context.Background(), dir, inv, opts); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f := &fixture{
 		t: t, admin: newAdmin(t), redID: newRedID(t), keys: keys, ca: newTestCA(t), log: &recorder{},
@@ -1041,4 +1052,19 @@ func loadKeys(dir *state.Dir) (Keys, error) {
 		return Keys{}, err
 	}
 	return priv.public()
+}
+
+// initWithAccount is Init and then the certificate account key, as Setup
+// leaves a state directory: a machine's certificate source is not built
+// without the key. The account itself is never opened at an authority; with
+// a key, the library only looks one up.
+func initWithAccount(dir *state.Dir) (Keys, error) {
+	keys, err := Init(dir)
+	if err != nil {
+		return Keys{}, err
+	}
+	if _, err := initAccountKey(dir); err != nil {
+		return Keys{}, err
+	}
+	return keys, nil
 }

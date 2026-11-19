@@ -138,6 +138,8 @@ var (
 	errNoConfig      = errors.New("blue: no configuration renews a certificate with these names")
 	// errWildcardAuthority: the second authority Run was given does not
 	// match the second account in the state directory.
+	// errNoAccountKey: the state directory holds no certificate account key.
+	errNoAccountKey      = errors.New("blue: no certificate account key; run setup")
 	errWildcardAuthority = errors.New("blue: the second certificate authority given is not the one the state directory's second account was opened at")
 )
 
@@ -209,6 +211,9 @@ func (k keySource) GenerateKey() (crypto.PrivateKey, error) { return k.key, nil 
 // it, and nobody can connect to it. If the port cannot be reserved there is
 // no source, and so no certificate is asked for.
 func newMagic(p *portal) (certSource, error) {
+	if len(p.keys.accountPEM) == 0 {
+		return nil, errNoAccountKey
+	}
 	// The second authority must be the one the second account was opened
 	// at: Run is given both, or neither.
 	second := p.keys.wildcard
@@ -321,15 +326,13 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 	iss.Email = ""
 	iss.AccountKeyPEM = ""
 	iss.ExternalAccount = nil
-	if accountPEM != nil {
-		// The account Setup (or SetupWildcard) opened: certmagic looks it
-		// up by its key and never makes one of its own
-		// (ACMEIssuer.GetAccount). A machine set up by Init alone, without an
-		// account key, still lets certmagic make its account on first use;
-		// the two issuers share one storage, whose lock on the account's
-		// registration makes it once.
-		iss.AccountKeyPEM = string(accountPEM)
-	}
+	// The account Setup (or SetupWildcard) opened: certmagic looks it up
+	// by its key and registers no account of its own making
+	// (ACMEIssuer.GetAccount, only ever reached with a key). Without a key
+	// the library would register one on first use, under an email it finds
+	// in a package-level variable shared by the whole process, so newMagic
+	// refuses to build the issuers when there is no key.
+	iss.AccountKeyPEM = string(accountPEM)
 	// A DNS solver of the issuer's own makes DNS its only challenge
 	// (certmagic's newACMEClient); without one, TLS-ALPN is. A nil solver
 	// is set explicitly: NewACMEIssuer copies DefaultACME's.

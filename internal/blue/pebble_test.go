@@ -63,7 +63,7 @@ func TestCertificateThroughTunnel(t *testing.T) {
 		}
 	}()
 
-	f := startFixture(t, fixtureOpts{authority: &Authority{
+	f := startFixture(t, fixtureOpts{opened: true, authority: &Authority{
 		DirectoryURL: pebble.DirectoryURL,
 		Roots:        pebble.APIRoots,
 		Profile:      "shortlived",

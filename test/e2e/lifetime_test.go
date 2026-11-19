@@ -326,10 +326,7 @@ func TestHostileRedCannotSwitchPortalOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := blue.Init(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	keys := setUpBlue(t, dir, signer.Public())
 	now := time.Now().Unix()
 	st := &grant.Statement{Format: grant.Format, Tunnel: tunnelName, TunnelKey: id.Public().String(),
 		Serial: now, Signed: now, Expires: now + 30*24*3600}

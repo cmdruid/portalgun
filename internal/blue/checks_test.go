@@ -56,7 +56,7 @@ func TestCheckStatement(t *testing.T) {
 func TestCheckGrant(t *testing.T) {
 	admin := newAdmin(t)
 	dir := newState(t)
-	keys, err := Init(dir)
+	keys, err := initWithAccount(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestCheckGrant(t *testing.T) {
 func TestRefusedGrantLeavesOldInForce(t *testing.T) {
 	admin := newAdmin(t)
 	dir := newState(t)
-	keys, err := Init(dir)
+	keys, err := initWithAccount(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

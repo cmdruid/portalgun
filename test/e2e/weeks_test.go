@@ -145,10 +145,7 @@ func TestWeeksEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := blue.Init(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	keys := setUpBlue(t, dir, adminKey)
 	b, err := blue.New(blue.Config{
 		State: dir, TunnelAddr: ln.Addr().String(), TunnelName: tunnel, AdminKey: adminKey, Clock: clk,
 		Authority:   blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
