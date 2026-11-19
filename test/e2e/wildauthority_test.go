@@ -158,7 +158,9 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	rootsFile := filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")
-	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
+	// The services here are on ports: one account runs everything, so a socket
+	// of the test's would be blue's own, which blue refuses (phase P, D-1).
+	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--allow-ports", "--state", blueState,
 		"--authority", authority.DirectoryURL, "--authority-roots", rootsFile)
 	if code != 0 {
 		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)

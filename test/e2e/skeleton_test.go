@@ -165,6 +165,9 @@ func (w *world) blueConfig(dir *state.Dir) blue.Config {
 		AdminKey:   w.admin.Public(),
 		Clock:      w.clock,
 		Authority:  blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+		// The world's service listens on a port, so the machine is set up with
+		// --allow-ports: a machine takes sockets only by default (phase P, D-1).
+		AllowPorts: true,
 	}
 	if w.blueCfg != nil {
 		w.blueCfg(&cfg)
@@ -515,7 +518,9 @@ func setUpBlue(t *testing.T, dir *state.Dir, admin signed.PublicKey) blue.Keys {
 	invite := &pairing.Invite{Format: pairing.Format, Tunnel: tunnelName, AdminKey: admin.String()}
 	opts := blue.SetupOptions{
 		Authority: blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
-		AgreeTOS:  true,
+		// The services are on ports, as the world's are (phase P, D-1).
+		AllowPorts: true,
+		AgreeTOS:   true,
 	}
 	if _, err := blue.Setup(context.Background(), dir, invite, opts); err != nil {
 		t.Fatalf("setting up blue's state: %v", err)

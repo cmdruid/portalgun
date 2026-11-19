@@ -131,7 +131,7 @@ func TestSetEndToEnd(t *testing.T) {
 	t.Cleanup(second.Close)
 	out, errs := set("--to", strconv.Itoa(second.Listener.Addr().(*net.TCPAddr).Port))
 	if !strings.Contains(out, " restricted - - active - keys 1 links 0\n") ||
-		errs != "1 keys made for the old destination are now sent to the new one; remove those the new service must not see (key revoke)\n" {
+		errs != "1 key made for the old destination is now sent to the new one; remove it if the new service must not see it (key revoke)\n" {
 		t.Fatalf("set --to: %q %q", out, errs)
 	}
 	readEnds(t, ws, 60*time.Second, "the WebSocket to the old destination")

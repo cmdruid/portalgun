@@ -150,7 +150,9 @@ func TestWeeksEndToEnd(t *testing.T) {
 	keys := setUpBlue(t, dir, adminKey)
 	b, err := blue.New(blue.Config{
 		State: dir, TunnelAddr: ln.Addr().String(), TunnelName: tunnel, AdminKey: adminKey, Clock: clk,
-		Authority:   blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+		Authority: blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+		// The service is on a port, as the world's are (phase P, D-1).
+		AllowPorts:  true,
 		ReportSoon:  100 * time.Millisecond,
 		ReportEvery: 300 * time.Millisecond,
 	})
