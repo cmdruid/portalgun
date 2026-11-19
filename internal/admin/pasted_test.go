@@ -9,19 +9,19 @@ import (
 	"github.com/cmdruid/portalgun/internal/grant"
 )
 
-// Proves SPEC §6 ("Proposed for phase P"): a report with no network field says its unit confines the network, and status prints exactly that line, with no finding after it for a machine set up to run where its unit confines it (D-14).
+// Proves SPEC §6 ("Proposed for phase P"): a report with no network field says that its network confinement was not measured, never that its unit confines the network, and status prints exactly that line, with no finding after it for a machine set up to run where its unit confines it (D-14).
 func TestStatusReportWithNoNetworkField(t *testing.T) {
 	w := newWorld(t)
 	w.res.caa[testZone] = []CAARecord{{Tag: "issue", Value: ";"}}
 	w.clk.Advance(time.Minute)
 	w.refresh("b1", func(r *grant.Report) { r.Network = "" })
 	out := w.run("status").out
-	const want = "machine b1: its report says its unit confines the network\n"
+	const want = "machine b1: network confinement not measured: this version of portal-blue does not test its network confinement\n"
 	i := strings.Index(out, want)
 	if i < 0 {
 		t.Fatalf("%s", out)
 	}
-	if strings.Contains(out, "does not confine") || strings.Contains(out, "disagree") {
+	if strings.Contains(out, "confine the network") || strings.Contains(out, "confines the network\n") || strings.Contains(out, "disagree") {
 		t.Fatalf("%s", out)
 	}
 	if rest := out[i+len(want):]; strings.HasPrefix(rest, "machine b1: ") {

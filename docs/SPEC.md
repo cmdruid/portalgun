@@ -1388,7 +1388,7 @@ second machine: keys are left out of such copies.
 Its reports are its own word. What `status` and `check` show about a
 machine is what that machine says (its certificates, the names it serves,
 its links, what it holds, its counts, its time and whether its unit
-confines the network), except the gateway's
+does not confine the network), except the gateway's
 notes of when it was connected, last connected and displaced, and the
 admin's own DNS lookups; so `check` cannot find what such a machine hides.
 What it says cannot crowd out what others say: one machine gives `check`
@@ -1665,9 +1665,10 @@ key, certificate key or account another machine has, records the
 machine with its two choices, pushes, and prints `machine <m> added to
 gateway <g>: ` and the choices in words: "its portals lead to sockets
 only (set up without --allow-ports)" or "its portals may lead to ports
-(set up with --allow-ports)", then "; it runs only where its unit
-confines the network" or "; it runs where its unit does not confine the
-network (set up with --allow-unconfined)". **`machine list`** prints
+(set up with --allow-ports)", then "; it was set up to run only where
+its unit confines the network (set up without --allow-unconfined), which
+this version of portal-blue does not test" or "; it runs where its unit
+does not confine the network (set up with --allow-unconfined)". **`machine list`** prints
 `<name>\t<gateway>\t<machine key>\t<authority>\t<account>\t` then
 `sockets-only` or `ports`, then `\tunconfined` when it was set up with
 `--allow-unconfined`, then `\twildcard <authority> <account>` when it has
@@ -1922,7 +1923,7 @@ machine <m>: certificate <name>[ (wildcard)]: expires <time|never>, last attempt
 machine <m>: serves <name>: <open|restricted>, socket <path>, path <word>[, last connection <word>]
 machine <m>: serves <name>: <open|restricted>, port <n>, reachable by any local account[, last connection <word>]
 machine <m>: <its two choices, as machine add prints them>
-machine <m>: its report says its unit <confines|does not confine> the network
+machine <m>: <its report says its unit does not confine the network | network confinement not measured: this version of portal-blue does not test its network confinement>
 machine <m>: <portal>: keys <k>, links <l>, sessions <s|?>
 machine <m>: links first listed before grant serial <n> are refused: its record of links was lost
 ```
@@ -1930,7 +1931,9 @@ machine <m>: links first listed before grant serial <n> are refused: its record 
 A wildcard portal is served as `serves *.<label>.<zone>: open, socket
 <path>, path <word>`. The line on the network is printed when there is a
 report, followed by the finding of `check` (below) when the report and
-the registry disagree. Also printed: a line about ports when a restricted
+the registry disagree. A report with no network field is "not measured",
+never "confines": until the start-up probe of stage (iii) (§14) nothing
+measures the network, and no unit confines it. Also printed: a line about ports when a restricted
 portal is on one, and lines
 when the gateway relayed what is not the machine's report, a report older
 than one seen, or one dated ahead. Words come from §6's fixed list;
@@ -1965,8 +1968,8 @@ up to run only where its unit confines the network, and its report says
 its unit does not: a compromised blue there reaches whatever the host's
 network reaches"), and one set up with `--allow-unconfined` whose report
 says otherwise ("the registry and its report disagree: it was set up
-with --allow-unconfined, and its report says its unit confines the
-network; set it up again without that flag"); and for each active
+with --allow-unconfined, and its report does not say so; set it up again
+without that flag"); and for each active
 portal, a wildcard portal included, records that are no longer right,
 or no certificate reported for it an hour after it became active.
 

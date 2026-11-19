@@ -297,8 +297,10 @@ It prints the machine's two choices at set\-up, which the pairing string
 carries: whether its portals lead to sockets only (the default) or may lead
 to ports
 .RB ( "portal\-blue setup \-\-allow\-ports" ),
-and whether it runs only where its unit confines the network (the default)
-or also where it does not
+and whether it was set up to run only where its unit confines the network
+(the default), which this version of
+.B portal\-blue
+does not test, or also where it does not
 .RB ( "\-\-allow\-unconfined" ).
 .TP
 .B machine rm \fImachine
@@ -1304,8 +1306,11 @@ take the port while the service is down;
 a wildcard portal as
 .BI "serves *." label . zone ": open, socket " path ", path " word\fR;
 the machine's two choices at set\-up as the registry holds them (sockets only
-or ports, and whether it runs only where its unit confines the network), and,
-with a report, whether the report says its unit confines the network, with a
+or ports, and whether it was set up to run only where its unit confines the
+network), and, with a report, whether the report says its unit does not
+confine the network or, as every report of this version without
+.B \-\-allow\-unconfined
+does, that its network confinement was not measured, with a
 line that says so plainly when the registry and the report disagree;
 how many keys, links and sessions each portal has.
 The gateway's own words are marked as its word.

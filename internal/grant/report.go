@@ -34,9 +34,11 @@ type Report struct {
 	// it leads; never nil; ascending by Name.
 	Served []Served `json:"served"`
 
-	// Network is NetworkUnconfined when blue's start-up probe found that
-	// its unit does not confine the network ("Proposed for phase P", D-14);
-	// absent otherwise.
+	// Network is NetworkUnconfined when blue knows that its unit does not
+	// confine the network ("Proposed for phase P", D-14): in this version,
+	// for a machine set up with --allow-unconfined; with stage (iii), when
+	// its start-up probe finds so. Absent otherwise, which says nothing was
+	// measured: no version yet tests the network's confinement.
 	Network string `json:"network,omitempty"`
 }
 

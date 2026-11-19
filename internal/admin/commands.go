@@ -338,7 +338,7 @@ func choicesOf(b registry.Blue) string {
 		s = "its portals may lead to ports (set up with --allow-ports)"
 	}
 	if b.Pair.HostConfines {
-		return s + "; it runs only where its unit confines the network"
+		return s + "; it was set up to run only where its unit confines the network (set up without --allow-unconfined), which this version of portal-blue does not test"
 	}
 	return s + "; it runs where its unit does not confine the network (set up with --allow-unconfined)"
 }
