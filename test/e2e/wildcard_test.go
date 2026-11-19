@@ -34,7 +34,9 @@ type blueLog struct {
 }
 
 type blueRecord struct {
-	msg    string
+	msg string
+	// name is the record's "name" attribute, if it has one.
+	name   string
 	counts red.DNSCounts
 }
 
@@ -46,8 +48,16 @@ func (l *blueLog) Handle(_ context.Context, r slog.Record) error {
 	if rd := l.red.Load(); rd != nil {
 		c = rd.DNSCounts()
 	}
+	var name string
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "name" {
+			name = a.Value.String()
+			return false
+		}
+		return true
+	})
 	l.mu.Lock()
-	l.recs = append(l.recs, blueRecord{msg: r.Message, counts: c})
+	l.recs = append(l.recs, blueRecord{msg: r.Message, name: name, counts: c})
 	l.mu.Unlock()
 	return nil
 }
