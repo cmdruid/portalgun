@@ -88,6 +88,15 @@ type Config struct {
 	// one longest in its handshake (for the source's limit, that source's)
 	// is closed for the new one.
 	MaxTunnelHandshakes, MaxTunnelHandshakesPerSource int
+	// TunnelBurst and TunnelEvery are the pace of tunnels for one machine
+	// key ("Proposed for phase P", P-C16): TunnelBurst tunnels, default 4,
+	// then one every TunnelEvery by Clock's measured time, default 15 s.
+	// The pace is checked once the machine has proven its key in the
+	// handshake; a tunnel over it is closed then, before red sends it
+	// anything or displaces the machine's live tunnel, and such refusals
+	// are logged at most once a minute in all. Neither may be negative.
+	TunnelBurst int
+	TunnelEvery time.Duration
 
 	// Tunnel holds the tunnel's timers.
 	Tunnel tunnel.Config
@@ -201,13 +210,19 @@ func (r *Red) LoadJudged(p *grant.Pushed) error {
 //
 //   - If the name is TunnelName: the hello must offer tunnel.Protocol, and
 //     red then completes the tunnel handshake (tunnel.Accept), accepting only
-//     a key that is the PortalKey of a grant in the file. A browser asking
+//     a key that is the PortalKey of a grant in the file and within its pace
+//     (TunnelBurst, TunnelEvery). A browser asking
 //     for the tunnel's name is closed. Once the tunnel is up red sends the
 //     machine its grant. A second tunnel from the same key replaces the first,
 //     which is closed. Red reads the machine's control messages for as long as
 //     the tunnel lives; a tunnel that ends, for any reason, takes its browser
 //     connections with it.
-//   - Otherwise red finds the grant that covers the name (Grant.Lookup). If
+//   - Otherwise red finds the grant that covers the name (Grant.Lookup): the
+//     grant whose static or fixed entry holds it exactly, else the grant
+//     whose wildcard portal is the name with its first label removed, so
+//     that red forwards any name one label under a wildcard portal without
+//     knowing it exists, and counts it as the portal's name in every
+//     per-name limit. If
 //     none does, or its machine has no tunnel, the connection is closed. If
 //     one does, red opens a stream to that machine (Red.Open on the tunnel,
 //     with the client's address) and copies bytes both ways, starting with

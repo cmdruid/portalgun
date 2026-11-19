@@ -57,7 +57,12 @@ type logGate struct {
 // due reports whether a line is due at now, measured time, and if so how
 // many were not logged since the last; if not, it counts this one.
 func (g *logGate) due(now time.Duration) (bool, uint64) {
-	if g.ever && now-g.logged < logGateEvery {
+	return g.dueEvery(now, logGateEvery)
+}
+
+// dueEvery is due, with every as the least time between two lines.
+func (g *logGate) dueEvery(now, every time.Duration) (bool, uint64) {
+	if g.ever && now-g.logged < every {
 		g.unlogged++
 		return false, 0
 	}
@@ -107,8 +112,16 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 		_ = conn.Close()
 		return
 	}
-	tun, err := tunnel.Accept(srv.ctx, conn, s.id, statement, s.known, s.cfg.Tunnel)
+	// The pace is checked once the machine has proven its key, and before
+	// red sends anything on the tunnel or displaces the machine's live one
+	// (P-C16): a tunnel over it has cost red its TLS handshake alone.
+	var overPace string
+	tun, err := tunnel.Accept(srv.ctx, conn, s.id, statement, s.paced(&overPace), s.cfg.Tunnel)
 	if err != nil {
+		if overPace != "" {
+			s.refusedForPace(overPace, logClient)
+			return
+		}
 		s.log.Info("tunnel refused", "client", logClient, "reason", tunnelReason(err))
 		return
 	}

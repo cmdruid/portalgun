@@ -251,18 +251,22 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	c := &browserConn{name: name, conn: conn, cancel: cancel}
 
 	s.mu.Lock()
-	var pt *portal
+	var (
+		pt        *portal
+		limitName names.Name // the name the per-name limits count it as (P-C7)
+	)
 	if s.file != nil {
-		if key, _, ok := s.file.lookup(name); ok {
-			pt = s.portals[key]
+		if key, _, ln, ok := s.file.lookup(name); ok {
+			pt, limitName = s.portals[key], ln
 		}
 	}
 	reason, waiting := "", true
 	var evicted []eviction
 	if pt != nil {
 		// Counted under mu, so that a tunnel or a grant that ends meanwhile
-		// finds the connection among its machine's.
-		if evicted, reason, waiting = pl.enter(pt.key, name, h.challenge); waiting && reason == "" {
+		// finds the connection among its machine's. A name under a wildcard
+		// portal counts as the portal's name: the whole label is one name.
+		if evicted, reason, waiting = pl.enter(pt.key, limitName, h.challenge); waiting && reason == "" {
 			c.portal = pt
 			pt.add(c)
 		}

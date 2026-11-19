@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/cmdruid/portalgun/internal/dnsanswer"
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/signed"
 	"github.com/cmdruid/portalgun/internal/testutil"
 	"github.com/cmdruid/portalgun/internal/tunnel"
 )
@@ -826,17 +828,37 @@ func isChallengeName(name string) bool {
 	return err == nil && !strings.Contains(l.String(), ".")
 }
 
-// fuzzResponder is a responder holding four values for the wildcard "w",
-// whose sources have one answer a second each over UDP and over TCP, so that
-// a second message over either meets the rate.
-func fuzzResponder() *dnsResponder {
-	held := []string{challengeValue(1), challengeValue(2), challengeValue(3), challengeValue(4)}
+// sitesChallengeName is the challenge name of the wildcard portal "sites".
+const sitesChallengeName = "_acme-challenge.sites." + zone + "."
+
+// fuzzHeld are the values of fuzzResponder's machines: alpha, whose grant
+// holds the wildcard "w", four; beta, whose grant holds the wildcard portal
+// "sites", one.
+func fuzzHeld(holder string) []string {
+	if holder == "alpha" {
+		return []string{challengeValue(1), challengeValue(2), challengeValue(3), challengeValue(4)}
+	}
+	return []string{challengeValue(5)}
+}
+
+// fuzzResponder is a responder for a file built as red builds one, in which
+// alpha holds the wildcard "w" and beta the wildcard portal "sites", each
+// with its values in fuzzHeld; its sources have one answer a second each
+// over UDP and over TCP, so that a second message over either meets the
+// rate.
+func fuzzResponder(tb testing.TB, alpha, beta *testPortal) *dnsResponder {
+	f := newFile(pushedOf(
+		wildGrantOf(alpha, 1, 1000, 2000, "w", nil, "a.w."+zone),
+		wildGrantOf(beta, 1, 1000, 2000, "", []string{"sites"}, "home."+zone),
+	), zone)
+	byKey := map[signed.PublicKey][]string{alpha.pub: fuzzHeld("alpha"), beta.pub: fuzzHeld("beta")}
 	return &dnsResponder{
 		values: func(name string) []string {
-			if name == wildcardChallengeName {
-				return held
+			var vs []string
+			for _, key := range f.challenges[name] {
+				vs = append(vs, byKey[key]...)
 			}
-			return nil
+			return vs
 		},
 		nameServer: nsServer,
 		udpRate:    newHeldRateTable(1, 16),
@@ -848,6 +870,8 @@ func fuzzResponder() *dnsResponder {
 }
 
 // Proves SPEC §8: whatever bytes reach the responder, it never panics, never answers a response, never answers with more than 512 bytes, never answers a refusal, a truncation or another name with records or in more bytes than the question, never answers at a challenge name without values in more bytes than the question and ApexGain, never offers recursion or EDNS, and counts every message once.
+//
+// Proves SPEC §8 ("Proposed for phase P"): with a machine wildcard and a wildcard portal held, the responder answers values only at a held label's challenge name, and only those of the machine that holds that label (P-C8).
 func FuzzDNSResponder(f *testing.F) {
 	for _, row := range dnsRows() {
 		f.Add(row.q(f, 1))
@@ -855,8 +879,10 @@ func FuzzDNSResponder(f *testing.F) {
 	f.Add([]byte{})
 	f.Add(make([]byte, 12))
 	f.Add([]byte{0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 0x00, 0, 16, 0, 1})
+	f.Add(rawQuestion(f, 1, sitesChallengeName, dns.TypeTXT))
+	alpha, beta := newPortal(f, "alpha"), newPortal(f, "beta")
 	f.Fuzz(func(t *testing.T, pkt []byte) {
-		r := fuzzResponder()
+		r := fuzzResponder(t, alpha, beta)
 		src := netip.MustParsePrefix("192.0.2.1/32")
 		for i, tcp := range []bool{false, false, true, true} {
 			reply, closeConn := r.answer(src, pkt, tcp)
@@ -893,13 +919,30 @@ func FuzzDNSResponder(f *testing.F) {
 			}
 			// At a challenge name: no longer than the message and the SOA,
 			// unless it carries values.
+			// Values only at a held wildcard's challenge name, and only those
+			// of the machine that holds that label ("Proposed for phase P",
+			// P-C8).
 			values := false
 			for _, rr := range a.Answer {
-				values = values || rr.Header().Rrtype == dns.TypeTXT
-			}
-			// Values only at the held wildcard's challenge name.
-			if values && !strings.EqualFold(a.Question[0].Name, wildcardChallengeName) {
-				t.Fatalf("values at %q", a.Question[0].Name)
+				txt, ok := rr.(*dns.TXT)
+				if !ok {
+					continue
+				}
+				values = true
+				var holder string
+				switch {
+				case strings.EqualFold(a.Question[0].Name, wildcardChallengeName):
+					holder = "alpha"
+				case strings.EqualFold(a.Question[0].Name, sitesChallengeName):
+					holder = "beta"
+				default:
+					t.Fatalf("values at %q", a.Question[0].Name)
+				}
+				for _, v := range txt.Txt {
+					if !slices.Contains(fuzzHeld(holder), v) {
+						t.Fatalf("value %q at %q, not its holder's", v, a.Question[0].Name)
+					}
+				}
 			}
 			if !values && len(reply) > len(pkt)+dnsanswer.ApexGain(nsServer) {
 				t.Fatalf("%d bytes to a message of %d at the challenge name", len(reply), len(pkt))

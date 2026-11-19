@@ -3,6 +3,8 @@ package red
 import (
 	"errors"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,6 +51,10 @@ type state struct {
 	portals map[signed.PublicKey]*portal // the live tunnel of each machine
 	notes   map[signed.PublicKey]*note   // what red notes of each machine in the file
 	serving int                          // calls of Serve now running
+	// pace counts the tunnels of each machine key in the file (P-C16), and
+	// paceLog gates the line logged for one refused for its pace.
+	pace    *tunnelPace
+	paceLog logGate
 
 	// dnsMu guards dns, and is taken before mu. dns is the listener while it
 	// runs.
@@ -76,12 +82,19 @@ type state struct {
 type file struct {
 	statement []byte                            // the statement's envelope
 	grants    map[signed.PublicKey]*portalGrant // by machine key
-	// routes maps each name to the machine key of the first grant in the
-	// file that covers it. Grant.Lookup on that grant has the last word.
+	// routes maps each name a static or fixed entry holds to the machine key
+	// of the first grant in the file that covers it. Grant.Lookup on that
+	// grant has the last word.
 	routes map[names.Name]signed.PublicKey
-	// challenges maps each wildcard's challenge name, fully qualified and in
-	// lower case, to the keys of the grants that hold the wildcard, so that a
-	// DNS question reads what is held for its one name and nothing else.
+	// parents maps each wildcard portal's name, "<label>.<zone>", to the
+	// machine key of the first grant in the file that holds it ("Proposed
+	// for phase P", P-C5): a name exactly one label under it, with no route
+	// of its own, leads there.
+	parents map[names.Name]signed.PublicKey
+	// challenges maps each challenge name, fully qualified and in lower
+	// case, to the keys of the grants that hold its label as their wildcard
+	// or as a wildcard portal, so that a DNS question reads what is held for
+	// its one name and nothing else.
 	challenges map[string][]signed.PublicKey
 }
 
@@ -89,22 +102,108 @@ type file struct {
 type portalGrant struct {
 	grant    *grant.Grant
 	envelope []byte
+	// challenges are the challenge names of the grant (challengeNames).
+	challenges []string
 }
 
-// lookup returns the grant that covers n, and its key.
-func (f *file) lookup(n names.Name) (signed.PublicKey, *portalGrant, bool) {
+// newFile builds the file in force from p's grants, under zone. It is a pure
+// function of p and zone.
+func newFile(p *grant.Pushed, zone string) *file {
+	nf := &file{
+		statement:  p.StatementEnvelope,
+		grants:     make(map[signed.PublicKey]*portalGrant, len(p.Grants)),
+		routes:     make(map[names.Name]signed.PublicKey),
+		parents:    make(map[names.Name]signed.PublicKey),
+		challenges: make(map[string][]signed.PublicKey),
+	}
+	for _, pg := range p.Grants {
+		key, err := signed.ParsePublicKey(signed.Ed25519, pg.Grant.PortalKey)
+		if err != nil {
+			continue // OpenPushed has checked the key; this cannot happen
+		}
+		if nf.grants[key] != nil {
+			continue // OpenPushed leaves out a second grant of one key
+		}
+		cn := challengeNames(pg.Grant, zone)
+		for _, name := range cn {
+			nf.challenges[name] = append(nf.challenges[name], key)
+		}
+		nf.grants[key] = &portalGrant{grant: pg.Grant, envelope: pg.Envelope, challenges: cn}
+		for _, e := range pg.Grant.Entries {
+			n, err := names.Parse(e.Name)
+			if err != nil {
+				continue
+			}
+			m := nf.routes
+			if e.Kind == grant.KindWildcard {
+				m = nf.parents
+			}
+			if _, taken := m[n]; !taken {
+				m[n] = key
+			}
+		}
+	}
+	return nf
+}
+
+// challengeNames returns the challenge names of g under zone, fully
+// qualified and in lower case: the machine wildcard's, then each wildcard
+// portal's, in the grant's order ("Proposed for phase P", P-C8). Each is
+// "_acme-challenge.<label>.<zone>." for a label the grant holds a wildcard
+// certificate under, and no other.
+func challengeNames(g *grant.Grant, zone string) []string {
+	var out []string
+	if g.Wildcard != "" {
+		out = append(out, dnsanswer.Name(g.Wildcard, zone))
+	}
+	for _, e := range g.Entries {
+		if e.Kind != grant.KindWildcard {
+			continue
+		}
+		label, rest, ok := strings.Cut(e.Name, ".")
+		if !ok || rest != zone {
+			continue // the grant's own check has refused it; this cannot happen
+		}
+		name := dnsanswer.Name(label, zone)
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// lookup returns the machine key and the grant that cover n, and the name
+// n counts as in red's per-name limits ("Proposed for phase P", P-C7): n
+// itself for a name an entry holds exactly, and the wildcard portal's name
+// for a name it covers, so that every name under one label counts as one.
+//
+// A name a static or fixed entry holds goes to that entry's machine, even
+// when it is also one label under another machine's wildcard portal (P-C5);
+// only a name with no route of its own is looked up by its parent. The
+// grant's own Lookup has the last word, so red and blue agree on what an
+// entry covers: a wildcard portal's own name and a name two labels under it
+// are covered by nothing.
+func (f *file) lookup(n names.Name) (signed.PublicKey, *portalGrant, names.Name, bool) {
 	key, ok := f.routes[n]
+	limitName := n
 	if !ok {
-		return signed.PublicKey{}, nil, false
+		p, under := grant.Parent(n)
+		if !under {
+			return signed.PublicKey{}, nil, names.Name{}, false
+		}
+		if key, ok = f.parents[p]; !ok {
+			return signed.PublicKey{}, nil, names.Name{}, false
+		}
+		limitName = p
 	}
 	pg := f.grants[key]
 	if pg == nil {
-		return signed.PublicKey{}, nil, false
+		return signed.PublicKey{}, nil, names.Name{}, false
 	}
 	if _, ok := pg.grant.Lookup(n); !ok {
-		return signed.PublicKey{}, nil, false
+		return signed.PublicKey{}, nil, names.Name{}, false
 	}
-	return key, pg, true
+	return key, pg, limitName, true
 }
 
 func newState(cfg Config) (*state, error) {
@@ -137,6 +236,10 @@ func newState(cfg Config) (*state, error) {
 	if err != nil {
 		return nil, err
 	}
+	burst, every, ok := paceOf(cfg)
+	if !ok {
+		return nil, errors.New("red: config has a negative pace of tunnels")
+	}
 	id, err := tunnel.NewIdentity(cfg.Key)
 	if err != nil {
 		return nil, errors.New("red: config's key is not an Ed25519 private key")
@@ -156,6 +259,7 @@ func newState(cfg Config) (*state, error) {
 		dnsBudget:  newAnswerBudget(dnsLim.answerBudget),
 		portals:    make(map[signed.PublicKey]*portal),
 		notes:      make(map[signed.PublicKey]*note),
+		pace:       newTunnelPace(burst, every),
 	}, nil
 }
 
@@ -187,32 +291,7 @@ func (s *state) loadJudged(p *grant.Pushed) error {
 // install puts exactly p's grants in force in one step. The caller holds
 // loadMu.
 func (s *state) install(p *grant.Pushed) {
-	nf := &file{
-		statement:  p.StatementEnvelope,
-		grants:     make(map[signed.PublicKey]*portalGrant, len(p.Grants)),
-		routes:     make(map[names.Name]signed.PublicKey),
-		challenges: make(map[string][]signed.PublicKey),
-	}
-	for _, pg := range p.Grants {
-		key, err := signed.ParsePublicKey(signed.Ed25519, pg.Grant.PortalKey)
-		if err != nil {
-			continue // OpenPushed has checked the key; this cannot happen
-		}
-		if pg.Grant.Wildcard != "" {
-			name := dnsanswer.Name(pg.Grant.Wildcard, s.zone())
-			nf.challenges[name] = append(nf.challenges[name], key)
-		}
-		nf.grants[key] = &portalGrant{grant: pg.Grant, envelope: pg.Envelope}
-		for _, e := range pg.Grant.Entries {
-			n, err := names.Parse(e.Name)
-			if err != nil {
-				continue
-			}
-			if _, taken := nf.routes[n]; !taken {
-				nf.routes[n] = key
-			}
-		}
-	}
+	nf := newFile(p, s.zone())
 
 	var (
 		tunnels []*portal
@@ -223,10 +302,11 @@ func (s *state) install(p *grant.Pushed) {
 	old := s.file
 	s.file = nf
 	for key, pt := range s.portals {
-		// A challenge value is kept only for the wildcard it was taken
-		// for: a machine whose grant no longer holds it, or holds another,
-		// loses what it had.
-		if pg := nf.grants[key]; pg == nil || pg.grant.Wildcard == "" || old.grantOf(key) == nil || old.grantOf(key).grant.Wildcard != pg.grant.Wildcard {
+		// A challenge value carries no label: it is kept only while the
+		// machine's grant still holds every label it might have been taken
+		// for. A machine whose grant drops one of its challenge names, or
+		// holds none, loses what it had (P-C8).
+		if !keepsValues(old.grantOf(key), nf.grants[key]) {
 			pt.values = nil
 		}
 	}
@@ -235,6 +315,8 @@ func (s *state) install(p *grant.Pushed) {
 			delete(s.notes, key) // a machine that leaves the file takes its notes with it
 		}
 	}
+	// A machine that leaves the file takes its pace with it.
+	s.pace.keep(func(key signed.PublicKey) bool { return nf.grants[key] != nil }, s.cfg.Clock.Elapsed())
 	for key, pt := range s.portals {
 		pg := nf.grants[key]
 		if pg == nil {
@@ -244,8 +326,11 @@ func (s *state) install(p *grant.Pushed) {
 		// The machine's sender compares with what it last sent, so a
 		// machine whose grant and statement are unchanged is sent nothing.
 		kicks = append(kicks, pt)
+		// A connection stays only while the file still routes its name to
+		// its machine: by the machine's own grant, and not to an exact
+		// holder elsewhere.
 		for c := range pt.conns {
-			if _, ok := pg.grant.Lookup(c.name); !ok {
+			if k, _, _, ok := nf.lookup(c.name); !ok || k != key {
 				victims = append(victims, c)
 			}
 		}
@@ -268,6 +353,21 @@ func (s *state) install(p *grant.Pushed) {
 		s.log.Warn("grant left out of the pushed file", "index", rj.Index, "reason", grantReason(rj.Err))
 	}
 	s.log.Info("pushed file loaded", "grants", len(p.Grants), "rejected", len(p.Rejected))
+}
+
+// keepsValues reports whether a machine whose grant goes from old to nw
+// keeps the challenge values it holds: nw holds a challenge name, and every
+// challenge name old held. Either may be nil.
+func keepsValues(old, nw *portalGrant) bool {
+	if old == nil || nw == nil || len(nw.challenges) == 0 {
+		return false
+	}
+	for _, name := range old.challenges {
+		if !slices.Contains(nw.challenges, name) {
+			return false
+		}
+	}
+	return true
 }
 
 // pushedReason is a fixed text for why a pushed file was refused. The errors
@@ -319,13 +419,6 @@ func (s *state) statementAndGrant(key signed.PublicKey) ([]byte, []byte, bool) {
 		return nil, nil, false
 	}
 	return s.file.statement, pg.envelope, true
-}
-
-// known reports whether key is the machine key of a grant in force.
-func (s *state) known(key signed.PublicKey) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.file != nil && s.file.grants[key] != nil
 }
 
 // connected is Connected.

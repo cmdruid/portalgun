@@ -28,7 +28,8 @@ type heldValue struct {
 
 // heldValues returns the values now held for the challenge name name, fully
 // qualified and in lower case (as dnsanswer.Asked gives it): those of the
-// machines whose grants in force hold its wildcard. A value past its life is
+// machines whose grants in force hold its label, as their wildcard or as a
+// wildcard portal (P-C8). A value past its life is
 // not given. It reads the grants of that one name alone; the DNS listener
 // calls it only for a question dnsanswer.Asked has found to be at a
 // challenge name, so that a question red refuses takes none of red's state.
@@ -69,26 +70,24 @@ func liveValues(vs []heldValue, now time.Duration) []heldValue {
 	return out
 }
 
-// anyWildcard reports whether any grant in the file holds a wildcard.
+// anyWildcard reports whether any grant in the file holds a wildcard: the
+// machine's own or a wildcard portal ("Proposed for phase P", P-C8).
 func (f *file) anyWildcard() bool {
-	for _, pg := range f.grants {
-		if pg.grant.Wildcard != "" {
-			return true
-		}
-	}
-	return false
+	return len(f.challenges) > 0
 }
 
 // challengeValue handles a challenge from pt, and reports whether the tunnel
 // must be closed: it must be if the machine's grant in force holds no
-// wildcard. The value is held, and red tells the machine it is served, unless
+// wildcard, neither its own nor a wildcard portal (P-C8). A value carries no
+// label: it is answered at each of the machine's challenge names, and at no
+// other. The value is held, and red tells the machine it is served, unless
 // four are held already, in which case red does nothing but log it, at most
 // once a second for the tunnel: the machine's wait ends by its own time
 // limit. The value is never logged.
 func (s *state) challengeValue(pt *portal, value string) (closeTunnel bool) {
 	s.mu.Lock()
 	pg := s.file.grantOf(pt.key)
-	if pg == nil || pg.grant.Wildcard == "" || s.portals[pt.key] != pt {
+	if pg == nil || len(pg.challenges) == 0 || s.portals[pt.key] != pt {
 		s.mu.Unlock()
 		return true
 	}
