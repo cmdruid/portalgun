@@ -10,7 +10,7 @@ import (
 // "usage: ", the others are indented to match. The man page's SYNOPSIS
 // lists the same forms.
 const (
-	formsSetup  = "portal-blue setup <invite> --agree-tos [--state <dir>] [--authority <url> | --staging] [--authority-roots <file>] [--caa-identity <name>]"
+	formsSetup  = "portal-blue setup <invite> --agree-tos [--state <dir>] [--production | --authority <url>] [--authority-roots <file>] [--caa-identity <name>]"
 	formsIssuer = "portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]"
 	formsRun    = "portal-blue run [--state <dir>] [--dial <host:port>] [--alarm <program>]"
 	formsHelp   = "portal-blue help [<command>]"

@@ -158,14 +158,14 @@ func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	agree := fl.Bool("agree-tos", false, "")
 	stateDir := fl.String("state", DefaultState, "")
 	authority := fl.String("authority", "", "")
-	staging := fl.Bool("staging", false, "")
+	production := fl.Bool("production", false, "")
 	rootsFile := fl.String("authority-roots", "", "")
 	caa := fl.String("caa-identity", "", "")
 	pos, err := parseWithOne(fl, args)
 	if err != nil || len(pos) != 1 {
 		return usageOf(stderr, "setup")
 	}
-	if *authority != "" && *staging {
+	if *authority != "" && *production {
 		return usageOf(stderr, "setup")
 	}
 	if !*agree {
@@ -175,13 +175,7 @@ func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail(stderr, "the invite is not valid")
 	}
-	dirURL := ProductionCA
-	switch {
-	case *staging:
-		dirURL = StagingCA
-	case *authority != "":
-		dirURL = *authority
-	}
+	dirURL := setupAuthority(*production, *authority)
 	var roots *x509.CertPool
 	rootsPath := ""
 	if *rootsFile != "" {
@@ -210,6 +204,18 @@ func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	fmt.Fprintln(stdout, line)
 	return exitOK
+}
+
+// setupAuthority is the directory address setup uses (SPEC §9): the staging
+// authority's unless --production or --authority says otherwise.
+func setupAuthority(production bool, authority string) string {
+	switch {
+	case production:
+		return ProductionCA
+	case authority != "":
+		return authority
+	}
+	return StagingCA
 }
 
 // loadRoots reads a PEM file of certificates, at most maxRootsFile bytes,

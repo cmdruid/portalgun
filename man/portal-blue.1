@@ -5,7 +5,7 @@ portal\-blue \- the private machine's program for portalgun
 .SH SYNOPSIS
 .nf
 .B portal\-blue setup \fIinvite\fB \-\-agree\-tos [\-\-state \fIdir\fB]
-.B "           [\-\-authority \fIurl\fB | \-\-staging]"
+.B "           [\-\-production | \-\-authority \fIurl\fB]"
 .B "           [\-\-authority\-roots \fIfile\fB] [\-\-caa\-identity \fIname\fB]"
 .B portal\-blue wildcard\-issuer
 .B "           (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos"
@@ -130,11 +130,11 @@ directory.
 .B \-\-state
 names the state directory (default
 .IR /var/lib/portal\-blue ).
+.B \-\-production
+chooses the production service, and
 .B \-\-authority
-gives the certificate authority's directory address; the default is the
-production service, and
-.B \-\-staging
-chooses the staging service instead.
+gives another authority's directory address instead; without either the
+machine reaches the staging service, whose certificates no browser trusts.
 The two cannot be combined.
 .B \-\-authority\-roots
 names a PEM file of certificates to trust for the authority, and

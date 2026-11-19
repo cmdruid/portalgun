@@ -183,6 +183,24 @@ func TestInitMangledInvite(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9: setup reaches the staging authority unless --production is given.
+func TestSetupAuthority(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		production bool
+		authority  string
+		want       string
+	}{
+		{"default", false, "", "https://acme-staging-v02.api.letsencrypt.org/directory"},
+		{"production", true, "", "https://acme-v02.api.letsencrypt.org/directory"},
+		{"another", false, "https://ca.example.test/dir", "https://ca.example.test/dir"},
+	} {
+		if got := setupAuthority(c.production, c.authority); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // Proves SPEC §9 and AGENTS.md rule 2: a bad flag, a missing invite, an
 // unknown command are answered with the fixed usage, exit 2, repeating
 // nothing.
@@ -193,7 +211,9 @@ func TestUsage(t *testing.T) {
 		{"setup", "--SECRET-flag", "x"},
 		{"setup", "--agree-tos"},
 		{"setup", "a", "b", "--agree-tos"},
-		{"setup", "x", "--authority", "https://ca.example.test/", "--staging", "--agree-tos"},
+		{"setup", "x", "--authority", "https://ca.example.test/", "--production", "--agree-tos"},
+		{"setup", "x", "--staging", "--agree-tos"},
+		{"setup", "x", "--production", "--staging", "--agree-tos"},
 		{"run", "SECRET-arg"},
 		{"run", "--dial", "SECRET host:1"},
 		{"run", "--control", "x"},
