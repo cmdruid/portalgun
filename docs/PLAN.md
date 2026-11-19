@@ -1,5 +1,11 @@
 # Implementation plan
 
+> **A record of phases A to O.** This plan is kept as the record of how the work went, with its
+> status table, and is not rewritten. Where it cites sections of the specification by their old
+> numbers or headings ("Proposed for phase N", "The reviews of phase B", …), they are in
+> `docs/history/SPEC-through-phase-O.md`; `docs/history/section-map.md` maps them to the new text.
+> New work is planned from `docs/SPEC.md`, §14 ("Not built, and decided").
+
 This plans the building of what the specification describes (`SPEC.md`).
 
 - Part 1 settles six points the security review left for the plan. All six
