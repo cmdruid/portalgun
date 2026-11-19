@@ -530,7 +530,11 @@ admin's clock:
   the Baseline Requirements' cap on the date of issue (398 days before
   2026-03-15, 200 days from then, 100 days from 2027-03-15, 47 days from
   2029-03-15), over every moment from the holding's start to eight hours
-  after the release. Nothing a machine reports enters the wait.
+  after the release. Every earlier holding in the history counts the same
+  way, its span ending at its own end (eight hours after it, for an
+  authority's reuse of a lookup): the name is free from the latest of all
+  these bounds, and a holding whose bound is past costs nothing. Nothing a
+  machine reports enters the wait.
 - *The record.* `held_back.released` becomes 1 and `released_at` the time
   from which the name is free; a name is held back from machine key `k` at
   time `t` when a row exists, its key is not `k`, and it is not released

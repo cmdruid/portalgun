@@ -64,7 +64,49 @@ func TestFreeFrom(t *testing.T) {
 		{"staging in the path", []string{"https://ca.example.test/acme-staging-v02.api.letsencrypt.org"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 		{"unreadable", []string{"https://%zz"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 	} {
-		if got := FreeFrom(c.accounts, c.from, c.at); got != c.want {
+		if got := FreeFrom([]Span{{Accounts: c.accounts, From: c.from, To: c.at}}, c.at); got != c.want {
+			t.Errorf("%s: %d, want %d (off by %d)", c.name, got, c.want, got-c.want)
+		}
+	}
+}
+
+func TestFreeFromEveryHolding(t *testing.T) {
+	const (
+		R  = CAAReuse
+		dy = 86400
+		at = d2026 + 100*dy
+	)
+	for _, c := range []struct {
+		name  string
+		spans []Span
+		want  int64
+	}{
+		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding on Let's Encrypt production, the newest on staging: free 90 days and eight hours after the earlier one ended.
+		{"earlier production, newest staging", []Span{
+			{[]string{leAccount}, d2026, d2026 + 50*dy},
+			{[]string{stagingAccount}, d2026 + 50*dy, d2026 + 60*dy},
+		}, d2026 + 50*dy + R + 90*dy},
+		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding whose certificates are long expired costs nothing.
+		{"earlier production long expired", []Span{
+			{[]string{leAccount}, d2026 - 400*dy, d2026 - 300*dy},
+			{[]string{stagingAccount}, d2026 + 50*dy, d2026 + 60*dy},
+		}, at},
+		// Proves SPEC §5 ("Proposed for phase P"): over three holdings of mixed authorities the latest bound wins, the newest counted to the release.
+		{"three mixed", []Span{
+			{[]string{otherAccount}, d2026 - 30*dy, d2026 - 20*dy},
+			{[]string{leAccount}, d2026 - 20*dy, d2026 + 90*dy},
+			{[]string{stagingAccount}, d2026 + 90*dy, d2026 + 95*dy},
+		}, d2026 - 20*dy + R + 398*dy},
+		{"three mixed, newest production", []Span{
+			{[]string{stagingAccount}, d2026 - 30*dy, d2026 - 20*dy},
+			{[]string{otherAccount}, d2026 + dy, d2026 + 10*dy},
+			{[]string{leAccount}, d2026 + 90*dy, d2026 + 95*dy},
+		}, d2026 + 10*dy + R + 200*dy},
+		// Proves SPEC §5 ("Proposed for phase P"): no holding ends later than the release.
+		{"an end after the release", []Span{{[]string{leAccount}, d2026, at + 50*dy}}, at + R + 90*dy},
+		{"no holdings", nil, at + R + 200*dy},
+	} {
+		if got := FreeFrom(c.spans, at); got != c.want {
 			t.Errorf("%s: %d, want %d (off by %d)", c.name, got, c.want, got-c.want)
 		}
 	}
@@ -195,7 +237,7 @@ func TestRelease(t *testing.T) {
 	if err != nil || h.Blue != "blue2" || h.From != at+30 {
 		t.Fatalf("%+v %v", h, err)
 	}
-	if f, err := r.Release(heldName, false, at+60); err != nil || f.FreeAt != FreeFrom([]string{b2.Pair.Account}, at+30, at+60) {
+	if f, err := r.Release(heldName, false, at+60); err != nil || f.FreeAt != FreeFrom([]Span{{[]string{b2.Pair.Account}, at + 30, at + 60}}, at+60) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if _, err := r.LastHolding("none.example.test"); !errors.Is(err, ErrNotFound) {
@@ -270,5 +312,35 @@ func TestReleaseWildcardAccounts(t *testing.T) {
 	}
 	if f, err := r.Release(wName, false, at); err != nil || f.FreeAt != br {
 		t.Fatalf("%+v %v", f, err)
+	}
+}
+
+// Proves SPEC §5 ("Proposed for phase P"): release waits for every holding of the name: a machine re-paired from production to staging waits for the production holding's certificates.
+func TestReleaseCoversEarlierHoldings(t *testing.T) {
+	const at = d2026 + 86400
+	r := newReg(t)
+	addRed(t, r, "red1", "example.test")
+	p := newPair(t)
+	p.Account = leAccount
+	if err := r.AddBlueAt("blue1", "red1", p, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddName(heldName, "blue1", grant.AccessOpen, 80, at-1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ActivateName(heldName, at-1000); err != nil {
+		t.Fatal(err)
+	}
+	np := newPair(t)
+	np.Account = stagingAccount
+	if err := r.RePair("blue1", np, at-500); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RemoveName(heldName, at-100); err != nil {
+		t.Fatal(err)
+	}
+	want := int64(at - 500 + CAAReuse + 90*86400)
+	if f, err := r.Release(heldName, false, at); err != nil || f.FreeAt != want || f.CertsUntil != want {
+		t.Fatalf("%+v %v, want %d", f, err, want)
 	}
 }

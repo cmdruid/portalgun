@@ -104,28 +104,44 @@ func brLatestEnd(from, to int64) int64 {
 	return end
 }
 
+// Span is one holding of a name as FreeFrom reads it: the accounts that
+// could have had certificates issued for the name during it, when it began,
+// and when it ended (the newest, still counted as open, ends at the release).
+type Span struct {
+	Accounts []string
+	From, To int64
+}
+
 // FreeFrom is the time from which a released name is free (SPEC §5,
-// "Proposed for phase P", P-A4): the latest, over the accounts, of the end
-// of the longest certificate the account's authority could have issued for
-// it from from, its holding's start, until at + CAAReuse, the last moment an
-// authority may rely on the lookup the admin made at at. A staging account
-// gives at; a Let's Encrypt production one at + CAAReuse + 90 days; any
-// other, an empty one included, the Baseline Requirements' bound by
-// issuance date. No accounts counts as one unknown account. It is pure.
-func FreeFrom(accounts []string, from, at int64) int64 {
-	if len(accounts) == 0 {
-		accounts = []string{""}
+// "Proposed for phase P", P-A4): the latest, over every holding of the name
+// and each of its accounts, of the end of the longest certificate that
+// account's authority could have issued for the name from the holding's
+// start until CAAReuse after its end, an authority being allowed to rely on
+// a CAA lookup that old; no holding's end counts as later than at, the
+// admin's own lookup. A staging account gives at; a Let's Encrypt
+// production one that end plus 90 days; any other, an empty one included,
+// the Baseline Requirements' bound by issuance date. A holding with no
+// accounts counts as one unknown account, and no holdings as one unknown
+// holding from at. A holding whose bound is past costs nothing. It is pure.
+func FreeFrom(spans []Span, at int64) int64 {
+	if len(spans) == 0 {
+		spans = []Span{{From: at, To: at}}
 	}
-	last := at + CAAReuse
 	free := at
-	for _, a := range accounts {
-		switch authorityOf(a) {
-		case authorityStaging:
-			free = max(free, at)
-		case authorityLetsEncrypt:
-			free = max(free, last+letsEncryptMaxLifetime)
-		default:
-			free = max(free, brLatestEnd(from, last))
+	for _, sp := range spans {
+		accounts := sp.Accounts
+		if len(accounts) == 0 {
+			accounts = []string{""}
+		}
+		last := min(sp.To, at) + CAAReuse
+		for _, a := range accounts {
+			switch authorityOf(a) {
+			case authorityStaging:
+			case authorityLetsEncrypt:
+				free = max(free, last+letsEncryptMaxLifetime)
+			default:
+				free = max(free, brLatestEnd(sp.From, last))
+			}
 		}
 	}
 	return free
@@ -195,33 +211,64 @@ func (t *tx) lastHolding(name string) (Holding, error) {
 	return h, nil
 }
 
-// releaseAccounts are the accounts whose certificates bound a release of
-// name (P-A4): the account of its newest holding and, for a wildcard, the
-// accounts of the machine of that holding, found by its machine key, while
-// it exists; for a wildcard whose machine is gone, an unknown account,
-// because its second account is no longer known.
-func (t *tx) releaseAccounts(name string, h Holding) ([]string, error) {
-	accounts := []string{h.Account}
-	if !strings.HasPrefix(name, "*.") {
-		return accounts, nil
+// releaseSpans are the holdings whose certificates bound a release of name
+// at time at (P-A4): every history row of the name, the newest ending at
+// at. Each has its row's account and, for a wildcard, the accounts of the
+// row's machine, found by its machine key, while it exists; for a wildcard
+// whose machine is gone, an unknown account, because its second account is
+// no longer known.
+func (t *tx) releaseSpans(name string, at int64) ([]Span, error) {
+	type row struct {
+		key, account string
+		from         int64
+		to           sql.NullInt64
 	}
-	b, err := scanBlue(t.row(`SELECT `+blueSel+` FROM blue WHERE portal_key = ?`, h.PortalKey))
-	if errors.Is(err, sql.ErrNoRows) {
-		return append(accounts, ""), nil
-	}
+	var rows []row
+	err := t.scanAll(`SELECT portal_key, account, from_time, to_time FROM history WHERE name = ? ORDER BY id`,
+		[]any{name}, func(rs *sql.Rows) error {
+			var r row
+			if err := rs.Scan(&r.key, &r.account, &r.from, &r.to); err != nil {
+				return err
+			}
+			rows = append(rows, r)
+			return nil
+		})
 	if err != nil {
 		return nil, err
 	}
-	accounts = append(accounts, b.Pair.Account)
-	if b.WildcardAccount != "" {
-		accounts = append(accounts, b.WildcardAccount)
+	if len(rows) == 0 {
+		// A hold-back is made only by closing a holding.
+		return nil, ErrStorage
 	}
-	return accounts, nil
+	var out []Span
+	for i, r := range rows {
+		sp := Span{Accounts: []string{r.account}, From: r.from, To: at}
+		if i < len(rows)-1 && r.to.Valid {
+			sp.To = r.to.Int64
+		}
+		if strings.HasPrefix(name, "*.") {
+			b, err := scanBlue(t.row(`SELECT `+blueSel+` FROM blue WHERE portal_key = ?`, r.key))
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				sp.Accounts = append(sp.Accounts, "")
+			case err != nil:
+				return nil, err
+			default:
+				sp.Accounts = append(sp.Accounts, b.Pair.Account)
+				if b.WildcardAccount != "" {
+					sp.Accounts = append(sp.Accounts, b.WildcardAccount)
+				}
+			}
+		}
+		out = append(out, sp)
+	}
+	return out, nil
 }
 
 // Freed is what Release did: the time from which the name is free, and the
 // latest end of a certificate the old holder's authorities could have
-// issued for it, FreeFrom by its accounts, whether or not the wait was kept.
+// issued for it, FreeFrom of every holding, whether or not the wait was
+// kept.
 type Freed struct {
 	FreeAt, CertsUntil int64
 }
@@ -229,8 +276,7 @@ type Freed struct {
 // Release ends the hold-back on a name at time at (SPEC §5, "Proposed for
 // phase P", P-A2, P-A4, P-A5). The caller has looked up the name's CAA
 // records itself and seen that none lets an authority issue. The name is
-// free from FreeFrom of the accounts of its last holding, or, with accept,
-// from at.
+// free from FreeFrom of every holding of it, or, with accept, from at.
 //
 // Refused: ErrExists for a name that is registered; ErrNotHeldBack for a
 // name with no hold-back, or one released and free at at; ErrReleased, with
@@ -260,19 +306,11 @@ func (r *Registry) Release(name string, accept bool, at int64) (Freed, error) {
 		if rel != 0 && at >= freeAt {
 			return ErrNotHeldBack
 		}
-		h, err := t.lastHolding(name)
-		if errors.Is(err, ErrNotFound) {
-			// A hold-back is made only by closing a holding.
-			return ErrStorage
-		}
+		spans, err := t.releaseSpans(name, at)
 		if err != nil {
 			return err
 		}
-		accounts, err := t.releaseAccounts(name, h)
-		if err != nil {
-			return err
-		}
-		out.CertsUntil = FreeFrom(accounts, h.From, at)
+		out.CertsUntil = FreeFrom(spans, at)
 		if rel != 0 && !accept {
 			out.FreeAt = freeAt
 			return ErrReleased
