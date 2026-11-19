@@ -523,7 +523,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	if len(h) != 1 || h[0].To == nil || *h[0].To != 30 {
 		t.Fatalf("%+v", h)
 	}
-	if hb, _ := r.HeldBack(nm); !hb {
+	if hb, _ := r.unreleased(nm); !hb {
 		t.Fatal("not held back")
 	}
 	// Proves SPEC §5 Held back: another blue cannot take the name until it is released.
@@ -538,16 +538,16 @@ func TestHistoryAndHeldBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Proves SPEC §5 Held back: Release lets any blue have it; there is nothing to release twice.
-	if err := r.Release(nm, 40); err != nil {
+	if _, err := r.Release(nm, true, 40); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Release(nm, 41); !errors.Is(err, ErrNotFound) {
+	if _, err := r.Release(nm, true, 41); !errors.Is(err, ErrNotHeldBack) {
 		t.Fatal(err)
 	}
 	if err := r.AddName(nm, "blue2", grant.AccessOpen, 80, 42); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Release("never.example.test", 41); !errors.Is(err, ErrNotFound) {
+	if _, err := r.Release("never.example.test", true, 41); !errors.Is(err, ErrNotHeldBack) {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName(nm, 43); err != nil {
@@ -590,7 +590,7 @@ func TestRePairAndRemoveBlueHistory(t *testing.T) {
 		h[1].From != 20 || h[1].To != nil || h[1].PortalKey != np.PortalKey {
 		t.Fatalf("%+v", h)
 	}
-	if hb, _ := r.HeldBack("a.example.test"); hb {
+	if hb, _ := r.unreleased("a.example.test"); hb {
 		t.Fatal("re-pair held a name back")
 	}
 	clearPending(t, r, "red1")
@@ -941,7 +941,9 @@ func TestErrorsDoNotRepeatInput(t *testing.T) {
 	errs = append(errs, r.AddName(secret+"!.example.test", "blue1", grant.AccessOpen, 1, 1))
 	errs = append(errs, r.AddName("a."+secret+".example.test", "blue1", grant.AccessOpen, 1, 1))
 	errs = append(errs, r.AddName("a.example.test", secret, grant.AccessOpen, 1, 1))
-	errs = append(errs, r.ActivateName(secret, 1), r.RemoveName(secret, 1), r.Release(secret, 1))
+	errs = append(errs, r.ActivateName(secret, 1), r.RemoveName(secret, 1))
+	_, e0 := r.Release(secret, false, 1)
+	errs = append(errs, e0)
 	errs = append(errs, r.SetSigner(secret+"!", ecKey(t)), r.SetSigner("file", secret))
 	errs = append(errs, r.LogAction(1, secret+"\n"), r.RecordPush("red1", 1, Outcome(secret), "", nil))
 	errs = append(errs, r.RecordPush("red1", 1, OutcomeRefused, secret+"\n", nil))

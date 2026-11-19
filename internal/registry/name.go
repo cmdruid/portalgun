@@ -231,7 +231,7 @@ func checkNameZone(n, zone names.Name) error {
 // reserved label (names.Reserved), or options CheckOptions refuses; ErrNotFound
 // if the blue is not registered; ErrExists if the name is registered;
 // ErrHeldBack if the name was held and its last holder's machine key is not
-// this blue's, and Release has not been called for it; ErrInvalid also
+// this blue's, and it is not released and free at at (Release); ErrInvalid also
 // if the machine holds grant.MaxNames static and fixed names already, or if
 // another name of the machine leads to its destination with another
 // openness (see destFree).
@@ -268,13 +268,13 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 		if err := t.checkRoomFor(b.Name); err != nil {
 			return err
 		}
-		if err := t.freeOfWildcard(name, b); err != nil {
+		if err := t.freeOfWildcard(name, b, at); err != nil {
 			return err
 		}
 		if err := t.destFree(b.Name, o, ""); err != nil {
 			return err
 		}
-		if held, err := t.heldBackFrom(name, b); err != nil || held {
+		if held, err := t.heldBackFrom(name, b, at); err != nil || held {
 			if err != nil {
 				return err
 			}
@@ -460,19 +460,22 @@ func (r *Registry) RemoveName(name string, at int64) error {
 	})
 }
 
-// heldBackFrom reports whether name is held back from blue b: its last
-// holder's machine key is not b's and it has not been released.
-func (t *tx) heldBackFrom(name string, b Blue) (bool, error) {
+// heldBackFrom reports whether name is held back from blue b at time at
+// (SPEC §5, "Proposed for phase P", P-A5): a hold-back exists, its last
+// holder's machine key is not b's, and it has not been released or is not
+// free yet at at.
+func (t *tx) heldBackFrom(name string, b Blue, at int64) (bool, error) {
 	var last string
 	var released int
-	err := t.row(`SELECT portal_key, released FROM held_back WHERE name = ?`, name).Scan(&last, &released)
+	var freeAt int64
+	err := t.row(`SELECT portal_key, released, released_at FROM held_back WHERE name = ?`, name).Scan(&last, &released, &freeAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, nil
 	case err != nil:
 		return false, err
 	}
-	return released == 0 && last != b.Pair.PortalKey, nil
+	return last != b.Pair.PortalKey && (released == 0 || at < freeAt), nil
 }
 
 // Holding is one period in which one blue, with one set of keys, held a

@@ -498,10 +498,50 @@ with no DS record, and records the zone's name servers and DS records;
 closed, or its machine removed, the name is held back: no other machine
 may be given it, nor, for a wildcard, anything under its label ("this
 name was held by another machine and is held back"). Only a machine with
-the same machine key may take it again. *As built, nothing releases a
-held-back name: a label once active is lost to every other machine for
-good, and no command frees it* (§14, **open**, for the owner). A name that was only pending leaves nothing
+the same machine key may take it again, until it is released. A name that was only pending leaves nothing
 behind, and a portal under a wildcard is not held back.
+
+**Released** (decided by the owner 2026-11-18; `portalgun release`, §9).
+A held-back name may still have a valid certificate in the old machine's
+hands; given to a new machine, the name could then be served by the old
+one, since the gateway decides where each connection goes. So a released
+name is free once the admin has seen, by its own lookup, that no CAA
+record at the name allows anyone, and the longest certificate the old
+holder's authorities could have issued until then has run out by the
+admin's clock:
+
+- *The CAA check, never skipped.* Through the resolver of `verify` and
+  with the same vouching, the CAA records owned by the name, or for a
+  wildcard by `<label>.<zone>`: every record whose tag is `issue` or
+  `issuewild`, in any letter case, has an empty issuer (`;`), or there is
+  no such record. A record naming any account is refused, the new
+  holder's included: `accounturi` binds only an authority that enforces
+  RFC 8657, and a machine may name any authority. An unreadable record
+  counts as allowing; a failed or unvouched lookup, or an alias, refuses.
+- *The wait, by authority* (`registry.FreeFrom`, pure). An authority may
+  rely on a CAA lookup up to eight hours old (`CAAReuse`). The authority
+  is the host of the account the registry's history records for the
+  name's newest holding, and for a wildcard also the other account of
+  that holding's machine while the machine exists: a staging directory
+  (`acme-staging-v02.api.letsencrypt.org`, one row of a table in the
+  build) is free at once; Let's Encrypt production
+  (`acme-v02.api.letsencrypt.org`) 90 days and eight hours after the
+  release; any other authority, and a wildcard whose machine is gone, by
+  the Baseline Requirements' cap on the date of issue (398 days before
+  2026-03-15, 200 days from then, 100 days from 2027-03-15, 47 days from
+  2029-03-15), over every moment from the holding's start to eight hours
+  after the release. Every earlier holding in the history counts the same
+  way, its span ending at its own end (eight hours after it, for an
+  authority's reuse of a lookup): the name is free from the latest of all
+  these bounds, and a holding whose bound is past costs nothing. Nothing a
+  machine reports enters the wait.
+- *The record.* `held_back.released` becomes 1 and `released_at` the time
+  from which the name is free; a name is held back from machine key `k` at
+  time `t` when a row exists, its key is not `k`, and it is not released
+  or `t` is before `released_at`. Closing the name's next holding holds it
+  back again. The schema is unchanged.
+- *At once, by choice.* With `--accept-old-certificates` the name is free
+  at once (§8, accepted exposures).
 
 ### Open and restricted
 
@@ -1227,6 +1267,14 @@ them.
   sign, TPM or not. With a TPM, a stolen backup holds nothing that signs;
   grants signed by an intruder are found by `check` through the hashes
   machines report (§12).
+- **Releasing a held-back name** (§5) trusts the admin host's clock: a
+  clock running ahead frees a name early. Let's Encrypt's 90 days is its
+  policy, which the admin does not check. A hostile DNS host or registrar
+  can serve or certify any name today, released or not. `release
+  --accept-old-certificates` frees a name at once: whoever holds the old
+  machine's keys, with the gateway or the network path, can serve the
+  name with its old certificate, in place of its new machine, until that
+  certificate expires; the command says until when.
 
 ## 9. Commands
 
@@ -1279,6 +1327,7 @@ every day
   set <portal> [--to <socket path | port>] [--route <METHODS>:<path> | --no-route]
                [--max-body <bytes>]
   close <portal> | list | verify <portal>
+  release <name> [--accept-old-certificates] | list --held
   key add <portal> [--file <path>] [--ttl <duration>|<days>d|never]
   key generate <portal> [--ttl <duration>|<days>d|never]
   key list <portal> | key revoke <portal> <id> | key revoke <portal> --all
@@ -1447,6 +1496,28 @@ wildcard is refused: "verify the wildcard".
 one is simply gone; an active one is pushed away, and its records to
 remove are printed. A wildcard takes every portal under it with it.
 
+**`release <name> [--accept-old-certificates]`** ends the hold-back on a
+name (§5). The name is the full name as `close` printed it,
+`notes.example.test` or, quoted, `'*.apps.example.test'`; no short form;
+no name, or more than one, is a usage error (exit 2). Refused, exit 1,
+nothing changed: "refused: this name is not held back" (none, or
+released and free already); "refused: this name is registered; close it
+first"; "refused: a CAA record at the name still lets an authority issue
+for it; remove it, then release"; "refused: the name's CAA records could
+not be looked up, or the resolver did not vouch for them; nothing was
+changed"; and, without the flag, for a name released and not yet free,
+"refused: this name is released already; it is free from <time>". It
+prints `name <name> is released; another machine may have it from
+<time>`, or `name <name> is released now` when it is free at once. With
+`--accept-old-certificates` (never skipping the CAA check) it prints
+`name <name> is released now` and, on standard error, "the old machine
+may still hold a certificate for this name, valid until at most <time>;
+whoever holds that machine's keys, with the gateway or the network path,
+can serve this name in place of its new machine until then". It records
+one action, and signs and pushes nothing. Once the name is free, `open
+--name` and `machine wildcard` accept it for any machine and print the CAA
+record naming the new account, which `verify` requires.
+
 **`list`** prints one line for each portal, by name, of fields separated
 by one space, `-` for an empty one: the name; its machine; the
 destination (`port:<n>` or the socket's whole path); `open` or
@@ -1454,6 +1525,10 @@ destination (`port:<n>` or the socket's whole path); `open` or
 `active` or `pending`; `unlisted`; then `keys <k> links <l>`. A wildcard
 shows `*.<label>.<zone>`, its machine, `wildcard`, `-` for access, route
 and body, its state, and counts of 0. Names and paths are printed whole.
+`list --held` prints instead one line for each held-back name, by name:
+`<name> <machine> closed <time> held`, or `… closed <time> free from
+<time>` once released; the machine is that of the last holding, `-` once
+that machine, with those keys, is gone.
 
 **`key add <portal> [--file <path>] [--ttl …]`** is refused, before the
 key is read, for a wildcard, an open portal ("refused: this portal is
@@ -2252,11 +2327,6 @@ and, once by the owner, Safari.
   issuer of its own; link access, left out at first since a session is
   tied to one name.
 - **`show <portal>`**, a command that shows one portal.
-- **Releasing a held-back name. Open, for the owner to decide.** The
-  old design released one once `check` saw its CAA record gone and every
-  certificate seen for it had expired; nothing releases one today (§5),
-  and `Registry.Release` has only test callers. A label once active is
-  held back from every other machine for good.
 - **Re-pairing** a machine under its name, and replacing the signing key
   short of pairing every machine again.
 - **Reading the gateway's state back after a restore** (`reconcile`),
@@ -2331,8 +2401,8 @@ commands):
      `portal.pem`, `certificate.pem` and `account.pem` from the old one
      (`setup` uses the keys it finds there). A new state directory
      without them has new keys, and the held-back names then refuse:
-     "this name was held by another machine and is held back"; no command
-     releases one (§14), so such a machine serves new names only. Do not
+     "this name was held by another machine and is held back" until
+     `portalgun release` frees them (§5). Do not
      copy `wildcard-account.pem`: a second account's key without its
      record is refused.
   3. As `portal-blue`: `portal-blue setup <invite> --agree-tos

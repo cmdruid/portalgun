@@ -55,7 +55,8 @@ func commandDocs() []cmdDoc {
 			"    [--max-body <bytes>]",
 		}},
 		{"close", groupDaily, "close <portal>", []string{"close <portal>"}},
-		{"list", groupDaily, "list", []string{"list"}},
+		{"release", groupDaily, "release <name>", []string{"release <name> [--accept-old-certificates]"}},
+		{"list", groupDaily, "list", []string{"list [--held]"}},
 		{"verify", groupDaily, "verify <portal>", []string{"verify <portal>"}},
 		{"key add", groupDaily, "key add <portal>", []string{
 			"key add <portal> [--file <path>] [--ttl <duration>|<days>d|never]",

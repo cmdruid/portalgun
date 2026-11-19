@@ -91,9 +91,9 @@ func (t *tx) wildcardOf(blue string) (Name, bool, error) {
 }
 
 // freeOfWildcard refuses a static name that is the label of a wildcard, or of
-// a wildcard held back from blue b: a wildcard's label and a static
-// name can never be the same word.
-func (t *tx) freeOfWildcard(name string, b Blue) error {
+// a wildcard held back from blue b at time at: a wildcard's label and a
+// static name can never be the same word.
+func (t *tx) freeOfWildcard(name string, b Blue, at int64) error {
 	w := "*." + name
 	if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, w); err != nil || ok {
 		if err != nil {
@@ -101,7 +101,7 @@ func (t *tx) freeOfWildcard(name string, b Blue) error {
 		}
 		return exists("this label is a wildcard's")
 	}
-	if held, err := t.heldBackFrom(w, b); err != nil || held {
+	if held, err := t.heldBackFrom(w, b, at); err != nil || held {
 		if err != nil {
 			return err
 		}
@@ -150,7 +150,7 @@ func CheckSharedDest(a, b grant.Access) error {
 // ErrNotFound if the blue is not registered; ErrExists if the wildcard
 // is registered, the machine has one, or the label is a name's; ErrHeldBack
 // if the wildcard, or the label as a static name, was held by another machine
-// and has not been released.
+// and is not released and free at at.
 func (r *Registry) AddWildcard(name, blue string, at int64) error {
 	if err := checkTime(at); err != nil {
 		return err
@@ -202,7 +202,7 @@ func (r *Registry) AddWildcard(name, blue string, at int64) error {
 			return exists("a machine holds at most one wildcard")
 		}
 		for _, held := range []string{name, rest} {
-			if h, err := t.heldBackFrom(held, b); err != nil || h {
+			if h, err := t.heldBackFrom(held, b, at); err != nil || h {
 				if err != nil {
 					return err
 				}
