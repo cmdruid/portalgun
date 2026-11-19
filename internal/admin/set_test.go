@@ -175,7 +175,9 @@ func TestSetActive(t *testing.T) {
 	r := f.must(0, "set", "8082", "--to", "/run/svc/l.sock")
 	want := "portal l.example.test changed\n" +
 		"l.example.test b1 /run/svc/l.sock restricted - - active - keys 1 links 1\n" +
-		msgRestrictedNote + "\n" + msgSocketLine + "\n" +
+		// The list holds a key and a link, so the note that it is empty is not
+		// printed: only what the destination asks of the machine.
+		msgSocketLine + "\n" +
 		"gateway r1: accepted\n"
 	if r.out != want {
 		t.Fatalf("stdout %q", r.out)

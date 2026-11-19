@@ -163,17 +163,28 @@ func (r *runner) cmdSet(arg string, c setChange) int {
 	}
 	if now.State != registry.StateActive {
 		r.say("portal %s changed; it is pending until verify", now.Name)
-		r.accessNote(now)
+		r.setNote(now, keys+links)
 		return exitOK
 	}
 	r.say("portal %s changed", now.Name)
 	r.say("%s", listLine(now, keys, links))
-	r.accessNote(now)
+	r.setNote(now, keys+links)
 	b, err := r.reg.GetBlue(now.Blue)
 	if err != nil {
 		return r.regErr(err)
 	}
 	return r.signAndPush(b.Red)
+}
+
+// setNote is what set says after a change: the notes open gives, except
+// that a portal whose access list holds something is not told the list is
+// empty; it gets only what its destination asks of the machine.
+func (r *runner) setNote(n registry.Name, credentials int) {
+	if credentials == 0 {
+		r.accessNote(n)
+		return
+	}
+	r.destNote(n)
 }
 
 // credCounts is how many keys and links the registry holds for portal n.

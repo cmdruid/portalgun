@@ -246,6 +246,13 @@ func (r *runner) accessNote(n registry.Name) {
 	} else {
 		r.say("%s", msgOpenNote)
 	}
+	r.destNote(n)
+}
+
+// destNote says what a portal's destination asks of the machine: access to
+// a socket for portal-blue, or, for a restricted portal on a port, that any
+// local account reaches the port.
+func (r *runner) destNote(n registry.Name) {
 	switch {
 	case n.Dest.Kind == registry.DestSocket:
 		r.say("%s", msgSocketLine)
