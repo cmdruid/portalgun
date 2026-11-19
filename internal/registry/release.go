@@ -130,36 +130,37 @@ func brLatestEnd(from, to int64) int64 {
 }
 
 // Span is one holding of a name as FreeFrom reads it: the issuers that
-// could have had certificates issued for the name during it, when it began,
-// and when it ended (the newest, still counted as open, ends at the release).
+// could have had certificates issued for the name during it, and when it
+// began. Its window for issuance ends at the release, whenever it closed.
 type Span struct {
-	Issuers  []Issuer
-	From, To int64
+	Issuers []Issuer
+	From    int64
 }
 
-// FreeFrom is the time from which a released name is free (SPEC §5,
-// "Proposed for phase P", P-A4): the latest, over every holding of the name
-// and each of its accounts, of the end of the longest certificate that
-// account's authority could have issued for the name from the holding's
-// start until CAAReuse after its end, an authority being allowed to rely on
-// a CAA lookup that old; no holding's end counts as later than at, the
-// admin's own lookup. A Let's Encrypt staging issuer (kindOf) gives at; a
-// Let's Encrypt production one that end plus 90 days; any other, an unknown
-// one included, the Baseline Requirements' bound by issuance date. A
-// holding with no issuers counts as one unknown issuer, and no holdings as
-// one unknown holding from at. A holding whose bound is past costs nothing.
-// It is pure.
+// FreeFrom is the time from which a name released at at is free (SPEC §5,
+// "Proposed for phase P", P-A4): the end of the longest certificate any
+// issuer of any holding of the name could have had issued for it. Every
+// holding's window runs from its start to CAAReuse after at, not to its own
+// close: its CAA record may have stayed published, and only the admin's
+// lookup at at shows that no record lets an authority issue, which an
+// authority may rely on for CAAReuse. So the name is free from the longest
+// wait among all holdings' issuers, counted from at: a Let's Encrypt
+// staging issuer (kindOf) none; a Let's Encrypt production one 90 days
+// after at plus CAAReuse; any other, an unknown one included, the Baseline
+// Requirements' bound by issuance date over the holding's window. A holding
+// with no issuers counts as one unknown issuer, and no holdings as one
+// unknown holding from at. It is pure.
 func FreeFrom(spans []Span, at int64) int64 {
 	if len(spans) == 0 {
-		spans = []Span{{From: at, To: at}}
+		spans = []Span{{From: at}}
 	}
+	last := at + CAAReuse
 	free := at
 	for _, sp := range spans {
 		issuers := sp.Issuers
 		if len(issuers) == 0 {
 			issuers = []Issuer{{}}
 		}
-		last := min(sp.To, at) + CAAReuse
 		for _, is := range issuers {
 			switch kindOf(is) {
 			case authorityStaging:
@@ -238,8 +239,8 @@ func (t *tx) lastHolding(name string) (Holding, error) {
 }
 
 // releaseSpans are the holdings whose certificates bound a release of name
-// at time at (P-A4): every history row of the name, the newest ending at
-// at. Each has its row's account as an issuer, with the authority the
+// (P-A4): every history row of the name, each from its start; FreeFrom ends
+// each window at the release. Each has its row's account as an issuer, with the authority the
 // admin published beside it. history does not hold that authority, so it is
 // found from the row's machine, by its machine key: the authority paired
 // with that account, while the machine exists and was added no later than
@@ -248,17 +249,16 @@ func (t *tx) lastHolding(name string) (Holding, error) {
 // bounds by the Baseline Requirements. A wildcard also has the issuers of
 // its machine's two pairs while it is known that way, and an unknown issuer
 // otherwise, because its second account is no longer known.
-func (t *tx) releaseSpans(name string, at int64) ([]Span, error) {
+func (t *tx) releaseSpans(name string) ([]Span, error) {
 	type row struct {
 		key, account string
 		from         int64
-		to           sql.NullInt64
 	}
 	var rows []row
-	err := t.scanAll(`SELECT portal_key, account, from_time, to_time FROM history WHERE name = ? ORDER BY id`,
+	err := t.scanAll(`SELECT portal_key, account, from_time FROM history WHERE name = ? ORDER BY id`,
 		[]any{name}, func(rs *sql.Rows) error {
 			var r row
-			if err := rs.Scan(&r.key, &r.account, &r.from, &r.to); err != nil {
+			if err := rs.Scan(&r.key, &r.account, &r.from); err != nil {
 				return err
 			}
 			rows = append(rows, r)
@@ -272,11 +272,8 @@ func (t *tx) releaseSpans(name string, at int64) ([]Span, error) {
 		return nil, ErrStorage
 	}
 	var out []Span
-	for i, r := range rows {
-		sp := Span{From: r.from, To: at}
-		if i < len(rows)-1 && r.to.Valid {
-			sp.To = r.to.Int64
-		}
+	for _, r := range rows {
+		sp := Span{From: r.from}
 		b, err := scanBlue(t.row(`SELECT `+blueSel+` FROM blue WHERE portal_key = ?`, r.key))
 		known := err == nil && b.Added <= r.from
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -348,7 +345,7 @@ func (r *Registry) Release(name string, accept bool, at int64) (Freed, error) {
 		if rel != 0 && at >= freeAt {
 			return ErrNotHeldBack
 		}
-		spans, err := t.releaseSpans(name, at)
+		spans, err := t.releaseSpans(name)
 		if err != nil {
 			return err
 		}

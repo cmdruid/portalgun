@@ -78,7 +78,7 @@ func TestFreeFrom(t *testing.T) {
 		{"staging account, authority in capitals", []Issuer{{"LETSENCRYPT.ORG", stagingAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 		{"Let's Encrypt, another account", []Issuer{{letsEncryptAuthority, otherAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 	} {
-		if got := FreeFrom([]Span{{Issuers: c.issuers, From: c.from, To: c.at}}, c.at); got != c.want {
+		if got := FreeFrom([]Span{{Issuers: c.issuers, From: c.from}}, c.at); got != c.want {
 			t.Errorf("%s: %d, want %d (off by %d)", c.name, got, c.want, got-c.want)
 		}
 	}
@@ -95,34 +95,54 @@ func TestFreeFromEveryHolding(t *testing.T) {
 		spans []Span
 		want  int64
 	}{
-		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding on Let's Encrypt production, the newest on staging: free 90 days and eight hours after the earlier one ended.
+		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding on Let's Encrypt production, the newest on staging: free 90 days and eight hours after the release.
 		{"earlier production, newest staging", []Span{
-			{[]Issuer{prod}, d2026, d2026 + 50*dy},
-			{[]Issuer{stg}, d2026 + 50*dy, d2026 + 60*dy},
-		}, d2026 + 50*dy + R + 90*dy},
-		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding whose certificates are long expired costs nothing.
-		{"earlier production long expired", []Span{
-			{[]Issuer{prod}, d2026 - 400*dy, d2026 - 300*dy},
-			{[]Issuer{stg}, d2026 + 50*dy, d2026 + 60*dy},
-		}, at},
-		// Proves SPEC §5 ("Proposed for phase P"): over three holdings of mixed authorities the latest bound wins, the newest counted to the release.
+			{[]Issuer{prod}, d2026},
+			{[]Issuer{stg}, d2026 + 50*dy},
+		}, at + R + 90*dy},
+		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding that closed long ago still costs its authority's wait from the release: its record may have stayed published until the admin's lookup.
+		{"earlier production closed long ago", []Span{
+			{[]Issuer{prod}, d2026 - 400*dy},
+			{[]Issuer{stg}, d2026 + 50*dy},
+		}, at + R + 90*dy},
+		// Proves SPEC §5 ("Proposed for phase P"): over three holdings of mixed authorities the longest wait wins; another authority's from before 2026-03-15 may have issued for 398 days the moment before it.
 		{"three mixed", []Span{
-			{[]Issuer{oth}, d2026 - 30*dy, d2026 - 20*dy},
-			{[]Issuer{prod}, d2026 - 20*dy, d2026 + 90*dy},
-			{[]Issuer{stg}, d2026 + 90*dy, d2026 + 95*dy},
-		}, d2026 - 20*dy + R + 398*dy},
-		{"three mixed, newest production", []Span{
-			{[]Issuer{stg}, d2026 - 30*dy, d2026 - 20*dy},
-			{[]Issuer{oth}, d2026 + dy, d2026 + 10*dy},
-			{[]Issuer{prod}, d2026 + 90*dy, d2026 + 95*dy},
-		}, d2026 + 10*dy + R + 200*dy},
-		// Proves SPEC §5 ("Proposed for phase P"): no holding ends later than the release.
-		{"an end after the release", []Span{{[]Issuer{prod}, d2026, at + 50*dy}}, at + R + 90*dy},
+			{[]Issuer{oth}, d2026 - 30*dy},
+			{[]Issuer{prod}, d2026 - 20*dy},
+			{[]Issuer{stg}, d2026 + 90*dy},
+		}, d2026 - 1 + 398*dy},
+		{"three mixed, other from after 2026-03-15", []Span{
+			{[]Issuer{stg}, d2026 - 30*dy},
+			{[]Issuer{oth}, d2026 + dy},
+			{[]Issuer{prod}, d2026 + 90*dy},
+		}, at + R + 200*dy},
+		// Proves SPEC §5 ("Proposed for phase P"): staging holdings alone are free at the release.
+		{"all staging", []Span{{[]Issuer{stg}, d2026 - 400*dy}, {[]Issuer{stg}, d2026 + 50*dy}}, at},
 		{"no holdings", nil, at + R + 200*dy},
 	} {
 		if got := FreeFrom(c.spans, at); got != c.want {
 			t.Errorf("%s: %d, want %d (off by %d)", c.name, got, c.want, got-c.want)
 		}
+	}
+}
+
+// Proves SPEC §5 ("Proposed for phase P"): every holding's issuance window ends at the release, not at its own close: its CAA record may have stayed published, so an authority may have issued under it until the admin's lookup and eight hours after.
+func TestFreeFromRecordOutlivesClose(t *testing.T) {
+	const (
+		jan2026 = 1767225600 // 2026-01-01
+		m20     = 1805500800 // 2027-03-20
+		at      = 1806537600 // 2027-04-01
+	)
+	// The review's scenario: one key at another authority holds the name,
+	// closes it on 2027-03-01 with its record still published, takes it
+	// again on 2027-03-20, and the name is released on 2027-04-01. A
+	// certificate issued the moment before 2027-03-15 lasts 200 days.
+	spans := []Span{
+		{Issuers: []Issuer{oth}, From: jan2026},
+		{Issuers: []Issuer{oth}, From: m20},
+	}
+	if got, want := FreeFrom(spans, at), int64(d2027-1+200*86400); got != want {
+		t.Errorf("%d, want %d (off by %d)", got, want, got-want)
 	}
 }
 
@@ -158,7 +178,7 @@ func TestReleaseClassedByAuthority(t *testing.T) {
 	const at = d2026 + 86400
 	// The holdings began in 1970: a certificate another authority issued
 	// the moment before 2026-03-15 may last 398 days.
-	br := FreeFrom([]Span{{Issuers: []Issuer{{}}, From: 100, To: at}}, at)
+	br := FreeFrom([]Span{{Issuers: []Issuer{{}}, From: 100}}, at)
 	for _, c := range []struct {
 		name, authority, account string
 		gone                     bool
@@ -298,7 +318,7 @@ func TestRelease(t *testing.T) {
 	if err != nil || h.Blue != "blue2" || h.From != at+30 {
 		t.Fatalf("%+v %v", h, err)
 	}
-	if f, err := r.Release(heldName, false, at+60); err != nil || f.FreeAt != FreeFrom([]Span{{[]Issuer{{b2.Pair.Authority, b2.Pair.Account}}, at + 30, at + 60}}, at+60) {
+	if f, err := r.Release(heldName, false, at+60); err != nil || f.FreeAt != FreeFrom([]Span{{[]Issuer{{b2.Pair.Authority, b2.Pair.Account}}, at + 30}}, at+60) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if _, err := r.LastHolding("none.example.test"); !errors.Is(err, ErrNotFound) {
@@ -336,7 +356,7 @@ func TestReleaseWildcardAccounts(t *testing.T) {
 	le := int64(at + CAAReuse + 90*86400)
 	// The holding began in 1970: a certificate issued the moment before
 	// 2026-03-15 may last 398 days.
-	br := FreeFrom([]Span{{Issuers: []Issuer{{}}, From: 100, To: at}}, at)
+	br := FreeFrom([]Span{{Issuers: []Issuer{{}}, From: 100}}, at)
 	// The wildcard's row holds the second account (production); the
 	// machine's first is staging: production wins.
 	r := setup(stagingAccount, leAccount)
@@ -400,7 +420,7 @@ func TestReleaseCoversEarlierHoldings(t *testing.T) {
 	if err := r.RemoveName(heldName, at-100); err != nil {
 		t.Fatal(err)
 	}
-	want := int64(at - 500 + CAAReuse + 200*86400)
+	want := int64(at + CAAReuse + 200*86400)
 	if f, err := r.Release(heldName, false, at); err != nil || f.FreeAt != want || f.CertsUntil != want {
 		t.Fatalf("%+v %v, want %d", f, err, want)
 	}
