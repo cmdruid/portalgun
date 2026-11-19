@@ -40,6 +40,8 @@ Every day:
 .B open \fImachine\fB \fIsocket\-path\fB|\fIport\fB [\-\-open | \-\-restricted]
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
 .B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB] [\-\-max\-body \fIbytes\fB]"
+.B set \fIportal\fB [\-\-to \fIsocket\-path\fB|\fIport\fB]
+.B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB | \-\-no\-route] [\-\-max\-body \fIbytes\fB]"
 .B close \fIportal\fB
 .B list
 .B verify \fIportal\fB
@@ -445,6 +447,61 @@ once the portal is active:
 and
 .B portalgun link generate
 with the portal's name.
+.TP
+.B set \fIportal\fB [\-\-to \fIdestination\fB] [\-\-route \fIMETHODS\fB:\fIpath\fB | \-\-no\-route] [\-\-max\-body \fIbytes\fB]
+Changes a portal in place: its destination, its route and the route's
+largest body.
+It keeps the name, the access, the unlisted mark, the keys and links, the
+state, the history and the certificate; a portal's access is changed only by
+closing it and opening it again.
+The portal is named as for
+.BR close ,
+never by the start of its name; a machine's wildcard has no destination and
+is refused.
+At least one option is given.
+.B \-\-to
+takes a destination as
+.B open
+does;
+.B \-\-route
+replaces the route, with the largest body of
+.B \-\-max\-body
+or 1 MiB;
+.B \-\-no\-route
+removes it, and goes with neither
+.B \-\-route
+nor
+.BR \-\-max\-body ;
+.B \-\-max\-body
+alone changes the largest body of the route the portal has, and is refused
+on a portal with none.
+A new destination is judged as
+.B open
+judges one: an open portal and a restricted one of a machine never share it.
+Values equal to those held print
+.BI "portal " name " unchanged"
+and nothing is recorded or pushed.
+A pending portal is changed with no push.
+For an active one it prints
+.BI "portal " name " changed" ,
+the portal's new line of
+.BR list ,
+what
+.B open
+says of its access and destination, and then signs and pushes.
+.IP
+When the machine takes the new grant it closes every connection of the
+portal, so that nothing forwarded under the old destination or route goes
+on.
+A new destination ends the portal's sessions; its links stay, with their
+uses.
+A route or body change keeps them.
+The keys stay, and they reach the new destination: on a restricted portal,
+.B set \-\-to
+says on standard error how many keys made for the old destination are now
+sent to the new one, to be revoked with
+.B key revoke
+if the new service must not see them.
 .TP
 .B close \fIportal
 Closes a portal, given by its full name, by the port it leads to, or by the

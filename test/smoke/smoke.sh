@@ -447,6 +447,29 @@ for k in "$key" "$APP_KEY" "$APP_KEY2"; do
 done
 ok "key add refuses a file others can read, a symbolic link, a key listed already, a short key and two lines; key new, link new, --payload and --public are unknown; no key is in the admin directory or any output"
 
+step "set"
+rc=0
+portalgun set "$KEY_NAME" >/dev/null 2>"$WORK/set.err" || rc=$?
+[ "$rc" -eq 2 ] && grep -qxF "portalgun: set needs --to, --route, --no-route or --max-body" "$WORK/set.err"
+out=$(portalgun set "$KEY_NAME" --max-body 2048)
+printf '%s\n' "$out" | grep -qxF "portal $KEY_NAME changed"
+printf '%s\n' "$out" | grep -qxF "$KEY_NAME private port:$SERVICE_PORT restricted GET:/$KNOWN 2048 active - keys 3 links 0"
+printf '%s\n' "$out" | grep -q accepted
+portalgun list | grep -q "^$KEY_NAME private port:$SERVICE_PORT restricted GET:/$KNOWN 2048 active - keys 3 links 0\$"
+[ "$(portalgun set "$SERVICE_PORT" --to "$SERVICE_PORT" --route "GET:/$KNOWN" --max-body 2048 2>/dev/null)" = "portal $KEY_NAME unchanged" ]
+# The keys are kept: the added key still reaches the service once the
+# machine has the new grant.
+setserved=no
+for _ in $(seq 1 60); do
+	if [ "$(keyfetch "$APP_KEY" 2>/dev/null)" = "smoke service content" ]; then
+		setserved=yes
+		break
+	fi
+	sleep 1
+done
+[ "$setserved" = yes ]
+ok "set needs a change, changes the route's largest body in place keeping the keys, and a change to nothing says unchanged"
+
 step "key revoke"
 out=$(portalgun key revoke "$KEY_NAME" "$key_id")
 printf '%s\n' "$out" | grep -qxF "key $key_id of $KEY_NAME ends when the machine receives the grant"

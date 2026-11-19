@@ -50,6 +50,10 @@ func commandDocs() []cmdDoc {
 			"open <machine> <socket path | port> [--open | --restricted]",
 			"    [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]",
 		}},
+		{"set", groupDaily, "set <portal> --to | --route | --no-route | --max-body", []string{
+			"set <portal> [--to <socket path | port>] [--route <METHODS>:<path> | --no-route]",
+			"    [--max-body <bytes>]",
+		}},
 		{"close", groupDaily, "close <portal>", []string{"close <portal>"}},
 		{"list", groupDaily, "list", []string{"list"}},
 		{"verify", groupDaily, "verify <portal>", []string{"verify <portal>"}},
