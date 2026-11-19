@@ -35,6 +35,9 @@ type reportInput struct {
 	certs            []grant.Certificate // one for each certificate kept, in any order
 	links            []grant.LinkUse     // one for each link the grant in force lists, in any order
 	served           []grant.Served      // each name served, in any order
+	// unconfined: the machine was set up with --allow-unconfined ("Proposed
+	// for phase P", D-14): the report says grant.NetworkUnconfined.
+	unconfined bool
 }
 
 // makeReport is the rule of what a report holds (SPEC §4, "blue signs its
@@ -59,6 +62,11 @@ func makeReport(in reportInput) *grant.Report {
 			Displacements: in.mem.Displacements,
 			Alarms:        in.mem.Alarms,
 		},
+	}
+	if in.unconfined {
+		// Reported from the machine's setup alone in this stage; the start-up
+		// probe of stage (iii) will decide it (D-14).
+		r.Network = grant.NetworkUnconfined
 	}
 	if h := in.grant; h != nil {
 		c := *h
@@ -103,22 +111,29 @@ func makeReport(in reportInput) *grant.Report {
 // found of the way there: for a socket, the words of words, the last walk
 // of its path (a socket not yet walked is reported as failed: a socket
 // always carries a path word) and the last connection to it (socketWords);
-// for a port, the word of portWord, its last connection. It is nil for no
-// grant.
+// for a port, the word of portWord, its last connection. A wildcard portal
+// is listed once, under its "<label>.<zone>", marked Wildcard ("Proposed
+// for phase P", P-C12). It is nil for no grant.
 func servedList(v view, words func(socket string) socketWords, portWord func(port int) string) []grant.Served {
 	if v.g == nil {
 		return nil
 	}
 	var out []grant.Served
-	for _, n := range servedNames(v.g) {
-		d, ok := v.lookup(n)
-		if !ok {
-			continue
+	for _, se := range servedEntries(v.g) {
+		e := se.e
+		wild := e.Kind == grant.KindWildcard
+		if !wild {
+			// An exact name is listed as view.lookup serves it.
+			d, ok := v.lookup(se.name)
+			if !ok {
+				continue
+			}
+			e = d.e
 		}
-		s := grant.Served{Name: n.String(), Port: d.port, Connect: portWord(d.port)}
-		if d.socket != "" {
-			w := words(d.socket)
-			s = grant.Served{Name: n.String(), Socket: d.socket, Path: w.path, Connect: w.connect}
+		s := grant.Served{Name: se.name.String(), Wildcard: wild, Port: e.Port, Connect: portWord(e.Port)}
+		if e.Socket != "" {
+			w := words(e.Socket)
+			s = grant.Served{Name: se.name.String(), Wildcard: wild, Socket: e.Socket, Path: w.path, Connect: w.connect}
 			if s.Path == "" {
 				s.Path = grant.WordFailed
 			}
@@ -175,7 +190,7 @@ func (p *portal) currentReport() *grant.Report {
 	v := view{g: g, idx: p.indexFor(g)}
 	links := p.linkUses(v.idx, p.timeNow())
 	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links,
-		served: servedList(v, p.socketWordsOf, p.portWordOf)})
+		served: servedList(v, p.socketWordsOf, p.portWordOf), unconfined: p.cfg.AllowUnconfined})
 }
 
 // maxReportedFailures is the most failures a report may carry.

@@ -405,6 +405,11 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	fwd.socketRefused = p.socketRefused
 	fwd.sockets = p.socketDialer()
 	fwd.portRecord = p.recordPort
+	if p.cfg.AllowPorts {
+		// Only a machine set up with --allow-ports has a dialer for ports
+		// ("Proposed for phase P", D-4).
+		fwd.ports = dialLoopback
+	}
 	h := &handler{p: p, fwd: fwd, conns: reg}
 	configFor := func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return p.configForClient(hello, certs) }
 	srv := &http.Server{

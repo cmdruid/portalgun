@@ -39,7 +39,9 @@ type dest struct {
 func (d dest) restricted() bool { return d.e.Access.Restricted() }
 
 // lookup is the rule of what blue serves: a static or fixed entry of the
-// grant (lookupServed); nothing without a grant.
+// grant, or a wildcard portal one label above n (lookupServed); nothing
+// without a grant. A wildcard portal is open: no key is ever looked up
+// for it.
 func (v view) lookup(n names.Name) (dest, bool) {
 	if v.g == nil {
 		return dest{}, false

@@ -148,7 +148,7 @@ func writeState(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase O"): blue's config format is 2; a
+// Proves SPEC §6 ("Proposed for phase P"): blue's config format is 3 (D-1); a
 // state directory whose config.json is of another format is of another
 // version of portalgun: `run`, `setup` and `wildcard-issuer` each read the
 // configuration first and exit non-zero with the one fixed sentence before
@@ -174,20 +174,27 @@ func TestOtherVersionRefusedFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	good := `{"format":2,"tunnel":"tunnel.example.test","admin_key":"` + signer.Public().String() +
+	good := `{"format":3,"tunnel":"tunnel.example.test","admin_key":"` + signer.Public().String() +
+		`","authority":"https://ca.example.test/dir","profile":"shortlived","roots":"","allow_ports":false,"host_confines":true}`
+	config2 := `{"format":2,"tunnel":"tunnel.example.test","admin_key":"` + signer.Public().String() +
 		`","authority":"https://ca.example.test/dir","profile":"shortlived","roots":""}`
 	for _, tc := range []struct {
 		what, config, want string
 	}{
 		// Proves SPEC §6 ("Proposed for phase O"): the check made first decides what the strict read decides, so nothing is changed before a configuration is refused.
 		{"FORMAT in capitals", strings.Replace(good, `"format"`, `"FORMAT"`, 1), unread},
-		{"FORMAT alone", `{"FORMAT":2}`, unread},
-		{"unknown field", strings.Replace(good, `"format":2,`, `"format":2,"extra":1,`, 1), unread},
-		{"duplicate format", strings.Replace(good, `"format":2,`, `"format":2,"format":2,`, 1), unread},
+		{"FORMAT alone", `{"FORMAT":3}`, unread},
+		{"unknown field", strings.Replace(good, `"format":3,`, `"format":3,"extra":1,`, 1), unread},
+		{"duplicate format", strings.Replace(good, `"format":3,`, `"format":3,"format":3,`, 1), unread},
 		{"trailing value", good + "\n{}", unread},
 		{"over the size limit", good + strings.Repeat(" ", 8<<10), unread},
+		// Proves SPEC §6 ("Proposed for phase P"): config format 3 always holds the machine's two choices; a file without either is not read (D-1).
+		{"no allow_ports", strings.Replace(good, `"allow_ports":false,`, ``, 1), unread},
+		{"no host_confines", strings.Replace(good, `,"host_confines":true`, ``, 1), unread},
+		// Proves SPEC §6 ("Proposed for phase P"): a state directory of config format 2 is of another version, read for nothing else (D-1).
+		{"format 2", config2, other},
 		{"format 1", config1, other},
-		{"format 3", `{"format":3}`, other},
+		{"format 4", `{"format":4}`, other},
 		{"format 0", `{"format":0,"tunnel":"tunnel.example.test"}`, other},
 		{"no format", `{"tunnel":"tunnel.example.test"}`, unread},
 		{"not JSON", `format 2`, unread},

@@ -19,7 +19,7 @@ func TestCheckVersionAgreesWithLoadConfig(t *testing.T) {
 	good := configJSON{Format: configFormat, Tunnel: testTunnel, AdminKey: newAdmin(t).Public().String(), Authority: "https://ca.example.test/dir", Profile: "shortlived"}
 	b, _ := json.Marshal(good)
 	g := string(b)
-	if !strings.HasPrefix(g, `{"format":2,`) {
+	if !strings.HasPrefix(g, `{"format":3,`) {
 		t.Fatalf("%s", g)
 	}
 	for _, tc := range []struct {
@@ -27,15 +27,15 @@ func TestCheckVersionAgreesWithLoadConfig(t *testing.T) {
 		want       error
 	}{
 		{"current", g, nil},
-		{"format letter case", strings.Replace(g, `"format":2`, `"FORMAT":2`, 1), ErrConfig},
+		{"format letter case", strings.Replace(g, `"format":3`, `"FORMAT":3`, 1), ErrConfig},
 		{"another field's letter case", strings.Replace(g, `"tunnel"`, `"Tunnel"`, 1), ErrConfig},
-		{"unknown field", strings.Replace(g, `"format":2`, `"format":2,"x":1`, 1), ErrConfig},
-		{"repeated format", strings.Replace(g, `"format":2`, `"format":2,"format":2`, 1), ErrConfig},
-		{"repeated format, the other first", strings.Replace(g, `"format":2`, `"format":1,"format":2`, 1), ErrConfig},
+		{"unknown field", strings.Replace(g, `"format":3`, `"format":3,"x":1`, 1), ErrConfig},
+		{"repeated format", strings.Replace(g, `"format":3`, `"format":3,"format":3`, 1), ErrConfig},
+		{"repeated format, the other first", strings.Replace(g, `"format":3`, `"format":1,"format":3`, 1), ErrConfig},
 		{"trailing value", g + "{}", ErrConfig},
 		{"over the limit", g + strings.Repeat(" ", maxConfig), ErrConfig},
-		{"another format", strings.Replace(g, `"format":2`, `"format":3`, 1), ErrOtherVersion},
-		{"another format, unknown field", strings.Replace(g, `"format":2`, `"format":1,"x":1`, 1), ErrOtherVersion},
+		{"another format", strings.Replace(g, `"format":3`, `"format":2`, 1), ErrOtherVersion},
+		{"another format, unknown field", strings.Replace(g, `"format":3`, `"format":1,"x":1`, 1), ErrOtherVersion},
 		{"a value setup would refuse", strings.Replace(g, "https://", "http://", 1), ErrConfig},
 		{"not an object", `[` + g + `]`, ErrConfig},
 	} {

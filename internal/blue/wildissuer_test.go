@@ -85,6 +85,7 @@ func newIssuerRig(t *testing.T, withSecond bool) *issuerRig {
 	cfg.State, cfg.TunnelAddr, cfg.TunnelName, cfg.AdminKey = dir, testTunnel+":443", mustName(t, testTunnel), r.admin.Public()
 	cfg.Authority = a.opts().Authority
 	cfg.Clock, cfg.Log = r.clock, slog.New(r.log)
+	cfg.AllowPorts = true
 	bl, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

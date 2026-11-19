@@ -55,11 +55,13 @@ func checkStatement(envelope []byte, redKey, admin signed.PublicKey, tunnel name
 
 // checkGrant is the whole of blue's judgement of a grant (SPEC §4): it opens
 // as a Grant under admin, parses, carries machine, blue's own key, names
-// tunnel, and passes grant.AcceptGrant against held, the grant blue last
-// accepted, at now, blue's time. It returns the grant, what to remember of
-// it, and its serial number, which is set whenever the payload parsed,
-// refused or not.
-func checkGrant(envelope []byte, admin, portal signed.PublicKey, tunnel names.Name, held grant.Accepted, now int64) (*grant.Grant, grant.Accepted, int64, error) {
+// tunnel, leads to no port unless allowPorts (grant.CheckSocketsOnly: the
+// eleventh rule of a machine set up without --allow-ports, "Proposed for
+// phase P", D-3; the whole grant is refused), and passes grant.AcceptGrant
+// against held, the grant blue last accepted, at now, blue's time. It
+// returns the grant, what to remember of it, and its serial number, which
+// is set whenever the payload parsed, refused or not.
+func checkGrant(envelope []byte, admin, portal signed.PublicKey, tunnel names.Name, held grant.Accepted, now int64, allowPorts bool) (*grant.Grant, grant.Accepted, int64, error) {
 	payload, err := signed.Open(signed.Grant, envelope, admin, grant.MaxGrant)
 	if err != nil {
 		return nil, held, 0, fmt.Errorf("%w: %w", errGrantOpen, err)
@@ -73,6 +75,11 @@ func checkGrant(envelope []byte, admin, portal signed.PublicKey, tunnel names.Na
 	}
 	if tunnel.IsZero() || g.Tunnel != tunnel.String() {
 		return nil, held, g.Serial, errGrantTunnel
+	}
+	if !allowPorts {
+		if err := grant.CheckSocketsOnly(g); err != nil {
+			return nil, held, g.Serial, err
+		}
 	}
 	next, err := grant.AcceptGrant(g, payload, held, now)
 	if err != nil {
@@ -88,7 +95,7 @@ func checkGrant(envelope []byte, admin, portal signed.PublicKey, tunnel names.Na
 func reason(err error) string {
 	for _, rule := range []error{
 		grant.ErrLifetime, grant.ErrFuture, grant.ErrExpired, grant.ErrSerialAhead,
-		grant.ErrSerialLower, grant.ErrSerialReused,
+		grant.ErrSerialLower, grant.ErrSerialReused, grant.ErrSocketsOnly,
 	} {
 		if errors.Is(err, rule) {
 			return rule.Error()
@@ -111,10 +118,12 @@ func reason(err error) string {
 
 // servedInThisStep reports whether blue serves an entry by the grant alone:
 // static entries, and fixed names under the wildcard, open or restricted,
-// whose destination is a port or a socket. A restricted portal gets its
+// and wildcard portals, open only ("Proposed for phase P", P-C9), whose
+// destination is a port or a socket. A restricted portal gets its
 // certificate as an open one does; what differs is its request path
 // (handler.ServeHTTP). A fixed name is served with the wildcard's
-// certificate (subjectOf).
+// certificate, and a name under a wildcard portal with that portal's
+// (subjectOf).
 func servedInThisStep(e *grant.Entry) bool {
 	if e == nil {
 		return false
@@ -122,12 +131,18 @@ func servedInThisStep(e *grant.Entry) bool {
 	switch e.Kind {
 	case grant.KindStatic, grant.KindFixed:
 		return e.Access.Known()
+	case grant.KindWildcard:
+		// A valid grant's wildcard portal is open; one that is not is never
+		// served, so that no credential rule is ever skipped for it.
+		return e.Access == grant.AccessOpen
 	}
 	return false
 }
 
-// lookupServed returns the static or fixed entry of g that serves n, if
-// blue serves it by the grant alone (servedInThisStep).
+// lookupServed returns the entry of g that serves n (grant.Grant.Lookup,
+// the one rule red and blue share: an exact static or fixed name, else a
+// wildcard portal exactly one label above n), if blue serves it by the
+// grant alone (servedInThisStep).
 func lookupServed(g *grant.Grant, n names.Name) (*grant.Entry, bool) {
 	e, ok := g.Lookup(n)
 	if !ok || !servedInThisStep(e) {
@@ -158,7 +173,9 @@ func gate(serverName string, v view) (names.Name, dest, certSubject, bool) {
 	return n, d, s, true
 }
 
-// servedNames lists the static and fixed names g serves by itself.
+// servedNames lists the static and fixed names g serves by itself: the
+// exact names. A wildcard portal holds no name it serves itself
+// (servedEntries lists it).
 func servedNames(g *grant.Grant) []names.Name {
 	if g == nil {
 		return nil
@@ -166,7 +183,7 @@ func servedNames(g *grant.Grant) []names.Name {
 	var out []names.Name
 	for i := range g.Entries {
 		e := &g.Entries[i]
-		if !servedInThisStep(e) {
+		if e.Kind == grant.KindWildcard || !servedInThisStep(e) {
 			continue
 		}
 		// A valid grant's names are valid; Parse again rather than trust it.
@@ -177,4 +194,43 @@ func servedNames(g *grant.Grant) []names.Name {
 		out = append(out, n)
 	}
 	return out
+}
+
+// servedEntry is an entry of a grant that blue serves, with the name it is
+// reported and walked under: a static or fixed entry's name, or a wildcard
+// portal's "<label>.<zone>" ("Proposed for phase P", P-C12).
+type servedEntry struct {
+	name names.Name
+	e    *grant.Entry
+}
+
+// servedEntries lists the entries g serves by itself (servedInThisStep), in
+// the grant's order: each static and fixed name, and each wildcard portal.
+func servedEntries(g *grant.Grant) []servedEntry {
+	if g == nil {
+		return nil
+	}
+	var out []servedEntry
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		if !servedInThisStep(e) {
+			continue
+		}
+		// A valid grant's names are valid; Parse again rather than trust it.
+		n, err := names.Parse(e.Name)
+		if err != nil {
+			continue
+		}
+		out = append(out, servedEntry{name: n, e: e})
+	}
+	return out
+}
+
+// label returns how a served entry is named in the log and the alarm's
+// lines: its name, or "*.<label>.<zone>" for a wildcard portal.
+func (s servedEntry) label() string {
+	if s.e.Kind == grant.KindWildcard {
+		return wildcardPrefix + s.name.String()
+	}
+	return s.name.String()
 }

@@ -244,7 +244,7 @@ func newMagicRig(t *testing.T) *magicRig {
 	b, err := New(Config{
 		State: dir, TunnelAddr: testTunnel + ":443", TunnelName: mustName(t, testTunnel), AdminKey: r.admin.Public(),
 		Authority: Authority{DirectoryURL: "https://127.0.0.1:1/dir", Profile: "shortlived"},
-		Clock:     r.clock, Log: slog.New(r.log),
+		Clock:     r.clock, Log: slog.New(r.log), AllowPorts: true,
 	})
 	if err != nil {
 		t.Fatal(err)

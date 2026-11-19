@@ -68,7 +68,7 @@ func TestServedSubjects(t *testing.T) {
 		static("secret.example.test", grant.AccessRestricted, 8081),
 		fixedEntry(hiveFixed, 3000),
 	}, nil)
-	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
+	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestServedSubjects(t *testing.T) {
 	// A wildcard with no fixed name yet still has its certificate.
 	env = grantFor(t, admin, portal, 2, []grant.Entry{static("app.example.test", grant.AccessOpen, 8080)},
 		func(g *grant.Grant) { g.Wildcard = "hive" })
-	g, _, _, err = checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
+	g, _, _, err = checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

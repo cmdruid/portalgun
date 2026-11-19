@@ -663,6 +663,10 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		// long; the tests' own pages are read at once. The rule itself is
 		// tested by a handler on a clock of the test's (doubleclick_test).
 		ConfirmAfter: time.Nanosecond,
+		// Most tests' services are on ports: their machine is set up with
+		// --allow-ports. A test of a machine that takes sockets only says so
+		// (config).
+		AllowPorts: true,
 	}
 	if o.authority != nil {
 		// A real authority issues certificates by the machine's clock, and

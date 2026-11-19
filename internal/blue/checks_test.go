@@ -70,7 +70,7 @@ func TestCheckGrant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := signed.Seal(signed.Grant, []byte(strings.Replace(string(payload), `{"format":4,`, `{"format":`+n+`,`, 1)), admin)
+		out, err := signed.Seal(signed.Grant, []byte(strings.Replace(string(payload), `{"format":5,`, `{"format":`+n+`,`, 1)), admin)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,13 +82,14 @@ func TestCheckGrant(t *testing.T) {
 		env  []byte
 		want error
 	}{
-		// Proves SPEC §6 ("Proposed for phase N"): a format-4 grant (an unlisted portal) is accepted.
+		// Proves SPEC §6 ("Proposed for phase P"): a format-5 grant (an unlisted portal) is accepted.
 		{"unlisted", grantFor(t, admin, keys.Portal, 1, []grant.Entry{unlisted}, nil), nil},
-		// Proves SPEC §6 ("Proposed for phase N"): a grant of a format other than 4, well signed, is refused for its format.
+		// Proves SPEC §6 ("Proposed for phase P"): a grant of a format other than 5, well signed, is refused for its format.
 		{"format 1", inFormat("1"), grant.ErrFormat},
 		{"format 2", inFormat("2"), grant.ErrFormat},
 		{"format 3", inFormat("3"), grant.ErrFormat},
-		{"format 5", inFormat("5"), grant.ErrFormat},
+		{"format 4", inFormat("4"), grant.ErrFormat},
+		{"format 6", inFormat("6"), grant.ErrFormat},
 		// Proves SPEC §4: a grant that opens under the admin key, carries blue's key and names its tunnel is accepted.
 		{"good", grantFor(t, admin, keys.Portal, 1, entries, nil), nil},
 		// Proves SPEC §4: a grant signed by another key than the admin's is refused.
@@ -102,7 +103,7 @@ func TestCheckGrant(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			g, _, _, err := checkGrant(c.env, admin.Public(), keys.Portal, tn, grant.Accepted{}, time.Now().Unix())
+			g, _, _, err := checkGrant(c.env, admin.Public(), keys.Portal, tn, grant.Accepted{}, time.Now().Unix(), true)
 			if c.want == nil {
 				if err != nil || g == nil {
 					t.Fatalf("refused: %v", err)
@@ -129,6 +130,7 @@ func TestRefusedGrantLeavesOldInForce(t *testing.T) {
 	p, err := newPortal(Config{
 		State: dir, TunnelAddr: "x:443", TunnelName: mustName(t, testTunnel),
 		AdminKey: admin.Public(), Authority: Authority{DirectoryURL: "https://127.0.0.1:1/dir"},
+		AllowPorts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +168,7 @@ func TestGate(t *testing.T) {
 		fixedEntry("grafana.hive.example.test", 3000),
 		{Kind: grant.KindFixed, Name: "wiki.hive.example.test", Access: grant.AccessRestricted, Port: 3001},
 	}, nil)
-	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix())
+	g, _, _, err := checkGrant(env, admin.Public(), portal, mustName(t, testTunnel), grant.Accepted{}, time.Now().Unix(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

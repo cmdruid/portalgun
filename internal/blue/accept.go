@@ -98,7 +98,7 @@ func (p *portal) acceptGrant(envelope []byte) (*grant.Grant, bool) {
 	p.mu.Lock()
 	held, now := p.mem.Grant, p.floor.Now(p.clock)
 	p.mu.Unlock()
-	g, next, serial, err := checkGrant(envelope, p.cfg.AdminKey, p.pub.Portal, p.cfg.TunnelName, held, now)
+	g, next, serial, err := checkGrant(envelope, p.cfg.AdminKey, p.pub.Portal, p.cfg.TunnelName, held, now, p.cfg.AllowPorts)
 	if err != nil {
 		p.refuse(whatGrant, serial, err)
 		return nil, false

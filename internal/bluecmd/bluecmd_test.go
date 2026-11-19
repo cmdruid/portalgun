@@ -149,6 +149,57 @@ func TestInitPrintsPairingString(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9 ("Proposed for phase P"): `setup` takes --allow-ports and
+// --allow-unconfined, records each in the state directory and prints it in
+// the pairing string; without them the machine takes sockets only and its
+// host confines it (D-1, D-2). Run again without the flags it refuses as
+// with another invite.
+func TestSetupChoiceFlags(t *testing.T) {
+	p := startPebble(t)
+	roots := pebbleRoots(t)
+	for _, c := range []struct {
+		flags                  []string
+		allowPorts, unconfined bool
+	}{
+		{nil, false, false},
+		{[]string{"--allow-ports"}, true, false},
+		{[]string{"--allow-unconfined"}, false, true},
+		{[]string{"--allow-ports", "--allow-unconfined"}, true, true},
+	} {
+		stateDir := filepath.Join(t.TempDir(), "state")
+		invite := newInvite(t)
+		args := append([]string{"setup", invite, "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots, "--caa-identity", "ca.example.test"}, c.flags...)
+		r := runMain(t, args...)
+		if r.code != 0 {
+			t.Fatalf("%q: exit %d: %s", c.flags, r.code, r.stderr)
+		}
+		pair, err := pairing.ParsePair(strings.TrimSuffix(r.stdout, "\n"))
+		if err != nil {
+			t.Fatalf("pairing string: %v", err)
+		}
+		if pair.AllowPorts != c.allowPorts || pair.HostConfines == c.unconfined {
+			t.Fatalf("%q: pair allow_ports %v host_confines %v", c.flags, pair.AllowPorts, pair.HostConfines)
+		}
+		dir, err := state.Open(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := blue.LoadConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AllowPorts != c.allowPorts || cfg.HostConfines == c.unconfined {
+			t.Fatalf("%q: config %+v", c.flags, cfg)
+		}
+		if len(c.flags) > 0 {
+			again := runMain(t, "setup", invite, "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", roots)
+			if again.code == 0 || again.stdout != "" || !strings.Contains(again.stderr, "another invite") {
+				t.Fatalf("%q, then without: exit %d, stderr %q", c.flags, again.code, again.stderr)
+			}
+		}
+	}
+}
+
 // Proves SPEC §4 "Pairing" step 2: without --agree-tos, setup opens no
 // account and makes no key.
 func TestInitNeedsAgreement(t *testing.T) {

@@ -165,6 +165,75 @@ func TestSetupOpensAccount(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9 ("Proposed for phase P"): setup records the machine's two
+// choices, --allow-ports and --allow-unconfined, in its configuration
+// (allow_ports, host_confines, always written) and in the pairing string;
+// without either the machine takes sockets only and its host confines it.
+// Setup again with another choice refuses as with another invite and
+// changes nothing; with the same choices it gives the same string (D-1,
+// D-2).
+func TestSetupRecordsChoices(t *testing.T) {
+	p := startPebble(t, 1)
+	for _, c := range []struct {
+		name                        string
+		allowPorts, allowUnconfined bool
+	}{
+		{"neither", false, false},
+		{"allow ports", true, false},
+		{"allow unconfined", false, true},
+		{"both", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := newState(t)
+			inv := newInvite(t)
+			opts := pebbleOpts(p)
+			opts.AllowPorts, opts.AllowUnconfined = c.allowPorts, c.allowUnconfined
+			pair, err := Setup(setupCtx(t), dir, inv, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pair.AllowPorts != c.allowPorts || pair.HostConfines != !c.allowUnconfined {
+				t.Fatalf("pair allow_ports %v host_confines %v", pair.AllowPorts, pair.HostConfines)
+			}
+			cfg, err := LoadConfig(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.AllowPorts != c.allowPorts || cfg.HostConfines != !c.allowUnconfined {
+				t.Fatalf("config %+v", cfg)
+			}
+			raw, err := dir.Read(configFile, maxConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), `"allow_ports":`) || !strings.Contains(string(raw), `"host_confines":`) {
+				t.Fatalf("a choice is not written: %s", raw)
+			}
+			before := snapshot(t, dir.Path())
+			for _, other := range []func(o *SetupOptions){
+				func(o *SetupOptions) { o.AllowPorts = !o.AllowPorts },
+				func(o *SetupOptions) { o.AllowUnconfined = !o.AllowUnconfined },
+			} {
+				o := opts
+				other(&o)
+				if _, err := Setup(setupCtx(t), dir, inv, o); !errors.Is(err, ErrConfigDiffers) {
+					t.Fatalf("another choice: %v; want ErrConfigDiffers", err)
+				}
+			}
+			again, err := Setup(setupCtx(t), dir, inv, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, _ := pair.Encode()
+			b, _ := again.Encode()
+			if a != b {
+				t.Fatal("the same choices gave another pairing string")
+			}
+			sameSnapshot(t, before, snapshot(t, dir.Path()))
+		})
+	}
+}
+
 // Proves SPEC §9 (Proposed, `portal-blue setup`): run again on a directory
 // that already has keys, init gives the same pairing string and changes
 // nothing; it asks the authority nothing more.
@@ -365,7 +434,7 @@ func TestLoadConfigStrict(t *testing.T) {
 		data string
 	}{
 		// Proves SPEC §7: an unknown field is refused.
-		{"unknown field", strings.Replace(string(b), `"format":2`, `"format":2,"x":1`, 1)},
+		{"unknown field", strings.Replace(string(b), `"format":3`, `"format":3,"x":1`, 1)},
 		// Proves SPEC §7: something after the object is refused.
 		{"trailing", string(b) + "{}"},
 		// Proves SPEC §7: an authority that is not https is refused.
@@ -388,9 +457,9 @@ func TestLoadConfigStrict(t *testing.T) {
 		})
 	}
 	// Proves SPEC §6 ("Proposed for phase O"): a configuration of another format is of another version of portalgun, told apart from one that cannot be read.
-	for _, f := range []string{`"format":1`, `"format":3`, `"format":0`} {
+	for _, f := range []string{`"format":1`, `"format":2`, `"format":0`} {
 		d := newState(t)
-		if err := d.Write(configFile, []byte(strings.Replace(string(b), `"format":2`, f, 1))); err != nil {
+		if err := d.Write(configFile, []byte(strings.Replace(string(b), `"format":3`, f, 1))); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := LoadConfig(d); !errors.Is(err, ErrOtherVersion) {
@@ -400,7 +469,7 @@ func TestLoadConfigStrict(t *testing.T) {
 	if err := dir.Write(configFile, b); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(b), `{"format":2,`) {
+	if !strings.HasPrefix(string(b), `{"format":3,`) {
 		t.Fatalf("the configuration is written in format %s", b)
 	}
 	if _, err := LoadConfig(dir); err != nil {
@@ -409,7 +478,7 @@ func TestLoadConfigStrict(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase O"): the rule of a configuration's
-// format, read before anything else: format 2 passes; any other number is
+// format, read before anything else: format 3 passes; any other number is
 // another version; a file with no format, or not JSON, cannot be read; a
 // state directory with no configuration, or none at all, passes for setup,
 // to be set up, and is not set up for any other command; a configuration
@@ -420,10 +489,11 @@ func TestCheckVersion(t *testing.T) {
 		data string
 		want error
 	}{
-		{`{"format":2}`, nil},
-		{`{"format":2,"tunnel":"x"}`, nil},
+		{`{"format":3}`, nil},
+		{`{"format":3,"tunnel":"x"}`, nil},
 		{`{"format":1,"tunnel":"x"}`, ErrOtherVersion},
-		{`{"format":3}`, ErrOtherVersion},
+		{`{"format":2}`, ErrOtherVersion},
+		{`{"format":4}`, ErrOtherVersion},
 		{`{"format":-1}`, ErrOtherVersion},
 		{`{"tunnel":"x"}`, ErrConfig},
 		{`{"format":"2"}`, ErrConfig},
@@ -457,7 +527,7 @@ func TestCheckVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(root, "elsewhere.json")
-	if err := os.WriteFile(target, []byte(`{"format":2}`), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte(`{"format":3}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, filepath.Join(link, configFile)); err != nil {
@@ -477,7 +547,7 @@ func TestCheckVersion(t *testing.T) {
 	if err := os.Mkdir(large, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(large, configFile), []byte(`{"format":2}`+strings.Repeat(" ", maxConfig)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(large, configFile), []byte(`{"format":3}`+strings.Repeat(" ", maxConfig)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := CheckVersion(large, true); !errors.Is(err, ErrConfig) {

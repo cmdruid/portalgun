@@ -163,8 +163,10 @@ type magic struct {
 	// first and second are the accounts' addresses; second is "" if blue
 	// holds no second account.
 	first, second string
-	// issuer returns the wildcard issuer the grant last accepted names.
-	issuer func() string
+	// issuer returns the account the grant last accepted names for the
+	// wildcard certificate s (issuerNamed): its wildcard issuer for the
+	// machine's wildcard, a wildcard portal's own for that portal's.
+	issuer func(s certSubject) string
 	log    *slog.Logger
 	now    func() time.Time
 
@@ -185,10 +187,9 @@ type magic struct {
 	amu     sync.Mutex
 	tried   map[certSubject]certAttempts
 	changed func()
-	// named is the wildcard issuer named by the grant set last took, and
-	// choice what it chose; both guarded by amu.
-	named  string
-	choice issuerChoice
+	// choices is, for each wildcard certificate set last kept, what the
+	// issuer the grant set last took names for it chose; guarded by amu.
+	choices map[certSubject]issuerChoice
 
 	// held is the loopback port certmagic is told the challenge is served
 	// on. Nothing ever listens there: see newMagic.
@@ -270,12 +271,7 @@ func newMagic(p *portal) (certSource, error) {
 		m.wildCfg = m.newConfig(p, storage, times, zl, challengeSolver{p: p}, p.cfg.WildcardAuthority, second.pem)
 		m.second = second.rec.Account
 	}
-	m.issuer = func() string {
-		if g := p.grant.Load(); g != nil {
-			return g.WildcardIssuer
-		}
-		return ""
-	}
+	m.issuer = func(s certSubject) string { return issuerNamed(p.grant.Load(), s) }
 	return m, nil
 }
 
@@ -350,19 +346,29 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 // configForCert is the cache's GetConfigForCert: the configuration that
 // renews a certificate in the cache, chosen by the certificate's names
 // (certRoute). One with no names, or with both kinds, has none, and the
-// library leaves it alone. A wildcard's is the one the grant's issuer
-// chooses (wildConfig), whichever account the certificate in the cache was
-// issued under: a certificate is never renewed under an account the grant
-// no longer names. (If that configuration's authority holds nothing for the
-// name, the library obtains a new certificate from it instead.) With no
-// account to choose, the library leaves it alone.
+// library leaves it alone. A wildcard's is the one the issuer its grant
+// names for it chooses (wildConfig): the machine's wildcard by the grant's
+// wildcard issuer, a wildcard portal by its own ("Proposed for phase P",
+// P-C9), whichever account the certificate in the cache was issued under: a
+// certificate is never renewed under an account the grant no longer names.
+// (If that configuration's authority holds nothing for the name, the
+// library obtains a new certificate from it instead.) A wildcard
+// certificate of more than one name is none blue asks for. With no account
+// to choose, the library leaves it alone.
 func (m *magic) configForCert(c certmagic.Certificate) (*certmagic.Config, error) {
 	wild, ok := certRoute(c.Names)
 	switch {
 	case !ok:
 		return nil, errNoConfig
 	case wild:
-		if cfg := m.wildConfig(); cfg != nil {
+		if len(c.Names) != 1 {
+			return nil, errNoConfig
+		}
+		s, ok := subjectFromIdentifier(c.Names[0])
+		if !ok {
+			return nil, errNoConfig
+		}
+		if cfg := m.wildConfig(s); cfg != nil {
 			return cfg, nil
 		}
 		return nil, errNoConfig
@@ -375,18 +381,22 @@ func (m *magic) configForCert(c certmagic.Certificate) (*certmagic.Config, error
 // does not hold.
 func (m *magic) configFor(s certSubject) *certmagic.Config {
 	if s.wildcard {
-		return m.wildConfig()
+		return m.wildConfig(s)
 	}
 	return m.cfg
 }
 
-// wildConfig is the configuration of the wildcard's certificate that the
-// grant's issuer chose when set last took it (chooseWildcardIssuer): dnsCfg
-// for the first account, wildCfg for the second, or nil for none.
-func (m *magic) wildConfig() *certmagic.Config {
+// wildConfig is the configuration of the wildcard certificate s that the
+// issuer its grant names chose when set last took it (chooseWildcardIssuer):
+// dnsCfg for the first account, wildCfg for the second, or nil for none. A
+// wildcard set did not keep is chosen for by the grant last accepted.
+func (m *magic) wildConfig(s certSubject) *certmagic.Config {
 	m.amu.Lock()
-	c := m.choice
+	c, ok := m.choices[s]
 	m.amu.Unlock()
+	if !ok {
+		c = chooseWildcardIssuer(m.issuer(s), m.first, m.second)
+	}
 	return m.configOf(c)
 }
 
@@ -612,33 +622,44 @@ func (m *magic) cacheRenewed(n certSubject) {
 // kept that is failing with no valid certificate starts its attempts again,
 // since a new grant has arrived (restartOnChange).
 //
-// It also takes the wildcard issuer that the grant last accepted names
-// (chooseWildcardIssuer). If that changes the account the wildcard's
-// certificate is issued under, the wildcard's attempts are forgotten and
-// its job starts again at once, under the newly named account; the
-// certificate in hand is still served until the new one is (manage).
+// It also takes, for each wildcard certificate kept, the issuer that the
+// grant last accepted names for it (issuerNamed, chooseWildcardIssuer): the
+// grant's wildcard issuer for the machine's wildcard, a wildcard portal's
+// own for that portal's ("Proposed for phase P", P-C9). If that changes the
+// account a wildcard's certificate is issued under (the first account
+// before any was chosen), its attempts are forgotten and its job starts
+// again at once, under the newly named account; the certificate in hand is
+// still served until the new one is (manage).
 func (m *magic) set(want []certSubject) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ctx.Err() != nil {
 		return
 	}
-	named := m.issuer()
+	next := make(map[certSubject]issuerChoice)
+	var moved []certSubject
 	m.amu.Lock()
-	choice := chooseWildcardIssuer(named, m.first, m.second)
-	moved := choice != m.choice
-	m.named, m.choice = named, choice
-	m.amu.Unlock()
-	if moved {
-		for _, n := range want {
-			if !n.wildcard {
-				continue
-			}
-			m.amu.Lock()
-			delete(m.tried, n)
-			m.amu.Unlock()
-			m.jobs.restart(n, "the grant names another certificate account", func(*nameJob) bool { return true })
+	for _, n := range want {
+		if !n.wildcard {
+			continue
 		}
+		choice := chooseWildcardIssuer(m.issuer(n), m.first, m.second)
+		was, ok := m.choices[n]
+		if !ok {
+			was = issuerFirst
+		}
+		if choice != was {
+			moved = append(moved, n)
+		}
+		next[n] = choice
+	}
+	m.choices = next
+	m.amu.Unlock()
+	for _, n := range moved {
+		m.amu.Lock()
+		delete(m.tried, n)
+		m.amu.Unlock()
+		m.jobs.restart(n, "the grant names another certificate account", func(*nameJob) bool { return true })
 	}
 	for _, n := range m.jobs.set(want) {
 		m.amu.Lock()
