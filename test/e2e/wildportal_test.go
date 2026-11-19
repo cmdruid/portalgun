@@ -1,7 +1,9 @@
 package e2e
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/testutil"
-	"golang.org/x/net/http2"
 )
 
 const sitesBase = "sites.example.test"
@@ -30,27 +31,32 @@ func madeUp(t *testing.T) string {
 
 // h2Conn is one HTTP/2 connection to red, made for serverName.
 type h2Conn struct {
-	cc   *http2.ClientConn
-	conn net.Conn
+	cc *http.ClientConn
 }
 
 func dialH2(t *testing.T, serverName string) *h2Conn {
 	t.Helper()
-	c, err := tlsFrom("", serverName, "h2")
+	roots, err := authority.IssuerRoots()
 	if err != nil {
-		t.Fatalf("connection for %s: %v", serverName, err)
-	}
-	if p := c.ConnectionState().NegotiatedProtocol; p != "h2" {
-		c.Close()
-		t.Fatalf("connection for %s speaks %q, want h2", serverName, p)
-	}
-	cc, err := (&http2.Transport{}).NewClientConn(c)
-	if err != nil {
-		c.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cc.Close(); c.Close() })
-	return &h2Conn{cc: cc, conn: c}
+	var protos http.Protocols
+	protos.SetHTTP2(true) // HTTP/2 only: a connection that is not fails
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, redAddr())
+		},
+		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		Protocols:       &protos,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cc, err := tr.NewClientConn(ctx, "https", serverName+":443")
+	if err != nil {
+		t.Fatalf("an HTTP/2 connection for %s: %v", serverName, err)
+	}
+	t.Cleanup(func() { cc.Close() })
+	return &h2Conn{cc: cc}
 }
 
 // get asks for path with this Host on the connection.

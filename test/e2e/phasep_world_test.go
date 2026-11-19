@@ -171,13 +171,12 @@ func (w *cmdWorld) openName(machine, label, dest string, flags ...string) {
 }
 
 // hostService is a service on a port of its own that answers with its
-// word, the Host it was asked and the path, and records each Host.
+// word, the Host it was asked and the path, and counts what it heard.
 type hostService struct {
 	word  string
 	port  string
 	mu    sync.Mutex
-	hosts []string
-	paths []string
+	heard int
 }
 
 func newHostService(t *testing.T, word string) *hostService {
@@ -185,8 +184,7 @@ func newHostService(t *testing.T, word string) *hostService {
 	s := &hostService{word: word}
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		s.hosts = append(s.hosts, r.Host)
-		s.paths = append(s.paths, r.URL.Path)
+		s.heard++
 		s.mu.Unlock()
 		fmt.Fprintf(rw, "%s saw host=%s path=%s", word, r.Host, r.URL.Path)
 	}))
@@ -198,16 +196,7 @@ func newHostService(t *testing.T, word string) *hostService {
 func (s *hostService) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.hosts)
-}
-
-func (s *hostService) last() (host, path string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.hosts) == 0 {
-		return "", ""
-	}
-	return s.hosts[len(s.hosts)-1], s.paths[len(s.paths)-1]
+	return s.heard
 }
 
 // tlsFrom opens a TLS connection to red naming serverName, from the
