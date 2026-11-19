@@ -15,6 +15,9 @@ var (
 	// ErrReleased: the name was released and is not free yet; Release
 	// without accept changes nothing.
 	ErrReleased = errors.New("registry: the name is released already")
+	// ErrBeforeHolding: the caller's time is before the start or the end of
+	// the name's newest holding, as a clock set back would give.
+	ErrBeforeHolding = errors.New("registry: the time is before the name's last holding")
 )
 
 // CAAReuse is how old a CAA lookup an authority may rely on (SPEC §5,
@@ -323,11 +326,13 @@ type Freed struct {
 
 // Release ends the hold-back on a name at time at (SPEC §5, "Proposed for
 // phase P", P-A2, P-A4, P-A5). The caller has looked up the name's CAA
-// records itself and seen that none lets an authority issue. The name is
+// records itself and seen that they forbid every authority. The name is
 // free from FreeFrom of every holding of it, or, with accept, from at.
 //
 // Refused: ErrExists for a name that is registered; ErrNotHeldBack for a
-// name with no hold-back, or one released and free at at; ErrReleased, with
+// name with no hold-back, or one released and free at at; ErrBeforeHolding
+// when at is before the newest holding's start or end, as a clock set back
+// would give, since FreeFrom counts every wait from at; ErrReleased, with
 // the free time in Freed, for a name released and not free at at, unless
 // accept, which makes it free from at.
 func (r *Registry) Release(name string, accept bool, at int64) (Freed, error) {
@@ -353,6 +358,17 @@ func (r *Registry) Release(name string, accept bool, at int64) (Freed, error) {
 		}
 		if rel != 0 && at >= freeAt {
 			return ErrNotHeldBack
+		}
+		last, err := t.lastHolding(name)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				// A hold-back is made only by closing a holding.
+				return ErrStorage
+			}
+			return err
+		}
+		if at < last.From || last.To != nil && at < *last.To {
+			return ErrBeforeHolding
 		}
 		spans, err := t.releaseSpans(name)
 		if err != nil {

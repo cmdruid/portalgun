@@ -93,7 +93,7 @@ func exists(rule string) error  { return fmt.Errorf("%w: %s", ErrExists, rule) }
 // isOurs reports whether err is one of this package's own errors.
 func isOurs(err error) bool {
 	for _, s := range []error{ErrNotFound, ErrExists, ErrInUse, ErrInvalid, ErrHeldBack,
-		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrStorage, ErrNotHeldBack, ErrReleased} {
+		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrStorage, ErrNotHeldBack, ErrReleased, ErrBeforeHolding} {
 		if errors.Is(err, s) {
 			return true
 		}

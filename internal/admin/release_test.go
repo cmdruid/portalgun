@@ -165,6 +165,20 @@ func TestReleaseRelevantSet(t *testing.T) {
 	}
 }
 
+// Proves SPEC §5 ("Proposed for phase P"): release is refused, nothing changed, when this host's clock is before the name's last holding.
+func TestReleaseClockBehind(t *testing.T) {
+	w := heldWorld(t)
+	w.clk.SetWall(w.clk.Now().Add(-time.Hour))
+	for _, args := range [][]string{{"release", "app.example.test"}, {"release", "app.example.test", "--accept-old-certificates"}} {
+		if r := w.run(args...); r.code != 1 || r.out != "" || r.err != "portalgun: "+msgClockBehind+"\n" {
+			t.Fatalf("%q: exit %d, %q %q", args, r.code, r.out, r.err)
+		}
+	}
+	if l := w.must(0, "list", "--held").out; !strings.HasSuffix(l, " held\n") {
+		t.Fatalf("%q", l)
+	}
+}
+
 // Proves SPEC §5 ("Proposed for phase P"): a held-back name in no gateway's zone is refused: there is no apex to climb to.
 func TestReleaseNoZone(t *testing.T) {
 	w := heldWorld(t)

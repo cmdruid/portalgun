@@ -177,6 +177,22 @@ func heldReg(t *testing.T, account string) *Registry {
 
 const heldName = "n.example.test"
 
+// Proves SPEC §5 ("Proposed for phase P"): release is refused when the caller's time is before the newest holding's start or end, a clock set back; nothing changes.
+func TestReleaseClockBehind(t *testing.T) {
+	r := heldReg(t, leAccount)
+	for _, at := range []int64{50, 100, 150, 199} {
+		if f, err := r.Release(heldName, true, at); !errors.Is(err, ErrBeforeHolding) || f != (Freed{}) {
+			t.Errorf("at %d: %+v %v", at, f, err)
+		}
+	}
+	if hs, err := r.HeldBack(); err != nil || len(hs) != 1 || hs[0].Released {
+		t.Fatalf("%+v %v", hs, err)
+	}
+	if _, err := r.Release(heldName, true, 200); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Proves SPEC §5 ("Proposed for phase P"): a holding is classed by the authority the admin published in its CAA record and its account together: a Let's Encrypt account under another authority, or a machine that is gone, has the Baseline Requirements' bound.
 func TestReleaseClassedByAuthority(t *testing.T) {
 	const at = d2026 + 86400

@@ -15,6 +15,7 @@ const (
 	msgReleasedAt    = "refused: this name is released already; it is free from "
 	msgCAAAllows     = "refused: the CAA records that govern the name, at it or the nearest above it in its zone, do not forbid every authority to issue for it; make them do so, then release"
 	msgNoZone        = "refused: no gateway's zone holds this name"
+	msgClockBehind   = "refused: this host's clock is before the name's last holding; nothing was changed"
 	msgCAAUnreadable = "refused: the name's CAA records could not be looked up, or the resolver did not vouch for them; nothing was changed"
 	// msgOldCertificates is what release --accept-old-certificates says on
 	// standard error, before the time and after it.
@@ -220,6 +221,8 @@ func (r *runner) cmdRelease(name string, accept bool) int {
 		return r.fail(msgRegistered)
 	case errors.Is(err, registry.ErrNotHeldBack):
 		return r.fail(msgNotHeldBack)
+	case errors.Is(err, registry.ErrBeforeHolding):
+		return r.fail(msgClockBehind)
 	case errors.Is(err, registry.ErrReleased):
 		return r.fail(msgReleasedAt + rfc3339(f.FreeAt))
 	case err != nil:
