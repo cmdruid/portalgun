@@ -213,8 +213,14 @@ if ! id "$ACCOUNT" >/dev/null 2>&1; then
 	useradd --system --user-group --home-dir "$STATE" --no-create-home --shell "$nologin" "$ACCOUNT"
 fi
 
-install -o root -g root -m 0755 "$SRC" "$BIN"
-echo "installed $BIN"
+# Given the installed program itself (to change only the socket directories),
+# there is nothing to copy: install refuses to copy a file onto itself.
+if [ "$SRC" -ef "$BIN" ]; then
+	echo "kept $BIN"
+else
+	install -o root -g root -m 0755 "$SRC" "$BIN"
+	echo "installed $BIN"
+fi
 if command -v sha256sum >/dev/null 2>&1; then
 	echo "sha256 $(sha256sum "$BIN" | cut -d ' ' -f 1)"
 fi
