@@ -1363,7 +1363,9 @@ does expensive work for an unknown host pays for it.
 ### A local account on the private machine
 
 Blue's unit shows blue an empty `/run` but for the socket directories the
-operator bound (§15, "Blue's unit"), and no other process (`ProtectProc=invisible`).
+operator bound (§15, "Blue's unit"), and no other process (`ProtectProc=invisible`;
+ignored on kernels older than 5.8 and on some container hosts, and stage
+(iii)'s start-up test covers the network only).
 What it can do is in the table. It cannot swap a socket's path under blue
 (the walk and the connection by descriptor, §6), and what it can do on a
 port is accepted below (§6, "Ports").
@@ -3013,7 +3015,11 @@ loopback, the local network and the internet until stage (iii); and every
 socket in a bound directory, whatever its owner or mode: the socket walk's
 rules are blue's own policy, not confinement, so a bound directory should
 hold only its one service's socket. It may write only its state
-directory, its `/tmp` and `/dev/shm`.
+directory, its `/tmp` and `/dev/shm`. `ProtectProc=` and `ProcSubset=` are
+ignored on kernels older than 5.8 and on some container hosts, and stage
+(iii)'s start-up test covers the network only; `deploy/README.md` gives
+the `nsenter` lines that show the view, and `install-blue.sh` prints
+them.
 
 **Upgrading. There is no upgrade path between versions** (**Decided
 2026-11-18**: "Don't worry about setting up the machines from scratch.

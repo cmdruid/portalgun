@@ -277,7 +277,10 @@ reach under this unit (stage (ii)):
   service's socket.
 
 It may write only its state directory, its own `/tmp` and `/dev/shm`.
-`install-blue.sh`
+`ProtectProc=` and `ProcSubset=` are ignored on kernels older than 5.8 and
+on some container hosts, where blue then sees every process; stage
+(iii)'s start-up test checks the network only. Check the view with the
+`nsenter` lines under "Check it" below. `install-blue.sh`
 writes that drop-in from its `--socket-dir` flags (one for each directory;
 given again, they replace the list; not given, the drop-in is kept):
 
@@ -488,6 +491,8 @@ sudo -u portal-blue test -x /run/<svc> && echo searchable
 sudo -u portal-blue test -w /run/<svc>/<svc>.sock && echo writable
 cat /etc/systemd/system/portal-blue.service.d/sockets.conf   # the directory is bound
 nsenter -t "$(systemctl show -P MainPID portal-blue)" -m ls -l /run/<svc>   # what blue sees
+nsenter -t "$(systemctl show -P MainPID portal-blue)" -m ls -A /run    # only the bound directories
+nsenter -t "$(systemctl show -P MainPID portal-blue)" -m -S "$(id -u portal-blue)" -G "$(id -g portal-blue)" ls /proc   # with ProtectProc= honoured, no process but blue's
 portalgun status                           # path ok
 ```
 

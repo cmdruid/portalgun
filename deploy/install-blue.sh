@@ -281,4 +281,8 @@ Take the pairing string it prints to the admin host, where
   portalgun machine add <machine> --gateway <gateway>
 reads it from standard input; then:
   systemctl enable --now portal-blue
+Then check what blue sees (ProtectProc= and ProcSubset= are ignored on
+kernels older than 5.8 and on some container hosts; see deploy/README.md):
+  nsenter -t "\$(systemctl show -P MainPID portal-blue)" -m ls -A /run
+  nsenter -t "\$(systemctl show -P MainPID portal-blue)" -m -S "\$(id -u portal-blue)" -G "\$(id -g portal-blue)" ls /proc
 NEXT
