@@ -330,11 +330,17 @@ func strayBit(c byte) string {
 // largest (names of 253 bytes, socket paths of 256, a route of 256 bytes
 // with seven methods, numbers of 19 digits); MaxLinks links, each at its
 // largest, payloads of 128 '"' that escape to 256 bytes; and MaxKeys keys,
-// each at its largest: an expiry of 19 digits, minted.
+// each at its largest: an expiry of 19 digits, minted; and MaxAuthorities
+// authorities of 253 bytes each ("Proposed for phase P", D-12.4). A
+// wildcard portal holds no credential and no route, so an unlisted entry is
+// always the larger.
 func worstCredGrant(t testing.TB) *Grant {
 	t.Helper()
 	g := worstGrant(t, MaxNames)
 	g.WildcardIssuer = "https://" + strings.Repeat("a", 500)
+	for i := range MaxAuthorities {
+		g.Authorities = append(g.Authorities, strings.Repeat("a", 63)+"."+strings.Repeat("b", 63)+"."+strings.Repeat("c", 63)+"."+strings.Repeat("d", 60)+string(rune('a'+i)))
+	}
 	g.Serial, g.Signed = 9_000_000_000_000_000_000, 9_000_000_000_000_000_000
 	g.Expires = g.Signed + 30*24*3600
 	g.CredentialsUntil = CredentialsUntil(g.Signed, g.Expires)

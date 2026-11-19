@@ -38,6 +38,9 @@ func allRules() []string {
 		ruleKeysPlace, ruleLinksPlace, ruleKeysMany, ruleLinksGrant, ruleLinksMany, ruleKeysOrder, ruleLinksOrder,
 		ruleKeyExpires, rulePayload, ruleLinkSince, ruleLinkExpires, ruleLinkWindow,
 		ruleLinkUses, ruleLinkSession, ruleLinkIdle,
+		ruleWildportName, ruleWildportRsvd, ruleWildportWild, ruleWildportStatic, ruleWildportOpen,
+		ruleWildportRoute, ruleWildportUnlisted, ruleWildportKeys, ruleWildportLinks, ruleWildportIssuer,
+		ruleIssuerPlace, ruleAuthoritiesMany, ruleAuthorityName, ruleAuthoritiesOrder, ruleNetworkWord,
 	}
 }
 
@@ -185,7 +188,7 @@ func backslashU(hex string) string { return string(rune(92)) + "u" + hex }
 // esc is a substring of the payload whose first letter may be escaped.
 func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][]byte {
 	p := string(valid)
-	const head = `{"format":4,`
+	const head = `{"format":5,`
 	if !strings.HasPrefix(p, head) {
 		panic("payload does not start with format")
 	}
@@ -197,13 +200,13 @@ func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][
 		"trailing newline":    []byte(p + "\n"),
 		"leading space":       []byte(" " + p),
 		"space after colon":   []byte(strings.Replace(p, `":`, `": `, 1)),
-		"swapped fields":      []byte("{" + second + `,"format":4` + tail),
-		"repeated same":       []byte(head + `"format":4,` + rest),
-		"repeated different":  []byte(`{"format":2,"format":4,` + rest),
+		"swapped fields":      []byte("{" + second + `,"format":5` + tail),
+		"repeated same":       []byte(head + `"format":5,` + rest),
+		"repeated different":  []byte(`{"format":2,"format":5,` + rest),
 		"unknown field":       []byte(head + `"zzz":1,` + rest),
 		"unicode escape":      []byte(escaped),
-		"number 3.0":          []byte(strings.Replace(p, `"format":4,`, `"format":4.0,`, 1)),
-		"number 3e0":          []byte(strings.Replace(p, `"format":4,`, `"format":4e0,`, 1)),
+		"number 3.0":          []byte(strings.Replace(p, `"format":5,`, `"format":5.0,`, 1)),
+		"number 3e0":          []byte(strings.Replace(p, `"format":5,`, `"format":5e0,`, 1)),
 		"second value":        []byte(p + p),
 		"second value spaced": []byte(p + " {}"),
 		"empty input":         {},
@@ -213,8 +216,8 @@ func spellingVariants(valid []byte, esc string, nullVariant []byte) map[string][
 		"number":              []byte("1"),
 		"deeply nested":       []byte(`{"format":` + strings.Repeat("[", 100000)),
 		"unterminated":        []byte(p[:len(p)-1]),
-		"overflowing number":  []byte(strings.Replace(p, `"format":4,`, `"format":99999999999999999999999,`, 1)),
-		"negative number":     []byte(strings.Replace(p, `"format":4,`, `"format":-3,`, 1)),
+		"overflowing number":  []byte(strings.Replace(p, `"format":5,`, `"format":99999999999999999999999,`, 1)),
+		"negative number":     []byte(strings.Replace(p, `"format":5,`, `"format":-3,`, 1)),
 		"capitalised field":   []byte(strings.Replace(p, `"format":`, `"Format":`, 1)),
 	}
 	if nullVariant != nil {

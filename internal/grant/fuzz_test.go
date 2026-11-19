@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
@@ -82,6 +83,37 @@ func FuzzParseGrant(f *testing.F) {
 		mutate(g)
 		f.Add(canonical(g))
 	}
+	// Format 5 ("Proposed for phase P"): a wildcard portal, its issuer, the
+	// authorities, and each of their refusals.
+	wild := wildportGrant(f)
+	wild.Authorities = []string{"acme.example.test", "ca.example.test"}
+	setWildport(wild, func(e *Entry) { e.Issuer = "https://acme.example.test/acct/9" })
+	if p, err := wild.Marshal(); err == nil {
+		f.Add(p)
+	} else {
+		f.Fatal(err)
+	}
+	for _, mutate := range []func(g *Grant){
+		func(g *Grant) { setWildport(g, func(e *Entry) { e.Name = "a.sites.example.test" }) },
+		func(g *Grant) { setWildport(g, func(e *Entry) { e.Name = "w.example.test" }) },
+		func(g *Grant) { setWildport(g, func(e *Entry) { e.Access = AccessRestricted }) },
+		func(g *Grant) {
+			setWildport(g, func(e *Entry) { e.Route = &Route{Path: "/", Methods: []string{"GET"}} })
+		},
+		func(g *Grant) { setWildport(g, func(e *Entry) { e.Keys = []Key{{ID: hexID(1), Hash: credHash(1)}} }) },
+		func(g *Grant) { setWildport(g, func(e *Entry) { e.Unlisted = true }) },
+		func(g *Grant) { g.Entries[1].Issuer = "https://acme.example.test/acct/9" },
+		func(g *Grant) { g.Authorities = []string{"a.example.test", "b.example.test", "c.example.test"} },
+		func(g *Grant) { g.Authorities = []string{"acme.example.test:443"} },
+		func(g *Grant) { g.Authorities = []string{"b.example.test", "a.example.test"} },
+		func(g *Grant) {
+			g.Entries = append(g.Entries[:3:3], Entry{Kind: KindStatic, Name: "sites.example.test", Access: AccessOpen, Port: 1}, g.Entries[3], g.Entries[4])
+		},
+	} {
+		g := wildportGrant(f)
+		mutate(g)
+		f.Add(canonical(g))
+	}
 	empty := validGrant(f)
 	empty.Wildcard, empty.Entries = "", []Entry{}
 	if p, err := empty.Marshal(); err == nil {
@@ -106,14 +138,14 @@ func FuzzParseGrant(f *testing.F) {
 		mutate(g)
 		f.Add(canonical(g))
 	}
-	for _, n := range []string{"1", "2", "3", "5"} {
-		f.Add(bytes.Replace(valid, []byte(`{"format":4,`), []byte(`{"format":`+n+`,`), 1))
+	for _, n := range []string{"1", "2", "3", "4", "6"} {
+		f.Add(bytes.Replace(valid, []byte(`{"format":5,`), []byte(`{"format":`+n+`,`), 1))
 	}
 	// Credentials (SPEC §6, "Proposed for phase N"): a grant that lists keys
 	// and links, and each of their refusals.
 	if p, err := credGrant(f).Marshal(); err == nil {
 		f.Add(p)
-		f.Add(bytes.Replace(p, []byte(`{"format":4,`), []byte(`{"format":2,`), 1))
+		f.Add(bytes.Replace(p, []byte(`{"format":5,`), []byte(`{"format":2,`), 1))
 	} else {
 		f.Fatal(err)
 	}
@@ -152,6 +184,108 @@ func FuzzParseGrant(f *testing.F) {
 		if g.Format != Format || g.CredentialsUntil <= g.Signed {
 			t.Fatalf("parsed grant of format %d, credentials until %d", g.Format, g.CredentialsUntil)
 		}
+		// The authorities are host names of the allowed shape: at most two,
+		// canonical names (so no port, no scheme, no trailing dot), ascending.
+		if len(g.Authorities) > MaxAuthorities {
+			t.Fatalf("a parsed grant lists %d authorities", len(g.Authorities))
+		}
+		for i, h := range g.Authorities {
+			if n, err := names.Parse(h); err != nil || n.String() != h || strings.ContainsAny(h, ":/") || (i > 0 && h <= g.Authorities[i-1]) {
+				t.Fatalf("a parsed grant lists authority %q", h)
+			}
+		}
+		// A wildcard portal is open only, with no credential, route or mark;
+		// an issuer is on a wildcard portal only.
+		for i := range g.Entries {
+			e := &g.Entries[i]
+			if e.Kind != KindWildcard {
+				if e.Issuer != "" {
+					t.Fatalf("an entry of kind %s has an issuer", e.Kind)
+				}
+				continue
+			}
+			if e.Access != AccessOpen || e.Keys != nil || e.Links != nil || e.Route != nil || e.Unlisted {
+				t.Fatalf("a parsed wildcard portal is %+v", e)
+			}
+		}
+		checkLookup(t, g)
+	})
+}
+
+// checkLookup holds g's Lookup to its rule for names made from each entry:
+// the entry's name, one label under it, and two labels under it. Whatever
+// Lookup finds is named n exactly (a static or fixed entry), or is a
+// wildcard portal named Parent(n); a name one label under a wildcard portal
+// always finds that portal.
+func checkLookup(t *testing.T, g *Grant) {
+	t.Helper()
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		for _, probe := range []string{e.Name, "x." + e.Name, "x.y." + e.Name} {
+			n, err := names.Parse(probe)
+			if err != nil {
+				continue
+			}
+			checkFound(t, g, n)
+			if e.Kind == KindWildcard {
+				found, ok := g.Lookup(n)
+				switch probe {
+				case "x." + e.Name:
+					if !ok || found != e {
+						t.Fatalf("a name under wildcard portal %s finds %v", e.Name, found)
+					}
+				default:
+					if ok && found.Kind == KindWildcard {
+						t.Fatalf("%s finds a wildcard portal", probe)
+					}
+				}
+			}
+		}
+	}
+}
+
+// checkFound fails if g.Lookup(n) finds an entry whose name n is not equal
+// to, or exactly one label under, by the entry's kind.
+func checkFound(t *testing.T, g *Grant, n names.Name) {
+	t.Helper()
+	found, ok := g.Lookup(n)
+	if !ok {
+		return
+	}
+	switch found.Kind {
+	case KindStatic, KindFixed:
+		if found.Name != n.String() {
+			t.Fatalf("%s finds %s entry %s", n, found.Kind, found.Name)
+		}
+	case KindWildcard:
+		p, ok := Parent(n)
+		if !ok || p.String() != found.Name || len(n.Labels()) != len(p.Labels())+1 {
+			t.Fatalf("%s finds wildcard portal %s", n, found.Name)
+		}
+	default:
+		t.Fatalf("%s finds an entry of kind %q", n, found.Kind)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase P"): whatever server name a visitor
+// sends, Lookup finds a static or fixed entry only by its exact name, and a
+// wildcard portal only for a name exactly one label under it (P-C5).
+func FuzzLookup(f *testing.F) {
+	for _, s := range []string{"app.example.test", "a.w.example.test", "blog.sites.example.test", "sites.example.test",
+		"a.b.sites.example.test", "BLOG.Sites.Example.Test", "blog.sites.example.test.", ".sites.example.test",
+		"x.app.example.test", "other.w.example.test", "", "sites", "blog.sites.example.test:443"} {
+		f.Add(s)
+	}
+	g := wildportGrant(f)
+	if err := g.Validate(); err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		n, err := names.FromHandshake(s)
+		if err != nil {
+			return
+		}
+		checkFound(t, g, n)
 	})
 }
 
@@ -182,8 +316,8 @@ func FuzzParseReport(f *testing.F) {
 		f.Fatal(err)
 	}
 	seedFuzz(f, valid, "grant")
-	for _, n := range []string{"1", "2", "3", "5"} {
-		f.Add(bytes.Replace(valid, []byte(`{"format":4,`), []byte(`{"format":`+n+`,`), 1))
+	for _, n := range []string{"1", "2", "3", "4", "6"} {
+		f.Add(bytes.Replace(valid, []byte(`{"format":5,`), []byte(`{"format":`+n+`,`), 1))
 	}
 	for _, mutate := range []func(r *Report){
 		func(r *Report) { r.Served = []Served{} },
@@ -206,6 +340,14 @@ func FuzzParseReport(f *testing.F) {
 		func(r *Report) { r.Served = servedN(MaxServed) },
 		func(r *Report) { r.Certificates = certificatesN(MaxCertificates) },
 		func(r *Report) { r.Certificates = certificatesN(MaxCertificates + 1) },
+		// Format 5 ("Proposed for phase P"): a wildcard portal served, the
+		// network word, D-3's reason.
+		func(r *Report) {
+			r.Served = append(r.Served[:3:3], Served{Name: "sites.example.test", Wildcard: true, Socket: "/run/r/h.sock", Path: WordOK}, r.Served[3])
+		},
+		func(r *Report) { r.Network = NetworkUnconfined },
+		func(r *Report) { r.Network = "confined" },
+		func(r *Report) { r.LastRefusal.Reason = ErrSocketsOnly.Error() },
 	} {
 		r := validReport(f)
 		mutate(r)
@@ -229,6 +371,9 @@ func FuzzParseReport(f *testing.F) {
 			t.Fatalf("a parsed report holds %d certificates, %d served names, %d links",
 				len(r.Certificates), len(r.Served), len(r.Links))
 		}
+		if r.Network != "" && r.Network != NetworkUnconfined {
+			t.Fatalf("a parsed report's network is %q", r.Network)
+		}
 	})
 }
 
@@ -238,10 +383,26 @@ func FuzzOpenPushed(f *testing.F) {
 	f.Add(good)
 	f.Add(fx.file(f))
 	f.Add(append(append([]byte(nil), good...), '\n'))
-	f.Add(bytes.Replace(good, []byte(`"format":4`), []byte(`"format":2`), 1))
-	f.Add(bytes.Replace(good, []byte(`"format":4`), []byte(`"format":5`), 1))
+	f.Add(bytes.Replace(good, []byte(`"format":5`), []byte(`"format":2`), 1))
+	f.Add(bytes.Replace(good, []byte(`"format":5`), []byte(`"format":6`), 1))
+	f.Add(bytes.Replace(good, []byte(`"format":5`), []byte(`"format":4`), 1))
 	f.Add(bytes.Replace(good, []byte(`"grants":[`), []byte(`"grants":null,"x":[`), 1))
-	f.Add([]byte(`{"format":4,"statement":null,"grants":[]}`))
+	f.Add([]byte(`{"format":5,"statement":null,"grants":[]}`))
+	// Format 5 ("Proposed for phase P"): grants holding wildcard portals,
+	// two of them the same label.
+	wa := grantFor(f, fx.portalA.Public(), "alpha")
+	wa.Entries = append(wa.Entries[:3:3], wildportEntry(), wa.Entries[3])
+	wb := grantFor(f, fx.portalB.Public(), "beta")
+	wb.Entries = []Entry{wildportEntry()}
+	var wild [][]byte
+	for _, g := range []*Grant{wa, wb} {
+		p, err := g.Marshal()
+		if err != nil {
+			f.Fatal(err)
+		}
+		wild = append(wild, seal(f, signed.Grant, p, fx.admin))
+	}
+	f.Add(fx.file(f, wild...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p, err := OpenPushed(data, fx.adminKey, fx.redKey)
 		if err != nil {
@@ -256,6 +417,17 @@ func FuzzOpenPushed(f *testing.F) {
 		for _, g := range p.Grants {
 			if _, err := signed.Open(signed.Grant, g.Envelope, fx.adminKey, MaxGrant); err != nil {
 				t.Fatalf("grant envelope does not open: %v", err)
+			}
+		}
+		// No name, wildcard portal's label or machine wildcard is held by two
+		// grants that passed.
+		held := map[string]bool{}
+		for _, g := range p.Grants {
+			for _, c := range g.Grant.claims() {
+				if held[c] {
+					t.Fatal("two grants that passed hold one name")
+				}
+				held[c] = true
 			}
 		}
 		// What red then applies: whatever it decides, no grant of another

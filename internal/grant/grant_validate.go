@@ -51,21 +51,30 @@ func (g *Grant) validate() error {
 			return invalid(ruleWildcardZone)
 		}
 	}
+	if err := validAuthorities(g.Authorities); err != nil {
+		return err
+	}
 	if g.Entries == nil {
 		return invalid(ruleEntriesNil)
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]EntryKind)
 	named := 0
 	prev := ""
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		switch e.Kind {
-		case KindStatic, KindFixed:
+		case KindStatic, KindFixed, KindWildcard:
 			named++
 			if named > MaxNames {
 				return invalid(ruleTooManyNames)
 			}
-			if err := validNamed(e, g.Wildcard, zone, wzone); err != nil {
+			var err error
+			if e.Kind == KindWildcard {
+				err = validWildport(e, g.Wildcard, zone)
+			} else {
+				err = validNamed(e, g.Wildcard, zone, wzone)
+			}
+			if err != nil {
 				return err
 			}
 			if g.WildcardIssuer != "" && e.Kind == KindFixed && !e.Unlisted {
@@ -75,10 +84,13 @@ func (g *Grant) validate() error {
 				return invalid(ruleOrder)
 			}
 			prev = e.Name
-			if seen[e.Name] {
+			if k, ok := seen[e.Name]; ok {
+				if k != e.Kind && (k == KindWildcard || e.Kind == KindWildcard) {
+					return invalid(ruleWildportStatic)
+				}
 				return invalid(ruleNamesDup)
 			}
-			seen[e.Name] = true
+			seen[e.Name] = e.Kind
 		default:
 			return invalid(ruleKind)
 		}
@@ -188,6 +200,69 @@ func validLinkListed(l Link, serial, signedAt int64) error {
 	return nil
 }
 
+// validAuthorities checks a grant's Authorities ("Proposed for phase P",
+// D-12.4): at most MaxAuthorities, each a name in canonical form (which
+// has no port, no trailing dot and no capital), strictly ascending.
+func validAuthorities(hosts []string) error {
+	if len(hosts) > MaxAuthorities {
+		return invalid(ruleAuthoritiesMany)
+	}
+	for i, h := range hosts {
+		if _, err := names.Parse(h); err != nil {
+			return invalid(ruleAuthorityName)
+		}
+		if i > 0 && h <= hosts[i-1] {
+			return invalid(ruleAuthoritiesOrder)
+		}
+	}
+	return nil
+}
+
+// validWildport checks a wildcard entry ("Proposed for phase P", P-C4), one
+// refusal for each rule.
+func validWildport(e *Entry, wildcard string, zone names.Name) error {
+	n, err := names.Parse(e.Name)
+	if err != nil {
+		return invalid(ruleWildportName)
+	}
+	l, ok := n.Below(zone)
+	switch {
+	case !ok || len(l) != 1:
+		return invalid(ruleWildportName)
+	case names.Reserved(l[0]):
+		return invalid(ruleWildportRsvd)
+	case wildcard != "" && l[0] == wildcard:
+		return invalid(ruleWildportWild)
+	case e.Route != nil:
+		return invalid(ruleWildportRoute)
+	case e.Unlisted:
+		return invalid(ruleWildportUnlisted)
+	case e.Keys != nil:
+		return invalid(ruleWildportKeys)
+	case e.Links != nil:
+		return invalid(ruleWildportLinks)
+	case e.Access != AccessOpen:
+		return invalid(ruleWildportOpen)
+	case e.Issuer != "" && !pairing.ValidAccount(e.Issuer):
+		return invalid(ruleWildportIssuer)
+	}
+	return validDest(e)
+}
+
+// validDest checks that an entry leads to exactly one of a port and a
+// socket, and that it is valid.
+func validDest(e *Entry) error {
+	switch {
+	case (e.Socket != "") == (e.Port != 0):
+		return invalid(ruleDestOne)
+	case e.Socket != "" && !ValidSocketPath(e.Socket):
+		return invalid(ruleSocketPath)
+	case e.Socket == "" && (e.Port < 1 || e.Port > 65535):
+		return invalid(rulePort)
+	}
+	return nil
+}
+
 func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	n, err := names.Parse(e.Name)
 	if err != nil {
@@ -218,13 +293,11 @@ func validNamed(e *Entry, wildcard string, zone, wzone names.Name) error {
 	if !e.Access.Known() {
 		return invalid(ruleAccess)
 	}
-	switch {
-	case (e.Socket != "") == (e.Port != 0):
-		return invalid(ruleDestOne)
-	case e.Socket != "" && !ValidSocketPath(e.Socket):
-		return invalid(ruleSocketPath)
-	case e.Socket == "" && (e.Port < 1 || e.Port > 65535):
-		return invalid(rulePort)
+	if e.Issuer != "" {
+		return invalid(ruleIssuerPlace)
+	}
+	if err := validDest(e); err != nil {
+		return err
 	}
 	if err := CheckRoute(e.Route); err != nil {
 		return err

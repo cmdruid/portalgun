@@ -8,21 +8,21 @@ import (
 )
 
 // otherFormats are the formats every payload is refused in: the two before
-// phase N, phase N's own (3), and the one after.
-var otherFormats = []int{1, 2, 3, 5}
+// phase N, phase N's own (3), phase O's (4), and the one after.
+var otherFormats = []int{1, 2, 3, 4, 6}
 
-// withFormat is payload, which begins {"format":4, with another format.
+// withFormat is payload, which begins {"format":5, with another format.
 func withFormat(t *testing.T, payload []byte, f int) []byte {
 	t.Helper()
-	const head = `{"format":4,`
+	const head = `{"format":5,`
 	if !strings.HasPrefix(string(payload), head) {
-		t.Fatalf("payload does not begin with format 4: %.40s", payload)
+		t.Fatalf("payload does not begin with format 5: %.40s", payload)
 	}
 	return []byte(`{"format":` + strconv.Itoa(f) + `,` + string(payload[len(head):]))
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): a grant, a tunnel statement, a
-// report and a pushed file in format 1, 2, 3 or 5 are refused with ErrFormat,
+// report and a pushed file in format 1, 2, 3, 4 or 6 are refused with ErrFormat,
 // both when parsed and when written.
 func TestEveryPayloadRefusesOtherFormats(t *testing.T) {
 	g, err := validGrant(t).Marshal()
@@ -50,7 +50,7 @@ func TestEveryPayloadRefusesOtherFormats(t *testing.T) {
 	}
 	for kind, c := range parse {
 		if err := c.parse(c.payload); err != nil {
-			t.Fatalf("%s in format 4 refused: %v", kind, err)
+			t.Fatalf("%s in format 5 refused: %v", kind, err)
 		}
 		for _, n := range otherFormats {
 			err := c.parse(withFormat(t, c.payload, n))
@@ -81,18 +81,18 @@ func TestEveryPayloadRefusesOtherFormats(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): a grant holds exactly the fields
-// of format 4, in their order; the fields gone at the cut (oldest_format,
+// of format 5, in their order; the fields gone at the cut (oldest_format,
 // wildcard_account, an entry's account, generation, key_generation,
 // key_max_ttl, request, names, first_port, last_port) are unknown
 // fields and refused as a spelling.
 // Proves SPEC §6 ("Proposed for phase O"): an entry's "mode" and a key's
 // "payload" are gone (O-9, O-14): unknown fields, refused as a spelling.
-func TestGrantFieldsOfFormat4(t *testing.T) {
+func TestGrantFieldsOfFormat5(t *testing.T) {
 	p, err := goldenGrant(t).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const head = `{"format":4,"portal":"alpha","portal_key":`
+	const head = `{"format":5,"portal":"alpha","portal_key":`
 	if !strings.HasPrefix(string(p), head) {
 		t.Fatalf("payload: %.80s", p)
 	}
@@ -102,7 +102,7 @@ func TestGrantFieldsOfFormat4(t *testing.T) {
 		}
 	}
 	gone := map[string]string{
-		"oldest_format":    `"format":4,"oldest_format":3,`,
+		"oldest_format":    `"format":5,"oldest_format":3,`,
 		"wildcard_account": `"wildcard_account":{"name":"carol","uid":1002},"entries":`,
 		"account":          `"access":"open","account":{"name":"alice","uid":1000},"port":3000`,
 		"generation":       `"access":"open","port":3000,"generation":1`,
@@ -115,7 +115,7 @@ func TestGrantFieldsOfFormat4(t *testing.T) {
 		"request":          `"unlisted":true,"request":"00000000000000000000000000000009","keys":[`,
 	}
 	cut := map[string]string{
-		"oldest_format":    `"format":4,`,
+		"oldest_format":    `"format":5,`,
 		"wildcard_account": `"entries":`,
 		"account":          `"access":"open","port":3000`,
 		"generation":       `"access":"open","port":3000`,
@@ -144,9 +144,9 @@ func TestGrantFieldsOfFormat4(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase N"): a report holds exactly the fields
-// of format 4; requests, mapped, an owner on a served name, the old per-name
+// of format 5; requests, mapped, an owner on a served name, the old per-name
 // link counts and a served name's "to" are refused as a spelling.
-func TestReportFieldsOfFormat4(t *testing.T) {
+func TestReportFieldsOfFormat5(t *testing.T) {
 	p, err := validReport(t).Marshal()
 	if err != nil {
 		t.Fatal(err)

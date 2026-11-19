@@ -90,8 +90,10 @@ func TestGrantValidateRefusals(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase N"): a format before 4 is not one this program reads.
 		{"format 2", func(g *Grant) { g.Format = 2 }, true, ""},
 		{"format 1", func(g *Grant) { g.Format = 1 }, true, ""},
-		// Proves SPEC §6 ("Proposed for phase N"): a format after 4 is not one this program reads.
-		{"format 5", func(g *Grant) { g.Format = 5 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase P"): a format after 5 is not one this program reads.
+		{"format 6", func(g *Grant) { g.Format = 6 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase P"): format 4, which the build before was written in, is another version and is refused.
+		{"format 4", func(g *Grant) { g.Format = 4 }, true, ""},
 		// Proves SPEC §6 ("Proposed for phase O"): format 3, which the build before was written in, is another version and is refused.
 		{"format 3", func(g *Grant) { g.Format = 3 }, true, ""},
 		// Proves SPEC §10: the machine is one label, so no dot.

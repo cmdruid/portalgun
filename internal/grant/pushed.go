@@ -17,8 +17,8 @@ var (
 	ErrOtherTunnel = invalid(ruleTunnelStmt)
 	// ErrPortalKeyTaken: an earlier grant in the file is for the same key.
 	ErrPortalKeyTaken = invalid(rulePortalKeyDup)
-	// ErrNameHeld: an earlier grant in the file holds one of its names or
-	// its wildcard.
+	// ErrNameHeld: an earlier grant in the file holds one of its names, a
+	// wildcard portal's label, or its wildcard.
 	ErrNameHeld = invalid(ruleNameHeld)
 	// ErrOtherPush: the grant's signing time is not the statement's, so it
 	// was not signed in the same push (AcceptPushed).
@@ -28,7 +28,7 @@ var (
 // MarshalPushed builds the file pushed to red from a statement's envelope and
 // the envelopes of red's machines' grants, in the one accepted spelling:
 //
-//	{"format":4,"statement":<envelope>,"grants":[<envelope>,...]}
+//	{"format":5,"statement":<envelope>,"grants":[<envelope>,...]}
 //
 // with the envelopes placed as they are and no other bytes. It does not open
 // the envelopes. It returns ErrSize if the file would exceed MaxPushed.

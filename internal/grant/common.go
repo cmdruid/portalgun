@@ -51,9 +51,9 @@ const (
 	ruleRouteMethods       = "route methods are not ascending, distinct, known and not empty"
 	ruleRouteBody          = "route max_body is not from 0 to 16 MiB"
 	ruleUnlisted           = "an entry marked unlisted is not a fixed name of 26 random characters"
-	ruleTooManyNames       = "more than 40 static and fixed entries"
+	ruleTooManyNames       = "more than 40 static, fixed and wildcard entries"
 	ruleNamesDup           = "a name appears twice in the grant"
-	ruleOrder              = "static and fixed entries are not in ascending order of name"
+	ruleOrder              = "entries are not in ascending order of name"
 	ruleReportTime         = "time or state_created is below 1"
 	ruleHeldSerial         = "held serial is below 1"
 	ruleHeldHash           = "held hash is not base64url of 32 bytes"
@@ -81,6 +81,24 @@ const (
 	ruleStmtKey            = "statement names another tunnel key"
 	ruleOtherPush          = "grant not signed with the file's statement"
 	ruleUnlistedOpen       = "unlisted entry that is open"
+
+	// Rules of a wildcard portal, the gateway's relay and the confined
+	// machine ("Proposed for phase P", P-C4, P-C12, D-12, D-14).
+	ruleWildportName     = "wildcard portal's name is not one label under the zone"
+	ruleWildportRsvd     = "wildcard portal uses a reserved label"
+	ruleWildportWild     = "wildcard portal uses the machine wildcard's label"
+	ruleWildportStatic   = "a static name has a wildcard portal's label"
+	ruleWildportOpen     = "a wildcard portal is open"
+	ruleWildportRoute    = "a wildcard portal has no route"
+	ruleWildportUnlisted = "a wildcard portal is not unlisted"
+	ruleWildportKeys     = "a wildcard portal lists no keys"
+	ruleWildportLinks    = "a wildcard portal lists no links"
+	ruleWildportIssuer   = "wildcard portal's issuer is not an account address"
+	ruleIssuerPlace      = "an issuer on an entry that is not a wildcard portal"
+	ruleAuthoritiesMany  = "more than 2 authorities"
+	ruleAuthorityName    = "an authority is not a name in canonical form"
+	ruleAuthoritiesOrder = "authorities are not in strictly ascending order"
+	ruleNetworkWord      = "network is not unconfined"
 
 	// Rules of the credentials a grant lists (SPEC §6, "Proposed for phase
 	// N").

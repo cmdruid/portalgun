@@ -133,9 +133,11 @@ func openPushed(file []byte, adminKey, redKey signed.PublicKey) (*Pushed, error)
 }
 
 // claims lists what a valid grant holds that no other grant may: each of its
-// names, and its wildcard, written as the name "<label>.<zone>". A static
-// name and a wildcard's label can never be the same word (SPEC §5), which
-// writing the wildcard that way also catches.
+// entries' names, a wildcard portal's "<label>.<zone>" among them ("Proposed
+// for phase P", P-C4), and its wildcard, written as the name
+// "<label>.<zone>". A static name, a wildcard portal's label and a machine
+// wildcard's label can never be the same word (SPEC §5), which writing each
+// that way also catches across grants.
 func (g *Grant) claims() []string {
 	var out []string
 	if g.Wildcard != "" {
