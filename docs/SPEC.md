@@ -1154,6 +1154,13 @@ is safe from a sibling's cookies (§6); the rest is in the table.
 Each is a choice the owner made, with the record's words where it has
 them.
 
+- **Root on the private machine.** The account that agents log in as on
+  the private machine has passwordless root, so every protection portalgun
+  gives there (the socket walk, the file permissions on blue's state, the
+  access control lists on a service's socket) guards against other
+  unprivileged accounts, and not against that account or anything running
+  as it. An account with root on the private machine is trusted with the
+  machine: "Let's accept it" (2026-11-18).
 - **Ports.** Key and link access on a port stops the internet and not
   another local account: "We shouldn't try to lock-down shared usage of
   ports at the expense of a complex codebase. If users want a more secure
@@ -1526,7 +1533,7 @@ both the signing time and the serial number to the clock's, and pushes.
 
 ```
 set-up, once
-  setup <invite> --agree-tos [--state <dir>] [--authority <url> | --staging]
+  setup <invite> --agree-tos [--state <dir>] [--production | --authority <url>]
         [--authority-roots <file>] [--caa-identity <name>]
   wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>]
         [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]
@@ -1547,9 +1554,12 @@ and `wildcard-issuer` refuse a state directory that was never set up,
 before touching it: "the state directory has no configuration; run
 setup".
 
-**`setup`** opens the authority's account (production by default,
-`--staging` for its staging service, `--authority` for another; whether
-the default should change is **open**, §14), with
+**`setup`** opens the authority's account: **Decided** (owner,
+2026-11-18): the staging authority's, unless `--production` selects the
+production authority or `--authority` another (the two cannot be
+combined; there is no `--staging`, and giving it is a usage error like
+any unknown flag). `wildcard-issuer` takes `--production` or
+`--authority` in the same words. `setup` has
 `--agree-tos` required ("opening the certificate account means accepting
 the authority's subscriber agreement; pass the flag that says so"). It
 takes the authority's CAA name from its directory, or `--caa-identity`.
@@ -1999,11 +2009,10 @@ DNS address, whether or not a wildcard is granted, so that `verify`
 reaches it first. With no DNS address red opens nothing and says nothing
 of DNS, unless a grant holds a wildcard: then it logs once that wildcards
 cannot get certificates. Before the first push is loaded it answers
-nothing. **This is narrower than what the owner decided on 2026-11-14,**
-in the old specification's words (`docs/history/SPEC-through-phase-O.md`,
-lines 4044 and 4045): "The responder runs whenever red has a DNS address.
-With none it opens nothing, as before." The condition of a pushed file
-in force is the code's (`wantDNS`) and awaits the owner's word (§14). It is authoritative for
+nothing. **Decided** (owner, 2026-11-18): the responder answers DNS only
+once a pushed file is in force (the code's `wantDNS`); this replaces the
+wording of 2026-11-14, "The responder runs whenever red has a DNS
+address." It is authoritative for
 `_acme-challenge.<label>.<zone>`, for any one valid label, and for
 nothing else: a TXT question there gets every value a connected machine's
 wildcard holds, with a lifetime of one second, or an empty answer; NS and
@@ -2185,15 +2194,6 @@ and, once by the owner, Safari.
   operator's tool meanwhile.
 - **Login providers**, for a portal that must know who a person is. A
   link identifies whoever holds it.
-- **Which authority `portal-blue setup` reaches. Open, for the owner to
-  decide.** The standing decision (below) is that every name but the
-  wildcard stays on the staging service until a review of the whole, but
-  `setup` reaches the production authority unless `--staging` is given
-  (§9). §15 gives `--staging`, as was run. Whether the default should be
-  the staging service is the owner's.
-- **When the DNS responder runs. Open, for the owner to confirm.** The
-  owner decided that it runs whenever red has a DNS address; as built it
-  also needs a pushed file in force (§11).
 - **Before any production certificate**: load tests, the full threat
   model and an independent security review of the whole. **Decided
   (2026-11-13):** one consumer's unlisted portal, alone under a wildcard
@@ -2213,9 +2213,9 @@ commands):
    wildcards, put red's DNS address in `/etc/portal-red/dns.conf`.
 3. On the machine: `install-blue.sh` (the account `portal-blue`, the state
    directory, the binary and its manual page, the unit); then, as
-   `portal-blue`, `portal-blue setup <invite> --agree-tos --staging` with the invite
-   from `gateway show` (`--staging` is given explicitly: without it
-   `setup` reaches the production authority, §14).
+   `portal-blue`, `portal-blue setup <invite> --agree-tos` with the invite
+   from `gateway show` (it reaches the staging authority; **Decided**
+   (owner, 2026-11-18), §9).
 4. `portalgun machine add <machine> --gateway <gateway> --pair <string>`.
 5. On the machine: `systemctl enable --now portal-blue`.
 6. On the admin host: `install-admin.sh`, the two timers, a notify program
@@ -2223,6 +2223,70 @@ commands):
 7. For each service: `open`, its records and `verify` for a name of its
    own (or a wildcard once, `machine wildcard` and `verify`), the socket
    given to `portal-blue`, and keys or links.
+
+**Staging and production certificates.**
+
+- The staging authority's certificates are not trusted by any browser; they
+  let a set-up be tried without spending the production authority's rate
+  limits. A machine's named portals (its names of its own) get their
+  certificates from the authority chosen at `setup`, which is the staging
+  authority unless `--production` was given (§9). The machine's wildcard
+  gets its certificate from the account `portal-blue wildcard-issuer`
+  made, when the admin has recorded one (`machine issuer-account`, §5);
+  that command requires exactly one of `--production` or `--authority`,
+  refuses `--staging`, and refuses the authority `setup` chose (so on a
+  machine set up with the default it opens a production account). With no
+  such account the wildcard uses the machine's first account.
+- **Decided (2026-11-13):** "one consumer's unlisted portal, alone under a
+  wildcard with an issuer of its own, has a production certificate ahead
+  of that review; every other name stays on the staging service" (§14).
+  Until the whole-system review, every machine is set up with the default.
+- **Moving a machine from staging to production** cannot be done in place:
+  `setup` run again on the state directory with `--production` refuses
+  ("the state directory was set up with another invite or authority;
+  nothing was changed"), because the configuration is written once (§9).
+  There is no command that changes the authority or the account the
+  registry holds for a machine, and no re-pairing (§4). The machine is
+  paired again, and its portals, keys and links are made again (`machine
+  rm` ends them). In this order:
+  1. On the admin host, note what the machine serves (`portalgun list`).
+     Run `portalgun machine rm <machine>`. It ends the machine's portals,
+     credentials and reports, prints the CAA records to remove, and holds
+     each active name of its own back for the machine key that held it
+     (§5).
+  2. On the machine, stop blue (`systemctl stop portal-blue`) and move its
+     state directory aside. Make a new one, owned by `portal-blue` with
+     mode 0700. To take the same names again, copy into its `keys/` only
+     `portal.pem`, `certificate.pem` and `account.pem` from the old one
+     (`setup` uses the keys it finds there). A new state directory
+     without them has new keys, and the held-back names then refuse:
+     "this name was held by another machine and is held back"; no command
+     releases one (§14), so such a machine serves new names only. Do not
+     copy `wildcard-account.pem`: a second account's key without its
+     record is refused.
+  3. As `portal-blue`: `portal-blue setup <invite> --agree-tos
+     --production`, with an invite from `portalgun gateway show`. It
+     prints a pairing string for the new account at the production
+     authority.
+  4. On the admin host: `portalgun machine add <machine> --gateway
+     <gateway> --pair <string>`. Then, on the machine, `systemctl start
+     portal-blue`.
+  5. For each portal: `open` again, with its name, and publish the CAA
+     record it prints, which now names the production account, in place of
+     the old record that step 1 said to remove; the address records stay.
+     Then `verify`. Keys and links are made again.
+  6. A wildcard is added again (`machine wildcard`, the three records it
+     prints, `verify`). `wildcard-issuer` is now refused on this machine,
+     since the first authority is the production one; the wildcard uses
+     the machine's account, and holds chosen names as well as unlisted
+     ones.
+  Run on loopback against the test authority: `setup` again with
+  `--production` refused as quoted; after `machine rm`, a machine with
+  new keys was refused `open --name` of the old name as quoted and given
+  another; with the three key files copied, the old name was accepted. The
+  new account being at the production authority, and the CAA record naming
+  it, follow from the code (`Setup`, `caaLine`); the test authority is the
+  only one on loopback.
 
 **The timers.**
 

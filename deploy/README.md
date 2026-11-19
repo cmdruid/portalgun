@@ -34,8 +34,9 @@ Nothing for the public host is here: `portalgun gateway add` installs
    `portal-blue` and its state directory, installs the binary, the manual
    page and the unit. It prints the binary's SHA-256; compare it with the one from
    step 1. It does not start or restart the service. Then, as the
-   `portal-blue` account, run `portal-blue setup <invite> --agree-tos --staging`
-   (without `--staging` it reaches the production authority). It prints a pairing string.
+   `portal-blue` account, run `portal-blue setup <invite> --agree-tos`
+   (it reaches the staging authority; `--production` selects the production
+   authority). It prints a pairing string.
    The service listens for no local command, and no group of accounts may
    ask it anything: what a machine serves is read on the admin host with
    `portalgun status`. The group `portal-blue` is the service account's own and
@@ -81,6 +82,51 @@ to the private machine as `/usr/local/bin/portal-hello`, install
 `portal-hello.service` to `/etc/systemd/system/`, and run
 `systemctl enable --now portal-hello`. Then follow `test/smoke/real.env.example`
 and run `test/smoke/real.sh`.
+
+## Staging and production certificates
+
+The staging authority's certificates are trusted by no browser; they let a
+set-up be tried without spending the production authority's rate limits.
+A machine's named portals get their certificates from the authority chosen
+at `setup`: the staging authority unless `--production` was given. The
+machine's wildcard gets its certificate from the account that
+`portal-blue wildcard-issuer` opened and the admin recorded
+(`portalgun machine issuer-account`); that command needs `--production` or
+`--authority`, refuses `--staging`, and refuses the authority `setup`
+chose. The standing decision (2026-11-13) is that every name but one
+consumer's unlisted wildcard portal stays on the staging authority until a
+review of the whole system.
+
+**Moving a machine from staging to production** cannot be done in place:
+`setup` run again on the same state directory with `--production` refuses
+("the state directory was set up with another invite or authority; nothing
+was changed"), and no command changes the authority or account the registry
+holds for a machine. The machine is paired again; its portals, keys and
+links are made again.
+
+1. On the admin host: `portalgun list` to note what the machine serves, then
+   `portalgun machine rm <machine>`. It prints the CAA records to remove, and
+   each active name of its own is held back for the machine key that held it.
+2. On the machine: `systemctl stop portal-blue`; move the state directory
+   aside; make a new one (`install -d -o portal-blue -g portal-blue -m 0700
+   /var/lib/portal-blue`). To take the same names again, copy `portal.pem`,
+   `certificate.pem` and `account.pem` from the old `keys/` into the new
+   `keys/` (owned by `portal-blue`, mode 0700 for the directory and 0600
+   for the files). With new keys instead, the old names refuse ("this name
+   was held by another machine and is held back") and the machine serves
+   new names only. Do not copy `wildcard-account.pem`.
+3. As `portal-blue`: `portal-blue setup <invite> --agree-tos --production`,
+   with an invite from `portalgun gateway show`. It prints a new pairing
+   string.
+4. On the admin host: `portalgun machine add <machine> --gateway <gateway>
+   --pair <string>`; on the machine, `systemctl start portal-blue`.
+5. For each portal: `portalgun open` again with its name; publish the CAA
+   record it prints (it names the production account) in place of the old
+   one; `portalgun verify`. Make keys and links again.
+6. For a wildcard: `portalgun machine wildcard` again, its three records,
+   `verify`. `wildcard-issuer` is now refused on this machine (the first
+   authority is the production one), and the wildcard uses the machine's
+   own account.
 
 ## A service behind a socket
 
