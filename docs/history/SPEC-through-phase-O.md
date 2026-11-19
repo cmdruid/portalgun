@@ -1,3 +1,7 @@
+> **History.** The specification as it stood at the end of phase O (2026-11-18), kept unchanged
+> below as the record of what was decided, when and why. It is not the authority: `docs/SPEC.md`
+> is. Older test comments cite its sections; `section-map.md` says where each now stands.
+
 # portalgun specification (draft 13)
 
 Status: design draft. **Decided** marks what the owner has settled;
