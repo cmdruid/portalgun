@@ -15,6 +15,13 @@ const (
 	otherAccount   = "https://ca.example.test/acct/1"
 )
 
+// The issuers of those accounts, as a holding's CAA record names them.
+var (
+	stg  = Issuer{letsEncryptAuthority, stagingAccount}
+	prod = Issuer{letsEncryptAuthority, leAccount}
+	oth  = Issuer{"ca.example.test", otherAccount}
+)
+
 // The dates the Baseline Requirements' cap steps down, Unix seconds.
 const (
 	d2026 = 1773532800 // 2026-03-15
@@ -29,42 +36,49 @@ func TestFreeFrom(t *testing.T) {
 	)
 	for _, c := range []struct {
 		name     string
-		accounts []string
+		issuers  []Issuer
 		from, at int64
 		want     int64
 	}{
 		// Proves SPEC §5 ("Proposed for phase P"): a staging account's certificates are trusted by no browser: free at once.
-		{"staging", []string{stagingAccount}, d2026, d2026 + 10*dy, d2026 + 10*dy},
+		{"staging", []Issuer{stg}, d2026, d2026 + 10*dy, d2026 + 10*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): Let's Encrypt production is free 90 days and the CAA reuse after the release.
-		{"production", []string{leAccount}, d2026, d2026 + 10*dy, d2026 + 10*dy + R + 90*dy},
+		{"production", []Issuer{prod}, d2026, d2026 + 10*dy, d2026 + 10*dy + R + 90*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): another authority, from before 2026-03-15: a certificate issued the moment before it may last 398 days.
-		{"other, from before 2026-03-15", []string{otherAccount}, d2026 - 10*dy, d2026 + 10*dy, d2026 - 1 + 398*dy},
+		{"other, from before 2026-03-15", []Issuer{oth}, d2026 - 10*dy, d2026 + 10*dy, d2026 - 1 + 398*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): another authority, from after 2026-03-15 and the lookup's reuse ending before 2027-03-15: 200 days from its end.
-		{"other, after 2026-03-15, before 2027-03-15", []string{otherAccount}, d2026 + dy, d2027 - 2*dy, d2027 - 2*dy + R + 200*dy},
+		{"other, after 2026-03-15, before 2027-03-15", []Issuer{oth}, d2026 + dy, d2027 - 2*dy, d2027 - 2*dy + R + 200*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): another authority, released after 2027-03-15 with a holding from before it: 200 days from the moment before it.
-		{"other, after 2027-03-15", []string{otherAccount}, d2026 + dy, d2027 + dy, d2027 - 1 + 200*dy},
+		{"other, after 2027-03-15", []Issuer{oth}, d2026 + dy, d2027 + dy, d2027 - 1 + 200*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): the span an authority may issue in reaches eight hours past the release, across a step of the cap.
-		{"other, the reuse crosses 2027-03-15", []string{otherAccount}, d2026 + dy, d2027 - R/2, d2027 - 1 + 200*dy},
+		{"other, the reuse crosses 2027-03-15", []Issuer{oth}, d2026 + dy, d2027 - R/2, d2027 - 1 + 200*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): another authority, a holding wholly after 2027-03-15: 100 days.
-		{"other, from after 2027-03-15", []string{otherAccount}, d2027 + dy, d2027 + 10*dy, d2027 + 10*dy + R + 100*dy},
+		{"other, from after 2027-03-15", []Issuer{oth}, d2027 + dy, d2027 + 10*dy, d2027 + 10*dy + R + 100*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): another authority after 2029-03-15: 47 days.
-		{"other, after 2029-03-15", []string{otherAccount}, d2029 + dy, d2029 + 10*dy, d2029 + 10*dy + R + 47*dy},
+		{"other, after 2029-03-15", []Issuer{oth}, d2029 + dy, d2029 + 10*dy, d2029 + 10*dy + R + 47*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): a wildcard with two accounts is free at the later of the two.
-		{"wildcard, staging and production", []string{stagingAccount, leAccount}, d2026, d2026 + 10*dy, d2026 + 10*dy + R + 90*dy},
-		{"wildcard, production and other", []string{leAccount, otherAccount}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"wildcard, staging and production", []Issuer{stg, prod}, d2026, d2026 + 10*dy, d2026 + 10*dy + R + 90*dy},
+		{"wildcard, production and other", []Issuer{prod, oth}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): a wildcard whose machine is gone has the Baseline Requirements' bound, its second account unknown.
-		{"wildcard, machine gone", []string{stagingAccount, ""}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"wildcard, machine gone", []Issuer{stg, {}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 		{"no accounts", nil, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): the table of authorities matches the host exactly; anything else is another authority.
-		{"staging over http", []string{"http://acme-staging-v02.api.letsencrypt.org/acme/acct/1"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
-		{"staging with a port", []string{"https://acme-staging-v02.api.letsencrypt.org:443/acme/acct/1"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
-		{"staging with a user", []string{"https://u@acme-staging-v02.api.letsencrypt.org/acme/acct/1"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
-		{"staging host as a prefix", []string{"https://acme-staging-v02.api.letsencrypt.org.example.test/acct/1"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
-		{"staging host in capitals", []string{"https://ACME-STAGING-V02.API.LETSENCRYPT.ORG/acme/acct/1"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
-		{"staging in the path", []string{"https://ca.example.test/acme-staging-v02.api.letsencrypt.org"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
-		{"unreadable", []string{"https://%zz"}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging over http", []Issuer{{letsEncryptAuthority, "http://acme-staging-v02.api.letsencrypt.org/acme/acct/1"}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging with a port", []Issuer{{letsEncryptAuthority, "https://acme-staging-v02.api.letsencrypt.org:443/acme/acct/1"}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging with a user", []Issuer{{letsEncryptAuthority, "https://u@acme-staging-v02.api.letsencrypt.org/acme/acct/1"}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging host as a prefix", []Issuer{{letsEncryptAuthority, "https://acme-staging-v02.api.letsencrypt.org.example.test/acct/1"}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging host in capitals", []Issuer{{letsEncryptAuthority, "https://ACME-STAGING-V02.API.LETSENCRYPT.ORG/acme/acct/1"}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging in the path", []Issuer{{letsEncryptAuthority, "https://ca.example.test/acme-staging-v02.api.letsencrypt.org"}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"unreadable", []Issuer{{letsEncryptAuthority, "https://%zz"}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		// Proves SPEC §5 ("Proposed for phase P"): a holding is staging or Let's Encrypt only when the authority its record named is exactly letsencrypt.org and its account is on the matching host; a Let's Encrypt account under another authority has the Baseline Requirements' bound.
+		{"staging account, another authority", []Issuer{{"ca.example.test", stagingAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"production account, another authority", []Issuer{{"ca.example.test", leAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging account, unknown authority", []Issuer{{"", stagingAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging account, authority as a prefix", []Issuer{{"letsencrypt.org.example.test", stagingAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"staging account, authority in capitals", []Issuer{{"LETSENCRYPT.ORG", stagingAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
+		{"Let's Encrypt, another account", []Issuer{{letsEncryptAuthority, otherAccount}}, d2026 + dy, d2026 + 10*dy, d2026 + 10*dy + R + 200*dy},
 	} {
-		if got := FreeFrom([]Span{{Accounts: c.accounts, From: c.from, To: c.at}}, c.at); got != c.want {
+		if got := FreeFrom([]Span{{Issuers: c.issuers, From: c.from, To: c.at}}, c.at); got != c.want {
 			t.Errorf("%s: %d, want %d (off by %d)", c.name, got, c.want, got-c.want)
 		}
 	}
@@ -83,27 +97,27 @@ func TestFreeFromEveryHolding(t *testing.T) {
 	}{
 		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding on Let's Encrypt production, the newest on staging: free 90 days and eight hours after the earlier one ended.
 		{"earlier production, newest staging", []Span{
-			{[]string{leAccount}, d2026, d2026 + 50*dy},
-			{[]string{stagingAccount}, d2026 + 50*dy, d2026 + 60*dy},
+			{[]Issuer{prod}, d2026, d2026 + 50*dy},
+			{[]Issuer{stg}, d2026 + 50*dy, d2026 + 60*dy},
 		}, d2026 + 50*dy + R + 90*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): an earlier holding whose certificates are long expired costs nothing.
 		{"earlier production long expired", []Span{
-			{[]string{leAccount}, d2026 - 400*dy, d2026 - 300*dy},
-			{[]string{stagingAccount}, d2026 + 50*dy, d2026 + 60*dy},
+			{[]Issuer{prod}, d2026 - 400*dy, d2026 - 300*dy},
+			{[]Issuer{stg}, d2026 + 50*dy, d2026 + 60*dy},
 		}, at},
 		// Proves SPEC §5 ("Proposed for phase P"): over three holdings of mixed authorities the latest bound wins, the newest counted to the release.
 		{"three mixed", []Span{
-			{[]string{otherAccount}, d2026 - 30*dy, d2026 - 20*dy},
-			{[]string{leAccount}, d2026 - 20*dy, d2026 + 90*dy},
-			{[]string{stagingAccount}, d2026 + 90*dy, d2026 + 95*dy},
+			{[]Issuer{oth}, d2026 - 30*dy, d2026 - 20*dy},
+			{[]Issuer{prod}, d2026 - 20*dy, d2026 + 90*dy},
+			{[]Issuer{stg}, d2026 + 90*dy, d2026 + 95*dy},
 		}, d2026 - 20*dy + R + 398*dy},
 		{"three mixed, newest production", []Span{
-			{[]string{stagingAccount}, d2026 - 30*dy, d2026 - 20*dy},
-			{[]string{otherAccount}, d2026 + dy, d2026 + 10*dy},
-			{[]string{leAccount}, d2026 + 90*dy, d2026 + 95*dy},
+			{[]Issuer{stg}, d2026 - 30*dy, d2026 - 20*dy},
+			{[]Issuer{oth}, d2026 + dy, d2026 + 10*dy},
+			{[]Issuer{prod}, d2026 + 90*dy, d2026 + 95*dy},
 		}, d2026 + 10*dy + R + 200*dy},
 		// Proves SPEC §5 ("Proposed for phase P"): no holding ends later than the release.
-		{"an end after the release", []Span{{[]string{leAccount}, d2026, at + 50*dy}}, at + R + 90*dy},
+		{"an end after the release", []Span{{[]Issuer{prod}, d2026, at + 50*dy}}, at + R + 90*dy},
 		{"no holdings", nil, at + R + 200*dy},
 	} {
 		if got := FreeFrom(c.spans, at); got != c.want {
@@ -120,7 +134,7 @@ func heldReg(t *testing.T, account string) *Registry {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	p := newPair(t)
-	p.Account = account
+	p.Authority, p.Account = letsEncryptAuthority, account
 	if err := r.AddBlueAt("blue1", "red1", p, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +152,53 @@ func heldReg(t *testing.T, account string) *Registry {
 }
 
 const heldName = "n.example.test"
+
+// Proves SPEC §5 ("Proposed for phase P"): a holding is classed by the authority the admin published in its CAA record and its account together: a Let's Encrypt account under another authority, or a machine that is gone, has the Baseline Requirements' bound.
+func TestReleaseClassedByAuthority(t *testing.T) {
+	const at = d2026 + 86400
+	// The holdings began in 1970: a certificate another authority issued
+	// the moment before 2026-03-15 may last 398 days.
+	br := FreeFrom([]Span{{Issuers: []Issuer{{}}, From: 100, To: at}}, at)
+	for _, c := range []struct {
+		name, authority, account string
+		gone                     bool
+		want                     int64
+	}{
+		{"staging account, Let's Encrypt", "letsencrypt.org", stagingAccount, false, at},
+		{"production account, Let's Encrypt", "letsencrypt.org", leAccount, false, at + CAAReuse + 90*86400},
+		// The review's first scenario: a staging account under an authority that may not enforce accounturi.
+		{"staging account, another authority", "ca.example.test", stagingAccount, false, br},
+		// The review's second: a production account under another authority.
+		{"production account, another authority", "ca.example.test", leAccount, false, br},
+		{"another account, Let's Encrypt", "letsencrypt.org", otherAccount, false, br},
+		{"staging account, machine gone", "letsencrypt.org", stagingAccount, true, br},
+	} {
+		r := newReg(t)
+		addRed(t, r, "red1", "example.test")
+		p := newPair(t)
+		p.Authority, p.Account = c.authority, c.account
+		if err := r.AddBlueAt("blue1", "red1", p, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.AddName(heldName, "blue1", grant.AccessOpen, 80, 100); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ActivateName(heldName, 100); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RemoveName(heldName, 200); err != nil {
+			t.Fatal(err)
+		}
+		if c.gone {
+			if err := r.RemoveBlue("blue1", 300); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if f, err := r.Release(heldName, false, at); err != nil || f.FreeAt != c.want {
+			t.Errorf("%s: %+v %v, want %d", c.name, f, err, c.want)
+		}
+	}
+}
 
 // Proves SPEC §5 ("Proposed for phase P"): a name is held back from a machine key at a time when a hold-back exists, its key is not that one, and it is not released or not free yet.
 func TestHeldBackFromAt(t *testing.T) {
@@ -237,7 +298,7 @@ func TestRelease(t *testing.T) {
 	if err != nil || h.Blue != "blue2" || h.From != at+30 {
 		t.Fatalf("%+v %v", h, err)
 	}
-	if f, err := r.Release(heldName, false, at+60); err != nil || f.FreeAt != FreeFrom([]Span{{[]string{b2.Pair.Account}, at + 30, at + 60}}, at+60) {
+	if f, err := r.Release(heldName, false, at+60); err != nil || f.FreeAt != FreeFrom([]Span{{[]Issuer{{b2.Pair.Authority, b2.Pair.Account}}, at + 30, at + 60}}, at+60) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if _, err := r.LastHolding("none.example.test"); !errors.Is(err, ErrNotFound) {
@@ -252,7 +313,7 @@ func TestReleaseWildcardAccounts(t *testing.T) {
 		r := newReg(t)
 		addRed(t, r, "red1", "example.test")
 		p := newPair(t)
-		p.Account = first
+		p.Authority, p.Account = letsEncryptAuthority, first
 		if err := r.AddBlueAt("blue1", "red1", p, 1); err != nil {
 			t.Fatal(err)
 		}
@@ -275,7 +336,7 @@ func TestReleaseWildcardAccounts(t *testing.T) {
 	le := int64(at + CAAReuse + 90*86400)
 	// The holding began in 1970: a certificate issued the moment before
 	// 2026-03-15 may last 398 days.
-	br := int64(d2026 - 1 + 398*86400)
+	br := FreeFrom([]Span{{Issuers: []Issuer{{}}, From: 100, To: at}}, at)
 	// The wildcard's row holds the second account (production); the
 	// machine's first is staging: production wins.
 	r := setup(stagingAccount, leAccount)
@@ -315,13 +376,13 @@ func TestReleaseWildcardAccounts(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5 ("Proposed for phase P"): release waits for every holding of the name: a machine re-paired from production to staging waits for the production holding's certificates.
+// Proves SPEC §5 ("Proposed for phase P"): release waits for every holding of the name: a machine re-paired from production to staging waits for the earlier holding's certificates, and since the earlier holding's machine key is no longer any machine's, its authority is unknown: the Baseline Requirements' bound.
 func TestReleaseCoversEarlierHoldings(t *testing.T) {
 	const at = d2026 + 86400
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	p := newPair(t)
-	p.Account = leAccount
+	p.Authority, p.Account = letsEncryptAuthority, leAccount
 	if err := r.AddBlueAt("blue1", "red1", p, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -332,14 +393,14 @@ func TestReleaseCoversEarlierHoldings(t *testing.T) {
 		t.Fatal(err)
 	}
 	np := newPair(t)
-	np.Account = stagingAccount
+	np.Authority, np.Account = letsEncryptAuthority, stagingAccount
 	if err := r.RePair("blue1", np, at-500); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(heldName, at-100); err != nil {
 		t.Fatal(err)
 	}
-	want := int64(at - 500 + CAAReuse + 90*86400)
+	want := int64(at - 500 + CAAReuse + 200*86400)
 	if f, err := r.Release(heldName, false, at); err != nil || f.FreeAt != want || f.CertsUntil != want {
 		t.Fatalf("%+v %v, want %d", f, err, want)
 	}

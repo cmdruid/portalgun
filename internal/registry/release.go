@@ -27,7 +27,7 @@ const day = 86400
 // production issues on any profile it offers, in seconds: 90 days.
 const letsEncryptMaxLifetime = 90 * day
 
-// authorityKind is how FreeFrom treats an account's authority.
+// authorityKind is how FreeFrom treats a holding's issuer.
 type authorityKind int
 
 const (
@@ -39,9 +39,14 @@ const (
 	authorityLetsEncrypt
 )
 
-// authorityHosts is the build's table of the authority hosts FreeFrom knows,
-// one row per host. A host not in it is authorityOther.
-var authorityHosts = []struct {
+// letsEncryptAuthority is Let's Encrypt's own name for itself in CAA
+// records, the authority both its directories answer to.
+const letsEncryptAuthority = "letsencrypt.org"
+
+// letsEncryptHosts is the build's table of Let's Encrypt's account hosts,
+// one row per directory. An issuer is of a row's kind only when its
+// authority is letsEncryptAuthority as well.
+var letsEncryptHosts = []struct {
 	host string
 	kind authorityKind
 }{
@@ -49,16 +54,36 @@ var authorityHosts = []struct {
 	{"acme-v02.api.letsencrypt.org", authorityLetsEncrypt},
 }
 
-// authorityOf classifies an account address by its host: an https address
-// with no user, no port and a host exactly as authorityHosts spells it is
-// of that host's kind; anything else, an empty or unreadable
-// address among them, is authorityOther.
-func authorityOf(account string) authorityKind {
-	u, err := url.Parse(account)
+// Issuer is the authority and the account a holding's CAA record named,
+// as the admin published it: "<Authority>; accounturi=<Account>". An empty
+// Authority is one no longer known.
+type Issuer struct {
+	Authority, Account string
+}
+
+// kindOf classes an issuer by the authority the record named and its
+// account together. It is Let's Encrypt production or staging only when the
+// authority is exactly letsEncryptAuthority and the account is an https
+// address with no user and no port whose host is exactly that directory's,
+// as letsEncryptHosts spells it; anything else, another authority, an
+// unknown one, or a mismatch between the two, is authorityOther.
+//
+// Why a staging holding costs no wait: its record names only
+// letsencrypt.org, so every other authority must refuse (RFC 8659); Let's
+// Encrypt production enforces accounturi (RFC 8657), and no production
+// account has a staging address, so it refuses too. Only the staging
+// directory can issue under that record, and its certificates chain to no
+// root a browser trusts. That Let's Encrypt enforces accounturi is its
+// policy, which the admin does not check (SPEC §8).
+func kindOf(is Issuer) authorityKind {
+	if is.Authority != letsEncryptAuthority {
+		return authorityOther
+	}
+	u, err := url.Parse(is.Account)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" {
 		return authorityOther
 	}
-	for _, h := range authorityHosts {
+	for _, h := range letsEncryptHosts {
 		if u.Host == h.host {
 			return h.kind
 		}
@@ -104,11 +129,11 @@ func brLatestEnd(from, to int64) int64 {
 	return end
 }
 
-// Span is one holding of a name as FreeFrom reads it: the accounts that
+// Span is one holding of a name as FreeFrom reads it: the issuers that
 // could have had certificates issued for the name during it, when it began,
 // and when it ended (the newest, still counted as open, ends at the release).
 type Span struct {
-	Accounts []string
+	Issuers  []Issuer
 	From, To int64
 }
 
@@ -118,24 +143,25 @@ type Span struct {
 // account's authority could have issued for the name from the holding's
 // start until CAAReuse after its end, an authority being allowed to rely on
 // a CAA lookup that old; no holding's end counts as later than at, the
-// admin's own lookup. A staging account gives at; a Let's Encrypt
-// production one that end plus 90 days; any other, an empty one included,
-// the Baseline Requirements' bound by issuance date. A holding with no
-// accounts counts as one unknown account, and no holdings as one unknown
-// holding from at. A holding whose bound is past costs nothing. It is pure.
+// admin's own lookup. A Let's Encrypt staging issuer (kindOf) gives at; a
+// Let's Encrypt production one that end plus 90 days; any other, an unknown
+// one included, the Baseline Requirements' bound by issuance date. A
+// holding with no issuers counts as one unknown issuer, and no holdings as
+// one unknown holding from at. A holding whose bound is past costs nothing.
+// It is pure.
 func FreeFrom(spans []Span, at int64) int64 {
 	if len(spans) == 0 {
 		spans = []Span{{From: at, To: at}}
 	}
 	free := at
 	for _, sp := range spans {
-		accounts := sp.Accounts
-		if len(accounts) == 0 {
-			accounts = []string{""}
+		issuers := sp.Issuers
+		if len(issuers) == 0 {
+			issuers = []Issuer{{}}
 		}
 		last := min(sp.To, at) + CAAReuse
-		for _, a := range accounts {
-			switch authorityOf(a) {
+		for _, is := range issuers {
+			switch kindOf(is) {
 			case authorityStaging:
 			case authorityLetsEncrypt:
 				free = max(free, last+letsEncryptMaxLifetime)
@@ -213,10 +239,15 @@ func (t *tx) lastHolding(name string) (Holding, error) {
 
 // releaseSpans are the holdings whose certificates bound a release of name
 // at time at (P-A4): every history row of the name, the newest ending at
-// at. Each has its row's account and, for a wildcard, the accounts of the
-// row's machine, found by its machine key, while it exists; for a wildcard
-// whose machine is gone, an unknown account, because its second account is
-// no longer known.
+// at. Each has its row's account as an issuer, with the authority the
+// admin published beside it. history does not hold that authority, so it is
+// found from the row's machine, by its machine key: the authority paired
+// with that account, while the machine exists and was added no later than
+// the row began. A machine that is gone, was added again since, or no
+// longer has that account leaves the authority unknown, which FreeFrom
+// bounds by the Baseline Requirements. A wildcard also has the issuers of
+// its machine's two pairs while it is known that way, and an unknown issuer
+// otherwise, because its second account is no longer known.
 func (t *tx) releaseSpans(name string, at int64) ([]Span, error) {
 	type row struct {
 		key, account string
@@ -242,21 +273,32 @@ func (t *tx) releaseSpans(name string, at int64) ([]Span, error) {
 	}
 	var out []Span
 	for i, r := range rows {
-		sp := Span{Accounts: []string{r.account}, From: r.from, To: at}
+		sp := Span{From: r.from, To: at}
 		if i < len(rows)-1 && r.to.Valid {
 			sp.To = r.to.Int64
 		}
+		b, err := scanBlue(t.row(`SELECT `+blueSel+` FROM blue WHERE portal_key = ?`, r.key))
+		known := err == nil && b.Added <= r.from
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		row := Issuer{Account: r.account}
+		switch {
+		case !known:
+		case r.account == b.Pair.Account:
+			row.Authority = b.Pair.Authority
+		case b.OwnAuthority() && r.account == b.WildcardAccount:
+			row.Authority = b.WildcardAuthority
+		}
+		sp.Issuers = []Issuer{row}
 		if strings.HasPrefix(name, "*.") {
-			b, err := scanBlue(t.row(`SELECT `+blueSel+` FROM blue WHERE portal_key = ?`, r.key))
 			switch {
-			case errors.Is(err, sql.ErrNoRows):
-				sp.Accounts = append(sp.Accounts, "")
-			case err != nil:
-				return nil, err
+			case !known:
+				sp.Issuers = append(sp.Issuers, Issuer{})
 			default:
-				sp.Accounts = append(sp.Accounts, b.Pair.Account)
-				if b.WildcardAccount != "" {
-					sp.Accounts = append(sp.Accounts, b.WildcardAccount)
+				sp.Issuers = append(sp.Issuers, Issuer{b.Pair.Authority, b.Pair.Account})
+				if b.OwnAuthority() {
+					sp.Issuers = append(sp.Issuers, Issuer{b.WildcardAuthority, b.WildcardAccount})
 				}
 			}
 		}
