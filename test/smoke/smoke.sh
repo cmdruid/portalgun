@@ -106,8 +106,12 @@ while True:
     print(p)
     break')
 mkdir "$WORK/standin-dir"
+# Red's DNS listener, which answers the wildcard portal's challenge name.
+DNS_PORT=$(freeport)
+WILD_BASE=sites.example.test
 step "stand-in"
-background standin.log "$BIN/standin" --dir "$WORK/standin-dir" --tls-port "$TLS_PORT"
+background standin.log "$BIN/standin" --dir "$WORK/standin-dir" --tls-port "$TLS_PORT" \
+	--forward-txt "_acme-challenge.$WILD_BASE=127.0.0.1:$DNS_PORT"
 for _ in $(seq 1 60); do
 	[ -f "$WORK/standin-dir/ready.env" ] && break
 	kill -0 "${PIDS[0]}" 2>/dev/null || { echo "smoke: the stand-in exited" >&2; exit 1; }
@@ -158,6 +162,29 @@ PY
 : >"$WORK/service.heard"
 background service.log python3 -I "$WORK/service.py" "$SERVICE_PORT" "$WORK/www" "$WORK/service.heard"
 
+# The service behind the wildcard portal: it routes by Host, so it answers
+# with the Host it was asked.
+SITES_PORT=$(freeport)
+cat >"$WORK/sites.py" <<'PY'
+import http.server, sys
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = ("site %s\n" % self.headers.get("Host", "-")).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+PY
+background sites.log python3 -I "$WORK/sites.py" "$SITES_PORT"
+
 # What the operator's commands below use. On real machines these name the
 # real SSH program, a public resolver, the authority's staging directory
 # and the public host's real address.
@@ -196,7 +223,8 @@ TUNNEL_KEY=$("$BIN/portal-red" init --zone "$ZONE" --admin-key "$ADMIN_KEY" --st
 ok "portal-red init printed the tunnel key"
 
 step "portal-red run"
-background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN" --listen-http ""
+background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN" --listen-http "" \
+	--listen-dns "127.0.0.1:$DNS_PORT"
 ok "portal-red is running"
 
 step "gateway add --prepared"
@@ -221,14 +249,17 @@ INVITE=$(portalgun gateway show red1)
 ok "portalgun gateway show printed an invite"
 
 step "portal-blue setup"
-PAIR=$("$BIN/portal-blue" setup "$INVITE" --agree-tos --state "$WORK/blue-state" \
+# The service is on a port, so this machine is set up with --allow-ports: a
+# machine takes sockets only by default.
+PAIR=$("$BIN/portal-blue" setup "$INVITE" --agree-tos --allow-ports --state "$WORK/blue-state" \
 	--authority "$AUTHORITY" --authority-roots "$AUTHORITY_ROOTS")
 [ -n "$PAIR" ]
-ok "portal-blue setup printed a pairing string"
+ok "portal-blue setup --allow-ports printed a pairing string"
 
 step "machine add"
+# The pairing string is pasted on standard input, never on the command line.
 printf '%s\n' "$PAIR" | portalgun machine add private --gateway red1 >/dev/null
-ok "portalgun machine add"
+ok "portalgun machine add took the pairing string on standard input"
 
 step "portal-blue run"
 background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --dial "$RED_LISTEN"
@@ -517,6 +548,71 @@ step "push"
 out=$(portalgun push)
 printf '%s\n' "$out" | grep -q accepted
 ok "portalgun push exits 0 and says accepted"
+
+step "a machine that takes sockets only"
+JAIL_PAIR=$("$BIN/portal-blue" setup "$INVITE" --agree-tos --state "$WORK/jail-state" \
+	--authority "$AUTHORITY" --authority-roots "$AUTHORITY_ROOTS")
+printf '%s\n' "$JAIL_PAIR" | portalgun machine add jail --gateway red1 >/dev/null
+out=$(portalgun machine list)
+printf '%s\n' "$out" | grep -q "^private	.*	ports\$" || { printf '%s\n' "$out" >&2; false; }
+printf '%s\n' "$out" | grep -q "^jail	.*	sockets-only\$" || { printf '%s\n' "$out" >&2; false; }
+rc=0
+out=$(portalgun open jail 8080 --open --name jailed 2>&1) || rc=$?
+[ "$rc" -eq 1 ]
+[ "$out" = "portalgun: refused: this machine takes sockets only; it was set up without --allow-ports" ]
+ok "machine list shows ports and sockets-only; open to a port on a machine that takes sockets only is refused"
+
+step "a wildcard portal"
+out=$(portalgun open private "$SITES_PORT" --open --wildcard sites)
+caa=$(printf '%s\n' "$out" | sed -n "s/^$WILD_BASE\\. CAA 0 issue \"\\(.*\\)\"\$/\\1/p" | head -n 1)
+[ -n "$caa" ]
+printf '%s\n' "$out" | grep -qxF "_acme-challenge.$WILD_BASE. NS tunnel.$ZONE."
+printf '%s\n' "$out" | grep -qxF "Next: portalgun verify '*.$WILD_BASE'"
+printf '%s %s\n' "$WILD_BASE" "$caa" >>"$RECORDS"
+portalgun verify "*.$WILD_BASE" >/dev/null
+portalgun list | grep -q "^\\*\\.$WILD_BASE private port:$SITES_PORT open - - active - keys 0 links 0\$"
+sitefetch() { # NAME: the body
+	curl --silent --fail --max-time 5 --cacert "$AUTHORITY_ISSUER_ROOT" \
+		--connect-to "$1:443:127.0.0.1:$TLS_PORT" "https://$1/"
+}
+wildserved=no
+for _ in $(seq 1 90); do
+	if [ "$(sitefetch "alpha.$WILD_BASE" 2>/dev/null)" = "site alpha.$WILD_BASE" ]; then
+		wildserved=yes
+		break
+	fi
+	sleep 1
+done
+[ "$wildserved" = yes ]
+# Any name one label under it, one nobody registered too, reaches the one
+# service with its own Host; the label itself and deeper names do not.
+for site in "beta.$WILD_BASE" "made-up-$RANDOM.$WILD_BASE"; do
+	[ "$(sitefetch "$site")" = "site $site" ]
+done
+if sitefetch "$WILD_BASE" >/dev/null 2>&1 || sitefetch "a.b.$WILD_BASE" >/dev/null 2>&1; then
+	echo "smoke: the label itself or a deeper name was served" >&2
+	false
+fi
+shown=no
+for _ in $(seq 1 60); do
+	if portalgun status | grep -qF "serves *.$WILD_BASE: open, port $SITES_PORT"; then
+		shown=yes
+		break
+	fi
+	sleep 1
+done
+[ "$shown" = yes ] || { portalgun status >&2; false; }
+portalgun close "*.$WILD_BASE" >/dev/null
+gone=no
+for _ in $(seq 1 20); do
+	if ! sitefetch "alpha.$WILD_BASE" >/dev/null 2>&1; then
+		gone=yes
+		break
+	fi
+	sleep 1
+done
+[ "$gone" = yes ]
+ok "open --wildcard sites: verified, every name one label under it reaches the service with its Host, status and list show it, close ends it"
 
 step "a socket of portal-blue's own account"
 # One account runs everything here, so a socket made here is portal-blue's

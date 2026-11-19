@@ -206,6 +206,10 @@ type worldOptions struct {
 	// with its fixed names: instead of the link name and the sibling of the
 	// gate's own world, the names of the wildcard world.
 	wildcard bool
+	// wildPortal adds, beside the gate's own names, the wildcard portal
+	// *.sites.example.test (open --wildcard sites), whose one service
+	// answers each name by its Host ("Proposed for phase P").
+	wildPortal bool
 }
 
 // startWorldWith is startWorld with the names' services chosen.
@@ -261,15 +265,21 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	// red's DNS listener and the resolver's forwarding of the wildcard's
 	// challenge name to it, as the end-to-end tests do.
 	redArgs := []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""}
-	if o.wildcard {
-		linkName = wildLink
+	if o.wildcard || o.wildPortal {
+		if o.wildcard {
+			linkName = wildLink
+		}
 		dnsPort, err := testutil.QuietPort()
 		if err != nil {
 			t.Fatal(err)
 		}
 		dnsAddr := fmt.Sprintf("127.0.0.1:%d", dnsPort)
 		redArgs = append(redArgs, "--listen-dns", dnsAddr)
-		t.Cleanup(resolver.ForwardTXT("_acme-challenge."+wildBase, dnsAddr))
+		base := wildBase
+		if o.wildPortal {
+			base = sitesBase
+		}
+		t.Cleanup(resolver.ForwardTXT("_acme-challenge."+base, dnsAddr))
 	}
 
 	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
@@ -318,7 +328,9 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		t.Fatal(err)
 	}
 	var bout bytes.Buffer
-	code = bluecmd.MainOptions(ctx, opts, []string{"setup", invite, "--agree-tos", "--state", blueState,
+	// The services here are on ports: one account runs everything, so a socket
+	// of the test's would be blue's own, which blue refuses (phase P, D-1).
+	code = bluecmd.MainOptions(ctx, opts, []string{"setup", invite, "--agree-tos", "--allow-ports", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")},
 		strings.NewReader(""), &bout, &bout)
@@ -371,6 +383,9 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	} else {
 		addName(linkGateName, "--restricted")
 		addName(siblingName, "--open")
+	}
+	if o.wildPortal {
+		addWildPortal(t, w, must, dns)
 	}
 
 	roots, err := authority.IssuerRoots()
@@ -434,6 +449,11 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 		return w
 	}
 	served(siblingName, o.ready, 200)
+	if o.wildPortal {
+		for _, n := range []string{sitesAlpha, sitesBeta} {
+			served(n, "/id", 200)
+		}
+	}
 	// A link name answers 401 to a request without a session; the service
 	// hears nothing of it.
 	served(linkGateName, "/", 401)

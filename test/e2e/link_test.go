@@ -149,7 +149,9 @@ func TestLinkEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--state", blueState,
+	// The services here are on ports: one account runs everything, so a socket
+	// of the test's would be blue's own, which blue refuses (phase P, D-1).
+	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--allow-ports", "--state", blueState,
 		"--authority", authority.DirectoryURL,
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {

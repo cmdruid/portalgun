@@ -43,6 +43,10 @@ func main() {
 func run() error {
 	dir := flag.String("dir", "", "work directory")
 	tlsPort := flag.Int("tls-port", 0, "port the authority connects to when it validates")
+	// A wildcard's challenge name, delegated to the tunnel name, is answered
+	// by red's DNS listener: the authority's resolver puts its TXT questions
+	// there, as the delegation would.
+	forward := flag.String("forward-txt", "", "<challenge name>=<address of red's DNS listener>")
 	flag.Parse()
 	if *dir == "" || *tlsPort == 0 {
 		return fmt.Errorf("--dir and --tls-port are required")
@@ -59,6 +63,13 @@ func run() error {
 		return err
 	}
 	defer resolver.Stop()
+	if *forward != "" {
+		name, addr, ok := strings.Cut(*forward, "=")
+		if !ok {
+			return fmt.Errorf("--forward-txt is <name>=<address>")
+		}
+		defer resolver.ForwardTXT(name, addr)()
+	}
 	authority, err := testutil.StartPebble(testutil.PebbleOptions{WorkDir: *dir, TLSPort: *tlsPort, DNSAddr: resolver.Addr})
 	if err != nil {
 		return err

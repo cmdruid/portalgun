@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
 // server is one call of Serve: the connections it accepted live under its
@@ -305,6 +306,18 @@ func (srv *server) runBrowser(conn net.Conn, h hello, pl *place, client netip.Ad
 	ocancel()
 	if err != nil {
 		c.close()
+		if errors.Is(err, tunnel.ErrMemory) {
+			// No room for the stream's receive window, in the machine's
+			// budget or the process's (P-C15): refused as a busy machine
+			// is, its line gated as a flood of them would repeat it.
+			s.mu.Lock()
+			due, unlogged := pt.memoryLog.due(s.cfg.Clock.Elapsed())
+			s.mu.Unlock()
+			if due {
+				s.log.Info("connection refused: limit reached", "limit", limitPortal, "name", name.String(), "portal", pt.name, "client", logClient, "not_logged", unlogged)
+			}
+			return
+		}
 		if late {
 			s.log.Info("connection closed: the machine did not take its stream in time", "name", name.String(), "portal", pt.name, "client", logClient)
 		} else {

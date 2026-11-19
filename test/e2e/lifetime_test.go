@@ -388,6 +388,8 @@ func TestHostileRedCannotSwitchPortalOff(t *testing.T) {
 	b, err := blue.New(blue.Config{
 		State: dir, TunnelAddr: ln.Addr().String(), TunnelName: mustName(t, tunnelName), AdminKey: signer.Public(),
 		Authority: blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+		// The services are on ports, as the world's are (phase P, D-1).
+		AllowPorts: true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			dialsMu.Lock()
 			dials = append(dials, time.Now())
