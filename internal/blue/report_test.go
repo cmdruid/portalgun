@@ -138,8 +138,11 @@ func TestReportFollowsChanges(t *testing.T) {
 	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
 	f.waitServing("app.example.test")
 	s := f.blue.Status()
-	r := f.waitReport("a report with the grant", func(r *grant.Report) bool {
-		return r.Grant != nil && r.Grant.Serial == f.serial && len(r.Certificates) == 1
+	// A report made after the grant was accepted but before the name's
+	// certificate was stored lists the name with no expiry yet; the one
+	// awaited is the first made after the certificate.
+	r := f.waitReport("a report with the grant and the certificate", func(r *grant.Report) bool {
+		return r.Grant != nil && r.Grant.Serial == f.serial && len(r.Certificates) == 1 && r.Certificates[0].NotAfter != 0
 	})
 	if r.Grant.Hash != s.Grant.Hash {
 		t.Fatal("the report's grant hash is not the one blue remembers")
