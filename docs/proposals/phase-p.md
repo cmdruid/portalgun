@@ -762,7 +762,7 @@ into exactly the ranges the confinement closes.
   which makes `internal/sockpath`'s owner judgement meaningless.
   `PrivateNetwork` is out: blue needs the gateway.
 - **D-9 (the socket directory, stable across restarts).**
-  `install-blue.sh --socket-dir /run/router` writes `socket-dir.conf` with
+  `install-blue.sh --socket-dir /run/router` writes `sockets.conf` with
   `BindReadOnlyPaths=/run/router`, once per directory. **Rule: a bound
   directory must be the same directory for blue's whole run.** The bind
   pins the directory's inode at blue's start; a service with
@@ -1100,3 +1100,9 @@ section of this document says otherwise, this section stands.
   account's host.
 - Stage (i)'s security review: every holding's window ends at the release,
   not at its own close.
+
+## What building it changed
+
+- D-9's drop-in is `sockets.conf`, one file for all the `--socket-dir`
+  flags of an install (given, they replace its list), not one
+  `socket-dir.conf` for each directory.

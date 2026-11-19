@@ -1362,6 +1362,8 @@ does expensive work for an unknown host pays for it.
 
 ### A local account on the private machine
 
+Blue's unit shows blue an empty `/run` but for the socket directories the
+operator bound (§15, "Blue's unit"), and no other process (`ProtectProc=invisible`).
 What it can do is in the table. It cannot swap a socket's path under blue
 (the walk and the connection by descriptor, §6), and what it can do on a
 port is accepted below (§6, "Ports").
@@ -1507,8 +1509,10 @@ one 256 KiB window for one-byte frames (6,912 kB live heap; the comment in
 64); frames of a few kB and up cost at most about twice, honest frames
 about once. At 128 MiB a machine that is several GiB, so it is bounded
 only by the gateway service's memory: the cap proposal 4 gives
-`portal-red.service` (`MemoryMax=1G`) is not in its unit on this branch,
-so today only by the host's. Reaching either takes the whole gateway down.
+`portal-red.service` (`MemoryMax=1G`, with `Restart=always` and
+`RestartSec=5`), so an out-of-memory kill takes the whole gateway down
+for about five seconds, and machines reconnect. Red's process-wide window
+budget (§11) bounds the windows, not the heap.
 Whether to detect such a machine, bound frames, or accept it is the
 owner's to decide.
 
@@ -2526,11 +2530,16 @@ receive windows per machine (the table above;
 `tunnel.Config.WindowMemory`). `internal/tunnel` also has a budget
 shared by every tunnel of one process, 512 MiB
 (`tunnel.ProcessWindowMemory`, 2,000 connections at 256 KiB),
-but red does not yet give its tunnels one (`Config.Memory` is nil), so in
-this version only the per-machine budget is in force. A stream refused
-for its window closes the browser's connection, logged as "connection
-refused: no stream to the machine"; it is not counted as the machine's
-connection limit. The budget counts window bytes, not heap bytes: §8,
+and red gives all its tunnels that one budget, made once for the process
+(`internal/redcmd/redcmd.go`), so both budgets are in force. A stream
+refused for its window (`tunnel.ErrMemory`) closes the browser's
+connection and is logged as a busy machine is, "connection refused: limit
+reached" with `limit=portal`, through a gate of its own for each machine
+(at most once a minute, with `not_logged` counting the lines left out);
+it is not counted as the machine's connection limit. Red's stranger line,
+"tunnel refused" for a key that is in no grant, is gated the same way: at
+most once a minute in all, with `not_logged`. The 512th stream of one
+machine is tested at the gateway (`internal/red/memory_test.go`). The budget counts window bytes, not heap bytes: §8,
 "Open, for the owner".
 
 **Decided (2026-11-12): a full house.** A connection is *waiting* until
@@ -2773,15 +2782,12 @@ and, once by the owner, Safari.
     local.
   No format changes; spikes S-A, S-C, S-D and S-E come first.
 - **Blue's unit, the non-network layer of stage (ii)** (proposal 4, D-7
-  to D-9), decided and being integrated: one confined unit and a drop-in
-  for `--allow-ports`; `ProtectProc=invisible`, `ProcSubset=pid`,
-  `TemporaryFileSystem=/run:ro` with each socket directory bound
-  read-only, `InaccessiblePaths=` for D-Bus and the admin directory, the
-  system-call filter's exclusions, task and descriptor limits, private
-  IPC and keyrings; not `PrivateUsers=yes`, which would make the socket
-  walk's owners meaningless; `install-blue.sh --socket-dir` refusing a
-  directory a unit makes again at each start; and `MemoryMax=1G` on
-  `portal-red.service`. The units on this branch do not have them yet.
+  to D-9) is built: `deploy/portal-blue.service` is the one confined
+  unit (§15), with the drop-ins `sockets.conf` and `allow-ports.conf`.
+  What is not built is the network layer above (stage (iii)); until then
+  the unit binds the resolver's files (`stub-resolv.conf`,
+  `resolv.conf` and the like, read-only, those that exist), which go with
+  blue's resolving in `run`.
 - **Keys or links on a wildcard portal**, routes on one, names deeper than
   one label, a certificate for each name under it, `X-Forwarded-Host`, a
   higher per-name limit for its label, its label on the Public Suffix
@@ -2922,6 +2928,35 @@ socket and its directory's search bit to `portal-blue`.
   /usr/local/sbin/portalgun-notify` hourly.
 - Blue's unit runs `portal-blue run` with no `--alarm`; an operator who
   wants blue's alarms beyond its log adds one.
+
+**Blue's unit** (`deploy/portal-blue.service`, systemd 252 and later) is
+the one unit a machine runs under, and it is the confined one. Its
+directive groups: the account `portal-blue`, with `StateDirectory=` mode
+0700 and `UMask=0077`; `Restart=always`, `RestartSec=2`; resources
+(`MemoryMax=1G`, `TasksMax=256`, `LimitNOFILE=8192`); no privilege
+(`CapabilityBoundingSet=` and `AmbientCapabilities=` empty,
+`NoNewPrivileges`, `RestrictSUIDSGID`, `LockPersonality`,
+`MemoryDenyWriteExecute`, `RestrictRealtime`, `RestrictNamespaces`,
+`KeyringMode=private`); the system-call filter (`@system-service` less
+`@privileged @resources @mount @debug @obsolete @keyring @memlock
+@setuid @aio @timer @cpu-emulation`, a refused call failing with `EPERM`,
+native architecture only) and `RestrictAddressFamilies=AF_INET AF_INET6
+AF_UNIX`; the files (`ProtectSystem=strict`, `ProtectHome=yes`,
+`PrivateTmp=yes`, `TemporaryFileSystem=/run:ro`, the resolver's files
+bound read-only until stage (iii), `InaccessiblePaths=` for D-Bus and the
+admin's directories, `ProtectProc=invisible`, `ProcSubset=pid`); devices
+and the kernel (`PrivateDevices`, `DevicePolicy=closed`, `PrivateIPC`,
+`RemoveIPC`, the `ProtectKernel*`, `ProtectControlGroups`,
+`ProtectClock`, `ProtectHostname`). Not set, on purpose: `PrivateUsers=`,
+`PrivateNetwork=`, and until stage (iii) `IPAddressDeny=` and
+`SocketBindDeny=`. Two drop-ins loosen it, in
+`/etc/systemd/system/portal-blue.service.d/`: `sockets.conf`, written by
+`install-blue.sh --socket-dir <dir>` (one flag for each directory blue may
+reach; `BindReadOnlyPaths=` for each, and `After=` for a service that
+makes one; given, the flags replace the file's list), and
+`allow-ports.conf` for a machine set up with `--allow-ports`. The gateway's
+unit (`portal-red.service`) has `MemoryMax=1G`, `TasksMax=256`,
+`LimitNOFILE=8192`, `Restart=always` and `RestartSec=5`.
 
 **Upgrading. There is no upgrade path between versions** (**Decided
 2026-11-18**: "Don't worry about setting up the machines from scratch.
