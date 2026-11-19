@@ -1129,3 +1129,6 @@ section of this document says otherwise, this section stands.
 - D-9's drop-in is `sockets.conf`, one file for all the `--socket-dir`
   flags of an install (given, they replace its list), not a file for each
   directory.
+- P-C15b (2026-11-19). Raising `MemoryMax` to 2 GB for tiny frames' worst case was refused by the owner: "2GB seems excessive. We shouldn't hog memory from the system because of the potential for a 'worst case' attack, that is a silly approach to cyber defense. I think this can be handled in a much better way. Please investigate further."
+  Built instead: each end's budget counts what its streams hold beyond their windows (buffer rounding, bookkeeping, bytes of ended streams), at most an eighth more, resetting the streams that hold most; reset streams let go of their buffers; writes go in pieces that waste at most an eighth.
+  Bounds, `MemoryMax=1G` unchanged: 144.25 MiB a machine and 576 MiB + 512 KiB a tunnel at red, 330.25 MiB at blue (SPEC §8, "Tiny frames"; §11, "Unread frames").

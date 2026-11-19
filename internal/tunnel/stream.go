@@ -26,12 +26,15 @@ const (
 //
 // The rule, for a browser stream, in rounds of gather that start with the
 // first write after the last round: a write goes out at once, as one frame
-// or more, when it is of coalesceSize bytes or more, or when nothing is kept
-// and fewer than coalesceBurst small writes went out at once in this round
-// (an interactive exchange, a write now and then, is not delayed).
+// or more, when it is of coalesceSize bytes or more (but for a last piece of
+// pieceMin bytes or less, a small write: writeLarge), or when nothing is
+// kept and fewer than coalesceBurst small writes went out at once in this
+// round (an interactive exchange, a write now and then, is not delayed).
 // Otherwise it is kept, and what is kept goes out together at the end of the
-// round, or as soon as it reaches coalesceSize. So a stream sends at most
-// coalesceBurst + 1 frames of less than coalesceSize bytes in each gather,
+// round, or as soon as it reaches coalesceSize. Every write goes in the
+// pieces framePiece cuts, of which only the last may be of pieceMin bytes or
+// less. So a stream sends at most coalesceBurst + 1 frames of pieceMin bytes
+// or less in each gather, and one more for each coalesceSize bytes written,
 // whatever its writer does.
 //
 // It holds the library's stream until the ledger lets go of it (drop),

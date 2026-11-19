@@ -25,8 +25,10 @@ const (
 	defaultCoalesce         = 2 * time.Millisecond
 )
 
-// Memory: each stream starts with the library's 256 kB receive window.
-// Windows grow beyond that, as the library tunes them to the round trip,
+// Memory: each stream starts with the library's 256 kB receive window. It
+// cannot start smaller: it is the protocol's, which a sender may fill
+// before it hears anything of the receiver's, and the library refuses a
+// smaller InitialStreamWindowSize. Windows grow beyond that, as the library tunes them to the round trip,
 // only while the session's whole growth stays under windowGrowthBudget, and,
 // on red, while all its windows stay under Config.WindowMemory and the
 // shared Memory (memory.go). maxStreamWindow is the largest one stream's

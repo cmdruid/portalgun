@@ -65,10 +65,11 @@ import (
 // (red's copy to a browser that does not read, say) would keep them after
 // the library had given the window back. So the stream this package hands
 // out lets go of the library's stream once its bytes can never be read
-// (stream.drop): when a RST passes either way, when the session ends, and
-// when a stream whose bytes the application can no longer read ends. Until
-// then the ledger keeps counting it, after the application's Close as well:
-// the library keeps receiving on a stream until the peer's FIN or RST.
+// (stream.drop): when this side resets it, when a RST passes either way,
+// when the session ends, and when the application closes a stream ended
+// both ways. Until then the ledger keeps counting it, after the
+// application's Close as well: the library keeps receiving on a stream
+// until the peer's FIN or RST (TestResetStreamsLetGoAtRed).
 const (
 	maxUnreadFrames = 1024
 	frameAllowance  = 256

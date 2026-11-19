@@ -8,60 +8,79 @@ import (
 	yamux "github.com/libp2p/go-yamux/v5"
 )
 
-// Red's memory for what machines send (SPEC §11, "Proposed for phase P",
-// P-C15; audit D2). What the library keeps in memory for a stream is what
-// the other side sent that this side has not read, and the stream's receive
-// window bounds it. A machine, or visitors that never read, can keep every
-// window full, so red budgets the windows: each tunnel's within
-// Config.WindowMemory, all of a process's tunnels within one Memory.
+// What each end keeps for what the other sends (SPEC §11, "Proposed for
+// phase P", P-C15, P-C15b; audit D2). What the library keeps for a stream is
+// what the other side sent that this side has not read: the bytes, which the
+// stream's receive window bounds, in buffers that round each frame up to a
+// power of two, with a little bookkeeping for each (ledger.go). A peer, or
+// visitors that never read, can keep every window full, of frames of any
+// size. So each session's budget counts two things, and together they are
+// what its streams hold on the heap (TestHostileFramesHeldWithinBudgetAtRed
+// and AtBlue measure it, within 1.2 per cent, for frames of 1 to 65,535
+// bytes):
 //
-// The honest worst case, with internal/red's limits (limits.go: 2,000
-// connections, of which browsers stop 200 short, so 1,800 browsers; 1,000
-// a machine):
+//   - windows: every stream's receive window, initial ones included, from
+//     the time the library grants it until it gives it back. On red they are
+//     refused past Config.WindowMemory, and past the process's Memory, as
+//     P-C15 decided: a stream whose window does not fit is not opened. On
+//     blue they are bounded by its stream limit.
+//   - excess: what the streams hold beyond the bytes their windows count
+//     (streamExcess), charged as each frame header passes, before the
+//     library keeps the frame, and given back as the application reads.
+//     Past Config.ExcessMemory, or the process's Memory's eighth, the streams
+//     that hold the most are reset (pickVictims), before the frame reaches
+//     the library.
 //
-//   - One tunnel: 128 MiB of windows, the control stream's 256 KiB
-//     included, plus at most one 256 KiB window of a stream the machine
-//     opened, which red resets at once. With no growth that is
-//     128 MiB / 256 KiB = 512 windows: the control stream and 511 browser
-//     streams, below the 1,000 connections a machine may have. Growth is at
-//     most 64 MiB of it (windowGrowthBudget), so at least 256 windows stay
-//     for initial ones.
-//   - A process: 512 MiB (ProcessWindowMemory) of browser windows and
-//     growth, plus, never refused, each connected tunnel's control window
-//     and one transient window: 512 MiB + T × 512 KiB for T tunnels. The
-//     1,800 browsers alone could ask for 1,800 × 256 KiB = 450 MiB, so the
-//     shared budget binds only once windows have grown.
-//   - Bytes on the heap for each byte of window: about 1 for the frames an
-//     honest machine sends (TestStalledStreamsRetainTheirWindows measures
-//     it), and at most 2.5 for frames of any size a hostile one chooses
-//     (P-C15a, ledger.go): a stream holding U unread bytes costs at most
-//     2.25 U + 64 KiB, as its unread frames are limited to 1,024 and one
-//     for each 256 bytes, and a stream past that is reset. Before that rule
-//     one-byte frames cost about 27 bytes for each (TestFrameCost,
-//     TestHostileTinyFramesAtRed). So one tunnel's 128 MiB of windows, with
-//     at most 513 streams, cost at most 2.25 × 128.5 MiB + 513 × 64 KiB,
-//     about 321 MiB; the process's 512 MiB, with at most one stream for each
-//     256 KiB of it, at most 2.5 × 512 MiB = 1.25 GiB, plus 2.5 × 512 KiB
-//     for each connected tunnel's control and transient windows. That is
-//     more than red's unit allows (MemoryMax=1G) only when machines that
-//     are hostile together fill the whole shared budget with frames of
-//     hostile sizes that red does not read: one machine alone stays within
-//     its 321 MiB, and three within 963 MiB.
-//   - Not counted here: red's own buffers for each browser connection (its
-//     copies in each direction), goroutine stacks, and the kernel's socket
-//     buffers.
+// The two have limits of their own because a window is granted before
+// anything is sent on it: with one limit for both, a machine with every
+// window granted and idle would have no room left for any frame's rounding,
+// and every stream that received one would be reset.
+//
+// What that guarantees, with internal/red's limits (limits.go: 2,000
+// connections, of which browsers stop 200 short, so 1,800 browsers; 1,000 a
+// machine) and blue's (1,000 streams):
+//
+//   - One machine's tunnel at red: 128 MiB of windows (the control stream's
+//     included; at most 64 MiB of it growth, windowGrowthBudget), plus at
+//     most one 256 KiB window of a stream the machine opened, which red
+//     resets at once, plus 16 MiB of excess: at most 144.25 MiB. With no
+//     growth the windows are the control stream and 511 browser streams.
+//   - A red process: 512 MiB of windows (ProcessWindowMemory) plus, never
+//     refused, each connected tunnel's control window and one transient
+//     window, plus 64 MiB of excess: 576 MiB + T × 512 KiB for T tunnels.
+//     The excess of a stream ended both ways, whose window the library has
+//     given back while its bytes wait for the application, moves from the
+//     windows to the excess: the sum does not grow.
+//   - Blue: 1,001 initial windows (1,000 browser streams and the control
+//     stream), 250.25 MiB, plus 64 MiB of growth, plus 16 MiB of excess:
+//     330.25 MiB.
+//   - Not counted: about 1.5 KiB of the library's and this package's for each
+//     open stream (1.5 MiB for 1,000), red's own buffers for each browser
+//     connection (its copies in each direction), goroutine stacks, and the
+//     kernel's socket buffers.
+//
+// Before P-C15b the budget counted windows only, and a window of frames of
+// hostile sizes cost up to 2.5 times its bytes: 321 MiB for one machine's
+// tunnel and 1.25 GiB for red's 512 MiB, over its unit's MemoryMax=1G; a
+// stream reset while red's application still held it kept its buffers with
+// nothing counting them (TestResetStreamsLetGoAtRed). Honest TLS records of
+// 16,406 bytes cost 1.7 times their bytes; this package's streams now write
+// them in pieces that cost about their bytes (framePiece,
+// TestHonestFramesCost).
 
 // ProcessWindowMemory is the budget P-C15 gives the receive windows of all
 // of one red process's tunnels together: 512 MiB, internal/red's 2,000
-// connections at 256 KiB each. The process's excess may add an eighth of it.
+// connections at 256 KiB each, so that every browser red takes has room for
+// its stream's window. The process's excess may add an eighth of it.
 const ProcessWindowMemory = 512 << 20
 
 // excessShare: a budget of W bytes of windows allows W/excessShare bytes of
-// excess (ledger.go) on top of them. Honest frames need about one part in a
-// hundred of it (TestHonestFramesCost), stage-2 senders' TLS records, which
-// this package's streams no longer write whole (framePiece), up to 0.7 of
-// their windows: an eighth lets that many stalled streams' worth fit before
-// the largest are reset.
+// excess (ledger.go) on top of them. Honest traffic needs little: TLS records
+// written in pieces (framePiece) hold 2.5 per cent beyond their bytes when
+// nothing reads them (TestHonestFramesCost), so an eighth lets every window
+// stall at once with room to spare. A peer that writes records whole, as
+// stage-2 builds did, holds 73 per cent beyond: an eighth then lets a sixth
+// of the windows stall before the streams holding most are reset.
 const excessShare = 8
 
 // Memory is a budget shared by the tunnels of one process: of receive-window

@@ -58,18 +58,24 @@ import (
 //	    while blue does not read the stream (a stalled
 //	    handshake, for HandshakeLimit)                 × 256 kB  =  256 MB
 //	the tunnel's window growth budget                            =   64 MB
-//	                                                     total  ≈  870 MB
+//	what the tunnel's streams hold beyond their windows'
+//	  bytes, whatever the frames' sizes (internal/tunnel,
+//	  Config.ExcessMemory, P-C15b)                               =   16 MB
+//	                                                     total  ≈  885 MB
 //
-// under the 1 GB limit, with every buffer full at once, which needs the
-// service's help as well as the browsers'. The two lines of the tunnel's
-// windows count a byte of window as a byte of heap, as frames of honest
-// sizes cost. Frames of sizes chosen to waste the library's buffers, which
-// a visitor can make red send by timing its segments, cost up to 2.25
-// times their bytes and 64 kB a stream (internal/tunnel, ledger.go,
-// P-C15a; before that rule one-byte frames cost 27 times): 640 MB and
-// 144 MB in place of 256 and 64, about 1.33 GB in all, should every
-// stream be full of such frames that blue does not read at once. Before these limits the first
-// line alone had no bound. WriteStall ends what cannot move within 30 s;
+// under the 1 GB limit (MemoryMax=1G, 1,024 MiB: about 140 MiB to spare),
+// with every buffer full at once, which needs the service's help as well as
+// the browsers'. The tunnel's lines are a bound, not an estimate: the
+// tunnel counts every frame's buffer as the library rounds it, and resets
+// the streams that hold the most when what they hold beyond their windows
+// passes 16 MiB. Before that (P-C15b) frames of sizes chosen to waste the
+// library's buffers, which a visitor can make red send by timing its
+// segments, cost up to 2.25 times their bytes and 64 kB a stream: about
+// 1.33 GB in all, should every stream be full of such frames at once.
+// Before these limits the first line alone had no bound. The sum is of live
+// heap: the Go runtime lets garbage grow to as much again before it collects
+// unless a soft limit (GOMEMLIMIT) is set below MemoryMax, which the unit
+// does not set yet. WriteStall ends what cannot move within 30 s;
 // lowering MaxRequests, or h2StreamWindow, is what moves the total.
 const (
 	// writePiece is the most of a response offered to the browser at once:

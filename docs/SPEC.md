@@ -1357,7 +1357,7 @@ counts the whole label as one name (§11): 200 connections, 20 from one
 source. So ten sources at 20 each fill the label and lock out every site
 under it; this is accepted with proposal 4 (2026-11-18) and the limits
 are not raised. Each connection is a stream to the machine, whose memory
-at red is bounded by the machine's window budget (§11). A service that
+at red is bounded by the machine's budget (§11). A service that
 does expensive work for an unknown host pays for it.
 
 ### A local account on the private machine
@@ -1375,9 +1375,9 @@ port is accepted below (§6, "Ports").
 Whoever holds a machine's keys can serve its portals with anything,
 ignore their access, and obtain certificates for its names, ordinary
 90-day ones included, and for every name under its wildcard portals'
-labels. They can make red hold up to 2.5 times the window budget they
-are given on the heap, by frames of sizes chosen to waste the stream
-library's buffers (§11, "Unread frames"). In this version the unit does not yet
+labels. They can make red hold the budget it gives their machine, its
+windows and an eighth more, 144.25 MiB, whatever the sizes of their
+frames, and no more (§11, "Unread frames"). In this version the unit does not yet
 confine blue's network (§14, stage (iii)): a compromised blue reaches
 whatever its host's network reaches, and on a machine that takes sockets
 only, it is blue's own code, not the system, that keeps it from
@@ -1501,26 +1501,35 @@ them.
   name with its old certificate, in place of its new machine, until that
   certificate expires; the command says until when.
 
-**Tiny frames** (found in stage (ii); the rule is P-C15a). The stream library keeps each data frame it receives in a buffer
-of its own until the application reads it, so frames of one byte made a
-byte of window cost about 27 bytes of heap: a machine that sent them on
-every stream red gave it took red past its unit's memory limit, for every
-machine, again at each restart; a visitor who trickled one-byte segments
-made red send such frames to blue. Now each end limits the frames a
-stream may hold unread and resets a stream past the limit, alone, and red
-and blue gather small writes into fewer frames (§11, "Unread frames").
-What a stream's unread bytes cost is at most 2.25 times their bytes and
-64 KiB, so a full window at most 2.5 times its bytes. What remains, with
-every window full of such frames at once: one machine's tunnel at red
-about 321 MiB; red's 512 MiB shared budget about 1.25 GiB, more than
-`MemoryMax=1G`, reached only by machines hostile together (one alone
-stays within 321 MiB, three within 963 MiB); at blue, the sum of §11
-(`internal/blue/stall.go`, 870 MB) becomes about 1.33 GB, should browsers
-and the service fill every buffer at once with such frames that blue does
-not read. The factor of two
-is the library's rounding of each buffer to a power of two, which only
-frames of honest sizes escape; lowering `ProcessWindowMemory` or blue's
-stream limit is what moves these totals.
+**Tiny frames** (found in stage (ii); the rules are P-C15a and P-C15b).
+The stream library keeps each data frame it receives in a buffer of its
+own, of the next power of two, until the application reads it, so frames
+of one byte made a byte of window cost about 27 bytes of heap: a machine
+that sent them on every stream red gave it took red past its unit's
+memory limit, for every machine, again at each restart; a visitor who
+trickled one-byte segments made red send such frames to blue. Honest
+frames paid too: a TLS record of 16,406 bytes took 32 KiB, so a stalled
+download held 1.7 times its window. Now each end limits the frames a
+stream may hold unread, gathers small writes into fewer frames, and
+writes in pieces whose buffers waste at most an eighth (P-C15a); and each
+end counts, in the same budget as the windows, what its streams hold
+beyond their windows' bytes, frame by frame as the headers pass, and
+resets the streams that hold the most when that passes an eighth of the
+windows (P-C15b; §11, "Unread frames"). The budget is the bound, whatever
+the frames' sizes (measured within 1.2 per cent for frames of 1 to 65,535
+bytes): one machine's tunnel at red at most 144.25 MiB; all of red's at
+most 576 MiB and 512 KiB for each tunnel; the tunnel at blue at most
+330.25 MiB, in the sum of §11 (`internal/blue/stall.go`, about 885 MB).
+Each is under its unit's `MemoryMax=1G`, which is a ceiling, not memory
+set aside. A stream reset while its application still held it kept its
+buffers, with nothing counting them; it now lets go of them.
+
+**Refused by the owner (2026-11-19):** raising `MemoryMax` to 2 GB for
+the worst case: "2GB seems excessive. We shouldn't hog memory from the
+system because of the potential for a 'worst case' attack, that is a
+silly approach to cyber defense. I think this can be handled in a much
+better way." P-C15b, the budget counting what is held, is what was built
+instead; it awaits the owner's review.
 
 ## 9. Commands
 
@@ -2392,7 +2401,8 @@ spelling. Space around a paste is dropped; nothing else is forgiven.
   `internal/tunnel/memory.go`): what red holds for a stream is what the
   machine sent and red has not yet read, bounded by the stream's receive
   window; red counts every window of a tunnel, initial windows included,
-  against that tunnel's budget (§11). A stream whose initial window does
+  against that tunnel's budget (§11), and what the bytes cost beyond
+  their count (§11, "Unread frames"). A stream whose initial window does
   not fit is not opened: nothing is sent to blue, the tunnel and its
   other streams carry on, and red closes the browser's connection. The
   window is given back when the stream ends, however it ends.
@@ -2514,6 +2524,7 @@ ended by blue's own answer, and the connection closes after it.
 | Records of spent uses | 4,096 | `link.MaxSpent` |
 | Browser streams of one tunnel | 1,000 | `tunnel` default `MaxStreams` |
 | Unread data frames of one stream | 1,024 and one for each 256 bytes unread; the stream reset past it (red's "Unread frames") | `maxUnreadFrames`, `frameAllowance` (`internal/tunnel`) |
+| What the tunnel's streams hold beyond their windows' bytes | 16 MiB; past it the streams holding the most are reset (red's "Unread frames") | `Config.ExcessMemory` (`internal/tunnel`) |
 | `socket refused` log lines, for a portal | one a second; every name under a wildcard portal counts as the portal, logged as `*.<label>.<zone>` | `internal/blue/socket.go` |
 | Memory of the service | 1 GB | `MemoryMax=1G` in `deploy/portal-blue.service` |
 
@@ -2550,7 +2561,9 @@ address or an IPv6 /64.
 | Tunnels accepted for one machine key | a burst of 4, then one every 15 s; logged at most once a minute | `defaultTunnelBurst`, `defaultTunnelEvery`, `paceLogEvery` (`pace.go`) |
 | Receive windows of one machine's tunnel, initial ones included | 128 MiB: with no growth, the control stream and 511 browser streams at 256 KiB, so the 512th browser stream is refused; growth at most 64 MiB of it | `defaultWindowMemory`, `initialWindow`, `windowGrowthBudget` (`internal/tunnel`) |
 | Unread data frames of one stream, at red and at blue | 1,024 and one for each 256 bytes unread; the stream reset past it; the tunnel ended at twice it, or past it before the application has the stream | `maxUnreadFrames`, `frameAllowance` (`internal/tunnel`) |
-| Heap for a stream's unread bytes U, so bounded | at most 2.25 U + 64 KiB: 2.5 times a full 256 KiB window | `frameOverhead` (`internal/tunnel`) |
+| What one machine's streams hold beyond their windows' bytes, at red: each unread frame's buffer rounding, 64 bytes for each of the most frames a stream held unread, and the unread bytes of a stream ended both ways | 16 MiB, an eighth of the windows; past it the streams holding the most are reset, the arriving frame's among them, before the frame is kept; the tunnel ended when there is no room but on a stream the application does not have yet | `Config.ExcessMemory`, `excessShare`, `frameOverhead` (`internal/tunnel`) |
+| The same for all of one red process's tunnels | 64 MiB, an eighth of 512 MiB, the process's streams reset as above, each tunnel its own | `NewMemory` (`internal/tunnel`) |
+| Frames a stream writes, at red and at blue | pieces whose buffers waste at most an eighth of their bytes, at most 64 KiB less the header; a last piece of 256 bytes or less a small write | `framePiece`, `pieceMin` (`internal/tunnel`) |
 | Small writes on a browser stream sent at once, at red and at blue | four in each 2 ms, the rest together at its end; 16 KiB and more at once | `Config.Coalesce`, `coalesceBurst`, `coalesceSize` (`internal/tunnel`) |
 | TCP keep-alive toward clients | after 60 s, every 15 s, ended after 4 unanswered | `limits.go` |
 | Opening a stream to a machine; sending it a grant | 10 s each | `defaultOpenTimeout`, `defaultSendTimeout` |
@@ -2575,10 +2588,13 @@ reached" with `limit=portal`, through a gate of its own for each machine
 it is not counted as the machine's connection limit. Red's stranger line,
 "tunnel refused" for a key that is in no grant, is gated the same way: at
 most once a minute in all, with `not_logged`. The 512th stream of one
-machine is tested at the gateway (`internal/red/memory_test.go`). The budget counts window bytes, not
-heap bytes; unread frames, below, bound the heap a window costs.
+machine is tested at the gateway (`internal/red/memory_test.go`). The
+budget counts the windows and what the streams hold beyond them (below),
+so it is what they hold on the heap: one machine's tunnel at most
+144.25 MiB, the process's at most 576 MiB and 512 KiB for each tunnel
+(the control stream's window and one transient one, never refused).
 
-**Unread frames** (proposal P-C15a, both ends, `internal/tunnel`,
+**Unread frames** (proposals P-C15a and P-C15b, both ends, `internal/tunnel`,
 `ledger.go`, `stream.go`). Each end reads the frame headers of the
 multiplexer as they pass on the tunnel's connection, both ways, a pure
 parser that trusts no length beyond the largest window (16 MiB), and
@@ -2590,15 +2606,33 @@ the limit is reset, alone, before another byte reaches the library; the
 tunnel and its other streams go on. A stream past the limit before its
 application has it, one that reaches twice the limit, and data on a
 stream of this side's that it has not opened end the tunnel: no honest
-peer does any of them. What a stream holding U unread bytes costs is then
-at most 2U for the library's buffers of powers of two and 64 bytes for
-each frame, 2.25 U + 64 KiB, 2.5 times a full initial window (2.2
-measured, `TestFrameCost`; one-byte frames cost 27 times before). Each
+peer does any of them. **What the frames cost** (P-C15b): each end
+charges a stream, as each frame header passes and before the library
+keeps the frame, its excess: the frame's buffer beyond its bytes (the
+next power of two, at least 16 bytes), 64 bytes for each of the most
+frames it held unread, and, once a FIN each way has given its window
+back, its unread bytes; it gives the excess back as the application
+reads. The excess counts against the tunnel's budget, 16 MiB at red and
+at blue, and red's process's, 64 MiB. A frame that does not fit resets
+the streams that hold the most, largest first and as few as will do, the
+arriving one among them and the control stream only for its own frames,
+before the frame reaches the library; with no room but on a stream the
+application does not have yet, the tunnel ends. A stream reset by either
+side, or by the tunnel's end, lets go of the library's stream, so its
+buffers are freed even while the application holds the stream; a stream
+the application has closed is counted until the library stops receiving
+on it. Measured with every window full of frames of 1 to 65,535 bytes
+and nothing read, the heap is within 1.2 per cent of the count
+(`TestHostileFramesHeldWithinBudgetAtRed`, `AtBlue`). Each end writes in
+pieces whose buffers waste at most an eighth: honest TLS records cost
+2.5 per cent beyond their bytes, where whole they cost 73
+(`TestHonestFramesCost`). Each
 end also gathers a browser stream's small writes: a write of less than
 16 KiB goes out at once only while fewer than four did in the last 2 ms
 (`Config.Coalesce`), and the rest go out together at the end of those
 2 ms, so a browser or a service that writes a byte at a time sends at most
-five small frames each 2 ms (10,000 one-byte writes arrive as 5 frames in
+five frames of 256 bytes or less each 2 ms, and one more for each 16 KiB
+written (10,000 one-byte writes arrive as 9 frames in
 `TestCoalescedTinyWrites`).
 
 **Decided (2026-11-12): a full house.** A connection is *waiting* until
