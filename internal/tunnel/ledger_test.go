@@ -63,9 +63,14 @@ func TestStreamLedgerReads(t *testing.T) {
 	}
 }
 
-type abortCount struct{ n int }
+// abortCount counts the resets and lets-go the ledger asks of a stream.
+type abortCount struct{ n, drops int }
 
 func (a *abortCount) abort() { a.n++ }
+func (a *abortCount) drop()  { a.drops++ }
+
+// noLimit is a budget whose excess is never short.
+func noLimit() *budget { return &budget{excessLimit: 1 << 40} }
 
 func TestFrameLedger(t *testing.T) {
 	data := func(id uint32, flags uint16, n uint32) frameHeader {
@@ -160,34 +165,55 @@ func TestFrameLedger(t *testing.T) {
 			{op: "in", h: data(4, 0, 1)}}, id: 3},
 		// Proves SPEC §11 ("Proposed for phase P"): a RST either way ends the stream's count (P-C15a).
 		{name: "a RST received", steps: []step{
-			{op: "in", h: data(3, flagSYN, 5)}, {op: "in", h: win(3, flagRST)}, {op: "in", h: data(3, 0, 5)}}, id: 3},
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "attach", id: 3}, {op: "in", h: win(3, flagRST)}, {op: "in", h: data(3, 0, 5)}}, id: 3},
+		{name: "a RST sent", steps: []step{
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "out", h: win(3, flagRST)}, {op: "in", h: data(3, 0, 5)}}, id: 3},
+		// Proves SPEC §11 ("Proposed for phase P"): a stream reset before the application takes it from the library stays counted until it does (P-C15b).
+		{name: "a RST received before the application has it", steps: []step{
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "in", h: win(3, flagRST)}, {op: "in", h: data(3, 0, 5)}},
+			id: 3, frames: 1, streams: 1},
+		{name: "a RST received, then the application has it", steps: []step{
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "in", h: win(3, flagRST)}, {op: "attach", id: 3}}, id: 3},
+		// Proves SPEC §11 ("Proposed for phase P"): red counts nothing of a stream blue opens: the library resets it (P-C15a).
+		{name: "red: a stream blue opens", odd: true, steps: []step{
+			{op: "in", h: data(2, flagSYN, 5)}, {op: "in", h: win(2, flagRST)}}, id: 2},
 		// Proves SPEC §11 ("Proposed for phase P"): a FIN each way ends the stream's count, one alone does not (P-C15a).
 		{name: "a FIN each way", steps: []step{
 			{op: "in", h: data(3, flagSYN|flagFIN, 5)}, {op: "in", h: data(3, 0, 5)}, {op: "out", h: win(3, flagFIN)}}, id: 3},
 		{name: "a FIN one way", steps: []step{
 			{op: "in", h: data(3, flagSYN, 5)}, {op: "out", h: win(3, flagFIN)}, {op: "in", h: data(3, 0, 5)}}, id: 3, frames: 2, streams: 1},
-		// Proves SPEC §11 ("Proposed for phase P"): the application's Close or Reset ends the stream's count (P-C15a).
-		{name: "forgotten", steps: []step{
-			{op: "in", h: data(3, flagSYN, 5)}, {op: "attach", id: 3}, {op: "forget", id: 3}, {op: "in", h: data(3, 0, 5)}}, id: 3},
+		// Proves SPEC §11 ("Proposed for phase P"): a stream the application has closed is counted until the library stops receiving on it, a FIN each way or a RST (P-C15b).
+		{name: "closed by the application, still received", steps: []step{
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "attach", id: 3}, {op: "out", h: win(3, flagFIN)}, {op: "forget", id: 3}, {op: "in", h: data(3, 0, 5)}},
+			id: 3, frames: 2, streams: 1},
+		{name: "closed by the application, then its FIN", steps: []step{
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "attach", id: 3}, {op: "out", h: win(3, flagFIN)}, {op: "forget", id: 3}, {op: "in", h: win(3, flagFIN)}}, id: 3},
+		// Proves SPEC §11 ("Proposed for phase P"): the application's Reset ends the stream's count (P-C15a).
+		{name: "reset by the application", steps: []step{
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "attach", id: 3}, {op: "out", h: win(3, flagRST)}, {op: "forget", id: 3}, {op: "in", h: data(3, 0, 5)}}, id: 3},
+		// Proves SPEC §11 ("Proposed for phase P"): a stream ended both ways keeps its unread bytes counted until the application reads them or closes it (P-C15b).
+		{name: "a FIN each way, bytes unread", steps: []step{
+			{op: "in", h: data(3, flagSYN, 5)}, {op: "attach", id: 3}, {op: "in", h: data(3, flagFIN, 5)}, {op: "out", h: win(3, flagFIN)}},
+			id: 3, frames: 2, streams: 1},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			g := newFrameLedger(r.odd)
+			g := newFrameLedger(r.odd, noLimit())
 			a := &abortCount{}
 			for i, s := range r.steps {
 				switch s.op {
 				case "in":
-					conn, err := g.received(s.h)
-					if !errors.Is(err, s.err) || (conn != nil) != s.reset {
-						t.Fatalf("step %d: reset %v, %v; want %v, %v", i, conn != nil, err, s.reset, s.err)
+					conns, err := g.received(s.h)
+					if !errors.Is(err, s.err) || (len(conns) > 0) != s.reset {
+						t.Fatalf("step %d: reset %d, %v; want %v, %v", i, len(conns), err, s.reset, s.err)
 					}
-					if conn != nil {
-						conn.abort()
+					for _, c := range conns {
+						c.abort()
 					}
 				case "out":
 					g.sent(s.h)
 				case "attach":
-					g.attach(s.id, a)
+					g.attach(s.id, a, true)
 				case "read":
 					g.read(s.id, s.n)
 				case "forget":

@@ -58,6 +58,9 @@ func (cfg Config) withDefaults() Config {
 	if cfg.WindowMemory <= 0 {
 		cfg.WindowMemory = defaultWindowMemory
 	}
+	if cfg.ExcessMemory <= 0 {
+		cfg.ExcessMemory = cfg.WindowMemory / excessShare
+	}
 	if cfg.Coalesce == 0 {
 		cfg.Coalesce = defaultCoalesce
 	}
@@ -169,8 +172,8 @@ func (c *muxConn) Read(p []byte) (int, error) {
 		var serr error
 		c.inHdrs, serr = c.in.scan(p[:n], c.inHdrs[:0])
 		for _, h := range c.inHdrs {
-			conn, ferr := c.ledger.received(h)
-			if conn != nil {
+			conns, ferr := c.ledger.received(h)
+			for _, conn := range conns {
 				c.reset(conn)
 			}
 			if ferr != nil && serr == nil {
@@ -228,7 +231,7 @@ func (c *muxConn) ping() error {
 // sending loop, which, when it fails, waits for the receiving loop, which is
 // the caller; the connection's Close, which that failure makes, ends the
 // wait.
-func (c *muxConn) reset(conn streamAborter) {
+func (c *muxConn) reset(conn streamConn) {
 	done := make(chan struct{})
 	go func() {
 		conn.abort()
@@ -268,12 +271,12 @@ type core struct {
 // connection below TLS, or the same connection where there is no TLS) and is
 // closed by closing live.
 func startCore(transport net.Conn, live *liveConn, blue bool, cfg Config) (*core, error) {
-	ledger := newFrameLedger(!blue)
-	mc := &muxConn{Conn: transport, raw: live, writeTimeout: cfg.DeadAfter, ledger: ledger, closed: make(chan struct{})}
-	b := &budget{}
+	b := &budget{excessLimit: cfg.ExcessMemory}
 	if !blue {
 		b.limit, b.shared = cfg.WindowMemory, cfg.Memory
 	}
+	ledger := newFrameLedger(!blue, b)
+	mc := &muxConn{Conn: transport, raw: live, writeTimeout: cfg.DeadAfter, ledger: ledger, closed: make(chan struct{})}
 	var (
 		mux *yamux.Session
 		err error
@@ -288,6 +291,11 @@ func startCore(transport net.Conn, live *liveConn, blue bool, cfg Config) (*core
 	}
 	c := &core{cfg: cfg, mux: mux, live: live, budget: b, ledger: ledger, inbox: make(chan Message)}
 	mc.core.Store(c)
+	go func() {
+		// The library keeps nothing of a session that has ended.
+		<-mux.CloseChan()
+		ledger.end()
+	}()
 	go c.watchdog()
 	go c.keepAlive(mc)
 	return c, nil

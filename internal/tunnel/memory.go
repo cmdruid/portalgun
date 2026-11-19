@@ -53,32 +53,50 @@ import (
 
 // ProcessWindowMemory is the budget P-C15 gives the receive windows of all
 // of one red process's tunnels together: 512 MiB, internal/red's 2,000
-// connections at 256 KiB each.
+// connections at 256 KiB each. The process's excess may add an eighth of it.
 const ProcessWindowMemory = 512 << 20
 
-// Memory is a budget of receive-window bytes shared by the tunnels of one
-// process. Its methods are safe for use by several goroutines.
-type Memory struct {
-	limit int
+// excessShare: a budget of W bytes of windows allows W/excessShare bytes of
+// excess (ledger.go) on top of them. Honest frames need about one part in a
+// hundred of it (TestHonestFramesCost), stage-2 senders' TLS records, which
+// this package's streams no longer write whole (framePiece), up to 0.7 of
+// their windows: an eighth lets that many stalled streams' worth fit before
+// the largest are reset.
+const excessShare = 8
 
-	mu   sync.Mutex
-	used int
+// Memory is a budget shared by the tunnels of one process: of receive-window
+// bytes, and of excess, what the streams hold beyond their windows' bytes.
+// Its methods are safe for use by several goroutines.
+type Memory struct {
+	limit       int
+	excessLimit int
+
+	mu     sync.Mutex
+	used   int
+	excess int
 }
 
-// NewMemory returns a budget of limit bytes; a limit that is not positive
-// is ProcessWindowMemory.
+// NewMemory returns a budget of limit bytes of windows, and limit/8 of
+// excess; a limit that is not positive is ProcessWindowMemory.
 func NewMemory(limit int) *Memory {
 	if limit <= 0 {
 		limit = ProcessWindowMemory
 	}
-	return &Memory{limit: limit}
+	return &Memory{limit: limit, excessLimit: limit / excessShare}
 }
 
-// Used returns the bytes the budget counts now.
+// Used returns the window bytes the budget counts now.
 func (m *Memory) Used() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.used
+}
+
+// Excess returns the excess the budget counts now.
+func (m *Memory) Excess() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.excess
 }
 
 // take counts n bytes if they fit.
@@ -104,6 +122,10 @@ func (m *Memory) give(n int) {
 	defer m.mu.Unlock()
 	m.used -= n
 }
+
+// excessNeed returns how many bytes of excess must be given back before n
+// more fit; 0 when they fit. The caller holds m.mu.
+func (m *Memory) excessNeed(n int) int { return max(m.excess+n-m.excessLimit, 0) }
 
 // budget is one session's account of its receive windows. The library asks
 // it through its MemoryManager interface, one span for each stream: for the
@@ -134,9 +156,64 @@ type budget struct {
 	// shared is the limit of all the process's sessions; nil means none.
 	shared *Memory
 
+	// excessLimit is the session's limit on its streams' excess
+	// (ledger.go), what they hold beyond their windows' bytes.
+	excessLimit int
+
 	mu     sync.Mutex
 	used   int // every window and hold of the session
 	growth int // the part of used that is growth beyond initial windows
+	excess int
+}
+
+// takeExcess counts n bytes of excess if they fit within the session's
+// limit and the shared one, and returns 0; otherwise it counts nothing and
+// returns how many bytes must be given back first, the larger of the two
+// shortfalls.
+func (b *budget) takeExcess(n int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	need := max(b.excess+n-b.excessLimit, 0)
+	if b.shared != nil {
+		b.shared.mu.Lock()
+		defer b.shared.mu.Unlock()
+		need = max(need, b.shared.excessNeed(n))
+	}
+	if need > 0 {
+		return need
+	}
+	b.excess += n
+	if b.shared != nil {
+		b.shared.excess += n
+	}
+	return 0
+}
+
+// forceExcess counts n bytes of excess whether or not they fit.
+func (b *budget) forceExcess(n int) { b.addExcess(n) }
+
+// giveExcess gives back n bytes of excess.
+func (b *budget) giveExcess(n int) { b.addExcess(-n) }
+
+func (b *budget) addExcess(n int) {
+	if n == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.excess += n
+	if b.shared != nil {
+		b.shared.mu.Lock()
+		b.shared.excess += n
+		b.shared.mu.Unlock()
+	}
+}
+
+// excessInUse returns the excess the session counts now.
+func (b *budget) excessInUse() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.excess
 }
 
 // hold counts an initial window for a stream about to be opened, if it fits

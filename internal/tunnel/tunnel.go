@@ -72,10 +72,17 @@ type Config struct {
 	// (ErrMemory), and windows stop growing. Default 128 MiB. Blue ignores
 	// it.
 	WindowMemory int
-	// Memory is the budget for receive windows that all of one red
-	// process's tunnels share (P-C15). Red's caller makes one with NewMemory
-	// and gives the same one to every Accept. Nil sets no limit beyond each
-	// tunnel's own WindowMemory. Blue ignores it.
+	// ExcessMemory is the most bytes one tunnel's streams hold beyond the
+	// bytes their windows count, at red and at blue (P-C15b, ledger.go): the
+	// rounding of the library's buffers, its bookkeeping for each frame, and
+	// the unread bytes of streams whose window the library has given back.
+	// Past it the streams that hold the most are reset. Default
+	// WindowMemory/8, 16 MiB.
+	ExcessMemory int
+	// Memory is the budget for receive windows, and their excess, that all
+	// of one red process's tunnels share (P-C15). Red's caller makes one
+	// with NewMemory and gives the same one to every Accept. Nil sets no
+	// limit beyond each tunnel's own. Blue ignores it.
 	Memory *Memory
 	// Coalesce is how long a write of less than 16 KiB on a browser stream
 	// waits to go out with the writes that follow it, so that a browser or

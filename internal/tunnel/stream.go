@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	yamux "github.com/libp2p/go-yamux/v5"
@@ -31,8 +32,14 @@ const (
 // round, or as soon as it reaches coalesceSize. So a stream sends at most
 // coalesceBurst + 1 frames of less than coalesceSize bytes in each gather,
 // whatever its writer does.
+//
+// It holds the library's stream until the ledger lets go of it (drop),
+// once its bytes can never be read: from then on its calls fail with
+// net.ErrClosed, and the library's buffers are freed even while the
+// application keeps the stream.
 type stream struct {
-	*yamux.Stream
+	mux    atomic.Pointer[yamux.Stream]
+	id     uint32
 	ledger *frameLedger
 
 	// gather is how long a small write waits for others; 0 writes each at
@@ -54,20 +61,76 @@ type stream struct {
 
 // wrap returns st as an application's stream, known to the ledger.
 func (c *core) wrap(st *yamux.Stream, browser bool) *stream {
-	s := &stream{Stream: st, ledger: c.ledger, closeLimit: c.cfg.DeadAfter}
+	s := &stream{id: st.StreamID(), ledger: c.ledger, closeLimit: c.cfg.DeadAfter}
+	s.mux.Store(st)
 	if browser {
 		s.gather = c.cfg.Coalesce
 	}
-	c.ledger.attach(st.StreamID(), s)
+	c.ledger.attach(s.id, s, browser)
 	return s
 }
 
+// drop lets go of the library's stream (see ledger).
+func (s *stream) drop() { s.mux.Store(nil) }
+
+// StreamID returns the library's identifier of the stream.
+func (s *stream) StreamID() uint32 { return s.id }
+
 func (s *stream) Read(p []byte) (int, error) {
-	n, err := s.Stream.Read(p)
+	st := s.mux.Load()
+	if st == nil {
+		return 0, net.ErrClosed
+	}
+	n, err := st.Read(p)
 	if n > 0 {
-		s.ledger.read(s.StreamID(), n)
+		s.ledger.read(s.id, n)
 	}
 	return n, err
+}
+
+// write writes p on the library's stream.
+func (s *stream) write(p []byte) (int, error) {
+	st := s.mux.Load()
+	if st == nil {
+		return 0, net.ErrClosed
+	}
+	return st.Write(p)
+}
+
+// LocalAddr and RemoteAddr are the session's addresses.
+func (s *stream) LocalAddr() net.Addr {
+	if st := s.mux.Load(); st != nil {
+		return st.LocalAddr()
+	}
+	return nil
+}
+
+func (s *stream) RemoteAddr() net.Addr {
+	if st := s.mux.Load(); st != nil {
+		return st.RemoteAddr()
+	}
+	return nil
+}
+
+func (s *stream) SetDeadline(t time.Time) error {
+	if st := s.mux.Load(); st != nil {
+		return st.SetDeadline(t)
+	}
+	return net.ErrClosed
+}
+
+func (s *stream) SetReadDeadline(t time.Time) error {
+	if st := s.mux.Load(); st != nil {
+		return st.SetReadDeadline(t)
+	}
+	return net.ErrClosed
+}
+
+func (s *stream) SetWriteDeadline(t time.Time) error {
+	if st := s.mux.Load(); st != nil {
+		return st.SetWriteDeadline(t)
+	}
+	return net.ErrClosed
 }
 
 // Write sends p, or, on a browser stream, keeps a small p to send with what
@@ -76,7 +139,7 @@ func (s *stream) Read(p []byte) (int, error) {
 // it (the bytes not sent stay kept), any other error for good.
 func (s *stream) Write(p []byte) (int, error) {
 	if s.gather <= 0 {
-		return s.Stream.Write(p)
+		return s.write(p)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -96,7 +159,7 @@ func (s *stream) Write(p []byte) (int, error) {
 		s.round, s.quick = now, 0
 	}
 	if len(p) >= coalesceSize || len(s.buf) == 0 && s.timer == nil && s.quick < coalesceBurst {
-		n, err := s.Stream.Write(p)
+		n, err := s.write(p)
 		if len(p) < coalesceSize {
 			s.quick++
 		}
@@ -148,7 +211,7 @@ func (s *stream) flushLocked() error {
 	if len(s.buf) == 0 {
 		return nil
 	}
-	n, err := s.Stream.Write(s.buf)
+	n, err := s.write(s.buf)
 	s.buf = s.buf[:copy(s.buf, s.buf[n:])]
 	if len(s.buf) == 0 && cap(s.buf) > 4<<10 {
 		s.buf = nil
@@ -179,7 +242,11 @@ func (s *stream) CloseWrite() error {
 	if err != nil {
 		return err
 	}
-	return s.Stream.CloseWrite()
+	st := s.mux.Load()
+	if st == nil {
+		return net.ErrClosed
+	}
+	return st.CloseWrite()
 }
 
 // Close ends the stream without waiting on the other side: reads end at
@@ -187,12 +254,17 @@ func (s *stream) CloseWrite() error {
 // end; a write still waiting for window is given the same time.
 func (s *stream) Close() error {
 	s.endOnce.Do(func() {
-		if s.gather <= 0 {
-			_ = s.Stream.Close()
-			s.ledger.forget(s.StreamID())
+		st := s.mux.Load()
+		if st == nil {
+			s.ledger.forget(s.id)
 			return
 		}
-		_ = s.Stream.CloseRead()
+		if s.gather <= 0 {
+			_ = st.Close()
+			s.ledger.forget(s.id)
+			return
+		}
+		_ = st.CloseRead()
 		if s.mu.TryLock() {
 			if len(s.buf) == 0 {
 				s.endLocked()
@@ -201,7 +273,7 @@ func (s *stream) Close() error {
 			}
 			s.mu.Unlock()
 		}
-		_ = s.Stream.SetWriteDeadline(time.Now().Add(s.closeLimit))
+		_ = st.SetWriteDeadline(time.Now().Add(s.closeLimit))
 		go func() {
 			s.mu.Lock()
 			_ = s.flushLocked()
@@ -220,8 +292,10 @@ func (s *stream) endLocked() {
 	}
 	s.closed = true
 	s.buf = nil
-	_ = s.Stream.Close()
-	s.ledger.forget(s.StreamID())
+	if st := s.mux.Load(); st != nil {
+		_ = st.Close()
+	}
+	s.ledger.forget(s.id)
 }
 
 // Reset ends the stream at once, dropping what is kept.
@@ -231,12 +305,14 @@ func (s *stream) Reset() error {
 }
 
 // abort is Reset; it may be called more than once, also after Close. The
-// stream is reset, and forgotten by the ledger, before abort returns; what
-// it kept is dropped as soon as no write holds it.
+// stream is reset, and the ledger has let go of it (aborted), before abort
+// returns; what it kept is dropped as soon as no write holds it.
 func (s *stream) abort() {
 	s.endOnce.Do(func() {})
-	_ = s.Stream.Reset()
-	s.ledger.forget(s.StreamID())
+	if st := s.mux.Load(); st != nil {
+		_ = st.Reset()
+	}
+	s.ledger.aborted(s.id)
 	go func() {
 		s.mu.Lock()
 		if s.timer != nil {

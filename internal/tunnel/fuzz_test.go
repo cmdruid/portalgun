@@ -69,8 +69,10 @@ func (c *fuzzConn) SetDeadline(time.Time) error      { return nil }
 func (c *fuzzConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fuzzConn) SetWriteDeadline(time.Time) error { return nil }
 
+// fuzzConfig has an excess limit small enough that frames of wasteful sizes
+// reach it.
 func fuzzConfig() Config {
-	return Config{KeepAlive: time.Hour, DeadAfter: time.Hour, HandshakeTimeout: 200 * time.Millisecond, MaxStreams: 50}
+	return Config{KeepAlive: time.Hour, DeadAfter: time.Hour, HandshakeTimeout: 200 * time.Millisecond, MaxStreams: 50, ExcessMemory: 8 << 10}
 }
 
 const fuzzAllocLimit = 64 << 20
@@ -121,9 +123,11 @@ func fuzzEnd(t *testing.T, start func(ctx context.Context, c *liveConn) (*core, 
 	case <-time.After(5 * time.Second):
 		t.Fatal("HANG: calls still blocked 5 s after the session ended")
 	}
-	// Every window is given back once the session has ended (P-C15).
-	testutil.Eventually(t, 5*time.Second, "the session's window budget back at zero", func() bool {
-		return c.budget.inUse() == 0 && (c.budget.shared == nil || c.budget.shared.Used() == 0)
+	// Every window, and all the excess beyond them, is given back once the
+	// session has ended (P-C15, P-C15b).
+	testutil.Eventually(t, 5*time.Second, "the session's budget back at zero", func() bool {
+		return c.budget.inUse() == 0 && c.budget.excessInUse() == 0 &&
+			(c.budget.shared == nil || c.budget.shared.Used() == 0 && c.budget.shared.Excess() == 0)
 	})
 	runtime.ReadMemStats(&ms)
 	if d := ms.TotalAlloc - before; d > fuzzAllocLimit {
@@ -203,6 +207,8 @@ func hostileSeeds(first uint32) [][]byte {
 
 // Proves SPEC §10: whatever red sends, blue does not panic, hang, or use
 // unbounded memory.
+//
+// Proves SPEC §11 ("Proposed for phase P"): whatever red sends, every byte of excess blue counted is given back when the tunnel ends (P-C15b).
 func FuzzBlueReader(f *testing.F) {
 	for _, s := range hostileSeeds(3) {
 		f.Add(s)
@@ -235,6 +241,8 @@ func FuzzBlueReader(f *testing.F) {
 // unbounded memory.
 //
 // Proves SPEC §11 ("Proposed for phase P"): whatever blue sends, every window red counted is given back when the tunnel ends, with a stream refused for its window among them (P-C15).
+//
+// Proves SPEC §11 ("Proposed for phase P"): whatever blue sends, every byte of excess red counted, in its own budget and the process's, is given back when the tunnel ends (P-C15b).
 func FuzzRedReader(f *testing.F) {
 	for _, s := range hostileSeeds(2) {
 		f.Add(s)
