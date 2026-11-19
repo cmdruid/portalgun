@@ -41,7 +41,8 @@ Every day:
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
 .B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB] [\-\-max\-body \fIbytes\fB]"
 .B set \fIportal\fB [\-\-to \fIsocket\-path\fB|\fIport\fB]
-.B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB | \-\-no\-route] [\-\-max\-body \fIbytes\fB]"
+.B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB | \-\-no\-route]"
+.B "         [\-\-max\-body \fIbytes\fB]"
 .B close \fIportal\fB
 .B list
 .B verify \fIportal\fB
@@ -448,7 +449,7 @@ and
 .B portalgun link generate
 with the portal's name.
 .TP
-.B set \fIportal\fB [\-\-to \fIdestination\fB] [\-\-route \fIMETHODS\fB:\fIpath\fB | \-\-no\-route] [\-\-max\-body \fIbytes\fB]
+.B set \fIportal\fB [\-\-to \fIdestination\fB] [\-\-route \fIroute\fB | \-\-no\-route] [options]
 Changes a portal in place: its destination, its route and the route's
 largest body.
 It keeps the name, the access, the unlisted mark, the keys and links, the
