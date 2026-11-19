@@ -23,6 +23,7 @@ func TestPortDialedWithNoOtherQuestion(t *testing.T) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 	f := newForwarder(slog.New(slog.NewTextHandler(io.Discard, nil)), limits{}, time.Now, machineAfter)
+	f.ports = dialLoopback
 
 	got := make(chan []byte, 1)
 	go func() {

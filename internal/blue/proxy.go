@@ -253,25 +253,61 @@ func (h *handler) closeAndWait() {
 // what blue serves at this moment must still serve that name: the grant in
 // force (view.lookup). A request for
 // another name on the connection, even one under the same certificate, is
-// refused with 421. It returns the handshake's name whenever it passed the
-// name rules, and where it leads.
+// refused with 421, with one exception (sameWildcardPortal). It returns the
+// name the request is for whenever it passed the name rules (the
+// handshake's, or the host's under the exception), and where it leads.
 func (p *portal) route(r *http.Request) (names.Name, dest, bool) {
 	if r.TLS == nil {
 		return names.Name{}, dest{}, false
 	}
-	hs, err := names.FromHandshake(r.TLS.ServerName)
+	return routeRule(p.currentView(), r.TLS.ServerName, r.Host)
+}
+
+// routeRule is route's rule, a pure function of v, what blue serves, the
+// handshake's server name and the request's host, both as the client sent
+// them.
+func routeRule(v view, serverName, reqHost string) (names.Name, dest, bool) {
+	hs, err := names.FromHandshake(serverName)
 	if err != nil {
 		return names.Name{}, dest{}, false
 	}
-	host, err := names.FromHost(r.Host)
-	if err != nil || host != hs {
+	host, err := names.FromHost(reqHost)
+	if err != nil {
 		return hs, dest{}, false
 	}
-	d, ok := p.currentView().lookup(hs)
+	d, ok := v.lookup(hs)
 	if !ok {
 		return hs, dest{}, false
 	}
-	return hs, d, true
+	if host == hs {
+		return hs, d, true
+	}
+	if !sameWildcardPortal(v, d, host) {
+		return hs, dest{}, false
+	}
+	return host, d, true
+}
+
+// sameWildcardPortal is the rule of connection reuse under a wildcard
+// portal ("Proposed for phase P", P-C10): on a connection whose handshake's
+// name reached d, a request for another name, host (already lower case,
+// without a port or with ":443": names.FromHost), is accepted only when d
+// is a wildcard portal and host is exactly one label under that same
+// entry's name: v's one lookup (grant.Grant.Lookup) gives the very entry d
+// came from for host. It reaches the socket, entry and access (open) a new
+// connection for host would reach. Every other case is false, and the
+// request is 421: d a static or fixed name; host the label itself, a deeper
+// name, a name under another wildcard portal, or any exact name.
+func sameWildcardPortal(v view, d dest, host names.Name) bool {
+	if d.e == nil || d.e.Kind != grant.KindWildcard || v.g == nil {
+		return false
+	}
+	e, ok := lookupServed(v.g, host)
+	if !ok || e != d.e {
+		return false
+	}
+	p, ok := grant.Parent(host)
+	return ok && p.String() == d.e.Name
 }
 
 func fixed(w http.ResponseWriter, code int, body string) {
@@ -400,6 +436,11 @@ type forwarder struct {
 	// portRecord, if set, is told of the word of each connection to a port
 	// (portal.recordPort).
 	portRecord func(port int, word string)
+	// ports connects to a service on 127.0.0.1 (dialLoopback). Nil, its
+	// zero value and what a machine that takes sockets only has, means no
+	// dialer for ports: a connection to a port fails with the word failed
+	// and no system call ("Proposed for phase P", D-4).
+	ports func(ctx context.Context, port int) (net.Conn, error)
 }
 
 // target is where a request that passed the rules goes.
@@ -829,15 +870,20 @@ const defaultConnectWait = 2 * time.Second
 // still bounded) and asks nothing of who listens (N-27). It returns the
 // connection and grant.WordOK, or nil and the word of the failure:
 // grant.WordNothingListening (refused), grant.WordTimedOut or
-// grant.WordFailed.
+// grant.WordFailed. Without a dialer for ports (f.ports nil: a machine that
+// takes sockets only, D-4) it is nil and grant.WordFailed, with no system
+// call.
 func (f *forwarder) dialPort(ctx context.Context, port int) (net.Conn, string) {
+	if f.ports == nil {
+		return nil, grant.WordFailed
+	}
 	wait := f.connectWait
 	if wait <= 0 {
 		wait = defaultConnectWait
 	}
 	dctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	c, err := dialLoopback(dctx, port)
+	c, err := f.ports(dctx, port)
 	switch {
 	case err == nil:
 		return c, grant.WordOK

@@ -3,6 +3,7 @@ package blue
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -95,7 +96,9 @@ func grantWildcard(g *grant.Grant) (certSubject, bool) {
 }
 
 // subjectOf returns the subject of the certificate that serves the entry e
-// of g: a static name's own, or for a fixed name the wildcard's.
+// of g: a static name's own, for a fixed name the wildcard's, and for a
+// wildcard portal "*.<label>.<zone>", its own ("Proposed for phase P",
+// P-C9).
 func subjectOf(g *grant.Grant, e *grant.Entry) (certSubject, bool) {
 	if e == nil {
 		return certSubject{}, false
@@ -109,14 +112,22 @@ func subjectOf(g *grant.Grant, e *grant.Entry) (certSubject, bool) {
 		return nameSubject(n), true
 	case grant.KindFixed:
 		return grantWildcard(g)
+	case grant.KindWildcard:
+		n, err := names.Parse(e.Name)
+		if err != nil {
+			return certSubject{}, false
+		}
+		return wildcardSubject(n), true
 	}
 	return certSubject{}, false
 }
 
 // servedSubjects lists the certificates blue keeps for g: one for each
-// static name it serves, and the wildcard's, if g holds one, from the moment
-// it is granted (SPEC §5: requested when the wildcard is granted, never
-// because a visitor arrived).
+// static name it serves, one for each wildcard portal it serves
+// ("Proposed for phase P", P-C9), and the wildcard's, if g holds one, from
+// the moment it is granted (SPEC §5: requested when the wildcard is granted,
+// never because a visitor arrived). A valid grant gives no subject twice: a
+// wildcard portal's label is never the wildcard's.
 func servedSubjects(g *grant.Grant) []certSubject {
 	if g == nil {
 		return nil
@@ -124,17 +135,56 @@ func servedSubjects(g *grant.Grant) []certSubject {
 	var out []certSubject
 	for i := range g.Entries {
 		e := &g.Entries[i]
-		if e.Kind != grant.KindStatic || !servedInThisStep(e) {
+		if e.Kind == grant.KindFixed || !servedInThisStep(e) {
 			continue
 		}
-		if s, ok := subjectOf(g, e); ok {
+		if s, ok := subjectOf(g, e); ok && !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}
-	if s, ok := grantWildcard(g); ok {
+	if s, ok := grantWildcard(g); ok && !slices.Contains(out, s) {
 		out = append(out, s)
 	}
 	return out
+}
+
+// issuerNamed returns the account a grant names for the wildcard
+// certificate s: the grant's WildcardIssuer for the machine's wildcard, and
+// a wildcard portal's own Issuer for its certificate ("Proposed for phase
+// P", P-C9: the wildcard portal takes its issuer as the machine's wildcard
+// does). It is "" (the first account) for anything else: a name's own
+// certificate, or a subject g does not hold.
+func issuerNamed(g *grant.Grant, s certSubject) string {
+	if g == nil || !s.wildcard {
+		return ""
+	}
+	if w, ok := grantWildcard(g); ok && w == s {
+		return g.WildcardIssuer
+	}
+	for i := range g.Entries {
+		e := &g.Entries[i]
+		if e.Kind == grant.KindWildcard && e.Name == s.name.String() {
+			return e.Issuer
+		}
+	}
+	return ""
+}
+
+// wildcardSubjectOf returns the wildcard subject of g, the machine's
+// wildcard or a wildcard portal's served now, whose identifier is id
+// ("*.<label>.<zone>", in any case), and true; or false if g holds no such
+// wildcard. It is what a DNS challenge may be presented for.
+func wildcardSubjectOf(g *grant.Grant, id string) (certSubject, bool) {
+	s, ok := subjectFromIdentifier(strings.ToLower(id))
+	if !ok || !s.wildcard {
+		return certSubject{}, false
+	}
+	for _, w := range servedSubjects(g) {
+		if w == s {
+			return w, true
+		}
+	}
+	return certSubject{}, false
 }
 
 // certRoute is the rule that chooses, for a certificate in the library's
@@ -282,8 +332,12 @@ type challengeSolver struct {
 // never logged.
 func (s challengeSolver) Present(ctx context.Context, chal acme.Challenge) error {
 	p := s.p
-	want, ok := grantWildcard(p.inForce())
-	if !ok || strings.TrimPrefix(strings.ToLower(chal.Identifier.Value), wildcardPrefix) != want.name.String() {
+	// Any wildcard of the grant in force: the machine's, or a wildcard
+	// portal's ("Proposed for phase P", P-C9).
+	// The authorization's identifier is the name under the "*", with or
+	// without it.
+	want, ok := wildcardSubjectOf(p.inForce(), wildcardPrefix+strings.TrimPrefix(strings.ToLower(chal.Identifier.Value), wildcardPrefix))
+	if !ok {
 		p.log.Warn("challenge not sent", "reason", "the grant in force does not hold this wildcard")
 		return errChallengeNotGranted
 	}

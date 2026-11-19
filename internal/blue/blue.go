@@ -86,6 +86,18 @@ type Config struct {
 	// from the process's effective account, and nothing else sets it: no
 	// flag, no environment variable, no file.
 	OwnUID uint32
+	// AllowPorts is the machine's choice at setup (--allow-ports, recorded
+	// in its configuration; "Proposed for phase P", D-1): false, the
+	// default, makes it take sockets only. Then every grant with an entry
+	// that leads to a port is refused whole (D-3), and blue has no dialer
+	// for ports: it never connects to 127.0.0.1 for a service (D-4).
+	AllowPorts bool
+	// AllowUnconfined is the machine's choice at setup
+	// (--allow-unconfined, recorded in its configuration as host_confines
+	// false; "Proposed for phase P", D-14): the host may not confine the
+	// network. In this stage it is reported only: every report says
+	// grant.NetworkUnconfined.
+	AllowUnconfined bool
 	// Rand is the source of random bytes for sessions, their cookies and
 	// their identifiers. Nil means crypto/rand.Reader.
 	Rand io.Reader

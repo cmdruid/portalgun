@@ -50,6 +50,10 @@ type NameState struct {
 	Socket string
 	// Unlisted is true if the entry is unlisted.
 	Unlisted bool
+	// Wildcard is true for a wildcard portal ("Proposed for phase P",
+	// P-C12): Name is its "<label>.<zone>", and blue serves every name one
+	// label under it, with its certificate "*.<label>.<zone>".
+	Wildcard bool
 }
 
 // WildcardState is the state of the wildcard's certificate. Times are
@@ -89,10 +93,13 @@ func (p *portal) overview() Overview {
 	for i := range g.Entries {
 		e := &g.Entries[i]
 		served := false
-		if n, err := names.Parse(e.Name); err == nil {
+		if e.Kind == grant.KindWildcard {
+			// A wildcard portal serves the names under it, never its own.
+			served = servedInThisStep(e)
+		} else if n, err := names.Parse(e.Name); err == nil {
 			_, served = v.lookup(n)
 		}
-		ns := NameState{Name: e.Name, Access: e.Access, Port: e.Port, Served: served, Socket: e.Socket, Unlisted: e.Unlisted}
+		ns := NameState{Name: e.Name, Access: e.Access, Port: e.Port, Served: served, Socket: e.Socket, Unlisted: e.Unlisted, Wildcard: e.Kind == grant.KindWildcard}
 		if certs != nil && served {
 			if s, ok := subjectOf(g, e); ok {
 				if t, ok := certs.expiry(s); ok {

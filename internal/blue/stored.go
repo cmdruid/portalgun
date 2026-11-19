@@ -66,6 +66,12 @@ func (p *portal) storedGrant() (*grant.Grant, bool) {
 	if p.pub.Portal.IsZero() || g.PortalKey != p.pub.Portal.String() || g.Tunnel != p.cfg.TunnelName.String() {
 		return nil, false
 	}
+	// A machine that takes sockets only never puts in force a grant that
+	// leads to a port, whatever the state directory holds ("Proposed for
+	// phase P", D-3).
+	if !p.cfg.AllowPorts && grant.CheckSocketsOnly(g) != nil {
+		return nil, false
+	}
 	h := grant.Hash(payload)
 	if g.Serial == p.mem.Grant.Serial && h == p.mem.Grant.Hash {
 		return g, true

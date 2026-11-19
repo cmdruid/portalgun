@@ -60,7 +60,7 @@ func (u *unit) config(c *testutil.Clock) Config {
 	return Config{
 		State: u.dir, TunnelAddr: "x:443", TunnelName: mustName(u.t, testTunnel),
 		AdminKey: u.admin.Public(), Authority: Authority{DirectoryURL: "https://127.0.0.1:1/dir"},
-		Clock: c, Log: slog.New(u.log),
+		Clock: c, Log: slog.New(u.log), AllowPorts: true,
 	}
 }
 
@@ -348,7 +348,7 @@ func TestTimeFromFloor(t *testing.T) {
 	f.clock.Advance(time.Hour)
 	second := at(2, start.Add(time.Hour))
 	// By the wall clock alone, the second grant is signed far in the future.
-	if _, _, _, err := checkGrant(second, f.admin.Public(), f.keys.Portal, mustName(t, testTunnel), grant.Accepted{}, f.clock.Now().Unix()); !errors.Is(err, grant.ErrFuture) {
+	if _, _, _, err := checkGrant(second, f.admin.Public(), f.keys.Portal, mustName(t, testTunnel), grant.Accepted{}, f.clock.Now().Unix(), true); !errors.Is(err, grant.ErrFuture) {
 		t.Fatalf("by the wall clock: %v; want ErrFuture", err)
 	}
 	f.sendEnvelope(second)

@@ -7,6 +7,7 @@ portal\-blue \- the private machine's program for portalgun
 .B portal\-blue setup \fIinvite\fB \-\-agree\-tos [\-\-state \fIdir\fB]
 .B "           [\-\-production | \-\-authority \fIurl\fB]"
 .B "           [\-\-authority\-roots \fIfile\fB] [\-\-caa\-identity \fIname\fB]"
+.B "           [\-\-allow\-ports] [\-\-allow\-unconfined]"
 .B portal\-blue wildcard\-issuer
 .B "           (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos"
 .B "           [\-\-state \fIdir\fB] [\-\-authority\-roots \fIfile\fB]"
@@ -141,6 +142,22 @@ names a PEM file of certificates to trust for the authority, and
 .B \-\-caa\-identity
 gives the name the authority uses for itself in CAA records, for an
 authority whose directory does not give one.
+.IP
+By default the machine takes sockets only: it refuses, whole, any grant
+with a portal that leads to a port, and never connects to
+.B 127.0.0.1
+for a service.
+.B \-\-allow\-ports
+lets its portals lead to ports as well (see
+.BR "A SERVICE ON A PORT" ).
+.B \-\-allow\-unconfined
+says that the machine may run on a host whose service unit does not confine
+its network; its reports then say so, and
+.B "portalgun check"
+shows it.
+Both are recorded in the state directory and in the pairing string; to
+change either, set the machine up again.
+Run again with another choice, setup refuses as with another invite.
 .TP
 .B wildcard\-issuer (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos
 Opens a second certificate account, at a second certificate authority, for
@@ -865,6 +882,10 @@ When the grant names another account than before, the certificate in hand
 is served until the newly named account's is obtained, and is never
 renewed under the old one.
 .SH A SERVICE ON A PORT
+Only a machine set up with
+.B \-\-allow\-ports
+serves a port; any other refuses, whole, a grant that leads to one, and
+keeps the grant it had.
 Blue connects to
 .B 127.0.0.1
 and the name's port, and forwards what it receives, within two seconds to open

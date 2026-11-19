@@ -132,13 +132,13 @@ func (p *portal) socketsPass() {
 	g := p.inForce()
 	byPath := map[string][]string{}
 	ports := map[int]bool{}
-	for _, n := range servedNames(g) {
-		e, ok := lookupServed(g, n)
-		switch {
-		case ok && e.Socket != "":
-			byPath[e.Socket] = append(byPath[e.Socket], n.String())
-		case ok:
-			ports[e.Port] = true
+	// Every entry served, a wildcard portal's included, logged by its
+	// "*.<label>.<zone>" ("Proposed for phase P", P-C12).
+	for _, se := range servedEntries(g) {
+		if se.e.Socket != "" {
+			byPath[se.e.Socket] = append(byPath[se.e.Socket], se.label())
+		} else {
+			ports[se.e.Port] = true
 		}
 	}
 	found := make(map[string]string, len(byPath))
@@ -190,10 +190,19 @@ func (p *portal) socketsPass() {
 
 // socketRefused logs a connection to name's socket refused with word, at
 // most once every busyLogEvery for the name, with how many were not logged
-// before it, by now, the forwarder's clock.
+// before it, by now, the forwarder's clock. A name under a wildcard portal
+// counts as its portal, and is logged as "*.<label>.<zone>" ("Proposed for
+// phase P": the label is one name), so that invented names under it neither
+// fill the gate nor the log.
 func (p *portal) socketRefused(name names.Name, word string, now time.Time) {
-	if due, unlogged := p.sockets.refusals.due(name, now); due {
-		p.log.Warn("socket refused", "name", name.String(), "word", word, "not_logged", unlogged)
+	key, shown := name, name.String()
+	if d, ok := p.currentView().lookup(name); ok && d.e.Kind == grant.KindWildcard {
+		if parent, ok := grant.Parent(name); ok {
+			key, shown = parent, wildcardPrefix+parent.String()
+		}
+	}
+	if due, unlogged := p.sockets.refusals.due(key, now); due {
+		p.log.Warn("socket refused", "name", shown, "word", word, "not_logged", unlogged)
 	}
 }
 

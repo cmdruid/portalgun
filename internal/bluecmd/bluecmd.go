@@ -161,6 +161,10 @@ func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	production := fl.Bool("production", false, "")
 	rootsFile := fl.String("authority-roots", "", "")
 	caa := fl.String("caa-identity", "", "")
+	// The machine's two loosenings ("Proposed for phase P", D-1): without
+	// them it takes sockets only, and its unit must confine the network.
+	allowPorts := fl.Bool("allow-ports", false, "")
+	allowUnconfined := fl.Bool("allow-unconfined", false, "")
 	pos, err := parseWithOne(fl, args)
 	if err != nil || len(pos) != 1 {
 		return usageOf(stderr, "setup")
@@ -194,6 +198,8 @@ func cmdSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		AuthorityRootsFile: rootsPath,
 		AgreeTOS:           true,
 		CAAIdentity:        *caa,
+		AllowPorts:         *allowPorts,
+		AllowUnconfined:    *allowUnconfined,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "setup failed"))
@@ -354,6 +360,10 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		OwnUID: uint32(os.Geteuid()),
 		// A test's, to confirm a link without waiting a real second.
 		ConfirmAfter: opts.ConfirmAfter,
+		// The machine's choices at setup, from its configuration alone
+		// ("Proposed for phase P", D-1): no flag of run changes them.
+		AllowPorts:      cfg.AllowPorts,
+		AllowUnconfined: !cfg.HostConfines,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "the machine cannot start from this state directory"))

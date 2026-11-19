@@ -41,8 +41,10 @@ const (
 	// phase O", "Versions"): the one this program writes and the only one it
 	// reads. A state directory whose configFile is of another format is of
 	// another version of portalgun, and nothing else in it is read
-	// (CheckVersion).
-	configFormat = 2
+	// (CheckVersion). Format 3 ("Proposed for phase P", D-1) records the
+	// machine's two choices at setup, allow_ports and host_confines, always
+	// written.
+	configFormat = 3
 	// accountFormat is the format of accountFile and wildcardAccountFile.
 	accountFormat = 1
 )
@@ -119,6 +121,14 @@ type SetupOptions struct {
 	// CAAIdentity is the authority's own name for itself in CAA records. If
 	// empty, the first one the authority's directory lists is used.
 	CAAIdentity string
+	// AllowPorts is --allow-ports ("Proposed for phase P", D-1): the
+	// machine's portals may lead to ports as well as sockets. Without it
+	// the machine takes sockets only.
+	AllowPorts bool
+	// AllowUnconfined is --allow-unconfined (D-1, D-14): the machine may run
+	// on a host that does not confine its network. It is recorded as
+	// host_confines false.
+	AllowUnconfined bool
 }
 
 // StoredConfig is what Setup recorded and Run needs.
@@ -132,16 +142,23 @@ type StoredConfig struct {
 	// RootsFile is the path of the authority's roots, or "" for the
 	// system's.
 	RootsFile string
+	// AllowPorts and HostConfines are the machine's choices at setup
+	// ("Proposed for phase P", D-1): --allow-ports, and not
+	// --allow-unconfined.
+	AllowPorts   bool
+	HostConfines bool
 }
 
-// configJSON is configFile.
+// configJSON is configFile. Every field is always written.
 type configJSON struct {
-	Format    int    `json:"format"`
-	Tunnel    string `json:"tunnel"`
-	AdminKey  string `json:"admin_key"`
-	Authority string `json:"authority"`
-	Profile   string `json:"profile"`
-	Roots     string `json:"roots"`
+	Format       int    `json:"format"`
+	Tunnel       string `json:"tunnel"`
+	AdminKey     string `json:"admin_key"`
+	Authority    string `json:"authority"`
+	Profile      string `json:"profile"`
+	Roots        string `json:"roots"`
+	AllowPorts   bool   `json:"allow_ports"`
+	HostConfines bool   `json:"host_confines"`
 }
 
 // accountJSON is accountFile: the account the authority opened, and the
@@ -185,13 +202,17 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 	if invite == nil || invite.Validate() != nil {
 		return nil, ErrInvite
 	}
+	// The machine's two choices are part of the configuration: setting up
+	// again with another choice refuses as another invite does (D-1).
 	want := configJSON{
-		Format:    configFormat,
-		Tunnel:    invite.Tunnel,
-		AdminKey:  invite.AdminKey,
-		Authority: opts.Authority.DirectoryURL,
-		Profile:   opts.Authority.Profile,
-		Roots:     opts.AuthorityRootsFile,
+		Format:       configFormat,
+		Tunnel:       invite.Tunnel,
+		AdminKey:     invite.AdminKey,
+		Authority:    opts.Authority.DirectoryURL,
+		Profile:      opts.Authority.Profile,
+		Roots:        opts.AuthorityRootsFile,
+		AllowPorts:   opts.AllowPorts,
+		HostConfines: !opts.AllowUnconfined,
 	}
 	if _, err := want.check(); err != nil {
 		return nil, err
@@ -243,7 +264,7 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 		if err != nil {
 			return nil, err
 		}
-		return makePair(pub, rec.CAAIdentity, rec.Account)
+		return makePair(pub, rec.CAAIdentity, rec.Account, want)
 	}
 
 	client := &acme.Client{
@@ -293,7 +314,7 @@ func Setup(ctx context.Context, dir *state.Dir, invite *pairing.Invite, opts Set
 	if acct.Status != "valid" {
 		return nil, ErrAccount
 	}
-	pair, err := makePair(pub, caa, acct.Location)
+	pair, err := makePair(pub, caa, acct.Location, want)
 	if err != nil {
 		return nil, ErrAccountAddress
 	}
@@ -687,6 +708,19 @@ func decodeConfig(data []byte) (StoredConfig, error) {
 	if err := strictJSON(data, &c); err != nil {
 		return StoredConfig{}, ErrConfig
 	}
+	// The machine's two choices are always written ("Proposed for phase P",
+	// D-1): a file without either is not one Setup wrote, and no choice is
+	// read into its absence.
+	var present map[string]json.RawMessage
+	if err := json.Unmarshal(data, &present); err != nil {
+		return StoredConfig{}, ErrConfig
+	}
+	if _, ok := present["allow_ports"]; !ok {
+		return StoredConfig{}, ErrConfig
+	}
+	if _, ok := present["host_confines"]; !ok {
+		return StoredConfig{}, ErrConfig
+	}
 	sc, err := c.check()
 	if err != nil {
 		return StoredConfig{}, ErrConfig
@@ -757,7 +791,8 @@ func (c configJSON) check() (StoredConfig, error) {
 	if c.Roots != "" && !validRootsPath(c.Roots) {
 		return StoredConfig{}, ErrRootsFile
 	}
-	return StoredConfig{TunnelName: tn, AdminKey: ak, DirectoryURL: c.Authority, Profile: c.Profile, RootsFile: c.Roots}, nil
+	return StoredConfig{TunnelName: tn, AdminKey: ak, DirectoryURL: c.Authority, Profile: c.Profile, RootsFile: c.Roots,
+		AllowPorts: c.AllowPorts, HostConfines: c.HostConfines}, nil
 }
 
 // readAccountRecord returns the account Setup recorded in dir, or nil if
@@ -805,18 +840,19 @@ func hasAccountRecord(dir *state.Dir) (bool, error) {
 	}
 }
 
-// makePair is the pairing string's content for these keys and account.
-func makePair(pub Keys, caa, account string) (*pairing.Pair, error) {
-	// TODO(phase P stage ii): the blue owner must set AllowPorts and
-	// HostConfines from the setup choices (--allow-ports, --allow-unconfined);
-	// HostConfines true is a stand-in so the string stays valid.
+// makePair is the pairing string's content for these keys and account, with
+// the machine's two choices at setup as its configuration c records them
+// ("Proposed for phase P", D-2): allow_ports, and host_confines (false is
+// --allow-unconfined).
+func makePair(pub Keys, caa, account string, c configJSON) (*pairing.Pair, error) {
 	p := &pairing.Pair{
 		Format:         pairing.PairFormat,
 		PortalKey:      pub.Portal.String(),
 		CertificateKey: pub.CertificateKeyFingerprint,
 		Authority:      caa,
 		Account:        account,
-		HostConfines:   true,
+		AllowPorts:     c.AllowPorts,
+		HostConfines:   c.HostConfines,
 	}
 	if err := p.Validate(); err != nil {
 		return nil, ErrAccountAddress

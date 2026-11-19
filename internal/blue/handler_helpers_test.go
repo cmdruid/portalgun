@@ -19,7 +19,11 @@ import (
 func testHandler(f *fixture, clock func() time.Time, reg *browserConns) *handler {
 	p := f.blue.impl
 	never := func(time.Duration, func()) func() bool { return func() bool { return true } }
-	return &handler{p: p, fwd: newForwarder(slog.New(f.log), p.cfg.limits(), clock, never), conns: reg}
+	fwd := newForwarder(slog.New(f.log), p.cfg.limits(), clock, never)
+	if p.cfg.AllowPorts {
+		fwd.ports = dialLoopback
+	}
+	return &handler{p: p, fwd: fwd, conns: reg}
 }
 
 // handlerRequest is a request on a connection whose handshake named host,

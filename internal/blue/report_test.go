@@ -105,8 +105,8 @@ func TestReportWhenTunnelUp(t *testing.T) {
 	if r.PortalKey != f.keys.Portal.String() {
 		t.Fatal("the report names another key")
 	}
-	// Proves SPEC §6 ("Proposed for phase N"): blue's report is of format 4.
-	if r.Format != grant.Format || grant.Format != 4 {
+	// Proves SPEC §6 ("Proposed for phase P"): blue's report is of format 5.
+	if r.Format != grant.Format || grant.Format != 5 {
 		t.Fatalf("format %d", r.Format)
 	}
 	if r.Time != p.blueNow() {
