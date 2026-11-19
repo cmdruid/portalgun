@@ -15,6 +15,9 @@
 # own (deploy/README.md). The service listens for no local command, so no
 # group grants anything: the group portal-blue is the service account's own.
 set -eu
+# No expansion of a name as a pattern, anywhere: the directories are checked
+# as given, and exactly the list checked is written.
+set -f
 
 ACCOUNT=portal-blue
 BIN=/usr/local/bin/portal-blue
@@ -28,6 +31,26 @@ PAGE=$HERE/../man/portal-blue.1
 USAGE="usage: install-blue.sh <path to portal-blue binary> [--socket-dir <dir>]... [--allow-ports]"
 
 die() { echo "install-blue: $1" >&2; exit 1; }
+
+# plaindir refuses a --socket-dir name that is not a plain absolute path: a
+# newline, a space, a pattern character, %, a backslash, a quote or anything
+# but A-Z a-z 0-9 . _ @ + - and /, a leading -, an empty part, a . or ..
+# part, or a / at the end. The message does not repeat the name.
+NL='
+'
+plaindir() {
+	case $1 in
+	*"$NL"*) die "refused: a socket directory's name holds a newline" ;;
+	-*) die "refused: a socket directory's name begins with -" ;;
+	/*) ;;
+	*) die "refused: a socket directory is named by its plain absolute path" ;;
+	esac
+	case $1 in
+	*[!A-Za-z0-9._@+/-]* | */ | *//* | */./* | */../* | */. | */..)
+		die "refused: a socket directory is named by its plain absolute path"
+		;;
+	esac
+}
 
 [ "$(id -u)" -eq 0 ] || die "run this as root"
 command -v systemctl >/dev/null 2>&1 || die "systemctl is not here; this needs systemd"
@@ -66,6 +89,10 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	--socket-dir)
 		[ $# -ge 2 ] || die "$USAGE"
+		# Checked before anything else is done: DIRS holds only names
+		# with no space, newline or pattern character, so splitting it
+		# (with set -f) gives back exactly these names.
+		plaindir "$2"
 		DIRS="$DIRS $2"
 		DIRCOUNT=$((DIRCOUNT + 1))
 		shift 2
@@ -133,15 +160,7 @@ if [ "$DIRCOUNT" -gt 0 ]; then
 			}' >"$TMP/runtime" || true
 	fi
 	for d in $DIRS; do
-		case $d in
-		/*) ;;
-		*) die "refused: a socket directory is named by its plain absolute path" ;;
-		esac
-		case $d in
-		*[!A-Za-z0-9._@+/-]* | */ | *//* | */./* | */../* | */. | */..)
-			die "refused: a socket directory is named by its plain absolute path"
-			;;
-		esac
+		plaindir "$d"
 		[ -d "$d" ] || die "refused: $d is not a directory"
 		[ "$(readlink -f "$d")" = "$d" ] || die "refused: $d is reached through a symbolic link; name the directory itself"
 		case $d in
