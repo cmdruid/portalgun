@@ -10,9 +10,13 @@ import (
 // nameLogGate is the per-name log gate: it keeps, for each name, what its
 // refusals of one kind keep to be logged at most once every busyLogEvery,
 // for at most maxGateNames names at once. Its zero value is ready.
-type nameLogGate struct {
+type nameLogGate = logGate[names.Name]
+
+// logGate is a log gate by key, as nameLogGate is by name. Its zero value
+// is ready.
+type logGate[K comparable] struct {
 	mu    sync.Mutex
-	names map[names.Name]*logEvery
+	names map[K]*logEvery
 }
 
 // logEvery is when a name's refusals were last logged, and how many since.
@@ -31,13 +35,13 @@ const maxGateNames = 1024
 // due says whether a refusal of name is to be logged at now: the first of a
 // name, and then one every busyLogEvery, with how many were not logged
 // before it.
-func (g *nameLogGate) due(name names.Name, now time.Time) (bool, uint64) {
+func (g *logGate[K]) due(name K, now time.Time) (bool, uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.names[name]
 	if s == nil {
 		if g.names == nil {
-			g.names = map[names.Name]*logEvery{}
+			g.names = map[K]*logEvery{}
 		}
 		if len(g.names) >= maxGateNames {
 			for n, o := range g.names {

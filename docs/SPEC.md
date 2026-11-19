@@ -2497,7 +2497,12 @@ body: a service that reads slowly is not the client's fault. There is no
 limit on a body's size or an answer's duration. A request holds a place
 in flight only while it is forwarded, a WebSocket while it is open; blue's
 own answers hold none. Refusals for lack of a credential, and the 503s,
-are logged at most once a second for a portal (`busyLogEvery`).
+are logged at most once a second for a portal (`busyLogEvery`). So is
+each of blue's own answers (421, 405, 400, 404, 408, 413, 502, 504 and the
+link pages' lines, "request answered by blue"): at most one line a second
+for each served entry and rule, a wildcard portal counting as one entry
+whatever names visitors invent under it, with `not_logged` counting the
+lines left out (stage (ii) review, finding 7).
 
 ### Red's limits
 

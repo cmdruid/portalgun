@@ -433,6 +433,14 @@ type forwarder struct {
 	// after it is answered, at the forwarder's time (portal.socketRefused:
 	// the gated log line).
 	socketRefused func(name names.Name, word string, now time.Time)
+	// entryOf, if set, says which served entry a name's log lines count
+	// against, and how the name is shown: under a wildcard portal the
+	// portal itself (portal.logEntry), so that names a visitor invents
+	// count as one. Unset, each name is its own.
+	entryOf func(name names.Name) (names.Name, string)
+	// answers gates the lines of blue's own answers (logAnswer), per
+	// entry and rule. Its zero value is ready.
+	answers logGate[answerKey]
 	// portRecord, if set, is told of the word of each connection to a port
 	// (portal.recordPort).
 	portRecord func(port int, word string)
@@ -827,12 +835,31 @@ func (f *forwarder) refuse(w http.ResponseWriter, r *http.Request, name names.Na
 	fixed(w, code, body)
 }
 
+// answerKey is what the lines of blue's own answers are gated by: the
+// served entry and the rule.
+type answerKey struct {
+	entry names.Name
+	rule  string
+}
+
+// logAnswer logs one of blue's own answers, at most once every busyLogEvery
+// for each served entry and rule (a wildcard portal is one entry, whatever
+// names visitors invent under it; requests with no name are one more), with
+// how many were not logged before it (stage (ii) review, finding 7).
 func (f *forwarder) logAnswer(name names.Name, code int, rule string) {
-	if name.IsZero() {
-		f.log.Info("request answered by blue", "status", code, "rule", rule)
+	key, shown := name, name.String()
+	if f.entryOf != nil && !name.IsZero() {
+		key, shown = f.entryOf(name)
+	}
+	due, unlogged := f.answers.due(answerKey{key, rule}, f.now())
+	if !due {
 		return
 	}
-	f.log.Info("request answered by blue", "name", name.String(), "status", code, "rule", rule)
+	if name.IsZero() {
+		f.log.Info("request answered by blue", "status", code, "rule", rule, "not_logged", unlogged)
+		return
+	}
+	f.log.Info("request answered by blue", "name", shown, "status", code, "rule", rule, "not_logged", unlogged)
 }
 
 // serve forwards r. w is the request's stallWriter; own, if not nil, is

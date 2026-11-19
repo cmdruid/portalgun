@@ -316,7 +316,9 @@ func TestSlowBodyAfterAnswerBegun(t *testing.T) {
 			t.Fatal("the answer ended cleanly")
 		}
 	})
-	if l := waitLog(t, f, 2); len(l) != 2 || !strings.Contains(l[0], ruleSlowBody) || !strings.Contains(l[1], ruleSlowBody) {
+	// The second, within a second of the first, is left out of the log and
+	// counted (logAnswer's gate).
+	if l := waitLog(t, f, 1); len(l) != 1 || !strings.Contains(l[0], ruleSlowBody) {
 		t.Fatalf("log %q", l)
 	}
 }

@@ -195,15 +195,22 @@ func (p *portal) socketsPass() {
 // phase P": the label is one name), so that invented names under it neither
 // fill the gate nor the log.
 func (p *portal) socketRefused(name names.Name, word string, now time.Time) {
-	key, shown := name, name.String()
-	if d, ok := p.currentView().lookup(name); ok && d.e.Kind == grant.KindWildcard {
-		if parent, ok := grant.Parent(name); ok {
-			key, shown = parent, wildcardPrefix+parent.String()
-		}
-	}
+	key, shown := p.logEntry(name)
 	if due, unlogged := p.sockets.refusals.due(key, now); due {
 		p.log.Warn("socket refused", "name", shown, "word", word, "not_logged", unlogged)
 	}
+}
+
+// logEntry is the entry name's log lines count against, and how name is
+// shown in them: under a wildcard portal the portal, as "*.<label>.<zone>";
+// otherwise name itself.
+func (p *portal) logEntry(name names.Name) (names.Name, string) {
+	if d, ok := p.currentView().lookup(name); ok && d.e.Kind == grant.KindWildcard {
+		if parent, ok := grant.Parent(name); ok {
+			return parent, wildcardPrefix + parent.String()
+		}
+	}
+	return name, name.String()
 }
 
 // socketDialer opens connections to sockets, each only after its path

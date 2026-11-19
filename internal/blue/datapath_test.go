@@ -556,7 +556,9 @@ func TestServiceWait(t *testing.T) {
 			}
 		})
 	}
-	if l := f.answeredByBlue(); len(l) != 2 || !strings.Contains(l[0], ruleServiceWait) {
+	// The second answer, within a second of the first, is left out of the
+	// log and counted (logAnswer's gate).
+	if l := f.answeredByBlue(); len(l) != 1 || !strings.Contains(l[0], ruleServiceWait) {
 		t.Fatalf("log %q", l)
 	}
 }
@@ -575,7 +577,7 @@ func TestServiceUnreachable(t *testing.T) {
 			}
 		})
 	}
-	if l := f.answeredByBlue(); len(l) != 2 || !strings.Contains(l[0], ruleUnreachable) || !strings.Contains(l[0], "name=app.example.test") {
+	if l := f.answeredByBlue(); len(l) != 1 || !strings.Contains(l[0], ruleUnreachable) || !strings.Contains(l[0], "name=app.example.test") {
 		t.Fatalf("log %q", l)
 	}
 }

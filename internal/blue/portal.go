@@ -403,6 +403,7 @@ func (p *portal) serveTunnel(ctx context.Context, tb *tunnel.Blue, certs certSou
 	// Config.Clock, which only blue's rules about grants read.
 	fwd := newForwarder(p.log, lim, time.Now, machineAfter)
 	fwd.socketRefused = p.socketRefused
+	fwd.entryOf = p.logEntry
 	fwd.sockets = p.socketDialer()
 	fwd.portRecord = p.recordPort
 	if p.cfg.AllowPorts {
