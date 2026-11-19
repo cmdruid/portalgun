@@ -13,7 +13,8 @@ const (
 	msgNotHeldBack   = "refused: this name is not held back"
 	msgRegistered    = "refused: this name is registered; close it first"
 	msgReleasedAt    = "refused: this name is released already; it is free from "
-	msgCAAAllows     = "refused: a CAA record at the name still lets an authority issue for it; remove it, then release"
+	msgCAAAllows     = "refused: the CAA records that govern the name, at it or the nearest above it in its zone, do not forbid every authority to issue for it; make them do so, then release"
+	msgNoZone        = "refused: no gateway's zone holds this name"
 	msgCAAUnreadable = "refused: the name's CAA records could not be looked up, or the resolver did not vouch for them; nothing was changed"
 	// msgOldCertificates is what release --accept-old-certificates says on
 	// standard error, before the time and after it.
@@ -48,22 +49,113 @@ func parseList(rest []string) parsed {
 	return parsed{act: cmdList}
 }
 
-// caaAllowsNobody reports whether no record of recs lets an authority issue
-// (P-A3): every record whose tag is issue or issuewild, in any letter case,
-// has an empty issuer. A record that names any issuer, the new holder's
-// included, allows; so does one whose value cannot be read. No such record
-// at all allows nobody. It is pure.
-func caaAllowsNobody(recs []CAARecord) bool {
-	for _, rec := range recs {
-		if !strings.EqualFold(rec.Tag, "issue") && !strings.EqualFold(rec.Tag, "issuewild") {
+// caaSet is the CAA record set at one name as the admin's lookup saw it;
+// a name with no CAA record, or no such name, has an empty set.
+type caaSet struct {
+	Name    string
+	Records []CAARecord
+}
+
+// caaForbidsAll reports whether the CAA record sets on the climb from a
+// held-back name's owner up to its zone's apex, owner first, forbid every
+// authority to issue for it (P-A3, as the stage (i) security review
+// corrected it). The relevant set is the first that is not empty, as
+// RFC 8659 §3 has an authority find it; it must hold at least one record
+// whose tag is issue, and every record whose tag is issue or issuewild must
+// have an empty issuer (";"). Tags are read in any letter case. A record
+// whose value cannot be read counts as naming an issuer. When every set up
+// to and including the apex is empty, nothing in the zone forbids issuance,
+// and it is false.
+//
+// A record of any other tag, iodef or one this program does not know, is
+// not read, marked critical or not. An authority must refuse to issue on a
+// critical tag it does not know, which only restricts; but whether a tag is
+// unknown is each authority's own judgement, and one that knows the tag is
+// not stopped by it. So the rule does not count on it, and requires the
+// issue ";" shape all the same. It is pure.
+func caaForbidsAll(sets []caaSet) bool {
+	for _, s := range sets {
+		if len(s.Records) == 0 {
 			continue
 		}
-		v, err := ParseCAAValue(rec.Value)
-		if err != nil || v.Issuer != "" {
-			return false
+		issue := false
+		for _, rec := range s.Records {
+			isIssue := strings.EqualFold(rec.Tag, "issue")
+			if !isIssue && !strings.EqualFold(rec.Tag, "issuewild") {
+				continue
+			}
+			v, err := ParseCAAValue(rec.Value)
+			if err != nil || v.Issuer != "" {
+				return false
+			}
+			issue = issue || isIssue
+		}
+		return issue
+	}
+	return false
+}
+
+// caaClimb is the names whose CAA record sets an authority reads for owner,
+// in order, as far as zone: owner, each name above it, and zone's apex
+// last. It is false when owner is neither zone nor under it. It is pure.
+func caaClimb(owner, zone names.Name) ([]names.Name, bool) {
+	if owner == zone && !zone.IsZero() {
+		return []names.Name{zone}, true
+	}
+	labels, ok := owner.Below(zone)
+	if !ok {
+		return nil, false
+	}
+	out := make([]names.Name, 0, len(labels)+1)
+	for i := range labels {
+		n, err := names.Parse(strings.Join(labels[i:], ".") + "." + zone.String())
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, n)
+	}
+	return append(out, zone), true
+}
+
+// zoneOf is the zone of the gateway whose zone holds n, or the zero name
+// when none does; no two gateways' zones nest, so there is at most one.
+func (r *runner) zoneOf(n names.Name) (names.Name, error) {
+	reds, err := r.reg.ListReds()
+	if err != nil {
+		return names.Name{}, err
+	}
+	for _, red := range reds {
+		z, err := names.Parse(red.Zone)
+		if err != nil {
+			continue
+		}
+		if _, below := n.Below(z); below || n == z {
+			return z, nil
 		}
 	}
-	return true
+	return names.Name{}, nil
+}
+
+// caaSets looks up the CAA record sets of climb in order, through the
+// resolver of verify, up to and including the first that is not empty. A
+// name that does not exist has an empty set; any other failure is
+// returned.
+func (r *runner) caaSets(climb []names.Name) ([]caaSet, error) {
+	var out []caaSet
+	for _, n := range climb {
+		recs, err := r.env.Resolver.CAA(r.ctx, n)
+		switch {
+		case errors.Is(err, ErrNoSuchName):
+			recs = nil
+		case err != nil:
+			return nil, err
+		}
+		out = append(out, caaSet{Name: n.String(), Records: recs})
+		if len(recs) > 0 {
+			return out, nil
+		}
+	}
+	return out, nil
 }
 
 // caaOwner is the name whose CAA records govern certificates for a held-back
@@ -75,7 +167,8 @@ func caaOwner(name string) (names.Name, bool) {
 }
 
 // cmdRelease is `release`: it ends the hold-back on a name once the admin's
-// own lookup sees no CAA record at it that lets an authority issue, free
+// own lookup sees that the relevant CAA record set forbids every authority
+// (caaForbidsAll), free
 // from the time the old holder's certificates have run out, or at once with
 // accept (P-A1 to P-A6). It signs and pushes nothing.
 func (r *runner) cmdRelease(name string, accept bool) int {
@@ -105,15 +198,20 @@ func (r *runner) cmdRelease(name string, accept bool) int {
 	if !ok {
 		return r.fail("the registry failed (storage)")
 	}
-	recs, err := r.env.Resolver.CAA(r.ctx, owner)
-	switch {
-	case errors.Is(err, ErrNoSuchName):
-		recs = nil
-	case err != nil:
+	zone, err := r.zoneOf(owner)
+	if err != nil {
+		return r.regErr(err)
+	}
+	climb, ok := caaClimb(owner, zone)
+	if !ok {
+		return r.fail(msgNoZone)
+	}
+	sets, err := r.caaSets(climb)
+	if err != nil {
 		r.unvouchedSaid = true
 		return r.fail(msgCAAUnreadable)
 	}
-	if !caaAllowsNobody(recs) {
+	if !caaForbidsAll(sets) {
 		return r.fail(msgCAAAllows)
 	}
 	f, err := r.reg.Release(name, accept, now)

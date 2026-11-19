@@ -505,19 +505,30 @@ behind, and a portal under a wildcard is not held back.
 A held-back name may still have a valid certificate in the old machine's
 hands; given to a new machine, the name could then be served by the old
 one, since the gateway decides where each connection goes. So a released
-name is free once the admin has seen, by its own lookup, that no CAA
-record at the name allows anyone, and the longest certificate the old
-holder's authorities could have issued until then has run out by the
-admin's clock:
+name is free once the admin has seen, by its own lookup, that the CAA
+records that govern the name forbid every authority, and the longest
+certificate the old holder's authorities could have issued until then has
+run out by the admin's clock:
 
-- *The CAA check, never skipped.* Through the resolver of `verify` and
-  with the same vouching, the CAA records owned by the name, or for a
-  wildcard by `<label>.<zone>`: every record whose tag is `issue` or
-  `issuewild`, in any letter case, has an empty issuer (`;`), or there is
-  no such record. A record naming any account is refused, the new
+- *The CAA check, never skipped* (`caaForbidsAll`, pure). Through the
+  resolver of `verify` and with the same vouching, the admin climbs as an
+  authority does (RFC 8659 §3): from the name, or for a wildcard from
+  `<label>.<zone>`, label by label up to and including the zone's apex,
+  and stops at the first name whose CAA record set is not empty; that is
+  the relevant set. It must hold at least one `issue` record, and every
+  `issue` and `issuewild` record in it, in any letter case, must have an
+  empty issuer (`;`). Any other shape refuses: an `iodef` or an
+  `issuewild` record alone stops an authority's climb without forbidding
+  it. When every set up to and including the apex is empty, nothing in the
+  zone forbids issuance, and release is refused; so is a name in no
+  gateway's zone. A record naming any account is refused, the new
   holder's included: `accounturi` binds only an authority that enforces
   RFC 8657, and a machine may name any authority. An unreadable record
-  counts as allowing; a failed or unvouched lookup, or an alias, refuses.
+  counts as naming an authority. A record of another tag is not read,
+  even marked critical: an authority must refuse on a critical tag it does
+  not know, but which tags it knows is its own, so the check does not
+  count on it. A failed or unvouched lookup at any step, or an alias,
+  refuses.
 - *The wait, by authority* (`registry.FreeFrom`, pure). An authority may
   rely on a CAA lookup up to eight hours old (`CAAReuse`). The authority
   is the host of the account the registry's history records for the
@@ -1502,10 +1513,11 @@ name (§5). The name is the full name as `close` printed it,
 no name, or more than one, is a usage error (exit 2). Refused, exit 1,
 nothing changed: "refused: this name is not held back" (none, or
 released and free already); "refused: this name is registered; close it
-first"; "refused: a CAA record at the name still lets an authority issue
-for it; remove it, then release"; "refused: the name's CAA records could
-not be looked up, or the resolver did not vouch for them; nothing was
-changed"; and, without the flag, for a name released and not yet free,
+first"; "refused: no gateway's zone holds this name"; "refused: the CAA
+records that govern the name, at it or the nearest above it in its zone,
+do not forbid every authority to issue for it; make them do so, then
+release"; "refused: the name's CAA records could not be looked up, or the
+resolver did not vouch for them; nothing was changed"; and, without the flag, for a name released and not yet free,
 "refused: this name is released already; it is free from <time>". It
 prints `name <name> is released; another machine may have it from
 <time>`, or `name <name> is released now` when it is free at once. With

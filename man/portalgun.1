@@ -540,22 +540,33 @@ So
 .B release
 first looks up, through the resolver of
 .B verify
-and with the same vouching, the CAA records owned by the name, or for a
-wildcard by
+and with the same vouching, the CAA records an authority would read: from
+the name, or for a wildcard from
 .IR label.zone ,
-and refuses unless every record whose tag is
+label by label up to and including the zone's apex, the first set that is
+not empty.
+It refuses unless that set holds an
+.B issue
+record and every record whose tag is
 .B issue
 or
 .BR issuewild ,
 in any letter case, has an empty issuer
-.RB ( ; ),
-or there is no such record.
+.RB ( ; ).
+An
+.B iodef
+or
+.B issuewild
+record alone at the name does not forbid an authority, and is refused.
+If no set is found up to and including the apex, nothing forbids issuance,
+and it refuses; so it does for a name in no gateway's zone.
 A record naming any account, the new machine's included, is refused: the new
 machine's record is added after the release, when
 .B open
 prints it.
-A record that cannot be read counts as allowing; an answer the resolver did
-not vouch for, an alias or a failed lookup refuses, and nothing is changed.
+A record that cannot be read counts as naming an authority; an answer the
+resolver did not vouch for, an alias or a failed lookup at any step
+refuses, and nothing is changed.
 This check is never skipped.
 Then the name is free once the longest certificate the old machine's
 authority could have issued until eight hours after the lookup (how old a

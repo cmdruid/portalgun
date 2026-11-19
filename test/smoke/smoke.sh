@@ -340,7 +340,7 @@ portalgun list --held | grep -q "^$NAME private closed .* held\$"
 code=0
 out=$(portalgun release "$NAME" 2>&1) || code=$?
 [ "$code" -eq 1 ]
-[ "$out" = "portalgun: refused: a CAA record at the name still lets an authority issue for it; remove it, then release" ]
+[ "$out" = "portalgun: refused: the CAA records that govern the name, at it or the nearest above it in its zone, do not forbid every authority to issue for it; make them do so, then release" ]
 grep -v "^$NAME " "$RECORDS" >"$RECORDS.new"
 mv "$RECORDS.new" "$RECORDS"
 out=$(portalgun release "$NAME")

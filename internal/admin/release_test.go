@@ -6,46 +6,113 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/pairing"
 	"github.com/cmdruid/portalgun/internal/registry"
 )
 
-func TestCAAAllowsNobody(t *testing.T) {
+func TestCAAForbidsAll(t *testing.T) {
 	rec := func(tag, value string) CAARecord { return CAARecord{Tag: tag, Value: value} }
+	recs := func(r ...CAARecord) []CAARecord { return r }
+	const (
+		nm   = "app.apps.example.test"
+		mid  = "apps.example.test"
+		apex = testZone
+	)
+	// climb is the three sets from the name to the apex.
+	climb := func(atName, atMid, atApex []CAARecord) []caaSet {
+		return []caaSet{{nm, atName}, {mid, atMid}, {apex, atApex}}
+	}
+	forbid := recs(rec("issue", ";"))
+	permit := recs(rec("issue", testAuthority))
+	iodef := rec("iodef", "mailto:x@example.test")
 	for _, c := range []struct {
 		name string
-		recs []CAARecord
+		sets []caaSet
 		want bool
 	}{
-		// Proves SPEC §5 ("Proposed for phase P"): a name with no CAA record of its own allows nobody beyond the zone's record.
-		{"no records", nil, true},
-		// Proves SPEC §5 ("Proposed for phase P"): a record with an empty issuer allows nobody.
-		{"issue ;", []CAARecord{rec("issue", ";")}, true},
-		{"issue empty", []CAARecord{rec("issue", "")}, true},
-		{"issuewild ;", []CAARecord{rec("issuewild", ";")}, true},
-		// Proves SPEC §5 ("Proposed for phase P"): a record of a tag other than issue and issuewild is not read.
-		{"iodef only", []CAARecord{rec("iodef", "mailto:x@example.test")}, true},
-		// Proves SPEC §5 ("Proposed for phase P"): a record naming an authority and an account allows; release is refused.
-		{"issue naming the old account", []CAARecord{rec("issue", ";"), rec("issue", testAuthority+"; accounturi="+testAccount+"; validationmethods=tls-alpn-01")}, false},
+		// Proves SPEC §5 ("Proposed for phase P"): the relevant set is the first not empty from the name up: an iodef record alone at the name stops the climb and has no issue record, so any authority may issue.
+		{"iodef only, apex forbids", climb(recs(iodef), nil, forbid), false},
+		{"iodef only, apex permits", climb(recs(iodef), nil, permit), false},
+		{"iodef only, apex empty", climb(recs(iodef), nil, nil), false},
+		// Proves SPEC §5 ("Proposed for phase P"): an issuewild record alone does not forbid issuance of the name itself: the relevant set needs an issue record.
+		{"issuewild ; only", climb(recs(rec("issuewild", ";")), nil, forbid), false},
+		// Proves SPEC §5 ("Proposed for phase P"): issue ";" at the name forbids every authority, whatever lies above it.
+		{"issue ; at the name", climb(forbid, nil, permit), true},
+		{"issue empty at the name", climb(recs(rec("issue", "")), permit, permit), true},
+		{"issue ; and issuewild ;", climb(recs(rec("issue", ";"), rec("issuewild", ";")), nil, nil), true},
+		{"issue ; beside iodef", climb(recs(rec("issue", ";"), iodef), nil, nil), true},
+		// Proves SPEC §5 ("Proposed for phase P"): with nothing at the name, the zone's issue ";" forbids every authority.
+		{"nothing at the name, apex issue ;", climb(nil, nil, forbid), true},
+		// Proves SPEC §5 ("Proposed for phase P"): with nothing at the name or above it up to and including the apex, nothing forbids issuance: refused.
+		{"nothing anywhere", climb(nil, nil, nil), false},
+		{"no sets", nil, false},
+		// Proves SPEC §5 ("Proposed for phase P"): an apex that names an authority, with nothing below it, is refused.
+		{"apex names an authority", climb(nil, nil, permit), false},
+		// Proves SPEC §5 ("Proposed for phase P"): a set at a label between the name and the apex is the relevant one when the name has none.
+		{"intermediate forbids, apex permits", climb(nil, forbid, permit), true},
+		{"intermediate permits, apex forbids", climb(nil, permit, forbid), false},
+		{"intermediate iodef only, apex forbids", climb(nil, recs(iodef), forbid), false},
+		// Proves SPEC §5 ("Proposed for phase P"): tags are read in any letter case.
+		{"ISSUE ;", climb(recs(rec("ISSUE", ";")), nil, nil), true},
+		{"Issue naming an authority", climb(recs(rec("Issue", testAuthority)), nil, forbid), false},
+		{"IssueWild naming an authority", climb(recs(rec("issue", ";"), rec("IssueWild", testAuthority)), nil, forbid), false},
+		// Proves SPEC §5 ("Proposed for phase P"): two issue records, one naming an authority, are refused.
+		{"two issue, one naming the old account", climb(recs(rec("issue", ";"), rec("issue", testAuthority+"; accounturi="+testAccount+"; validationmethods=tls-alpn-01")), nil, forbid), false},
 		// Proves SPEC §5 ("Proposed for phase P"): a record naming the new holder's account allows too; it is published after release.
-		{"issue naming the new account", []CAARecord{rec("issue", testAuthority+"; accounturi=https://ca.example.test/acct/99")}, false},
-		// Proves SPEC §5 ("Proposed for phase P"): an issuewild record naming an authority allows.
-		{"issuewild naming an authority", []CAARecord{rec("issue", ";"), rec("issuewild", testAuthority)}, false},
-		// Proves SPEC §5 ("Proposed for phase P"): the tag is read in any letter case.
-		{"ISSUE", []CAARecord{rec("ISSUE", testAuthority)}, false},
-		{"IssueWild", []CAARecord{rec("IssueWild", testAuthority)}, false},
-		// Proves SPEC §5 ("Proposed for phase P"): a record whose value cannot be read counts as allowing.
-		{"unparseable", []CAARecord{rec("issue", "; accounturi")}, false},
-		{"critical flag, naming an authority", []CAARecord{{Flag: 128, Tag: "issue", Value: testAuthority}}, false},
+		{"issue naming the new account", climb(recs(rec("issue", testAuthority+"; accounturi=https://ca.example.test/acct/99")), nil, forbid), false},
+		// Proves SPEC §5 ("Proposed for phase P"): an issuewild record naming an authority beside issue ";" is refused.
+		{"issuewild naming an authority", climb(recs(rec("issue", ";"), rec("issuewild", testAuthority)), nil, forbid), false},
+		// Proves SPEC §5 ("Proposed for phase P"): a record whose value cannot be read counts as naming an authority.
+		{"unparseable", climb(recs(rec("issue", "; accounturi")), nil, forbid), false},
+		{"critical flag, naming an authority", climb(recs(CAARecord{Flag: 128, Tag: "issue", Value: testAuthority}), nil, forbid), false},
+		// Proves SPEC §5 ("Proposed for phase P"): a critical tag this program does not know is not counted on: alone it is refused; beside issue ";" it passes.
+		{"critical unknown tag alone", climb(recs(CAARecord{Flag: 128, Tag: "tbs", Value: "x"}), nil, forbid), false},
+		{"critical unknown tag beside issue ;", climb(recs(CAARecord{Flag: 128, Tag: "tbs", Value: "x"}, rec("issue", ";")), nil, nil), true},
 	} {
-		if got := caaAllowsNobody(c.recs); got != c.want {
+		if got := caaForbidsAll(c.sets); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }
 
+func TestCAAClimb(t *testing.T) {
+	parse := func(s string) names.Name {
+		n, err := names.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	zone := parse(testZone)
+	for _, c := range []struct {
+		owner string
+		want  []string
+	}{
+		// Proves SPEC §5 ("Proposed for phase P"): the climb runs from the owner name label by label up to and including the zone's apex.
+		{"a.b.example.test", []string{"a.b.example.test", "b.example.test", "example.test"}},
+		{"app.example.test", []string{"app.example.test", "example.test"}},
+		{"example.test", []string{"example.test"}},
+		// Proves SPEC §5 ("Proposed for phase P"): a name in no gateway's zone has no climb: refused.
+		{"app.other.test", nil},
+	} {
+		got, ok := caaClimb(parse(c.owner), zone)
+		var s []string
+		for _, n := range got {
+			s = append(s, n.String())
+		}
+		if ok != (c.want != nil) || !slices.Equal(s, c.want) {
+			t.Errorf("%s: %q %v", c.owner, s, ok)
+		}
+	}
+	if _, ok := caaClimb(parse("app.example.test"), names.Name{}); ok {
+		t.Error("no zone: a climb")
+	}
+}
+
 // heldWorld is a world whose name app.example.test, held by b1, is closed,
-// and whose record at the name is removed.
+// and whose record at the name is removed; its zone's apex forbids every
+// authority, as in every world.
 func heldWorld(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t)
@@ -53,6 +120,60 @@ func heldWorld(t *testing.T) *world {
 	w.must(0, "close", "app.example.test")
 	delete(w.res.caa, "app.example.test")
 	return w
+}
+
+// Proves SPEC §5 ("Proposed for phase P"): release reads the relevant CAA record set, the first not empty from the name up to its zone's apex: a set at the name with no issue record lets any authority issue, and so does an empty climb; nothing is changed.
+func TestReleaseRelevantSet(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		atName     []CAARecord
+		apex       []CAARecord
+		wantFreed  bool
+		wantRefuse string
+	}{
+		{"iodef only at the name, apex forbids", []CAARecord{{Tag: "iodef", Value: "mailto:x@example.test"}}, []CAARecord{{Tag: "issue", Value: ";"}}, false, msgCAAAllows},
+		{"issuewild ; only at the name", []CAARecord{{Tag: "issuewild", Value: ";"}}, []CAARecord{{Tag: "issue", Value: ";"}}, false, msgCAAAllows},
+		{"nothing at the name or the apex", nil, nil, false, msgCAAAllows},
+		{"nothing at the name, apex names an authority", nil, []CAARecord{{Tag: "issue", Value: testAuthority}}, false, msgCAAAllows},
+		{"nothing at the name, apex forbids", nil, []CAARecord{{Tag: "issue", Value: ";"}}, true, ""},
+		{"issue ; at the name, apex names an authority", []CAARecord{{Tag: "issue", Value: ";"}}, []CAARecord{{Tag: "issue", Value: testAuthority}}, true, ""},
+	} {
+		w := newWorld(t)
+		w.clk.Advance(time.Minute)
+		w.must(0, "close", "app.example.test")
+		delete(w.res.caa, "app.example.test")
+		if c.atName != nil {
+			w.res.caa["app.example.test"] = c.atName
+		}
+		w.res.caa[testZone] = c.apex
+		if c.apex == nil {
+			delete(w.res.caa, testZone)
+		}
+		r := w.run("release", "app.example.test", "--accept-old-certificates")
+		if c.wantFreed {
+			if r.code != 0 || r.out != "name app.example.test is released now\n" {
+				t.Errorf("%s: exit %d, %q %q", c.name, r.code, r.out, r.err)
+			}
+			continue
+		}
+		if r.code != 1 || r.out != "" || r.err != "portalgun: "+c.wantRefuse+"\n" {
+			t.Errorf("%s: exit %d, %q %q", c.name, r.code, r.out, r.err)
+		}
+		if l := w.must(0, "list", "--held").out; !strings.HasSuffix(l, " held\n") {
+			t.Errorf("%s: %q", c.name, l)
+		}
+	}
+}
+
+// Proves SPEC §5 ("Proposed for phase P"): a held-back name in no gateway's zone is refused: there is no apex to climb to.
+func TestReleaseNoZone(t *testing.T) {
+	w := heldWorld(t)
+	w.must(0, "machine", "rm", "b1")
+	w.must(0, "machine", "rm", "b2")
+	w.must(0, "gateway", "rm", "r1")
+	if r := w.run("release", "app.example.test"); r.code != 1 || r.out != "" || r.err != "portalgun: "+msgNoZone+"\n" {
+		t.Fatalf("exit %d, %q %q", r.code, r.out, r.err)
+	}
 }
 
 // Proves SPEC §9 ("Proposed for phase P"): release takes exactly one name; anything else is a usage error.
