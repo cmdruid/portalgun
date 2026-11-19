@@ -38,9 +38,10 @@ SystemCallFilter=@system-service
 SystemCallArchitectures=native
 UMask=0007
 ReadWritePaths=/var/lib/portal-red /var/spool/portal-red
-# Resources ("Proposed for phase P", P-C15). Red's windows are bounded at
-# 512 MiB in all (internal/tunnel); the limit is the process's, and an
-# out-of-memory kill is a stop Restart= answers.
+# Resources ("Proposed for phase P", P-C15, P-C15a). Red's windows are
+# bounded at 512 MiB in all (internal/tunnel), and what they cost on the
+# heap at 2.5 times that, 321 MiB for one machine; the limit is the
+# process's, and an out-of-memory kill is a stop Restart= answers.
 MemoryMax=1G
 # Go runs its goroutines on few threads: one for each processor and one for
 # each system call that blocks.

@@ -61,7 +61,14 @@ import (
 //	                                                     total  ≈  870 MB
 //
 // under the 1 GB limit, with every buffer full at once, which needs the
-// service's help as well as the browsers'. Before these limits the first
+// service's help as well as the browsers'. The two lines of the tunnel's
+// windows count a byte of window as a byte of heap, as frames of honest
+// sizes cost. Frames of sizes chosen to waste the library's buffers, which
+// a visitor can make red send by timing its segments, cost up to 2.25
+// times their bytes and 64 kB a stream (internal/tunnel, ledger.go,
+// P-C15a; before that rule one-byte frames cost 27 times): 640 MB and
+// 144 MB in place of 256 and 64, about 1.33 GB in all, should every
+// stream be full of such frames that blue does not read at once. Before these limits the first
 // line alone had no bound. WriteStall ends what cannot move within 30 s;
 // lowering MaxRequests, or h2StreamWindow, is what moves the total.
 const (

@@ -357,13 +357,19 @@ func TestStalledStreamsRetainTheirWindows(t *testing.T) {
 		t.Fatalf("red counts %d, want %d", got, (n+1)*win)
 	}
 	// More writing is held back by the windows, not kept by red: each
-	// stream holds exactly its window.
+	// stream holds exactly its window. Small writes are kept to go out
+	// together (Config.Coalesce), so the deadline is reported by a write
+	// after the one that could not go out.
 	var late sync.WaitGroup
 	for _, b := range blues {
 		late.Go(func() {
 			b.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
-			if _, err := b.Write(data[:1]); !isTimeout(err) {
-				t.Errorf("a write beyond the window: %v, want a timeout", err)
+			var err error
+			for err == nil { // at most coalesceSize writes
+				_, err = b.Write(data[:1])
+			}
+			if !isTimeout(err) {
+				t.Errorf("writes beyond the window: %v, want a timeout", err)
 			}
 		})
 	}
@@ -380,11 +386,16 @@ func TestStalledStreamsRetainTheirWindows(t *testing.T) {
 	}
 }
 
-// Tiny data frames cost the receiver far more memory than the bytes they
-// carry; this measures it at red, for a stream a hostile machine fills one
-// byte a frame. The budget counts window bytes, not this: see memory.go.
+// frameBound is what a stream holding u unread bytes may cost on the heap
+// (ledger.go): twice its bytes, for the library's buffers of powers of two,
+// and frameOverhead for each of at most 1,024 + u/256 frames.
+func frameBound(u int) uint64 { return uint64(2*u + frameOverhead*(maxUnreadFrames+u/frameAllowance)) }
+
+// The review's case toward red: a hostile machine fills a stream one byte a
+// frame. The stream is reset at its limit of unread frames and the tunnel
+// carries on; before the limit the window cost 6,892 kB (27 times).
 //
-// Proves SPEC §11 ("Proposed for phase P"): what one stream's unread bytes cost red is bounded, at about 40 times the window for one-byte frames (P-C15).
+// Proves SPEC §11 ("Proposed for phase P"): a stream that a machine fills with frames red does not read is reset at its limit of unread frames, alone, and costs red at most 2.25 times its unread bytes and 64 KiB (P-C15a).
 func TestHostileTinyFramesAtRed(t *testing.T) {
 	b0 := measure()
 	r, raw := rawBlue(t, fastConfig())
@@ -405,5 +416,59 @@ func TestHostileTinyFramesAtRed(t *testing.T) {
 	if isClosed(r.Done()) {
 		t.Fatal("closed")
 	}
-	b0.check(t, "tiny frames at red", 64*win, 20)
+	if got := log.resets.Load(); got != 1 {
+		t.Fatalf("%d streams reset, want 1", got)
+	}
+	b0.check(t, "tiny frames at red", frameBound(win), 20)
+}
+
+// What unread frames cost, measured at red for frames of several sizes
+// filling 32 streams up to their limit of unread frames (or their window),
+// none of them reset: the bound of ledger.go holds for each size, and a
+// window costs at most 2.5 times its bytes. Measured (Go 1.26, amd64): 26
+// to 34 bytes for each frame beyond its buffer; 2.2 times the window for
+// frames of 129 bytes (buffers of 256), the worst.
+//
+// Proves SPEC §11 ("Proposed for phase P"): a stream's unread frames cost at most twice their bytes and 64 bytes a frame, so a full window at most 2.5 times its bytes (P-C15a).
+func TestFrameCost(t *testing.T) {
+	for _, size := range []int{1, 16, 129, 257, 1000} {
+		r, raw := rawBlue(t, fastConfig())
+		log := watchFrames(raw)
+		ctx, cancel := context.WithTimeout(context.Background(), within)
+		const k = 32
+		for range k {
+			if _, err := r.Open(ctx, mustAddrPort(t, "203.0.113.7:4005")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cancel()
+		// The most frames of this size a stream may hold unread.
+		frames := 0
+		for (frames+1)*size <= win && unreadFramesFit(frames+1, (frames+1)*size) {
+			frames++
+		}
+		before := liveHeap()
+		wr := bufio.NewWriterSize(raw, 1<<20)
+		wr.Write(frameHdr(frWindow, flACK, 1, 0))
+		payload := make([]byte, size)
+		for i := range k {
+			id := uint32(3 + 2*i)
+			wr.Write(frameHdr(frWindow, flACK, id, 0))
+			for range frames {
+				wr.Write(dataFrame(id, 0, payload))
+			}
+		}
+		wr.Flush()
+		log.awaitPong(t, raw, 11)
+		if n := log.resets.Load(); n != 0 || isClosed(r.Done()) {
+			t.Fatalf("size %d: %d streams reset, closed %v", size, n, isClosed(r.Done()))
+		}
+		grew := int64(liveHeap()) - int64(before)
+		per := grew / k
+		t.Logf("size %d: %d frames a stream, %d bytes; heap %d a stream (%.1f a frame, %.2f the window)",
+			size, frames, frames*size, per, float64(per)/float64(frames), float64(per)/win)
+		if bound := frameBound(frames * size); per > int64(bound) || 2*per > 5*win {
+			t.Fatalf("size %d: %d bytes of heap a stream, bound %d and 2.5 windows", size, per, bound)
+		}
+	}
 }

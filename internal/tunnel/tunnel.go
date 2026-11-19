@@ -77,6 +77,13 @@ type Config struct {
 	// and gives the same one to every Accept. Nil sets no limit beyond each
 	// tunnel's own WindowMemory. Blue ignores it.
 	Memory *Memory
+	// Coalesce is how long a write of less than 16 KiB on a browser stream
+	// waits to go out with the writes that follow it, so that a browser or
+	// a service writing a byte at a time does not send a frame for each
+	// (SPEC §11, "Proposed for phase P", P-C15a). A write goes out at once
+	// when nothing went out in the last Coalesce. Close sends what waits.
+	// Default 2 ms; a negative value sends every write at once.
+	Coalesce time.Duration
 }
 
 // The reasons a tunnel is not set up or a message is refused. Errors from

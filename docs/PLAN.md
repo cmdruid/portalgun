@@ -1168,9 +1168,11 @@ with `ProtectProc=invisible` and `ProcSubset=pid`,
 certificate library's `fd/` listener passes at the pinned version (S-A,
 first half, 2026-11-18). S-C, S-D and S-E wait for stage (iii).
 
-**Found in stage (ii), for the owner:** a hostile machine sending
-one-byte frames makes red hold about 27 times its window budget on the
-heap (SPEC §8, "Open, for the owner").
+**Found in stage (ii), and bounded:** a hostile machine sending
+one-byte frames made red hold about 27 times its window budget on the
+heap, and a visitor could make red do the same to blue. Each end now
+limits a stream's unread frames and gathers small writes (SPEC §8, "Tiny
+frames", and §11, "Unread frames", P-C15a): at most 2.5 times a window.
 
 ## Part 4. Testing strategy
 

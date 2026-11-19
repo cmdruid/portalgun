@@ -1373,8 +1373,9 @@ port is accepted below (§6, "Ports").
 Whoever holds a machine's keys can serve its portals with anything,
 ignore their access, and obtain certificates for its names, ordinary
 90-day ones included, and for every name under its wildcard portals'
-labels. They can make red hold far more memory than the window budget
-counts (below, the open item). In this version the unit does not yet
+labels. They can make red hold up to 2.5 times the window budget they
+are given on the heap, by frames of sizes chosen to waste the stream
+library's buffers (§11, "Unread frames"). In this version the unit does not yet
 confine blue's network (§14, stage (iii)): a compromised blue reaches
 whatever its host's network reaches, and on a machine that takes sockets
 only, it is blue's own code, not the system, that keeps it from
@@ -1498,23 +1499,26 @@ them.
   name with its old certificate, in place of its new machine, until that
   certificate expires; the command says until when.
 
-**Open, for the owner** (found in stage (ii), not decided). **Tiny frames
-from a hostile machine.** Red's window budget counts window bytes, not
-the heap that holds them: the stream library keeps each data frame in a
-buffer of its own, so a machine that sends one byte a frame on every
-stream it is given makes red hold far more than the window on the heap.
-`TestHostileTinyFramesAtRed` (`internal/tunnel`) measures about 27 times
-one 256 KiB window for one-byte frames (6,912 kB live heap; the comment in
-`internal/tunnel/memory.go` says about 40, and the test fails only above
-64); frames of a few kB and up cost at most about twice, honest frames
-about once. At 128 MiB a machine that is several GiB, so it is bounded
-only by the gateway service's memory: the cap proposal 4 gives
-`portal-red.service` (`MemoryMax=1G`, with `Restart=always` and
-`RestartSec=5`), so an out-of-memory kill takes the whole gateway down
-for about five seconds, and machines reconnect. Red's process-wide window
-budget (§11) bounds the windows, not the heap.
-Whether to detect such a machine, bound frames, or accept it is the
-owner's to decide.
+**Tiny frames** (found in stage (ii); the rule is P-C15a). The stream library keeps each data frame it receives in a buffer
+of its own until the application reads it, so frames of one byte made a
+byte of window cost about 27 bytes of heap: a machine that sent them on
+every stream red gave it took red past its unit's memory limit, for every
+machine, again at each restart; a visitor who trickled one-byte segments
+made red send such frames to blue. Now each end limits the frames a
+stream may hold unread and resets a stream past the limit, alone, and red
+and blue gather small writes into fewer frames (§11, "Unread frames").
+What a stream's unread bytes cost is at most 2.25 times their bytes and
+64 KiB, so a full window at most 2.5 times its bytes. What remains, with
+every window full of such frames at once: one machine's tunnel at red
+about 321 MiB; red's 512 MiB shared budget about 1.25 GiB, more than
+`MemoryMax=1G`, reached only by machines hostile together (one alone
+stays within 321 MiB, three within 963 MiB); at blue, the sum of §11
+(`internal/blue/stall.go`, 870 MB) becomes about 1.33 GB, should browsers
+and the service fill every buffer at once with such frames that blue does
+not read. The factor of two
+is the library's rounding of each buffer to a power of two, which only
+frames of honest sizes escape; lowering `ProcessWindowMemory` or blue's
+stream limit is what moves these totals.
 
 ## 9. Commands
 
@@ -2489,6 +2493,7 @@ ended by blue's own answer, and the connection closes after it.
 | Live sessions of a portal | 1,024 | `grant.MaxSessionsPerName` |
 | Records of spent uses | 4,096 | `link.MaxSpent` |
 | Browser streams of one tunnel | 1,000 | `tunnel` default `MaxStreams` |
+| Unread data frames of one stream | 1,024 and one for each 256 bytes unread; the stream reset past it (red's "Unread frames") | `maxUnreadFrames`, `frameAllowance` (`internal/tunnel`) |
 | `socket refused` log lines, for a portal | one a second; every name under a wildcard portal counts as the portal, logged as `*.<label>.<zone>` | `internal/blue/socket.go` |
 | Memory of the service | 1 GB | `MemoryMax=1G` in `deploy/portal-blue.service` |
 
@@ -2524,6 +2529,9 @@ address or an IPv6 /64.
 | Tunnel handshakes / from one source | 64 / 4; the oldest closed for a new one | `defaultMaxTunnelHandshakes`, `defaultMaxTunnelHandshakesPerSource` |
 | Tunnels accepted for one machine key | a burst of 4, then one every 15 s; logged at most once a minute | `defaultTunnelBurst`, `defaultTunnelEvery`, `paceLogEvery` (`pace.go`) |
 | Receive windows of one machine's tunnel, initial ones included | 128 MiB: with no growth, the control stream and 511 browser streams at 256 KiB, so the 512th browser stream is refused; growth at most 64 MiB of it | `defaultWindowMemory`, `initialWindow`, `windowGrowthBudget` (`internal/tunnel`) |
+| Unread data frames of one stream, at red and at blue | 1,024 and one for each 256 bytes unread; the stream reset past it; the tunnel ended at twice it, or past it before the application has the stream | `maxUnreadFrames`, `frameAllowance` (`internal/tunnel`) |
+| Heap for a stream's unread bytes U, so bounded | at most 2.25 U + 64 KiB: 2.5 times a full 256 KiB window | `frameOverhead` (`internal/tunnel`) |
+| Small writes on a browser stream sent at once, at red and at blue | four in each 2 ms, the rest together at its end; 16 KiB and more at once | `Config.Coalesce`, `coalesceBurst`, `coalesceSize` (`internal/tunnel`) |
 | TCP keep-alive toward clients | after 60 s, every 15 s, ended after 4 unanswered | `limits.go` |
 | Opening a stream to a machine; sending it a grant | 10 s each | `defaultOpenTimeout`, `defaultSendTimeout` |
 | Challenge values for one wildcard; their life | 4; 10 min | `MaxChallengeValues`, `ChallengeLife` |
@@ -2547,8 +2555,31 @@ reached" with `limit=portal`, through a gate of its own for each machine
 it is not counted as the machine's connection limit. Red's stranger line,
 "tunnel refused" for a key that is in no grant, is gated the same way: at
 most once a minute in all, with `not_logged`. The 512th stream of one
-machine is tested at the gateway (`internal/red/memory_test.go`). The budget counts window bytes, not heap bytes: §8,
-"Open, for the owner".
+machine is tested at the gateway (`internal/red/memory_test.go`). The budget counts window bytes, not
+heap bytes; unread frames, below, bound the heap a window costs.
+
+**Unread frames** (proposal P-C15a, both ends, `internal/tunnel`,
+`ledger.go`, `stream.go`). Each end reads the frame headers of the
+multiplexer as they pass on the tunnel's connection, both ways, a pure
+parser that trusts no length beyond the largest window (16 MiB), and
+counts for each stream the data frames received that its application has
+not yet read. A stream may hold unread at most 1,024 frames, and one more
+for each 256 bytes it holds: frames of 256 bytes and more are never
+limited, and small frames read as they come never pile up. A stream past
+the limit is reset, alone, before another byte reaches the library; the
+tunnel and its other streams go on. A stream past the limit before its
+application has it, one that reaches twice the limit, and data on a
+stream of this side's that it has not opened end the tunnel: no honest
+peer does any of them. What a stream holding U unread bytes costs is then
+at most 2U for the library's buffers of powers of two and 64 bytes for
+each frame, 2.25 U + 64 KiB, 2.5 times a full initial window (2.2
+measured, `TestFrameCost`; one-byte frames cost 27 times before). Each
+end also gathers a browser stream's small writes: a write of less than
+16 KiB goes out at once only while fewer than four did in the last 2 ms
+(`Config.Coalesce`), and the rest go out together at the end of those
+2 ms, so a browser or a service that writes a byte at a time sends at most
+five small frames each 2 ms (10,000 one-byte writes arrive as 5 frames in
+`TestCoalescedTinyWrites`).
 
 **Decided (2026-11-12): a full house.** A connection is *waiting* until
 its hello is read, then a client's connection, a challenge handshake or

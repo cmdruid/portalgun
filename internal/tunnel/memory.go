@@ -33,13 +33,20 @@ import (
 //     shared budget binds only once windows have grown.
 //   - Bytes on the heap for each byte of window: about 1 for the frames an
 //     honest machine sends (TestStalledStreamsRetainTheirWindows measures
-//     it), at most about 2 for frames of hostile sizes of a few kB and up
-//     (the library keeps each frame in a buffer of the next power of two),
-//     and about 40 for frames of one byte (TestHostileTinyFramesAtRed). The
-//     budget bounds window bytes, not heap bytes: a machine that sends one
-//     byte a frame on every stream it is given can make a 128 MiB budget
-//     cost several GiB. That last factor is the library's and is not bounded
-//     here; red's unit bounds the process (MemoryMax).
+//     it), and at most 2.5 for frames of any size a hostile one chooses
+//     (P-C15a, ledger.go): a stream holding U unread bytes costs at most
+//     2.25 U + 64 KiB, as its unread frames are limited to 1,024 and one
+//     for each 256 bytes, and a stream past that is reset. Before that rule
+//     one-byte frames cost about 27 bytes for each (TestFrameCost,
+//     TestHostileTinyFramesAtRed). So one tunnel's 128 MiB of windows, with
+//     at most 513 streams, cost at most 2.25 × 128.5 MiB + 513 × 64 KiB,
+//     about 321 MiB; the process's 512 MiB, with at most one stream for each
+//     256 KiB of it, at most 2.5 × 512 MiB = 1.25 GiB, plus 2.5 × 512 KiB
+//     for each connected tunnel's control and transient windows. That is
+//     more than red's unit allows (MemoryMax=1G) only when machines that
+//     are hostile together fill the whole shared budget with frames of
+//     hostile sizes that red does not read: one machine alone stays within
+//     its 321 MiB, and three within 963 MiB.
 //   - Not counted here: red's own buffers for each browser connection (its
 //     copies in each direction), goroutine stacks, and the kernel's socket
 //     buffers.

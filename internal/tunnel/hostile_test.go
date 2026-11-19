@@ -271,27 +271,37 @@ func TestHostileWindowOverflow(t *testing.T) {
 }
 
 // Tiny data frames cost the receiver far more memory than the bytes they
-// carry: each is kept as its own buffer until read. This measures it for a
-// stream whose window a hostile red fills one byte at a time, and holds the
-// cost under a bound.
+// carry: the library keeps each in a buffer of its own until it is read.
+// The review's case toward blue: two streams, each sent a window of one-byte
+// frames that blue never reads. Each is reset at its limit of unread frames,
+// the tunnel and its control stream carry on, and the heap stays within the
+// bound for two streams (before the limit: 6,960 kB, 27 times the window).
 //
-// Proves SPEC §11: what one stream's unread bytes cost blue is bounded (at
-// about 40 times the window: a weakness of the library's receive buffer).
+// Proves SPEC §11 ("Proposed for phase P"): a stream that red fills with frames blue does not read is reset at its limit of unread frames, alone, and costs blue at most 2.25 times its unread bytes and 64 KiB (P-C15a).
 func TestHostileTinyFrames(t *testing.T) {
 	b0 := measure()
 	b, raw := rawRed(t, fastConfig())
 	log := watchFrames(raw)
 	w := bufio.NewWriterSize(raw, 1<<20)
-	w.Write(dataFrame(3, flSYN, []byte("203.0.113.7:1\n")))
-	for range initialWindow - 14 {
-		w.Write(dataFrame(3, 0, []byte{'x'}))
+	for _, id := range []uint32{3, 5} {
+		w.Write(dataFrame(id, flSYN, []byte("203.0.113.7:1\n")))
+		for range initialWindow - 14 {
+			w.Write(dataFrame(id, 0, []byte{'x'}))
+		}
 	}
 	w.Flush()
 	log.awaitPong(t, raw, 7)
 	if isClosed(b.Done()) {
 		t.Fatal("closed")
 	}
-	// 256 kB of window filled one byte per frame: measured at about 40 bytes
-	// of heap for each byte held.
-	b0.check(t, "tiny frames", 64*initialWindow, 20)
+	if got := log.resets.Load(); got != 2 {
+		t.Fatalf("%d streams reset, want 2", got)
+	}
+	b0.check(t, "tiny frames", 2*frameBound(initialWindow), 20)
+	// The control stream still works.
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if err := b.Send(ctx, Message{Type: TypeReport, Envelope: []byte(`{"r":1}`)}); err != nil {
+		t.Fatal(err)
+	}
 }

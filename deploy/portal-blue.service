@@ -38,7 +38,9 @@ StateDirectoryMode=0700
 UMask=0077
 
 # Resources. The memory sum is SPEC §11's (internal/blue/stall.go: about
-# 870 MB with every buffer full at once).
+# 870 MB with every buffer full at once; about 1.33 GB should every tunnel
+# window be full at once of frames of sizes chosen to waste memory, SPEC §8,
+# "Tiny frames").
 MemoryMax=1G
 # Go runs its goroutines on few threads: one for each processor and one for
 # each system call that blocks. The alarm program and what it runs count too.

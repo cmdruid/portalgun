@@ -22,6 +22,7 @@ const (
 	defaultDeadAfter        = 90 * time.Second
 	defaultHandshakeTimeout = 15 * time.Second
 	defaultMaxStreams       = 1000
+	defaultCoalesce         = 2 * time.Millisecond
 )
 
 // Memory: each stream starts with the library's 256 kB receive window.
@@ -40,7 +41,7 @@ const (
 )
 
 // withDefaults returns cfg with each zero (or negative) field set to its
-// default.
+// default; a negative Coalesce stays, and means none.
 func (cfg Config) withDefaults() Config {
 	if cfg.KeepAlive <= 0 {
 		cfg.KeepAlive = defaultKeepAlive
@@ -56,6 +57,9 @@ func (cfg Config) withDefaults() Config {
 	}
 	if cfg.WindowMemory <= 0 {
 		cfg.WindowMemory = defaultWindowMemory
+	}
+	if cfg.Coalesce == 0 {
+		cfg.Coalesce = defaultCoalesce
 	}
 	if cfg.KeepAlive >= cfg.DeadAfter {
 		cfg.KeepAlive = max(cfg.DeadAfter/3, time.Millisecond)
@@ -128,6 +132,12 @@ func (c *liveConn) Read(p []byte) (int, error) {
 // It also carries the keep-alive. The library writes each frame whole, in
 // one Write; muxConn serialises those writes with its own keep-alive pings,
 // so a ping never lands inside a frame.
+//
+// And it reads the frame headers that pass, both ways, into the session's
+// frameLedger (P-C15a): what arrives is counted as unread until the
+// application reads it, and the streams' openings and ends are learnt as
+// the library learns them. A stream that holds too many unread frames is
+// reset; a peer that no honest peer could be ends the tunnel.
 type muxConn struct {
 	net.Conn
 	raw    net.Conn
@@ -138,13 +148,59 @@ type muxConn struct {
 	// sets the connection's write deadline only before its own writes, so a
 	// ping sets one of the same length before it is written.
 	writeTimeout time.Duration
+
+	ledger *frameLedger
+	in     frameScanner // only the library's receiving loop reads
+	inHdrs []frameHeader
+	out    frameScanner // under wmu
+	outHdr []frameHeader
+	// core is the session, once it is set up: a peer that no honest peer
+	// could be ends it with a reason. Before then (or with no core) the
+	// failed Read ends the library's session all the same.
+	core atomic.Pointer[core]
+
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (c *muxConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		var serr error
+		c.inHdrs, serr = c.in.scan(p[:n], c.inHdrs[:0])
+		for _, h := range c.inHdrs {
+			conn, ferr := c.ledger.received(h)
+			if conn != nil {
+				c.reset(conn)
+			}
+			if ferr != nil && serr == nil {
+				serr = ferr
+			}
+		}
+		if serr != nil {
+			if core := c.core.Load(); core != nil {
+				go core.closeFor(serr)
+			}
+			return 0, serr
+		}
+	}
+	return n, err
 }
 
 func (c *muxConn) Write(p []byte) (int, error) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	c.writes.Add(1)
+	c.noteSent(p)
 	return c.Conn.Write(p)
+}
+
+// noteSent tells the ledger of the frames in p. The caller holds wmu.
+func (c *muxConn) noteSent(p []byte) {
+	c.outHdr, _ = c.out.scan(p, c.outHdr[:0])
+	for _, h := range c.outHdr {
+		c.ledger.sent(h)
+	}
 }
 
 // ping writes one ping frame (version 0, type 2, flag SYN, stream 0) and does
@@ -158,6 +214,7 @@ func (c *muxConn) ping() error {
 	id := c.pingID | 1<<31
 	hdr := []byte{0, 2, 0, 1, 0, 0, 0, 0, byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id)}
 	c.writes.Add(1)
+	c.noteSent(hdr)
 	if err := c.Conn.SetWriteDeadline(time.Now().Add(c.writeTimeout)); err != nil {
 		return err
 	}
@@ -165,7 +222,28 @@ func (c *muxConn) ping() error {
 	return err
 }
 
-func (c *muxConn) Close() error { return c.raw.Close() }
+// reset resets a stream past its limit of unread frames before another byte
+// is handed to the library, so that the library drops what follows for it.
+// The reset runs apart, and is waited for: the library's reset waits for its
+// sending loop, which, when it fails, waits for the receiving loop, which is
+// the caller; the connection's Close, which that failure makes, ends the
+// wait.
+func (c *muxConn) reset(conn streamAborter) {
+	done := make(chan struct{})
+	go func() {
+		conn.abort()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-c.closed:
+	}
+}
+
+func (c *muxConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.raw.Close()
+}
 
 // core is what both ends share: the multiplexer, its watchdog and the
 // control stream.
@@ -174,8 +252,9 @@ type core struct {
 	mux    *yamux.Session
 	live   *liveConn
 	budget *budget
+	ledger *frameLedger
 
-	ctl    *yamux.Stream
+	ctl    *stream
 	sendMu sync.Mutex
 	inbox  chan Message
 	// takes says which message types this end receives.
@@ -189,7 +268,8 @@ type core struct {
 // connection below TLS, or the same connection where there is no TLS) and is
 // closed by closing live.
 func startCore(transport net.Conn, live *liveConn, blue bool, cfg Config) (*core, error) {
-	mc := &muxConn{Conn: transport, raw: live, writeTimeout: cfg.DeadAfter}
+	ledger := newFrameLedger(!blue)
+	mc := &muxConn{Conn: transport, raw: live, writeTimeout: cfg.DeadAfter, ledger: ledger, closed: make(chan struct{})}
 	b := &budget{}
 	if !blue {
 		b.limit, b.shared = cfg.WindowMemory, cfg.Memory
@@ -206,7 +286,8 @@ func startCore(transport net.Conn, live *liveConn, blue bool, cfg Config) (*core
 	if err != nil {
 		return nil, err
 	}
-	c := &core{cfg: cfg, mux: mux, live: live, budget: b, inbox: make(chan Message)}
+	c := &core{cfg: cfg, mux: mux, live: live, budget: b, ledger: ledger, inbox: make(chan Message)}
+	mc.core.Store(c)
 	go c.watchdog()
 	go c.keepAlive(mc)
 	return c, nil
@@ -383,7 +464,7 @@ func (c *core) send(ctx context.Context, m Message, allowed func(MessageType) bo
 // returns context.DeadlineExceeded even if ctx has not yet noticed that its
 // deadline passed: the stream's timer and the context's are two timers for
 // the same instant, and either may run first.
-func writeWithContext(ctx context.Context, st *yamux.Stream, b []byte) (int, error) {
+func writeWithContext(ctx context.Context, st net.Conn, b []byte) (int, error) {
 	d, hasDeadline := ctx.Deadline()
 	if hasDeadline {
 		_ = st.SetWriteDeadline(d)
@@ -439,8 +520,8 @@ func startRed(ctx context.Context, transport net.Conn, live *liveConn, portal si
 		_ = c.close()
 		return nil, startErr(ctx, err)
 	}
-	c.ctl = ctl
-	if _, err := writeWithContext(ctx, ctl, statementFrame); err != nil {
+	c.ctl = c.wrap(ctl, false)
+	if _, err := writeWithContext(ctx, c.ctl, statementFrame); err != nil {
 		_ = c.close()
 		return nil, startErr(ctx, err)
 	}
@@ -481,7 +562,7 @@ func (r *redSession) open(ctx context.Context, browser netip.AddrPort) (net.Conn
 	if !r.budget.hold() {
 		return nil, ErrMemory
 	}
-	st, err := r.mux.OpenStream(ctx)
+	raw, err := r.mux.OpenStream(ctx)
 	r.budget.unhold()
 	if err != nil {
 		if r.mux.IsClosed() {
@@ -492,8 +573,9 @@ func (r *redSession) open(ctx context.Context, browser netip.AddrPort) (net.Conn
 		}
 		return nil, err
 	}
-	if _, err := writeWithContext(ctx, st, line); err != nil {
-		_ = st.Reset()
+	st := r.wrap(raw, true)
+	if _, err := writeWithContext(ctx, raw, line); err != nil {
+		st.abort()
 		if r.mux.IsClosed() {
 			return nil, r.closedErr()
 		}
@@ -525,7 +607,7 @@ type pendingStream struct {
 
 // browserConn is a browser stream as blue's application sees it.
 type browserConn struct {
-	*yamux.Stream
+	*stream
 	remote *net.TCPAddr
 }
 
@@ -563,10 +645,11 @@ func startBlue(ctx context.Context, transport net.Conn, live *liveConn, redKey s
 		return nil, err
 	}
 
-	ctl, err := c.mux.AcceptStream()
+	raw, err := c.mux.AcceptStream()
 	if err != nil {
 		return fail(fmt.Errorf("%w: %w", ErrStatement, startErr(ctx, err)))
 	}
+	ctl := c.wrap(raw, false)
 	c.ctl = ctl
 	if d, ok := ctx.Deadline(); ok {
 		_ = ctl.SetReadDeadline(d)
@@ -610,35 +693,36 @@ func startBlue(ctx context.Context, transport net.Conn, live *liveConn, redKey s
 // acceptLoop takes each stream red opens and reads its opening line.
 func (b *blueSession) acceptLoop() {
 	for {
-		st, err := b.mux.AcceptStream()
+		raw, err := b.mux.AcceptStream()
 		if err != nil {
 			return
 		}
+		st := b.wrap(raw, true)
 		select {
 		case b.slots <- struct{}{}:
 			go b.readLine(st)
 		default:
-			_ = st.Reset()
+			st.abort()
 		}
 	}
 }
 
 // readLine reads a stream's opening line within HandshakeTimeout, and hands
 // the stream to Accept or resets it.
-func (b *blueSession) readLine(st *yamux.Stream) {
+func (b *blueSession) readLine(st *stream) {
 	_ = st.SetReadDeadline(time.Now().Add(b.cfg.HandshakeTimeout))
 	ap, err := readAddressLine(st)
 	if err != nil {
-		_ = st.Reset()
+		st.abort()
 		<-b.slots
 		return
 	}
 	_ = st.SetReadDeadline(time.Time{})
-	p := pendingStream{conn: &browserConn{Stream: st, remote: net.TCPAddrFromAddrPort(ap)}, addr: ap}
+	p := pendingStream{conn: &browserConn{stream: st, remote: net.TCPAddrFromAddrPort(ap)}, addr: ap}
 	select {
 	case b.ready <- p:
 	case <-b.done():
-		_ = st.Reset()
+		st.abort()
 		<-b.slots
 	}
 }
