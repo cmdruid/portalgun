@@ -44,8 +44,7 @@ func TestPortDialedWithNoOtherQuestion(t *testing.T) {
 		t.Fatalf("blue wrote %d bytes before the request", len(b))
 	}
 
-	ln.Close()
-	if c, word := f.dialPort(context.Background(), port); c != nil || word != grant.WordNothingListening {
+	if c, word := f.dialPort(context.Background(), deadPort(t)); c != nil || word != grant.WordNothingListening {
 		if c != nil {
 			c.Close()
 		}

@@ -2,7 +2,6 @@ package bluecmd
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,12 +72,7 @@ func TestWildcardAuthorityPrintsAccountLine(t *testing.T) {
 	}
 
 	// Proves SPEC §6 ("The consumer's certificate"): `run` loads the second account with no new flag and starts.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
+	addr := refusingAddr(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var out, errb lockedBuffer

@@ -982,16 +982,26 @@ func servicePort(t testing.TB, s *httptest.Server) int {
 	return port
 }
 
-// deadPort returns a loopback port with nothing listening on it.
+// deadPort returns a loopback port with nothing listening on it, for as
+// long as the test runs: the port is held by a socket bound to it that never
+// listens, so every connection to it is refused. A port merely closed again
+// after the system chose it may be taken by another test's listener at any
+// moment.
 func deadPort(t testing.TB) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	return port
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sa.(*syscall.SockaddrInet4).Port
 }
 
 // isRemoteRefusal reports whether a handshake error came from the server

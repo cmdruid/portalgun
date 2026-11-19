@@ -395,17 +395,30 @@ func TestNoDNSAddressNoWildcardSilent(t *testing.T) {
 	}
 }
 
-// blockedDNSAddr returns a loopback address whose UDP port another socket
-// holds, so that red cannot open its DNS listener there, and a function that
-// lets it go.
+// blockedDNSAddr returns a loopback address whose UDP and TCP ports other
+// sockets hold, so that red cannot open its DNS listener there, and a
+// function that lets both go. The TCP port is held too: a UDP port the
+// system chose is not kept from TCP, and a loopback connection of this or
+// another test that took it as its own port would keep red's listener from
+// opening for as long as it lasted.
 func blockedDNSAddr(t *testing.T) (addr string, free func()) {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 20 {
+		pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("tcp", pc.LocalAddr().String())
+		if err != nil {
+			_ = pc.Close()
+			continue
+		}
+		free := func() { _ = pc.Close(); _ = ln.Close() }
+		t.Cleanup(free)
+		return pc.LocalAddr().String(), free
 	}
-	t.Cleanup(func() { _ = pc.Close() })
-	return pc.LocalAddr().String(), func() { _ = pc.Close() }
+	t.Fatal("no loopback port free for both UDP and TCP")
+	return "", nil
 }
 
 // Proves SPEC §8: a DNS listener that cannot be opened when red starts to serve, its address in use for a moment, is tried again while red serves, and opens on that address once it is free; red logs the failure once and the opening when it comes.

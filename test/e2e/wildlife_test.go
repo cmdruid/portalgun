@@ -241,7 +241,19 @@ func TestWildcardBackoffEndToEnd(t *testing.T) {
 		return 0
 	}
 	sent := func() int { return len(lg.records("challenge sent to red")) }
-	restarts := func() int { return len(lg.records("certificate attempts started again")) }
+	// The wildcard's restarts only. The static name's first order may still
+	// be under way when this test begins; if a tunnel closes under its
+	// validation it fails, and the next tunnel to come up restarts it, as
+	// the rule says.
+	restarts := func() int {
+		n := 0
+		for _, r := range lg.records("certificate attempts started again") {
+			if r.name == "*."+base {
+				n++
+			}
+		}
+		return n
+	}
 
 	testutil.Eventually(t, 60*time.Second, "the first attempt failed", func() bool { return failures() >= 1 })
 	// Each attempt is one order: one value handed over, one validation by

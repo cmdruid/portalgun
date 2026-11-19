@@ -310,6 +310,10 @@ func TestCommandsEndToEnd(t *testing.T) {
 	if strings.Contains(shown, "not the newest") {
 		t.Fatalf("the portal's newest report does not hold what the admin last signed:\n%s", shown)
 	}
+	// Proves SPEC §6: an open portal on a port carries no warning in status.
+	if strings.Contains(shown, "serves "+cmdName+": open, port "+port+", reachable by any local account") {
+		t.Fatalf("an open portal is said to be reachable by any local account:\n%s", shown)
+	}
 	must(0, "check")
 
 	// Proves SPEC §8: a CAA record that is no longer the one the registry expects fails `check`, and the finding reaches the notify command on standard input.

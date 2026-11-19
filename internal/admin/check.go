@@ -298,9 +298,9 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	for _, v := range rep.Served {
 		// The state is the registry's, as list prints it; "-" for a name the
 		// registry does not hold.
-		state, restricted := "-", false
+		state, restricted, held := "-", false, false
 		if n, err := r.reg.GetName(v.Name); err == nil {
-			state, restricted = stateWord(n), n.Access.Restricted()
+			state, restricted, held = stateWord(n), n.Access.Restricted(), true
 		}
 		line := fmt.Sprintf("machine %s: serves %s: %s, ", name, whole(v.Name), state)
 		if v.Socket != "" {
@@ -309,7 +309,13 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 				line += ", path " + shown(v.Path)
 			}
 		} else {
-			line += fmt.Sprintf("port %d, reachable by any local account", v.Port)
+			// An open portal is public anyway: the warning is for a
+			// restricted one, and for a name the registry does not hold,
+			// which cannot be known to be open.
+			line += fmt.Sprintf("port %d", v.Port)
+			if restricted || !held {
+				line += ", reachable by any local account"
+			}
 			if restricted {
 				portLine = true
 			}
