@@ -1,14 +1,30 @@
 #!/bin/sh
-# An example notify program for `portalgun check --notify`. It gets one
-# finding on each line of its standard input, no arguments and an empty
-# environment, and is stopped after 30 seconds. This one only appends them,
-# with a date, to a file. A real one might send a message to the operator
-# (mail, a chat webhook, a pager) instead.
+# An example notify program for `portalgun check --notify`, and an example
+# alarm program for `portal-blue run --alarm`. It gets one finding or alarm
+# on each line of its standard input, no arguments and an empty environment,
+# and is stopped after 30 seconds. This one only appends them, with a date,
+# to a file. A real one on the admin host might send a message to the
+# operator (mail, a chat webhook, a pager) instead.
+#
+# As blue's alarm program it runs inside portal-blue.service, confined as
+# blue is (deploy/README.md, "Blue's alarms"): it may write only under
+# /var/lib/portal-blue, it sees no socket of the machine (no D-Bus, no
+# journal socket, no mail transport), and it cannot gain a privilege. So it
+# writes the line to a file there, and the host forwards it, outside the
+# unit. A program that mails or posts from inside the unit works today only
+# because the unit does not yet confine the network; with the network layer
+# (stage iii) it fails, and blue logs "the alarm program did not run to a
+# good end".
+#
 # internal/notify requires the file to be named by an absolute path, to be
 # executable, and to be owned by root (or the account that runs it), in a
 # directory likewise, with neither writable by anyone else.
 set -eu
 PATH=/usr/bin:/bin
+case $(id -u -n) in
+portal-blue) log=/var/lib/portal-blue/alarms.log ;;
+*) log=/var/lib/portalgun/notifications.log ;;
+esac
 while IFS= read -r line; do
-	printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$line" >>/var/lib/portalgun/notifications.log
+	printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$line" >>"$log"
 done
