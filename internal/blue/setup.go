@@ -780,7 +780,7 @@ func readAccountRecord(dir *state.Dir) (*accountJSON, error) {
 	// The address must be one the pairing string carries; checked with a
 	// stand-in for the rest of the Pair.
 	probe := pairing.Pair{
-		Format:         pairing.Format,
+		Format:         pairing.PairFormat,
 		PortalKey:      signed.EncodeText(make([]byte, 32)),
 		CertificateKey: signed.EncodeText(make([]byte, 32)),
 		Authority:      a.CAAIdentity,
@@ -807,12 +807,16 @@ func hasAccountRecord(dir *state.Dir) (bool, error) {
 
 // makePair is the pairing string's content for these keys and account.
 func makePair(pub Keys, caa, account string) (*pairing.Pair, error) {
+	// TODO(phase P stage ii): the blue owner must set AllowPorts and
+	// HostConfines from the setup choices (--allow-ports, --allow-unconfined);
+	// HostConfines true is a stand-in so the string stays valid.
 	p := &pairing.Pair{
-		Format:         pairing.Format,
+		Format:         pairing.PairFormat,
 		PortalKey:      pub.Portal.String(),
 		CertificateKey: pub.CertificateKeyFingerprint,
 		Authority:      caa,
 		Account:        account,
+		HostConfines:   true,
 	}
 	if err := p.Validate(); err != nil {
 		return nil, ErrAccountAddress

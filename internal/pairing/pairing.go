@@ -2,6 +2,14 @@
 // hand when a blue is paired (SPEC §4 "Pairing", §9): the invite,
 // from the admin host to the private machine, and the pairing string, back.
 //
+// The pairing string also carries two choices the machine made at setup:
+// whether it allows ports (--allow-ports) and whether its host cannot
+// enforce the network rules (--allow-unconfined, HostConfines false). The
+// machine itself enforces both. The admin trusts them for nothing that
+// matters to security: they only let it refuse a grant with a port early,
+// and a machine that lies about them only loses ports or gets a grant it
+// refuses (phase P, D-2).
+//
 // Neither is secret. Both must arrive intact, which this package cannot
 // prove; it only refuses anything that is not spelled the one accepted way.
 // Each is one line: a fixed word, a full stop, and the base64url of a JSON
@@ -23,8 +31,12 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// Format is the format of both strings.
+// Format is the format of the invite and of the account line.
 const Format = 1
+
+// PairFormat is the format of the pairing string. Format 1, which lacked the
+// machine's two choices, is not read.
+const PairFormat = 2
 
 // MaxLength is the longest string accepted, in bytes.
 const MaxLength = 2048
@@ -71,6 +83,12 @@ type Pair struct {
 	// Account is the address of the machine's account with that authority,
 	// which a CAA record names as accounturi.
 	Account string `json:"account"`
+	// AllowPorts is true when the machine was set up with --allow-ports, so
+	// that it may serve a portal that leads to a port.
+	AllowPorts bool `json:"allow_ports"`
+	// HostConfines is false when the machine was set up with
+	// --allow-unconfined: its host cannot enforce the network rules.
+	HostConfines bool `json:"host_confines"`
 }
 
 // accountPattern is an https address made only of characters that may stand
@@ -120,7 +138,7 @@ func ParseInvite(text string) (*Invite, error) {
 	return i, nil
 }
 
-// Validate checks p: Format is Format (ErrFormat); PortalKey is an Ed25519
+// Validate checks p: Format is PairFormat (ErrFormat); PortalKey is an Ed25519
 // public key in its accepted form; CertificateKey is the base64url of 32
 // bytes; Authority is a valid name of at least two labels; Account is an
 // https address of at most 508 bytes made of characters a CAA record takes
@@ -129,7 +147,7 @@ func (p *Pair) Validate() error {
 	if p == nil {
 		return ErrInvalid
 	}
-	if p.Format != Format {
+	if p.Format != PairFormat {
 		return ErrFormat
 	}
 	if _, err := signed.ParsePublicKey(signed.Ed25519, p.PortalKey); err != nil {

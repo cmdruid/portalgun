@@ -42,11 +42,12 @@ func goodInvite(t testing.TB) *Invite {
 
 func goodPair(t testing.TB) *Pair {
 	return &Pair{
-		Format:         Format,
+		Format:         PairFormat,
 		PortalKey:      portalKey(t),
 		CertificateKey: signed.EncodeText(make([]byte, 32)),
 		Authority:      "ca.example.test",
 		Account:        "https://ca.example.test/acme/acct/17",
+		HostConfines:   true,
 	}
 }
 
@@ -70,24 +71,93 @@ func TestInviteRoundTrip(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a pairing string carries the machine's key, the certificate
-// key's fingerprint, the authority's name, the account's address, and reads back as what was written.
+// Proves SPEC §9 ("Proposed for phase P"): a pairing string carries the
+// machine's key, the certificate key's fingerprint, the authority's name, the
+// account's address and the machine's two choices (D-2), and reads back as
+// what was written, for each of the four combinations of the choices.
 func TestPairRoundTrip(t *testing.T) {
-	in := goodPair(t)
-	text, err := in.Encode()
+	for _, ports := range []bool{false, true} {
+		for _, confines := range []bool{false, true} {
+			in := goodPair(t)
+			in.AllowPorts, in.HostConfines = ports, confines
+			text, err := in.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(text, "portalgun-pair.") || strings.ContainsAny(text, " \n\t") {
+				t.Fatal("not one line with its prefix")
+			}
+			out, err := ParsePair("\n" + text + "\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *out != *in {
+				t.Fatalf("pairing string changed on the way (ports %v, confines %v)", ports, confines)
+			}
+			again, err := out.Encode()
+			if err != nil || again != text {
+				t.Fatal("parse, format is not the identity")
+			}
+		}
+	}
+}
+
+// Proves SPEC §9 ("Proposed for phase P"): a pairing string has one spelling
+// and one format, 2; a string of format 1, or with a choice missing, doubled,
+// reordered, not a boolean or spelled another way, is refused (D-2).
+func TestPairSpellings(t *testing.T) {
+	good := goodPair(t)
+	text, err := good.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(text, "portalgun-pair.") {
-		t.Fatal("no prefix")
+	raw, _ := signed.DecodeText(strings.TrimPrefix(text, pairPrefix))
+	js := string(raw)
+	respell := func(s string) string { return pairPrefix + signed.EncodeText([]byte(s)) }
+	tail := `,"allow_ports":false,"host_confines":true}`
+	if !strings.HasSuffix(js, tail) {
+		t.Fatalf("unexpected encoding %q", js[len(js)-60:])
 	}
-	out, err := ParsePair(text)
-	if err != nil {
+	head := strings.TrimSuffix(js, tail)
+	rows := []struct {
+		name string
+		text string
+		want error
+	}{
+		{"format 1", respell(strings.Replace(head, `"format":2`, `"format":1`, 1) + `}`), ErrFormat},
+		{"format 1 with the fields", respell(strings.Replace(js, `"format":2`, `"format":1`, 1)), ErrFormat},
+		{"format 3", respell(strings.Replace(js, `"format":2`, `"format":3`, 1)), ErrFormat},
+		{"allow_ports missing", respell(head + `,"host_confines":true}`), ErrSpelling},
+		{"host_confines missing", respell(head + `,"allow_ports":false}`), ErrSpelling},
+		{"both missing", respell(head + `}`), ErrSpelling},
+		{"order swapped", respell(head + `,"host_confines":true,"allow_ports":false}`), ErrSpelling},
+		{"allow_ports twice", respell(head + `,"allow_ports":false,"allow_ports":false,"host_confines":true}`), ErrSpelling},
+		{"allow_ports a string", respell(head + `,"allow_ports":"false","host_confines":true}`), ErrSpelling},
+		{"allow_ports a number", respell(head + `,"allow_ports":0,"host_confines":true}`), ErrSpelling},
+		{"host_confines null", respell(head + `,"allow_ports":false,"host_confines":null}`), ErrSpelling},
+		{"host_confines in capitals", respell(head + `,"allow_ports":false,"Host_Confines":true}`), ErrSpelling},
+		{"unknown field", respell(head + tail[:len(tail)-1] + `,"x":1}`), ErrSpelling},
+		{"space after a colon", respell(strings.Replace(js, `"allow_ports":`, `"allow_ports": `, 1)), ErrSpelling},
+		{"padded", text + "=", ErrSpelling},
+	}
+	for _, r := range rows {
+		_, err := ParsePair(r.text)
+		if !errors.Is(err, r.want) {
+			t.Errorf("%s: got %v, want %v", r.name, err, r.want)
+		}
+		if err != nil && strings.Contains(err.Error(), r.text[len(r.text)/2:]) {
+			t.Errorf("%s: error repeats the input", r.name)
+		}
+	}
+	// The good string itself reads.
+	if _, err := ParsePair(text); err != nil {
 		t.Fatal(err)
 	}
-	if out.PortalKey != in.PortalKey || out.CertificateKey != in.CertificateKey || out.Authority != in.Authority ||
-		out.Account != in.Account {
-		t.Fatal("pairing string changed on the way")
+	// Encode refuses a Pair of format 1.
+	old := *good
+	old.Format = 1
+	if _, err := old.Encode(); !errors.Is(err, ErrFormat) {
+		t.Errorf("Encode of format 1 gave %v", err)
 	}
 }
 
@@ -146,6 +216,7 @@ func TestPairRefusals(t *testing.T) {
 	}{
 		// Proves SPEC §10: a format a program does not support is refused.
 		{"format 0", func(p *Pair) { p.Format = 0 }, ErrFormat},
+		{"format 1", func(p *Pair) { p.Format = 1 }, ErrFormat},
 		// Proves SPEC §10: a blue's key is Ed25519, in one form.
 		{"machine key empty", func(p *Pair) { p.PortalKey = "" }, ErrInvalid},
 		{"machine key is an admin key", func(p *Pair) { p.PortalKey = adminKey(t) }, ErrInvalid},
@@ -187,7 +258,10 @@ func TestPairRefusals(t *testing.T) {
 func FuzzParse(f *testing.F) {
 	inv, _ := goodInvite(f).Encode()
 	pair, _ := goodPair(f).Encode()
-	for _, s := range []string{inv, pair, "", invitePrefix, pairPrefix, invitePrefix + "e30", pairPrefix + "bnVsbA", inv + inv} {
+	both := goodPair(f)
+	both.AllowPorts, both.HostConfines = true, false
+	pairBoth, _ := both.Encode()
+	for _, s := range []string{inv, pair, pairBoth, "", invitePrefix, pairPrefix, invitePrefix + "e30", pairPrefix + "bnVsbA", inv + inv} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
@@ -201,6 +275,12 @@ func FuzzParse(f *testing.F) {
 			again, err := p.Encode()
 			if err != nil || again != strings.TrimSpace(text) {
 				t.Fatal("an accepted pairing string is not in its one spelling")
+			}
+			if p.Format != PairFormat {
+				t.Fatal("an accepted pairing string is not of format 2")
+			}
+			if q, err := ParsePair(again); err != nil || *q != *p {
+				t.Fatal("parse, format, parse is not the identity")
 			}
 		}
 	})
