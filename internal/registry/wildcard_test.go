@@ -162,7 +162,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if !pending(t, r, "red1") {
 		t.Fatal("not pending")
 	}
-	if ok, _ := r.HeldBack("y.apps.example.test"); ok {
+	if ok, _ := r.unreleased("y.apps.example.test"); ok {
 		t.Fatal("a fixed name is not held back alone")
 	}
 	// Proves SPEC §8: removing a wildcard removes everything under it and holds the label back.
@@ -172,7 +172,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if left, _ := r.ListNames("blue1"); len(left) != 0 {
 		t.Fatalf("%+v", left)
 	}
-	if ok, err := r.HeldBack(wName); err != nil || !ok {
+	if ok, err := r.unreleased(wName); err != nil || !ok {
 		t.Fatalf("%v %v", ok, err)
 	}
 	// Proves SPEC §8: a held wildcard can be added again only to the machine that held it.
@@ -182,7 +182,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if err := r.AddName("apps.example.test", "blue2", grant.AccessOpen, 80, 31); !errors.Is(err, ErrHeldBack) {
 		t.Fatalf("a static name of the held label: %v", err)
 	}
-	if held, err := r.HeldBackFor(wName, "blue1"); err != nil || held {
+	if held, err := r.HeldBackFor(wName, "blue1", 32); err != nil || held {
 		t.Fatalf("%v %v", held, err)
 	}
 	if err := r.AddWildcard(wName, "blue1", 32); err != nil {
@@ -191,7 +191,7 @@ func TestWildcardLifeAndHold(t *testing.T) {
 	if err := r.RemoveName(wName, 33); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Release(wName, 34); err != nil {
+	if _, err := r.Release(wName, true, 34); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.AddWildcard(wName, "blue2", 35); err != nil {
@@ -208,7 +208,7 @@ func TestPendingWildcardRemovalLeavesNoHold(t *testing.T) {
 	if err := r.RemoveName(wName, 11); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := r.HeldBack(wName); ok {
+	if ok, _ := r.unreleased(wName); ok {
 		t.Fatal("a wildcard that was only pending is not held back")
 	}
 	if err := r.AddWildcard(wName, "blue2", 12); err != nil {
