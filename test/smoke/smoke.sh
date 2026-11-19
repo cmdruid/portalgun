@@ -274,7 +274,12 @@ for _ in $(seq 1 60); do
 	sleep 1
 done
 [ "$shown" = yes ] || { portalgun status >&2; false; }
-ok "portalgun status shows $NAME served on port $SERVICE_PORT"
+# An open portal on a port carries no warning.
+line=$(portalgun status | grep -F "serves $NAME: open, port $SERVICE_PORT")
+case "$line" in
+*"reachable by any local account"*) printf '%s\n' "$line" >&2; false ;;
+esac
+ok "portalgun status shows $NAME served on port $SERVICE_PORT, with no warning for an open portal"
 
 step "list"
 out=$(portalgun list)

@@ -673,8 +673,9 @@ func TestStatusServed(t *testing.T) {
 		t.Fatalf("%d %s %s", r.code, r.out, r.err)
 	}
 	// Proves SPEC §6 ("Proposed for phase O"): status shows open or restricted for each portal served ("-" for a name the registry does not hold).
+	// Proves SPEC §6: an open portal on a port carries no warning in status.
 	want := "machine b1: serves a.example.test: -, port 8080, reachable by any local account\n" +
-		"machine b1: serves app.example.test: open, port 8080, reachable by any local account\n" +
+		"machine b1: serves app.example.test: open, port 8080\n" +
 		"machine b1: serves r.example.test: restricted, port 7001, reachable by any local account\n"
 	if !strings.Contains(r.out, want) {
 		t.Errorf("missing %q in\n%s", want, r.out)

@@ -1000,7 +1000,11 @@ cut, with its state, as
 prints it (\fBopen\fR or \fBrestricted\fR, or
 .B \-
 for a name the registry does not hold) and its destination, written
-.BI "port " N ", reachable by any local account"
+.BI "port " N
+(followed by
+.B ", reachable by any local account"
+for a restricted portal, or a name the registry does not hold; an open
+portal is public anyway)
 or
 .BI "socket " path ", path " word
 for portal\-blue's last walk of the path, and then
