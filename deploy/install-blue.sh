@@ -133,15 +133,15 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 # A state directory set up by another version of portalgun is refused
-# before anything is installed. The new binary judges it, as it would at
-# start, on a copy of the configuration alone, so that nothing of the real
-# directory is touched: the command reads the configuration, then fails on
-# an authority nobody serves.
+# before anything is installed. The new binary judges it as it would at
+# start, with `check-state`, which reads the configuration alone: read-only,
+# without following a link or waiting on a FIFO, only a regular file within
+# its size limit, and nothing else in the directory, which the service's
+# account owns and may fill with anything. Nothing is copied (a copy of a
+# FIFO waits for ever).
 if [ -e "$STATE/config.json" ] || [ -L "$STATE/config.json" ]; then
-	install -d -m 0700 "$TMP/state"
-	cp -P "$STATE/config.json" "$TMP/state/config.json"
 	install -m 0755 "$SRC" "$TMP/portal-blue"
-	said=$("$TMP/portal-blue" wildcard-issuer --state "$TMP/state" --authority https://127.0.0.1:1/directory 2>&1 >/dev/null) || true
+	said=$("$TMP/portal-blue" check-state --state "$STATE" 2>&1 >/dev/null) || true
 	case $said in
 	*"another version of portalgun"*)
 		printf '%s\n' "$said" >&2

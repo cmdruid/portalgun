@@ -90,6 +90,8 @@ func MainOptions(ctx context.Context, opts Options, args []string, stdin io.Read
 		return cmdWildcardIssuer(ctx, args[1:], stdout, stderr)
 	case "run":
 		return cmdRun(ctx, opts, args[1:], stderr)
+	case "check-state":
+		return cmdCheckState(args[1:], stderr)
 	default:
 		return usage(stderr)
 	}

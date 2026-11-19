@@ -13,6 +13,7 @@ const (
 	formsSetup  = "portal-blue setup <invite> --agree-tos [--state <dir>] [--production | --authority <url>] [--authority-roots <file>] [--caa-identity <name>] [--allow-ports] [--allow-unconfined]"
 	formsIssuer = "portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]"
 	formsRun    = "portal-blue run [--state <dir>] [--dial <host:port>] [--alarm <program>]"
+	formsCheck  = "portal-blue check-state [--state <dir>]"
 	formsHelp   = "portal-blue help [<command>]"
 )
 
@@ -26,6 +27,7 @@ set-up, once
 
 upkeep
   run                         the service
+  check-state                 whether the state directory is of this version
 
 "portal-blue help <command>" shows a command's full forms.`
 
@@ -39,6 +41,8 @@ func formsOf(command string) string {
 		return formsIssuer
 	case "run":
 		return formsRun
+	case "check-state":
+		return formsCheck
 	case "help":
 		return formsHelp
 	}

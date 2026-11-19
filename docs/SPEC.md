@@ -2011,11 +2011,13 @@ set-up, once
         [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]
 upkeep
   run [--state <dir>] [--dial <host:port>] [--alarm <program>]
+  check-state [--state <dir>]
   help [<command>]
 ```
 
 `--state` defaults to `/var/lib/portal-blue`. The commands belong to the
-account the service runs as. Blue has no other command: it listens on
+account the service runs as (`check-state`, which changes nothing, also to
+root). Blue has no other command: it listens on
 nothing but the tunnel it dials, and what a machine serves is read with
 `portalgun status`.
 
@@ -2025,6 +2027,16 @@ was changed", before it opens, creates or removes any other file. `run`
 and `wildcard-issuer` refuse a state directory that was never set up,
 before touching it: "the state directory has no configuration; run
 setup".
+
+**`check-state`** is that first read alone, and changes nothing: it opens
+`config.json` read-only, without following a symbolic link or waiting on a
+FIFO, takes only a regular file within its size limit, and reads nothing
+else in the directory. It exits 0 for a configuration of this version or
+none, and otherwise 1 with the sentence above or "a configuration file in
+the state directory cannot be read". `install-blue.sh` runs it as root on
+the real state directory before it installs anything; it no longer copies
+the file, as a copy of a FIFO the service's account made would wait for
+ever (stage (ii) security review).
 
 **`setup`** opens the authority's account: **Decided** (owner,
 2026-11-18): the staging authority's, unless `--production` selects the

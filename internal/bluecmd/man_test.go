@@ -236,4 +236,5 @@ func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 const usageLine = "usage: " + formsSetup + "\n" +
 	"       " + formsIssuer + "\n" +
 	"       " + formsRun + "\n" +
+	"       " + formsCheck + "\n" +
 	"       " + formsHelp

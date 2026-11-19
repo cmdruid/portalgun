@@ -14,6 +14,7 @@ portal\-blue \- the private machine's program for portalgun
 .B "           [\-\-caa\-identity \fIname\fB] [\-\-profile \fIname\fB]"
 .B portal\-blue run [\-\-state \fIdir\fB]
 .B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
+.B portal\-blue check\-state [\-\-state \fIdir\fB]
 .B portal\-blue help [\fIcommand\fB]
 .fi
 .SH DESCRIPTION
@@ -78,7 +79,7 @@ two groups, one line each, on standard error and exits with status 2:
 .B "set\-up, once"
 (setup and wildcard\-issuer) and
 .B upkeep
-(run).
+(run and check\-state).
 .B help
 prints the same on standard output.
 .B "help \fIcommand"
@@ -222,6 +223,19 @@ The program is run with no arguments, an empty environment and
 as its directory; it gets its lines on standard input, printable ASCII, at
 most 500 bytes a line and 1000 lines, and is stopped after 30 seconds.
 The service stops cleanly on SIGINT and SIGTERM.
+.TP
+.B check\-state
+Says whether the state directory is of this version of portalgun, and
+changes nothing.
+It reads the directory's configuration alone, as every other command does
+first: read\-only, without following a symbolic link or waiting on a FIFO,
+only a regular file within the size limit, and nothing else in the
+directory.
+It exits 0 when the configuration is of this version or there is none,
+and otherwise prints that the state directory is of another version of
+portalgun, or that its configuration cannot be read, and exits 1.
+.B install\-blue.sh
+runs it, as root, before it installs anything.
 .TP
 .B help \fR[\fIcommand\fR]
 Prints the commands in groups, or one command's full forms, on standard
