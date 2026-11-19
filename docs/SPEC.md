@@ -1143,6 +1143,18 @@ CAA records to remove, and the names stay held back (§5). A copy of a
 machine's state directory, such as an image or a backup, is a working
 second machine: keys are left out of such copies.
 
+Its reports are its own word. What `status` and `check` show about a
+machine is what that machine says (its certificates, the names it serves,
+its links, what it holds, its counts and its time), except the gateway's
+notes of when it was connected, last connected and displaced, and the
+admin's own DNS lookups; so `check` cannot find what such a machine hides.
+What it says cannot crowd out what others say: one machine gives `check`
+at most 20 findings and then one that says how many more were left out,
+the notify program is given each machine's fair share of its 1,000 lines
+and a last line that says how many were left out, and a name it reports
+serving that the registry gives to another machine is marked "not this
+machine's" in `status` and is a finding.
+
 ### A service behind a portal
 
 A service controls its own answers. Blue removes from them only what is
@@ -2053,6 +2065,9 @@ when its table of 65,536 sources is full it lets new sources through
 | A route's path; its body | 256 bytes; 16 MiB | `grant.MaxRoutePath`, `grant.MaxRouteBody` |
 | A socket's path | 256 bytes | `grant.MaxSocketPath` |
 | The links file | 16 MiB | `link.MaxState` |
+| Certificates in one report: one for each name and one for the wildcard | 41 | `grant.MaxCertificates` |
+| `check`'s findings about one machine, then one that says how many more | 20 | `admin.maxMachineFindings` |
+| Lines given to the notify program, the last saying how many were left out | 1,000 | `notify.MaxLines` |
 
 **Measured worst cases.** The largest valid grant (40 unlisted entries,
 2,000 keys and 300 links, every name, path and payload at its largest) is

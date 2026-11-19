@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -97,6 +98,9 @@ type blueFacts struct {
 	RelayAhead bool
 	// Report is the newest report the registry holds, or nil.
 	Report *grant.Report
+	// ServedElsewhere: the report lists, as served, a name the registry
+	// gives to another machine.
+	ServedElsewhere bool
 	// Memory is what check saw last time, if anything.
 	Memory    registry.CheckMemory
 	HasMemory bool
@@ -141,10 +145,22 @@ func shown(s string) string {
 func whole(s string) string { return notify.Clean(s) }
 
 // judgeFindings returns the findings, in order: for each red its own, then its zone's,
-// then for each of its machines theirs.
+// then for each of its machines theirs, at most maxMachineFindings and a
+// last that says how many more.
 func judgeFindings(in checkFacts) []string {
 	var out []string
+	for _, g := range judgeGroups(in) {
+		out = append(out, g...)
+	}
+	return out
+}
+
+// judgeGroups returns the findings of judgeFindings in groups: for each red
+// one of its own and its zone's, then one for each of its machines.
+func judgeGroups(in checkFacts) [][]string {
+	var groups [][]string
 	for _, red := range in.Reds {
+		var out []string
 		subject := "gateway " + red.Name
 		add := func(s, text string) { out = append(out, s+": "+text) }
 		switch red.Read {
@@ -168,11 +184,12 @@ func judgeFindings(in checkFacts) []string {
 			}
 		}
 		out = append(out, judgeZone(red)...)
+		groups = append(groups, out)
 		for _, b := range red.Blues {
-			out = append(out, judgeBlue(in.Now, red, b)...)
+			groups = append(groups, capMachine(b.Name, judgeBlue(in.Now, red, b)))
 		}
 	}
-	return out
+	return groups
 }
 
 // judgeZone judges the DNS records of a red's zone.
@@ -239,6 +256,9 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	}
 	if b.RelayOld {
 		add("the gateway relayed a report older than one already seen")
+	}
+	if b.ServedElsewhere {
+		add(msgServedElsewhere)
 	}
 	if red.Read == readOK && b.ExpectedInRed && !b.Entry {
 		add("the gateway's status has no entry for this machine, though its grant was accepted")
@@ -405,4 +425,88 @@ func memoryAfter(now int64, b blueFacts) (registry.CheckMemory, bool) {
 		m.RedDisplaced = uint64(max(b.Displaced, 0))
 	}
 	return m, true
+}
+
+// maxMachineFindings is the most findings one machine contributes to
+// check (SPEC §8, "A compromised machine"). What a machine reports is its
+// own word, so a hostile report could otherwise fill check with findings
+// about itself; past this many, one fixed finding says how many more were
+// left out (msgMoreFindings).
+const maxMachineFindings = 20
+
+// msgServedElsewhere is the finding of a machine whose report lists, as
+// served, a name the registry gives to another machine; status marks each
+// such name with wordNotMine.
+const msgServedElsewhere = "it reports that it serves a name the registry gives to another machine; portalgun status marks it " + wordNotMine
+
+// wordNotMine is what status prints, in place of a portal's state, for a
+// name a machine reports it serves that the registry gives to another.
+const wordNotMine = "not this machine's"
+
+// msgMoreFindings is the last finding of a machine that had more than
+// maxMachineFindings: %d is how many more.
+const msgMoreFindings = "%d more findings about this machine were left out; portalgun status shows its report"
+
+// msgMoreLines is the last line given to the notify program when the
+// findings are more than it is given: %d is how many were left out.
+const msgMoreLines = "%d more findings were left out; portalgun check prints them all"
+
+// capMachine cuts the findings of machine name to maxMachineFindings, and
+// then adds msgMoreFindings.
+func capMachine(name string, fs []string) []string {
+	if len(fs) <= maxMachineFindings {
+		return fs
+	}
+	more := len(fs) - maxMachineFindings
+	return append(fs[:maxMachineFindings:maxMachineFindings], "machine "+name+": "+fmt.Sprintf(msgMoreFindings, more))
+}
+
+// notifyLines is what the notify program is given: the findings, cut
+// fairly across gateways and machines to notify.MaxLines lines (fairCut).
+func notifyLines(in checkFacts) []string {
+	return fairCut(judgeGroups(in), notify.MaxLines)
+}
+
+// fairCut returns the groups' lines in order. If they are more than most,
+// it keeps most-1 of them and ends with msgMoreLines: each group keeps the
+// same share, the largest that fits, a group with fewer lines than that
+// keeping all of its own, and the lines still free go one each to the
+// earliest groups with more. So no group is cut while a larger one keeps
+// more than it does, and none is left out while another keeps two.
+func fairCut(groups [][]string, most int) []string {
+	total, longest := 0, 0
+	for _, g := range groups {
+		total += len(g)
+		longest = max(longest, len(g))
+	}
+	if total <= most {
+		var out []string
+		for _, g := range groups {
+			out = append(out, g...)
+		}
+		return out
+	}
+	budget := most - 1
+	kept := func(share int) int {
+		n := 0
+		for _, g := range groups {
+			n += min(len(g), share)
+		}
+		return n
+	}
+	share := 0
+	for share < longest && kept(share+1) <= budget {
+		share++
+	}
+	spare := budget - kept(share)
+	out := make([]string, 0, most)
+	for _, g := range groups {
+		n := min(len(g), share)
+		if len(g) > share && spare > 0 {
+			n++
+			spare--
+		}
+		out = append(out, g[:n]...)
+	}
+	return append(out, fmt.Sprintf(msgMoreLines, total-len(out)))
 }

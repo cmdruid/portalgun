@@ -21,7 +21,7 @@ func allRules() []string {
 		ruleEntriesNil, ruleKind, ruleStaticName, ruleStaticRsvd, ruleStaticWild,
 		ruleFixedNoWild, ruleFixedName, ruleAccess, rulePort,
 		ruleNamesDup, ruleOrder,
-		ruleReportTime, ruleHeldSerial, ruleHeldHash, ruleCertsNil, ruleCertName,
+		ruleReportTime, ruleHeldSerial, ruleHeldHash, ruleCertsNil, ruleCertsMany, ruleCertName,
 		ruleCertNumber, ruleCertError, ruleCertDup, ruleCertOrder, ruleRefusalWhat,
 		ruleRefusalSerial, ruleRefusalReason, ruleRefusalTime, ruleLinksNil,
 		ruleLinksReported, ruleLinkRowID, ruleLinkCount, ruleLinkDup, ruleLinkOrder, ruleLinksFrom,

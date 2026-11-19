@@ -301,6 +301,11 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 		state, restricted, held := "-", false, false
 		if n, err := r.reg.GetName(v.Name); err == nil {
 			state, restricted, held = stateWord(n), n.Access.Restricted(), true
+			if n.Blue != name {
+				// What the machine says it serves is its own word; the
+				// registry gives this name to another machine.
+				state, restricted, held = wordNotMine, false, false
+			}
 		}
 		line := fmt.Sprintf("machine %s: serves %s: %s, ", name, whole(v.Name), state)
 		if v.Socket != "" {
@@ -433,7 +438,7 @@ func (r *runner) cmdCheck(program string) int {
 		r.say("%s", f)
 	}
 	if program != "" {
-		if err := notify.Run(r.ctx, program, findings, 0); err != nil {
+		if err := notify.Run(r.ctx, program, notifyLines(facts), 0); err != nil {
 			fmt.Fprintln(r.env.Stderr, "portalgun: the notify program did not run to a good end")
 		}
 	}
@@ -486,6 +491,9 @@ func (r *runner) gather(rr redRead) (redFacts, error) {
 			return redFacts{}, err
 		}
 		bf.Memory, bf.HasMemory = mem, has
+		if bf.ServedElsewhere, err = r.servedElsewhere(b.Name, p.report); err != nil {
+			return redFacts{}, err
+		}
 		active, err := r.reg.ActiveNames(b.Name)
 		if err != nil {
 			return redFacts{}, err
@@ -515,6 +523,25 @@ func (r *runner) gather(rr redRead) (redFacts, error) {
 		rf.Blues = append(rf.Blues, bf)
 	}
 	return rf, nil
+}
+
+// servedElsewhere reports whether rep, machine's report, lists as served a
+// name the registry gives to another machine.
+func (r *runner) servedElsewhere(machine string, rep *grant.Report) (bool, error) {
+	if rep == nil {
+		return false, nil
+	}
+	for _, v := range rep.Served {
+		n, err := r.reg.GetName(v.Name)
+		switch {
+		case errors.Is(err, registry.ErrNotFound):
+		case err != nil:
+			return false, err
+		case n.Blue != machine:
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // lookupZone looks up the zone's CAA, name servers and DS records.

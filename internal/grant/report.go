@@ -39,6 +39,10 @@ type Report struct {
 // grant may hold.
 const MaxServed = MaxNames
 
+// MaxCertificates is the most entries a report's Certificates may hold: one
+// for every name a grant may hold, and one for its wildcard.
+const MaxCertificates = MaxNames + 1
+
 // Served is a name blue serves, where it leads (exactly one of Port and
 // Socket, as the grant's entry has it) and what blue last found of the way
 // there.
@@ -105,7 +109,7 @@ type Counts struct {
 //     Time and StateCreated at least 1.
 //   - Grant and Statement, if present: Serial at least 1 and Hash the
 //     base64url, without padding, of exactly 32 bytes.
-//   - Certificates not nil, in order, no two alike in both Name and Wildcard;
+//   - Certificates not nil, at most MaxCertificates, in order, no two alike in both Name and Wildcard;
 //     each Name a valid name; NotAfter, LastAttempt and Failures not
 //     negative; Failures at most 1,000,000; LastError at most 200 bytes, all
 //     printable ASCII (0x20 to 0x7E).

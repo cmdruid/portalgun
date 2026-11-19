@@ -682,6 +682,32 @@ func TestStatusServed(t *testing.T) {
 	}
 }
 
+// Proves SPEC §8 ("A compromised machine"): a name a machine reports it serves that the registry gives to another machine is marked so in status, and check finds it.
+func TestStatusServedNotMine(t *testing.T) {
+	w := newWorld(t)
+	w.activeName("o.example.test", "b2")
+	w.refresh("b1", func(r *grant.Report) {
+		r.Served = []grant.Served{
+			{Name: "app.example.test", Port: 8080},
+			{Name: "o.example.test", Port: 9000},
+		}
+	})
+	r := w.run("status")
+	if r.code != 0 {
+		t.Fatalf("%d %s %s", r.code, r.out, r.err)
+	}
+	want := "machine b1: serves app.example.test: open, port 8080\n" +
+		"machine b1: serves o.example.test: not this machine's, port 9000, reachable by any local account\n"
+	if !strings.Contains(r.out, want) {
+		t.Errorf("missing %q in\n%s", want, r.out)
+	}
+	r = w.run("check")
+	finding := "machine b1: it reports that it serves a name the registry gives to another machine; portalgun status marks it not this machine's\n"
+	if r.code != 1 || !strings.Contains(r.out, finding) {
+		t.Errorf("check %d, missing %q in\n%s", r.code, finding, r.out)
+	}
+}
+
 // Proves SPEC §8: the admin sees which names a machine serves; a machine with no report shows none.
 func TestStatusServedNoReport(t *testing.T) {
 	w := newWorld(t)

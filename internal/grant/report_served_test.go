@@ -52,6 +52,15 @@ func servedN(n int) []Served {
 	return out
 }
 
+// certificatesN returns n certificates, in order, each for a valid name.
+func certificatesN(n int) []Certificate {
+	out := make([]Certificate, n)
+	for i := range out {
+		out[i] = Certificate{Name: fmt.Sprintf("c%05d.example.test", i), NotAfter: 1}
+	}
+	return out
+}
+
 func TestReportServedRefusals(t *testing.T) {
 	rows := []struct {
 		name   string
@@ -83,6 +92,8 @@ func TestReportServedRefusals(t *testing.T) {
 		{"socket without path word", func(r *Report) { r.Served[2].Path = "" }, ruleServedPath},
 		// Proves SPEC §8: a report serves at most MaxServed names (one too many).
 		{"too many served", func(r *Report) { r.Served = servedN(MaxServed + 1) }, ruleServedMany},
+		// Proves SPEC §11 ("Sizes"): a report lists at most MaxCertificates certificates (one too many).
+		{"too many certificates", func(r *Report) { r.Certificates = certificatesN(MaxCertificates + 1) }, ruleCertsMany},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -101,6 +112,8 @@ func TestReportServedRefusals(t *testing.T) {
 func TestReportServedEdgesAccepted(t *testing.T) {
 	r := validReport(t)
 	r.Served = servedN(MaxServed)
+	// Proves SPEC §11 ("Sizes"): a report of MaxCertificates certificates is accepted.
+	r.Certificates = certificatesN(MaxCertificates)
 	r.Served[0].Port = 65535
 	r.Served[1].Port = 1
 	p, err := r.Marshal()

@@ -3,7 +3,6 @@ package grant
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -241,12 +240,15 @@ func TestReportSize(t *testing.T) {
 	_, err = ParseReport(in[:MaxReport])
 	checkRefused(t, "at limit", err, ErrSpelling, in)
 
+	// Proves SPEC §11 ("Sizes"): a report that would only reach MaxReport by
+	// listing more certificates than a machine holds names is refused for
+	// their number first; no valid report comes near MaxReport
+	// (TestWorstReportFitsAtMaxNames).
 	r := validReport(t)
 	r.Certificates = nil
 	for i := 0; i < 9000; i++ {
 		r.Certificates = append(r.Certificates, Certificate{Name: fmt.Sprintf("c%05d.example.test", i), LastAttempt: 1000000000, NotAfter: 1000000000})
 	}
-	if _, err := r.Marshal(); !errors.Is(err, ErrSize) {
-		t.Fatalf("Marshal: %v", err)
-	}
+	_, err = r.Marshal()
+	wantRefusal(t, err, false, ruleCertsMany)
 }

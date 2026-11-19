@@ -58,6 +58,7 @@ const (
 	ruleHeldSerial         = "held serial is below 1"
 	ruleHeldHash           = "held hash is not base64url of 32 bytes"
 	ruleCertsNil           = "certificates is nil"
+	ruleCertsMany          = "more than 41 certificates"
 	ruleCertName           = "certificate name is not a valid name"
 	ruleCertNumber         = "certificate number is out of range"
 	ruleCertError          = "certificate last_error is too long or not printable ASCII"

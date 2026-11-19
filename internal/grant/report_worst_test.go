@@ -105,6 +105,13 @@ func TestWorstReportFitsAtMaxNames(t *testing.T) {
 	}
 	r.Served = append(r.Served, Served{Name: "zz." + worstZone(), Port: 1})
 	wantRefusal(t, r.Validate(), false, ruleServedMany)
+	// Proves SPEC §11 ("Sizes"): a report lists at most MaxCertificates certificates, one for each name and one for the wildcard; one more is refused.
+	r = worstReport(t, MaxNames)
+	if len(r.Certificates) != MaxCertificates {
+		t.Fatalf("worst report has %d certificates, want %d", len(r.Certificates), MaxCertificates)
+	}
+	r.Certificates = append(r.Certificates, Certificate{Name: "zz." + worstZone()})
+	wantRefusal(t, r.Validate(), false, ruleCertsMany)
 	if _, err := ParseReport(out); err != nil {
 		t.Fatalf("ParseReport: %v", err)
 	}
