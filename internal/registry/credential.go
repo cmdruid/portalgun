@@ -67,6 +67,11 @@ func (e *KeyTaken) Error() string { return ErrExists.Error() + ": this key is re
 // Unwrap makes a KeyTaken an ErrExists.
 func (e *KeyTaken) Unwrap() error { return ErrExists }
 
+// ErrKeyOtherMachine is the refusal of a key whose hash a portal of another
+// machine lists: that machine sees the key in clear, and could use it here.
+// It is an ErrExists.
+var ErrKeyOtherMachine = exists("this key is listed on a portal of another machine")
+
 // The rules of a credential's own values (CheckCredential).
 const (
 	ruleCredID      = "a credential's identifier is 32 lower-case hex digits"
@@ -154,9 +159,9 @@ func scanCredential(s scanner) (Credential, error) {
 // machine's portals grant.MaxLinks links already (keys and links counted
 // apart, O-11); ErrNotFound if the portal is not registered; a *KeyTaken,
 // which is ErrExists, naming the key registered, if c is a key whose hash
-// is a key's already on the same machine (O-12; the same key may be listed on
-// another machine); ErrExists if the identifier is registered, or a link's
-// hash is.
+// is a key's already on the same machine (O-12); ErrKeyOtherMachine if it is
+// a key's on a portal of another machine; ErrExists if the identifier is
+// registered, or a link's hash is.
 func (r *Registry) AddCredential(c Credential) error {
 	if err := CheckCredential(c); err != nil {
 		return err
@@ -203,6 +208,13 @@ func (r *Registry) AddCredential(c Credential) error {
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
+			}
+			if ok, err := t.has(`SELECT 1 FROM credential WHERE kind = 'key' AND hash = ?
+				AND name IN (SELECT name FROM name WHERE blue != ?)`, c.Hash, n.Blue); err != nil || ok {
+				if err != nil {
+					return err
+				}
+				return ErrKeyOtherMachine
 			}
 		} else if ok, err := t.has(`SELECT 1 FROM credential WHERE hash = ?`, c.Hash); err != nil || ok {
 			if err != nil {

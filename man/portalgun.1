@@ -850,6 +850,9 @@ A key outside the bounds of
 .B Keys as bearer tokens
 is refused in words that give the bounds and never the input, and a key
 listed already is refused with the identifier it has.
+A key listed on a portal of another machine is refused with one fixed
+sentence: a machine sees its portals' keys in clear, so a key on two
+machines is one either could use on the other.
 .B \-\-file
 is opened without following a symbolic link and without waiting on a FIFO,
 and judged by the file opened, never by its name: it must be a regular file

@@ -616,7 +616,11 @@ Keep `portalgun` agnostic."
   SHA-256(`portalgun/key`, a zero byte, the key's bytes), an expiry (none,
   or seconds since 1970), and `minted` for a key portalgun generated.
   Identifiers and hashes are unique across the grant; the same key is
-  never listed twice on one machine. The admin keeps the hash and never
+  never listed twice on one machine. `key add` also refuses a key that a
+  portal of another machine lists ("refused: this key is listed on a
+  portal of another machine, which sees it in clear; give each machine
+  keys of its own"), since a machine sees its portals' keys in clear and
+  could use them on the other. The admin keeps the hash and never
   the key; blue stores nothing of keys.
 - **Generated or added.** `portalgun key generate` makes 256 random bits,
   43 characters of base64url, prints them once and keeps them nowhere;

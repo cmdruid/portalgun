@@ -35,12 +35,15 @@ const (
 	msgGrantSize     = "refused: the machine's grant would be larger than its limit; end some keys or links first"
 	msgGrantInvalid  = "refused: the machine's grant would not be valid; nothing was signed"
 	msgKeyTaken      = "refused: this key is listed already, as key %s of %s"
-	msgNoKeyID       = "refused: no key of this portal has that identifier"
-	msgManyKeyID     = "refused: more than one key begins so; give more of the identifier"
-	msgNoLinkID      = "refused: no link of this portal has that identifier"
-	msgManyLinkID    = "refused: more than one link begins so; give more of the identifier"
-	msgNoKeys        = "refused: this portal has no keys to end"
-	msgNoLinks       = "refused: this portal has no links to end"
+	// msgKeyOtherMachine: a machine sees its portals' keys in clear, so a
+	// key listed on two machines is one either could use on the other.
+	msgKeyOtherMachine = "refused: this key is listed on a portal of another machine, which sees it in clear; give each machine keys of its own"
+	msgNoKeyID         = "refused: no key of this portal has that identifier"
+	msgManyKeyID       = "refused: more than one key begins so; give more of the identifier"
+	msgNoLinkID        = "refused: no link of this portal has that identifier"
+	msgManyLinkID      = "refused: more than one link begins so; give more of the identifier"
+	msgNoKeys          = "refused: this portal has no keys to end"
+	msgNoLinks         = "refused: this portal has no links to end"
 	// The texts of a key or a link that is not kept; %s is "key" or "link".
 	msgCredUnsent      = "the %s was not added: no grant with it was sent to the gateway, and nothing of it was kept"
 	msgCredUnconfirmed = "the %s was not added to the registry: the gateway did not confirm the machine's grant with it. " +
@@ -510,6 +513,8 @@ func (r *runner) makeCredential(n registry.Name, c registry.Credential, k credKi
 	var taken *registry.KeyTaken
 	if err := r.reg.AddCredential(c); errors.As(err, &taken) {
 		return r.fail(fmt.Sprintf(msgKeyTaken, taken.ID, taken.Name))
+	} else if errors.Is(err, registry.ErrKeyOtherMachine) {
+		return r.fail(msgKeyOtherMachine)
 	} else if err != nil {
 		return r.regErr(err)
 	}
