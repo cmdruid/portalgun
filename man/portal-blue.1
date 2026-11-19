@@ -22,7 +22,10 @@ The service
 .RB ( "portal\-blue run" )
 dials the public host (the gateway) over TLS on port 443 and keeps one tunnel
 open.
-It listens on no network port.
+It listens on no network port: it accepts only the tunnel it dials.
+It does hold one loopback port, bound and never listening, while it runs,
+so that the certificate library cannot open a listener of its own there;
+without that port blue does not run.
 For each portal the admin has opened on this machine it ends TLS, keeps the
 portal's certificate, applies the portal's access and forwards the request,
 by plain HTTP, to a port on 127.0.0.1.
@@ -119,8 +122,11 @@ prints.
 says that you accept the certificate authority's terms; without it the
 command refuses.
 Run it as the account the service runs as.
-Run again on a state directory that already has keys, it prints the same
-string and changes nothing; given a different invite it refuses.
+Run again on a state directory that already has an account, it prints the
+same string and changes nothing; given another invite or authority it
+refuses, and it reuses key files already in the
+.I keys
+directory.
 .B \-\-state
 names the state directory (default
 .IR /var/lib/portal\-blue ).
@@ -185,9 +191,17 @@ from the invite.
 .B \-\-alarm
 names a program that is run when something needs attention, such as a grant
 that is old or refused, a certificate that cannot be renewed, or links that
-could not be saved.
-It must be an absolute path to an executable file that only root or the
-service's account can change.
+could not be saved (see
+.BR ALARMS ).
+The path must be absolute and clean, with no symbolic link anywhere in it.
+It must name a regular executable file owned by root or by the service's
+account and writable by nobody else, and every directory above it must be
+owned by root or that account and not writable by others, or be root's with
+the sticky bit.
+The program is run with no arguments, an empty environment and
+.I /
+as its directory; it gets its lines on standard input, printable ASCII, at
+most 500 bytes a line and 1000 lines, and is stopped after 30 seconds.
 The service stops cleanly on SIGINT and SIGTERM.
 .TP
 .B help \fR[\fIcommand\fR]
@@ -880,9 +894,40 @@ A line given to the program of
 is
 .B "portal\-blue alarm: "
 followed by a kind and, where one applies, a detail.
-A cause that lasts is raised again after a day, and no kind is raised twice
-within an hour.
-These are the alarms that wildcards added.
+.TP
+.B grant\-overdue old
+The grant last accepted was signed more than two days ago.
+.TP
+.B grant\-overdue none
+No grant was ever accepted and the state is that old.
+.TP
+.B refused grant
+A grant was refused.
+.TP
+.B refused statement
+A tunnel statement was refused.
+.TP
+.B clock\-behind
+The wall clock is more than 300 seconds behind the latest time blue has
+seen.
+.TP
+.B displaced
+A second tunnel has displaced this one three times with none lasting ten
+minutes between.
+.TP
+.B links unread
+The file of the links' uses could not be read at start, or is older than the
+memory records.
+.TP
+.B links unsaved
+A change to the links or sessions could not be saved.
+.TP
+.B links full
+A confirmation found the record of spent uses full.
+.TP
+.B memory unsaved
+The grant in force, or the statement held, is not recorded in the state
+directory.
 .TP
 .B certificate \fIname
 A certificate has less than two days left, or its last three attempts failed.
@@ -905,11 +950,29 @@ On the public host, red must run with
 .B \-\-listen\-dns
 and port 53 must be open over UDP and TCP.
 Nothing else needs doing; blue tries again by itself.
+.PP
+A condition (the grant, the clock, the certificates, the links and the memory)
+is raised when it appears and again each day it lasts; an event (a refusal, a
+displacement) when it happens; and no kind is raised twice within an hour for
+one name.
 .SH FILES
 .TP
 .I /var/lib/portal\-blue
-The state directory: the keys, the certificates, the grant in force, the
-record of the links' uses and the sessions.
+The state directory:
+.I config.json
+(the tunnel, the admin's key and the authority),
+.I account.json
+and, after
+.BR wildcard\-issuer ,
+.IR wildcard\-account.json ,
+the keys, the certificates,
+.I grant.envelope
+and
+.I statement.envelope
+(the grant in force and the tunnel statement, as accepted),
+.I memory.json
+(serial numbers, the time floor and counts), and the record of the links'
+uses and the sessions.
 It belongs to the service's account alone, mode 0700.
 Links are kept as hashes, so reading it does not give a link.
 .TP

@@ -19,7 +19,10 @@ one tunnel open.
 When a browser connects, red reads the server name in the TLS handshake and
 pipes the still encrypted bytes to the machine that holds that name.
 A name that no machine holds is dropped.
-Red never ends TLS for a name and never holds a name's certificate.
+Red never ends TLS for a portal's name and never holds its certificate;
+it ends TLS only for
+.BI tunnel. zone ,
+the name of its tunnel.
 .PP
 Red decides nothing.
 Everything it knows arrives by push: the admin host signs the grants and
@@ -71,8 +74,9 @@ With
 .BR \-\-listen\-dns ,
 one IP address and a port, such as
 .BR 203.0.113.7:53 ,
-it answers DNS over UDP and TCP on exactly that address, while it runs,
-whether or not any grant holds a wildcard: the challenge name
+it answers DNS over UDP and TCP on exactly that address once it serves a
+pushed file, whether or not any grant holds a wildcard, and not before the
+first push is loaded: the challenge name
 \fB_acme\-challenge.\fIlabel\fB.\fIzone\fR for every label
 one level under the zone, and nothing else, so that the delegation can be
 verified before the wildcard is granted.
@@ -122,6 +126,12 @@ followed by one word saying what the push replaces.
 For a push it reads the file from standard input, puts it in the spool
 directory, waits for the service's answer and writes the answer to standard
 output.
+A push too large, or arriving while red is busy with another, gets a refused
+answer with the reason
+.B size
+or
+.BR busy ,
+written to standard output, and the exit status is 0.
 Any other command is refused with one fixed line and nothing is run.
 .SH FILES
 .TP
@@ -159,9 +169,12 @@ untracked, lacks the unit or the firewall rules for it: its operator runs
 again, because
 .B portalgun gateway upgrade
 refuses such a host.
-If the address cannot be bound when red starts (it is in use for a
-moment), red logs so once and tries again while it runs, and logs when the
-responder is open.
+If the address cannot be bound when
+.B run
+starts, it exits with status 1.
+If it cannot be bound later, when a push makes the responder due (it is in use
+for a moment), red logs so once and tries again while it runs, and logs when
+the responder is open.
 .SH EXIT STATUS
 .TP
 .B 0

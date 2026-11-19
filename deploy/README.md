@@ -7,7 +7,7 @@ reserved ones such as `example.test`.
 |---|---|---|
 | `portal-blue.service`, `install-blue.sh` | private machine | the service and the script that installs it |
 | `portalgun-push.service`, `.timer`, `portalgun-check.service`, `.timer`, `portalgun-notify.example`, `install-admin.sh` | admin host | the two timers (the push is daily, the check hourly), an example notify program, and the script that installs them with `portalgun` |
-| `user/portalgun-push.service`, `user/portalgun-push.timer` | admin host, no root | the daily push for `systemctl --user`, for an admin that runs from an ordinary account |
+| `user/portalgun-push.service`, `user/portalgun-push.timer`, `user/portalgun-check.service`, `user/portalgun-check.timer` | admin host, no root | the daily push and the hourly check for `systemctl --user`, for an admin that runs from an ordinary account |
 | `portal-hello.service` | any machine used for trials | a test service, built from `cmd/portal-hello` |
 
 Nothing for the public host is here: `portalgun gateway add` installs
@@ -34,8 +34,8 @@ Nothing for the public host is here: `portalgun gateway add` installs
    `portal-blue` and its state directory, installs the binary, the manual
    page and the unit. It prints the binary's SHA-256; compare it with the one from
    step 1. It does not start or restart the service. Then, as the
-   `portal-blue` account, run `portal-blue setup <invite> --agree-tos` (add
-   `--staging` while trying things). It prints a pairing string.
+   `portal-blue` account, run `portal-blue setup <invite> --agree-tos --staging`
+   (without `--staging` it reaches the production authority). It prints a pairing string.
    The service listens for no local command, and no group of accounts may
    ask it anything: what a machine serves is read on the admin host with
    `portalgun status`. The group `portal-blue` is the service account's own and
@@ -44,7 +44,8 @@ Nothing for the public host is here: `portalgun gateway add` installs
 5. On the private machine: `systemctl enable --now portal-blue`.
 6. When the owner decides, on the admin host, as root:
    `./install-admin.sh <path to portalgun>`. It installs `portalgun` as
-   `/usr/local/sbin/portalgun`, the four timer units and, if none exists,
+   `/usr/local/sbin/portalgun`, the two services and two timers (the push and
+   the check) and, if none exists,
    the example notify program as `/usr/local/sbin/portalgun-notify`. It
    enables nothing and writes no `sudoers` file. It prints the two
    `systemctl enable --now` commands and a `sudoers` line to add by hand
@@ -65,9 +66,10 @@ Nothing for the public host is here: `portalgun gateway add` installs
 
    ```
    mkdir -p ~/.config/systemd/user
-   cp user/portalgun-push.service user/portalgun-push.timer ~/.config/systemd/user/
+   cp user/portalgun-push.service user/portalgun-push.timer \
+      user/portalgun-check.service user/portalgun-check.timer ~/.config/systemd/user/
    systemctl --user daemon-reload
-   systemctl --user enable --now portalgun-push.timer
+   systemctl --user enable --now portalgun-push.timer portalgun-check.timer
    ```
 
    and, once, as root, `loginctl enable-linger <account>`: without lingering a
@@ -130,8 +132,8 @@ not write the socket) is `not reachable`; one that takes too long is `timed
 out`.
 
 `portalgun status` shows, for each socket portal, the word of the last walk
-and of the last connection: `serves <portal>: socket <path>, path <word>,
-last connection <word>`. Blue's log says `socket path refused` with the
+and of the last connection: `machine <machine>: serves <name>: <open|restricted>,
+socket <path>, path <word>, last connection <word>`. Blue's log says `socket path refused` with the
 portal and the word when the minute's walk changes to a refusal (`socket
 path passes` when it passes again), and `socket refused` with the portal and
 the word when a request's connection is refused (at most once every few

@@ -1208,6 +1208,7 @@ the code decides, and the difference is a fault to fix.
   exits 0. No command or an unknown command prints the same to standard
   error and exits 2. `help <command>` prints that command's full forms;
   a command's own usage error prints them to standard error, exit 2.
+  `portalgun`'s usage ends with a line of the exit statuses, below.
   `portalgun` and `portal-blue` group their commands under `set-up,
   once`, `every day` (`portalgun` only) and `upkeep`. `portal-red` has no
   `help`: any of these prints its usage to standard error, exit 2. Each

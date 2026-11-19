@@ -120,9 +120,10 @@ The default is
 .TP
 .BI \-\-resolver " https\-URL"
 The public DNS resolver, asked over HTTPS, for the lookups of
-.B verify
+.BR verify ,
+.B check
 and
-.BR check .
+.BR "gateway add" .
 The default is
 .IR https://dns.quad9.net/dns\-query .
 .TP
@@ -277,7 +278,8 @@ field, and a name that already exists.
 .TP
 .B machine rm \fImachine
 Removes the machine and its portals.
-For each active named portal it prints the CAA record to remove from DNS,
+For each active named portal it prints the CAA record to remove from DNS, and
+for an active wildcard its three records,
 says a new backup of the admin directory is due, and pushes.
 .TP
 .B machine list
@@ -390,7 +392,8 @@ It records the portal as pending and prints the two DNS records to add: the
 same address records as
 .BR tunnel.\fIzone\fB ,
 and a CAA record that lets only that machine's certificate account obtain a
-certificate.
+certificate, and only by the TLS\-ALPN challenge
+.RB ( validationmethods=tls\-alpn\-01 ).
 The portal is in no grant until
 .B verify
 finds the records right, and the line after the records is the command
@@ -412,7 +415,7 @@ it opens a portal under the machine's wildcard,
 .IR label.wildcard\-label.zone .
 The machine named must be the wildcard's.
 An open portal is refused on a port or socket that a restricted portal of the
-machine leads to.
+machine leads to, and a restricted portal on one that an open portal leads to.
 Such a portal needs no DNS records: it is active when its wildcard is, and
 pending with it.
 The output says which; when it is pending, the next line is the command
@@ -452,9 +455,7 @@ Closing a wildcard, quoted as
 .BR \(aq*.\fIlabel\fB.\fIzone\fB\(aq ,
 removes it and everything under it, prints its three records to remove, and
 holds the label back as a named portal is held back: it can be added again
-only to the machine that held it, until
-.B check
-and the certificates allow it.
+only to the machine that held it, and nothing releases it today.
 .TP
 .B list
 Prints one line for each portal.
@@ -539,7 +540,8 @@ Only the admin sets a portal's state, and nothing changes a portal's state or
 destination in place: the portal is closed and opened again, which ends its
 keys and links.
 The admin refuses what would let a restricted portal's traffic be taken or
-mixed: an open portal on a port or socket that a restricted portal leads to.
+mixed: an open and a restricted portal of one machine never share a port or
+socket, whichever came first.
 .SS Keys as bearer tokens
 A key is for a program.
 It is any 32 to 512 bytes, each from 0x21 to 0x7E (visible ASCII, no space);
@@ -925,8 +927,10 @@ One line for each link: its identifier, when it was made, its expiry, its
 uses and how many are left and its live sessions, as the machine's newest
 report counts them
 .RB ( ?
-until the report has the link), and until when grants list it; a last line
-says how old that report is.
+until the report has the link), until when grants list it, and its payload
+quoted, or
+.B \-
+if it has none; a last line says how old that report is.
 .TP
 .B link revoke \fIportal id\fB | link revoke \fIportal\fB \-\-all
 Ends one link, or every link of the portal, with its sessions, and pushes.
@@ -1023,9 +1027,17 @@ a machine whose newest grant was signed more than 26 hours ago (is
 .I portalgun\-push.timer
 running?), a machine that has not taken its newest grant or tunnel statement
 an hour after it was signed,
-reports that are missing, old or not the machine's, machines that have been
-disconnected for more than three days, certificates near their end, and the
-DNS records of the zone and of each active portal.
+reports that are missing, old, dated ahead of the admin's clock or not the
+machine's, a gateway whose status has no entry for a machine whose grant it
+accepted, a grant or tunnel statement that the registry never issued,
+counts of refused grants, displacements or alarms that have risen since the
+last check, a machine whose state is new, a gateway that counts more
+displacements of a machine than before, machines that have been
+disconnected for more than three days, a grant that the gateway left out of
+its last push, certificates with less than two days left or that failed three
+attempts in a row, an active portal whose machine reports no certificate for it
+an hour after it became active, and the DNS records of the zone (its name
+servers, its DS records and its CAA records) and of each active portal.
 For an active wildcard these are the CAA records at its label and the
 delegation of its challenge name, whose name servers must be exactly
 .BR tunnel.\fIzone\fB ,
