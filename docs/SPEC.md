@@ -525,8 +525,10 @@ cannot add the keys to `portalgun` unless they are the portalgun admin."
   compared as a port number or a path string ("an open portal and a
   restricted one cannot lead to one destination"): an operator's mistake
   must not open a way round a key. Two of one state may share.
-- A portal is changed by closing it and opening it again, which ends
-  every key and link it had (§14).
+- A portal's access is changed by closing it and opening it again, which
+  ends every key and link it had. Its destination and route are changed
+  in place by `set` (§9), which keeps its name, keys, links and
+  certificate.
 - What an open portal faces: everyone. Every request reaches the service
   from blue, so a service that gives local callers extra trust gives it
   to the whole internet. `open` says so.
@@ -750,8 +752,8 @@ whose link made it: anywhere else it is no session.
   (`defaultLinksEvery`), and a request in between is already refused.
 - A grant accepted ends every session whose link it no longer lists under
   that name, or whose portal is gone, is no longer restricted, or leads to
-  another destination. Sessions are judged against the stored grant when
-  blue starts, too.
+  another destination. A change of the route alone ends none. Sessions
+  are judged against the stored grant when blue starts, too.
 - **A confirmation racing a grant.** A grant is put in force, and the
   sessions it does not keep ended, in one step under the lock that
   confirmations take; a confirmation that finds another grant in force
@@ -1274,6 +1276,8 @@ set-up, once
 every day
   open <machine> <socket path | port> [--open | --restricted]
        [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]
+  set <portal> [--to <socket path | port>] [--route <METHODS>:<path> | --no-route]
+               [--max-body <bytes>]
   close <portal> | list | verify <portal>
   key add <portal> [--file <path>] [--ttl <duration>|<days>d|never]
   key generate <portal> [--ttl <duration>|<days>d|never]
@@ -1392,6 +1396,43 @@ a restricted portal's empty list serves no one; for a socket, that
 on a port, that any local account can reach it without a key and take
 it while the service is down; for an unlisted portal, that it is not
 secret.
+
+**`set <portal> [--to <socket path | port>] [--route <METHODS>:<path> |
+--no-route] [--max-body <bytes>]`** (proposal 4, P-B) changes the
+destination, the route and the route's largest body of one portal in
+place. It keeps the name, the access, the unlisted mark, the keys and
+links with their `since`, the state, the history and the certificate;
+the access is changed only by closing and opening. Every change is a
+flag, and `--to`, `--route` and `--max-body` are read with `open`'s
+words. Usage errors, exit 2: "set needs --to, --route, --no-route or
+--max-body"; "--route and --no-route go apart"; "--route is given
+once"; "--no-route takes no --max-body". The portal is named as `close`
+names it. Then:
+
+- `--route` makes the route, with `--max-body` or 1 MiB; `--max-body`
+  alone changes the body of the route held ("refused: this portal has no
+  route; give --route with --max-body"); `--no-route` removes it.
+- A machine's wildcard is refused: "refused: a machine's wildcard has no
+  destination; set changes a portal".
+- A new destination is judged by the rule of shared destinations (§5)
+  against every other portal of the machine.
+- Values equal to those held: `portal <name> unchanged`, nothing recorded
+  or pushed, exit 0.
+- A pending portal: `portal <name> changed; it is pending until verify`,
+  nothing pushed.
+- An active portal: `portal <name> changed`, its new `list` line, what
+  `open` says of its access and destination, then it signs and pushes.
+- On a restricted portal whose destination changes, standard error says,
+  each line when it applies, "every session of this portal ends when the
+  machine takes the new grant; its links stay" and "<N> keys made for the
+  old destination are now sent to the new one; remove those the new
+  service must not see (key revoke)". Keys are the application's (owner,
+  2026-11-18): they are kept, and reach the new destination.
+
+When the machine takes the new grant it closes every connection of the
+name (§10); a new destination ends the name's sessions (§6), and a route
+or body change keeps them. `status` shows the new destination from the
+first report made under the new grant.
 
 **`verify <portal>`** checks a pending name or wildcard as §5 says, and
 on success prints `portal <name> is active` (for a wildcard, how many
@@ -1881,6 +1922,11 @@ spelling. Space around a paste is dropped; nothing else is forgiven.
   never stops: a hostile red must not be able to switch a blue off.
 - **A grant that removes a name** makes red close that name's connections
   and refuse new ones, and makes blue close them too (§6).
+- **A grant that changes a name's entry**, its destination, its access or
+  its route (path, methods or largest body), makes blue close every
+  connection of that name (proposal 4, P-B9): blue cannot judge a request
+  already forwarded, or a WebSocket already upgraded, against a new route.
+  Red's routes are by name only and do not change.
 
 ## 11. Limits and the data path
 
@@ -2206,8 +2252,6 @@ and, once by the owner, Safari.
   issuer of its own; link access, left out at first since a session is
   tied to one name.
 - **`show <portal>`**, a command that shows one portal.
-- **Changing a portal in place.** Today a portal is closed and opened
-  again, which ends its keys and links.
 - **Releasing a held-back name. Open, for the owner to decide.** The
   old design released one once `check` saw its CAA record gone and every
   certificate seen for it had expired; nothing releases one today (§5),
