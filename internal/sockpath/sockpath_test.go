@@ -82,6 +82,12 @@ func TestJudge(t *testing.T) {
 
 		// Proves SPEC §6 ("Proposed for phase N"): a component that does not exist is missing.
 		{"missing", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Errno: unix.ENOENT}}, grant.WordMissing},
+		// Proves SPEC §6 ("Proposed for phase P"): a component missing in a directory that has been removed (link count 0) is directory replaced (D-9).
+		{"directory replaced", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Type: Dir, UID: svcUID, Perm: 0o750, ID: FileID{Dev: 1, Ino: 4}, Removed: true}, {Errno: unix.ENOENT}}, grant.WordDirectoryReplaced},
+		// Proves SPEC §6 ("Proposed for phase P"): a component missing in a directory that has not been removed is still missing (D-9).
+		{"missing in a live directory", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), dir(svcUID, 0o750, 4), {Errno: unix.ENOENT}}, grant.WordMissing},
+		// Proves SPEC §6 ("Proposed for phase P"): a removed directory changes no other refusal: a component blue may not search for in it is not reachable (D-9).
+		{"not reachable in a removed directory", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Type: Dir, UID: svcUID, Perm: 0o750, Removed: true}, {Errno: unix.EACCES}}, grant.WordNotReachable},
 		// Proves SPEC §6 ("Proposed for phase N"): a component blue may not search for is not reachable.
 		{"not reachable", sockPath, []Step{dir(0, 0o755, 2), dir(0, 0o755, 3), {Errno: unix.EACCES}}, grant.WordNotReachable},
 		// Proves SPEC §6 ("Proposed for phase N"): any other error of a step is failed.
@@ -602,5 +608,46 @@ func TestNewOwn(t *testing.T) {
 	}
 	if o := NewOwn(1, "relative"); len(o.Dirs) != 1 || o.Dirs[0] != RuntimeDir {
 		t.Fatalf("%+v", o)
+	}
+}
+
+// Proves SPEC §6 ("Proposed for phase P"): the walk reports directory
+// replaced when the directory it reaches has been removed while something
+// holds it, as a bind mount holds the directory it bound when its original
+// is made again (D-9). A real directory is held open by the walk's own
+// descriptor, removed, looked at again with fstat, and the walk goes on
+// into it: the kernel gives link count 0 and ENOENT, and the rule names it.
+func TestWalkDirectoryReplaced(t *testing.T) {
+	top := t.TempDir()
+	d := filepath.Join(top, "svc")
+	if err := os.Mkdir(d, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	steps, fds := walk(d)
+	defer func() {
+		for _, fd := range fds {
+			_ = unix.Close(fd)
+		}
+	}()
+	if len(fds) == 0 || steps[len(steps)-1].Type != Dir || steps[len(steps)-1].Removed {
+		t.Fatalf("the directory was not reached alive: %+v", steps)
+	}
+	if err := os.Remove(d); err != nil {
+		t.Fatal(err)
+	}
+	// The held descriptor still reaches the directory, now removed.
+	steps[len(steps)-1] = stepOf(fds[len(fds)-1])
+	if !steps[len(steps)-1].Removed {
+		t.Fatalf("a removed directory held open is not seen as removed: %+v", steps[len(steps)-1])
+	}
+	steps, fds = walkOn(steps, fds, []string{"svc.sock"})
+	path := filepath.Join(d, "svc.sock")
+	if got := Judge(path, Own{UID: blueUID}, steps); got != grant.WordDirectoryReplaced {
+		t.Fatalf("Judge = %q, want %q", got, grant.WordDirectoryReplaced)
+	}
+	// The same path walked from "/" now: the directory is gone by name, and
+	// the word is missing, not directory replaced.
+	if _, w := Open(path, Own{UID: blueUID}); w != grant.WordMissing {
+		t.Fatalf("Open = %q, want %q", w, grant.WordMissing)
 	}
 }

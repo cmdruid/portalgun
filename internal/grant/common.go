@@ -171,13 +171,18 @@ const (
 	WordDirectoryWritable = "directory writable"
 	WordNothingListening  = "nothing listening"
 	WordTimedOut          = "timed out"
+	// WordDirectoryReplaced: the walk found a component missing in a
+	// directory that has been removed (link count 0): a bound directory
+	// whose original was made again ("Proposed for phase P", D-9).
+	WordDirectoryReplaced = "directory replaced"
 )
 
 // PathWord reports whether w is a word of a socket's walk (N-25).
 func PathWord(w string) bool {
 	switch w {
 	case WordOK, WordOwnDirectory, WordMissing, WordNotReachable, WordSymlink, WordNotDirectory,
-		WordFailed, WordNotSocket, WordOwnedByRoot, WordOwnedByBlue, WordDirectoryOwner, WordDirectoryWritable:
+		WordFailed, WordNotSocket, WordOwnedByRoot, WordOwnedByBlue, WordDirectoryOwner, WordDirectoryWritable,
+		WordDirectoryReplaced:
 		return true
 	}
 	return false

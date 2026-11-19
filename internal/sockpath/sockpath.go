@@ -67,6 +67,10 @@ type Step struct {
 	UID   uint32
 	Perm  uint32 // the 12 permission bits
 	ID    FileID
+	// Removed is true for a directory whose link count is 0: it has been
+	// removed, and is reached only because something holds it, as a bind
+	// mount holds the directory it bound ("Proposed for phase P", D-9).
+	Removed bool
 }
 
 // Own is what blue knows of itself for the rule: its own uid, its own
@@ -144,7 +148,9 @@ func errnoWord(e unix.Errno) string {
 //     own directories: WordFailed, WordOwnDirectory;
 //  2. each step from "/": an error by errnoWord (ENOENT missing, EACCES not
 //     reachable, ELOOP symbolic link, ENOTDIR not a directory, any other
-//     failed); a symbolic link; a component before the last that is not a
+//     failed), except that ENOENT in a directory that has been removed
+//     (Step.Removed) is directory replaced ("Proposed for phase P", D-9);
+//     a symbolic link; a component before the last that is not a
 //     directory; a directory that is one of blue's own (by identity);
 //  3. the last component: not a socket; owned by root; owned by blue's own
 //     uid;
@@ -165,6 +171,9 @@ func Judge(path string, own Own, steps []Step) string {
 	}
 	for i, s := range steps {
 		if s.Errno != 0 {
+			if s.Errno == unix.ENOENT && i > 0 && steps[i-1].Type == Dir && steps[i-1].Removed {
+				return grant.WordDirectoryReplaced
+			}
 			return errnoWord(s.Errno)
 		}
 		if s.Type == Symlink {
@@ -227,6 +236,7 @@ func stepOf(fd int) Step {
 		s.Type = Socket
 	case unix.S_IFDIR:
 		s.Type = Dir
+		s.Removed = st.Nlink == 0
 	case unix.S_IFLNK:
 		s.Type = Symlink
 	}
@@ -243,9 +253,14 @@ func walk(path string) ([]Step, []int) {
 	if err != nil {
 		return []Step{{Errno: errnoOf(err)}}, nil
 	}
-	fds := []int{fd}
-	steps := []Step{stepOf(fd)}
-	for c := range strings.SplitSeq(path[1:], "/") {
+	return walkOn([]Step{stepOf(fd)}, []int{fd}, strings.Split(path[1:], "/"))
+}
+
+// walkOn goes on with a walk whose last descriptor is the last of fds: it
+// opens each of comps in turn, relative to the one before, as walk does,
+// and stops at the same points.
+func walkOn(steps []Step, fds []int, comps []string) ([]Step, []int) {
+	for _, c := range comps {
 		if s := steps[len(steps)-1]; s.Errno != 0 || s.Type != Dir {
 			break
 		}
