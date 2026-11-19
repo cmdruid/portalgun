@@ -53,3 +53,22 @@ Superseded rules that some old comments may still name (accounts, requests and a
 names and `map`, the shared directory of sockets, the kernel's questions about who listens, keys in
 the path, four access words, format negotiation, `upgrade-registry`, blue's control socket) are not in
 the new document: their code is gone, and a test that still cites one proves the rule that replaced it.
+
+## Rules a sample found only implied or absent (2026-11-18)
+
+An independent review followed one comment per package into the new document and found seven rules
+that it stated only by implication or not at all. Each is now stated:
+
+| Rule (test) | Where `docs/SPEC.md` states it |
+|---|---|
+| Red says nothing of DNS with no address and no wildcard (`internal/red/wildcard_challenge_test.go`) | §11 "The DNS responder" |
+| The expectation of a push is exactly 43 characters (`internal/redcmd/redcmd_test.go`) | §10 "A push says what it replaces" |
+| A wildcard is not a name (`internal/names/names_test.go`) | §5 "Names", "what counts as a name" |
+| A subdirectory of a state directory is private (`internal/state/state_test.go`) | §7, on the one state directory for each program |
+| The rules of an issued record (`internal/registry/v2_test.go`) | §4 "Reports" (what the admin records before a push) |
+| A manual page is plain ASCII, lines of at most 100 characters (`internal/bluecmd/man_test.go`) | §13 |
+| An empty DNS answer carries the SOA in its authority section (`internal/dnsanswer/dnsanswer_test.go`) | §11 "The DNS responder" |
+
+A test of the `[cut]` marker on a value shown cut (`internal/admin/judge_test.go`) is now in §8, "Who
+is trusted with what". Some subjects have moved since the old numbers were written (pairing, cited as
+§9, is §10; the DNS responder, cited as §8, is §11): rely on this map, not on the number alone.

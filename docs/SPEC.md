@@ -143,8 +143,8 @@ host (§12).
   it changes. Red can delay a grant by withholding it. It cannot alter or
   invent one.
 - A grant is valid for 30 days from signing
-  (`registry.DefaultGrantLifetime`; the registry has no command that
-  changes it). Its credential window, `credentials_until`, is the earlier
+  (`registry.DefaultGrantLifetime`; the lifetime is fixed: nothing in
+  the programs changes it). Its credential window, `credentials_until`, is the earlier
   of its expiry and seven days after signing (`grant.CredentialWindow`).
   Keys, links and sessions work only within it (§6, "The window"); open
   portals work until the grant expires.
@@ -280,6 +280,14 @@ of refusals, displacements and alarms.
 - Blue sends one when a tunnel comes up, every five minutes
   (`defaultReportEvery`), and within ten seconds of a change, never two
   within ten seconds (`defaultReportSoon`).
+- Before each push the admin records what it signed, a statement for the
+  gateway and a grant for each machine: serial (at least 1), hash,
+  signing time (above zero) and expiry (after the signing time). The
+  grant must be for a machine of that gateway, and the gateway must be
+  recorded; a record that fails any rule is refused and nothing is
+  recorded; the same grant recorded again is one row; a record is kept
+  for a day after it expires (`registry.ExpiryMargin`). `check` judges
+  the grants machines report against these records.
 - Red relays reports and cannot write, alter or replay one: a report
   carries blue's time, the admin keeps the newest, and the counts only
   rise. `status` shows it and `check` fails on what is wrong in it (§9); a
@@ -352,7 +360,8 @@ hyphens in its third and fourth places (the `xn--` form, which a browser
 shows as other letters). The name in a TLS hello and a request's host
 have ASCII capitals lowered, and only those, and are then held to these
 rules; a name typed to a command or carried in a grant must already be
-in lower case. A host may carry the port `:443` and no other. A refusal
+in lower case. A wildcard (`*.<label>.<zone>`) is not a name: `*` is not a
+character a name may hold, and `names.Parse` refuses it. A host may carry the port `:443` and no other. A refusal
 never repeats the name it refuses.
 
 **Decided: the handshake's name decides.** Blue takes a request's portal
@@ -490,7 +499,8 @@ closed, or its machine removed, the name is held back: no other machine
 may be given it, nor, for a wildcard, anything under its label ("this
 name was held by another machine and is held back"). Only a machine with
 the same machine key may take it again. *As built, nothing releases a
-held-back name* (§14). A name that was only pending leaves nothing
+held-back name: a label once active is lost to every other machine for
+good, and no command frees it* (§14, **open**, for the owner). A name that was only pending leaves nothing
 behind, and a portal under a wildcard is not held back.
 
 ### Open and restricted
@@ -863,6 +873,11 @@ we were exposing, be agnostic to `portalgun`".
      alike);
   5. otherwise `ok`.
 
+  A directory writable by group or others is refused with no exception,
+  a sticky directory such as `/tmp` included (`Perm&0o022`). The notify
+  program's rule (§9) differs: it allows a directory that is root's with
+  the sticky bit.
+
   Blue's uid is its effective uid and nothing else sets it.
 - **When.** Before every connection; and, without connecting, at start,
   at each grant accepted and every minute (`defaultSocketsEvery`). The
@@ -930,6 +945,9 @@ What a service must not take from this:
 - **A link or a key identifies whoever holds it, not a person.**
 - **On a port, the headers prove nothing**: any local account can send
   them (above). They are trustworthy only on a socket.
+- **`X-Forwarded-For` is the address red gave it, and a hostile gateway
+  can give any address.** A service must not trust it for anything such a
+  gateway could exploit: a limit, a ban or a login by address.
 - **A GET may have been caused by another site.** A followed link arrives
   with the session. A service changes nothing in answer to a GET.
 - **Cookies from siblings.** Every portal in the zone is the same site to
@@ -955,7 +973,7 @@ What a service must not take from this:
 | TLS keys and certificates of portals | none | none | its own portals' |
 | Tunnel key | signs red's | its own, with the admin's statement | none |
 | Keys and links | identifiers, hashes, expiries, link options; never a key or token | the same, as the grant lists them | the same, as the grant lists them |
-| Spent uses of links, sessions | none | none | yes |
+| Spent uses of links, sessions | none | counts, in the reports it relays | yes |
 | Published traffic in the clear | never | never | yes |
 | Record of actions | authoritative | none | none |
 | Credential that opens another machine | the SSH key for the locked account | none | none |
@@ -963,7 +981,9 @@ What a service must not take from this:
 **Decided: one state directory for each program**, private to its
 account: the directory and every file in it are readable and writable by
 their owner only, and a program refuses a directory that others can read
-or write, or that is a symbolic link (`internal/state`). Every file is
+or write, or that is a symbolic link (`internal/state`). A subdirectory
+it makes (such as `keys/`) is private in the same way, and a file written
+through it lands inside it. Every file is
 replaced by writing a new one beside it, flushing it, and renaming it
 into place, so that a crash or a full disk cannot damage it.
 
@@ -1021,16 +1041,40 @@ traffic**.
 7. **Input from another machine is hostile** (`AGENTS.md` rule 2): it has
    a size limit, a fuzz test, and errors that never repeat it.
 
+### What each party sees
+
+What each party can read, and what it can change or cause, by the rules
+of §6 to §11.
+
+| Party | Can read | Can change or cause |
+|---|---|---|
+| **The gateway** (the untrusted public host) | Which names are visited, from where and when; every grant it relays: socket paths, key and link hashes and identifiers, expiries, options, payloads (§8, §10); every report: what each machine serves, socket and connect words, certificate states and errors, each link's identifier, uses and sessions, `links_from`, counts (§4, §10); a link's confirmation by its size and timing (§8, "A hostile gateway"). Never a key, a token, a cookie or traffic in the clear (§6) | Refuse or disrupt service; withhold a grant, so that an ended credential lives to the window's end (§6, §8); hand a machine that lost its state an older grant (§4); spend a single-use link by cutting the connection (§6); forge `X-Forwarded-For` (§6). Not forge or alter a grant, statement or report, nor obtain a certificate (§5) |
+| **A visitor** | Only what a portal answers; port 80 says nothing of which names exist (§11); a restricted portal's route cannot be probed without a credential (§6) | Fill connections up to the limits (§11); with a page on a sibling portal, sign another visitor out (§6). Not sign anyone in, nor ride a session |
+| **A service behind a portal** | The requests the rules let through, and for each the identifiers and payload in the `X-Portalgun-*` headers and the address red gave (§6) | Its own answers and cookies, including cookies for the zone and the wildcard's parent that shadow a sibling portal's; not blue's session cookie; not blue's headers, which blue removes (§6, §11) |
+| **A local account on the private machine that is not root** | The sockets' paths in `/proc/net/unix`; on a port, the service directly and the requests that reach it. Not blue's keys or state (§7) | On a port: forge blue's headers, and take the port while the service is down and receive visitors' requests (§6). On a socket: nothing, if the directory and grant are as §6 says. Nothing in blue: it accepts no connection but the tunnel it dials and has no control socket, and the group `portal-blue` grants nothing (§9) |
+| **The admin host** | Red's status and every machine's report, and a gateway host's answers during `gateway add` and `gateway upgrade`, all as hostile input, shown cleaned and cut (§8, §9) | Everything: it signs every grant and statement, and logs in to gateway hosts with the operator's own login. Protected by not listening; the signing key is in a file or the TPM (§12) |
+
 ### Who is trusted with what
 
 - **The admin host** is trusted with everything, and protected by not
   listening. Its exposure is what it reads: red's status and the machines'
-  reports, which it parses as hostile input; text from outside (a
+  reports, which it parses as hostile input, and, in `gateway add` and
+  `gateway upgrade`, the answers of a gateway host it logs in to with the
+  operator's own login (no forwarding of an agent or a display; the
+  host's key recorded at the first
+  login, its fingerprint printed to compare with the console; an answer of at most 4,096
+  bytes, 256 for the copy); text from outside (a
   report's error, a refusal reason) is shown with everything but printable
-  ASCII removed, cut to 200 characters, inside brackets after the word
-  `reported`. The notify program is named on a command line only root can
+  ASCII removed, cut to 200 characters (a cut value ends in `[cut]`),
+  inside brackets after the word `reported`. The notify program is named on a command line only root can
   write, and gets its data on standard input (§9). An agent there should
   be allowed by `sudo` only the subcommands its work needs.
+- **`gateway upgrade` is run only against a host not suspected.** The old
+  specification's words (`docs/history/SPEC-through-phase-O.md`, lines
+  3873 to 3875, among the owner's rules of 2026-11-13): "`gateway upgrade`
+  is run only against a host not suspected, under the login rules of
+  `gateway add`. A new binary gives a compromised host nothing, and the
+  hash it prints proves nothing."
 - **The registrar account and the DNS host are a root of trust.** Whoever
   controls them can remove the CAA records and obtain certificates. The
   account needs a registrar lock and two-factor login; `check` compares
@@ -1044,6 +1088,15 @@ It can:
 - disrupt service, refuse any connection, and see which names are
   visited, from where and when, and every socket path, key hash, link
   hash, expiry, link option and payload in the grants it relays;
+- read every report it relays (a report is signed, not encrypted):
+  what each machine serves, the walk and connect words of each socket,
+  each certificate's state and last error, each link's identifier, uses
+  and live sessions, `links_from`, and the counts; each report goes out
+  within ten seconds of a change (§4), so it follows what visitors do;
+- tell a link's confirmation from other traffic by its size and timing,
+  count them, and match one in time to a link's handing out;
+- forge the client address it gives in `X-Forwarded-For`: a service must
+  not trust that header (§6);
 - withhold a grant: an ended key, link or session lives until the
   `credentials_until` of the grant the machine holds, at most seven days;
   a removed portal until that grant expires, at most 30 days;
@@ -1061,7 +1114,7 @@ It cannot:
   statement to a machine that has seen a newer one;
 - obtain a certificate for a portal: the CAA records name the machine's
   account, and sit where red cannot change them, in a signed zone;
-- learn a key, a token or a cookie, or which link was used.
+- learn a key, a token or a cookie.
 
 ### A hostile visitor
 
@@ -1075,16 +1128,9 @@ cannot sign anyone in or ride a session (§6). Blue never sends
 
 ### A local account on the private machine
 
-- On a port: it can reach the service directly, forge blue's headers,
-  and take the port while the service is down and receive visitors'
-  requests (§6, "Ports"; accepted below).
-- On a socket: nothing, if the socket's directory and grant are as §6
-  says; it cannot swap the path under blue (the walk and the connection
-  by descriptor).
-- It cannot ask blue for anything: blue listens on nothing but the tunnel
-  it dials, and has no control socket. Membership of the group
-  `portal-blue` grants nothing.
-- It cannot read blue's keys or state.
+What it can do is in the table. It cannot swap a socket's path under blue
+(the walk and the connection by descriptor, §6), and what it can do on a
+port is accepted below (§6, "Ports").
 
 ### A compromised machine
 
@@ -1100,10 +1146,8 @@ second machine: keys are left out of such copies.
 ### A service behind a portal
 
 A service controls its own answers. Blue removes from them only what is
-its own: its cookie and `X-Portalgun-Answer` (§11). A service on one
-portal can set cookies for the zone and for its wildcard's parent, and
-so plant or shadow another portal's own cookies; blue's session cookie is
-safe from this.
+its own: its cookie and `X-Portalgun-Answer` (§11). Blue's session cookie
+is safe from a sibling's cookies (§6); the rest is in the table.
 
 ### Accepted exposures
 
@@ -1153,6 +1197,10 @@ them.
   machines report (§12).
 
 ## 9. Commands
+
+The manual pages (`man/`) carry the same forms and texts, and tests hold
+the pages to the programs' usage; where a page differs from this section
+the code decides, and the difference is a fault to fix.
 
 ### Rules for every program
 
@@ -1222,7 +1270,10 @@ version; with no journal it is refused. Another run holding the lock:
 is done".
 
 **Commands that change the registry sign and push before they return**
-(each records one line in the registry's record of actions). A push
+(each records one line in the registry's record of actions), except that
+`open` of a name that stays pending, and `close` of a pending one, change
+nothing a gateway holds and push nothing (`verify` pushes when it
+activates a name). A push
 waits for the gateway's answer and prints `gateway <g>: accepted`, `…:
 machine <m> was left out by the gateway: <reason>`, or `…: pending
 (<cause>)`, and exits 3 when pending. Commands that remove a name print
@@ -1239,7 +1290,7 @@ add`, `key generate` and `link generate`.
 **`gateway add`, on the host.** Checks its arguments, then that the
 zone is signed ("the zone is not signed (it has no DS record); the
 gateway is not recorded"), recording its name servers and DS records. It
-copies `portal-red` (at most 100 MB) over the operator's login, prepares
+copies `portal-red` (at most 100 MiB) over the operator's login, prepares
 the host (`internal/admin/host/setup.sh`: the accounts `portal-red` and
 `portal-push`, the units, the firewall, the locked command), records the
 host's SSH key and prints its fingerprint to compare with the console,
@@ -1383,8 +1434,10 @@ record is removed the same way.
 <generated|added>`; never a hash. **`link list`** prints `<id> made <time>
 expires <time> uses <n> left <n|?> sessions <n|?> listed until <time>
 payload <quoted|->`, and then when the machine last reported them.
-**`key revoke`**, **`link revoke`** take an identifier of 8 to 32
-lower-case hex digits, or `--all`; they say that the credential ends when
+**`key revoke`**, **`link revoke`** take a *prefix* of an identifier, of
+8 to 32 lower-case hex digits, or `--all`: a prefix that matches no
+credential or more than one is refused, and one that matches exactly one
+revokes it (so 8 digits name a key if no other key begins with them); they say that the credential ends when
 the machine receives the grant, and push. **`revoke <portal> --keys |
 --links | --all`** ends every key, every link and its sessions, or both,
 and pushes; exactly one flag.
@@ -1494,7 +1547,8 @@ before touching it: "the state directory has no configuration; run
 setup".
 
 **`setup`** opens the authority's account (production by default,
-`--staging` for its staging service, `--authority` for another), with
+`--staging` for its staging service, `--authority` for another; whether
+the default should change is **open**, §14), with
 `--agree-tos` required ("opening the certificate account means accepting
 the authority's subscriber agreement; pass the flag that says so"). It
 takes the authority's CAA name from its directory, or `--caa-identity`.
@@ -1712,7 +1766,9 @@ replaces still holds.
 
 **A push says what it replaces.** The locked command is `push <expect>`,
 where `<expect>` is the hash of the statement the admin believes red
-holds, `none`, or `any` (from `push --take-over`). Red refuses a push
+holds (exactly 43 characters, a SHA-256 in the unpadded URL-safe
+spelling; 42 or 44 is refused, and the spool is not created), `none`, or
+`any` (from `push --take-over`). Red refuses a push
 naming another statement than the one it holds, and says which it holds.
 
 **Red's answer** is one line, at most 64,000 bytes (`push.MaxAnswer`):
@@ -1870,7 +1926,7 @@ ended by blue's own answer, and the connection closes after it.
 | An idle connection | 2 min | `defaultIdleLimit` |
 | The service begins to answer | 120 s, then 504 | `defaultServiceWait` |
 | Connecting to the destination | 2 s, then 502 | `defaultConnectWait` |
-| The service's answer headers | 64 kB | `MaxResponseHeaderBytes` |
+| The service's answer headers | 64 kB | `defaultMaxHeaderBytes` (the same value as the request headers') |
 | Slowest request body | 30,000 bytes in each 30 s of waiting for the client, then 408 | `defaultBodyRate`, `defaultBodyWindow` |
 | Streams on one HTTP/2 connection | 100 | `defaultMaxStreams` |
 | An answer that cannot move 4 kB toward the client | 30 s, then ended | `defaultWriteStall`, `writePiece` |
@@ -1912,7 +1968,7 @@ address or an IPv6 /64.
 | Opening a stream to a machine; sending it a grant | 10 s each | `defaultOpenTimeout`, `defaultSendTimeout` |
 | Challenge values for one wildcard; their life | 4; 10 min | `MaxChallengeValues`, `ChallengeLife` |
 | Status records written for one machine | once a minute | `defaultStatusEvery` |
-| Spool: waiting pushes; entries read at a look | 8; 64 | `push.maxWaiting`, `push.nextBatch` |
+| Spool: a request is refused when more than this many wait (so nine can wait); entries read at a look | 8; 64 | `push.maxWaiting`, `push.nextBatch` |
 
 **Decided (2026-11-12): a full house.** A connection is *waiting* until
 its hello is read, then a client's connection, a challenge handshake or
@@ -1926,7 +1982,8 @@ limit of its own: blue's ends a connection at red too.
 
 **Port 80** (`internal/red/redirect.go`): headers within 10 seconds and
 at most 8 kB; 200 connections, 10 from one source. A request with an
-`Authorization` header, of any name, is answered `403` "a request with
+`Authorization` header, in any letter case (`authorization`,
+`AUTHORIZATION`), is answered `403` "a request with
 credentials is served only over https" and never redirected: its token
 has crossed the network in clear, and the client must fail loudly.
 Otherwise a host that is a valid name under the zone, with a path and
@@ -1937,13 +1994,20 @@ connection.
 
 **The DNS responder** (`internal/red/dnsserve.go`,
 `internal/dnsanswer`). It runs while red serves a pushed file and has a
-DNS address, whether or not a wildcard is granted (**Decided by the owner
-2026-11-14**, so that `verify` reaches it first). It is authoritative for
+DNS address, whether or not a wildcard is granted, so that `verify`
+reaches it first. With no DNS address red opens nothing and says nothing
+of DNS, unless a grant holds a wildcard: then it logs once that wildcards
+cannot get certificates. Before the first push is loaded it answers
+nothing. **This is narrower than what the owner decided on 2026-11-14,**
+in the old specification's words (`docs/history/SPEC-through-phase-O.md`,
+lines 4044 and 4045): "The responder runs whenever red has a DNS address.
+With none it opens nothing, as before." The condition of a pushed file
+in force is the code's (`wantDNS`) and awaits the owner's word (§14). It is authoritative for
 `_acme-challenge.<label>.<zone>`, for any one valid label, and for
 nothing else: a TXT question there gets every value a connected machine's
 wildcard holds, with a lifetime of one second, or an empty answer; NS and
 SOA get the delegation's own records (`tunnel.<zone>.`); any other type
-an empty answer. Any other name, any name below a challenge name, another
+an empty answer that carries the SOA in its authority section. Any other name, any name below a challenge name, another
 class, a meta type, opcode or shape is refused; a response, an update and
 a message under 12 bytes or over 512 are dropped. No answer is longer
 than 512 bytes; a refusal or a truncated answer is never longer than its
@@ -2065,10 +2129,19 @@ signing key against the host's real TPM).
   certificate authority (Pebble, built into `bin/`): the data path, names
   and wildcards, links and their life, keys, unlisted portals, a grant's
   life over weeks of a fake clock, the units.
-- **Each test names the rule it proves**, `// Proves SPEC §N: <rule>`
-  (`AGENTS.md` rule 6). Tests written before this document cite the
-  numbering of `docs/history/SPEC-through-phase-O.md`;
-  `docs/history/section-map.md` says where each now stands.
+- **Each test names the rule it proves**, in a comment of the form `//
+  Proves SPEC §N (<label>): <rule>` (`AGENTS.md` rule 6). The number is a
+  section of this document where the rule is stated, or, in a test
+  written before this document, of `docs/history/SPEC-through-phase-O.md`.
+  A label in quotes names the phase in which the rule was first written;
+  it is kept as it stands and is not a section of this document.
+  `docs/history/section-map.md` maps each label, and each old section
+  number, to the section that now states the rule; whether to renumber
+  the comments instead is the owner's choice, and until then the map
+  stays.
+- **A manual page is plain ASCII with no line longer than 100
+  characters** (`internal/bluecmd/man_test.go`), so that it reads the
+  same everywhere, and `make check` formats each without a warning.
 - Every parser of input from another machine has a fuzz test, and a fuzz
   input that ever failed is kept under `testdata/fuzz/`.
 
@@ -2098,9 +2171,11 @@ and, once by the owner, Safari.
 - **`show <portal>`**, a command that shows one portal.
 - **Changing a portal in place.** Today a portal is closed and opened
   again, which ends its keys and links.
-- **Releasing a held-back name.** The old design released one once
-  `check` saw its CAA record gone and every certificate seen for it had
-  expired; nothing releases one today (§5).
+- **Releasing a held-back name. Open, for the owner to decide.** The
+  old design released one once `check` saw its CAA record gone and every
+  certificate seen for it had expired; nothing releases one today (§5),
+  and `Registry.Release` has only test callers. A label once active is
+  held back from every other machine for good.
 - **Re-pairing** a machine under its name, and replacing the signing key
   short of pairing every machine again.
 - **Reading the gateway's state back after a restore** (`reconcile`),
@@ -2109,6 +2184,15 @@ and, once by the owner, Safari.
   operator's tool meanwhile.
 - **Login providers**, for a portal that must know who a person is. A
   link identifies whoever holds it.
+- **Which authority `portal-blue setup` reaches. Open, for the owner to
+  decide.** The standing decision (below) is that every name but the
+  wildcard stays on the staging service until a review of the whole, but
+  `setup` reaches the production authority unless `--staging` is given
+  (§9). §15 gives `--staging`, as was run. Whether the default should be
+  the staging service is the owner's.
+- **When the DNS responder runs. Open, for the owner to confirm.** The
+  owner decided that it runs whenever red has a DNS address; as built it
+  also needs a pushed file in force (§11).
 - **Before any production certificate**: load tests, the full threat
   model and an independent security review of the whole. **Decided
   (2026-11-13):** one consumer's unlisted portal, alone under a wildcard
@@ -2128,8 +2212,9 @@ commands):
    wildcards, put red's DNS address in `/etc/portal-red/dns.conf`.
 3. On the machine: `install-blue.sh` (the account `portal-blue`, the state
    directory, the binary and its manual page, the unit); then, as
-   `portal-blue`, `portal-blue setup <invite> --agree-tos` with the invite
-   from `gateway show`.
+   `portal-blue`, `portal-blue setup <invite> --agree-tos --staging` with the invite
+   from `gateway show` (`--staging` is given explicitly: without it
+   `setup` reaches the production authority, §14).
 4. `portalgun machine add <machine> --gateway <gateway> --pair <string>`.
 5. On the machine: `systemctl enable --now portal-blue`.
 6. On the admin host: `install-admin.sh`, the two timers, a notify program
