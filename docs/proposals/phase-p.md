@@ -708,9 +708,9 @@ into exactly the ranges the confinement closes.
   progress above all, means the unit does not confine the network:
   - a machine set up normally **refuses to run**: "the unit does not
     confine the network; nothing was started" (exit 1, logged, alarm);
-  - a machine set up with `--host-cannot-confine` (`host_confines:false`,
+  - a machine set up with `--allow-unconfined` (`host_confines:false`,
     D-1, D-2) runs, prints "the unit does not confine the network; running
-    because this machine was set up with --host-cannot-confine" once, and
+    because this machine was set up with --allow-unconfined" once, and
     reports `"network":"unconfined"`, which `status` prints and `check`
     raises as a finding until the machine is set up again.
   *Why refuse:* confined is the default and loosening is explicit; a
@@ -838,7 +838,7 @@ removes the copyable key; `PrivateDevices` keeps `/dev/tpmrm0` from blue.
 | Package or file | Change |
 |---|---|
 | `internal/blue/certs.go`, `hold.go` (deleted), new `relayproxy.go` | D-5, D-12 blue's side (`HTTPProxy`, the signature) |
-| `internal/blue/setup.go` | `--allow-ports`, `--host-cannot-confine`, `configFormat` 3 |
+| `internal/blue/setup.go` | `--allow-ports`, `--allow-unconfined`, `configFormat` 3 |
 | `internal/blue/checks.go` (or `accept.go`), `proxy.go`, `report.go`, `socket.go` | D-3, D-4, D-14's report field, `directory replaced` |
 | `internal/bluecmd` | the flags, D-14's probe, usage, `man/portal-blue.1`; the log filter goes |
 | `internal/red` (new `relay.go`, `redirect.go`, `limits.go`) | D-12 red's side: parse, check, dial rule, limits |
@@ -1016,38 +1016,33 @@ bind is gone with 7a alone, if (iii) stops there.
   `ok`, under `TemporaryFileSystem=/run:ro`, `ProtectProc=invisible` and
   `ProcSubset=pid`?
 
-## Open questions for the owner
+## Decided by the owner (2026-11-18)
 
-1. **The wildcard portal's production certificate.** Under the decision of
-   2026-11-13 it would stay on staging, and **the first user is blocked**
-   until browsers trust it. *Recommendation:* extend the 2026-11-13
-   exception to this portal's label by name (`*.sites.<zone>`, or the label
-   the owner gives), so a wildcard portal takes `wildcard_issuer` (P-C4,
-   P-C9). *Blocks:* stage (ii)'s design of P-C9 and the first user.
-2. **Cookies.** *Recommendation: accept, stated precisely* under §8: blue's
-   own sessions are not exposed (`__Host-`, `SameSite=Lax`, the origin
-   rule); a site under the label can sign visitors out of the zone's
-   portals by filling the cookie jar; and the condition is **"no restricted
-   portal in the zone runs a service that sets cookies of its own without
-   the `__Host-` prefix"**. If it does not hold, the wildcard portal gets a
-   zone of its own (a second gateway and blue). *Blocks:* the first user.
-3. **The spelling.** `--name '*.<label>'` (the 2026-11-16 outline, needs
-   quoting) or `--wildcard <label>`. *Recommendation:* the outline's, since
-   `list` and `close` print `*.<label>.<zone>`. *Blocks:* step 5's usage.
-4. **A host that cannot enforce the network rules.** *Recommendation:*
-   refuse to run, with `portal-blue setup --host-cannot-confine` as the
-   explicit, admin-visible loosening (D-14). *Blocks:* 7a.
-5. **Red's memory and reconnections (audit D2).** *Recommendation:* P-C15
-   (128 MiB a machine, 512 MiB in all, `MemoryMax=1G` on red) and P-C16 (a
-   burst of 4, then one tunnel per 15 s per machine key), in stage (ii),
-   since P-C6's forwarding of unknown names raises the same exposure.
-   *Blocks:* 4a, 4t.
-6. **Pasted lines from standard input (audit D6).** *Recommendation:* yes,
-   in stage (ii) (D-2a), since `machine add` changes anyway with pairing
-   format 2. *Blocks:* 5.
-7. **Sign-off on the Decided text** (§4 "two things only", §8 rule 4, §5's
-   held port; listed above). *Blocks:* stage (ii) for P-C6, stage (iii)
-   for D-5 and D-12.
+These were the open questions; the owner answered each. Where an earlier
+section of this document says otherwise, this section stands.
+
+1. **The wildcard portal's production certificate: yes.** The exception of
+   2026-11-13 is extended to the wildcard portal's label by name. The owner:
+   "I want to use the `hive` subdomain for the wildcard." (The label is the
+   owner's choice at `open`; examples here keep `sites`.)
+2. **Cookies: accepted.** The owner: "Yes, accept for now." Stated under §8
+   as written in P-C: blue's own sessions are not exposed; the condition is
+   that no restricted portal in the zone runs a service that sets cookies
+   of its own without the `__Host-` prefix.
+3. **The spelling is `--wildcard <label>`**, not `--name '*.<label>'`: no
+   shell quoting. `list` and `close` still print and take
+   `*.<label>.<zone>`. Every use of `--name '*.<label>'` above reads
+   `--wildcard <label>`.
+4. **A host that cannot enforce the network rules: blue refuses to run**
+   unless it was set up with an explicit flag. The owner asked for a better
+   name than the draft's; it is **`--allow-unconfined`**, beside
+   `--allow-ports`. Every use of `--allow-unconfined` reads so.
+5. **Red's memory and reconnections (P-C15, P-C16): yes**, in stage (ii).
+6. **Pasted lines from standard input (D-2a): yes**, in stage (ii).
+7. **A bearer token on two machines stays refused** (built with the audit's
+   fixes; it reverses the phase O rule). The owner: "Keep."
+8. **The Decided text this changes: approved** (§4 "two things only", §8
+   rule 4, §5's held port).
 
 ## Risks the review should attack
 
