@@ -1115,6 +1115,63 @@ Decided by the main session after the second reading, for the owner to
 overrule: a link session's requests on a restricted portal still pass a
 `Bearer` header the grant does not list (§6, "A key ends").
 
+### Phase P, step by step
+
+Phase P builds `docs/proposals/phase-p.md` ("proposal 4") as the owner
+decided it on 2026-11-18: `release` and `set` (P-A, P-B), the wildcard
+portal (P-C), and a machine that takes sockets only and whose unit
+confines it (P-D). The proposal was read once independently before any
+code (`spike/phase-p-review.md`), and the owner answered its eight open
+questions the same day (its "Decided by the owner"). Tests carry `//
+Proves SPEC §N ("Proposed for phase P"): <the rule>.`;
+`docs/history/section-map.md` says where each now stands. Three stages,
+each shippable:
+
+1. **Stage (i): `release` and `set`, no format change.** Registry
+   (`FreeFrom`, `Release`, `HeldBack`, `LastHolding`, `SetOptions`, the
+   shared-destination rule excluding the name changed), blue's cut of a
+   name's connections when its route changes, the admin's `release`,
+   `list --held` and `set`. The security review of the stage (Opus)
+   changed four things, each first shown by a failing test: the CAA check
+   climbs to the relevant record set (RFC 8659); a holding's wait is
+   classed by the authority its record named and its account together;
+   every holding's window ends at the release, not at its own close, with
+   48 hours added for a `notBefore` set after signing; and a release
+   while the clock is before the name's last holding is refused.
+2. **Stage (ii): one cut.** Grant format 5 (the `wildcard` entry, its
+   `Lookup`, `authorities`, the sockets-only reason, the report's
+   `served[].wildcard` and `network`), pairing format 2, registry schema
+   14 (the wildcard portal, the machine's two choices, each holding's
+   authority), blue's `config.json` format 3. Red routes names under a
+   wildcard portal and counts the label as one name, and paces each
+   machine's tunnels; the tunnel budgets stream windows; blue serves
+   wildcard portals with their own certificates and the sibling `Host`
+   rule, takes sockets only by default and reports `directory replaced`;
+   the admin's `open --wildcard`, pasted lines from standard input, and
+   the sockets-only refusal. Then the deploy units' non-network layer, the
+   end-to-end, smoke and browser tests, and the whole-stage review
+   (hostile gateway, hostile visitor, compromised machine).
+3. **Stage (iii): the network.** The CONNECT relay on red's port 80, the
+   gateway by address, `IPAddressDeny=any`, no bound port, and blue's
+   start-up self-test (SPEC §14). No format change.
+
+**Spikes**, on a real machine with systemd 252. A socket directory
+rebuilt by `RuntimeDirectory=` at a restart goes stale (empty, link count
+0) inside a unit that bound it with `TemporaryFileSystem=/run:ro` and
+`BindReadOnlyPaths=`; with `RuntimeDirectoryPreserve=yes`, or a directory
+made once, the socket made again stays visible (S-B). Under that view
+with `ProtectProc=invisible` and `ProcSubset=pid`,
+`openat(O_PATH|O_NOFOLLOW)`, `fstat` and `connect` through
+`/proc/self/fd/<n>` work
+(S-3). `PrivateUsers=yes` maps other accounts to uid 65534: not used.
+`SocketBindDeny=any` was silently not enforced: not relied on. The
+certificate library's `fd/` listener passes at the pinned version (S-A,
+first half, 2026-11-18). S-C, S-D and S-E wait for stage (iii).
+
+**Found in stage (ii), for the owner:** a hostile machine sending
+one-byte frames makes red hold about 27 times its window budget on the
+heap (SPEC §8, "Open, for the owner").
+
 ## Part 4. Testing strategy
 
 Checks run from cheapest to dearest and stop at the first failure.
@@ -1338,3 +1395,7 @@ Phase B, step by step.
 | O4 Readings | done 2026-11-18 (Opus, twice, and a clean-up pass by Sonnet). As a visitor: no way to a restricted portal's service without a credential; found and fixed: `OPTIONS *` answered by the library outside blue's rules, and with it any HTTP/1.1 request that declared a body and never sent it holding its connection without limit after blue's own answer; an open portal's answers not cleaned of blue's cookie. As a gateway and of the admin: a key's plaintext escapes nowhere; found and fixed: "nothing was changed" false for a registry of another version (the version is now read read-only first); the prompt could be left without echo; a message that could be false after an unconfirmed push (the admin now pushes once more without the key). The hard cut: the word "door", the lists of formats in the pairing string, the hello and the push answer, fixtures of older builds, the installer's clearing of the old sockets directory and dead code removed. The reading as another local account was not run apart: what it would find on a port is the exposure the owner accepted |
 | O5 Gates | done 2026-11-18, on the final tree: `make check-slow` (44 fuzz tests, none run twice), `make smoke`, `make units`, `make browsers` |
 | O6 The machines set up again | done 2026-11-18, with the owner's word for each choice (the machine's keys copied into the new state directory; the admin's signing key kept; the daily push timer under the owner's account). The old admin directory, the gateway's state and the machine's state were moved aside and kept. The certificate authority returned both accounts the keys already had, so no DNS record changed; one production certificate for the wildcard was ordered again. On the new build: the named open portal and the restricted one verified and served; a new unlisted portal for the consumer, restricted, on a socket in a directory of the consumer's own, with a route; `check` clean; the push timer installed and run once. `real.sh`, `real-links.sh` (both browsers) and `real-keys.sh` passed: the last showed, with a real account and a socket in its own directory, a generated key arriving without `Authorization`, an added key arriving with it unchanged, every refusal, the gateway's port 80, a directory given to another account refused as `directory owner`, and both ways of ending a key. Found by the runs: the scripts ran admin commands faster than the public host admits new SSH connections; each now waits between them. Left for the owner and the consumer's session: the consumer's service restarted on its new socket, its own token added with `key add`, and then the old shared sockets directory, its mount unit and its group removed from the machine by hand. `real-wild.sh` was not run: the wildcard there holds unlisted portals only |
+| P0 The proposal and its review | done 2026-11-18. `docs/proposals/phase-p.md`, one independent review (`spike/phase-p-review.md`), the owner's answers to its eight questions; three stages |
+| P1 Stage (i): `release` and `set` | done and installed 2026-11-19. Registry, blue's cut on a changed route, the admin's `release`, `list --held`, `set`; the stage's security review (Opus) and its four changes to the release wait and the CAA check; SPEC §5, §8, §9 |
+| P2 Stage (ii): the wildcard portal and sockets only | built 2026-11-19, merged on `stage2`: grant format 5, pairing format 2, registry schema 14, blue's config format 3; red's routing, limits and pace; the tunnel's window budget; blue's wildcard portals and sockets only; the admin's commands; SPEC brought to the code. Integration (the units' non-network layer, end-to-end, smoke and browser tests) and the reviews in progress. Open for the owner: tiny frames from a hostile machine (SPEC §8) |
+| P3 Stage (iii): the network | not started. Spikes S-A (second half), S-C, S-D and S-E first |

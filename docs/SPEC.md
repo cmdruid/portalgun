@@ -1,7 +1,8 @@
 # portalgun specification
 
 This document says what portalgun is and does, as it is built at the end
-of phase O (2026-11-18). It is the authority (`AGENTS.md`): where a
+of stage (ii) of phase P (2026-11-19); stage (iii), decided and not built,
+is in §14. It is the authority (`AGENTS.md`): where a
 program and this text disagree, one of them is wrong and the
 disagreement is raised, not guessed at. Every rule here is stated so
 that a test can prove it, and names the constant in the code that holds
@@ -10,17 +11,20 @@ its number.
 **Decided** marks a rule the owner settled, with the date and, where the
 record has them, the owner's own words. The record of how each rule was
 reached (drafts 1 to 13, spikes, reviews, phases A to O) is in
-`docs/history/SPEC-through-phase-O.md`; the proposals behind phases L, N
-and O are in `docs/proposals/`. Section numbers keep the subjects that
+`docs/history/SPEC-through-phase-O.md`; the proposals behind phases L, N,
+O and P are in `docs/proposals/` (phase P's is `phase-p.md`, "proposal
+4"). Section numbers keep the subjects that
 test comments cite (`docs/history/section-map.md`).
 
 Words. A **gateway** is a public host and the program on it, `portal-red`
 (*red*). A **machine** is a private machine and the program on it,
 `portal-blue` (*blue*). The **admin host** runs `portalgun`, the admin. A
 **portal** is one public name that leads to one destination on one
-machine. A portal is **open** or **restricted**. A **credential** is a key
-or a link. Examples use reserved names only: the zone `example.test`, a
-gateway `edge`, a machine `jail`, a service `notes`.
+machine; a **wildcard portal** is one label of its own whose every name
+one level down leads to one destination. A portal is **open** or
+**restricted**. A **credential** is a key or a link. Examples use
+reserved names only: the zone `example.test`, a gateway `edge`, a machine
+`jail`, a service `notes`, a wildcard portal's label `sites`.
 
 ## 1. Goals
 
@@ -28,7 +32,8 @@ gateway `edge`, a machine `jail`, a service `notes`.
    public HTTPS name: a name of its own, `notes.example.test`, set up with
    one visit to the DNS provider; or any number of names under a
    machine's wildcard, `*.apps.example.test`, with no DNS or certificate
-   work for each.
+   work for each; or, through a wildcard portal `*.sites.example.test`,
+   every name under a label to one service that routes by the name.
 2. **Access control at the edge of the service.** A restricted portal
    lets in only a program that sends a listed key as a bearer token, or a
    browser that holds a session from a magic link. An open portal lets in
@@ -54,9 +59,11 @@ one command line.
 - Services may use anything HTTP carries over one connection:
   long-polls, streamed answers and WebSockets.
 - Publishing one service exposes nothing else on the machine: a portal
-  leads to one socket or one port on `127.0.0.1`.
+  leads to one socket, or, on a machine set up to allow it, one port on
+  `127.0.0.1` (§6).
 - DNS is edited by hand, and rarely: two records when a zone is set up,
-  two for a name of its own, three for a wildcard (§5). Pairing a machine
+  two for a name of its own, three for a wildcard or a wildcard portal
+  (§5). Pairing a machine
   needs none. Nothing at run time needs DNS credentials, and none exist.
 - Light: each program is one static binary with one state directory and
   nothing else to install.
@@ -103,7 +110,7 @@ one command line.
 | Program | Runs on | Job |
 |---|---|---|
 | `portalgun` | admin host | The registry of gateways, machines, portals and credentials. Signs one grant for each machine and one tunnel statement for each gateway, pushes them, reads back what the gateway and the machines report |
-| `portal-red` | public host | Accepts tunnels from the machines its grants name. Reads the server name of each incoming TLS connection and pipes the untouched bytes to the machine whose grant holds that name, or closes it. Relays grants down and reports up. Answers port 80 and the DNS challenge names of wildcards |
+| `portal-red` | public host | Accepts tunnels from the machines its grants name. Reads the server name of each incoming TLS connection and pipes the untouched bytes to the machine whose grant holds that name, or one label under a wildcard portal's, or closes it. Relays grants down and reports up. Answers port 80 and the DNS challenge names of wildcards and wildcard portals |
 | `portal-blue` | each private machine | Dials its gateway. Ends TLS for its portals, obtains their certificates, judges each request against its portal's access, and forwards it to the portal's destination |
 
 One Go module holds the three programs, so that no admin code is
@@ -132,13 +139,16 @@ service for trials (`cmd/portal-hello`, `internal/hello`).
 **Decided.** For each machine the admin signs one **grant**: the
 machine's name and key, the tunnel address, a serial number, the times of
 signing and expiry, the end of the credential window, the machine's
-wildcard and its issuer if it has one, and an entry for each portal with
-its access, its destination, its route and the keys and links of its
-access list (§10). The admin signs with a key that never leaves the admin
-host (§12).
+wildcard and its issuer if it has one, the hosts of its certificate
+authorities, and an entry for each portal with its access, its
+destination, its route and the keys and links of its access list, or,
+for a wildcard portal, the account its certificate is issued under (§10).
+The admin signs with a key that never leaves the admin host (§12).
 
 - Red uses a grant for two things only: whose tunnel to accept, and which
-  names lead to whom.
+  names lead to whom. The authorities' hosts are for the relay of stage
+  (iii), which the owner approved on 2026-11-18 as a third use (§14); red
+  does not read them in this version.
 - Red hands each machine its grant when the tunnel comes up and whenever
   it changes. Red can delay a grant by withholding it. It cannot alter or
   invent one.
@@ -176,6 +186,13 @@ and refuses it with the fixed reason given (`internal/blue/checks.go`,
     payload: "same serial number as the one held, but not the same
     object". The same grant again is accepted, and costs nothing: it is
     what a reconnection delivers.
+
+A machine set up without `--allow-ports` (§6, "Destinations") also
+refuses, after rule 4 and before rule 5, a grant any entry of which leads
+to a port: "leads to a port, and this machine takes sockets only"
+(`grant.CheckSocketsOnly`). The whole grant is refused, never one entry,
+as every refusal is: a grant is one signed set. Such a machine also never
+puts in force a stored grant that leads to a port.
 
 A refused grant is counted (`counts.grants_refused`), recorded as the
 report's `last_refusal`, and raises blue's alarm `refused grant` (§9).
@@ -250,18 +267,26 @@ between machines.
    machine key and the certificate key, opens an account with the
    certificate authority (`--agree-tos` is the consent to its subscriber
    agreement), and prints one **pairing string**: the machine key, the
-   certificate key's fingerprint, the authority's CAA name and the
-   account's address.
-3. `portalgun machine add <machine> --gateway <gateway> --pair <string>`
-   records the machine, signs its grant, empty until a portal is opened,
-   and pushes. Two machines may not share a machine key, a certificate key
-   or an account, their own or their wildcard's.
+   certificate key's fingerprint, the authority's CAA name, the
+   account's address, and the machine's two choices at setup, whether it
+   allows ports (`--allow-ports`) and whether its host confines its
+   network (false with `--allow-unconfined`).
+3. `portalgun machine add <machine> --gateway <gateway>`, with the
+   pairing string on standard input, records the machine and its two
+   choices, signs its grant, empty until a portal is opened, and pushes.
+   Two machines may not share a machine key, a certificate key or an
+   account, their own or their wildcard's.
 4. `portal-blue run` dials the tunnel. Blue knows it reached the right
    red by the statement; red accepts blue because its key is in a grant.
 
 What is carried must arrive intact, not stay secret: a substituted admin
 key would let someone else sign grants, and a substituted pairing string
-would enrol someone else's machine. A machine is paired with one gateway.
+would enrol someone else's machine. The two choices are the machine's
+word and protect nothing on the admin's side: the machine enforces them
+itself ("Signed grants" above; §6), and the admin only uses them to
+refuse a port early and to show them; a machine that hides
+`--allow-ports` loses ports, and one that claims it falsely refuses the
+grants it is sent. A machine is paired with one gateway.
 There is no re-pairing: `machine add` refuses an existing name ("a
 machine of that name exists; re-pairing comes in a later version"); a
 machine is paired again by `machine rm` and `machine add`, which ends its
@@ -274,8 +299,9 @@ of a machine's state, signed with its machine key (§10, "The report"):
 its time, when its state was created, the serial and hash of the grant
 and statement it holds, each certificate's state, its last refusal, each
 listed link's uses and live sessions, the serial below which it refuses
-links, what it serves and how its destinations answer, and running counts
-of refusals, displacements and alarms.
+links, what it serves and how its destinations answer, running counts of
+refusals, displacements and alarms, and, for a machine set up with
+`--allow-unconfined`, that its unit does not confine the network.
 
 - Blue sends one when a tunnel comes up, every five minutes
   (`defaultReportEvery`), and within ten seconds of a change, never two
@@ -321,13 +347,14 @@ leads, or change who may pass.
 
 ### Names
 
-A portal's name is one of three kinds:
+A portal's name is one of four kinds:
 
 | Kind | Example | Opened with | DNS records, once | Certificate |
 |---|---|---|---|---|
 | Named under the zone (a *static* entry) | `notes.example.test` | `open jail <dest> --name notes` | two: its address and its CAA record | its own, by TLS-ALPN through the tunnel |
 | Chosen under the wildcard (a *fixed* entry) | `notes.apps.example.test` | `open jail <dest> --name notes.apps` | none | the wildcard's |
 | Unlisted (a fixed entry) | `<26 random characters>.apps.example.test` | `open jail <dest>` | none | the wildcard's |
+| A wildcard portal (a *wildcard* entry) | `*.sites.example.test` | `open jail <dest> --open --wildcard sites` | three, as a wildcard's | its own `*.sites.example.test`, by DNS-01 through red |
 
 - A name of its own is one label directly under the zone. A name under a
   wildcard is one label directly under the wildcard's label; deeper names
@@ -342,13 +369,31 @@ A portal's name is one of three kinds:
   in the clear in every handshake and DNS question, and red, the admin
   and the registry hold it. So an unlisted portal is always restricted
   (§6).
-- A wildcard is not "every name goes somewhere". Red routes a name only
-  if a grant holds exactly that name; anything else under the wildcard,
-  and every deeper name, is closed with nothing sent, as a name nobody
-  holds is.
-- A machine holds at most 40 portals, of every kind and state
-  (`grant.MaxNames`; "this machine already holds the most names a
-  machine may (40)"); a wildcard is not counted.
+- A machine's wildcard is not "every name goes somewhere". Red routes a
+  name under it only if a grant holds exactly that name; anything else
+  under the wildcard, and every deeper name, is closed with nothing sent,
+  as a name nobody holds is.
+- **A wildcard portal is** (proposal 4, P-C; the outline decided by the
+  owner 2026-11-16: "I would rather give the account a wildcard domain,
+  and have the service behind the account handle the random names and
+  routing"): one label of its own under the zone, `*.<label>.<zone>`,
+  whose every name exactly one label down leads to its one destination,
+  the server name and `Host` passed on so that the service routes by them
+  (§6). `<label>.<zone>` itself and every name two or more labels under
+  it are nobody's, closed with nothing sent. Its label is one valid label
+  in lower case, not reserved, and never the machine wildcard's label,
+  another wildcard portal's, or a name of its own's, whichever came first
+  ("this wildcard is registered", "a static name has this label", "this
+  label is a wildcard's"). It is a label of its own, apart from the
+  machine wildcard's, so that red still refuses every unlisted name nobody
+  holds under that one. It is open only (keys and links on one are not
+  built, §14), has no route, and a machine may hold several, beside its
+  one wildcard. It is a portal: `close`, `verify`, `set --to`, `release`
+  and `list` treat it as one, by its name `*.<label>.<zone>`.
+- A machine holds at most 40 portals, of every kind and state, a wildcard
+  portal counting as one (`grant.MaxNames`; "this machine already holds
+  the most names a machine may (40)"); the machine's wildcard is not
+  counted.
 - A chosen name is a deliberate decision, because a name can mislead
   (`login.example.test`).
 
@@ -368,14 +413,19 @@ never repeats the name it refuses.
 from the server name of its TLS handshake alone. A request whose host
 (in HTTP/2, its authority) is not that name gets 421, which tells a
 browser to retry on a fresh connection; browsers do reuse one connection
-for several names under a wildcard certificate.
+for several names under a wildcard certificate. **The one exception, a
+wildcard portal's siblings** (proposal 4, P-C10): on a connection whose
+server name a wildcard portal served, a request whose host (lower-cased,
+without a port or with `:443`) is exactly one label under that same
+portal's name is served, for that host (§6, "The order of checks").
 
 ### Pending and active
 
-A portal named under the zone, and a wildcard, are **pending** when
-opened and in no grant until `portalgun verify` has found their DNS
-records right; then they are **active**. A portal under a wildcard is
-active when its wildcard is, and pending with it. Nothing is looked up
+A portal named under the zone, a wildcard and a wildcard portal are
+**pending** when opened and in no grant until `portalgun verify` has
+found their DNS records right; then they are **active**. A portal under
+a wildcard is active when its wildcard is, and pending with it. Nothing
+is looked up
 before the operator runs `verify`: a resolver asked too early may go on
 answering "no such name" for as long as the zone allows.
 
@@ -390,6 +440,10 @@ notes.example.test.  CAA 0 issue "<authority>; accounturi=<account>; validationm
 _acme-challenge.apps.example.test. NS      tunnel.example.test.
 apps.example.test.                 CAA 0 issue "<authority>; accounturi=<account>; validationmethods=dns-01"
 ```
+
+A wildcard portal's are a wildcard's three, at its own label
+(`*.sites.example.test.`, `_acme-challenge.sites.example.test.`,
+`sites.example.test.`), and `verify` checks them the same way.
 
 `verify` asks a public resolver over HTTPS (`--resolver`, Quad9's by
 default) and believes an answer only if the resolver vouches for it
@@ -426,6 +480,19 @@ portals only** ("a wildcard with an issuer of its own holds unlisted
 portals only"): the admin refuses a chosen name under it, and so does the
 grant's own rule.
 
+**Decided by the owner (2026-11-18): a wildcard portal's certificate
+comes from the same second account.** The exception of 2026-11-13 (§14)
+is extended to the wildcard portal's label by name: "I want to use the
+`<label>` subdomain for the wildcard" (the owner named a label, which this
+document does not repeat). So a wildcard portal of a machine that has a
+second account has its CAA record name that account, and its grant entry
+carries the account as its `issuer`; without a second account, the
+machine's first. `issuer-account` is refused while the machine holds a
+wildcard portal ("the machine holds a wildcard portal, whose CAA record
+names its account: remove it first"), as it is while it holds a
+wildcard. The rule that a wildcard with an issuer holds unlisted portals
+only is unchanged.
+
 ### Certificates
 
 **Decided.**
@@ -433,12 +500,15 @@ grant's own rule.
 - A machine has one certificate key, made at `setup`, for every
   certificate it obtains; its fingerprint is in the registry, so the
   admin knows the key a genuine certificate for its names carries.
-- A certificate is requested when a name of its own or a wildcard is in a
-  grant in force, never because a visitor arrived. A portal under the
-  wildcard is served with the wildcard's certificate.
+- A certificate is requested when a name of its own, a wildcard or a
+  wildcard portal is in a grant in force, never because a visitor
+  arrived. A portal under the wildcard is served with the wildcard's
+  certificate; every name under a wildcard portal with that portal's,
+  `*.<label>.<zone>`, one for each wildcard portal.
 - **A name of its own** is validated by TLS-ALPN: the authority's
   validation handshake (a hello that offers only `acme-tls/1`) reaches
-  blue through the tunnel. **A wildcard** is validated by DNS-01 through
+  blue through the tunnel. **A wildcard**, and a wildcard portal, is
+  validated by DNS-01 through
   red: blue sends the value up the tunnel (`challenge`), red answers the
   authority's question with it and confirms (`challenge-served`), and
   only then does blue ask the authority to look. Blue waits at most ten
@@ -446,8 +516,14 @@ grant's own rule.
   again on a tunnel that came back within that wait, and withdraws it
   afterwards (`challenge-withdraw`). Red forgets a value when it is
   withdrawn, when that machine's tunnel ends, or after ten minutes
-  (`red.ChallengeLife`), and holds at most four for a wildcard
-  (`red.MaxChallengeValues`); a fifth is not taken.
+  (`red.ChallengeLife`), and holds at most four for a machine
+  (`red.MaxChallengeValues`); a fifth is not taken. A value carries no
+  label and needs none: a DNS-01 value validates only its own order, under
+  that machine's account, which only that machine's CAA records allow. Red
+  answers a machine's values at each of its challenge names, its
+  wildcard's and each wildcard portal's, and at no other; a machine whose
+  new grant drops one of those labels loses the values it held. Blue
+  presents a value only for a wildcard of the grant in force.
 - The first authority's certificates use its short-lived profile
   (`shortlived`, about a week): a certificate is what outlives every
   other ending in this design, and revocation does not reliably reach
@@ -467,7 +543,9 @@ grant's own rule.
   several, the one that expires last. There is no fallback certificate:
   a name without one fails its handshake.
 - **The wildcard's issuer.** Blue orders the wildcard's certificate under
-  the account the grant names: none named, its first; the second account
+  the account the grant names (`wildcard_issuer`), and each wildcard
+  portal's under the account its own entry names (`issuer`): none named,
+  its first; the second account
   it opened; or, naming an account blue does not hold, none at all, with
   the fixed error "the grant names a certificate account blue does not
   hold" and the certificate alarm at once. When the named account changes,
@@ -475,11 +553,13 @@ grant's own rule.
   renewed under the old account.
 - To keep the certificate library from opening a listener, blue holds one
   loopback port, bound and never listening, while it runs; without it blue
-  does not run.
+  does not run. (Stage (iii) replaces it with a listener nobody can reach;
+  the owner approved that change of this Decided text on 2026-11-18, §14.)
 
 **Decided: CAA records make issuance the machine's alone.** From the day
 a zone is set up, the zone's CAA record `0 issue ";"` forbids every
-authority. Each name of its own and each wildcard has a CAA record of its
+authority. Each name of its own, each wildcard and each wildcard portal
+has a CAA record of its
 own naming its machine's account and the one validation method its
 certificate uses. An authority uses the CAA records nearest a name, so
 only the machine that holds a name can obtain its certificate: not red,
@@ -494,10 +574,12 @@ with no DS record, and records the zone's name servers and DS records;
 
 ### A name taken back
 
-**Held back.** When an active name of its own or an active wildcard is
-closed, or its machine removed, the name is held back: no other machine
-may be given it, nor, for a wildcard, anything under its label ("this
-name was held by another machine and is held back"). Only a machine with
+**Held back.** When an active name of its own, an active wildcard or an
+active wildcard portal is closed, or its machine removed, the name is
+held back: no other machine may be given it, nor, for a wildcard or a
+wildcard portal, anything under its label or its label as a name of its
+own ("this name was held by another machine and is held back"). Only a
+machine with
 the same machine key may take it again, until it is released. A name that was only pending leaves nothing
 behind, and a portal under a wildcard is not held back.
 
@@ -512,10 +594,11 @@ run out by the admin's clock:
 
 - *The CAA check, never skipped* (`caaForbidsAll`, pure). Through the
   resolver of `verify` and with the same vouching, the admin climbs as an
-  authority does (RFC 8659 §3): from the name, or for a wildcard from
-  `<label>.<zone>`, label by label up to and including the zone's apex,
-  and stops at the first name whose CAA record set is not empty; that is
-  the relevant set. It must hold at least one `issue` record, and every
+  authority does (RFC 8659 §3): from the name, or for a wildcard or a
+  wildcard portal from `<label>.<zone>`, label by label up to and
+  including the zone's apex, and stops at the first name whose CAA
+  record set is not empty; that is the relevant set. It must hold at
+  least one `issue` record, and every
   `issue` and `issuewild` record in it, in any letter case, must have an
   empty issuer (`;`). Any other shape refuses: an `iodef` or an
   `issuewild` record alone stops an authority's climb without forbidding
@@ -535,13 +618,14 @@ run out by the admin's clock:
   the release, not to its own close: its CAA record may have stayed
   published, and only the admin's lookup now shows that none lets an
   authority issue. Each holding is classed by the issuer its record
-  named, `<authority>; accounturi=<account>`: the account is the one the
-  history records, and the authority, which the history does not hold, is
-  the one the holding's machine, found by its machine key, pairs with that
-  account, while the machine exists and was added no later than the
-  holding began; otherwise it is unknown. A wildcard also has both pairs
-  of its machine while it is known that way, and an unknown one
-  otherwise. The issuer is Let's Encrypt staging only when the authority
+  named, `<authority>; accounturi=<account>`, both of which the history
+  stores with the holding when it opens (`registry.Holding`, schema 14),
+  so that a machine removed or added again since leaves them known. A
+  wildcard or a wildcard portal also has both pairs of its machine, found
+  by its machine key, while that machine exists and was added no later
+  than the holding began, and an unknown issuer otherwise, because its
+  other account is then no longer known. The issuer is Let's Encrypt
+  staging only when the authority
   is exactly `letsencrypt.org` and the account's host is
   `acme-staging-v02.api.letsencrypt.org`, and costs no wait: no other
   authority may issue under that record, and Let's Encrypt production
@@ -563,7 +647,7 @@ run out by the admin's clock:
   from which the name is free; a name is held back from machine key `k` at
   time `t` when a row exists, its key is not `k`, and it is not released
   or `t` is before `released_at`. Closing the name's next holding holds it
-  back again. The schema is unchanged.
+  back again.
 - *At once, by choice.* With `--accept-old-certificates` the name is free
   at once (§8, accepted exposures).
 
@@ -583,16 +667,19 @@ cannot add the keys to `portalgun` unless they are the portalgun admin."
   allowed only on a restricted portal, and one with an empty list serves
   no one.
 - **An unlisted portal is never open**: `--open` needs `--name` ("--open
-  needs --name: an unlisted name is not a credential").
+  needs --name: an unlisted name is not a credential"). **A wildcard
+  portal is always open** ("a wildcard portal is open: give --open with
+  --wildcard <label>").
 - **Shared destinations.** On one machine, an open portal and a
-  restricted one never lead to one destination, whichever came first,
+  restricted one, wildcard portals included, never lead to one
+  destination, whichever came first,
   compared as a port number or a path string ("an open portal and a
   restricted one cannot lead to one destination"): an operator's mistake
   must not open a way round a key. Two of one state may share.
 - A portal's access is changed by closing it and opening it again, which
   ends every key and link it had. Its destination and route are changed
   in place by `set` (§9), which keeps its name, keys, links and
-  certificate.
+  certificate; a wildcard portal's destination only.
 - What an open portal faces: everyone. Every request reaches the service
   from blue, so a service that gives local callers extra trust gives it
   to the whole internet. `open` says so.
@@ -608,9 +695,27 @@ adds to and removes from every request and answer.
 On every portal, first (§11): a host that is not the handshake's name,
 421; `CONNECT`, 405; an upgrade that is not a WebSocket's, 400.
 
+**The host on a wildcard portal's connection** (proposal 4, P-C10;
+`sameWildcardPortal`, `internal/blue/proxy.go`). Every name under a
+wildcard portal's label resolves to red, and one certificate covers them
+all, so browsers coalesce HTTP/2 connections across its sites; a 421
+would cost each site a wasted request. So on a connection whose server
+name a wildcard portal served, a request whose host, lower-cased and
+without a port or with `:443`, is exactly one label under that same
+portal's name is accepted and forwarded with that host. This is safe
+because such a request reaches the very grant entry, the same socket and
+the same access (open) that a new connection for that host would reach,
+by the one lookup red and blue share (`grant.Lookup`), and red already
+counts the whole label as one name (§11). Every other case is unchanged
+and is 421: a host under another wildcard portal, the label itself, a
+deeper name, a port other than 443, any exact name; and on a connection
+made for a static, fixed or unlisted portal, any host but its own.
+
 **An open portal.** Blue forwards every request, `/.portalgun/`
 included, judging no credential; `Authorization` and every cookie pass
-as they came. A route, if the portal has one, applies (below).
+as they came. A route, if the portal has one, applies (below). A
+wildcard portal is an open portal with no route: blue sets no cookie of
+its own on any name under it, and `/.portalgun/` there is the service's.
 
 **A restricted portal** (`internal/blue/proxy.go`). In this order, the
 first that applies decides:
@@ -686,8 +791,9 @@ Keep `portalgun` agnostic."
   portal of another machine lists ("refused: this key is listed on a
   portal of another machine, which sees it in clear; give each machine
   keys of its own"), since a machine sees its portals' keys in clear and
-  could use them on the other. The admin keeps the hash and never
-  the key; blue stores nothing of keys.
+  could use them on the other; the owner kept this refusal on 2026-11-18:
+  "Keep." The admin keeps the hash and never the key; blue stores nothing
+  of keys.
 - **Generated or added.** `portalgun key generate` makes 256 random bits,
   43 characters of base64url, prints them once and keeps them nowhere;
   it lives 90 days unless `--ttl` says otherwise (**Decided
@@ -910,6 +1016,21 @@ A destination is a socket's absolute path or a port on `127.0.0.1`,
 never both. Blue makes a new connection to the destination for each
 request, and asks the service to close it after the answer (§11).
 
+**Sockets only, unless set up otherwise.** **Decided by the owner
+(2026-11-18):** "we should be able to run `portal-blue` in a restricted
+mode where it is socket-only, and is heavily restricted from system
+resources", and "The restricted mode should be default, with port
+binding requiring an explicit flag." A machine set up without
+`portal-blue setup --allow-ports` takes sockets only: it refuses, whole,
+any grant with an entry that leads to a port (§4), and its forwarder has
+no dialer for ports, so a connection to a port is the word `failed` with
+no system call; it never connects to `127.0.0.1` for a service. The
+choice is in its `config.json` and its pairing string (§10); no flag of
+`run` changes it, and changing it is setting the machine up again. The
+admin refuses first: `open` and `set --to` with a port, on such a machine,
+are refused, "refused: this machine takes sockets only; it was set up
+without --allow-ports" (`registry.CheckPortsAllowed`).
+
 **Sockets.** **Decided by the owner (2026-11-16):** a socket is named by
 its full path, wherever the service put it: "I would rather the services
 we were exposing, be agnostic to `portalgun`".
@@ -929,7 +1050,10 @@ we were exposing, be agnostic to `portalgun`".
   this order, with its fixed word:
   1. the path at or under blue's state directory or `/run/portal-blue`:
      `blue's own directory`;
-  2. each component: does not exist, `missing`; may not be searched, `not
+  2. each component: does not exist, `missing`, or `directory replaced`
+     when the directory it was looked for in has a link count of 0 (it
+     was removed, and is reached only because a bind mount holds it); may
+     not be searched, `not
      reachable`; a symbolic link, `symbolic link`; a component before
      the last that is not a directory, `not a directory`; a directory
      that is blue's own by device and inode, `blue's own directory`; any
@@ -966,6 +1090,16 @@ we were exposing, be agnostic to `portalgun`".
   are a directory of the service's own such as `/run/<svc>`, every
   directory above it root's or the socket owner's. The unit must not hide
   `/proc/self/fd`.
+- **A socket's directory stays the same directory for blue's whole run.**
+  A unit that binds a socket directory into blue's view pins that
+  directory as it was when blue started; a service whose
+  `RuntimeDirectory=` deletes and makes the directory again at each
+  restart leaves blue a removed, empty directory, which the walk reports
+  as `directory replaced` until blue itself restarts (measured: systemd
+  252, the spike S-B). Making only the socket again inside the same
+  directory is fine. So the directory is made once: by a `.socket` unit,
+  by tmpfiles.d, or by `RuntimeDirectory=` with
+  `RuntimeDirectoryPreserve=yes`; `deploy/README.md` has the recipes.
 - **Giving blue the socket.** The grant to `portal-blue` covers the
   socket and the search bit of its directory, and nothing else; a group
   holding `portal-blue` is never the service's own group or umask, or the
@@ -981,7 +1115,8 @@ we were exposing, be agnostic to `portalgun`".
 
 **Ports.** **Decided by the owner (2026-11-16):** "We shouldn't try to
 lock-down shared usage of ports at the expense of a complex codebase. If
-users want a more secure option than ports, they can use sockets." Blue
+users want a more secure option than ports, they can use sockets." Only
+a machine set up with `--allow-ports` serves a port. Blue
 connects to `127.0.0.1:<port>` and to nothing else, never by the name
 `localhost`, and asks nothing about who listens. So on a port, any local
 account can reach the service directly without a key or a link, send the
@@ -1009,6 +1144,15 @@ A service may rely on this (§11 has the full request shape):
 - Blue's session cookie is removed; every other cookie passes.
 - `X-Forwarded-For` with the client's address as red gave it, and
   `X-Forwarded-Proto: https`.
+- **Behind a wildcard portal** (proposal 4, P-C11): the `Host` asked, as
+  the client sent it (the name of the handshake, or a sibling's under the
+  rule above), `X-Forwarded-For` and `X-Forwarded-Proto: https`, and
+  nothing else of portalgun's: no `X-Forwarded-Host`, no
+  `X-Portalgun-*`, and every such header a client sent removed;
+  `Authorization`, every cookie and `/.portalgun/` reach it untouched.
+  The service routes by `Host`, refuses a host it has no site for, and
+  takes the name as chosen by whoever asked, within the label: anyone can
+  invent a name there, and the gateway can send any.
 
 What a service must not take from this:
 
@@ -1031,7 +1175,9 @@ What a service must not take from this:
   from another origin and WebSockets whose `Origin` is not its own, sends
   `Cross-Origin-Resource-Policy: same-origin` and `Content-Security-Policy:
   frame-ancestors 'self'`. A site that must not trust the others at all
-  needs a registered domain of its own (§8).
+  needs a registered domain of its own (§8). Every site under a wildcard
+  portal is the same site as every portal of the zone, and can do all of
+  this to them and to each other (§8, "Accepted exposures").
 
 ## 7. What each machine holds
 
@@ -1069,7 +1215,9 @@ into place, so that a crash or a full disk cannot damage it.
   the spool `/var/spool/portal-red`, shared with the locked account
   `portal-push`, which cannot read red's state.
 - **Machine** (`/var/lib/portal-blue`): `config.json` (the tunnel, the
-  admin's key, the authority; format 2), `account.json` and, after
+  admin's key, the authority, and the two choices at setup,
+  `allow_ports` and `host_confines`, always written; format 3),
+  `account.json` and, after
   `wildcard-issuer`, `wildcard-account.json`; `keys/` (machine key,
   certificate key, account keys), written once; `certificates/`, the
   certificate library's store; `memory.json` (serials and hashes of the
@@ -1103,7 +1251,11 @@ traffic**.
    links' uses and sessions. Reports are signed; the gateway cannot alter
    them.
 4. **Red refuses whatever it is able to see is not granted.** It sees a
-   name and an address, never a path or a header.
+   name and an address, never a path or a header. **One exception,
+   approved by the owner on 2026-11-18** (proposal 4, P-C6): red forwards
+   any name exactly one label under a wildcard portal's label, which the
+   admin granted as a label and not name by name, and the service answers
+   or refuses it. The label itself and deeper names are still refused.
 5. **A secret is kept only as its hash, shown once, and never logged.**
 6. **When in doubt, refuse.** A check that cannot be made (a path that
    cannot be walked, a state that cannot be saved, an answer a resolver
@@ -1118,9 +1270,9 @@ of §6 to §11.
 
 | Party | Can read | Can change or cause |
 |---|---|---|
-| **The gateway** (the untrusted public host) | Which names are visited, from where and when; every grant it relays: socket paths, key and link hashes and identifiers, expiries, options, payloads (§8, §10); every report: what each machine serves, socket and connect words, certificate states and errors, each link's identifier, uses and sessions, `links_from`, counts (§4, §10); a link's confirmation by its size and timing (§8, "A hostile gateway"). Never a key, a token, a cookie or traffic in the clear (§6) | Refuse or disrupt service; withhold a grant, so that an ended credential lives to the window's end (§6, §8); hand a machine that lost its state an older grant (§4); spend a single-use link by cutting the connection (§6); forge `X-Forwarded-For` (§6). Not forge or alter a grant, statement or report, nor obtain a certificate (§5) |
-| **A visitor** | Only what a portal answers; port 80 says nothing of which names exist (§11); a restricted portal's route cannot be probed without a credential (§6) | Fill connections up to the limits (§11); with a page on a sibling portal, sign another visitor out (§6). Not sign anyone in, nor ride a session |
-| **A service behind a portal** | The requests the rules let through, and for each the identifiers and payload in the `X-Portalgun-*` headers and the address red gave (§6) | Its own answers and cookies, including cookies for the zone and the wildcard's parent that shadow a sibling portal's; not blue's session cookie; not blue's headers, which blue removes (§6, §11) |
+| **The gateway** (the untrusted public host) | Which names are visited, from where and when, every name under a wildcard portal included; every grant it relays: socket paths, key and link hashes and identifiers, expiries, options, payloads, the authorities' hosts (§8, §10); every report: what each machine serves, socket and connect words, certificate states and errors, each link's identifier, uses and sessions, `links_from`, counts, `network` (§4, §10); a link's confirmation by its size and timing (§8, "A hostile gateway"). Never a key, a token, a cookie or traffic in the clear (§6) | Refuse or disrupt service; withhold a grant, so that an ended credential lives to the window's end and an old destination or route serves on (§6, §8); hand a machine that lost its state an older grant (§4); spend a single-use link by cutting the connection (§6); forge `X-Forwarded-For` (§6); send a wildcard portal's service any name under its label (§6). Not forge or alter a grant, statement or report, nor obtain a certificate (§5) |
+| **A visitor** | Only what a portal answers; port 80 says nothing of which names exist (§11); a restricted portal's route cannot be probed without a credential (§6) | Fill connections up to the limits (§11), under a wildcard portal for every name of its label at once; open streams to a wildcard portal's machine under invented names, up to red's limits and the machine's window budget (§11); with a page on a sibling portal, or a site under a wildcard portal, sign another visitor out (§6). Not sign anyone in, nor ride a session |
+| **A service behind a portal** | The requests the rules let through, and for each the identifiers and payload in the `X-Portalgun-*` headers and the address red gave (§6); behind a wildcard portal, every name asked under its label | Its own answers and cookies, including cookies for the zone and the wildcard's parent that shadow a sibling portal's; a site under a wildcard portal, the same for every portal of the zone; not blue's session cookie; not blue's headers, which blue removes (§6, §11) |
 | **A local account on the private machine that is not root** | The sockets' paths in `/proc/net/unix`; on a port, the service directly and the requests that reach it. Not blue's keys or state (§7) | On a port: forge blue's headers, and take the port while the service is down and receive visitors' requests (§6). On a socket: nothing, if the directory and grant are as §6 says. Nothing in blue: it accepts no connection but the tunnel it dials and has no control socket, and the group `portal-blue` grants nothing (§9) |
 | **The admin host** | Red's status and every machine's report, and a gateway host's answers during `gateway add` and `gateway upgrade`, all as hostile input, shown cleaned and cut (§8, §9) | Everything: it signs every grant and statement, and logs in to gateway hosts with the operator's own login. Protected by not listening; the signing key is in a file or the TPM (§12) |
 
@@ -1169,7 +1321,10 @@ It can:
   not trust that header (§6);
 - withhold a grant: an ended key, link or session lives until the
   `credentials_until` of the grant the machine holds, at most seven days;
-  a removed portal until that grant expires, at most 30 days;
+  a removed portal, or an open portal's old destination and route after
+  `set`, until that grant expires, at most 30 days;
+- send a wildcard portal's machine any name under its label, which the
+  service sees as an invented `Host`: no more than any visitor can send;
 - feed a machine that lost its state an older grant still within its
   life (below);
 - spend a single-use link by cutting the connection after blue counted
@@ -1196,6 +1351,15 @@ browser's cookie store or, in one browser, with `Clear-Site-Data`) but
 cannot sign anyone in or ride a session (§6). Blue never sends
 `Clear-Site-Data` for cookies: it would clear every name.
 
+**Under a wildcard portal** red cannot tell a real name from an invented
+one, so a visitor can open connections to unlimited names there. Red
+counts the whole label as one name (§11): 200 connections, 20 from one
+source. So ten sources at 20 each fill the label and lock out every site
+under it; this is accepted with proposal 4 (2026-11-18) and the limits
+are not raised. Each connection is a stream to the machine, whose memory
+at red is bounded by the machine's window budget (§11). A service that
+does expensive work for an unknown host pays for it.
+
 ### A local account on the private machine
 
 What it can do is in the table. It cannot swap a socket's path under blue
@@ -1206,7 +1370,13 @@ port is accepted below (§6, "Ports").
 
 Whoever holds a machine's keys can serve its portals with anything,
 ignore their access, and obtain certificates for its names, ordinary
-90-day ones included. They cannot serve another machine's portals,
+90-day ones included, and for every name under its wildcard portals'
+labels. They can make red hold far more memory than the window budget
+counts (below, the open item). In this version the unit does not yet
+confine blue's network (§14, stage (iii)): a compromised blue reaches
+whatever its host's network reaches, and on a machine that takes sockets
+only, it is blue's own code, not the system, that keeps it from
+`127.0.0.1`. They cannot serve another machine's portals,
 obtain a name of their choosing, make a credential the admin did not
 make, or reach the admin host. Recovery: `machine rm`, which prints the
 CAA records to remove, and the names stay held back (§5). A copy of a
@@ -1215,7 +1385,8 @@ second machine: keys are left out of such copies.
 
 Its reports are its own word. What `status` and `check` show about a
 machine is what that machine says (its certificates, the names it serves,
-its links, what it holds, its counts and its time), except the gateway's
+its links, what it holds, its counts, its time and whether its unit
+confines the network), except the gateway's
 notes of when it was connected, last connected and displaced, and the
 admin's own DNS lookups; so `check` cannot find what such a machine hides.
 What it says cannot crowd out what others say: one machine gives `check`
@@ -1260,8 +1431,8 @@ them.
   it offline at the speed of SHA-256. A key needs about 80 random bits;
   the 32-character floor proves nothing. A keyed hash was offered and not
   built: "I am a big boy. I understand the risk here." (2026-11-18). `key
-  add` says each time that a key must be random. The same key on two
-  machines has the same hash in both grants.
+  add` says each time that a key must be random. `key add` refuses a key
+  another machine's portal lists (§6, "Keys").
 - **Ending a credential needs a grant to reach the machine**, bounded by
   the window: a gateway that withholds the new grant keeps an ended key,
   link or session alive until the `credentials_until` of the grant the
@@ -1278,6 +1449,29 @@ them.
 - **Cookies between portals of one zone.** Portalgun protects its own
   sessions and leaves a service's cookies alone (§6; decided 2026-11-12).
   Portals that trust each other less than that need separate zones.
+- **Cookies shared with the sites under a wildcard portal** (decided by
+  the owner 2026-11-18: "Yes, accept for now."). Every site under the
+  label is the same site as every portal of the zone. Blue's own session
+  cookie is safe (its `__Host-` prefix, no `Domain`, `SameSite=Lax`, and
+  the rule on requests other pages cause). What remains: a service on a
+  restricted portal of the zone that sets a cookie of its own without the
+  `__Host-` prefix can have it shadowed or fixed by any site under the
+  label setting `Domain=<zone>`; any such site can fill the cookie jar and
+  so sign visitors out of every portal of the zone; and the sites under
+  the label can do the same to each other. The condition: no restricted
+  portal in the zone runs a service that sets cookies of its own without
+  the `__Host-` prefix.
+- **A label locked out by ten sources** (§8, "A hostile visitor"):
+  red's per-name limits count a wildcard portal's label as one name, and
+  are not raised for it.
+- **A gateway that withholds a grant after `set`**: for an open portal
+  the old destination and route serve until the grant held expires, at
+  most 30 days; for a restricted one credentials stop at its
+  `credentials_until`. `status` and `check` show that the machine has not
+  taken its newest grant.
+- **Blue's network not yet confined by its unit** (stage (iii), §14): a
+  compromised blue reaches loopback, the private network and the
+  internet, and `--allow-unconfined` is only reported, never enforced.
 - **A restored snapshot.** Blue's memory and links file put back together
   from one earlier moment bring back the uses spent since, for links still
   listed and not expired; this is not detected (§6).
@@ -1301,6 +1495,22 @@ them.
   machine's keys, with the gateway or the network path, can serve the
   name with its old certificate, in place of its new machine, until that
   certificate expires; the command says until when.
+
+**Open, for the owner** (found in stage (ii), not decided). **Tiny frames
+from a hostile machine.** Red's window budget counts window bytes, not
+the heap that holds them: the stream library keeps each data frame in a
+buffer of its own, so a machine that sends one byte a frame on every
+stream it is given makes red hold far more than the window on the heap.
+`TestHostileTinyFramesAtRed` (`internal/tunnel`) measures about 27 times
+one 256 KiB window for one-byte frames (6,912 kB live heap; the comment in
+`internal/tunnel/memory.go` says about 40, and the test fails only above
+64); frames of a few kB and up cost at most about twice, honest frames
+about once. At 128 MiB a machine that is several GiB, so it is bounded
+only by the gateway service's memory: the cap proposal 4 gives
+`portal-red.service` (`MemoryMax=1G`) is not in its unit on this branch,
+so today only by the host's. Reaching either takes the whole gateway down.
+Whether to detect such a machine, bound frames, or accept it is the
+owner's to decide.
 
 ## 9. Commands
 
@@ -1343,13 +1553,14 @@ set-up, once
   gateway add <gateway> <ssh-destination> --zone <zone> --by-hand | --prepared <tunnel key>
   gateway upgrade <gateway> <login> (--binary <path> | --show) [--ssh-config <file>]
   gateway show <gateway> | gateway list | gateway rm <gateway>
-  machine add <machine> --gateway <gateway> --pair <string>
+  machine add <machine> --gateway <gateway>   (the pairing string on standard input)
   machine list | machine rm <machine>
-  machine issuer-account <machine> <line>
+  machine issuer-account <machine>   (the account line on standard input)
   machine wildcard <machine> --label <label>
 every day
   open <machine> <socket path | port> [--open | --restricted]
        [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]
+  open <machine> <socket path | port> --open --wildcard <label>
   set <portal> [--to <socket path | port>] [--route <METHODS>:<path> | --no-route]
                [--max-body <bytes>]
   close <portal> | list | verify <portal>
@@ -1370,7 +1581,7 @@ upkeep
 
 **Before anything.** The admin reads the registry's version read-only,
 under the directory's lock, before it creates or changes anything. A
-version read and different from its own (`registry.SchemaVersion`, 13) is
+version read and different from its own (`registry.SchemaVersion`, 14) is
 refused: "refused: the registry is of another version of portalgun;
 nothing was changed". A version that cannot be read, with a non-empty
 journal beside the file (a crash in the middle of a commit), goes on to
@@ -1394,8 +1605,9 @@ due".
 output with lines `Next: <command>` that can be pasted: after `gateway
 add`, how the invite reaches the machine and `machine add`; after
 `machine issuer-account`, `machine wildcard`; after `machine wildcard`
-and a pending `open`, `verify`; after `open` of a restricted portal, `key
-add`, `key generate` and `link generate`.
+and a pending `open`, `verify` (for a wildcard portal, its name quoted,
+`portalgun verify '*.sites.example.test'`); after `open` of a restricted
+portal, `key add`, `key generate` and `link generate`.
 
 **`gateway add`, on the host.** Checks its arguments, then that the
 zone is signed ("the zone is not signed (it has no DS record); the
@@ -1423,21 +1635,51 @@ new one cannot read the state or does not answer within 30 seconds.
 **`gateway rm`** forgets a gateway with no machines ("refused: the
 gateway still has machines"); what is installed on the host stays.
 
-**`machine add`** reads the pairing string ("refused: the pairing string
+**Pasted lines, from standard input** (proposal 4, D-2a, decided by the
+owner 2026-11-18). `machine add` reads the pairing string, and `machine
+issuer-account` the account line, from standard input, never from the
+command line, so that the shell never runs first on text another machine
+wrote; from a terminal each asks for it (`pairing string (paste it, then
+Enter; it is not shown): `) and does not echo it. The input is exactly one
+line, with at most one line ending, `\n` or `\r\n`; no more than a few
+bytes past the string's own bound of 2,048 (`pairing.MaxLength`) are
+read, and a longer line is refused by the string's own rules. Refused,
+exit 1: "refused: no pairing string was
+given: give it on standard input, the one line portal-blue setup
+printed"; "refused: the input holds more than the pairing string's one
+line; give it alone, with at most one line ending"; "refused: the pairing
+string could not be read"; and the same three for "the account line" and
+`portal-blue wildcard-issuer`. An argument in its place, or the old
+`--pair`, is a usage error.
+
+**`machine add <machine> --gateway <gateway>`** reads the pairing string
+("refused: the pairing string
 is not in the accepted spelling", "… is in a format this program does
 not read", "… a field of the pairing string breaks its rule"), refuses a
 key, certificate key or account another machine has, records the
-machine, and pushes. **`machine list`** prints `<name>\t<gateway>\t<machine
-key>\t<authority>\t<account>[\twildcard <authority> <account>]`.
+machine with its two choices, pushes, and prints `machine <m> added to
+gateway <g>: ` and the choices in words: "its portals lead to sockets
+only (set up without --allow-ports)" or "its portals may lead to ports
+(set up with --allow-ports)", then "; it runs only where its unit
+confines the network" or "; it runs where its unit does not confine the
+network (set up with --allow-unconfined)". **`machine list`** prints
+`<name>\t<gateway>\t<machine key>\t<authority>\t<account>\t` then
+`sockets-only` or `ports`, then `\tunconfined` when it was set up with
+`--allow-unconfined`, then `\twildcard <authority> <account>` when it has
+a second account.
 **`machine rm`** removes the machine with its portals, credentials and
 reports, prints the records to remove for each active name of its own
 and its wildcard, holds those names back, and pushes.
 
-**`machine issuer-account <machine> <line>`** records the second account
+**`machine issuer-account <machine>`**, with the account line on
+standard input, records the second account
 of §5. It refuses a line of another machine, the machine's own first
-account, an account another machine has, and a machine that already holds
+account, an account another machine has, a machine that already holds
 a wildcard ("remove the wildcard first, then set the wildcard's account,
-then add the wildcard").
+then add the wildcard"), and one that holds a wildcard portal ("the
+machine holds a wildcard portal, whose CAA record names its account:
+remove it first"). It says that a wildcard portal of the machine is
+issued under this account too.
 
 **`machine wildcard <machine> --label <label>`** adds the wildcard
 `*.<label>.<zone>`, pending, and prints its three records (§5).
@@ -1463,6 +1705,23 @@ wildcard, and never holds the zone"; "--route is
 - no `--name`: an unlisted name under the machine's wildcard, printed
   alone on its first line ("refused: an unlisted portal is a name under
   the machine's wildcard, and this machine has none").
+- `--open --wildcard <label>` (proposal 4, P-C1; the spelling decided by
+  the owner 2026-11-18, with no shell quoting): the wildcard portal
+  `*.<label>.<zone>`, pending. Usage errors, exit 2: "a wildcard portal is
+  open: give --open with --wildcard <label>" (no `--open`, or
+  `--restricted`); "--route does not go with a wildcard portal" (also for
+  `--max-body`); "--wildcard and --name go apart: a wildcard portal is
+  named by its label"; "--wildcard is one label, lower case, and never
+  holds the zone". Refused, exit 1, as §5 says: a reserved label, a label
+  that is registered as a wildcard or a wildcard portal, or as a name of
+  its own, a label held back, the 40 names, the shared destination, a
+  port on a machine that takes sockets only. It prints "Add these three
+  records:" and the three records of §5 with the CAA record naming the
+  account of §5 ("The wildcard and its issuer"), says that once it is
+  active every name one label under `<label>.<zone>` leads to its
+  destination with the name asked passed on, then what `open` says of an
+  open portal and its destination, and `Next: portalgun verify
+  '*.<label>.<zone>'`.
 
 It then says what the portal's access means (`accessNote`): that an open
 portal exposes to the internet a service that trusts local callers; that
@@ -1488,7 +1747,10 @@ names it. Then:
   alone changes the body of the route held ("refused: this portal has no
   route; give --route with --max-body"); `--no-route` removes it.
 - A machine's wildcard is refused: "refused: a machine's wildcard has no
-  destination; set changes a portal".
+  destination; set changes a portal". A wildcard portal takes `--to`
+  alone: with `--route`, `--no-route` or `--max-body`, "refused: --route
+  does not go with a wildcard portal".
+- A port on a machine that takes sockets only is refused (§6).
 - A new destination is judged by the rule of shared destinations (§5)
   against every other portal of the machine.
 - Values equal to those held: `portal <name> unchanged`, nothing recorded
@@ -1501,7 +1763,9 @@ names it. Then:
   each line when it applies, "every session of this portal ends when the
   machine takes the new grant; its links stay" and "<N> keys made for the
   old destination are now sent to the new one; remove those the new
-  service must not see (key revoke)". Keys are the application's (owner,
+  service must not see (key revoke)" (for one key, "1 key made for the old
+  destination is now sent to the new one; remove it if the new service
+  must not see it (key revoke)"). Keys are the application's (owner,
   2026-11-18): they are kept, and reach the new destination.
 
 When the machine takes the new grant it closes every connection of the
@@ -1520,7 +1784,11 @@ wildcard is refused: "verify the wildcard".
 
 **`close <portal>`** removes a portal with its keys and links; a pending
 one is simply gone; an active one is pushed away, and its records to
-remove are printed. A wildcard takes every portal under it with it.
+remove are printed (a wildcard portal's three) and its name held back
+(§5). A wildcard takes every portal under it with it; a wildcard portal
+has nothing under it to take. A wildcard portal is verified and closed by
+its name `*.<label>.<zone>`, quoted for the shell, or by its destination
+as a short name; `release` takes the full name only.
 
 **`release <name> [--accept-old-certificates]`** ends the hold-back on a
 name (§5). The name is the full name as `close` printed it,
@@ -1553,7 +1821,11 @@ destination (`port:<n>` or the socket's whole path); `open` or
 `restricted`; the route as `<METHODS>:<path>`; its largest body in bytes;
 `active` or `pending`; `unlisted`; then `keys <k> links <l>`. A wildcard
 shows `*.<label>.<zone>`, its machine, `wildcard`, `-` for access, route
-and body, its state, and counts of 0. Names and paths are printed whole.
+and body, its state, and counts of 0. A wildcard portal shows its
+`*.<label>.<zone>`, its machine, its destination, `open`, no route or
+body, its state and counts of 0: `*.sites.example.test jail
+/run/router/http.sock open - - active - keys 0 links 0`. Names and paths
+are printed whole.
 `list --held` prints instead one line for each held-back name, by name:
 `<name> <machine> closed <time> held`, or `… closed <time> free from
 <time>` once released; the machine is that of the last holding, `-` once
@@ -1644,11 +1916,17 @@ machine <m>: last refusal at <time> of a <grant|statement>, serial <n>, reported
 machine <m>: certificate <name>[ (wildcard)]: expires <time|never>, last attempt <time|never>, failures <n>[, last error reported [<text>]]
 machine <m>: serves <name>: <open|restricted>, socket <path>, path <word>[, last connection <word>]
 machine <m>: serves <name>: <open|restricted>, port <n>, reachable by any local account[, last connection <word>]
+machine <m>: <its two choices, as machine add prints them>
+machine <m>: its report says its unit <confines|does not confine> the network
 machine <m>: <portal>: keys <k>, links <l>, sessions <s|?>
 machine <m>: links first listed before grant serial <n> are refused: its record of links was lost
 ```
 
-with a line about ports when a restricted portal is on one, and lines
+A wildcard portal is served as `serves *.<label>.<zone>: open, socket
+<path>, path <word>`. The line on the network is printed when there is a
+report, followed by the finding of `check` (below) when the report and
+the registry disagree. Also printed: a line about ports when a restricted
+portal is on one, and lines
 when the gateway relayed what is not the machine's report, a report older
 than one seen, or one dated ahead. Words come from §6's fixed list;
 names and paths are printed whole, other text from a report cleaned. It
@@ -1673,8 +1951,19 @@ refusals, displacements or alarms risen since the last check; a new
 state; the gateway's count of displacements risen; disconnected for more
 than three days by the gateway's word; its grant left out of the last
 push; a certificate with less than two days left or three failures in a
-row; and for each active portal, records that are no longer right, or no
-certificate reported for it an hour after it became active.
+row; a report that says its unit does not confine the network, worded
+by whether it was set up with `--allow-unconfined` ("its report says its
+unit does not confine the network, as it was set up to allow
+(--allow-unconfined); set it up again, without that flag, on a host that
+confines it") or not ("the registry and its report disagree: it was set
+up to run only where its unit confines the network, and its report says
+its unit does not: a compromised blue there reaches whatever the host's
+network reaches"), and one set up with `--allow-unconfined` whose report
+says otherwise ("the registry and its report disagree: it was set up
+with --allow-unconfined, and its report says its unit confines the
+network; set it up again without that flag"); and for each active
+portal, a wildcard portal included, records that are no longer right,
+or no certificate reported for it an hour after it became active.
 
 **The notify program** (and blue's alarm program): an absolute, clean
 path with no symbolic link anywhere; a regular executable file owned by
@@ -1702,7 +1991,8 @@ both the signing time and the serial number to the clock's, and pushes.
 ```
 set-up, once
   setup <invite> --agree-tos [--state <dir>] [--production | --authority <url>]
-        [--authority-roots <file>] [--caa-identity <name>]
+        [--authority-roots <file>] [--caa-identity <name>] [--allow-ports]
+        [--allow-unconfined]
   wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>]
         [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]
 upkeep
@@ -1733,14 +2023,27 @@ the authority's subscriber agreement; pass the flag that says so"). It
 takes the authority's CAA name from its directory, or `--caa-identity`.
 It prints the pairing string alone on standard output. Run again on a
 directory with an account it prints the same string and changes nothing;
-with another invite or authority it refuses ("the state directory was set
-up with another invite or authority; nothing was changed"). It reuses
-key files already in `keys/`.
+with another invite or authority, or another choice below, it refuses
+("the state directory was set up with another invite or authority;
+nothing was changed"). It reuses key files already in `keys/`.
+
+**The two choices at setup** (proposal 4, D-1; decided by the owner
+2026-11-18, §6). Without flags the machine takes sockets only and is
+meant to run where its unit confines the network. `--allow-ports` lets
+its portals lead to ports as well (§6, "Ports"). `--allow-unconfined`
+says the machine may run on a host whose unit does not confine its
+network; in this version it is reported only: every report of such a
+machine says `"network":"unconfined"`, and no probe is made (stage (iii)
+adds the probe and the refusal to run, §14). Both are written to
+`config.json` and carried in the pairing string; no flag of `run`
+changes them.
 
 **`wildcard-issuer`** prints the second authority's terms of service on
 standard error, then, with `--agree-tos`, opens the second account and
 prints the account line on standard output, and on standard error to give
-it to `portalgun machine issuer-account` and to restart the service.
+it to `portalgun machine issuer-account` and to restart the service. (Its
+hint still prints the old form, `portalgun machine issuer-account
+<machine> <line>`; the admin takes the line on standard input.)
 `--staging` is refused there. Run again with the same settings it prints
 the same line; with others it refuses.
 
@@ -1830,11 +2133,12 @@ None is for daily use: `gateway add` runs them on the host.
 
 | What | Number | Constant |
 |---|---|---|
-| Grant, statement, report, pushed file | format 4 | `grant.Format` |
-| Registry | schema 13 | `registry.SchemaVersion` |
-| Blue's `config.json` | format 2 | `configFormat` (`internal/blue`) |
+| Grant, statement, report, pushed file | format 5 | `grant.Format` |
+| Registry | schema 14 | `registry.SchemaVersion` |
+| Blue's `config.json` | format 3 | `configFormat` (`internal/blue`) |
 | Blue's links file | version 4 | `stateVersion` (`internal/link`) |
-| Invite, pairing string, account line | format 1 | `pairing.Format` |
+| Pairing string | format 2 | `pairing.PairFormat` |
+| Invite, account line | format 1 | `pairing.Format` |
 | Red's answer to a push, its status, its status records | format 1 | `push.Format`, `push.StatusFormat` |
 | The tunnel | `portalgun-tunnel/1` | `tunnel.Protocol` |
 
@@ -1847,12 +2151,18 @@ a blue state directory whose `config.json` is of another format is
 refused before any other file is opened (§9); a links file of another
 version is treated as lost (§6). No payload, string or hello carries a
 list of formats, and nothing negotiates one. A change to any stored or
-sent form takes a new number (§15).
+sent form takes a new number (§15). Phase P's stage (ii) is one such cut:
+grant format 5 (the wildcard entry, `authorities`, the sockets-only
+reason, the report's `served[].wildcard` and `network`), registry schema
+14 (the wildcard portal, the machine's two choices, each holding's
+authority), `config.json` format 3 and pairing string format 2, all
+together; the machines are set up again for it (§15).
 
 ### The grant
 
 `{"format","portal","portal_key","tunnel","serial","signed","expires",
-"credentials_until","wildcard"?,"wildcard_issuer"?,"entries"}`, at most
+"credentials_until","wildcard"?,"wildcard_issuer"?,"authorities"?,
+"entries"}`, at most
 512,000 bytes (`grant.MaxGrant`). (`portal` and `portal_key` are the
 machine's name and key: the field names are older than the word
 "machine".)
@@ -1864,11 +2174,27 @@ machine's name and key: the field names are older than the word
 - `wildcard`: the wildcard's label, one label, not reserved.
   `wildcard_issuer`: an account address, only with a wildcard, and then
   every fixed entry is unlisted.
-- `entries`: never null, at most 40 (`grant.MaxNames`), ascending by
-  name, no name twice. Each is `{"kind","name","access","port"|"socket",
-  "route"?,"unlisted"?,"keys"?,"links"?}`:
+- `authorities`: the hosts of the machine's account addresses, which
+  the admin derives from its first and, if it has one, second account:
+  at most two (`grant.MaxAuthorities`), each a name in canonical form
+  (lower case, no port, no trailing dot; an address given as a number is
+  left out), strictly ascending; omitted for none. For stage (iii)'s
+  relay (§14); nothing reads it in this version.
+- `entries`: never null, at most 40 (`grant.MaxNames`), static, fixed and
+  wildcard entries together, ascending by name, no name twice. Each is
+  `{"kind","name","access","port"|"socket","issuer"?,"route"?,
+  "unlisted"?,"keys"?,"links"?}`:
   - `kind` `static` (one label under the zone, not reserved, not the
-    wildcard's label) or `fixed` (one label under `<wildcard>.<zone>`);
+    wildcard's label), `fixed` (one label under `<wildcard>.<zone>`) or
+    `wildcard`, a wildcard portal, named `<label>.<zone>`: one label under
+    the zone, not reserved, not the grant's `wildcard` label, no static
+    entry's name; open; no `route`, `unlisted`, `keys` or `links`; its
+    `issuer`, if present, an account address, and no other kind of entry
+    has one. Its name is one of the grant's claims, so red's `name-held`
+    refuses two grants holding one label. It covers each name exactly one
+    label under its name, never the name itself or a deeper one
+    (`Grant.Lookup`, `grant.Parent`); a static or fixed entry covers its
+    own name exactly;
   - `access` `open` or `restricted`;
   - exactly one of `port` (1 to 65535) and `socket` (a plain path, §6);
   - `route` `{"path","methods","max_body"}` (§6);
@@ -1888,7 +2214,8 @@ machine's name and key: the field names are older than the word
 ### The report
 
 `{"format","portal_key","time","state_created","grant"?,"statement"?,
-"certificates","last_refusal"?,"links","links_from"?,"counts","served"}`,
+"certificates","last_refusal"?,"links","links_from"?,"counts","served",
+"network"?}`,
 at most 256,000 bytes (`grant.MaxReport`), signed by the machine. A report
 not valid in any part is refused whole.
 
@@ -1904,10 +2231,15 @@ not valid in any part is refused whole.
   lists, at most 300, `used` 0 to 10, `sessions` 0 to 1,024.
 - `counts`: `{"grants_refused","displacements","alarms"}` since the state
   was created; `grants_refused` counts statements too.
-- `served`: for each portal served, ascending by name, at most 40:
-  `{"name","port"|"socket","path"?,"connect"?}`; `path`, the last walk's
+- `served`: for each portal served, ascending by name, at most 40
+  (`grant.MaxServed`): `{"name","wildcard"?,"port"|"socket","path"?,
+  "connect"?}`; for a wildcard portal `name` is its `<label>.<zone>` and
+  `wildcard` is `true`; `path`, the last walk's
   word, present exactly for a socket; `connect`, the last connection's
   word, if there was one. A word outside §6's fixed list is refused.
+- `network`: absent, or `unconfined` (`grant.NetworkUnconfined`) for a
+  machine set up with `--allow-unconfined` (§9); any other word is
+  refused.
 
 Nothing in a report names an account or a uid, or is free text from red,
 a browser or the authority.
@@ -1974,11 +2306,14 @@ word, a full stop, and the base64url of a JSON object in its one
 spelling. Space around a paste is dropped; nothing else is forgiven.
 
 - **Invite** `portalgun-invite.`: `{"format":1,"tunnel","admin_key"}`.
-- **Pairing string** `portalgun-pair.`: `{"format":1,"portal_key",
-  "certificate_key","authority","account"}`: the certificate key's
+- **Pairing string** `portalgun-pair.`: `{"format":2,"portal_key",
+  "certificate_key","authority","account","allow_ports",
+  "host_confines"}`: the certificate key's
   fingerprint is the SHA-256 of its public half in SubjectPublicKeyInfo
   form; `authority` is the authority's CAA name; `account` an `https`
-  address of at most 508 bytes of characters a CAA record takes unquoted.
+  address of at most 508 bytes of characters a CAA record takes unquoted;
+  `allow_ports` and `host_confines` the machine's two choices (§9), both
+  always present. Format 1 is not read.
 - **Account line** `portalgun-account.`: the second account, with the
   machine key it belongs to.
 
@@ -1992,6 +2327,14 @@ spelling. Space around a paste is dropped; nothing else is forgiven.
   in its grants and closes the connection, sending nothing, if it is in
   none. Because each key is proved inside the handshake, nobody between
   can relay one side's proof into a connection of their own.
+- **The pace of tunnels** (proposal 4, P-C16; `internal/red/pace.go`).
+  Once a machine has proven its key, red accepts its tunnel only within a
+  pace for that key: a burst of four, then one every fifteen seconds
+  (§11). A tunnel over the pace is closed then, before red sends it
+  anything or displaces the machine's live tunnel; such refusals are
+  logged at most once a minute in all, with how many went unlogged. A
+  refused tunnel is not counted, and a key that leaves the pushed file
+  takes its pace with it. Blue's own backoff (below) stays inside it.
 - **Streams** (libp2p/go-yamux): red opens every stream; red closes any
   stream blue tries to open. The first is the control stream. Each later
   stream is one client connection: one line with the client's address,
@@ -2004,7 +2347,8 @@ spelling. Space around a paste is dropped; nothing else is forgiven.
   (carrying nothing), `report`, `challenge`, `challenge-withdraw`. A
   challenge value is 43 characters of base64url (`tunnel.ValueLength`).
   A message that does not parse closes the tunnel; so does a challenge
-  from a machine whose grant holds no wildcard.
+  from a machine whose grant holds neither a wildcard nor a wildcard
+  portal.
 - **Liveness.** Each side sends a keep-alive after 30 seconds with
   nothing to send, and declares the tunnel dead after 90 seconds with
   nothing at all received; anything received counts. The handshake, the
@@ -2013,7 +2357,14 @@ spelling. Space around a paste is dropped; nothing else is forgiven.
   client connection attached.
 - **Flow control** for each stream, so that one slow client or large
   upload cannot stall the others; red never stops reading the tunnel
-  because a client is slow.
+  because a client is slow. **Red's window budget** (proposal 4, P-C15;
+  `internal/tunnel/memory.go`): what red holds for a stream is what the
+  machine sent and red has not yet read, bounded by the stream's receive
+  window; red counts every window of a tunnel, initial windows included,
+  against that tunnel's budget (§11). A stream whose initial window does
+  not fit is not opened: nothing is sent to blue, the tunnel and its
+  other streams carry on, and red closes the browser's connection. The
+  window is given back when the stream ends, however it ends.
 - **Displacement.** A second tunnel from the same machine key replaces the
   first: red sends the first `displaced` and closes it within a second.
 - **Reconnection.** Blue tries again after a delay starting at one second
@@ -2024,13 +2375,22 @@ spelling. Space around a paste is dropped; nothing else is forgiven.
   minutes between them (`defaultDisplacedRun`, `defaultDisplacedCalm`)
   raise `displaced` and keep it at the longest delay until one does. It
   never stops: a hostile red must not be able to switch a blue off.
+- **Which machine a name leads to.** Red routes a name to the machine of
+  the first grant in the file whose static or fixed entry holds it
+  exactly; else, for a name with no route of its own, to the machine of
+  the first grant whose wildcard portal is the name with its first label
+  removed; else nowhere. That grant's own `Lookup` has the last word, so
+  that red and blue agree on what an entry covers.
 - **A grant that removes a name** makes red close that name's connections
-  and refuse new ones, and makes blue close them too (§6).
+  and refuse new ones, and makes blue close them too (§6). Dropping a
+  wildcard portal closes every connection under its label, and none of
+  the machine's other names.
 - **A grant that changes a name's entry**, its destination, its access or
   its route (path, methods or largest body), makes blue close every
   connection of that name (proposal 4, P-B9): blue cannot judge a request
   already forwarded, or a WebSocket already upgraded, against a new route.
-  Red's routes are by name only and do not change.
+  For a wildcard portal that is every connection under its label, one
+  entry. Red's routes are by name only and do not change.
 
 ## 11. Limits and the data path
 
@@ -2077,7 +2437,7 @@ request in it, and a log line naming the portal and the rule:
 
 | Status | When |
 |---|---|
-| 421 | the host is not the handshake's name, or the grant does not serve it |
+| 421 | the host is not the handshake's name (beyond a wildcard portal's siblings, §6), or the grant does not serve it |
 | 405 | `CONNECT`; a method `/.portalgun/` does not take |
 | 400 | an upgrade that is not a WebSocket's |
 | 401 | a restricted portal, no credential (§6) |
@@ -2122,6 +2482,7 @@ ended by blue's own answer, and the connection closes after it.
 | Live sessions of a portal | 1,024 | `grant.MaxSessionsPerName` |
 | Records of spent uses | 4,096 | `link.MaxSpent` |
 | Browser streams of one tunnel | 1,000 | `tunnel` default `MaxStreams` |
+| `socket refused` log lines, for a portal | one a second; every name under a wildcard portal counts as the portal, logged as `*.<label>.<zone>` | `internal/blue/socket.go` |
 | Memory of the service | 1 GB | `MemoryMax=1G` in `deploy/portal-blue.service` |
 
 Only time blue spends waiting for the client counts toward the slowest
@@ -2147,13 +2508,30 @@ address or an IPv6 /64.
 | Clients' connections from one source | 100 | `defaultMaxPerSource` |
 | Connections to one machine / one name / one name from one source | 1,000 / 200 / 20 | `defaultMaxPerPortal`, `defaultMaxPerName`, `defaultMaxPerNameSource` |
 | Challenge handshakes for one name / from one source | 8 / 3; the oldest closed for a new one | `defaultMaxChallengesPerName`, `defaultMaxChallengesPerNameSource` |
+| Names under one wildcard portal, in every per-name limit above | one name, the portal's `<label>.<zone>` | `file.lookup` (`state.go`) |
 | Tunnel handshakes / from one source | 64 / 4; the oldest closed for a new one | `defaultMaxTunnelHandshakes`, `defaultMaxTunnelHandshakesPerSource` |
+| Tunnels accepted for one machine key | a burst of 4, then one every 15 s; logged at most once a minute | `defaultTunnelBurst`, `defaultTunnelEvery`, `paceLogEvery` (`pace.go`) |
+| Receive windows of one machine's tunnel, initial ones included | 128 MiB: with no growth, the control stream and 511 browser streams at 256 KiB, so the 512th browser stream is refused; growth at most 64 MiB of it | `defaultWindowMemory`, `initialWindow`, `windowGrowthBudget` (`internal/tunnel`) |
 | TCP keep-alive toward clients | after 60 s, every 15 s, ended after 4 unanswered | `limits.go` |
 | Opening a stream to a machine; sending it a grant | 10 s each | `defaultOpenTimeout`, `defaultSendTimeout` |
 | Challenge values for one wildcard; their life | 4; 10 min | `MaxChallengeValues`, `ChallengeLife` |
 | Status records written for one machine | once a minute | `defaultStatusEvery` |
 | Spool: a request is refused when more than this many wait (so nine can wait); entries read at a look | 8; 64 | `push.maxWaiting`, `push.nextBatch` |
 | Reports handled from one machine's tunnel (blue sends at most one in ten seconds) | one a second; one sooner is dropped unread and counted, and the count logged when the tunnel ends | `defaultReportGap` |
+
+**Red's memory for what machines send** (proposal 4, P-C15; decided by
+the owner 2026-11-18, with P-C16, for stage (ii)). A wildcard portal lets
+anyone open streams to a machine under invented names, so red budgets
+receive windows per machine (the table above;
+`tunnel.Config.WindowMemory`). `internal/tunnel` also has a budget
+shared by every tunnel of one process, 512 MiB
+(`tunnel.ProcessWindowMemory`, 2,000 connections at 256 KiB),
+but red does not yet give its tunnels one (`Config.Memory` is nil), so in
+this version only the per-machine budget is in force. A stream refused
+for its window closes the browser's connection, logged as "connection
+refused: no stream to the machine"; it is not counted as the machine's
+connection limit. The budget counts window bytes, not heap bytes: §8,
+"Open, for the owner".
 
 **Decided (2026-11-12): a full house.** A connection is *waiting* until
 its hello is read, then a client's connection, a challenge handshake or
@@ -2181,15 +2559,17 @@ connection.
 `internal/dnsanswer`). It runs while red serves a pushed file and has a
 DNS address, whether or not a wildcard is granted, so that `verify`
 reaches it first. With no DNS address red opens nothing and says nothing
-of DNS, unless a grant holds a wildcard: then it logs once that wildcards
-cannot get certificates. Before the first push is loaded it answers
-nothing. **Decided** (owner, 2026-11-18): the responder answers DNS only
+of DNS, unless a grant holds a wildcard or a wildcard portal: then it
+logs once that wildcards cannot get certificates. Before the first push
+is loaded it answers nothing. **Decided** (owner, 2026-11-18): the
+responder answers DNS only
 once a pushed file is in force (the code's `wantDNS`); this replaces the
 wording of 2026-11-14, "The responder runs whenever red has a DNS
 address." It is authoritative for
 `_acme-challenge.<label>.<zone>`, for any one valid label, and for
-nothing else: a TXT question there gets every value a connected machine's
-wildcard holds, with a lifetime of one second, or an empty answer; NS and
+nothing else: a TXT question there gets every value held by a connected
+machine whose grant holds that label, as its wildcard or as a wildcard
+portal, with a lifetime of one second, or an empty answer; NS and
 SOA get the delegation's own records (`tunnel.<zone>.`); any other type
 an empty answer that carries the SOA in its authority section. Any other name, any name below a challenge name, another
 class, a meta type, opcode or shape is refused; a response, an update and
@@ -2235,19 +2615,27 @@ when its table of 65,536 sources is full it lets new sources through
 | A key's life | 10 years | `grant.MaxKeyTTL` |
 | A route's path; its body | 256 bytes; 16 MiB | `grant.MaxRoutePath`, `grant.MaxRouteBody` |
 | A socket's path | 256 bytes | `grant.MaxSocketPath` |
+| A wildcard portal's label | one label of 1 to 63 bytes, lower case, not reserved | `names.MaxLabel`, `names.Reserved` |
+| Authorities in one grant | 2 | `grant.MaxAuthorities` |
+| Portals served in one report, a wildcard portal's entry included | 40 | `grant.MaxServed` |
+| A pasted pairing string or account line | one line; 2,048 bytes | `pairing.MaxLength` |
 | The links file | 16 MiB | `link.MaxState` |
-| Certificates in one report: one for each name and one for the wildcard | 41 | `grant.MaxCertificates` |
+| Certificates in one report: one for each name of its own or wildcard portal, and one for the wildcard | 41 | `grant.MaxCertificates` |
 | `check`'s findings about one machine, then one that says how many more | 20 | `admin.maxMachineFindings` |
 | Lines given to the notify program, the last saying how many were left out | 1,000 | `notify.MaxLines` |
 
-**Measured worst cases.** The largest valid grant (40 unlisted entries,
-2,000 keys and 300 links, every name, path and payload at its largest) is
-456,345 bytes, and `TestWorstCredentialGrantFits` holds it to 480,000
-against `MaxGrant`; its envelope fits a control message
-(`TestLargestGrantFitsAMessage`). The largest valid report about such a
-grant is 68,189 bytes, within nine tenths of `MaxReport`
-(`TestWorstReportFitsAtMaxNames`). The admin measures each grant and each file before it signs, and
-refuses one that would not fit ("the machine's grant would be larger than
+**Measured worst cases** (format 5). The largest valid grant (40 unlisted
+entries, 2,000 keys and 300 links, two authorities of 253 bytes, every
+name, path and payload at its largest) is 456,873 bytes, and
+`TestWorstCredentialGrantFits` holds it to 480,000 against `MaxGrant`; a
+wildcard portal, with no credential and no route, is smaller than an
+unlisted entry. Its envelope fits a control message
+(`TestLargestGrantFitsAMessage`). The largest valid report for 40 names is
+69,492 bytes, within nine tenths of `MaxReport`
+(`TestWorstReportFitsAtMaxNames`); wildcard portals count in the 40, so
+the 41 certificates are unchanged. The admin measures each grant and
+each file before it signs, and refuses one that would not fit ("the
+machine's grant would be larger than
 its limit; end some keys or links first").
 
 **Decided by the owner (2026-11-18)** on these numbers: "300 is a very
@@ -2343,18 +2731,65 @@ and, once by the owner, Safari.
 
 ## 14. Not built, and decided
 
-- **The wildcard portal**, decided in outline (2026-11-16): `open
-  <machine> <destination> --name '*.<label>'` would make every name
-  directly under `<label>.<zone>` lead to one destination, the service
-  routing by the `Host` it is sent, "I would rather give the account a
-  wildcard domain, and have the service behind the account handle the
-  random names and routing" (2026-11-16). The gateway would pipe exactly
-  one label under it and count it as one name; a key would be good for
-  every name under it. **Open:** that it has a label of its own apart from
-  the unlisted label (so that guessed names there are still refused at the
-  gateway), with its own records and certificate; whether it may use an
-  issuer of its own; link access, left out at first since a session is
-  tied to one name.
+- **Stage (iii) of phase P: blue's network confined**, decided by the
+  owner on 2026-11-18 (proposal 4, P-D: "The restricted mode should be
+  default, with port binding requiring an explicit flag"; the owner's
+  question, "Can `portal-blue` get its DNS from `portal-red` instead of
+  the host?", is answered by blue resolving nothing in `run`; the changes
+  to Decided text approved the same day) and planned (`docs/PLAN.md`).
+  Its rules, in short:
+  - *The gateway by address.* `install-blue.sh --gateway-address
+    <address>` writes a drop-in allowing that one address and running
+    `run --dial <address>:443`; blue resolves no name in `run`.
+  - *The relay through the gateway.* Blue reaches its certificate
+    authority through a CONNECT relay on red's port 80, `ACMEIssuer`'s
+    proxy set per request, authenticated by the machine key's Ed25519
+    signature over `portalgun-relay|<host>|<minute>` in
+    `Proxy-Authorization`; red checks, cheapest first, that it is a
+    `CONNECT` to `<host>:443`, the key's grant is in force, the host is in
+    its `authorities`, the minute within five of red's, then the
+    signature; red dials by its own resolver under a rule, judged on the
+    address actually connected, that refuses loopback, private,
+    link-local, CGNAT, multicast, documentation, NAT64, 6to4, Teredo and
+    red's own addresses; four relays at once, 64 an hour, 10 s to connect,
+    60 s idle, 10 min in all, 4 MiB each way. This is the third use of
+    the grant by red that the owner approved (§4).
+  - *Deny all but the gateway.* Blue's unit gets `IPAddressDeny=any`,
+    with `IPAddressAllow=` only for the gateway's address and, for
+    `--allow-ports`, `127.0.0.1` in a drop-in; `SocketBindDeny=any` is
+    carried and not relied on (measured not enforced, systemd 252).
+  - *No bound port.* The held loopback port (§5) is replaced by an
+    `AF_UNIX` listener whose path is unlinked at once, given to the
+    certificate library as `fd/<n>`, guarded by a check that it listens;
+    blue then never binds an `AF_INET` or `AF_INET6` socket.
+  - *Blue's start-up self-test.* Before anything starts, `run` tries
+    three non-blocking connects to port 443 (`192.0.2.1`,
+    `[2001:db8::1]`, `[::ffff:192.0.2.1]`); unless they fail as a
+    confining unit makes them, a machine set up normally refuses to run
+    ("the unit does not confine the network; nothing was started"), and
+    one set up with `--allow-unconfined` runs, says so once and reports
+    `"network":"unconfined"`.
+  - *The alarm program* runs under the same confinement, so it must be
+    local.
+  No format changes; spikes S-A, S-C, S-D and S-E come first.
+- **Blue's unit, the non-network layer of stage (ii)** (proposal 4, D-7
+  to D-9), decided and being integrated: one confined unit and a drop-in
+  for `--allow-ports`; `ProtectProc=invisible`, `ProcSubset=pid`,
+  `TemporaryFileSystem=/run:ro` with each socket directory bound
+  read-only, `InaccessiblePaths=` for D-Bus and the admin directory, the
+  system-call filter's exclusions, task and descriptor limits, private
+  IPC and keyrings; not `PrivateUsers=yes`, which would make the socket
+  walk's owners meaningless; `install-blue.sh --socket-dir` refusing a
+  directory a unit makes again at each start; and `MemoryMax=1G` on
+  `portal-red.service`. The units on this branch do not have them yet.
+- **Keys or links on a wildcard portal**, routes on one, names deeper than
+  one label, a certificate for each name under it, `X-Forwarded-Host`, a
+  higher per-name limit for its label, its label on the Public Suffix
+  List, and changing a portal's access with `set`: left out on purpose
+  (proposal 4). A session belongs to one exact name, so links would not
+  fit as built.
+- **Landlock's scope** against abstract Unix sockets, which a compromised
+  blue in the host's network namespace can reach.
 - **`show <portal>`**, a command that shows one portal.
 - **Re-pairing** a machine under its name, and replacing the signing key
   short of pairing every machine again.
@@ -2368,7 +2803,8 @@ and, once by the owner, Safari.
   model and an independent security review of the whole. **Decided
   (2026-11-13):** one consumer's unlisted portal, alone under a wildcard
   with an issuer of its own, has a production certificate ahead of that
-  review; every other name stays on the staging service.
+  review; every other name stays on the staging service. Extended by the
+  owner on 2026-11-18 to the wildcard portal's label (§5).
 
 ## 15. Operating it
 
@@ -2385,14 +2821,30 @@ commands):
    directory, the binary and its manual page, the unit); then, as
    `portal-blue`, `portal-blue setup <invite> --agree-tos` with the invite
    from `gateway show` (it reaches the staging authority; **Decided**
-   (owner, 2026-11-18), §9).
-4. `portalgun machine add <machine> --gateway <gateway> --pair <string>`.
+   (owner, 2026-11-18), §9). Add `--allow-ports` only for a machine that
+   must serve a port, and `--allow-unconfined` only for a host whose unit
+   cannot confine the network; the pairing string carries both.
+4. `portalgun machine add <machine> --gateway <gateway> < pair.txt`, the
+   pairing string on standard input (or pasted at its prompt). For a
+   second account, `portal-blue wildcard-issuer` on the machine and
+   `portalgun machine issuer-account <machine> < account.txt`, before any
+   wildcard or wildcard portal is added.
 5. On the machine: `systemctl enable --now portal-blue`.
 6. On the admin host: `install-admin.sh`, the two timers, a notify program
    that reaches the operator, and a `sudoers` line.
 7. For each service: `open`, its records and `verify` for a name of its
-   own (or a wildcard once, `machine wildcard` and `verify`), the socket
-   given to `portal-blue`, and keys or links.
+   own (or a wildcard once, `machine wildcard` and `verify`; or a wildcard
+   portal, `open <machine> <socket> --open --wildcard <label>`, its three
+   records and `verify '*.<label>.<zone>'`), the socket given to
+   `portal-blue`, and keys or links.
+
+**Socket recipes.** A socket's directory must be the same directory for
+blue's whole run (§6, "Destinations"): it is made once, by a `.socket`
+unit, by tmpfiles.d, or by `RuntimeDirectory=` with
+`RuntimeDirectoryPreserve=yes`, never by a `RuntimeDirectory=` that a
+restart deletes, or blue reports `directory replaced` after the service's
+first restart. `deploy/README.md` has the recipes and the grant of the
+socket and its directory's search bit to `portal-blue`.
 
 **Staging and production certificates.**
 
@@ -2402,14 +2854,16 @@ commands):
   certificates from the authority chosen at `setup`, which is the staging
   authority unless `--production` was given (§9). The machine's wildcard
   gets its certificate from the account `portal-blue wildcard-issuer`
-  made, when the admin has recorded one (`machine issuer-account`, §5);
+  made, when the admin has recorded one (`machine issuer-account`, §5),
+  and so do its wildcard portals;
   that command requires exactly one of `--production` or `--authority`,
   refuses `--staging`, and refuses the authority `setup` chose (so on a
   machine set up with the default it opens a production account). With no
   such account the wildcard uses the machine's first account.
 - **Decided (2026-11-13):** "one consumer's unlisted portal, alone under a
   wildcard with an issuer of its own, has a production certificate ahead
-  of that review; every other name stays on the staging service" (§14).
+  of that review; every other name stays on the staging service" (§14),
+  extended on 2026-11-18 to the wildcard portal's label (§5).
   Until the whole-system review, every machine is set up with the default.
 - **Moving a machine from staging to production** cannot be done in place:
   `setup` run again on the state directory with `--production` refuses
@@ -2439,8 +2893,8 @@ commands):
      prints a pairing string for the new account at the production
      authority.
   4. On the admin host: `portalgun machine add <machine> --gateway
-     <gateway> --pair <string>`. Then, on the machine, `systemctl start
-     portal-blue`.
+     <gateway>`, the pairing string on standard input. Then, on the
+     machine, `systemctl start portal-blue`.
   5. For each portal: `open` again, with its name, and publish the CAA
      record it prints, which now names the production account, in place of
      the old record that step 1 said to remove; the address records stay.
@@ -2480,7 +2934,8 @@ upgrade` replaces red's binary in place, and a machine's binary is
 replaced by stopping blue, installing it and starting blue. Across
 versions the machines are set up again from nothing, in the order above,
 and every portal, key, link and session of the old installation ends with
-it.
+it. Phase P's stage (ii) is such a cut (§10): every machine is set up
+again for it, choosing then whether it allows ports.
 
 **Backing up the admin directory.** It is the unit of backup: archive it
 and encrypt the archive. With the key in the TPM a copy holds nothing
