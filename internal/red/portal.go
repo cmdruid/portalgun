@@ -29,6 +29,9 @@ type portal struct {
 	conns  map[*browserConn]struct{}
 	byName map[names.Name]int // open connections for each name
 	values []heldValue        // the challenge values held for its wildcard
+	// memoryLog gates the line logged for a browser's connection refused
+	// because the stream's window found no room (P-C15).
+	memoryLog logGate
 
 	// fullLog gates the line logged for a challenge value not taken because
 	// the wildcard holds the most. Only the receiver uses it.
@@ -120,6 +123,12 @@ func (srv *server) runTunnel(conn net.Conn, pl *place, logClient string) {
 	if err != nil {
 		if overPace != "" {
 			s.refusedForPace(overPace, logClient)
+			return
+		}
+		if errors.Is(err, tunnel.ErrUnknownPortal) {
+			// Anyone can prove a key of their own: a stranger's tunnels
+			// are logged at most once every strangerLogEvery in all.
+			s.refusedStranger(logClient)
 			return
 		}
 		s.log.Info("tunnel refused", "client", logClient, "reason", tunnelReason(err))

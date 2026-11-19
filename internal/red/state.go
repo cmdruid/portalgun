@@ -55,6 +55,9 @@ type state struct {
 	// paceLog gates the line logged for one refused for its pace.
 	pace    *tunnelPace
 	paceLog logGate
+	// strangerLog gates the line logged for a tunnel whose key is in no
+	// grant.
+	strangerLog logGate
 
 	// dnsMu guards dns, and is taken before mu. dns is the listener while it
 	// runs.

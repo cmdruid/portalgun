@@ -27,6 +27,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/red"
 	"github.com/cmdruid/portalgun/internal/signed"
 	statedir "github.com/cmdruid/portalgun/internal/state"
+	"github.com/cmdruid/portalgun/internal/tunnel"
 )
 
 // The places, where the command line gives none (SPEC §9).
@@ -186,7 +187,10 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, HTTPListener: httpLn, DNSAddr: listenDNS, Log: log})
+	// One budget for the receive windows of all the process's tunnels
+	// ("Proposed for phase P", P-C15), made here, once a process.
+	tun := tunnel.Config{Memory: tunnel.NewMemory(tunnel.ProcessWindowMemory)}
+	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, HTTPListener: httpLn, DNSAddr: listenDNS, Tunnel: tun, Log: log})
 	switch {
 	case err == nil:
 		return exitOK

@@ -107,3 +107,19 @@ func (s *state) refusedForPace(name, logClient string) {
 		s.log.Info("tunnel refused: the machine reconnects too often", "portal", name, "client", logClient, "not_logged", unlogged)
 	}
 }
+
+// strangerLogEvery is the least measured time between two lines logged for
+// tunnels refused because their key is in no grant, in all.
+const strangerLogEvery = time.Minute
+
+// refusedStranger logs a tunnel refused because its key is in no grant, at
+// most once every strangerLogEvery in all, with the count of those not
+// logged since the last line.
+func (s *state) refusedStranger(logClient string) {
+	s.mu.Lock()
+	due, unlogged := s.strangerLog.dueEvery(s.cfg.Clock.Elapsed(), strangerLogEvery)
+	s.mu.Unlock()
+	if due {
+		s.log.Info("tunnel refused", "client", logClient, "reason", "portal key is in no grant", "not_logged", unlogged)
+	}
+}
