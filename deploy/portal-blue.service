@@ -1,6 +1,23 @@
-# The service on a private machine. SPEC §9, "accounts and confinement":
-# an account of its own, no capabilities, a private state directory, a
-# memory limit set by the service manager (1 GB to start with).
+# The service on a private machine, confined. SPEC §9, "accounts and
+# confinement", and "Proposed for phase P", D-7 and D-8: an account of its
+# own, no capabilities, a private state directory, a memory limit set by the
+# service manager, and a view of the machine that holds nothing but what
+# blue needs: its state directory, the socket directories the operator
+# names, and the system's read-only files.
+#
+# This is the one unit; a machine is not run without it. Two drop-ins, in
+# /etc/systemd/system/portal-blue.service.d/, are the only loosenings:
+#   sockets.conf      the socket directories blue may reach, written by
+#                     install-blue.sh --socket-dir (deploy/README.md)
+#   allow-ports.conf  for a machine set up with --allow-ports: empty today,
+#                     see deploy/portal-blue.service.d/allow-ports.conf
+#
+# The network layer (IPAddressDeny=, the gateway's address, the relay
+# through the gateway for the certificate authority and the start-up
+# self-test that refuses an unconfined network) comes with the relay, in
+# stage (iii). Until then blue reaches the network as any account does:
+# loopback, the local network and the internet.
+#
 # Written for systemd 252 (Debian 12) and later.
 [Unit]
 Description=portal-blue, the private end of portalgun
@@ -19,29 +36,89 @@ RestartSec=2
 StateDirectory=portal-blue
 StateDirectoryMode=0700
 UMask=0077
-MemoryMax=1G
 
+# Resources. The memory sum is SPEC §11's (internal/blue/stall.go: about
+# 870 MB with every buffer full at once).
+MemoryMax=1G
+# Go runs its goroutines on few threads: one for each processor and one for
+# each system call that blocks. The alarm program and what it runs count too.
+TasksMax=256
+# Descriptors (internal/blue/blue.go, proxy.go, internal/sockpath). A
+# browser's connection is a stream of the one tunnel connection and holds no
+# descriptor. Each request forwarded holds one connection to its service
+# (no connection is kept for another): at most MaxRequests = 1000. While it
+# connects to a socket, the walk holds one descriptor for / and one for each
+# part of the path: 4 for /run/<svc>/<svc>.sock. So at most
+#   1000 x (1 connection + 4 for the walk)        = 5000
+#   + the tunnel, the authority's connections, state files, the alarm
+#     program's pipe, the minute's walks of at most 40 portals, the runtime ~ 200
+#                                                 ~ 5200, and 8192 leaves room
+# for a path two parts deeper. A descriptor refused is a connection `failed`
+# (502), never a stop.
+LimitNOFILE=8192
+
+# No privilege, and no way to gain one.
 CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+KeyringMode=private
+
+# The system calls. @system-service, less the groups blue never calls.
+# Measured (2026-11-19, systemd 255, a user unit, with the filter's default
+# action, which kills): blue's, sockpath's and bluecmd's package tests and
+# test/smoke/smoke.sh with blue run under this filter all pass. Here a call
+# outside it fails with EPERM instead, so that an alarm program that calls
+# one fails, not blue.
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @obsolete @keyring @memlock @setuid @aio @timer @cpu-emulation
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# The files. The whole system is read-only, home directories and /tmp are
+# out of sight, and /run is an empty, read-only directory of blue's own: no
+# socket of the machine is reachable but those in the directories
+# sockets.conf binds (D-9). Each such directory must stay the same directory
+# for blue's whole run: one made again by its service at a restart is lost
+# to blue until blue restarts (`directory replaced`).
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+TemporaryFileSystem=/run:ro
+# Stage (ii) only: blue still resolves the gateway's and the authority's
+# names in `run`, and /etc/resolv.conf often leads into /run. These are
+# files, not the resolver's directories; a missing one is skipped. Stage
+# (iii) dials by address and resolves nothing, and they go.
+BindReadOnlyPaths=-/run/systemd/resolve/stub-resolv.conf -/run/systemd/resolve/resolv.conf
+BindReadOnlyPaths=-/run/resolvconf/resolv.conf -/run/NetworkManager/resolv.conf
+# By name, should a bind ever show them: the system bus, and the admin's
+# directories on a machine that is also the admin host.
+InaccessiblePaths=-/run/dbus -/var/lib/portalgun -/etc/portalgun
+# Other processes are out of sight. Blue connects to a socket through
+# /proc/self/fd/<n>, which both leave (measured, systemd 252).
+ProtectProc=invisible
+ProcSubset=pid
+
+# Devices, the kernel, the clock, System V IPC.
 PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+RemoveIPC=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-RestrictNamespaces=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-MemoryDenyWriteExecute=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-SystemCallFilter=@system-service
-SystemCallArchitectures=native
+
+# Not here, on purpose: PrivateUsers= (other accounts' files would show as
+# 65534, and the socket walk judges owners), PrivateNetwork= (blue needs the
+# gateway), and, until stage (iii), IPAddressDeny= and SocketBindDeny=.
 
 [Install]
 WantedBy=multi-user.target

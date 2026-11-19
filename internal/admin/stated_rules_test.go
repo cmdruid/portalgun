@@ -58,6 +58,19 @@ func TestRedUnitConfinement(t *testing.T) {
 			t.Errorf("%s is set", k)
 		}
 	}
+	// Proves SPEC §11 ("Proposed for phase P"): red's unit bounds the process's memory at 1 GB, its threads and its descriptors, and starts red again, without end, after any stop not asked for, an out-of-memory kill included (P-C15).
+	for k, want := range map[string]string{
+		"MemoryMax":             "1G",
+		"TasksMax":              "256",
+		"LimitNOFILE":           "8192",
+		"Restart":               "always",
+		"RestartSec":            "5",
+		"StartLimitIntervalSec": "0",
+	} {
+		if got := one(k); got != want {
+			t.Errorf("%s=%q; want %q", k, got, want)
+		}
+	}
 }
 
 // Proves SPEC §9 "accounts and confinement": the set-up script makes red's state directory private to red's account (0700, owned by portal-red), so that the locked account cannot read red's tunnel key.
