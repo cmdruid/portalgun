@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -479,7 +480,7 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 				if c == nil {
 					return nil, &socketRefusal{word: word}
 				}
-				return c, nil
+				return answerAfterClose(c, ex), nil
 			}
 			port, ok := portFrom(ctx)
 			if !ok {
@@ -490,7 +491,7 @@ func newForwarder(lg *slog.Logger, lim limits, now func() time.Time, after after
 				f.portRecord(port, word)
 			}
 			if c != nil {
-				return c, nil
+				return answerAfterClose(c, exchangeFrom(ctx)), nil
 			}
 			return nil, errUnreachable
 		},
@@ -845,6 +846,43 @@ func (f *forwarder) dialPort(ctx context.Context, port int) (net.Conn, string) {
 		return nil, grant.WordTimedOut
 	}
 	return nil, grant.WordFailed
+}
+
+// answerAfterClose wraps the connection of a forwarded request that is not
+// a WebSocket in a closedWriter; a WebSocket's connection is returned as it
+// is.
+func answerAfterClose(c net.Conn, ex *exchange) net.Conn {
+	if ex != nil && ex.websocket {
+		return c
+	}
+	return &closedWriter{Conn: c}
+}
+
+// closedWriter is a connection to a service on which a write that finds the
+// service gone (it closed the connection, or its reading end) is taken as
+// done, and every later write too, with nothing sent. A service may answer
+// a request before it reads the body, and close: then the transport's next
+// write of the body fails, and it would give up the exchange with a write
+// error, and the service's answer, already sent, would be replaced by a
+// 502, whenever that error reached it before the answer did. With the
+// write taken as done the transport reads the answer, if one was sent, and
+// fails as before if none was. Each connection is used for one request
+// (DisableKeepAlives), so nothing written after is meant for anyone.
+type closedWriter struct {
+	net.Conn
+	gone atomic.Bool
+}
+
+func (c *closedWriter) Write(p []byte) (int, error) {
+	if c.gone.Load() {
+		return len(p), nil
+	}
+	n, err := c.Conn.Write(p)
+	if err != nil && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
+		c.gone.Store(true)
+		return len(p), nil
+	}
+	return n, err
 }
 
 // dialLoopback connects to 127.0.0.1:port, as the forwarder does.

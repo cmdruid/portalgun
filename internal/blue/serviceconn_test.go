@@ -2,13 +2,16 @@ package blue
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/grant"
@@ -359,5 +362,65 @@ func TestEachRequestItsOwnServiceConnection(t *testing.T) {
 				t.Errorf("two requests shared one connection to the service")
 			}
 		})
+	}
+}
+
+// servicePair is a connected pair of Unix stream sockets: blue's end and the
+// service's.
+func servicePair(t *testing.T) (blueEnd, svc net.Conn) {
+	t.Helper()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := func(fd int) net.Conn {
+		f := os.NewFile(uintptr(fd), "pair")
+		defer f.Close()
+		c, err := net.FileConn(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	return conn(fds[0]), conn(fds[1])
+}
+
+// Proves SPEC §4: a service that answers a request before reading its body,
+// and closes the connection, has its answer forwarded: blue's write of the
+// rest of the body to the closed connection does not end the exchange, and
+// the answer the service sent is read (the transport otherwise gave up with
+// the write error, and the visitor got 502 in place of the answer, about one
+// request in 4000 on a socket).
+func TestAnswerAfterServiceClosed(t *testing.T) {
+	const answer = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nearly"
+	// As it was: the write fails once the service has gone.
+	raw, svc := servicePair(t)
+	_, _ = io.WriteString(svc, answer)
+	svc.Close()
+	if _, err := raw.Write([]byte("hello")); !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("a write to a closed service: %v; want EPIPE", err)
+	}
+	blueEnd, svc := servicePair(t)
+	_, _ = io.WriteString(svc, answer)
+	svc.Close()
+	c := answerAfterClose(blueEnd, &exchange{})
+	for i := 0; i < 2; i++ {
+		if n, err := c.Write([]byte("hello")); n != 5 || err != nil {
+			t.Fatalf("write %d to a closed service: %d %v", i, n, err)
+		}
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || string(b) != "early" {
+		t.Fatalf("the answer: %d %q %v", resp.StatusCode, b, err)
+	}
+	// A WebSocket's connection is left as it is.
+	ws, _ := servicePair(t)
+	if answerAfterClose(ws, &exchange{target: target{websocket: true}}) != ws {
+		t.Fatal("a WebSocket's connection was wrapped")
 	}
 }
