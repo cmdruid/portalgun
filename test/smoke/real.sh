@@ -5,6 +5,8 @@
 #   test/smoke/real.sh            publish the name and check that it is served
 #   test/smoke/real.sh --remove   remove the name again
 #
+# The name leads to a port: the machine must have been set up with
+# --allow-ports (portal-blue setup, and the unit's allow-ports.conf).
 # It assumes the public host is recorded and the machine paired. It changes
 # nothing else, removes nothing but with --remove, and downloads nothing: the
 # authority's root is a file the operator supplies. Exit status: 0 passed,

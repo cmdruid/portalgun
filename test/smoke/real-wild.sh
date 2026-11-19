@@ -3,7 +3,10 @@
 # names under a wildcard, served on the wildcard's one certificate, names the
 # grant does not hold closed, and the gateway's DNS answering as it should. An
 # unlisted portal under the wildcard is proved by real-keys.sh and
-# real-links.sh. See README.md and real.env.example.
+# real-links.sh. With WILDP_LABEL and WILDP_SOCKET set, the run ends with a
+# wildcard portal (`open --open --wildcard`) on that socket; without them that
+# section is skipped. The chosen names lead to a port, so the machine must have
+# been set up with --allow-ports. See README.md and real.env.example.
 #
 #   test/smoke/real-wild.sh --prepare   start the test service on the private
 #                                       machine for the chosen names, and add
@@ -63,6 +66,8 @@ for v in ZONE BLUE_NAME PORTALGUN PORTALGUN_DIR CA_ROOT JAIL_SSH WILD_LABEL WILD
 done
 CONNECT_IP=${CONNECT_IP:-}
 RED_DNS=${RED_DNS:-}
+WILDP_LABEL=${WILDP_LABEL:-}
+WILDP_SOCKET=${WILDP_SOCKET:-}
 [ -f "$CA_ROOT" ] || not_ready "CA_ROOT names no file: $CA_ROOT"
 read -r -a PG <<<"$PORTALGUN"
 command -v "${PG[0]}" >/dev/null 2>&1 || not_ready "PORTALGUN names no program: ${PG[0]}"
@@ -273,6 +278,67 @@ else
 		[ -z "$short" ] || fail "ANY $q was answered: $short"
 		ok "ANY $q: no records"
 	done
+fi
+
+# ------------------------------------------------------------- a wildcard portal
+
+# A wildcard portal (phase P): one service on a socket answers every name one
+# label under WILDP_LABEL, whether or not anyone made the name. It is a label of
+# its own, not WILD_LABEL (that one is the machine's wildcard, which the
+# wildcard portal's name would collide with), and its records are the
+# operator's like the first wildcard's: `open` prints them, `verify` needs them
+# published. Skipped, with a message, unless WILDP_LABEL and WILDP_SOCKET are set.
+step "a wildcard portal"
+if [ -z "$WILDP_LABEL" ] || [ -z "$WILDP_SOCKET" ]; then
+	skip "no wildcard portal section: set WILDP_LABEL and WILDP_SOCKET in $ENV_FILE to run it"
+else
+	[ "$WILDP_LABEL" != "$WILD_LABEL" ] || not_ready "WILDP_LABEL must differ from WILD_LABEL"
+	case "$WILDP_SOCKET" in /*) ;; *) not_ready "WILDP_SOCKET must be an absolute path" ;; esac
+	WP="*.$WILDP_LABEL.$ZONE"
+	WPBARE="$WILDP_LABEL.$ZONE"
+	if in_list "$WP"; then
+		ok "$WP is already open"
+	else
+		# open pushes by itself and prints the records to publish.
+		portalgun open "$BLUE_NAME" "$WILDP_SOCKET" --open --wildcard "$WILDP_LABEL"
+		ok "open --wildcard $WILDP_LABEL printed the records and pushed"
+	fi
+	rc=0
+	portalgun verify "$WP" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		PASSED=notready
+		echo "smoke: $WP does not verify yet; publish the records 'open' printed, then run this script again" >&2
+		exit 3
+	fi
+	ok "verify passed for $WP"
+
+	wp_host() {
+		local body
+		body=$(cu "$1" "https://$1/echo" 2>/dev/null) || return 1
+		printf '%s' "$body" | grep -qF "\"host\":\"$1\""
+	}
+	wp_a="alpha.$WILDP_LABEL.$ZONE"
+	wp_b="beta.$WILDP_LABEL.$ZONE"
+	wp_made="made-up-$RANDOM.$WILDP_LABEL.$ZONE"
+	wp_a_up() { wp_host "$wp_a"; }
+	wait_for 180 "the first name under the wildcard portal served" wp_a_up
+	ok "https://$wp_a/echo is answered with its own Host"
+	for n in "$wp_b" "$wp_made"; do
+		wp_host "$n" || fail "$n was not answered with its own Host"
+		ok "https://$n/echo is answered with its own Host (nobody made the name)"
+	done
+	if [ -z "$ADDR" ]; then
+		skip "the bare label not asked: set CONNECT_IP or RED_DNS"
+	else
+		closed "$ADDR" "$WPBARE" || fail "the handshake with the bare label $WPBARE did not fail"
+		ok "$WPBARE: the handshake fails"
+	fi
+
+	step "close the wildcard portal"
+	portalgun close "$WP"
+	gone() { ! wp_host "$wp_a"; }
+	wait_for 120 "the wildcard portal's names not served after close" gone
+	ok "close ended $WP"
 fi
 
 PASSED=yes

@@ -1104,5 +1104,5 @@ section of this document says otherwise, this section stands.
 ## What building it changed
 
 - D-9's drop-in is `sockets.conf`, one file for all the `--socket-dir`
-  flags of an install (given, they replace its list), not one
-  `socket-dir.conf` for each directory.
+  flags of an install (given, they replace its list), not a file for each
+  directory.

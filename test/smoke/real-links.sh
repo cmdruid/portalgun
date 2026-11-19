@@ -12,6 +12,8 @@
 #   test/smoke/real-links.sh --remove    remove the names and the test service
 #                                        again
 #
+# The names lead to ports: the machine must have been set up with
+# --allow-ports (portal-blue setup, and the unit's allow-ports.conf).
 # It assumes the public host is recorded and the machine paired and running the
 # build under test. It reaches the private machine over SSH as a login that may
 # use sudo there. A link is only ever in a shell variable of this script and

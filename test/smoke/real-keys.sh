@@ -19,6 +19,10 @@
 #   test/smoke/real-keys.sh --remove    revoke the keys, close the portal, stop
 #                                       the test service, remove the socket
 #
+# The private machine's unit is the confined one: it must bind the socket's
+# directory (the drop-in sockets.conf, from install-blue.sh --socket-dir), and
+# --prepare says so, and stops, when it does not.
+#
 # The wildcard is the operator's (see real-wild.sh): it was added and verified
 # with `portalgun machine wildcard ...` before this script runs, and the account
 # SERVICE_ACCOUNT, which runs the test service, exists on the private machine. The script never adds the
@@ -201,12 +205,17 @@ id portal-blue >/dev/null 2>&1 || { echo 'no account portal-blue here: install b
 id $SERVICE_ACCOUNT >/dev/null 2>&1 || { echo 'no account $SERVICE_ACCOUNT here' >&2; exit 1; }
 getent group $SOCKGROUP >/dev/null 2>&1 || groupadd --system $SOCKGROUP
 changed=no
+# blue sees a directory only if the unit binds it (sockets.conf, written by
+# install-blue.sh --socket-dir) and it exists when blue starts.
+[ -d $SOCKDIR ] || changed=yes
 if ! id -nG portal-blue | tr ' ' '\n' | grep -qx $SOCKGROUP; then usermod -aG $SOCKGROUP portal-blue; changed=yes; fi
 if [ \$changed = yes ] && systemctl is-active --quiet portal-blue.service; then systemctl restart portal-blue.service; echo restarted; fi
 install -d -o $SERVICE_ACCOUNT -g $SOCKGROUP -m 0750 $SOCKDIR
+grep -qxF 'BindReadOnlyPaths=-$SOCKDIR' /etc/systemd/system/portal-blue.service.d/sockets.conf 2>/dev/null || echo unbound
 echo members=\$(getent group $SOCKGROUP | cut -d: -f4)
 stat -c 'dir=%U:%G:%a' $SOCKDIR
 sudo -u portal-blue test -x $SOCKDIR && echo searchable")
+	case "$out" in *unbound*) fail "blue's unit does not bind $SOCKDIR: run, on the private machine, install-blue.sh <portal-blue binary> --socket-dir $SOCKDIR (with every other socket directory too: the flags replace the list), then systemctl restart portal-blue" ;; esac
 	case "$out" in *"members=portal-blue"$'\n'*) ;; *) fail "the group $SOCKGROUP must have no member but portal-blue: $out" ;; esac
 	case "$out" in *"dir=$SERVICE_ACCOUNT:$SOCKGROUP:750"*) ;; *) fail "$SOCKDIR is not $SERVICE_ACCOUNT:$SOCKGROUP mode 750: $out" ;; esac
 	case "$out" in *searchable*) ;; *) fail "portal-blue cannot search $SOCKDIR (it has a new group only after a restart): $out" ;; esac
