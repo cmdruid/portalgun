@@ -92,17 +92,17 @@ func checkPair(p pairing.Pair) error {
 }
 
 // pairTaken refuses with ErrExists a pair whose machine key, certificate key or
-// account belongs to a blue other than except. Each is unique: two
+// account belongs to a registered blue. Each is unique: two
 // machines sharing a certificate key or an account would each be allowed by
 // the other's CAA records. It is enforced by these queries, not by an index,
 // so that a file that already holds such a pair still opens.
-func (t *tx) pairTaken(p pairing.Pair, except string) error {
+func (t *tx) pairTaken(p pairing.Pair) error {
 	for _, c := range []struct{ q, arg, rule string }{
-		{`SELECT 1 FROM blue WHERE portal_key = ? AND name <> ?`, p.PortalKey, "another machine has this machine key"},
-		{`SELECT 1 FROM blue WHERE certificate_key = ? AND name <> ?`, p.CertificateKey, "another machine has this certificate key"},
-		{`SELECT 1 FROM blue WHERE (account = ?1 OR wildcard_account = ?1) AND name <> ?2`, p.Account, "another machine has this account, as its own or as its wildcard's"},
+		{`SELECT 1 FROM blue WHERE portal_key = ?`, p.PortalKey, "another machine has this machine key"},
+		{`SELECT 1 FROM blue WHERE certificate_key = ?`, p.CertificateKey, "another machine has this certificate key"},
+		{`SELECT 1 FROM blue WHERE (account = ?1 OR wildcard_account = ?1)`, p.Account, "another machine has this account, as its own or as its wildcard's"},
 	} {
-		ok, err := t.has(c.q, c.arg, except)
+		ok, err := t.has(c.q, c.arg)
 		if err != nil {
 			return err
 		}
@@ -143,7 +143,7 @@ func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) erro
 			}
 			return exists("a machine of this name is registered")
 		}
-		if err := t.pairTaken(pair, ""); err != nil {
+		if err := t.pairTaken(pair); err != nil {
 			return err
 		}
 		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?,?,?)`, name, red,
@@ -291,67 +291,5 @@ func (r *Registry) SetWildcardAccount(blue, authority, account string) error {
 		}
 		_, err = t.exec(`UPDATE blue SET wildcard_authority = ?, wildcard_account = ? WHERE name = ?`, authority, account, blue)
 		return err
-	})
-}
-
-// RePair replaces the pairing fields of an existing blue, as when its
-// private machine has been set up again (SPEC §4 "Replacing its key is
-// pairing again"). The same rules apply as for AddBlue, except that the machine
-// key, the certificate key and the account may be its own. Each active name's holding is closed at time at and
-// reopened with the new fields (a new key does not hold the name back: it is
-// the same blue), the grants issued for the old key, its stored report
-// and what check remembered of it are deleted, and the red becomes
-// pending.
-// Only tests read it: the tests of registry and admin.
-func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
-	if err := checkTime(at); err != nil {
-		return err
-	}
-	if err := checkPair(pair); err != nil {
-		return err
-	}
-	return r.do(true, func(t *tx) error {
-		b, err := t.blue(name)
-		if err != nil {
-			return err
-		}
-		if err := t.pairTaken(pair, name); err != nil {
-			return err
-		}
-		_, err = t.exec(`UPDATE blue SET portal_key=?, certificate_key=?, authority=?, account=?, allow_ports=?, host_confines=? WHERE name=?`,
-			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account,
-			b2i(pair.AllowPorts), b2i(pair.HostConfines), name)
-		if err != nil {
-			return err
-		}
-		for _, q := range []string{
-			`DELETE FROM issued_grant WHERE blue = ?`,
-			`DELETE FROM report WHERE blue = ?`,
-			`DELETE FROM check_memory WHERE blue = ?`,
-		} {
-			if _, err := t.exec(q, name); err != nil {
-				return err
-			}
-		}
-		var active []Name
-		err = t.scanAll(`SELECT `+nameCols+` FROM name WHERE blue = ? AND state = ? AND kind IN ('static', 'wildcard', 'wildport')`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
-			n, err := scanName(rs)
-			active = append(active, n)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		nb := b
-		nb.Pair = pair
-		for _, n := range active {
-			if err := t.closeHolding(n.Name, at, false); err != nil {
-				return err
-			}
-			if err := t.openHolding(n.Name, name, nb.pairFor(n.Kind), at); err != nil {
-				return err
-			}
-		}
-		return t.setPending(b.Red)
 	})
 }

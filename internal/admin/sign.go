@@ -3,11 +3,14 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/grant"
+	"github.com/cmdruid/portalgun/internal/names"
 	"github.com/cmdruid/portalgun/internal/push"
 	"github.com/cmdruid/portalgun/internal/registry"
 	"github.com/cmdruid/portalgun/internal/signed"
@@ -383,15 +386,22 @@ func pushedFile(stmtEnv []byte, envs [][]byte) ([]byte, string) {
 }
 
 // grantEntries turns a machine's active names into the entries of its grant,
-// and returns the wildcard's label too: static and fixed names in ascending
-// order. Only active names are in a grant, and the wildcard is one of them
-// only once verified.
-func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string) {
+// and returns the wildcard's label too: static and fixed names and wildcard
+// portals in ascending order of the entry's name. Only active names are in a
+// grant, and the wildcard is one of them only once verified. A wildcard
+// portal "*.<label>.<zone>" is the entry "<label>.<zone>" of kind
+// grant.KindWildcard (SPEC §6, "Proposed for phase P", P-C4): open, its
+// destination, and issuer as its Issuer, the account its certificate is
+// issued under ("" for the machine's first). It is pure.
+func grantEntries(act []registry.Name, issuer string) (entries []grant.Entry, wildcard string) {
 	entries = make([]grant.Entry, 0, len(act))
 	for _, n := range act {
 		switch n.Kind {
 		case registry.KindWildcard:
 			wildcard = registry.WildcardLabel(n.Name)
+		case registry.KindWildPortal:
+			entries = append(entries, grant.Entry{Kind: grant.KindWildcard, Name: strings.TrimPrefix(n.Name, "*."),
+				Access: grant.AccessOpen, Port: n.Port, Socket: n.Socket, Issuer: issuer})
 		case registry.KindStatic, registry.KindFixed:
 			kind := grant.KindStatic
 			if n.Kind == registry.KindFixed {
@@ -406,6 +416,38 @@ func grantEntries(act []registry.Name) (entries []grant.Entry, wildcard string) 
 	}
 	slices.SortFunc(entries, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
 	return entries, wildcard
+}
+
+// grantAuthorities is a grant's Authorities for machine b (SPEC §6,
+// "Proposed for phase P", D-12.4): the hosts of the account addresses the
+// registry holds for it, its first account's and, after `machine
+// issuer-account`, its second's; each lower case, without a port, and only
+// when it is a name (an address given as a number has none to list);
+// strictly ascending, one for each host, so at most grant.MaxAuthorities.
+// It is pure.
+func grantAuthorities(b registry.Blue) []string {
+	accounts := []string{b.Pair.Account}
+	if b.OwnAuthority() {
+		accounts = append(accounts, b.WildcardAccount)
+	}
+	var out []string
+	for _, a := range accounts {
+		u, err := url.Parse(a)
+		if err != nil {
+			continue
+		}
+		host := strings.ToLower(u.Hostname())
+		n, err := names.Parse(host)
+		if err != nil || n.String() != host {
+			continue
+		}
+		if _, err := netip.ParseAddr(host); err == nil {
+			continue
+		}
+		out = append(out, host)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // heldIsOurs reports whether a push that named expect and came to v should

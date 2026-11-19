@@ -101,6 +101,9 @@ type blueFacts struct {
 	// ServedElsewhere: the report lists, as served, a name the registry
 	// gives to another machine.
 	ServedElsewhere bool
+	// Unconfined is the machine's choice at set-up as the registry holds it:
+	// true when it was set up with --allow-unconfined (D-2, D-14).
+	Unconfined bool
 	// Memory is what check saw last time, if anything.
 	Memory    registry.CheckMemory
 	HasMemory bool
@@ -273,6 +276,9 @@ func judgeBlue(now int64, red redFacts, b blueFacts) []string {
 	if b.RelayAhead || rep != nil && rep.Time-now > reportMaxAhead {
 		add("its newest report is dated ahead of the admin's clock: its clock is ahead, or the admin's is behind")
 	}
+	if f := networkFinding(!b.Unconfined, rep); f != "" {
+		add(f)
+	}
 
 	// What it holds against what the registry issued. An hour after the
 	// newest grant was signed, a machine whose newest report does not hold
@@ -400,11 +406,21 @@ func servesNothing(now int64, rep *grant.Report, n nameFacts) bool {
 		return false
 	}
 	for _, c := range rep.Certificates {
-		if c.Name == n.Name && c.NotAfter > now {
+		if certName(c) == n.Name && c.NotAfter > now {
 			return false
 		}
 	}
 	return true
+}
+
+// certName is the name a certificate is issued for: its name, or for a
+// wildcard certificate "*." and its name, as a wildcard portal is named in
+// the registry (P-C9).
+func certName(c grant.Certificate) string {
+	if c.Wildcard {
+		return "*." + c.Name
+	}
+	return c.Name
 }
 
 // memoryAfter is what check remembers of a machine once it has judged it; ok

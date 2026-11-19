@@ -375,29 +375,6 @@ func TestBlueRules(t *testing.T) {
 	if _, err := r.ListBlues("nored"); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	// Proves SPEC §4 "Replacing its key is pairing again": re-pair replaces the pairing fields, and may keep the key.
-	np := newPair(t)
-	np.PortalKey = first.PortalKey
-	if err := r.RePair("blue1", np, 50); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := r.GetBlue("blue1")
-	if b.Pair.CertificateKey != np.CertificateKey {
-		t.Fatal("not replaced")
-	}
-	// Proves SPEC §4: re-pairing may not take another blue's key.
-	other, _ := r.GetBlue("blue3")
-	np2 := newPair(t)
-	np2.PortalKey = other.Pair.PortalKey
-	if err := r.RePair("blue1", np2, 50); !errors.Is(err, ErrExists) {
-		t.Fatal(err)
-	}
-	if err := r.RePair("blue1", mod(func(p *pairing.Pair) { p.CertificateKey = "x" }), 50); !errors.Is(err, ErrInvalid) {
-		t.Fatal(err)
-	}
-	if err := r.RePair("none", newPair(t), 50); !errors.Is(err, ErrNotFound) {
-		t.Fatal(err)
-	}
 	if err := r.RemoveBlue("none", 50); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
@@ -566,7 +543,7 @@ func TestHistoryAndHeldBack(t *testing.T) {
 	}
 }
 
-func TestRePairAndRemoveBlueHistory(t *testing.T) {
+func TestRemoveBlueHistory(t *testing.T) {
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	p1 := addBlue(t, r, "blue1", "red1")
@@ -580,19 +557,6 @@ func TestRePairAndRemoveBlueHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	np := newPair(t)
-	// Proves SPEC §8: re-pairing closes each holding and opens another with the new keys.
-	if err := r.RePair("blue1", np, 20); err != nil {
-		t.Fatal(err)
-	}
-	h, _ := r.History("a.example.test")
-	if len(h) != 2 || h[0].To == nil || *h[0].To != 20 || h[0].PortalKey != p1.PortalKey ||
-		h[1].From != 20 || h[1].To != nil || h[1].PortalKey != np.PortalKey {
-		t.Fatalf("%+v", h)
-	}
-	if hb, _ := r.unreleased("a.example.test"); hb {
-		t.Fatal("re-pair held a name back")
-	}
 	clearPending(t, r, "red1")
 	// Proves SPEC §8: removing a blue removes its names and closes their history in one go.
 	if err := r.RemoveBlue("blue1", 30); err != nil {
@@ -604,8 +568,8 @@ func TestRePairAndRemoveBlueHistory(t *testing.T) {
 	if l, _ := r.ListNames(""); len(l) != 0 {
 		t.Fatalf("%+v", l)
 	}
-	h, _ = r.History("b.example.test")
-	if len(h) != 2 || h[1].To == nil || *h[1].To != 30 {
+	h, _ := r.History("b.example.test")
+	if len(h) != 1 || h[0].To == nil || *h[0].To != 30 || h[0].PortalKey != p1.PortalKey {
 		t.Fatalf("%+v", h)
 	}
 	if h, _ := r.History("c.example.test"); len(h) != 0 {
@@ -721,8 +685,6 @@ func TestPendingFlag(t *testing.T) {
 		{"SPEC §4: adding a pending name does not change red's file.", nil},
 		// Proves SPEC §4: activating a name changes red's file.
 		{"SPEC §4: activating a name changes red's file.", func() error { return r.ActivateName("a.example.test", 5) }},
-		// Proves SPEC §4: re-pairing changes red's file.
-		{"SPEC §4: re-pairing changes red's file.", func() error { return r.RePair("blue1", newPair(t), 6) }},
 		// Proves SPEC §4: removing an active name changes red's file.
 		{"SPEC §4: removing an active name changes red's file.", func() error { return r.RemoveName("a.example.test", 7) }},
 		// Proves SPEC §4: removing a blue changes red's file.

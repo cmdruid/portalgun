@@ -209,6 +209,7 @@ func (r *runner) cmdStatus(reds []registry.Red) int {
 				return r.regErr(err)
 			}
 			r.printPortal(p, issued, statements)
+			r.printChoices(p.blue, p.report)
 			r.printCredentials(p.blue.Name, creds, p.report)
 		}
 	}
@@ -297,9 +298,10 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	portLine := false
 	for _, v := range rep.Served {
 		// The state is the registry's, as list prints it; "-" for a name the
-		// registry does not hold.
+		// registry does not hold. A wildcard portal is shown by its
+		// registry's name, "*." and the entry's (P-C12).
 		state, restricted, held := "-", false, false
-		if n, err := r.reg.GetName(v.Name); err == nil {
+		if n, err := r.reg.GetName(servedName(v)); err == nil {
 			state, restricted, held = stateWord(n), n.Access.Restricted(), true
 			if n.Blue != name {
 				// What the machine says it serves is its own word; the
@@ -307,7 +309,7 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 				state, restricted, held = wordNotMine, false, false
 			}
 		}
-		line := fmt.Sprintf("machine %s: serves %s: %s, ", name, whole(v.Name), state)
+		line := fmt.Sprintf("machine %s: serves %s: %s, ", name, whole(servedName(v)), state)
 		if v.Socket != "" {
 			line += "socket " + whole(v.Socket)
 			if v.Path != "" {
@@ -333,6 +335,63 @@ func (r *runner) printPortal(p portalRead, issued, statements []registry.Issued)
 	if portLine {
 		r.say("machine %s: %s", name, msgPortLine)
 	}
+}
+
+// servedName is the registry's name of what a report says a machine serves:
+// the name, or for a wildcard portal "*." and its entry's name (P-C12).
+func servedName(v grant.Served) string {
+	if v.Wildcard {
+		return "*." + v.Name
+	}
+	return v.Name
+}
+
+// printChoices prints machine b's two choices as the registry holds them
+// (D-1, D-2), and, with a report, what the report says of the network
+// (D-14), and plainly when the two disagree (networkFinding).
+func (r *runner) printChoices(b registry.Blue, rep *grant.Report) {
+	r.say("machine %s: %s", b.Name, choicesOf(b))
+	if rep == nil {
+		return
+	}
+	if rep.Network == grant.NetworkUnconfined {
+		r.say("machine %s: its report says its unit does not confine the network", b.Name)
+	} else {
+		r.say("machine %s: its report says its unit confines the network", b.Name)
+	}
+	if f := networkFinding(b.Pair.HostConfines, rep); f != "" {
+		r.say("machine %s: %s", b.Name, f)
+	}
+}
+
+// The findings of a machine's network (SPEC §6, "Proposed for phase P",
+// D-14).
+const (
+	msgNetworkDisagrees = "the registry and its report disagree: it was set up to run only where its unit confines the network, and its report says its unit does not: " +
+		"a compromised blue there reaches whatever the host's network reaches"
+	msgNetworkUnconfined = "its report says its unit does not confine the network, as it was set up to allow (--allow-unconfined); set it up again, without that flag, on a host that confines it"
+	msgNetworkConfined   = "the registry and its report disagree: it was set up with --allow-unconfined, and its report says its unit confines the network; set it up again without that flag"
+)
+
+// networkFinding judges what machine's newest report says of its network
+// against its choice at set-up, hostConfines (D-14): a report that says the
+// unit does not confine the network is a finding until the machine is set
+// up again, worded by whether the registry agrees; a machine set up with
+// --allow-unconfined whose report says it is confined is one too, as the two
+// disagree. No report, nothing. It returns the fixed text, or "". It is
+// pure.
+func networkFinding(hostConfines bool, rep *grant.Report) string {
+	switch {
+	case rep == nil:
+		return ""
+	case rep.Network == grant.NetworkUnconfined && hostConfines:
+		return msgNetworkDisagrees
+	case rep.Network == grant.NetworkUnconfined:
+		return msgNetworkUnconfined
+	case !hostConfines:
+		return msgNetworkConfined
+	}
+	return ""
 }
 
 // printCredentials prints, for machine machine, a line for each portal
@@ -474,6 +533,7 @@ func (r *runner) gather(rr redRead) (redFacts, error) {
 		bf := blueFacts{
 			Name: b.Name, Added: b.Added, Issued: issued, Report: p.report,
 			RelayBad: p.relayBad, RelayOld: p.relayOld, RelayAhead: p.relayAhead,
+			Unconfined: !b.Pair.HostConfines,
 		}
 		for _, pg := range pushed {
 			if pg.Blue != b.Name {
@@ -518,6 +578,13 @@ func (r *runner) gather(rr redRead) (redFacts, error) {
 				bf.Names = append(bf.Names,
 					nameFacts{Name: n.Name, Failure: caa, Active: since, Wildcard: true},
 					nameFacts{Name: n.Name, Failure: deleg, Active: since, Wildcard: true})
+			case registry.KindWildPortal:
+				// A wildcard's findings (P-C13); its certificate, "*." and
+				// its entry's name, is looked for once, with the first.
+				caa, deleg := r.wildcardDNS(n, b, red)
+				bf.Names = append(bf.Names,
+					nameFacts{Name: n.Name, Failure: caa, Active: since},
+					nameFacts{Name: n.Name, Failure: deleg, Active: since, Wildcard: true})
 			}
 		}
 		rf.Blues = append(rf.Blues, bf)
@@ -532,7 +599,7 @@ func (r *runner) servedElsewhere(machine string, rep *grant.Report) (bool, error
 		return false, nil
 	}
 	for _, v := range rep.Served {
-		n, err := r.reg.GetName(v.Name)
+		n, err := r.reg.GetName(servedName(v))
 		switch {
 		case errors.Is(err, registry.ErrNotFound):
 		case err != nil:

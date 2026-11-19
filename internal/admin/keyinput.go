@@ -8,6 +8,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cmdruid/portalgun/internal/pairing"
 )
 
 // How `key add` reads the key an application made (SPEC §6, "Proposed for
@@ -133,13 +135,97 @@ func readKeyFile(path string) ([]byte, string) {
 
 // readUpTo reads from in until its end, or maxKeyInput+1 bytes.
 func readUpTo(in io.Reader) ([]byte, string) {
-	buf := make([]byte, maxKeyInput+1)
-	n, err := io.ReadFull(in, buf)
+	return readUpToN(in, maxKeyInput+1)
+}
+
+// readUpToN reads from in until its end, or n bytes.
+func readUpToN(in io.Reader, n int) ([]byte, string) {
+	buf := make([]byte, n)
+	m, err := io.ReadFull(in, buf)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		clear(buf)
 		return nil, msgKeyUnread
 	}
-	return buf[:n], ""
+	return buf[:m], ""
+}
+
+// How `machine add` reads the pairing string and `machine issuer-account`
+// the account line (SPEC §9, "Proposed for phase P", D-2a): never from the
+// command line, so that the shell never runs first on text another machine
+// wrote; from standard input when it is not a terminal, else from a prompt,
+// as `key add` reads a key. Neither line is secret; the prompt is the key's
+// all the same, with echo off, so that one path reads a terminal.
+
+// maxPastedLine is the longest pasted line, its line ending left out: the
+// longest the pairing parsers read (pairing.MaxLength). One byte more than
+// the line, its ending and one more byte is read, and refused.
+const maxPastedLine = pairing.MaxLength
+
+// pasted is what one of the two commands reads: the words the refusals and
+// the prompt name it by.
+type pasted struct {
+	prompt, empty, lines, unread string
+}
+
+var (
+	pastedPair = pasted{
+		prompt: "pairing string (paste it, then Enter; it is not shown): ",
+		empty:  "refused: no pairing string was given: give it on standard input, the one line portal-blue setup printed",
+		lines:  "refused: the input holds more than the pairing string's one line; give it alone, with at most one line ending",
+		unread: "refused: the pairing string could not be read",
+	}
+	pastedAccount = pasted{
+		prompt: "account line (paste it, then Enter; it is not shown): ",
+		empty:  "refused: no account line was given: give it on standard input, the one line portal-blue wildcard-issuer printed",
+		lines:  "refused: the input holds more than the account line's one line; give it alone, with at most one line ending",
+		unread: "refused: the account line could not be read",
+	}
+)
+
+// lineOfInput judges the input a pasted line came in and returns the line,
+// or the fixed refusal of p (D-2a): exactly one line ending, \n or \r\n, is
+// removed from the end; anything after the first line ending is refused, as
+// is empty input. A line longer than maxPastedLine is returned as it is: the
+// parser refuses it as not in the accepted spelling. It repeats nothing of
+// the input. It is pure.
+func lineOfInput(in []byte, p pasted) (string, string) {
+	i := bytes.IndexByte(in, '\n')
+	switch {
+	case i >= 0 && i != len(in)-1:
+		return "", p.lines
+	case i >= 0:
+		in = bytes.TrimSuffix(in[:i], []byte("\r"))
+	}
+	if len(in) == 0 {
+		return "", p.empty
+	}
+	return string(in), ""
+}
+
+// readPasted reads the input of `machine add` or `machine issuer-account`, up
+// to maxPastedLine+3 bytes: from the terminal, with p's prompt, else from
+// standard input. It returns the line or the fixed refusal.
+func (r *runner) readPasted(p pasted) (string, string) {
+	var in []byte
+	switch {
+	case r.env.Terminal != nil:
+		r.env.Stderr.Write([]byte(p.prompt))
+		b, err := r.env.Terminal.ReadHidden(r.ctx, maxPastedLine+3)
+		r.env.Stderr.Write([]byte("\n"))
+		if err != nil {
+			return "", p.unread
+		}
+		in = b
+	case r.env.Stdin == nil:
+		return "", p.empty
+	default:
+		b, why := readUpToN(r.env.Stdin, maxPastedLine+3)
+		if why != "" {
+			return "", p.unread
+		}
+		in = b
+	}
+	return lineOfInput(in, p)
 }
 
 // fdReader reads a descriptor with read(2).

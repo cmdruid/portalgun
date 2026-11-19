@@ -366,24 +366,18 @@ func TestPendingWildcardPortalRemovalLeavesNoHold(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase P"): removing a machine closes and
-// holds back each active wildcard portal it held (P-C3 machine rm), and
-// pairing it again reopens the holding with the new fields.
-func TestWildcardPortalWithMachineRemovalAndRePair(t *testing.T) {
+// holds back each active wildcard portal it held (P-C3 machine rm).
+func TestWildcardPortalWithMachineRemoval(t *testing.T) {
 	r := wildReg(t)
+	b1, err := r.GetBlue("blue1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := r.AddWildcardPortal(wpName, "blue1", wpOpen, 5); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ActivateName(wpName, 6); err != nil {
 		t.Fatal(err)
-	}
-	np := newPair(t)
-	np.Authority, np.Account = "ca2.example.test", "https://ca2.example.test/acct/x"
-	if err := r.RePair("blue1", np, 7); err != nil {
-		t.Fatal(err)
-	}
-	h, err := r.History(wpName)
-	if err != nil || len(h) != 2 || h[0].To == nil || h[1].To != nil || h[1].Authority != "ca2.example.test" || h[1].PortalKey != np.PortalKey {
-		t.Fatalf("%+v %v", h, err)
 	}
 	if err := r.RemoveBlue("blue1", 8); err != nil {
 		t.Fatal(err)
@@ -391,12 +385,12 @@ func TestWildcardPortalWithMachineRemovalAndRePair(t *testing.T) {
 	if _, err := r.GetName(wpName); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	h, _ = r.History(wpName)
-	if len(h) != 2 || h[1].To == nil || *h[1].To != 8 {
+	h, _ := r.History(wpName)
+	if len(h) != 1 || h[0].To == nil || *h[0].To != 8 {
 		t.Fatalf("%+v", h)
 	}
 	held, err := r.HeldBack()
-	if err != nil || len(held) != 1 || held[0].Name != wpName || held[0].PortalKey != np.PortalKey || held[0].Released {
+	if err != nil || len(held) != 1 || held[0].Name != wpName || held[0].PortalKey != b1.Pair.PortalKey || held[0].Released {
 		t.Fatalf("%+v %v", held, err)
 	}
 	addBlue(t, r, "blue2", "red1")
@@ -519,8 +513,7 @@ func TestCheckPortsAllowed(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase P"): a machine's two choices, as its
-// pairing string carried them, are stored, read back as given, and replaced
-// when the machine is paired again (D-2).
+// pairing string carried them, are stored and read back as given (D-2).
 func TestMachineChoicesStored(t *testing.T) {
 	r := wildReg(t)
 	for i, c := range []struct{ ports, confines bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
@@ -534,17 +527,9 @@ func TestMachineChoicesStored(t *testing.T) {
 		if err != nil || b.Pair != p {
 			t.Fatalf("%+v %v", b.Pair, err)
 		}
-		np := newPair(t)
-		np.AllowPorts, np.HostConfines = !c.ports, !c.confines
-		if err := r.RePair(name, np, 2); err != nil {
-			t.Fatal(err)
-		}
-		if b, err := r.GetBlue(name); err != nil || b.Pair != np {
-			t.Fatalf("re-pair: %+v %v", b.Pair, err)
-		}
 		all, _ := r.ListBlues("red1")
 		for _, x := range all {
-			if x.Name == name && x.Pair != np {
+			if x.Name == name && x.Pair != p {
 				t.Fatalf("list: %+v", x.Pair)
 			}
 		}

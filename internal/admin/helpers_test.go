@@ -404,7 +404,16 @@ func (f *fixture) initRed(adminOverride *signed.PublicKey) {
 }
 
 // pairString makes the pairing string of a new blue.
+// Most tests open portals on ports: the machine is set up with
+// --allow-ports, on a host that confines it.
 func (f *fixture) pairString() (string, ed25519.PublicKey) {
+	f.t.Helper()
+	return f.pairStringWith(true, true)
+}
+
+// pairStringWith is pairString of a machine set up with --allow-ports when
+// allowPorts, and with --allow-unconfined unless hostConfines.
+func (f *fixture) pairStringWith(allowPorts, hostConfines bool) (string, ed25519.PublicKey) {
 	f.t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -417,8 +426,8 @@ func (f *fixture) pairString() (string, ed25519.PublicKey) {
 	fp := make([]byte, 32)
 	rand.Read(fp)
 	p := pairing.Pair{
-		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: f.nextAccount(),
+		Format: pairing.PairFormat, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
+		Authority: testAuthority, Account: f.nextAccount(), AllowPorts: allowPorts, HostConfines: hostConfines,
 	}
 	text, err := p.Encode()
 	if err != nil {
@@ -427,10 +436,46 @@ func (f *fixture) pairString() (string, ed25519.PublicKey) {
 	return text, pub
 }
 
+// machineAdd runs `machine add <name> --gateway r1` with text, a pairing
+// string, on standard input (D-2a).
+func (f *fixture) machineAdd(name, text string) result {
+	f.t.Helper()
+	return f.runIn(text+"\n", "machine", "add", name, "--gateway", "r1")
+}
+
+// mustMachineAdd is machineAdd, which must exit with want.
+func (f *fixture) mustMachineAdd(want int, name, text string) result {
+	f.t.Helper()
+	r := f.machineAdd(name, text)
+	if r.code != want {
+		f.t.Fatalf("machine add: exit %d, want %d\nstdout: %s\nstderr: %s", r.code, want, r.out, r.err)
+	}
+	return r
+}
+
+// issuerAccount runs `machine issuer-account <name>` with line on standard
+// input (D-2a).
+func (f *fixture) issuerAccount(name, line string) result {
+	f.t.Helper()
+	return f.runIn(line+"\n", "machine", "issuer-account", name)
+}
+
+// mustIssuerAccount is issuerAccount, which must exit with want.
+func (f *fixture) mustIssuerAccount(want int, name, line string) result {
+	f.t.Helper()
+	r := f.issuerAccount(name, line)
+	if r.code != want {
+		f.t.Fatalf("machine issuer-account: exit %d, want %d\nstdout: %s\nstderr: %s", r.code, want, r.out, r.err)
+	}
+	return r
+}
+
 func (f *fixture) addBlue(name string) signed.PublicKey {
 	f.t.Helper()
 	text, _ := f.pairString()
-	f.must(0, "machine", "add", name, "--gateway", "r1", "--pair", text)
+	if r := f.machineAdd(name, text); r.code != 0 {
+		f.t.Fatalf("machine add: exit %d\nstdout: %s\nstderr: %s", r.code, r.out, r.err)
+	}
 	p, err := pairing.ParsePair(text)
 	if err != nil {
 		f.t.Fatal(err)

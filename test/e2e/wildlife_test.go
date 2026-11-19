@@ -456,12 +456,20 @@ func TestWildcardAlarmAndCheckEndToEnd(t *testing.T) {
 	}
 	env.Transport = &statusOnly{pushDirect: pushDirect{red: w.red, clock: w.clock}, pusher: &pushDirect{red: pushRed, clock: w.clock}}
 	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
-	pair, err := (&pairing.Pair{Format: pairing.Format, PortalKey: w.keys.Portal.String(), CertificateKey: w.keys.CertificateKeyFingerprint,
-		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1"}).Encode()
+	pair, err := (&pairing.Pair{Format: pairing.PairFormat, PortalKey: w.keys.Portal.String(), CertificateKey: w.keys.CertificateKeyFingerprint,
+		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1", AllowPorts: true, HostConfines: true}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", pair)
+	// The pairing string and the account line come on standard input (phase P, D-2a).
+	{
+		var out bytes.Buffer
+		e := env
+		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(strings.TrimSpace(pair)+"\n"), &out, &out
+		if code := admin.Run(context.Background(), e, []string{"machine", "add", "private", "--gateway", "red1"}); code != 0 {
+			t.Fatalf("portalgun machine add: exit %d:\n%s", code, out.String())
+		}
+	}
 	// check runs once blue's report to red holds a wildcard certificate that
 	// ready accepts.
 	wildCert := w.wildCert

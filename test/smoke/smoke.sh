@@ -227,7 +227,7 @@ PAIR=$("$BIN/portal-blue" setup "$INVITE" --agree-tos --state "$WORK/blue-state"
 ok "portal-blue setup printed a pairing string"
 
 step "machine add"
-portalgun machine add private --gateway red1 --pair "$PAIR" >/dev/null
+printf '%s\n' "$PAIR" | portalgun machine add private --gateway red1 >/dev/null
 ok "portalgun machine add"
 
 step "portal-blue run"

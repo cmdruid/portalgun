@@ -29,7 +29,7 @@
 //
 // Each red has a pending flag. Every method that changes what the file
 // pushed to that red would contain sets it, in the same transaction: adding,
-// removing or re-pairing one of its blue machines, activating a name or
+// removing one of its blue machines, activating a name or
 // removing an active name of one of them, and replacing the red's tunnel key.
 // A newly added red is pending too. Only RecordPush with the outcome
 // OutcomeAccepted clears it.

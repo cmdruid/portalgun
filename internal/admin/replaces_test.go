@@ -206,7 +206,7 @@ func TestLostAnswerIsSentAgain(t *testing.T) {
 	f.tr.inner = loseAnswer{f.red}
 	f.clk.Advance(time.Minute)
 	text, _ := f.pairString()
-	if r := f.run("machine", "add", "b", "--gateway", "r1", "--pair", text); r.code != exitPending || !strings.Contains(r.out, "the gateway could not be reached") {
+	if r := f.machineAdd("b", text); r.code != exitPending || !strings.Contains(r.out, "the gateway could not be reached") {
 		t.Fatalf("the lost push: exit %d\n%s%s", r.code, r.out, r.err)
 	}
 	// Red took it: it holds b, though the admin does not know.

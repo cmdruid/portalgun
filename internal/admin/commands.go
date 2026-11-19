@@ -58,9 +58,16 @@ func (r *runner) regErr(err error) int {
 		return r.fail("the signing key is not the one the registry records")
 	case errors.Is(err, registry.ErrSchema):
 		return r.fail(msgOtherVersion)
+	case errors.Is(err, registry.ErrSocketsOnly):
+		return r.fail(msgSocketsOnly)
 	}
 	return r.fail("the registry failed (storage)")
 }
+
+// msgSocketsOnly is the refusal of a portal that leads to a port on a
+// machine set up without --allow-ports (SPEC §6, "Proposed for phase P",
+// D-6).
+const msgSocketsOnly = "refused: this machine takes sockets only; it was set up without --allow-ports"
 
 // msgOtherVersion is the one refusal of a registry file of another version
 // of portalgun, or of a file that is not a registry.
@@ -180,7 +187,7 @@ func parseGatewayAdd(rest []string) parsed {
 func (r *runner) sayGatewayNext(gateway string) {
 	r.say("The invite is shown by `portalgun gateway show %s`.", gateway)
 	r.say("On the private machine, `portal-blue setup <invite> --agree-tos` prints a pairing string.")
-	r.say("Next: portalgun machine add <machine> --gateway %s --pair <string>", gateway)
+	r.say("Next: portalgun machine add <machine> --gateway %s, with the pairing string on standard input", gateway)
 }
 
 func parseGatewayUpgrade(rest []string) parsed {
@@ -265,13 +272,16 @@ func cmdGatewayRm(r *runner, arg string) int {
 func parseMachineAdd(rest []string) parsed {
 	fs := newFlagSet("machine add")
 	redName := fs.String("gateway", "", "")
-	pairText := fs.String("pair", "", "")
 	pos, ok := parseMixed(fs, rest)
-	if !ok || len(pos) != 1 || *redName == "" || *pairText == "" {
+	if !ok || len(pos) != 1 || *redName == "" {
 		return usageErr("")
 	}
-	name, red, text := pos[0], *redName, *pairText
+	name, red := pos[0], *redName
 	return parsed{act: func(r *runner) int {
+		text, why := r.readPasted(pastedPair)
+		if why != "" {
+			return r.fail(why)
+		}
 		pair, err := pairing.ParsePair(text)
 		switch {
 		case errors.Is(err, pairing.ErrFormat):
@@ -292,9 +302,45 @@ func parseMachineAdd(rest []string) parsed {
 			return r.regErr(err)
 		}
 		r.logAction("machine add " + b.Name + " gateway " + b.Red)
-		r.say("machine %s added to gateway %s", b.Name, b.Red)
+		r.say("machine %s added to gateway %s: %s", b.Name, b.Red, choicesOf(b))
 		return r.signAndPush(b.Red)
 	}}
+}
+
+// The words of a machine's two choices at set-up (SPEC §6, "Proposed for
+// phase P", D-1, D-2): what its portals may lead to, and whether its host
+// was allowed not to confine the network.
+const (
+	wordSocketsOnly = "sockets-only"
+	wordPorts       = "ports"
+	wordUnconfined  = "unconfined"
+)
+
+// choiceWords are the words `machine list` prints for b's choices: ports or
+// sockets-only, then unconfined when b was set up with --allow-unconfined.
+// It is pure.
+func choiceWords(b registry.Blue) []string {
+	out := []string{wordSocketsOnly}
+	if b.Pair.AllowPorts {
+		out[0] = wordPorts
+	}
+	if !b.Pair.HostConfines {
+		out = append(out, wordUnconfined)
+	}
+	return out
+}
+
+// choicesOf says b's two choices in words: what its portals may lead to,
+// and where it runs. It is pure.
+func choicesOf(b registry.Blue) string {
+	s := "its portals lead to sockets only (set up without --allow-ports)"
+	if b.Pair.AllowPorts {
+		s = "its portals may lead to ports (set up with --allow-ports)"
+	}
+	if b.Pair.HostConfines {
+		return s + "; it runs only where its unit confines the network"
+	}
+	return s + "; it runs where its unit does not confine the network (set up with --allow-unconfined)"
 }
 
 func cmdMachineRm(r *runner, arg string) int {
@@ -315,7 +361,7 @@ func cmdMachineRm(r *runner, arg string) int {
 		switch n.Kind {
 		case registry.KindStatic:
 			r.say("remove this record from DNS: %s", caaLine(n.Name, b.Pair))
-		case registry.KindWildcard:
+		case registry.KindWildcard, registry.KindWildPortal:
 			for _, line := range wildcardRecords(n, b) {
 				r.say("remove this record from DNS: %s", line)
 			}
@@ -332,7 +378,8 @@ func cmdMachineList(r *runner) int {
 		return r.regErr(err)
 	}
 	for _, b := range blues {
-		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", b.Name, b.Red, b.Pair.PortalKey, b.Pair.Authority, b.Pair.Account)
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", b.Name, b.Red, b.Pair.PortalKey, b.Pair.Authority, b.Pair.Account,
+			strings.Join(choiceWords(b), "\t"))
 		if b.OwnAuthority() {
 			line += fmt.Sprintf("\twildcard %s %s", b.WildcardAuthority, b.WildcardAccount)
 		}
@@ -341,15 +388,19 @@ func cmdMachineList(r *runner) int {
 	return exitOK
 }
 
-// parseIssuerAccount reads `machine issuer-account <machine> <line>`: the line
-// is the one `portal-blue wildcard-issuer` printed.
+// parseIssuerAccount reads `machine issuer-account <machine>`, with the line
+// `portal-blue wildcard-issuer` printed on standard input (D-2a).
 func parseIssuerAccount(rest []string) parsed {
 	pos, ok := parseMixed(newFlagSet("machine issuer-account"), rest)
-	if !ok || len(pos) != 2 || pos[1] == "" {
+	if !ok || len(pos) != 1 {
 		return usageErr("")
 	}
-	name, text := pos[0], pos[1]
+	name := pos[0]
 	return parsed{act: func(r *runner) int {
+		text, why := r.readPasted(pastedAccount)
+		if why != "" {
+			return r.fail(why)
+		}
 		w, err := pairing.ParseWildcardAccount(text)
 		switch {
 		case errors.Is(err, pairing.ErrFormat):
@@ -372,6 +423,7 @@ func parseIssuerAccount(rest []string) parsed {
 		r.logAction("machine issuer-account " + b.Name)
 		r.say("machine %s: the wildcard is issued by %s under the issuer account %s", b.Name, w.Authority, w.Account)
 		r.say("The wildcard's CAA record names this account. Under it only unlisted portals are allowed (`portalgun open %s <destination>` with no --name); named portals keep the machine's first account.", b.Name)
+		r.say("A wildcard portal of the machine (`portalgun open %s <destination> --open --wildcard <label>`) is issued under this account too.", b.Name)
 		r.say("Next: portalgun machine wildcard %s --label <label>", b.Name)
 		return exitOK
 	}}

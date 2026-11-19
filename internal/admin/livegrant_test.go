@@ -29,29 +29,28 @@ func (f *fixture) addBlueSeeded(name string, seed byte) signed.Signer {
 		fp[i] = seed + 1
 	}
 	p := pairing.Pair{
-		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: f.nextAccount(),
+		Format: pairing.PairFormat, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
+		Authority: testAuthority, Account: f.nextAccount(), AllowPorts: true, HostConfines: true,
 	}
 	text, err := p.Encode()
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.must(0, "machine", "add", name, "--gateway", "r1", "--pair", text)
+	f.mustMachineAdd(0, name, text)
 	return s
 }
 
 // liveShape is a registry in the shape of the machines in use: machine b1
 // with a wildcard under an issuer account of its own, one unlisted key
-// portal on a socket with a route, and two named portals, all active and
-// pushed. It returns the unlisted
-// portal's name.
+// portal on a socket with a route, two named portals, and a wildcard portal
+// on a socket, all active and pushed.
 func liveShape(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.initRed(nil)
 	f.addBlueSeeded("b1", 7)
 	f.rng = newPCG(1)
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	f.publishWildcard("apps", "b1")
 	f.res.caa["apps.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
@@ -59,6 +58,10 @@ func liveShape(t *testing.T) *fixture {
 	f.must(0, "open", "b1", "/run/svc/svc.sock", "--route", "GET,POST:/api/")
 	f.activeName("shop.example.test", "b1")
 	f.activeProtected("notes.example.test", "b1", "8081")
+	f.must(0, "open", "b1", "/run/router/http.sock", "--open", "--wildcard", "sites")
+	f.publishWildcard("sites", "b1")
+	f.res.caa["sites.example.test"] = []CAARecord{secondCAA(wildAcct1, "dns-01")}
+	f.must(0, "verify", "*.sites.example.test")
 	return f
 }
 
@@ -80,13 +83,24 @@ func (f *fixture) pushedPayload(blue string) []byte {
 }
 
 // Proves SPEC §6 ("Proposed for phase N", V-10): the grant of the live
-// shape is written in format 4, in one fixed spelling for the same registry
+// shape is written in format 5, in one fixed spelling for the same registry
 // (testdata/grant-live-shape.golden).
+// Proves SPEC §6 ("Proposed for phase P"): the grant lists the hosts of the
+// machine's two accounts, ascending (D-12.4), and its wildcard portal as a
+// wildcard entry issued under the machine's wildcard account (P-C4, P-C9).
 func TestGrantOfTheLiveShape(t *testing.T) {
 	f := liveShape(t)
 	got := f.pushedPayload("b1")
-	if !strings.HasPrefix(string(got), `{"format":4,"portal":"b1",`) {
-		t.Fatalf("not format 4: %s", got)
+	if !strings.HasPrefix(string(got), `{"format":5,"portal":"b1",`) {
+		t.Fatalf("not format 5: %s", got)
+	}
+	for _, want := range []string{
+		`"authorities":["ca.example.test","ca2.example.test"]`,
+		`{"kind":"wildcard","name":"sites.example.test","access":"open","socket":"/run/router/http.sock","issuer":"` + wildAcct1 + `"}`,
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("the grant does not hold %s:\n%s", want, got)
+		}
 	}
 	path := filepath.Join("testdata", "grant-live-shape.golden")
 	if os.Getenv("PORTALGUN_WRITE_GOLDEN") == "1" {

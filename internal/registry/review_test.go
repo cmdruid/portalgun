@@ -105,18 +105,9 @@ func TestSharedCertificateKeyOrAccount(t *testing.T) {
 		if err := r.AddBlueAt("blue3", "red2", p, 1); !errors.Is(err, ErrExists) {
 			t.Errorf("add, %s: %v", row.proof, err)
 		}
-		if err := r.RePair("blue2", p, 2); !errors.Is(err, ErrExists) {
-			t.Errorf("re-pair, %s: %v", row.proof, err)
-		}
 	}
 	if b, _ := r.GetBlue("blue2"); b.Pair.CertificateKey != second.CertificateKey || b.Pair.Account != second.Account {
-		t.Fatal("a refused re-pair changed the machine")
-	}
-	// Proves SPEC §4: re-pairing a machine with its own certificate key and account is allowed.
-	own := newPair(t)
-	own.CertificateKey, own.Account = second.CertificateKey, second.Account
-	if err := r.RePair("blue2", own, 3); err != nil {
-		t.Fatal(err)
+		t.Fatal("a refused add changed another machine")
 	}
 }
 

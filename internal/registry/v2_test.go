@@ -134,7 +134,7 @@ func TestIssuedOrderPruneAndDuplicates(t *testing.T) {
 }
 
 func TestIssuedAndReportsGoWithTheirOwners(t *testing.T) {
-	// Proves SPEC §9: what is held for a blue goes when the machine is removed or paired again, and for a red when it is removed.
+	// Proves SPEC §9: what is held for a blue goes when the machine is removed, and for a red when it is removed.
 	r := newReg(t)
 	addRed(t, r, "red1", "example.test")
 	addBlue(t, r, "blue1", "red1")
@@ -172,20 +172,14 @@ func TestIssuedAndReportsGoWithTheirOwners(t *testing.T) {
 		return len(g), rep, mem
 	}
 	fill()
-	if err := r.RePair("blue1", newPair(t), 200); err != nil {
+	if err := r.RemoveBlue("blue2", 300); err != nil {
 		t.Fatal(err)
 	}
-	if n, rep, mem := has("blue1"); n != 0 || rep || mem {
-		t.Fatalf("re-paired blue keeps: %d %v %v", n, rep, mem)
-	}
-	if n, rep, mem := has("blue2"); n != 1 || !rep || !mem {
+	if n, rep, mem := has("blue1"); n != 1 || !rep || !mem {
 		t.Fatalf("other blue lost: %d %v %v", n, rep, mem)
 	}
 	if s, _ := r.IssuedStatements("red1"); len(s) != 1 {
-		t.Fatal("statement lost by re-pair")
-	}
-	if err := r.RemoveBlue("blue2", 300); err != nil {
-		t.Fatal(err)
+		t.Fatal("statement lost by a machine's removal")
 	}
 	if err := r.RemoveBlue("blue1", 300); err != nil {
 		t.Fatal(err)

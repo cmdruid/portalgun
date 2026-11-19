@@ -27,10 +27,10 @@ Set\-up, once:
 .B gateway show \fIgateway\fB
 .B gateway list
 .B gateway rm \fIgateway\fB
-.B machine add \fImachine\fB \-\-gateway \fIgateway\fB \-\-pair \fIstring\fB
+.B machine add \fImachine\fB \-\-gateway \fIgateway\fB   (the pairing string on standard input)
 .B machine list
 .B machine rm \fImachine\fB
-.B machine issuer\-account \fImachine line\fB
+.B machine issuer\-account \fImachine\fB   (the account line on standard input)
 .B machine wildcard \fImachine\fB \-\-label \fIlabel\fB
 .fi
 .PP
@@ -40,6 +40,7 @@ Every day:
 .B open \fImachine\fB \fIsocket\-path\fB|\fIport\fB [\-\-open | \-\-restricted]
 .B "         [\-\-name \fIlabel\fB[.\fIwildcard\-label\fB]]"
 .B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB] [\-\-max\-body \fIbytes\fB]"
+.B open \fImachine\fB \fIsocket\-path\fB|\fIport\fB \-\-open \-\-wildcard \fIlabel\fB
 .B set \fIportal\fB [\-\-to \fIsocket\-path\fB|\fIport\fB]
 .B "         [\-\-route \fIMETHOD\fB[,\fIMETHOD\fB...]:\fIpath\fB | \-\-no\-route]"
 .B "         [\-\-max\-body \fIbytes\fB]"
@@ -273,17 +274,34 @@ Removes a gateway.
 It refuses while machines are still recorded under it.
 .SS Machines
 .TP
-.B machine add \fImachine\fB \-\-gateway \fIgateway\fB \-\-pair \fIstring
+.B machine add \fImachine\fB \-\-gateway \fIgateway
 Adds a private machine under a gateway, from the pairing string that
 .B "portal\-blue setup"
 printed, and pushes.
-It refuses a pairing string in a format it does not read, one with a bad
-field, and a name that already exists.
+The pairing string is read from standard input, never from the command line,
+so that the shell never runs first on text another machine wrote: exactly one
+line, at most 2,048 bytes, with at most one line ending; anything after it is
+refused, and so is no line at all.
+Pipe it or redirect it
+.RB ( "portalgun machine add jail \-\-gateway edge < pair.txt" );
+from a terminal, the command asks for it and does not show it.
+An argument in its place, or
+.BR \-\-pair ,
+is a usage error.
+It refuses a pairing string in a format it does not read (the format of this
+version is 2), one with a bad field, and a name that already exists.
+It prints the machine's two choices at set\-up, which the pairing string
+carries: whether its portals lead to sockets only (the default) or may lead
+to ports
+.RB ( "portal\-blue setup \-\-allow\-ports" ),
+and whether it runs only where its unit confines the network (the default)
+or also where it does not
+.RB ( "\-\-allow\-unconfined" ).
 .TP
 .B machine rm \fImachine
 Removes the machine and its portals.
 For each active named portal it prints the CAA record to remove from DNS, and
-for an active wildcard its three records,
+for an active wildcard or wildcard portal its three records,
 says a new backup of the admin directory is due, and pushes.
 On standard error it says what outlives the machine: certificates already
 issued for its names stay valid until they expire, up to 90 days, and
@@ -292,22 +310,35 @@ held are held back, so that no other machine may be given them.
 .TP
 .B machine list
 Prints one line for each machine, the fields separated by tabs: its name,
-gateway, key, certificate authority and account address.
+gateway, key, certificate authority and account address, then
+.B sockets\-only
+or
+.B ports
+(whether it was set up with
+.BR \-\-allow\-ports ),
+then
+.B unconfined
+when it was set up with
+.BR \-\-allow\-unconfined .
 A machine whose wildcard has an issuer of its own has a last field, the
 word
 .B wildcard
 and that issuer and account address (the issuer account).
 .TP
-.B machine issuer\-account \fImachine line
+.B machine issuer\-account \fImachine
 Records that the machine's wildcard is issued by a second certificate
 authority under a second account, the issuer account, from the line
 .B "portal\-blue wildcard\-issuer"
-printed, given as one argument.
+printed, read from standard input as
+.B machine add
+reads the pairing string (one line; an argument in its place is a usage
+error).
 It refuses a line that is not read, one whose key is not the machine's, an
 account address that is any machine's account already (first or issuer's),
-and any change while the machine holds a wildcard: remove the wildcard
-first, set the account, then add the wildcard, so that its CAA record names
+and any change while the machine holds a wildcard or a wildcard portal: remove
+it first, set the account, then add it again, so that its CAA record names
 the account from the start.
+A wildcard portal of the machine is issued under the issuer account too.
 Giving the same line again changes nothing.
 From then on the wildcard's CAA record, as
 .B machine wildcard
@@ -442,6 +473,56 @@ prints for a portal under a wildcard.
 See
 .BR "Unlisted portals" .
 .IP
+With
+.BI \-\-wildcard " label"
+it makes a wildcard portal,
+.IR *.label.zone :
+every name one label under
+.I label.zone
+leads to the one destination, and the name asked is passed on to the service
+(as the TLS server name and the
+.B Host
+header), so that the service routes by it.
+.I label.zone
+itself and names deeper than one label are nobody's.
+A wildcard portal is open, so
+.B \-\-open
+is needed; with
+.B \-\-restricted
+or without
+.BR \-\-open ,
+with
+.B \-\-route
+or
+.BR \-\-max\-body ,
+and with
+.BR \-\-name ,
+it is a usage error.
+The label is a label of its own: not reserved, not the machine wildcard's
+label nor another wildcard portal's, and not the label of a named portal,
+whichever came first; a machine may hold several wildcard portals beside its
+wildcard, and each counts as one of its names.
+It is recorded as pending, and the three records of a wildcard (see
+.BR "machine wildcard" )
+are printed to add; the CAA record at
+.I label.zone
+names the account the certificate is issued under, the issuer account after
+.BR "machine issuer\-account" ,
+else the machine's first, with the DNS challenge.
+The last line is the command
+.B verify
+to run, with the name quoted.
+Its keys and links are none: a key or a link for it is refused, as for any
+open portal.
+.IP
+A machine set up without
+.B \-\-allow\-ports
+takes sockets only: a portal of it that leads to a port is refused with
+.BR "refused: this machine takes sockets only; it was set up without \-\-allow\-ports" ,
+and so is
+.B set \-\-to
+a port.
+.IP
 For a restricted portal the last lines name the next steps, on this host,
 once the portal is active:
 .BR "portalgun key add" ,
@@ -460,6 +541,12 @@ The portal is named as for
 .BR close ,
 never by the start of its name; a machine's wildcard has no destination and
 is refused.
+A wildcard portal changes its destination only:
+.BR \-\-route ,
+.B \-\-no\-route
+and
+.B \-\-max\-body
+are refused on it, and it stays open.
 At least one option is given.
 .B \-\-to
 takes a destination as
@@ -479,7 +566,8 @@ alone changes the largest body of the route the portal has, and is refused
 on a portal with none.
 A new destination is judged as
 .B open
-judges one: an open portal and a restricted one of a machine never share it.
+judges one: an open portal and a restricted one of a machine never share it,
+and a port is refused on a machine that takes sockets only.
 Values equal to those held print
 .BI "portal " name " unchanged"
 and nothing is recorded or pushed.
@@ -525,6 +613,8 @@ holds the label back as a named portal is held back: it can be added again
 only to the machine that held it, until
 .B release
 frees it.
+Closing a wildcard portal, named the same way or by its destination, does
+the same; there is nothing under it to remove.
 .TP
 .B release \fIname\fR [\fB\-\-accept\-old\-certificates\fR]
 Ends the hold\-back on a name that
@@ -545,7 +635,7 @@ So
 first looks up, through the resolver of
 .B verify
 and with the same vouching, the CAA records an authority would read: from
-the name, or for a wildcard from
+the name, or for a wildcard or a wildcard portal from
 .IR label.zone ,
 label by label up to and including the zone's apex, the first set that is
 not empty.
@@ -577,16 +667,21 @@ authorities could have issued until eight hours after the lookup (how old a
 CAA lookup an authority may rely on) has run out, by this host's clock.
 Every holding of the name counts up to then, not only up to its own close,
 since its CAA record may have stayed published.
-Each holding is classed by the authority and account its record named: at
+Each holding is classed by the authority and account its CAA record named,
+which the registry stored with the holding when it began, so that a machine
+removed or added again since leaves them known: at
 once for Let's Encrypt's staging directory, and 90 days and eight hours for
 Let's Encrypt, only when the authority is
 .B letsencrypt.org
-and the account is on that directory's host; for any other authority, a
-mismatch, or an authority no longer known (the machine is gone), the cap of
+and the account is on that directory's host; for any other authority, or a
+mismatch, the cap of
 the Baseline Requirements on the date of issue (398 days before
 2026\-03\-15, 200 days from then, 100 days from 2027\-03\-15, 47 days from
 2029\-03\-15) and 48 hours more.
-For a wildcard, both of the machine's accounts count while it exists.
+For a wildcard or a wildcard portal, both of the machine's accounts count as
+well while the machine exists and was added no later than the holding began;
+otherwise an unknown account counts, by the cap of the Baseline
+Requirements.
 A release while this host's clock is before the name's last holding is
 refused.
 It prints
@@ -604,7 +699,8 @@ free from, unless the flag is given.
 A name that is registered is refused: close it first.
 Release signs and pushes nothing.
 Until the name is free,
-.B open \-\-name
+.BR "open \-\-name" ,
+.B open \-\-wildcard
 and
 .B machine wildcard
 refuse it to any other machine; from then they accept it for any machine and
@@ -620,7 +716,7 @@ the name, its machine, the destination as one token
 .RB ( port:\fIN\fR ,
 a socket's whole path, or
 .B wildcard
-for a wildcard), the access
+for a machine's wildcard), the access
 .RB ( open
 or
 .BR restricted ),
@@ -636,6 +732,12 @@ for an unlisted portal, and then
 and
 .BI "links " l\fR,
 how many keys and links the registry holds for it.
+A wildcard portal is listed by its
+.BI *. label . zone
+name, with its destination,
+.BR open ,
+no route and no counts:
+.BR "*.sites.example.test jail /run/router/http.sock open \- \- active \- keys 0 links 0" .
 With
 .BR \-\-held ,
 it prints instead one line for each held\-back name, by name: the name, the
@@ -676,6 +778,7 @@ address record answering for it does not count as; and the CAA records at
 .I label.zone
 are exactly the one printed.
 When all pass, the wildcard and every portal under it become active.
+A wildcard portal is verified in the same way, by the same three checks.
 A portal under a wildcard is not verified on its own.
 .SS Open and restricted portals
 A portal is open or restricted, which says what the machine checks before a
@@ -1144,7 +1247,10 @@ are typed on standard input.
 Otherwise it signs and sends nothing and exits with status 1.
 .SS Formats
 Every grant, tunnel statement, pushed file and report is written in format
-4, and each program reads format 4 alone; the registry is of schema 13.
+5, and each program reads format 5 alone; the registry is of schema 14, and
+a pairing string of format 2 is the only one read.
+A grant lists the hosts of the machine's accounts with their certificate
+authorities, at most two, which the gateway will relay the machine to.
 A program of another version refuses what this one writes, and this one
 refuses what another one wrote: nothing is translated, and a registry of
 another schema, or a file that is not a registry, is refused in one line; its
@@ -1191,6 +1297,12 @@ once one was tried, the words separated by
 for a restricted portal that leads to a port, the line that any local account
 on that machine can reach the port directly, without a key or a link, and can
 take the port while the service is down;
+a wildcard portal as
+.BI "serves *." label . zone ": open, socket " path ", path " word\fR;
+the machine's two choices at set\-up as the registry holds them (sockets only
+or ports, and whether it runs only where its unit confines the network), and,
+with a report, whether the report says its unit confines the network, with a
+line that says so plainly when the registry and the report disagree;
 how many keys, links and sessions each portal has.
 The gateway's own words are marked as its word.
 It exits with status 1 if a gateway cannot be read back.
@@ -1214,9 +1326,11 @@ disconnected for more than three days, a grant that the gateway left out of
 its last push, certificates with less than two days left or that failed three
 attempts in a row, an active portal whose machine reports no certificate for it
 an hour after it became active, a machine that reports serving a name the
-registry gives to another machine, and the DNS records of the zone (its name
+registry gives to another machine, a machine whose report says its unit does
+not confine the network (until it is set up again) or that disagrees with
+how it was set up, and the DNS records of the zone (its name
 servers, its DS records and its CAA records) and of each active portal.
-For an active wildcard these are the CAA records at its label and the
+For an active wildcard or wildcard portal these are the CAA records at its label and the
 delegation of its challenge name, whose name servers must be exactly
 .BR tunnel.\fIzone\fB ,
 each reported on its own line.

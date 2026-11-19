@@ -118,6 +118,7 @@ func parseOpen(rest []string) parsed {
 	fs.Var(&routes, "route", "")
 	name := fs.String("name", "", "")
 	maxBody := fs.String("max-body", "", "")
+	wildcard := fs.String("wildcard", "", "")
 	pos, ok := parseMixed(fs, rest)
 	if !ok || len(pos) != 2 {
 		return usageErr("")
@@ -128,6 +129,14 @@ func parseOpen(rest []string) parsed {
 	port, socket, why := parseDest(pos[1])
 	if why != "" {
 		return usageErr(why)
+	}
+	if given["wildcard"] {
+		if why := wildPortalUsage(*open, *restricted, given, *wildcard); why != "" {
+			return usageErr(why)
+		}
+		o := registry.NameOptions{Access: grant.AccessOpen, Port: port, Socket: socket}
+		label := *wildcard
+		return parsed{act: func(r *runner) int { return r.openWildPortal(machine, label, o) }}
 	}
 	switch {
 	case *open && *restricted:
@@ -171,6 +180,68 @@ func parseOpen(rest []string) parsed {
 		return parsed{act: func(r *runner) int { return r.addUnlisted(machine, o) }}
 	}
 	return parsed{act: func(r *runner) int { return r.openNamed(label, wildLabel, machine, o) }}
+}
+
+// The usage texts of a wildcard portal (SPEC §6, "Proposed for phase P",
+// P-C1, P-C14, with the owner's spelling --wildcard <label>).
+const (
+	msgWildOpen  = "a wildcard portal is open: give --open with --wildcard <label>"
+	msgWildRoute = "--route does not go with a wildcard portal"
+	msgWildName  = "--wildcard and --name go apart: a wildcard portal is named by its label"
+	msgWildLabel = "--wildcard is one label, lower case, and never holds the zone"
+)
+
+// wildPortalUsage judges the flags of `open --wildcard <label>` (P-C1): the
+// portal is open, so --open is needed and --restricted refused; it has no
+// route, so --route and --max-body are refused; --name goes apart; the label
+// is one label of a name. It returns the fixed usage text, or "". It is
+// pure.
+func wildPortalUsage(open, restricted bool, given map[string]bool, label string) string {
+	switch {
+	case !open || restricted:
+		return msgWildOpen
+	case given["route"] || given["max-body"]:
+		return msgWildRoute
+	case given["name"]:
+		return msgWildName
+	case !names.ValidLabel(label):
+		return msgWildLabel
+	}
+	return ""
+}
+
+// openWildPortal is `open <machine> <destination> --open --wildcard
+// <label>` (P-C1, P-C2): the wildcard portal "*.<label>.<zone>", the zone
+// that of the machine's gateway, registered pending; it prints the three
+// records of a wildcard, which name the account the wildcard's certificate is
+// issued under (P-C9), what open says of an open portal and its destination,
+// and the next step.
+func (r *runner) openWildPortal(machine, label string, o registry.NameOptions) int {
+	b, err := r.reg.GetBlue(machine)
+	if err != nil {
+		return r.regErr(err)
+	}
+	red, err := r.reg.GetRed(b.Red)
+	if err != nil {
+		return r.regErr(err)
+	}
+	name := "*." + label + "." + red.Zone
+	if err := r.reg.AddWildcardPortal(name, b.Name, o, r.now()); err != nil {
+		return r.regErr(err)
+	}
+	n, err := r.reg.GetName(name)
+	if err != nil {
+		return r.regErr(err)
+	}
+	r.logAction("open " + n.Name + " on " + b.Name)
+	r.say("Add these three records:")
+	for _, line := range wildcardRecords(n, b) {
+		r.say("%s", line)
+	}
+	r.say("The wildcard portal is pending until `portalgun verify` finds them. Once it is active, every name one label under %s leads to its destination, with the name asked passed on.", strings.TrimPrefix(n.Name, "*."))
+	r.accessNote(n)
+	r.say("Next: portalgun verify '%s'", n.Name)
+	return exitOK
 }
 
 // openNamed is `open --name`: the name is <label>.<zone>, or
@@ -375,7 +446,7 @@ func cmdVerify(r *runner, arg string) int {
 		return r.fail(msgUnderWildcard)
 	}
 	check := r.checkStatic
-	if n.Kind == registry.KindWildcard {
+	if n.Kind == registry.KindWildcard || n.Kind == registry.KindWildPortal {
 		check = r.checkWildcard
 	}
 	if why := check(n, b, red); why != "" {
@@ -427,8 +498,10 @@ func cmdClose(r *runner, arg string) int {
 	}
 	r.say("portal %s closed", n.Name)
 	switch n.Kind {
-	case registry.KindWildcard:
-		r.say("%d portals under it are gone with it", len(under))
+	case registry.KindWildcard, registry.KindWildPortal:
+		if n.Kind == registry.KindWildcard {
+			r.say("%d portals under it are gone with it", len(under))
+		}
 		for _, line := range wildcardRecords(n, b) {
 			r.say("remove this record from DNS: %s", line)
 		}
