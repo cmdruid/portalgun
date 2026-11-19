@@ -29,7 +29,9 @@ so that the certificate library cannot open a listener of its own there;
 without that port blue does not run.
 For each portal the admin has opened on this machine it ends TLS, keeps the
 portal's certificate, applies the portal's access and forwards the request,
-by plain HTTP, to a port on 127.0.0.1.
+by plain HTTP, to a Unix socket on this machine; by default blue forwards
+to sockets alone, and to a port on 127.0.0.1 only when it was set up with
+.BR \-\-allow\-ports .
 The service sees the public host name in
 .BR Host .
 .PP
@@ -733,6 +735,7 @@ for the last walk and the last connection:
 .BR "not reachable" ,
 .BR "symbolic link" ,
 .BR "not a directory" ,
+.BR "directory replaced" ,
 .BR "blue's own directory" ,
 .BR "not a socket" ,
 .BR "owned by root" ,
@@ -868,7 +871,8 @@ address the command prints first; without it the command refuses and
 makes nothing.
 The account has a key of its own, kept beside the first.
 Give the line it prints to the admin, who records it on the admin host with
-.B "portalgun machine issuer\-account \fImachine\fB \fIline"
+.B "portalgun machine issuer\-account \fImachine"
+with the line on its standard input,
 and publishes the wildcard's CAA record for the second account.
 Then restart the service, so that it loads the second account.
 .PP

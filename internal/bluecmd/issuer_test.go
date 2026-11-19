@@ -56,7 +56,7 @@ func TestWildcardAuthorityPrintsAccountLine(t *testing.T) {
 	if line.PortalKey != pair.PortalKey || line.Authority != "ca2.example.test" || line.Account == pair.Account {
 		t.Fatalf("line %+v, pair %+v", line, pair)
 	}
-	if !strings.Contains(r.stderr, wildcardTermsLine) || !strings.Contains(r.stderr, "portalgun machine issuer-account") || !strings.Contains(r.stderr, "restart the service") {
+	if !strings.Contains(r.stderr, wildcardTermsLine) || !strings.Contains(r.stderr, "portalgun machine issuer-account <machine>   (the line on standard input)") || !strings.Contains(r.stderr, "restart the service") {
 		t.Fatalf("stderr %q", r.stderr)
 	}
 	for f, data := range firstFiles {

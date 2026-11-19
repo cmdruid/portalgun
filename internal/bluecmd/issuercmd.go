@@ -15,7 +15,7 @@ const (
 	wildcardStagingRefused = "the second authority is for a production certificate; --staging is refused here, and the names other than the wildcard keep the authority chosen at setup"
 	wildcardTermsLine      = "the second authority's terms of service: "
 	wildcardNoTerms        = "the second authority's directory gives no terms of service address that can be shown"
-	wildcardNextAdmin      = "on the admin host, give the line above to: portalgun machine issuer-account <machine> <line>"
+	wildcardNextAdmin      = "on the admin host, give the line above to: portalgun machine issuer-account <machine>   (the line on standard input)"
 	wildcardNextRestart    = "then restart the service (systemctl restart portal-blue) so that it loads the second account"
 )
 
