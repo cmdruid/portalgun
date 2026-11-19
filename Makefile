@@ -52,7 +52,9 @@ browsers: tools
 # systemd-analyze verify complains when an ExecStart program is missing, and
 # here the installed paths do not exist. So the units are copied to a
 # temporary directory with each ExecStart pointed at /bin/true, and the copies
-# are verified; everything else in them is checked as written.
+# are verified; everything else in them is checked as written. A unit's
+# drop-in directory (deploy/<unit>.d/) is copied beside it, where verify
+# reads it.
 units:
 	@if ! command -v systemd-analyze >/dev/null 2>&1; then \
 	  echo "units: systemd-analyze is not installed; unit files not verified"; exit 0; fi; \
@@ -60,6 +62,7 @@ units:
 	for f in deploy/*.service deploy/*.timer; do \
 	  sed 's|^ExecStart=.*|ExecStart=/bin/true|' "$$f" >"$$tmp/$$(basename $$f)"; \
 	done; \
+	for d in deploy/*.service.d; do [ -d "$$d" ] && cp -R "$$d" "$$tmp/"; done; \
 	cd "$$tmp" && systemd-analyze verify ./*.service ./*.timer && echo "units: ok"
 
 # The manual pages must format with no warning at all. Where groff is not
