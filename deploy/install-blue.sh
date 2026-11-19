@@ -52,6 +52,27 @@ plaindir() {
 	esac
 }
 
+# rootparents refuses a socket directory one of whose parents, up to /, is
+# not root's or is writable by group or others. The bind follows the path
+# again at each start of blue: the owner of a parent could put a link, to
+# /run/dbus say, in the directory's place. The directory itself is its
+# service's (the socket walk judges it at each connection).
+rootparents() {
+	p=${1%/*}
+	while :; do
+		[ -n "$p" ] || p=/
+		# %u the owner, %A the mode as ls shows it: the 6th character is
+		# the group's write, the 9th the others'.
+		st=$(stat -c '%u %A' -- "$p") || die "refused: a parent of the socket directory $1 cannot be read"
+		case $st in
+		"0 "?????[!w]??[!w]*) ;;
+		*) die "refused: a parent of the socket directory $1 is not root's, or is writable by group or others; its owner could put a link in the directory's place" ;;
+		esac
+		[ "$p" != / ] || break
+		p=${p%/*}
+	done
+}
+
 [ "$(id -u)" -eq 0 ] || die "run this as root"
 command -v systemctl >/dev/null 2>&1 || die "systemctl is not here; this needs systemd"
 
@@ -163,6 +184,7 @@ if [ "$DIRCOUNT" -gt 0 ]; then
 		plaindir "$d"
 		[ -d "$d" ] || die "refused: $d is not a directory"
 		[ "$(readlink -f "$d")" = "$d" ] || die "refused: $d is reached through a symbolic link; name the directory itself"
+		rootparents "$d"
 		case $d in
 		/ | /run | /run/dbus | /run/dbus/* | /run/user | /run/user/* | /run/systemd | /run/systemd/* | \
 			/home | /home/* | /root | /root/* | /tmp | /tmp/* | /var/tmp | /var/tmp/* | \

@@ -287,7 +287,13 @@ The socket lives in a directory of its service's own, for example
   leads to it (`blue's own directory`);
 - not in a directory under `/run` that is not bound: blue's `/run` is empty
   (`missing`). `install-blue.sh` refuses `/run` itself, `/run/dbus`,
-  `/run/systemd` and `/run/user`.
+  `/run/systemd` and `/run/user`;
+- not in a directory any of whose parents, up to `/`, is not root's or is
+  writable by group or others: the bind follows the path again at each
+  start of blue, through whatever is there then, so the owner of a parent
+  could put a link to `/run/dbus` in the directory's place. `install-blue.sh`
+  refuses such a directory; one written into the drop-in by hand is not
+  checked.
 
 A socket outside `/run`, for example under `/var/lib/<svc>`, is in sight
 without a drop-in, read-only, which does not keep blue from connecting.

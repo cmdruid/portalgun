@@ -84,6 +84,25 @@ func TestInstallBlueRefusesSocketDirNames(t *testing.T) {
 	}
 }
 
+// Proves SPEC §9 ("Proposed for phase P"): install-blue.sh refuses a socket directory one of whose parents is not root's or is writable by group or others, before it writes anything: its owner could later put a link there that the bind would follow at blue's next start (D-9; stage (ii) review, finding 6).
+func TestInstallBlueRefusesAParentNotRoots(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("run as root: a directory made here is root's")
+	}
+	dir := filepath.Join(t.TempDir(), "svc")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stderr, ok, writes := installBlue(t, "--socket-dir", dir)
+	if ok || writes != "" {
+		t.Fatalf("not refused, or wrote: %v %q\n%s", ok, writes, stderr)
+	}
+	want := "install-blue: refused: a parent of the socket directory " + dir + " is not root's, or is writable by group or others; its owner could put a link in the directory's place\n"
+	if stderr != want {
+		t.Fatalf("%q, want %q", stderr, want)
+	}
+}
+
 // Proves SPEC §9 ("Proposed for phase P"): install-blue.sh takes a plain socket directory whose parents are root's and closed to group and others, and goes on to install (D-9).
 func TestInstallBlueTakesAPlainDirectory(t *testing.T) {
 	for _, d := range []string{"/usr/share", "/usr/lib"} {
