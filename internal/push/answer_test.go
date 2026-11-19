@@ -124,7 +124,7 @@ func TestNewAnswerReasons(t *testing.T) {
 		{"too large", oversize, ReasonSize},
 		{"not in the one spelling", []byte(`{}`), ReasonSpelling},
 		{"empty", nil, ReasonSpelling},
-		{"another format", bytes.Replace(w.file(good, g1), []byte(`{"format":4`), []byte(`{"format":5`), 1), ReasonFormat},
+		{"another format", bytes.Replace(w.file(good, g1), []byte(`{"format":5`), []byte(`{"format":4`), 1), ReasonFormat},
 		{"statement of another admin", w.file(w.statement(w.other, w.redPub), g1), ReasonStatement},
 		{"statement for another key", w.file(w.statement(w.admin, newPortalKey(t)), g1), ReasonStatement},
 	}
@@ -173,34 +173,39 @@ func TestNewAnswerReasons(t *testing.T) {
 	}
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): red reads format 4 alone; a file of format 4 holding a grant of format 4 is
-// accepted with nothing left out; a grant of format 2, 3 or 5 in it is left out
-// for its form, and a file of format 2, 3 or 5 is refused whole.
-func TestAnswerReadsFormat4(t *testing.T) {
+// Proves SPEC §6 ("Proposed for phase P"): red reads format 5 alone; a file of format 5 holding a grant of format 5 is
+// accepted with nothing left out; a grant of format 3, 4 or 6 in it is left out
+// for its form, and a file of format 1, 2, 3, 4 or 6 is refused whole.
+func TestAnswerReadsFormat5(t *testing.T) {
 	w := newWorld(t)
 	good := w.statement(w.admin, w.redPub)
 	as := func(f string) func([]byte) []byte {
-		return func(p []byte) []byte { return bytes.Replace(p, []byte(`{"format":4,`), []byte(`{"format":`+f+`,`), 1) }
+		return func(p []byte) []byte { return bytes.Replace(p, []byte(`{"format":5,`), []byte(`{"format":`+f+`,`), 1) }
 	}
-	g3 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "a.example.test", func(p []byte) []byte { return p })
-	g2 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "b.example.test", as("2"))
-	g4 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "c.example.test", as("3"))
-	for _, c := range []struct {
+	g5 := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, "a.example.test", func(p []byte) []byte { return p })
+	cases := []struct {
 		what string
 		file []byte
 		want []LeftOut
 	}{
-		{"format-4 grant", w.file(good, g3), []LeftOut{}},
-		{"format-2 grant", w.file(good, g3, g2), []LeftOut{{1, GrantForm}}},
-		{"format-3 grant", w.file(good, g3, g4), []LeftOut{{1, GrantForm}}},
-	} {
+		{"format-5 grant", w.file(good, g5), []LeftOut{}},
+	}
+	for i, f := range []string{"3", "4", "6"} {
+		g := w.grantEdit(w.admin, newPortalKey(t), tunnelHost, string(rune('b'+i))+".example.test", as(f))
+		cases = append(cases, struct {
+			what string
+			file []byte
+			want []LeftOut
+		}{"format-" + f + " grant", w.file(good, g5, g), []LeftOut{{1, GrantForm}}})
+	}
+	for _, c := range cases {
 		a := w.answer(c.file)
 		if a.Result != Accepted || len(a.LeftOut) != len(c.want) || (len(c.want) > 0 && a.LeftOut[0] != c.want[0]) {
 			t.Errorf("%s: %+v; want accepted, left out %v", c.what, a, c.want)
 		}
 	}
-	for _, f := range []string{"1", "2", "3", "5"} {
-		a := w.answer(as(f)(w.file(good, g3)))
+	for _, f := range []string{"1", "2", "3", "4", "6"} {
+		a := w.answer(as(f)(w.file(good, g5)))
 		if a.Result != Refused || a.Reason != ReasonFormat {
 			t.Errorf("file of format %s: %+v; want refused for its format", f, a)
 		}

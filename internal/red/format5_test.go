@@ -50,7 +50,7 @@ func reportOfFormat(t *testing.T, p *testPortal, format string, when int64) []by
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload = bytes.Replace(payload, []byte(`{"format":4,`), []byte(`{"format":`+format+`,`), 1)
+	payload = bytes.Replace(payload, []byte(`{"format":5,`), []byte(`{"format":`+format+`,`), 1)
 	s, err := signed.Ed25519Signer(p.key)
 	if err != nil {
 		t.Fatal(err)
@@ -62,12 +62,12 @@ func reportOfFormat(t *testing.T, p *testPortal, format string, when int64) []by
 	return env
 }
 
-// Proves SPEC §6 ("Proposed for phase N"): red reads a pushed file of
-// format 4, answers that it reads [4], leaves nothing out, relays the grant
-// to its machine byte for byte, and relays the machine's format-4 report in
-// its status byte for byte; a report of format 1, 2, 3 or 5 is refused and the
+// Proves SPEC §6 ("Proposed for phase P"): red reads a pushed file of
+// format 5, answers that it reads [5], leaves nothing out, relays the grant
+// to its machine byte for byte, and relays the machine's format-5 report in
+// its status byte for byte; a report of format 2, 3, 4 or 6 is refused and the
 // last good one kept.
-func TestFormat4Relayed(t *testing.T) {
+func TestFormat5Relayed(t *testing.T) {
 	h, clk := statusHost(t)
 	h.run()
 	a := newPortal(t, "alpha")
@@ -83,14 +83,14 @@ func TestFormat4Relayed(t *testing.T) {
 	if m := bl.next(t); m.Type != tunnel.TypeGrant || !bytes.Equal(m.Envelope, g) {
 		t.Fatal("the machine was not sent its grant byte for byte")
 	}
-	good := reportOfFormat(t, a, "4", 100)
+	good := reportOfFormat(t, a, "5", 100)
 	sendEnv(t, bl, good)
-	e := h.waitEntry(a, "the format-4 report", func(e push.PortalStatus) bool { return len(e.Report) > 0 })
+	e := h.waitEntry(a, "the format-5 report", func(e push.PortalStatus) bool { return len(e.Report) > 0 })
 	if !bytes.Equal(e.Report, good) {
-		t.Fatal("the format-4 report was not relayed byte for byte")
+		t.Fatal("the format-5 report was not relayed byte for byte")
 	}
 	clk.Advance(time.Second) // past the second after the good one
-	for i, f := range []string{"1", "2", "3", "5"} {
+	for i, f := range []string{"2", "3", "4", "6"} {
 		// Each closes its tunnel (SPEC §8): the next comes on a new one.
 		if i > 0 {
 			if bl, err = h.dialBlue(a, nil); err != nil {
