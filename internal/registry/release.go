@@ -23,6 +23,14 @@ const CAAReuse = 8 * 3600
 
 const day = 86400
 
+// notBeforeSlack is added to the Baseline Requirements' bound, in seconds:
+// 48 hours. The Baseline Requirements' certificate profile is recalled to
+// allow a notBefore "within 48 hours of the certificate signing operation",
+// so a certificate signed at t could run until t + 48 hours + the cap. That
+// recollection was not checked against the text here: this is a margin in
+// the conservative direction, not a cited rule.
+const notBeforeSlack = 48 * 3600
+
 // letsEncryptMaxLifetime is the longest certificate Let's Encrypt
 // production issues on any profile it offers, in seconds: 90 days.
 const letsEncryptMaxLifetime = 90 * day
@@ -147,7 +155,8 @@ type Span struct {
 // wait among all holdings' issuers, counted from at: a Let's Encrypt
 // staging issuer (kindOf) none; a Let's Encrypt production one 90 days
 // after at plus CAAReuse; any other, an unknown one included, the Baseline
-// Requirements' bound by issuance date over the holding's window. A holding
+// Requirements' bound by issuance date over the holding's window, with
+// notBeforeSlack. A holding
 // with no issuers counts as one unknown issuer, and no holdings as one
 // unknown holding from at. It is pure.
 func FreeFrom(spans []Span, at int64) int64 {
@@ -167,7 +176,7 @@ func FreeFrom(spans []Span, at int64) int64 {
 			case authorityLetsEncrypt:
 				free = max(free, last+letsEncryptMaxLifetime)
 			default:
-				free = max(free, brLatestEnd(sp.From, last))
+				free = max(free, brLatestEnd(sp.From, last)+notBeforeSlack)
 			}
 		}
 	}

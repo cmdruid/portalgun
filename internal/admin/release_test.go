@@ -236,7 +236,7 @@ func TestReleaseWaits(t *testing.T) {
 	now := w.clk.Now().Unix()
 	// b1's authority is another than Let's Encrypt; the holding and the
 	// lookup's reuse lie between 2026-03-15 and 2027-03-15: 200 days.
-	free := now + registry.CAAReuse + 200*86400
+	free := now + registry.CAAReuse + 200*86400 + 2*86400
 	r := w.must(0, "release", "app.example.test")
 	if r.out != "name app.example.test is released; another machine may have it from "+rfc3339(free)+"\n" || r.err != "" {
 		t.Fatalf("%q %q", r.out, r.err)
@@ -281,7 +281,7 @@ func TestReleaseAcceptOldCertificates(t *testing.T) {
 	}
 	w := heldWorld(t)
 	now := w.clk.Now().Unix()
-	until := now + registry.CAAReuse + 200*86400
+	until := now + registry.CAAReuse + 200*86400 + 2*86400
 	r := w.must(0, "release", "app.example.test", "--accept-old-certificates")
 	if r.out != "name app.example.test is released now\n" || r.err != warning(until) {
 		t.Fatalf("%q %q", r.out, r.err)
@@ -292,7 +292,7 @@ func TestReleaseAcceptOldCertificates(t *testing.T) {
 	w.must(0, "release", "app.example.test")
 	w.clk.Advance(time.Hour)
 	now = w.clk.Now().Unix()
-	until = now + registry.CAAReuse + 200*86400
+	until = now + registry.CAAReuse + 200*86400 + 2*86400
 	r = w.must(0, "release", "--accept-old-certificates", "app.example.test")
 	if r.out != "name app.example.test is released now\n" || r.err != warning(until) {
 		t.Fatalf("%q %q", r.out, r.err)
