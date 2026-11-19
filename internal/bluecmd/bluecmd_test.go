@@ -7,8 +7,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -322,6 +324,28 @@ func TestRunStartsAndStops(t *testing.T) {
 	}
 }
 
+// refusingAddr returns a loopback address where every connection is
+// refused, for as long as the test runs: its port is held by a socket bound
+// to it that never listens. A port merely closed again after the system
+// chose it may be taken by another test's listener at any moment, and a
+// connection to it then reaches that listener.
+func refusingAddr(t *testing.T) string {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(sa.(*syscall.SockaddrInet4).Port))
+}
+
 // Proves SPEC §4: a machine started before red can be reached does not exit:
 // it keeps trying until it is stopped.
 func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
@@ -330,13 +354,7 @@ func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 	if r := runMain(t, "setup", newInvite(t), "--agree-tos", "--state", stateDir, "--authority", p.DirectoryURL, "--authority-roots", pebbleRoots(t), "--caa-identity", "ca.example.test"); r.code != 0 {
 		t.Fatalf("setup: exit %d: %s", r.code, r.stderr)
 	}
-	// An address where nothing listens.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
+	addr := refusingAddr(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
