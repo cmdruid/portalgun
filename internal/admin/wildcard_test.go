@@ -5,6 +5,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -440,16 +441,19 @@ func TestGrantEntries(t *testing.T) {
 		{Name: "zzz.example.test", Kind: registry.KindStatic, Access: grant.AccessOpen, Port: 80},
 		{Name: "bbb.apps.example.test", Kind: registry.KindFixed, Access: grant.AccessRestricted, Port: 81},
 		{Name: "aaa.apps.example.test", Kind: registry.KindFixed, Access: grant.AccessOpen, Port: 82},
+		// Proves SPEC §6 ("Proposed for phase P"): a wildcard portal "*.<label>.<zone>" is the grant's wildcard entry "<label>.<zone>", open, with its destination and the issuer given (P-C4, P-C9).
+		{Name: "*.sites.example.test", Kind: registry.KindWildPortal, Access: grant.AccessOpen, Socket: "/run/router/http.sock"},
 	}
-	entries, label := grantEntries(act)
+	entries, label := grantEntries(act, wildAcct1)
 	if label != "apps" {
 		t.Fatalf("%q", label)
 	}
-	if len(entries) != 3 || entries[0].Name != "aaa.apps.example.test" || entries[1].Name != "bbb.apps.example.test" ||
-		entries[2].Name != "zzz.example.test" {
+	wp := grant.Entry{Kind: grant.KindWildcard, Name: "sites.example.test", Access: grant.AccessOpen, Socket: "/run/router/http.sock", Issuer: wildAcct1}
+	if len(entries) != 4 || entries[0].Name != "aaa.apps.example.test" || entries[1].Name != "bbb.apps.example.test" ||
+		!reflect.DeepEqual(entries[2], wp) || entries[3].Name != "zzz.example.test" || entries[3].Issuer != "" {
 		t.Fatalf("%+v", entries)
 	}
-	if e, l := grantEntries(nil); len(e) != 0 || e == nil || l != "" {
+	if e, l := grantEntries(nil, ""); len(e) != 0 || e == nil || l != "" {
 		t.Fatalf("%+v %q", e, l)
 	}
 }

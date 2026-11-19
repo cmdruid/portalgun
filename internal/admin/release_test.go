@@ -322,7 +322,7 @@ func TestReleaseStaging(t *testing.T) {
 	w := heldWorld(t)
 	f := w.fixture
 	text := stagingPair(f)
-	f.must(0, "machine", "add", "b3", "--gateway", "r1", "--pair", text)
+	f.mustMachineAdd(0, "b3", text)
 	f.must(0, "open", "b3", "8080", "--open", "--name", "st")
 	f.res.publish("st.example.test")
 	f.res.caa["st.example.test"] = []CAARecord{{Tag: "issue", Value: "letsencrypt.org; accounturi=" + stagingAccount + "; validationmethods=tls-alpn-01"}}

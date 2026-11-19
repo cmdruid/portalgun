@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/pairing"
-	"github.com/cmdruid/portalgun/internal/registry"
 )
 
 // unitDirectives reads the directives of a systemd unit file as lines of
@@ -90,8 +89,6 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 			"portalgun: refused: registry: invalid: a name must be valid and in canonical form\n"},
 		{[]string{"open", "b1", "80", "--open", "--name", "app.Wild"},
 			"portalgun: refused: registry: invalid: a name must be valid and in canonical form\n"},
-		{[]string{"machine", "add", "Bcap", "--gateway", "r1", "--pair", pair},
-			"portalgun: refused: registry: invalid: a machine's name is one label in canonical form\n"},
 		{[]string{"gateway", "add", "Rcap", testDest, "--zone", testZone, "--prepared", prep},
 			"portalgun: refused: the gateway's name or its zone is not valid\n"},
 		{[]string{"gateway", "add", "r2", testDest, "--zone", "Other.test", "--prepared", prep},
@@ -110,13 +107,17 @@ func TestCapitalsInTypedNamesRefused(t *testing.T) {
 			}
 		}
 	}
+	if got := f.machineAdd("Bcap", pair); got.code != 1 || got.out != "" ||
+		got.err != "portalgun: refused: registry: invalid: a machine's name is one label in canonical form\n" {
+		t.Errorf("machine add Bcap: exit %d, stdout %q, stderr %q", got.code, got.out, got.err)
+	}
 	// The same commands with the names in lower case are not refused for it.
 	if got := f.run("open", "b1", "80", "--open", "--name", "app"); got.code != 0 {
 		t.Errorf("the lower-case name: exit %d %q", got.code, got.err)
 	}
 }
 
-// Proves SPEC §4 "Pairing": replacing a machine's key is pairing again; after the push the file red holds carries only the new key, and red refuses the old one (the tunnel half is TestReplacedKeyStopsWorkingAtThePush in internal/red).
+// Proves SPEC §4 "Pairing": replacing a machine's key is pairing again (machine rm, then machine add); after the push the file red holds carries only the new key, and red refuses the old one (the tunnel half is TestReplacedKeyStopsWorkingAtThePush in internal/red).
 func TestRePairedKeyReachesRedAndTheOldOneIsGone(t *testing.T) {
 	f := newFixture(t)
 	f.initRed(nil)
@@ -130,12 +131,8 @@ func TestRePairedKeyReachesRedAndTheOldOneIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.withReg(func(r *registry.Registry) {
-		if err := r.RePair("b1", *np, f.clk.Now().Unix()); err != nil {
-			t.Fatal(err)
-		}
-	})
-	f.must(0, "push")
+	f.must(0, "machine", "rm", "b1")
+	f.mustMachineAdd(0, "b1", text)
 
 	grants := f.red.open(f.adminKey).Grants
 	if len(grants) != 1 {

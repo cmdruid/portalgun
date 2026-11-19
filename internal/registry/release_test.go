@@ -435,9 +435,23 @@ func TestReleaseCoversEarlierHoldings(t *testing.T) {
 	if err := r.ActivateName(heldName, at-1000); err != nil {
 		t.Fatal(err)
 	}
+	// The name is closed, released at once, and held by a second machine
+	// whose account is staging's; the first holding still bounds the release.
+	if err := r.RemoveName(heldName, at-500); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Release(heldName, true, at-499); err != nil {
+		t.Fatal(err)
+	}
 	np := newPair(t)
 	np.Authority, np.Account = letsEncryptAuthority, stagingAccount
-	if err := r.RePair("blue1", np, at-500); err != nil {
+	if err := r.AddBlueAt("blue2", "red1", np, at-450); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddName(heldName, "blue2", grant.AccessOpen, 80, at-400); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ActivateName(heldName, at-400); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveName(heldName, at-100); err != nil {

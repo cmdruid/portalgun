@@ -163,7 +163,15 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pair))
+	// The pairing string and the account line come on standard input (phase P, D-2a).
+	{
+		var out bytes.Buffer
+		e := env
+		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(strings.TrimSpace(pair)+"\n"), &out, &out
+		if code := admin.Run(ctx, e, []string{"machine", "add", "private", "--gateway", "red1"}); code != 0 {
+			t.Fatalf("portalgun machine add: exit %d:\n%s", code, out.String())
+		}
+	}
 
 	// The second account is opened before blue runs: the command says to
 	// restart the service afterwards.
@@ -204,7 +212,15 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 
 	// Step 2: the second account is recorded before the wildcard is added.
 	// Proves SPEC §6 ("The consumer's certificate"): `machine issuer-account` records the line, and the wildcard's CAA record then names the second authority and the second account, not the first.
-	must(0, "machine", "issuer-account", "private", line)
+	// The pairing string and the account line come on standard input (phase P, D-2a).
+	{
+		var out bytes.Buffer
+		e := env
+		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(strings.TrimSpace(line)+"\n"), &out, &out
+		if code := admin.Run(ctx, e, []string{"machine", "issuer-account", "private"}); code != 0 {
+			t.Fatalf("portalgun machine issuer-account: exit %d:\n%s", code, out.String())
+		}
+	}
 	out = must(0, "machine", "wildcard", "private", "--label", label)
 	wildCAA, wildLine := caaValue(out, wildBase)
 	t.Logf("printed CAA record: %s", wildLine)

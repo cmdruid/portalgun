@@ -9,7 +9,7 @@ import (
 
 // portalDest is a portal as resolvePortal sees it: its name and its
 // destination, a port (Port above 0) or a socket's path, or neither for a
-// wildcard.
+// machine's wildcard.
 type portalDest struct {
 	Name   string
 	Port   int
@@ -68,6 +68,8 @@ func (r *runner) portalNamed(arg string, prefix bool) (registry.Name, int, bool)
 	dests := make([]portalDest, len(all))
 	for i, n := range all {
 		dests[i] = portalDest{Name: n.Name}
+		// A machine's wildcard has no destination; a wildcard portal
+		// (KindWildPortal) has one, and is found by it as any portal is.
 		switch {
 		case n.Kind == registry.KindWildcard:
 		case n.Dest.Kind == registry.DestSocket:

@@ -160,12 +160,20 @@ func TestWeeksEndToEnd(t *testing.T) {
 
 	// Registered by commands.
 	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", redSigner.Public().String())
-	pair, err := (&pairing.Pair{Format: pairing.Format, PortalKey: keys.Portal.String(), CertificateKey: keys.CertificateKeyFingerprint,
-		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1"}).Encode()
+	pair, err := (&pairing.Pair{Format: pairing.PairFormat, PortalKey: keys.Portal.String(), CertificateKey: keys.CertificateKeyFingerprint,
+		Authority: "ca.example.test", Account: "https://ca.example.test/acct/1", AllowPorts: true, HostConfines: true}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", pair)
+	// The pairing string and the account line come on standard input (phase P, D-2a).
+	{
+		var out bytes.Buffer
+		e := env
+		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(strings.TrimSpace(pair)+"\n"), &out, &out
+		if code := admin.Run(ctx, e, []string{"machine", "add", "private", "--gateway", "red1"}); code != 0 {
+			t.Fatalf("portalgun machine add: exit %d:\n%s", code, out.String())
+		}
+	}
 	out = must(0, "open", "--name", "weeks", "private", port, "--open")
 	var caaValue string
 	for _, line := range strings.Split(out, "\n") {

@@ -42,7 +42,8 @@ func TestUsageIsGrouped(t *testing.T) {
 	r = f.run("help", "open")
 	if r.code != exitOK || r.err != "" || r.out != "usage: portalgun <command>\n"+
 		"  open <machine> <socket path | port> [--open | --restricted]\n"+
-		"      [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]\n" {
+		"      [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]\n"+
+		"  open <machine> <socket path | port> --open --wildcard <label>\n" {
 		t.Fatalf("%d %q %q", r.code, r.out, r.err)
 	}
 	r = f.run("help", "gateway", "add")
@@ -79,7 +80,11 @@ func TestOldWordsAreUnknown(t *testing.T) {
 		{"open", "b1", "80", "--name", "x", "--port", "80"},
 		{"open", "b1", "80", "--name", "x", "--socket", "app"},
 		{"open", "b1", "80", "--name", "x", "--mode", "link"},
-		{"machine", "add", "b9", "--red", "r1", "--pair", "x"},
+		{"machine", "add", "b9", "--red", "r1"},
+		// Proves SPEC §9 ("Proposed for phase P"): the pairing string and the account line are never arguments; an argument in their place is a usage error (D-2a).
+		{"machine", "add", "b9", "--gateway", "r1", "--pair", "x"},
+		{"machine", "add", "b9", "--gateway", "r1", "x"},
+		{"machine", "issuer-account", "b1", "x"},
 	} {
 		r := f.run(args...)
 		if r.code != exitUsage || r.out != "" {
@@ -226,7 +231,7 @@ func TestRevokeAll(t *testing.T) {
 func TestNextStepLines(t *testing.T) {
 	f := wildFixture(t)
 	line := f.accountLine("b1", wildAuthority, wildAcct1)
-	r := f.must(0, "machine", "issuer-account", "b1", line)
+	r := f.mustIssuerAccount(0, "b1", line)
 	if got := lastLines(r.out, 1)[0]; got != "Next: portalgun machine wildcard b1 --label <label>" {
 		t.Fatalf("%q", got)
 	}
@@ -276,7 +281,7 @@ func TestGatewayAddSaysWhatIsNext(t *testing.T) {
 	want := []string{
 		"The invite is shown by `portalgun gateway show r1`.",
 		"On the private machine, `portal-blue setup <invite> --agree-tos` prints a pairing string.",
-		"Next: portalgun machine add <machine> --gateway r1 --pair <string>",
+		"Next: portalgun machine add <machine> --gateway r1, with the pairing string on standard input",
 	}
 	got := lastLines(r.out, 3)
 	for i := range want {

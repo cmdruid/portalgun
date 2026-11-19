@@ -18,8 +18,18 @@ const (
 	msgSetWildcard      = "refused: a machine's wildcard has no destination; set changes a portal"
 	msgSetNoRoute       = "refused: this portal has no route; give --route with --max-body"
 	msgSetSessionsEnd   = "every session of this portal ends when the machine takes the new grant; its links stay"
+	msgSetKeyReachesNew = "1 key made for the old destination is now sent to the new one; remove it if the new service must not see it (key revoke)"
 	msgSetKeysReachNewF = "%d keys made for the old destination are now sent to the new one; remove those the new service must not see (key revoke)"
 )
+
+// keysReachNew is set's warning that n keys of a restricted portal now reach
+// its new destination (P-B10), in the singular for one. It is pure.
+func keysReachNew(n int) string {
+	if n == 1 {
+		return msgSetKeyReachesNew
+	}
+	return fmt.Sprintf(msgSetKeysReachNewF, n)
+}
 
 // setChange is what `set` was asked to change: the destination (to), the
 // route (route, or noRoute to remove it), and the route's largest body.
@@ -132,6 +142,9 @@ func (r *runner) cmdSet(arg string, c setChange) int {
 	if n.Kind == registry.KindWildcard {
 		return r.fail(msgSetWildcard)
 	}
+	if n.Kind == registry.KindWildPortal && (c.route != nil || c.noRoute || c.maxBody != nil) {
+		return r.fail("refused: " + msgWildRoute)
+	}
 	o, ok := setOptions(n, c)
 	if !ok {
 		return r.fail(msgSetNoRoute)
@@ -158,7 +171,7 @@ func (r *runner) cmdSet(arg string, c setChange) int {
 			r.warn(msgSetSessionsEnd)
 		}
 		if keys > 0 {
-			r.warn(fmt.Sprintf(msgSetKeysReachNewF, keys))
+			r.warn(keysReachNew(keys))
 		}
 	}
 	if now.State != registry.StateActive {

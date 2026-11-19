@@ -86,14 +86,14 @@ func (w *world) addBlueKey(name string) *blueKey {
 	fp := make([]byte, 32)
 	rand.Read(fp)
 	p := pairing.Pair{
-		Format: pairing.Format, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
-		Authority: testAuthority, Account: w.nextAccount(),
+		Format: pairing.PairFormat, PortalKey: s.Public().String(), CertificateKey: signed.EncodeText(fp),
+		Authority: testAuthority, Account: w.nextAccount(), AllowPorts: true, HostConfines: true,
 	}
 	text, err := p.Encode()
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	w.must(0, "machine", "add", name, "--gateway", "r1", "--pair", text)
+	w.mustMachineAdd(0, name, text)
 	k := &blueKey{name: name, pub: s.Public(), signer: s}
 	w.keys[name] = k
 	return k
@@ -514,7 +514,7 @@ func TestCheckReportRules(t *testing.T) {
 		{"push pending", func(w *world) {
 			w.far.pushFn = func([]byte) ([]byte, error) { return nil, errors.New("unreachable") }
 			text, _ := w.pairString()
-			w.must(3, "machine", "add", "b3", "--gateway", "r1", "--pair", text)
+			w.mustMachineAdd(3, "b3", text)
 		}, []string{"gateway r1: a change is pending push", "gateway r1: the last push did not go through"}},
 		// Proves SPEC §9: a grant red left out of the last accepted push is a finding with red's reason.
 		{"left out", func(w *world) {
@@ -534,7 +534,7 @@ func TestCheckReportRules(t *testing.T) {
 				return a.Marshal()
 			}
 			text, _ := w.pairString()
-			w.must(3, "machine", "add", "b3", "--gateway", "r1", "--pair", text)
+			w.mustMachineAdd(3, "b3", text)
 		}, []string{"gateway r1: a change is pending push", "gateway r1: the last push was refused, reported [busy]"}},
 	}
 	for _, row := range rows {
@@ -799,7 +799,7 @@ func TestIssuedBeforePush(t *testing.T) {
 		t.Fatalf("%d %s", r.code, r.all())
 	}
 	text, _ := f.pairString()
-	if r := f.run("machine", "add", "b1", "--gateway", "r1", "--pair", text); r.code != 3 {
+	if r := f.machineAdd("b1", text); r.code != 3 {
 		t.Fatalf("%d %s", r.code, r.all())
 	}
 	f.withReg(func(r *registry.Registry) {

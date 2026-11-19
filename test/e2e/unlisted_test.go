@@ -110,7 +110,15 @@ func TestUnlistedPortalsEndToEnd(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
-	must(0, "machine", "add", "private", "--gateway", "red1", "--pair", strings.TrimSpace(pairText))
+	// The pairing string and the account line come on standard input (phase P, D-2a).
+	{
+		var out bytes.Buffer
+		e := env
+		e.Stdin, e.Stdout, e.Stderr = strings.NewReader(strings.TrimSpace(pairText)+"\n"), &out, &out
+		if code := admin.Run(ctx, e, []string{"machine", "add", "private", "--gateway", "red1"}); code != 0 {
+			t.Fatalf("portalgun machine add: exit %d:\n%s", code, out.String())
+		}
+	}
 	running.Add(1)
 	go func() {
 		defer running.Done()

@@ -118,11 +118,15 @@ type lateLink struct{ portal, id string }
 // in the registry with its since, and is listed again by itself once a
 // signing falls within the window of its expiry. It is pure.
 func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential, tunnel string, serial, now, expires int64) (grantPlan, string) {
-	entries, wildcard := grantEntries(act)
+	issuer := ""
+	if b.OwnAuthority() {
+		issuer = b.WildcardAccount
+	}
+	entries, wildcard := grantEntries(act, issuer)
 	g := grant.Grant{
 		Format: grant.Format, Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
 		Serial: serial, Signed: now, Expires: expires, CredentialsUntil: grant.CredentialsUntil(now, expires),
-		Wildcard: wildcard, Entries: entries,
+		Wildcard: wildcard, Authorities: grantAuthorities(b), Entries: entries,
 	}
 	if wildcard != "" && b.OwnAuthority() {
 		g.WildcardIssuer = b.WildcardAccount

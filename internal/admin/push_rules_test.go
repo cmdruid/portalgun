@@ -96,8 +96,8 @@ func TestSerialsInABurst(t *testing.T) {
 			fp := make([]byte, 32)
 			rand.Read(fp)
 			p := pairing.Pair{
-				Format: pairing.Format, PortalKey: signed.EncodeText(pub), CertificateKey: signed.EncodeText(fp),
-				Authority: testAuthority, Account: f.nextAccount(),
+				Format: pairing.PairFormat, PortalKey: signed.EncodeText(pub), CertificateKey: signed.EncodeText(fp),
+				Authority: testAuthority, Account: f.nextAccount(), AllowPorts: true, HostConfines: true,
 			}
 			if err := reg.AddBlueAt(fmt.Sprintf("b%d", i), "r1", p, f.clk.Now().Unix()); err != nil {
 				t.Fatal(err)

@@ -58,7 +58,7 @@ func (f *fixture) pushedGrant(blue string) *grant.Grant {
 func TestWildcardAccountRecordsAndVerifies(t *testing.T) {
 	f := wildFixture(t)
 	line := f.accountLine("b1", wildAuthority, wildAcct1)
-	r := f.must(0, "machine", "issuer-account", "b1", line)
+	r := f.mustIssuerAccount(0, "b1", line)
 	if !strings.Contains(r.out, wildAuthority) || !strings.Contains(r.out, wildAcct1) || !strings.Contains(r.out, "Next: portalgun machine wildcard b1 ") {
 		t.Fatalf("%q", r.out)
 	}
@@ -130,7 +130,7 @@ func TestWildcardWithoutAccountUsesFirstPair(t *testing.T) {
 // Proves SPEC §6 ("The consumer's certificate"): the grant's wildcard_issuer is empty while the machine holds no wildcard, though its wildcard account is set.
 func TestWildcardIssuerOnlyWithAWildcard(t *testing.T) {
 	f := wildFixture(t)
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	f.activeName("shop.example.test", "b1")
 	if g := f.pushedGrant("b1"); g.Wildcard != "" || g.WildcardIssuer != "" {
 		t.Fatalf("%+v", g)
@@ -141,30 +141,30 @@ func TestWildcardIssuerOnlyWithAWildcard(t *testing.T) {
 func TestWildcardAccountRefusals(t *testing.T) {
 	f := wildFixture(t)
 	other := f.accountLine("b2", wildAuthority, wildAcct1)
-	if r := f.run("machine", "issuer-account", "b1", other); r.code != 1 ||
+	if r := f.issuerAccount("b1", other); r.code != 1 ||
 		r.err != "portalgun: refused: the account line is from another machine: its machine key is not this machine's\n" {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	if r := f.run("machine", "issuer-account", "b1", "portalgun-account.zzz"); r.code != 1 || !strings.Contains(r.err, "refused: the account line") {
+	if r := f.issuerAccount("b1", "portalgun-account.zzz"); r.code != 1 || !strings.Contains(r.err, "refused: the account line") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
-	if r := f.run("machine", "issuer-account", "nope", other); r.code != 1 || !strings.Contains(r.err, "no such") {
+	if r := f.issuerAccount("nope", other); r.code != 1 || !strings.Contains(r.err, "no such") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// The machine's own first account, and another machine's first account.
 	for _, acct := range []string{f.accountOf("b1"), f.accountOf("b2")} {
-		if r := f.run("machine", "issuer-account", "b1", f.accountLine("b1", testAuthority, acct)); r.code != 1 || !strings.Contains(r.err, "refused:") {
+		if r := f.issuerAccount("b1", f.accountLine("b1", testAuthority, acct)); r.code != 1 || !strings.Contains(r.err, "refused:") {
 			t.Fatalf("%d %q", r.code, r.err)
 		}
 	}
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	// Another machine's wildcard account.
-	if r := f.run("machine", "issuer-account", "b2", f.accountLine("b2", wildAuthority, wildAcct1)); r.code != 1 ||
+	if r := f.issuerAccount("b2", f.accountLine("b2", wildAuthority, wildAcct1)); r.code != 1 ||
 		!strings.Contains(r.err, "another machine has this account") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// And a new machine cannot be paired with an account that is a wildcard's.
-	pair := pairing.Pair{Format: pairing.Format, Authority: wildAuthority, Account: wildAcct1}
+	pair := pairing.Pair{Format: pairing.PairFormat, Authority: wildAuthority, Account: wildAcct1}
 	f.withReg(func(r *registry.Registry) {
 		p, _ := f.pairString()
 		np, err := pairing.ParsePair(p)
@@ -177,27 +177,27 @@ func TestWildcardAccountRefusals(t *testing.T) {
 		}
 	})
 	// The same values again: a no-op. Different values: replaced, while no wildcard is held.
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct2))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct1))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct2))
 	if l := f.must(0, "machine", "list").out; !strings.Contains(l, wildAcct2) || strings.Contains(l, wildAcct1) {
 		t.Fatalf("%q", l)
 	}
 	// While a wildcard is held: the same values are still a no-op, different ones are refused.
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct2))
-	r := f.run("machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct2))
+	r := f.issuerAccount("b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	if r.code != 1 || !strings.Contains(r.err, "remove the wildcard first") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// Even a pending wildcard, and after it is removed the account can be set again.
 	f.must(0, "close", wildName)
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 }
 
 // Proves SPEC §6 ("The consumer's certificate"): a wildcard with an authority of its own holds unlisted portals only: it takes no named portal that is not unlisted, or typed.
 func TestWildcardOwnAuthorityHoldsUnlistedOnly(t *testing.T) {
 	f := wildFixture(t)
-	f.must(0, "machine", "issuer-account", "b1", f.accountLine("b1", wildAuthority, wildAcct1))
+	f.mustIssuerAccount(0, "b1", f.accountLine("b1", wildAuthority, wildAcct1))
 	refused := "portalgun: refused: registry: invalid: " + ownAuthRule + "\n"
 	f.must(0, "machine", "wildcard", "b1", "--label", "apps")
 	if r := f.run("open", "b1", "8080", "--open", "--name", "www.apps"); r.code != 1 || r.err != refused {

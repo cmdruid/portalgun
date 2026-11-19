@@ -35,13 +35,13 @@ func commandDocs() []cmdDoc {
 		{"gateway show", groupSetUp, "gateway show <gateway>", []string{"gateway show <gateway>"}},
 		{"gateway list", groupSetUp, "gateway list", []string{"gateway list"}},
 		{"gateway rm", groupSetUp, "gateway rm <gateway>", []string{"gateway rm <gateway>"}},
-		{"machine add", groupSetUp, "machine add <machine> --gateway <gateway> --pair <string>", []string{
-			"machine add <machine> --gateway <gateway> --pair <string>",
+		{"machine add", groupSetUp, "machine add <machine> --gateway <gateway> < pairing string", []string{
+			"machine add <machine> --gateway <gateway>   (the pairing string on standard input)",
 		}},
 		{"machine list", groupSetUp, "machine list", []string{"machine list"}},
 		{"machine rm", groupSetUp, "machine rm <machine>", []string{"machine rm <machine>"}},
-		{"machine issuer-account", groupSetUp, "machine issuer-account <machine> <line>", []string{
-			"machine issuer-account <machine> <line>",
+		{"machine issuer-account", groupSetUp, "machine issuer-account <machine> < account line", []string{
+			"machine issuer-account <machine>   (the account line on standard input)",
 		}},
 		{"machine wildcard", groupSetUp, "machine wildcard <machine> --label <label>", []string{
 			"machine wildcard <machine> --label <label>",
@@ -49,6 +49,7 @@ func commandDocs() []cmdDoc {
 		{"open", groupDaily, "open <machine> <socket path | port>", []string{
 			"open <machine> <socket path | port> [--open | --restricted]",
 			"    [--name <label>[.<wildcard label>]] [--route <METHODS>:<path>] [--max-body <bytes>]",
+			"open <machine> <socket path | port> --open --wildcard <label>",
 		}},
 		{"set", groupDaily, "set <portal> --to | --route | --no-route | --max-body", []string{
 			"set <portal> [--to <socket path | port>] [--route <METHODS>:<path> | --no-route]",

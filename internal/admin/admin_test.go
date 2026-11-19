@@ -171,7 +171,7 @@ func TestUnreachableThenPush(t *testing.T) {
 	f.initRed(nil)
 	f.tr.inner = transportFunc(func(context.Context, string, []byte) ([]byte, error) { return nil, errors.New("down") })
 	text, _ := f.pairString()
-	r := f.run("machine", "add", "b1", "--gateway", "r1", "--pair", text)
+	r := f.machineAdd("b1", text)
 	if r.code != 3 || !strings.Contains(r.out, "pending") || !strings.Contains(r.out, "portalgun push") {
 		t.Fatalf("%d %q", r.code, r.out)
 	}
@@ -522,9 +522,6 @@ func TestRefusalsDoNotRepeatArguments(t *testing.T) {
 		{"gateway", "add", "r2", badArg, "--zone", "other.test", "--prepared", f.red.pub.String()},
 		{"gateway", "show", badArg},
 		{"gateway", "rm", badArg},
-		{"machine", "add", badArg, "--gateway", "r1", "--pair", pair},
-		{"machine", "add", "b9", "--gateway", badArg, "--pair", pair},
-		{"machine", "add", "b9", "--gateway", "r1", "--pair", badArg},
 		{"machine", "rm", badArg},
 		{"open", "b1", "80", "--open", "--name", badArg},
 		{"open", badArg, "80", "--open", "--name", "x"},
@@ -544,6 +541,18 @@ func TestRefusalsDoNotRepeatArguments(t *testing.T) {
 		}
 		if strings.Contains(strings.ToLower(r.all()), "bad_name") {
 			t.Errorf("%v: repeats the argument: %q", args, r.all())
+		}
+	}
+	// machine add reads the pairing string from standard input (D-2a).
+	for _, c := range []struct{ name, red, input string }{
+		{badArg, "r1", pair}, {"b9", badArg, pair}, {"b9", "r1", badArg}, {"b9", "r1", pair + "\n" + badArg},
+	} {
+		r := f.runIn(c.input+"\n", "machine", "add", c.name, "--gateway", c.red)
+		if r.code == 0 {
+			t.Errorf("%+v: accepted", c)
+		}
+		if strings.Contains(strings.ToLower(r.all()), "bad_name") {
+			t.Errorf("%+v: repeats the input: %q", c, r.all())
 		}
 	}
 }
@@ -641,7 +650,7 @@ func TestNameAddAndLists(t *testing.T) {
 	}
 	// An existing blue is refused.
 	text, _ := f.pairString()
-	if r := f.run("machine", "add", "b1", "--gateway", "r1", "--pair", text); r.code != 1 || !strings.Contains(r.err, "re-pairing") {
+	if r := f.machineAdd("b1", text); r.code != 1 || !strings.Contains(r.err, "re-pairing") {
 		t.Fatalf("%d %q", r.code, r.err)
 	}
 	// Flags may follow the positional arguments.

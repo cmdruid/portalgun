@@ -183,7 +183,7 @@ func TestSetActive(t *testing.T) {
 		t.Fatalf("stdout %q", r.out)
 	}
 	wantErr := "portal l.example.test\n" + msgSetSessionsEnd + "\n" +
-		"1 keys made for the old destination are now sent to the new one; remove those the new service must not see (key revoke)\n"
+		msgSetKeyReachesNew + "\n"
 	if r.err != wantErr {
 		t.Fatalf("stderr %q", r.err)
 	}
