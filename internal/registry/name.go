@@ -271,7 +271,7 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 		if err := t.freeOfWildcard(name, b); err != nil {
 			return err
 		}
-		if err := t.destFree(b.Name, o); err != nil {
+		if err := t.destFree(b.Name, o, ""); err != nil {
 			return err
 		}
 		if held, err := t.heldBackFrom(name, b); err != nil || held {

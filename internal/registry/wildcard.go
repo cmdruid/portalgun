@@ -111,17 +111,18 @@ func (t *tx) freeOfWildcard(name string, b Blue) error {
 }
 
 // destFree applies the rule of one destination among the names of blue
-// machine blue, for a new static or fixed name with options o: an open name
-// never shares a destination with a restricted one (O-9), whichever was
-// there first. A name's destination is the port or the socket it leads to,
-// compared by kind and value.
-func (t *tx) destFree(blue string, o NameOptions) error {
+// machine blue, for a static or fixed name with options o, new or changed in
+// place: an open name never shares a destination with a restricted one
+// (O-9), whichever was there first. A name's destination is the port or the
+// socket it leads to, compared by kind and value. The name except, the one
+// changed in place (P-B5), is not compared with itself; "" for a new name.
+func (t *tx) destFree(blue string, o NameOptions, except string) error {
 	dk, dv := DestPort, strconv.Itoa(o.Port)
 	if o.Socket != "" {
 		dk, dv = DestSocket, o.Socket
 	}
-	return t.scanAll(`SELECT access FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?)`,
-		[]any{blue, string(dk), dv, string(KindStatic), string(KindFixed)}, func(rs *sql.Rows) error {
+	return t.scanAll(`SELECT access FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?) AND name != ?`,
+		[]any{blue, string(dk), dv, string(KindStatic), string(KindFixed), except}, func(rs *sql.Rows) error {
 			var access string
 			if err := rs.Scan(&access); err != nil {
 				return err
@@ -256,7 +257,7 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 		if err := t.checkRoomFor(w.Blue); err != nil {
 			return err
 		}
-		if err := t.destFree(w.Blue, o); err != nil {
+		if err := t.destFree(w.Blue, o, ""); err != nil {
 			return err
 		}
 		if err := t.insertOptions(name, w.Blue, KindFixed, o, w.State, at); err != nil {
