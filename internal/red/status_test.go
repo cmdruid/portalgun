@@ -272,6 +272,7 @@ func TestStatusDisplaced(t *testing.T) {
 // Proves SPEC §4, §9: a report not signed by the machine's own key, one about
 // another key, one too large and one that is not a report are not kept; the
 // previous report stays.
+// Proves SPEC §8 ("A compromised machine"): such a report closes the machine's tunnel, with one line logged, so that a machine cannot flood red's log with them.
 func TestStatusRefusesReports(t *testing.T) {
 	h, _ := statusHost(t)
 	h.run()
@@ -303,13 +304,32 @@ func TestStatusRefusesReports(t *testing.T) {
 		junk,
 	}
 	for i, env := range bad {
+		if i > 0 {
+			if bl, err = h.dialBlue(a, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
 		sendEnv(t, bl, env)
+		// The tunnel is closed at the first such report: a second sent
+		// after it never reaches red's log.
+		_ = bl.b.Send(context.Background(), tunnel.Message{Type: tunnel.TypeReport, Envelope: env})
+		testutil.Eventually(t, within, "the tunnel closed", func() bool {
+			select {
+			case <-bl.b.Done():
+				return true
+			default:
+				return false
+			}
+		})
 		want := i + 1
 		testutil.Eventually(t, within, "refusal logged", func() bool {
-			return strings.Count(h.log.String(), "report refused") >= want
+			return strings.Count(h.log.String(), "a report that is not the machine's own") >= want
 		})
 	}
 	h.settle()
+	if n := strings.Count(h.log.String(), "a report that is not the machine's own"); n != len(bad) {
+		t.Fatalf("%d refusals logged for %d tunnels", n, len(bad))
+	}
 	if e := h.entry(a); !bytes.Equal(e.Report, good) {
 		t.Fatalf("the report kept is not the good one")
 	}

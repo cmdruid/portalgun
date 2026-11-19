@@ -28,6 +28,34 @@ type portal struct {
 	conns  map[*browserConn]struct{}
 	byName map[names.Name]int // open connections for each name
 	values []heldValue        // the challenge values held for its wildcard
+
+	// fullLog gates the line logged for a challenge value not taken because
+	// the wildcard holds the most. Only the receiver uses it.
+	fullLog logGate
+}
+
+// logGateEvery is the least measured time between two lines a logGate
+// lets through.
+const logGateEvery = time.Second
+
+// logGate lets a line repeated by a machine's messages be logged at most
+// once every logGateEvery, with the count of those not logged before it.
+type logGate struct {
+	logged   time.Duration
+	ever     bool
+	unlogged uint64
+}
+
+// due reports whether a line is due at now, measured time, and if so how
+// many were not logged since the last; if not, it counts this one.
+func (g *logGate) due(now time.Duration) (bool, uint64) {
+	if g.ever && now-g.logged < logGateEvery {
+		g.unlogged++
+		return false, 0
+	}
+	n := g.unlogged
+	g.logged, g.ever, g.unlogged = now, true, 0
+	return true, n
 }
 
 // add and remove keep the machine's connections. The caller holds state.mu.
@@ -269,8 +297,12 @@ func (s *state) receiver(pt *portal) {
 			s.withdrawValue(pt, m.Value)
 		case tunnel.TypeReport:
 			if !reportFrom(m.Envelope, pt.key) {
-				s.log.Warn("report refused: it is not the machine's own", "portal", pt.name)
-				continue
+				// A machine that proved its key sends only its own
+				// reports: anything else breaks the protocol, and is said
+				// once for the tunnel, which it ends.
+				s.log.Warn("tunnel closed: a report that is not the machine's own", "portal", pt.name)
+				_ = pt.tun.Close()
+				return
 			}
 			report := bytes.Clone(m.Envelope)
 			kept := false

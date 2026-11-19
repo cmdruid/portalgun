@@ -82,8 +82,9 @@ func (f *file) anyWildcard() bool {
 // challengeValue handles a challenge from pt, and reports whether the tunnel
 // must be closed: it must be if the machine's grant in force holds no
 // wildcard. The value is held, and red tells the machine it is served, unless
-// four are held already, in which case red does nothing: the machine's wait
-// ends by its own time limit. The value is never logged.
+// four are held already, in which case red does nothing but log it, at most
+// once a second for the tunnel: the machine's wait ends by its own time
+// limit. The value is never logged.
 func (s *state) challengeValue(pt *portal, value string) (closeTunnel bool) {
 	s.mu.Lock()
 	pg := s.file.grantOf(pt.key)
@@ -102,7 +103,9 @@ func (s *state) challengeValue(pt *portal, value string) (closeTunnel bool) {
 	if !held {
 		if len(pt.values) >= MaxChallengeValues {
 			s.mu.Unlock()
-			s.log.Info("challenge value not taken: the wildcard holds the most", "portal", pt.name)
+			if due, unlogged := pt.fullLog.due(now); due {
+				s.log.Info("challenge value not taken: the wildcard holds the most", "portal", pt.name, "not_logged", unlogged)
+			}
 			return false
 		}
 		pt.values = append(pt.values, heldValue{value: value, at: now})

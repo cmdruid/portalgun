@@ -89,9 +89,15 @@ func TestFormat4Relayed(t *testing.T) {
 		t.Fatal("the format-4 report was not relayed byte for byte")
 	}
 	for i, f := range []string{"1", "2", "3", "5"} {
+		// Each closes its tunnel (SPEC §8): the next comes on a new one.
+		if i > 0 {
+			if bl, err = h.dialBlue(a, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
 		sendEnv(t, bl, reportOfFormat(t, a, f, int64(200+i)))
 		testutil.Eventually(t, within, "the report of format "+f+" refused", func() bool {
-			return strings.Count(h.log.String(), "report refused") == i+1
+			return strings.Count(h.log.String(), "a report that is not the machine's own") == i+1
 		})
 	}
 	h.settle()
