@@ -54,7 +54,7 @@ import (
 const FileName = "registry.db"
 
 // SchemaVersion is the one schema version this program reads and writes.
-const SchemaVersion = 13
+const SchemaVersion = 14
 
 // The errors. Test with errors.Is. None holds any part of an input or of what
 // the file holds.
@@ -93,7 +93,7 @@ func exists(rule string) error  { return fmt.Errorf("%w: %s", ErrExists, rule) }
 // isOurs reports whether err is one of this package's own errors.
 func isOurs(err error) bool {
 	for _, s := range []error{ErrNotFound, ErrExists, ErrInUse, ErrInvalid, ErrHeldBack,
-		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrStorage, ErrNotHeldBack, ErrReleased, ErrBeforeHolding} {
+		ErrClockBehind, ErrSignerChanged, ErrSchema, ErrStorage, ErrNotHeldBack, ErrReleased, ErrBeforeHolding, ErrSocketsOnly} {
 		if errors.Is(err, s) {
 			return true
 		}
@@ -136,7 +136,9 @@ CREATE TABLE blue (
   account TEXT NOT NULL,
   added INTEGER NOT NULL DEFAULT 0,
   wildcard_authority TEXT NOT NULL DEFAULT '',
-  wildcard_account TEXT NOT NULL DEFAULT ''
+  wildcard_account TEXT NOT NULL DEFAULT '',
+  allow_ports INTEGER NOT NULL,
+  host_confines INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE name ` + nameTable + `
 CREATE TABLE history (
@@ -145,6 +147,7 @@ CREATE TABLE history (
   blue TEXT NOT NULL,
   portal_key TEXT NOT NULL,
   certificate_key TEXT NOT NULL,
+  authority TEXT NOT NULL,
   account TEXT NOT NULL,
   from_time INTEGER NOT NULL,
   to_time INTEGER
@@ -203,8 +206,10 @@ CREATE TABLE check_memory (
 ) WITHOUT ROWID;
 ` + credentialTable
 
-// nameTable is the table of names after its name. A row is a static name, a machine's wildcard, or a fixed name under it (unlisted set for
-// an unlisted portal). A destination is a kind and a value: a port as
+// nameTable is the table of names after its name. A row is a static name, a
+// machine's wildcard, a fixed name under it (unlisted set for an unlisted
+// portal), or a wildcard portal ("wildport": "*.<label>.<zone>" with a
+// destination of its own, open, no route). A destination is a kind and a value: a port as
 // decimal text, a socket's absolute path, or none for a wildcard. The access
 // is open or restricted; a wildcard's is open. A name may have a route (path,
 // methods as one text ascending and comma-separated, largest body); one
@@ -212,7 +217,7 @@ CREATE TABLE check_memory (
 const nameTable = `(
   name TEXT PRIMARY KEY,
   blue TEXT NOT NULL REFERENCES blue(name),
-  kind TEXT NOT NULL CHECK (kind IN ('static', 'wildcard', 'fixed')),
+  kind TEXT NOT NULL CHECK (kind IN ('static', 'wildcard', 'fixed', 'wildport')),
   access TEXT NOT NULL,
   dest_kind TEXT NOT NULL,
   dest_value TEXT NOT NULL,

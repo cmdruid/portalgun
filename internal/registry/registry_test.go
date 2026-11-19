@@ -48,7 +48,7 @@ func newPair(t *testing.T) pairing.Pair {
 		t.Fatal(err)
 	}
 	return pairing.Pair{
-		Format: 1, PortalKey: edKey(t), CertificateKey: signed.EncodeText(fp),
+		Format: pairing.PairFormat, AllowPorts: true, HostConfines: true, PortalKey: edKey(t), CertificateKey: signed.EncodeText(fp),
 		Authority: "ca.example.test", Account: "https://ca.example.test/acct/" + signed.EncodeText(fp[:12]),
 	}
 }
@@ -192,7 +192,7 @@ func TestSchemaVersionRefused(t *testing.T) {
 	}
 	defer db.Close()
 	// Proves SPEC §6 ("Proposed for phase O"): a registry of another version, 12 (the build before) and 11 (the last installed) included, is refused with the one refusal and left as it was: there is no upgrade.
-	for _, v := range []string{"99", "14", "12", "11", "10", "1"} {
+	for _, v := range []string{"99", "13", "12", "11", "10", "1"} {
 		if _, err := db.Exec(`UPDATE meta SET value = ? WHERE key = 'schema_version'`, v); err != nil {
 			t.Fatal(err)
 		}

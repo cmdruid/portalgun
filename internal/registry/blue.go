@@ -42,26 +42,37 @@ func (b Blue) WildcardPair() pairing.Pair {
 }
 
 // pairFor is the pair that issues a name of kind: the wildcard's pair for a
-// wildcard, the machine's own for any other.
+// wildcard or a wildcard portal (P-C3, P-C9), the machine's own for any
+// other.
 func (b Blue) pairFor(kind Kind) pairing.Pair {
-	if kind == KindWildcard {
+	if kind == KindWildcard || kind == KindWildPortal {
 		return b.WildcardPair()
 	}
 	return b.Pair
 }
 
-const blueCols = `name, red, portal_key, certificate_key, authority, account, added`
+const blueCols = `name, red, portal_key, certificate_key, authority, account, added, allow_ports, host_confines`
 
 // blueSel is blueCols and the wildcard's own pair, as scanBlue reads them.
 const blueSel = blueCols + `, wildcard_authority, wildcard_account`
 
+func b2i(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
 func scanBlue(s scanner) (Blue, error) {
 	var b Blue
-	b.Pair.Format = pairing.Format
+	b.Pair.Format = pairing.PairFormat
+	var ports, confines int
 	if err := s.Scan(&b.Name, &b.Red, &b.Pair.PortalKey, &b.Pair.CertificateKey,
-		&b.Pair.Authority, &b.Pair.Account, &b.Added, &b.WildcardAuthority, &b.WildcardAccount); err != nil {
+		&b.Pair.Authority, &b.Pair.Account, &b.Added, &ports, &confines,
+		&b.WildcardAuthority, &b.WildcardAccount); err != nil {
 		return Blue{}, err
 	}
+	b.Pair.AllowPorts, b.Pair.HostConfines = ports != 0, confines != 0
 	return b, nil
 }
 
@@ -135,8 +146,9 @@ func (r *Registry) AddBlueAt(name, red string, pair pairing.Pair, at int64) erro
 		if err := t.pairTaken(pair, ""); err != nil {
 			return err
 		}
-		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?)`, name, red,
-			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, at)
+		_, err := t.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?,?,?)`, name, red,
+			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, at,
+			b2i(pair.AllowPorts), b2i(pair.HostConfines))
 		if err != nil {
 			return err
 		}
@@ -189,7 +201,7 @@ func (r *Registry) RemoveBlue(name string, at int64) error {
 			return err
 		}
 		var active []string
-		err = t.scanAll(`SELECT name FROM name WHERE blue = ? AND state = ? AND kind IN ('static', 'wildcard')`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
+		err = t.scanAll(`SELECT name FROM name WHERE blue = ? AND state = ? AND kind IN ('static', 'wildcard', 'wildport')`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
 			var n string
 			active = append(active, n)
 			return rs.Scan(&active[len(active)-1])
@@ -262,6 +274,12 @@ func (r *Registry) SetWildcardAccount(blue, authority, account string) error {
 		} else if has {
 			return invalid("the machine holds a wildcard, whose CAA record names its account: remove the wildcard first, then set the wildcard's account, then add the wildcard")
 		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE blue = ? AND kind = ?`, blue, string(KindWildPortal)); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return invalid("the machine holds a wildcard portal, whose CAA record names its account: remove it first")
+		}
 		if ok, err := t.has(`SELECT 1 FROM blue WHERE (account = ?1 OR wildcard_account = ?1) AND name <> ?2`, account, blue); err != nil || ok {
 			if err != nil {
 				return err
@@ -300,8 +318,9 @@ func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 		if err := t.pairTaken(pair, name); err != nil {
 			return err
 		}
-		_, err = t.exec(`UPDATE blue SET portal_key=?, certificate_key=?, authority=?, account=? WHERE name=?`,
-			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account, name)
+		_, err = t.exec(`UPDATE blue SET portal_key=?, certificate_key=?, authority=?, account=?, allow_ports=?, host_confines=? WHERE name=?`,
+			pair.PortalKey, pair.CertificateKey, pair.Authority, pair.Account,
+			b2i(pair.AllowPorts), b2i(pair.HostConfines), name)
 		if err != nil {
 			return err
 		}
@@ -315,7 +334,7 @@ func (r *Registry) RePair(name string, pair pairing.Pair, at int64) error {
 			}
 		}
 		var active []Name
-		err = t.scanAll(`SELECT `+nameCols+` FROM name WHERE blue = ? AND state = ? AND kind IN ('static', 'wildcard')`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
+		err = t.scanAll(`SELECT `+nameCols+` FROM name WHERE blue = ? AND state = ? AND kind IN ('static', 'wildcard', 'wildport')`, []any{name, string(StateActive)}, func(rs *sql.Rows) error {
 			n, err := scanName(rs)
 			active = append(active, n)
 			return err

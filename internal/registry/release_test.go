@@ -193,7 +193,7 @@ func TestReleaseClockBehind(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5 ("Proposed for phase P"): a holding is classed by the authority the admin published in its CAA record and its account together: a Let's Encrypt account under another authority, or a machine that is gone, has the Baseline Requirements' bound.
+// Proves SPEC §5 ("Proposed for phase P"): a holding is classed by the authority the admin published in its CAA record and its account together: a Let's Encrypt account under another authority, or or a machine that is gone with no stored authority to speak of, has the Baseline Requirements' bound; a holding's authority is the one stored when it opened, so a removed machine's Let's Encrypt holding keeps the Let's Encrypt wait.
 func TestReleaseClassedByAuthority(t *testing.T) {
 	const at = d2026 + 86400
 	// The holdings began in 1970: a certificate another authority issued
@@ -211,7 +211,10 @@ func TestReleaseClassedByAuthority(t *testing.T) {
 		// The review's second: a production account under another authority.
 		{"production account, another authority", "ca.example.test", leAccount, false, br},
 		{"another account, Let's Encrypt", "letsencrypt.org", otherAccount, false, br},
-		{"staging account, machine gone", "letsencrypt.org", stagingAccount, true, br},
+		// The authority is stored in the holding's row: a machine that was removed since changes nothing.
+		{"staging account, machine gone", "letsencrypt.org", stagingAccount, true, at},
+		{"production account, machine gone", "letsencrypt.org", leAccount, true, at + CAAReuse + 90*86400},
+		{"another authority, machine gone", "ca.example.test", leAccount, true, br},
 	} {
 		r := newReg(t)
 		addRed(t, r, "red1", "example.test")
@@ -416,7 +419,7 @@ func TestReleaseWildcardAccounts(t *testing.T) {
 	}
 }
 
-// Proves SPEC §5 ("Proposed for phase P"): release waits for every holding of the name: a machine re-paired from production to staging waits for the earlier holding's certificates, and since the earlier holding's machine key is no longer any machine's, its authority is unknown: the Baseline Requirements' bound.
+// Proves SPEC §5 ("Proposed for phase P"): release waits for every holding of the name: a machine re-paired from production to staging waits for the earlier holding's certificates, whose authority its row stored: the Let's Encrypt wait.
 func TestReleaseCoversEarlierHoldings(t *testing.T) {
 	const at = d2026 + 86400
 	r := newReg(t)
@@ -440,7 +443,7 @@ func TestReleaseCoversEarlierHoldings(t *testing.T) {
 	if err := r.RemoveName(heldName, at-100); err != nil {
 		t.Fatal(err)
 	}
-	want := int64(at + CAAReuse + 200*86400 + notBeforeSlack)
+	want := int64(at + CAAReuse + 90*86400)
 	if f, err := r.Release(heldName, false, at); err != nil || f.FreeAt != want || f.CertsUntil != want {
 		t.Fatalf("%+v %v, want %d", f, err, want)
 	}

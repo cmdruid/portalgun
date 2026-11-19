@@ -18,6 +18,9 @@ var (
 	// ErrBeforeHolding: the caller's time is before the start or the end of
 	// the name's newest holding, as a clock set back would give.
 	ErrBeforeHolding = errors.New("registry: the time is before the name's last holding")
+	// ErrSocketsOnly: a portal that leads to a port was refused on a machine
+	// set up without --allow-ports (SPEC §6, "Proposed for phase P", D-6).
+	ErrSocketsOnly = errors.New("registry: this machine takes sockets only; it was set up without --allow-ports")
 )
 
 // CAAReuse is how old a CAA lookup an authority may rely on (SPEC §5,
@@ -235,8 +238,8 @@ func (r *Registry) LastHolding(name string) (Holding, error) {
 func (t *tx) lastHolding(name string) (Holding, error) {
 	var h Holding
 	var to sql.NullInt64
-	err := t.row(`SELECT name, blue, portal_key, certificate_key, account, from_time, to_time FROM history WHERE name = ? ORDER BY id DESC LIMIT 1`, name).
-		Scan(&h.Name, &h.Blue, &h.PortalKey, &h.CertificateKey, &h.Account, &h.From, &to)
+	err := t.row(`SELECT name, blue, portal_key, certificate_key, authority, account, from_time, to_time FROM history WHERE name = ? ORDER BY id DESC LIMIT 1`, name).
+		Scan(&h.Name, &h.Blue, &h.PortalKey, &h.CertificateKey, &h.Authority, &h.Account, &h.From, &to)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Holding{}, ErrNotFound
 	}
@@ -252,25 +255,23 @@ func (t *tx) lastHolding(name string) (Holding, error) {
 
 // releaseSpans are the holdings whose certificates bound a release of name
 // (P-A4): every history row of the name, each from its start; FreeFrom ends
-// each window at the release. Each has its row's account as an issuer, with the authority the
-// admin published beside it. history does not hold that authority, so it is
-// found from the row's machine, by its machine key: the authority paired
-// with that account, while the machine exists and was added no later than
-// the row began. A machine that is gone, was added again since, or no
-// longer has that account leaves the authority unknown, which FreeFrom
-// bounds by the Baseline Requirements. A wildcard also has the issuers of
-// its machine's two pairs while it is known that way, and an unknown issuer
-// otherwise, because its second account is no longer known.
+// each window at the release. Each has as its issuer the authority and the
+// account its row stored when the holding opened, which is what that
+// holding's CAA record named: it needs no machine, so a machine that was
+// removed or added again since leaves it known. A wildcard or a wildcard
+// portal also has the issuers of its machine's two pairs while that machine,
+// found by its key, was added no later than the row began, and an unknown
+// issuer otherwise, because its other account is then no longer known.
 func (t *tx) releaseSpans(name string) ([]Span, error) {
 	type row struct {
-		key, account string
-		from         int64
+		key, authority, account string
+		from                    int64
 	}
 	var rows []row
-	err := t.scanAll(`SELECT portal_key, account, from_time FROM history WHERE name = ? ORDER BY id`,
+	err := t.scanAll(`SELECT portal_key, authority, account, from_time FROM history WHERE name = ? ORDER BY id`,
 		[]any{name}, func(rs *sql.Rows) error {
 			var r row
-			if err := rs.Scan(&r.key, &r.account, &r.from); err != nil {
+			if err := rs.Scan(&r.key, &r.authority, &r.account, &r.from); err != nil {
 				return err
 			}
 			rows = append(rows, r)
@@ -285,26 +286,15 @@ func (t *tx) releaseSpans(name string) ([]Span, error) {
 	}
 	var out []Span
 	for _, r := range rows {
-		sp := Span{From: r.from}
-		b, err := scanBlue(t.row(`SELECT `+blueSel+` FROM blue WHERE portal_key = ?`, r.key))
-		known := err == nil && b.Added <= r.from
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		row := Issuer{Account: r.account}
-		switch {
-		case !known:
-		case r.account == b.Pair.Account:
-			row.Authority = b.Pair.Authority
-		case b.OwnAuthority() && r.account == b.WildcardAccount:
-			row.Authority = b.WildcardAuthority
-		}
-		sp.Issuers = []Issuer{row}
+		sp := Span{From: r.from, Issuers: []Issuer{{Authority: r.authority, Account: r.account}}}
 		if strings.HasPrefix(name, "*.") {
-			switch {
-			case !known:
+			b, err := scanBlue(t.row(`SELECT `+blueSel+` FROM blue WHERE portal_key = ?`, r.key))
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if err != nil || b.Added > r.from {
 				sp.Issuers = append(sp.Issuers, Issuer{})
-			default:
+			} else {
 				sp.Issuers = append(sp.Issuers, Issuer{b.Pair.Authority, b.Pair.Account})
 				if b.OwnAuthority() {
 					sp.Issuers = append(sp.Issuers, Issuer{b.WildcardAuthority, b.WildcardAccount})

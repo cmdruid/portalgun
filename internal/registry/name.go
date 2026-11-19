@@ -24,6 +24,10 @@ const (
 	// KindFixed is a name under a wildcard, with a destination and a mode set
 	// by the admin.
 	KindFixed Kind = "fixed"
+	// KindWildPortal is a wildcard portal, "*.<label>.<zone>" (SPEC §6,
+	// "Proposed for phase P", P-C): a label of its own whose every name one
+	// level down leads to its one destination. It is open and has no route.
+	KindWildPortal Kind = "wildport"
 )
 
 // DestKind says what a name's destination is.
@@ -36,7 +40,7 @@ const (
 	// DestSocket is a Unix socket on the private machine; the value is its
 	// absolute path.
 	DestSocket DestKind = "socket"
-	// DestNone is no destination: a wildcard.
+	// DestNone is no destination: a machine's wildcard.
 	DestNone DestKind = "none"
 )
 
@@ -167,12 +171,21 @@ func canonicalRoute(r grant.Route) (grant.Route, bool) {
 // the access is open or restricted (O-9); exactly one of a port (1 to 65535)
 // and a socket (grant.ValidSocketPath); a route, if any, of a plain path,
 // methods and a body to grant.MaxRouteBody, on either access (O-10); an unlisted name
-// only on a fixed name, and never open. kind is KindStatic or KindFixed. It
+// only on a fixed name, and never open; a wildcard portal (KindWildPortal) is
+// open and has no route. kind is KindStatic, KindFixed or KindWildPortal. It
 // returns nil or ErrInvalid wrapped with a fixed text, never any part of the
 // input. It is pure.
 func CheckOptions(kind Kind, o NameOptions) error {
 	if !o.Access.Known() {
 		return invalid("a name's access is open or restricted")
+	}
+	if kind == KindWildPortal {
+		if o.Access.Restricted() {
+			return invalid("a wildcard portal is open")
+		}
+		if o.Route != nil {
+			return invalid("a wildcard portal has no route")
+		}
 	}
 	if o.Port != 0 && o.Socket != "" {
 		return invalid("a name leads to exactly one of a port and a socket")
@@ -259,6 +272,9 @@ func (r *Registry) AddNameWith(name, blue string, o NameOptions, at int64) error
 		if err := checkNameZone(n, zone); err != nil {
 			return err
 		}
+		if err := CheckPortsAllowed(b.Pair.AllowPorts, o); err != nil {
+			return err
+		}
 		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
 			if err != nil {
 				return err
@@ -327,7 +343,8 @@ func (r *Registry) GetName(name string) (Name, error) {
 	return out, err
 }
 
-// ListNames returns the names of blue blue, pending and active,
+// ListNames returns the names of blue blue, pending and active, a wildcard
+// portal among them with Kind KindWildPortal (print it as its Name),
 // ascending by name; if blue is empty, every name. A blue that is not
 // registered gives ErrNotFound.
 func (r *Registry) ListNames(blue string) ([]Name, error) {
@@ -370,7 +387,8 @@ func (r *Registry) names(blue string, activeOnly bool) ([]Name, error) {
 
 // ActivateName makes a pending name active at time at: it opens a history row
 // for the blue's present pairing, ends any hold-back on the name, and
-// makes the red pending. Activating a wildcard activates every fixed
+// makes the red pending. A wildcard portal is activated as a static name is.
+// Activating a wildcard activates every fixed
 // name under it; those cannot be activated on their own.
 // ErrNotFound if there is no such name; ErrInvalid if it is already active.
 func (r *Registry) ActivateName(name string, at int64) error {
@@ -485,7 +503,10 @@ type Holding struct {
 	Blue           string
 	PortalKey      string
 	CertificateKey string // fingerprint
-	Account        string // the machine's account address with its authority
+	// Authority is the authority the holding's CAA record named, as it was
+	// when the holding opened.
+	Authority string
+	Account   string // the account address that record named
 	// From is when the holding began, Unix seconds.
 	From int64
 	// To is when it ended; nil while the name is still held.
@@ -497,11 +518,11 @@ type Holding struct {
 func (r *Registry) History(name string) ([]Holding, error) {
 	var out []Holding
 	err := r.do(false, func(t *tx) error {
-		return t.scanAll(`SELECT name, blue, portal_key, certificate_key, account, from_time, to_time FROM history WHERE name = ? ORDER BY id`,
+		return t.scanAll(`SELECT name, blue, portal_key, certificate_key, authority, account, from_time, to_time FROM history WHERE name = ? ORDER BY id`,
 			[]any{name}, func(rs *sql.Rows) error {
 				var h Holding
 				var to sql.NullInt64
-				if err := rs.Scan(&h.Name, &h.Blue, &h.PortalKey, &h.CertificateKey, &h.Account, &h.From, &to); err != nil {
+				if err := rs.Scan(&h.Name, &h.Blue, &h.PortalKey, &h.CertificateKey, &h.Authority, &h.Account, &h.From, &to); err != nil {
 					return err
 				}
 				if to.Valid {
@@ -516,8 +537,8 @@ func (r *Registry) History(name string) ([]Holding, error) {
 }
 
 func (t *tx) openHolding(name, blue string, p pairing.Pair, at int64) error {
-	_, err := t.exec(`INSERT INTO history(name, blue, portal_key, certificate_key, account, from_time, to_time) VALUES(?,?,?,?,?,?,NULL)`,
-		name, blue, p.PortalKey, p.CertificateKey, p.Account, at)
+	_, err := t.exec(`INSERT INTO history(name, blue, portal_key, certificate_key, authority, account, from_time, to_time) VALUES(?,?,?,?,?,?,?,NULL)`,
+		name, blue, p.PortalKey, p.CertificateKey, p.Authority, p.Account, at)
 	return err
 }
 

@@ -8,7 +8,8 @@ import (
 // SetOptions changes, at time at, the destination and the route of a static
 // or fixed name in place (SPEC §6, "Proposed for phase P", P-B1): o is the
 // name's options after the change. It keeps the name, its access, its
-// unlisted mark, its keys and links and their since, its state, its history
+// unlisted mark (a wildcard portal's destination changes and its access stays
+// open; it has no route, P-C14), its keys and links and their since, its state, its history
 // and its certificate; o's Access and Unlisted must be the ones the name
 // holds. A new destination is judged by destFree against every other name of
 // the machine, the name itself excluded (P-B5). It reports whether anything
@@ -18,8 +19,9 @@ import (
 // Refused: ErrNotFound if there is no such name; ErrInvalid for a machine's
 // wildcard, which has no destination, for options CheckOptions refuses, for
 // an access or an unlisted mark other than the one held (access is changed by
-// closing and opening), and for a destination another name of the machine
-// leads to with another openness.
+// closing and opening), for a route on a wildcard portal, and for a
+// destination another name of the machine leads to with another openness;
+// ErrSocketsOnly for a port on a machine set up without --allow-ports (D-6).
 func (r *Registry) SetOptions(name string, o NameOptions, at int64) (changed bool, err error) {
 	if err := checkTime(at); err != nil {
 		return false, err
@@ -36,6 +38,11 @@ func (r *Registry) SetOptions(name string, o NameOptions, at int64) (changed boo
 			return invalid("set keeps a portal's access; close it and open it again to change it")
 		}
 		if err := CheckOptions(n.Kind, o); err != nil {
+			return err
+		}
+		if b, err := t.blue(n.Blue); err != nil {
+			return err
+		} else if err := CheckPortsAllowed(b.Pair.AllowPorts, o); err != nil {
 			return err
 		}
 		next := withOptions(n, o)

@@ -128,8 +128,8 @@ func TestSharedKeysFromBeforeStillOpen(t *testing.T) {
 	first := addBlue(t, r, "blue1", "red1")
 	other := newPair(t)
 	err := r.do(true, func(tx *tx) error {
-		_, err := tx.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?)`, "blue2", "red1",
-			other.PortalKey, first.CertificateKey, first.Authority, first.Account, 1)
+		_, err := tx.exec(`INSERT INTO blue(`+blueCols+`) VALUES(?,?,?,?,?,?,?,?,?)`, "blue2", "red1",
+			other.PortalKey, first.CertificateKey, first.Authority, first.Account, 1, 1, 1)
 		return err
 	})
 	if err != nil {

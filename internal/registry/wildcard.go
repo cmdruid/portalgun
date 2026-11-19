@@ -50,12 +50,12 @@ func CheckNamesHeld(held int) error {
 	return nil
 }
 
-// namesHeld counts the static and fixed names of the blue, in any
-// state: each is, or will be, an entry of its grant.
+// namesHeld counts the static and fixed names and the wildcard portals of the
+// blue, in any state: each is, or will be, an entry of its grant.
 func (t *tx) namesHeld(blue string) (int, error) {
 	var n int
-	err := t.row(`SELECT COUNT(*) FROM name WHERE blue = ? AND kind IN (?, ?)`,
-		blue, string(KindStatic), string(KindFixed)).Scan(&n)
+	err := t.row(`SELECT COUNT(*) FROM name WHERE blue = ? AND kind IN (?, ?, ?)`,
+		blue, string(KindStatic), string(KindFixed), string(KindWildPortal)).Scan(&n)
 	if err != nil {
 		return 0, ErrStorage
 	}
@@ -111,7 +111,8 @@ func (t *tx) freeOfWildcard(name string, b Blue, at int64) error {
 }
 
 // destFree applies the rule of one destination among the names of blue
-// machine blue, for a static or fixed name with options o, new or changed in
+// machine blue (wildcard portals included, in both directions: the rule is
+// symmetric), for a static or fixed name or a wildcard portal with options o, new or changed in
 // place: an open name never shares a destination with a restricted one
 // (O-9), whichever was there first. A name's destination is the port or the
 // socket it leads to, compared by kind and value. The name except, the one
@@ -121,8 +122,8 @@ func (t *tx) destFree(blue string, o NameOptions, except string) error {
 	if o.Socket != "" {
 		dk, dv = DestSocket, o.Socket
 	}
-	return t.scanAll(`SELECT access FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?) AND name != ?`,
-		[]any{blue, string(dk), dv, string(KindStatic), string(KindFixed), except}, func(rs *sql.Rows) error {
+	return t.scanAll(`SELECT access FROM name WHERE blue = ? AND dest_kind = ? AND dest_value = ? AND kind IN (?, ?, ?) AND name != ?`,
+		[]any{blue, string(dk), dv, string(KindStatic), string(KindFixed), string(KindWildPortal), except}, func(rs *sql.Rows) error {
 			var access string
 			if err := rs.Scan(&access); err != nil {
 				return err
@@ -183,6 +184,12 @@ func (r *Registry) AddWildcard(name, blue string, at int64) error {
 		if names.Reserved(labels[0]) {
 			return invalid("a reserved label cannot be a wildcard's")
 		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ? AND kind = ?`, name, string(KindWildPortal)); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("a wildcard portal has this label")
+		}
 		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
 			if err != nil {
 				return err
@@ -235,10 +242,15 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 			return invalid("a fixed name must stand under a wildcard that is registered")
 		}
 		w, err := t.name("*." + rest)
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrNotFound) || err == nil && w.Kind != KindWildcard {
 			return invalid("a fixed name must stand under a wildcard that is registered")
 		}
 		if err != nil {
+			return err
+		}
+		if b, err := t.blue(w.Blue); err != nil {
+			return err
+		} else if err := CheckPortsAllowed(b.Pair.AllowPorts, o); err != nil {
 			return err
 		}
 		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
@@ -267,6 +279,109 @@ func (r *Registry) AddFixedWith(name string, o NameOptions, at int64) error {
 			return t.setPendingOfBlue(w.Blue)
 		}
 		return nil
+	})
+}
+
+// CheckPortsAllowed is the rule of a machine that takes sockets only (SPEC §6,
+// "Proposed for phase P", D-6): a portal whose destination is a port is
+// refused, with ErrSocketsOnly, when the machine was set up without
+// --allow-ports (allowPorts false). A destination that is a socket is never
+// refused. It is pure.
+func CheckPortsAllowed(allowPorts bool, o NameOptions) error {
+	if o.Socket == "" && o.Port != 0 && !allowPorts {
+		return ErrSocketsOnly
+	}
+	return nil
+}
+
+// AddWildcardPortal registers the wildcard portal "*.<label>.<zone>" for blue
+// blue, as pending at time at, leading to the destination in o (SPEC §6,
+// "Proposed for phase P", P-C1, P-C3). o's Access must be open (the zero
+// Access is not: set it), with exactly one of a port and a socket, no route
+// and no Unlisted. A machine may hold several wildcard portals, beside its
+// one wildcard; each counts toward grant.MaxNames.
+//
+// Refused: ErrInvalid for a name that is not "*." then exactly one label
+// under the zone of the blue's red, a reserved label, or options
+// CheckOptions refuses (restricted access, a route, an unlisted mark, both
+// or neither destination); ErrSocketsOnly for a port on a machine set up
+// without --allow-ports; ErrNotFound if the blue is not registered; ErrExists
+// if the name is registered (as a wildcard portal or as the machine's
+// wildcard) or a static name has the label; ErrHeldBack if the wildcard, or
+// the label as a static name, was held by another machine and is not
+// released and free at at; ErrInvalid also if the machine holds the most
+// names (grant.MaxNames) or another name of the machine leads to its
+// destination with another openness (destFree).
+func (r *Registry) AddWildcardPortal(name, blue string, o NameOptions, at int64) error {
+	if err := checkTime(at); err != nil {
+		return err
+	}
+	if err := CheckOptions(KindWildPortal, o); err != nil {
+		return err
+	}
+	return r.do(true, func(t *tx) error {
+		b, err := t.blue(blue)
+		if err != nil {
+			return err
+		}
+		red, err := t.red(b.Red)
+		if err != nil {
+			return err
+		}
+		zone, err := names.Parse(red.Zone)
+		if err != nil {
+			return ErrStorage
+		}
+		rest, ok := strings.CutPrefix(name, "*.")
+		if !ok {
+			return invalid("a wildcard portal is *. and one label directly under its gateway's zone")
+		}
+		n, err := names.Parse(rest)
+		if err != nil {
+			return invalid("a wildcard portal is *. and one label directly under its gateway's zone")
+		}
+		labels, ok := n.Below(zone)
+		if !ok || len(labels) != 1 {
+			return invalid("a wildcard portal is *. and one label directly under its gateway's zone")
+		}
+		if names.Reserved(labels[0]) {
+			return invalid("a reserved label cannot be a wildcard portal's")
+		}
+		if err := CheckPortsAllowed(b.Pair.AllowPorts, o); err != nil {
+			return err
+		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, name); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("this wildcard is registered")
+		}
+		if ok, err := t.has(`SELECT 1 FROM name WHERE name = ?`, rest); err != nil || ok {
+			if err != nil {
+				return err
+			}
+			return exists("a static name has this label")
+		}
+		if err := t.checkRoomFor(blue); err != nil {
+			return err
+		}
+		if err := t.destFree(blue, o, ""); err != nil {
+			return err
+		}
+		for _, held := range []string{name, rest} {
+			if h, err := t.heldBackFrom(held, b, at); err != nil || h {
+				if err != nil {
+					return err
+				}
+				return ErrHeldBack
+			}
+		}
+		n2 := Name{Name: name, Blue: blue, Kind: KindWildPortal, Access: grant.AccessOpen,
+			Dest: Dest{Kind: DestPort, Value: strconv.Itoa(o.Port)}, State: StatePending, Added: at}
+		if o.Socket != "" {
+			n2.Dest = Dest{Kind: DestSocket, Value: o.Socket}
+		}
+		return t.insertName(n2)
 	})
 }
 

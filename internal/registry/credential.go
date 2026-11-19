@@ -171,7 +171,7 @@ func (r *Registry) AddCredential(c Credential) error {
 		if err != nil {
 			return err
 		}
-		if n.Kind == KindWildcard || !n.Access.Restricted() {
+		if n.Kind == KindWildcard || n.Kind == KindWildPortal || !n.Access.Restricted() {
 			return invalid(ruleCredAccess)
 		}
 		if n.State != StateActive {
