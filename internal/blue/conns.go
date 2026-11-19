@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,12 +15,24 @@ import (
 )
 
 // servedAs is how a grant serves a name: whether it does, the port or
-// socket and the state of its entry.
+// socket, the state of its entry and its route (SPEC §6, "Proposed for
+// phase P", P-B9). It is comparable with ==.
 type servedAs struct {
 	ok     bool
 	port   int
 	socket string
 	access grant.Access
+	route  routeAs
+}
+
+// routeAs is a route as servedAs compares it: whether there is one, its
+// path, its methods joined by commas (a grant holds them ascending), and its
+// largest body.
+type routeAs struct {
+	ok      bool
+	path    string
+	methods string
+	maxBody int64
 }
 
 // servedAsIn returns how v serves n; a view without a grant serves nothing.
@@ -28,15 +41,22 @@ func servedAsIn(v view, n names.Name) servedAs {
 	if !ok {
 		return servedAs{}
 	}
-	return servedAs{ok: true, port: d.port, socket: d.socket, access: d.e.Access}
+	s := servedAs{ok: true, port: d.port, socket: d.socket, access: d.e.Access}
+	if r := d.e.Route; r != nil {
+		s.route = routeAs{ok: true, path: r.Path, methods: strings.Join(r.Methods, ","), maxBody: r.MaxBody}
+	}
+	return s
 }
 
 // stillServed is the rule for an open browser connection (SPEC §5,
 // "reconnection and displacement"): a connection opened for n while it was
 // served as was stays open only while what blue serves, v, serves n in the
-// same way: the name is in it, with the same port or socket and state. A
-// grant that removes the name, or changes its entry's port, socket or state, a
-// grant in force that has expired (no grant), close it.
+// same way: the name is in it, with the same port or socket, state and
+// route. A grant that removes the name, or changes its entry's port, socket,
+// state or route (its path, methods or largest body: blue cannot judge a
+// request already forwarded, or a WebSocket already upgraded, against a new
+// route; SPEC §6, "Proposed for phase P", P-B9), or a grant in force that
+// has expired (no grant), closes it.
 func stillServed(was servedAs, v view, n names.Name) bool {
 	return was.ok && servedAsIn(v, n) == was
 }

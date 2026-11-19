@@ -21,6 +21,7 @@ func TestStillServed(t *testing.T) {
 	app, www := mustName(t, "app.example.test"), mustName(t, "www.example.test")
 	g := func(entries ...grant.Entry) *grant.Grant { return &grant.Grant{Entries: entries} }
 	was := servedAs{ok: true, port: 8080, access: grant.AccessOpen}
+	wasRouted := servedAsIn(grantView(g(routed(static("app.example.test", grant.AccessOpen, 8080), "/a", 0, "GET"))), app)
 	cases := []struct {
 		name string
 		was  servedAs
@@ -38,6 +39,18 @@ func TestStillServed(t *testing.T) {
 		{"port changed", was, g(static("app.example.test", grant.AccessOpen, 8081)), app, false},
 		// Proves SPEC §6 ("Proposed for phase O"): a connection is closed when a grant changes its entry's access.
 		{"access changed", was, g(static("app.example.test", grant.AccessRestricted, 8080)), app, false},
+		// Proves SPEC §6 ("Proposed for phase P"): a connection is closed when a grant adds a route to its entry (P-B9).
+		{"route added", was, g(routed(static("app.example.test", grant.AccessOpen, 8080), "/a", 0, "GET")), app, false},
+		// Proves SPEC §6 ("Proposed for phase P"): a connection is closed when a grant removes its entry's route (P-B9).
+		{"route removed", wasRouted, g(static("app.example.test", grant.AccessOpen, 8080)), app, false},
+		// Proves SPEC §6 ("Proposed for phase P"): a connection is closed when a grant changes its route's path (P-B9).
+		{"route path", wasRouted, g(routed(static("app.example.test", grant.AccessOpen, 8080), "/b", 0, "GET")), app, false},
+		// Proves SPEC §6 ("Proposed for phase P"): a connection is closed when a grant changes its route's methods (P-B9).
+		{"route methods", wasRouted, g(routed(static("app.example.test", grant.AccessOpen, 8080), "/a", 0, "GET", "POST")), app, false},
+		// Proves SPEC §6 ("Proposed for phase P"): a connection is closed when a grant changes its route's largest body (P-B9).
+		{"route body", wasRouted, g(routed(static("app.example.test", grant.AccessOpen, 8080), "/a", 1, "GET")), app, false},
+		// Proves SPEC §6 ("Proposed for phase P"): a connection stays open when a grant keeps its route as it was (P-B9).
+		{"route same", wasRouted, g(routed(static("app.example.test", grant.AccessOpen, 8080), "/a", 0, "GET")), app, true},
 		// Proves SPEC §5: a connection is closed when the grant in force has expired (none is in force).
 		{"expired", was, nil, app, false},
 		// Proves SPEC §5: a connection recorded as not served is never kept.
@@ -50,6 +63,13 @@ func TestStillServed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// routed returns e with a route of path, methods (ascending) and a largest
+// body of maxBody bytes.
+func routed(e grant.Entry, path string, maxBody int64, methods ...string) grant.Entry {
+	e.Route = &grant.Route{Path: path, Methods: methods, MaxBody: maxBody}
+	return e
 }
 
 // wsService is a service that echoes WebSocket messages at /ws and holds a
