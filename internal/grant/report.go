@@ -33,23 +33,40 @@ type Report struct {
 	// Served lists each name blue serves from the grant in force, with where
 	// it leads; never nil; ascending by Name.
 	Served []Served `json:"served"`
+
+	// Network is NetworkUnconfined when blue's start-up probe found that
+	// its unit does not confine the network ("Proposed for phase P", D-14);
+	// absent otherwise.
+	Network string `json:"network,omitempty"`
 }
 
-// MaxServed is the most entries a report's Served may hold: every name a
-// grant may hold.
+// NetworkUnconfined is the one word a report's Network may hold: the unit
+// blue runs in does not confine the network (D-14).
+const NetworkUnconfined = "unconfined"
+
+// MaxServed is the most entries a report's Served may hold: one for every
+// entry a grant may hold, a wildcard portal's included.
 const MaxServed = MaxNames
 
-// MaxCertificates is the most entries a report's Certificates may hold: one
-// for every name a grant may hold, and one for its wildcard.
+// MaxCertificates is the most entries a report's Certificates may hold. Each
+// entry of a grant needs at most one certificate of its own: a static name
+// its name's, a wildcard portal its "*.<label>.<zone>" ("Proposed for phase
+// P", P-C9), a fixed name none (it is served under the machine's wildcard).
+// Wildcard portals count in MaxNames, so they add no certificate beyond
+// MaxNames; the machine's wildcard adds one. Hence MaxNames + 1, unchanged
+// by format 5.
 const MaxCertificates = MaxNames + 1
 
 // Served is a name blue serves, where it leads (exactly one of Port and
 // Socket, as the grant's entry has it) and what blue last found of the way
-// there.
+// there. For a wildcard portal ("Proposed for phase P", P-C12) Name is the
+// entry's "<label>.<zone>" and Wildcard is true: blue serves every name one
+// label under it.
 type Served struct {
-	Name   string `json:"name"`
-	Port   int    `json:"port,omitempty"`   // the service's port on 127.0.0.1
-	Socket string `json:"socket,omitempty"` // the socket's path (ValidSocketPath)
+	Name     string `json:"name"`
+	Wildcard bool   `json:"wildcard,omitempty"`
+	Port     int    `json:"port,omitempty"`   // the service's port on 127.0.0.1
+	Socket   string `json:"socket,omitempty"` // the socket's path (ValidSocketPath)
 	// Path is, for a socket, the word of blue's last walk of its path
 	// (PathWord): always present for a socket, never for a port.
 	Path string `json:"path,omitempty"`
@@ -124,6 +141,7 @@ type Counts struct {
 //     and Socket (ValidSocketPath); Path present exactly for a socket, and
 //     then PathWord; Connect, if present, SocketConnectWord for a socket and
 //     PortConnectWord for a port.
+//   - Network absent or NetworkUnconfined.
 func (r *Report) Validate() error {
 	if r == nil {
 		return invalid(ruleNil)
@@ -167,6 +185,9 @@ func (r *Report) Validate() error {
 	}
 	if err := r.validateLinks(); err != nil {
 		return err
+	}
+	if r.Network != "" && r.Network != NetworkUnconfined {
+		return invalid(ruleNetworkWord)
 	}
 	return r.validateServed()
 }

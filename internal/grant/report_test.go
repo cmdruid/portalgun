@@ -80,7 +80,9 @@ func TestReportValidateRefusals(t *testing.T) {
 		// Proves SPEC §6 ("Proposed for phase N"): a report in a format other than 3 is refused.
 		{"format 1", func(r *Report) { r.Format = 1 }, true, ""},
 		{"format 2", func(r *Report) { r.Format = 2 }, true, ""},
-		{"format 5", func(r *Report) { r.Format = 5 }, true, ""},
+		{"format 6", func(r *Report) { r.Format = 6 }, true, ""},
+		// Proves SPEC §6 ("Proposed for phase P"): format 4, which the build before was written in, is another version and is refused.
+		{"format 4", func(r *Report) { r.Format = 4 }, true, ""},
 		// Proves SPEC §6 ("Proposed for phase O"): format 3, which the build before was written in, is another version and is refused.
 		{"format 3", func(r *Report) { r.Format = 3 }, true, ""},
 		// Proves SPEC §10: the machine key is Ed25519, not P-256.

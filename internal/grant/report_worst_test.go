@@ -41,10 +41,13 @@ func worstGrant(t testing.TB, n int) *Grant {
 	return g
 }
 
-// worstReport is the largest valid report for a grant of n static names and
-// the wildcard: every name 253 bytes, a served entry and a certificate for
-// each static name, the wildcard's certificate, a row for each of the most
-// links a grant lists, every other list and number at its largest.
+// worstReport is the largest valid report for a grant of n names and the
+// wildcard: every name 253 bytes, a served entry and a certificate for each
+// name, the wildcard's certificate, a row for each of the most links a grant
+// lists, every other list and number at its largest. Each name is reported
+// as a wildcard portal, whose served entry and certificate carry
+// "wildcard":true, and the network word is set ("Proposed for phase P",
+// P-C12, D-14): the largest spelling of each row.
 func worstReport(t testing.TB, n int) *Report {
 	t.Helper()
 	const big = int64(9223372036854775807)
@@ -55,7 +58,7 @@ func worstReport(t testing.TB, n int) *Report {
 		LastRefusal: &Refusal{What: "statement", Serial: big, Reason: strings.Repeat("r", 100), Time: big},
 		Counts:      Counts{GrantsRefused: 1<<64 - 1, Displacements: 1<<64 - 1, Alarms: 1<<64 - 1},
 		Links:       []LinkUse{}, LinksFrom: big, Certificates: []Certificate{},
-		Served: []Served{},
+		Served: []Served{}, Network: NetworkUnconfined,
 	}
 	for i := range MaxLinks {
 		r.Links = append(r.Links, LinkUse{ID: hexID(i), Used: MaxLinkUses, Sessions: MaxSessionsPerName})
@@ -64,11 +67,11 @@ func worstReport(t testing.TB, n int) *Report {
 		return Certificate{Name: name, Wildcard: wild, NotAfter: big, LastAttempt: big, Failures: 1_000_000, LastError: strings.Repeat("e", 200)}
 	}
 	for _, name := range worstStatic(n) {
-		r.Certificates = append(r.Certificates, cert(name, false))
+		r.Certificates = append(r.Certificates, cert(name, true))
 		// A socket path of MaxSocketPath bytes, and the longest words.
 		sock := "/" + strings.Repeat("s", MaxSocketPath-1)
 		sock = sock[:128] + "/" + sock[129:]
-		r.Served = append(r.Served, Served{Name: name, Socket: sock, Path: WordOwnDirectory, Connect: WordOwnDirectory})
+		r.Served = append(r.Served, Served{Name: name, Wildcard: true, Socket: sock, Path: WordOwnDirectory, Connect: WordOwnDirectory})
 	}
 	r.Certificates = append(r.Certificates, cert(worstWildcard()+"."+worstZone(), true))
 	slices.SortFunc(r.Certificates, func(a, b Certificate) int {
@@ -88,7 +91,7 @@ func worstReport(t testing.TB, n int) *Report {
 }
 
 // Proves SPEC §8 ("The most names a machine holds"): the largest valid
-// format-4 report for a grant of MaxNames static names, every name and field
+// format-5 report for a grant of MaxNames static names, every name and field
 // at its largest, fits in nine tenths of MaxReport.
 func TestWorstReportFitsAtMaxNames(t *testing.T) {
 	r := worstReport(t, MaxNames)
@@ -106,6 +109,7 @@ func TestWorstReportFitsAtMaxNames(t *testing.T) {
 	r.Served = append(r.Served, Served{Name: "zz." + worstZone(), Port: 1})
 	wantRefusal(t, r.Validate(), false, ruleServedMany)
 	// Proves SPEC §11 ("Sizes"): a report lists at most MaxCertificates certificates, one for each name and one for the wildcard; one more is refused.
+	// Proves SPEC §11 ("Proposed for phase P"): wildcard portals count in MaxNames, so a grant of MaxNames wildcard portals and a machine wildcard has MaxCertificates certificates, and the cap is unchanged (P-C9).
 	r = worstReport(t, MaxNames)
 	if len(r.Certificates) != MaxCertificates {
 		t.Fatalf("worst report has %d certificates, want %d", len(r.Certificates), MaxCertificates)
@@ -118,7 +122,8 @@ func TestWorstReportFitsAtMaxNames(t *testing.T) {
 }
 
 // Proves SPEC §8 ("The most names a machine holds"): a grant holds at most
-// MaxNames static and fixed entries; one more is refused with a fixed text.
+// MaxNames static, fixed and wildcard entries; one more is refused with a
+// fixed text.
 func TestGrantMaxNames(t *testing.T) {
 	g := worstGrant(t, MaxNames)
 	if err := g.Validate(); err != nil {

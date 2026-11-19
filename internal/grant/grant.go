@@ -31,10 +31,10 @@ import (
 const (
 	// Format is the one format of every payload of this package: grant,
 	// tunnel statement, pushed file and report are written in it and read
-	// in it alone (SPEC §6, "Proposed for phase O": a new number, so that
-	// what an older build wrote is refused unread). A payload in any other
-	// format is ErrFormat.
-	Format = 4
+	// in it alone (SPEC §6; "Proposed for phase P", the formats of stage
+	// (ii): a new number, so that what an older build wrote is refused
+	// unread). A payload in any other format is ErrFormat.
+	Format = 5
 
 	// Size limits on payloads, in bytes (SPEC §10, §11).
 	MaxGrant     = 512_000
@@ -86,30 +86,45 @@ const (
 	KindStatic EntryKind = "static"
 	// KindFixed is a name set by the admin under the machine's wildcard.
 	KindFixed EntryKind = "fixed"
+	// KindWildcard is a wildcard portal ("Proposed for phase P", P-C4): its
+	// Name is "<label>.<zone>", one label under the zone, and it serves every
+	// name exactly one label under that name (Lookup), never the name itself
+	// and never a deeper one. It is open, and has no route, no unlisted mark,
+	// no keys and no links.
+	KindWildcard EntryKind = "wildcard"
 )
 
-// MaxNames is the most static and fixed entries a grant may hold (N-4).
+// MaxNames is the most static, fixed and wildcard entries a grant may hold
+// (N-4; a wildcard portal counts as one, "Proposed for phase P", P-C4).
 // With the caps on credentials it keeps every valid grant within MaxGrant
 // (O-11): the largest, MaxNames unlisted entries, MaxKeys keys (138 bytes
 // each at their largest) and MaxLinks links with every name, path, number
-// and payload at its largest, is 456,345 bytes, and a test holds it to at
-// most 480,000 (TestWorstCredentialGrantFits). The
-// largest valid report about such a grant is 68,189 bytes, within nine
+// and payload at its largest, and MaxAuthorities authorities of 253 bytes,
+// is 456,873 bytes, and a test holds it to at most 480,000
+// (TestWorstCredentialGrantFits). A wildcard portal, with no credential and
+// no route, is smaller than an unlisted entry. The largest valid report
+// about such a grant is 69,492 bytes, within nine
 // tenths of MaxReport (TestWorstReportFitsAtMaxNames). MaxServed is
 // MaxNames, so that every name is served.
 const MaxNames = 40
 
-// Entry is one entry of a grant, a static or a fixed name (SPEC §6,
-// "Proposed for phase N", N-4). Its fields are in their one order; those
-// marked omitted are left out when empty.
+// Entry is one entry of a grant: a static or a fixed name (SPEC §6,
+// "Proposed for phase N", N-4), or a wildcard portal ("Proposed for phase
+// P", P-C4). Its fields are in their one order; those marked omitted are
+// left out when empty.
 type Entry struct {
-	Kind     EntryKind `json:"kind"`
-	Name     string    `json:"name"`               // the full name
-	Access   Access    `json:"access"`             // open or restricted
-	Port     int       `json:"port,omitempty"`     // the service's port on 127.0.0.1; set instead of Socket
-	Socket   string    `json:"socket,omitempty"`   // the socket's absolute path (ValidSocketPath); set instead of Port
-	Route    *Route    `json:"route,omitempty"`    // optional on any entry (O-10)
-	Unlisted bool      `json:"unlisted,omitempty"` // fixed entries only: the name is unlisted, 26 random characters
+	Kind   EntryKind `json:"kind"`
+	Name   string    `json:"name"`             // the full name
+	Access Access    `json:"access"`           // open or restricted
+	Port   int       `json:"port,omitempty"`   // the service's port on 127.0.0.1; set instead of Socket
+	Socket string    `json:"socket,omitempty"` // the socket's absolute path (ValidSocketPath); set instead of Port
+	// Issuer is, on a wildcard entry only, the address (a URI) of the ACME
+	// account its certificate is issued under, as the grant's
+	// WildcardIssuer; empty means the machine's own, first account
+	// ("Proposed for phase P", P-C4, P-C9).
+	Issuer   string `json:"issuer,omitempty"`
+	Route    *Route `json:"route,omitempty"`    // optional on any entry (O-10)
+	Unlisted bool   `json:"unlisted,omitempty"` // fixed entries only: the name is unlisted, 26 random characters
 	// Keys and Links are the keys and links of a restricted entry, each
 	// ascending by ID; omitted for none, and always on an open entry.
 	Keys  []Key  `json:"keys,omitempty"`
@@ -179,6 +194,10 @@ func ValidPayload(p string) bool {
 	return len(p) <= MaxPayload && printable(p) && !strings.HasPrefix(p, " ") && !strings.HasSuffix(p, " ")
 }
 
+// MaxAuthorities is the most hosts a grant's Authorities lists: one for
+// each of the machine's two accounts ("Proposed for phase P", D-12.4).
+const MaxAuthorities = 2
+
 // Limits of a portal's route, and of a key's life.
 const (
 	// MaxRoutePath is the most bytes a route's path may have.
@@ -220,6 +239,11 @@ type Grant struct {
 	// own, first account. Present only if Wildcard is, and then the wildcard
 	// holds unlisted names only.
 	WildcardIssuer string `json:"wildcard_issuer,omitempty"`
+	// Authorities are the hosts of the ACME authorities the gateway may
+	// relay this machine to ("Proposed for phase P", D-12.4): at most
+	// MaxAuthorities, each a name in canonical form (lower case, no port, no
+	// trailing dot), strictly ascending; omitted for none.
+	Authorities []string `json:"authorities,omitempty"`
 	// Entries is never nil in a valid Grant; a machine with no names has an
 	// empty list, written as [].
 	Entries []Entry `json:"entries"`
@@ -240,12 +264,20 @@ type Grant struct {
 //   - WildcardIssuer, if set, needs a Wildcard, is an account address as
 //     pairing.ValidAccount takes it, and makes the wildcard hold unlisted
 //     names only: every fixed entry has Unlisted true.
-//   - Entries is not nil, at most MaxNames, static and fixed entries only,
-//     in ascending order of Name, no name twice.
+//   - Authorities at most MaxAuthorities, each a name in canonical form,
+//     strictly ascending.
+//   - Entries is not nil, at most MaxNames, static, fixed and wildcard
+//     entries only, in ascending order of Name, no name twice; a wildcard
+//     entry's name is no static entry's.
 //   - A static entry's Name is exactly one label under the zone; that label
 //     is not reserved and is not the Wildcard label.
 //   - A fixed entry needs a Wildcard, and its Name is exactly one label under
 //     "<wildcard>.<zone>".
+//   - A wildcard entry's Name is exactly one label under the zone; that
+//     label is not reserved and is not the Wildcard label. It has no Route,
+//     is not Unlisted, lists no Keys and no Links, and is open. Its Issuer,
+//     if set, is an account address as pairing.ValidAccount takes it; no
+//     other entry has an Issuer.
 //   - Each entry has a known Access (open or restricted); exactly one of
 //     Port (1 to 65535) and Socket (ValidSocketPath); a Route or none, as
 //     CheckRoute takes it, whatever its Access; Unlisted true only on a

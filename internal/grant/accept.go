@@ -36,6 +36,28 @@ var (
 	ErrSerialReused = errors.New("same serial number as the one held, but not the same object")
 )
 
+// ErrSocketsOnly is the refusal of a grant one of whose entries leads to a
+// port, by a machine set up without --allow-ports ("Proposed for phase P",
+// D-3). Its text is fixed, short and printable: what a report carries as the
+// reason for the refusal.
+var ErrSocketsOnly = errors.New("leads to a port, and this machine takes sockets only")
+
+// CheckSocketsOnly is D-3's rule, applied by a machine that takes sockets
+// only after a grant has passed its form (ParseGrant): it returns
+// ErrSocketsOnly if any entry of g leads to a port, and nil otherwise. The
+// whole grant is refused, never one entry.
+func CheckSocketsOnly(g *Grant) error {
+	if g == nil {
+		return nil
+	}
+	for i := range g.Entries {
+		if g.Entries[i].Port != 0 {
+			return ErrSocketsOnly
+		}
+	}
+	return nil
+}
+
 // ErrClockBehind is returned by CheckSigningClock.
 var ErrClockBehind = errors.New("grant: the clock is earlier than the newest signing time on record")
 
