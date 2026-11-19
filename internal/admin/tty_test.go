@@ -274,3 +274,30 @@ func TestPromptHangUp(t *testing.T) {
 		t.Fatalf("kept %+v", cs)
 	}
 }
+
+// Proves SPEC §9 ("Proposed for phase P"): the pasted line of `machine add` and `machine issuer-account` is read from a real terminal with echo left on, so that what is typed is seen, and a key's prompt stays hidden (D-2a).
+func TestTerminalReadLineEchoes(t *testing.T) {
+	ctl, term := openPTY(t)
+	type line struct {
+		b   []byte
+		err error
+	}
+	done := make(chan line, 1)
+	go func() {
+		b, err := tty{f: term}.ReadLine(context.Background(), maxPastedLine+3)
+		done <- line{b, err}
+	}()
+	if _, err := ctl.Write([]byte("pasted-line\n")); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil || string(got.b) != "pasted-line\n" {
+		t.Fatalf("%q %v", got.b, got.err)
+	}
+	if seen := readUntil(t, ctl, "pasted-line"); !strings.Contains(seen, "pasted-line") {
+		t.Fatalf("what was typed was not echoed: %q", seen)
+	}
+	if !echoOn(t, term) {
+		t.Fatal("echo is off")
+	}
+}

@@ -25,6 +25,18 @@ type fakeTerminal struct {
 	line  string
 	err   error
 	reads int
+	// visible counts the reads with echo on (ReadLine); reads counts those
+	// with it off (ReadHidden).
+	visible int
+}
+
+func (t *fakeTerminal) ReadLine(_ context.Context, limit int) ([]byte, error) {
+	t.visible++
+	if t.err != nil {
+		return nil, t.err
+	}
+	b := []byte(t.line)
+	return b[:min(len(b), limit)], nil
 }
 
 func (t *fakeTerminal) ReadHidden(_ context.Context, limit int) ([]byte, error) {

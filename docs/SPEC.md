@@ -473,8 +473,8 @@ names. `portal-blue wildcard-issuer (--production | --authority <url>)
 --agree-tos` opens a second account, with a key of its own, at another
 authority than the first (a second account at the same authority is
 refused), and prints one line, `portalgun-account.<…>`. `portalgun
-machine issuer-account <machine> <line>` records it, before the wildcard
-is added. The wildcard's CAA record then names that account, the grant
+machine issuer-account <machine>` records it, the line given on standard
+input, before the wildcard is added. The wildcard's CAA record then names that account, the grant
 carries it as `wildcard_issuer`, and **such a wildcard holds unlisted
 portals only** ("a wildcard with an issuer of its own holds unlisted
 portals only"): the admin refuses a chosen name under it, and so does the
@@ -1644,7 +1644,8 @@ owner 2026-11-18). `machine add` reads the pairing string, and `machine
 issuer-account` the account line, from standard input, never from the
 command line, so that the shell never runs first on text another machine
 wrote; from a terminal each asks for it (`pairing string (paste it, then
-Enter; it is not shown): `) and does not echo it. The input is exactly one
+Enter): `) and the terminal echoes what is typed, since neither line is a
+secret and a bad paste is to be seen (`key add`'s prompt stays hidden). The input is exactly one
 line, with at most one line ending, `\n` or `\r\n`; no more than a few
 bytes past the string's own bound of 2,048 (`pairing.MaxLength`) are
 read, and a longer line is refused by the string's own rules. Refused,
@@ -2045,9 +2046,8 @@ changes them.
 **`wildcard-issuer`** prints the second authority's terms of service on
 standard error, then, with `--agree-tos`, opens the second account and
 prints the account line on standard output, and on standard error to give
-it to `portalgun machine issuer-account` and to restart the service. (Its
-hint still prints the old form, `portalgun machine issuer-account
-<machine> <line>`; the admin takes the line on standard input.)
+it to `portalgun machine issuer-account <machine>   (the line on standard
+input)` and to restart the service.
 `--staging` is refused there. Run again with the same settings it prints
 the same line; with others it refuses.
 

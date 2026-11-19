@@ -45,6 +45,10 @@ type Terminal interface {
 	// ReadHidden turns echo off, reads one line of at most limit bytes,
 	// and turns echo back on before it returns, also when ctx ends first.
 	ReadHidden(ctx context.Context, limit int) ([]byte, error)
+	// ReadLine reads one line of at most limit bytes with the terminal as
+	// it is, echo on, so that what is pasted is seen: for `machine add`
+	// and `machine issuer-account`, whose lines are not secrets.
+	ReadLine(ctx context.Context, limit int) ([]byte, error)
 }
 
 // keyOfInput judges the input a key came in and returns the key's bytes,
@@ -169,13 +173,13 @@ type pasted struct {
 
 var (
 	pastedPair = pasted{
-		prompt: "pairing string (paste it, then Enter; it is not shown): ",
+		prompt: "pairing string (paste it, then Enter): ",
 		empty:  "refused: no pairing string was given: give it on standard input, the one line portal-blue setup printed",
 		lines:  "refused: the input holds more than the pairing string's one line; give it alone, with at most one line ending",
 		unread: "refused: the pairing string could not be read",
 	}
 	pastedAccount = pasted{
-		prompt: "account line (paste it, then Enter; it is not shown): ",
+		prompt: "account line (paste it, then Enter): ",
 		empty:  "refused: no account line was given: give it on standard input, the one line portal-blue wildcard-issuer printed",
 		lines:  "refused: the input holds more than the account line's one line; give it alone, with at most one line ending",
 		unread: "refused: the account line could not be read",
@@ -203,14 +207,15 @@ func lineOfInput(in []byte, p pasted) (string, string) {
 }
 
 // readPasted reads the input of `machine add` or `machine issuer-account`, up
-// to maxPastedLine+3 bytes: from the terminal, with p's prompt, else from
-// standard input. It returns the line or the fixed refusal.
+// to maxPastedLine+3 bytes: from the terminal, with p's prompt and echo on
+// (a pairing string and an account line are not secrets, and a bad paste is
+// to be seen), else from standard input. It returns the line or the fixed refusal.
 func (r *runner) readPasted(p pasted) (string, string) {
 	var in []byte
 	switch {
 	case r.env.Terminal != nil:
 		r.env.Stderr.Write([]byte(p.prompt))
-		b, err := r.env.Terminal.ReadHidden(r.ctx, maxPastedLine+3)
+		b, err := r.env.Terminal.ReadLine(r.ctx, maxPastedLine+3)
 		r.env.Stderr.Write([]byte("\n"))
 		if err != nil {
 			return "", p.unread
@@ -290,6 +295,13 @@ func (t tty) ReadHidden(ctx context.Context, limit int) ([]byte, error) {
 		return nil, err
 	}
 	defer unix.IoctlSetTermios(fd, unix.TCSETS, old)
+	return readLineCtx(ctx, t.f, limit)
+}
+
+// ReadLine reads one line with the terminal's settings as they are: the
+// terminal echoes what is typed, and an interrupt ends the program as it
+// always does.
+func (t tty) ReadLine(ctx context.Context, limit int) ([]byte, error) {
 	return readLineCtx(ctx, t.f, limit)
 }
 

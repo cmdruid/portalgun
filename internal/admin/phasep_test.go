@@ -425,6 +425,10 @@ func TestMachineAddFromStandardInput(t *testing.T) {
 	if !strings.HasPrefix(r.err, pastedPair.prompt) || strings.Contains(r.all(), t2) {
 		t.Fatalf("%q %q", r.out, r.err)
 	}
+	// Proves SPEC §9 ("Proposed for phase P"): the pairing string is read with the terminal's echo on, so that a bad paste is seen (D-2a).
+	if tt := f.term.(*fakeTerminal); tt.visible != 1 || tt.reads != 0 {
+		t.Fatalf("visible %d, hidden %d", tt.visible, tt.reads)
+	}
 	f.term = nil
 	// The account line likewise.
 	line := f.accountLine("b1", wildAuthority, wildAcct1)

@@ -282,6 +282,9 @@ The pairing string is read from standard input, never from the command line,
 so that the shell never runs first on text another machine wrote: exactly one
 line, at most 2,048 bytes, with at most one line ending; anything after it is
 refused, and so is no line at all.
+At a terminal the command asks for the line, and what is typed or pasted is
+shown (the pairing string is not a secret, and a bad paste is to be seen;
+only a key's prompt turns echo off).
 Pipe it or redirect it
 .RB ( "portalgun machine add jail \-\-gateway edge < pair.txt" );
 from a terminal, the command asks for it and does not show it.
