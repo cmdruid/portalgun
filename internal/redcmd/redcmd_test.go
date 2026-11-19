@@ -140,6 +140,24 @@ func TestRunDNSAddress(t *testing.T) {
 	}
 }
 
+// Proves SPEC §11: red given an empty DNS address answers no DNS and starts.
+// The unit passes an empty one when there is no dns.conf.
+func TestRunEmptyDNSAddress(t *testing.T) {
+	admin := newAdmin(t)
+	state := filepath.Join(t.TempDir(), "state")
+	if code, _, errText := run(context.Background(), env(nil), "", "init", "--zone", zoneName, "--admin-key", admin.Public().String(), "--state", state); code != 0 {
+		t.Fatalf("init: %d %q", code, errText)
+	}
+	spool := filepath.Join(t.TempDir(), "spool")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	code, out, errText := run(ctx, env(nil), "", "run", "--state", state, "--spool", spool,
+		"--listen", "127.0.0.1:0", "--listen-http", "", "--listen-dns", "")
+	if code != 0 || out != "" || strings.Contains(errText, "DNS") {
+		t.Fatalf("an empty DNS address: %d %q %q", code, out, errText)
+	}
+}
+
 // Proves SPEC §9: a command line that is wrong is refused with a fixed line
 // that repeats none of it.
 func TestUsageRefusals(t *testing.T) {

@@ -206,7 +206,7 @@ func dnsAddress(s string) bool {
 }
 
 // canBindDNS reports whether addr can be bound for UDP and TCP now. Red binds
-// it only while a grant holds a wildcard; this finds an address that cannot be
+// it only while it serves a pushed file; this finds an address that cannot be
 // bound at start, as port 80's is found.
 func canBindDNS(addr string) bool {
 	pc, err := net.ListenPacket("udp", addr)

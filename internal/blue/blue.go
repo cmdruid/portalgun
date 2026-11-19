@@ -456,9 +456,11 @@ func New(cfg Config) (*Blue, error) {
 // key of the name, the route's path byte for byte and an optional query is
 // a program's: with one of the route's methods, no upgrade, and a declared
 // body length at most the route's largest (else 411 or 413, before the body
-// is read), it is forwarded with the route's path, the raw query,
-// X-Portalgun-Key and X-Portalgun-Payload, without Referer, and its answer
-// carries Referrer-Policy: no-referrer. Any other request on a key name gets
+// is read), it is forwarded with the route's path, the raw query and
+// X-Portalgun-Key alone (no payload, no link header); every other header,
+// Referer and, for a key the application made, Authorization included,
+// passes as it came, and its answer is cleaned as an open portal's is.
+// Any other request on a key name gets
 // one fixed 404 and reaches no service; on a name with both ways in it is
 // judged as on a link name. A live key is one the grant in force lists under
 // the name, found by its tagged hash, whose expiry has not come by blue's

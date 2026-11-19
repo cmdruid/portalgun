@@ -131,3 +131,18 @@ func TestManPageHoldsWhatWildcardsAdded(t *testing.T) {
 		}
 	}
 }
+
+// Proves SPEC §9: the usage text and the manual page both list the exit
+// statuses, including 3, a change that is kept though its push did not go
+// through.
+func TestExitStatusesAreListed(t *testing.T) {
+	help := groupedUsage()
+	page := manText(t, "portalgun.1")
+	if want := "3 the change is kept; the push did not go through"; !strings.Contains(help, want) {
+		t.Errorf("the usage text does not hold %q", want)
+	}
+	i := strings.Index(page, "EXIT STATUS")
+	if i < 0 || !strings.Contains(page[i:], "The change was made and kept, but the push did not go through.") {
+		t.Error("the page does not hold exit status 3 under EXIT STATUS")
+	}
+}

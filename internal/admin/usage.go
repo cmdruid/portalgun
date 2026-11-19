@@ -95,6 +95,7 @@ func groupedUsage() string {
 		b.WriteString("  " + c.short + "\n")
 	}
 	b.WriteString("`portalgun help <command>` shows the full forms of a command.\n")
+	b.WriteString("Exit status: 0 done, 1 refused or failed, 2 usage error, 3 the change is kept; the push did not go through.\n")
 	return b.String()
 }
 

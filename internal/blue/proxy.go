@@ -663,11 +663,12 @@ const (
 )
 
 // framePolicy is the content policy line blue adds to every answer of a
-// service on a link name: only the name's own pages may frame it (SPEC §6,
-// "Before phase B is built", item 7).
+// request carried by a session: only the name's own pages may frame it (SPEC
+// §6, "Before phase B is built", item 7).
 const framePolicy = "frame-ancestors 'self'"
 
-// linkAnswer is what blue does to a service's answer on a link name, a
+// linkAnswer is what blue does to a service's answer to a request carried by
+// a session, a
 // WebSocket's 101 included (SPEC §6): what removeBlues removes, and one
 // line of framePolicy added beside whatever content policy the service
 // sent, never in its place: a browser applies every policy it is given, so
