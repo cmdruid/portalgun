@@ -119,7 +119,8 @@ func setOptions(n registry.Name, c setChange) (o registry.NameOptions, ok bool) 
 // keys, links and certificate (SPEC §6, "Proposed for phase P", P-B1). The
 // argument is resolved as close resolves it (P-B4). A change to nothing is
 // said and nothing is recorded or pushed (P-B6); a pending portal changes
-// with no push (P-B7); an active one is signed and pushed (P-B8). On a
+// with no push (P-B7); an active one is signed and pushed (P-B8). Either way
+// it says what open says of the portal's access and destination. On a
 // restricted portal whose destination changes, standard error says that its
 // sessions end and how many of its keys now reach the new destination
 // (P-B10).
@@ -162,6 +163,7 @@ func (r *runner) cmdSet(arg string, c setChange) int {
 	}
 	if now.State != registry.StateActive {
 		r.say("portal %s changed; it is pending until verify", now.Name)
+		r.accessNote(now)
 		return exitOK
 	}
 	r.say("portal %s changed", now.Name)

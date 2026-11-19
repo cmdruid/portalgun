@@ -1479,7 +1479,7 @@ names it. Then:
 - Values equal to those held: `portal <name> unchanged`, nothing recorded
   or pushed, exit 0.
 - A pending portal: `portal <name> changed; it is pending until verify`,
-  nothing pushed.
+  then what `open` says of its access and destination; nothing pushed.
 - An active portal: `portal <name> changed`, its new `list` line, what
   `open` says of its access and destination, then it signs and pushes.
 - On a restricted portal whose destination changes, standard error says,

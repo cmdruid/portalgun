@@ -141,12 +141,17 @@ func TestSetUnchanged(t *testing.T) {
 }
 
 // Proves SPEC §6 ("Proposed for phase P"): a pending portal is changed in the registry and nothing is pushed: `portal <name> changed; it is pending until verify` (P-B7).
+// Proves SPEC §6 ("Proposed for phase P"): on a pending portal set prints what open says of its access and destination, the port warning of a restricted portal included.
 func TestSetPending(t *testing.T) {
 	f := credFixture(t)
 	f.must(0, "open", "b1", "8090", "--name", "p")
 	before := f.red.pushedBytes()
-	r := f.must(0, "set", "p.example.test", "--to", "/run/svc/p.sock", "--route", "GET:/")
-	if r.out != "portal p.example.test changed; it is pending until verify\n" || r.err != "" {
+	r := f.must(0, "set", "p.example.test", "--to", "8091")
+	if r.out != "portal p.example.test changed; it is pending until verify\n"+msgRestrictedNote+"\n"+msgPortLine+"\n" || r.err != "" {
+		t.Fatalf("%q %q", r.out, r.err)
+	}
+	r = f.must(0, "set", "p.example.test", "--to", "/run/svc/p.sock", "--route", "GET:/")
+	if r.out != "portal p.example.test changed; it is pending until verify\n"+msgRestrictedNote+"\n"+msgSocketLine+"\n" || r.err != "" {
 		t.Fatalf("%q %q", r.out, r.err)
 	}
 	if string(f.red.pushedBytes()) != string(before) {

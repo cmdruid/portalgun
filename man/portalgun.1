@@ -483,7 +483,11 @@ judges one: an open portal and a restricted one of a machine never share it.
 Values equal to those held print
 .BI "portal " name " unchanged"
 and nothing is recorded or pushed.
-A pending portal is changed with no push.
+A pending portal is changed with no push; it prints
+.BI "portal " name " changed; it is pending until verify"
+and what
+.B open
+says of its access and destination.
 For an active one it prints
 .BI "portal " name " changed" ,
 the portal's new line of
