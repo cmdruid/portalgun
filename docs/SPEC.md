@@ -1159,6 +1159,13 @@ and a last line that says how many were left out, and a name it reports
 serving that the registry gives to another machine is marked "not this
 machine's" in `status` and is a finding.
 
+What survives `machine rm`: certificates already issued for its names
+stay valid until they expire, up to 90 days, and nothing revokes them;
+its machine key and account keys can still prove themselves wherever
+they are kept, so they must never be used again; and the names it held
+are held back (§5), so that only that key could take them again. `machine
+rm` says so on standard error.
+
 ### A service behind a portal
 
 A service controls its own answers. Blue removes from them only what is

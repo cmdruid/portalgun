@@ -281,6 +281,10 @@ Removes the machine and its portals.
 For each active named portal it prints the CAA record to remove from DNS, and
 for an active wildcard its three records,
 says a new backup of the admin directory is due, and pushes.
+On standard error it says what outlives the machine: certificates already
+issued for its names stay valid until they expire, up to 90 days, and
+nothing revokes them; its keys must never be used again; and the names it
+held are held back, so that no other machine may be given them.
 .TP
 .B machine list
 Prints one line for each machine, the fields separated by tabs: its name,
