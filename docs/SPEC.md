@@ -1279,8 +1279,13 @@ into place, so that a crash or a full disk cannot damage it.
   challenge listener's socket (§5) has a name there, `challenge-<16 hex
   digits>.sock`, only between its bind and its unlinking at start.
 
-**What blue opens**, and nothing else (found by reading its source, a
-test, `internal/blue/dials_test.go`): the tunnel, to the gateway's
+**What blue opens**, and nothing else (found by reading, with their
+types, the sources of every package of this module that `portal-blue`
+links in, blue, bluecmd, sockpath and tunnel among them: a test,
+`internal/blue/dials_test.go`, lists each reference, called or not, to a
+dialer, a listener, a socket system call, a name lookup (`net.Lookup…`, a
+`net.Resolver`), HTTP's package-level client, transport and requests, a
+TLS dial, or a field named `Dial…` or `Listen…`): the tunnel, to the gateway's
 address and port given to `--dial`; the relay, at that address on port
 80, for the certificate library's requests (§5); the unlinked challenge
 listener (§5); the start-up self-test's two UDP sends, from sockets bound
