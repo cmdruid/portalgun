@@ -60,6 +60,7 @@ type world struct {
 	redDone   chan error    // Serve's result; nil while red is stopped
 	extraStop []func()      // what to stop besides red and blue
 	blueEnded chan struct{} // closed when blue's Run has returned
+	hooks     *relayHooks   // the relay's test hooks and their checks
 }
 
 // adminNow is the admin's time: true time plus whatever the test has let
@@ -78,7 +79,7 @@ func (w *world) grantWith(serial, signedAt, expires int64) []byte {
 	w.t.Helper()
 	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
-		CredentialsUntil: grant.CredentialsUntil(signedAt, expires),
+		CredentialsUntil: grant.CredentialsUntil(signedAt, expires), Authorities: testAuthorities(),
 		Entries: []grant.Entry{{Kind: grant.KindStatic, Name: w.name, Access: grant.AccessOpen,
 			Port: w.service.Listener.Addr().(*net.TCPAddr).Port}}}
 	payload, err := g.Marshal()
@@ -110,8 +111,8 @@ func (w *world) grantEmpty(serial, signedAt, expires int64) []byte {
 	w.t.Helper()
 	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
-		CredentialsUntil: grant.CredentialsUntil(signedAt, expires),
-		Entries:          []grant.Entry{}}
+		CredentialsUntil: grant.CredentialsUntil(signedAt, expires), Authorities: testAuthorities(),
+		Entries: []grant.Entry{}}
 	payload, err := g.Marshal()
 	if err != nil {
 		w.t.Fatal(err)
@@ -151,9 +152,7 @@ func (w *world) startRed() {
 	w.red = r
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.redStop = cancel
-	done := make(chan error, 1)
-	w.redDone = done
-	go func() { done <- r.Serve(ctx, ln) }()
+	w.redDone = w.hooks.serveRed(ctx, r, ln)
 }
 
 // blueConfig is the configuration of a blue portal on dir.
@@ -164,11 +163,12 @@ func (w *world) blueConfig(dir *state.Dir) blue.Config {
 		TunnelName: mustName(w.t, tunnelName),
 		AdminKey:   w.admin.Public(),
 		Clock:      w.clock,
-		Authority:  blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+		Authority:  blue.Authority{DirectoryURL: frontURL(), Roots: authority.APIRoots, Profile: "shortlived"},
 		// The world's service listens on a port, so the machine is set up with
 		// --allow-ports: a machine takes sockets only by default (phase P, D-1).
 		AllowPorts: true,
 	}
+	w.hooks.blueConfig(&cfg)
 	if w.blueCfg != nil {
 		w.blueCfg(&cfg)
 	}
@@ -186,9 +186,12 @@ func mustName(t *testing.T, s string) names.Name {
 
 // worldOptions are what a test may change about a world before it starts.
 type worldOptions struct {
-	handler http.Handler
-	red     func(*red.Config)
-	blue    func(*blue.Config)
+	// relayOff starts red with port 80 refusing every relay
+	// (relayHooks.refuseRelay).
+	relayOff bool
+	handler  http.Handler
+	red      func(*red.Config)
+	blue     func(*blue.Config)
 }
 
 type worldOption func(*worldOptions)
@@ -213,7 +216,8 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	for _, f := range opts {
 		f(&o)
 	}
-	w := &world{t: t, name: name, blueCfg: o.blue, seen: make(chan *http.Request, 16), clock: testutil.NewRunningClock()}
+	w := &world{t: t, name: name, blueCfg: o.blue, seen: make(chan *http.Request, 16), clock: testutil.NewRunningClock(), hooks: newRelayHooks(t)}
+	w.hooks.off = o.relayOff
 
 	if o.handler != nil {
 		// The service records each request before the test's handler answers it.
@@ -278,7 +282,8 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	// Red, on the port the authority connects to.
 	// Tests shorten blue's ReportSoon below red's one second between
 	// reports, so red's is shortened to match.
-	redCfg := red.Config{TunnelName: mustName(t, tunnelName), AdminKey: w.admin.Public(), Key: redKey, ReportGap: time.Millisecond}
+	redCfg := red.Config{TunnelName: mustName(t, tunnelName), AdminKey: w.admin.Public(), Key: redKey, ReportGap: time.Millisecond,
+		RelayTest: w.hooks.relayTest()}
 	if o.red != nil {
 		o.red(&redCfg)
 	}
@@ -300,8 +305,7 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 	}
 	rctx, rcancel := context.WithCancel(ctx)
 	w.redStop = rcancel
-	w.redDone = make(chan error, 1)
-	go func(r *red.Red, done chan error) { done <- r.Serve(rctx, ln) }(w.red, w.redDone)
+	w.redDone = w.hooks.serveRed(rctx, w.red, ln)
 	blueDone := make(chan error, 1)
 	w.blueEnded = make(chan struct{})
 	go func() {
@@ -517,12 +521,15 @@ func setUpBlue(t *testing.T, dir *state.Dir, admin signed.PublicKey) blue.Keys {
 	t.Helper()
 	invite := &pairing.Invite{Format: pairing.Format, Tunnel: tunnelName, AdminKey: admin.String()}
 	opts := blue.SetupOptions{
-		Authority: blue.Authority{DirectoryURL: authority.DirectoryURL, Roots: authority.APIRoots, Profile: "shortlived"},
+		Authority: blue.Authority{DirectoryURL: frontURL(), Roots: authority.APIRoots, Profile: "shortlived"},
 		// The services are on ports, as the world's are (phase P, D-1).
 		AllowPorts: true,
 		AgreeTOS:   true,
 	}
-	if _, err := blue.Setup(context.Background(), dir, invite, opts); err != nil {
+	// Setup reaches the authority from the machine's own address (D-13).
+	var err error
+	front.Direct(func() { _, err = blue.Setup(context.Background(), dir, invite, opts) })
+	if err != nil {
 		t.Fatalf("setting up blue's state: %v", err)
 	}
 	keys, err := blue.Init(dir)

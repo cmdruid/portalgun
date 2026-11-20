@@ -363,12 +363,6 @@ func (w *listenerWatch) stop() []string {
 	return out
 }
 
-func (w *listenerWatch) sawPort(port int) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.seen[port]
-}
-
 func (w *listenerWatch) sample() error {
 	ls, err := ownListeners()
 	if err != nil {

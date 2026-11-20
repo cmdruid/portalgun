@@ -118,6 +118,13 @@ type lateLink struct{ portal, id string }
 // in the registry with its since, and is listed again by itself once a
 // signing falls within the window of its expiry. It is pure.
 func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential, tunnel string, serial, now, expires int64) (grantPlan, string) {
+	return planGrantKnown(b, act, creds, tunnel, serial, now, expires, registry.KnownAuthorityHost)
+}
+
+// planGrantKnown is planGrant with known, the table of known authorities
+// the grant's Authorities are taken from (grantAuthorities): in every
+// program registry.KnownAuthorityHost (Env.KnownAuthority).
+func planGrantKnown(b registry.Blue, act []registry.Name, creds []registry.Credential, tunnel string, serial, now, expires int64, known func(string) bool) (grantPlan, string) {
 	issuer := ""
 	if b.OwnAuthority() {
 		issuer = b.WildcardAccount
@@ -126,7 +133,7 @@ func planGrant(b registry.Blue, act []registry.Name, creds []registry.Credential
 	g := grant.Grant{
 		Format: grant.Format, Portal: b.Name, PortalKey: b.Pair.PortalKey, Tunnel: tunnel,
 		Serial: serial, Signed: now, Expires: expires, CredentialsUntil: grant.CredentialsUntil(now, expires),
-		Wildcard: wildcard, Authorities: grantAuthorities(b), Entries: entries,
+		Wildcard: wildcard, Authorities: grantAuthorities(b, known), Entries: entries,
 	}
 	if wildcard != "" && b.OwnAuthority() {
 		g.WildcardIssuer = b.WildcardAccount
@@ -612,8 +619,8 @@ func (r *runner) roomFor(b registry.Blue, c registry.Credential, k credKind) (st
 		return "", err
 	}
 	now := r.now()
-	_, why := planGrant(b, act, append(creds, c), "tunnel."+red.Zone,
-		grant.NextSerial(sg.LastSerial, now), now, now+lifetime)
+	_, why := planGrantKnown(b, act, append(creds, c), "tunnel."+red.Zone,
+		grant.NextSerial(sg.LastSerial, now), now, now+lifetime, r.knownAuthority())
 	return why, nil
 }
 

@@ -114,6 +114,13 @@ type Config struct {
 	// UDP datagram of one byte from a socket bound to nothing. Tests give
 	// their own, so that no test sends a packet.
 	SendProbe func(dst netip.AddrPort) error
+	// RelayTestPorts is for test worlds only, and empty in every program: no
+	// flag, file or environment variable reaches it. An authority address on
+	// one of these ports is carried by the relay as one on 443 is, and the
+	// CONNECT names "<host>:<port>" (red's RelayTest), so that a test
+	// authority on a port of its own on loopback is reached through the
+	// gateway's relay like a real one.
+	RelayTestPorts []uint16
 	// Rand is the source of random bytes for sessions, their cookies and
 	// their identifiers. Nil means crypto/rand.Reader.
 	Rand io.Reader

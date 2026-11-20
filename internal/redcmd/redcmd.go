@@ -74,6 +74,27 @@ func withSignals(parent context.Context) (context.Context, context.CancelFunc) {
 // (for `receive`: an answer was written), 1 for a failure, 2 for a command
 // line it does not understand.
 func Run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return RunOptions(ctx, Options{}, args, getenv, stdin, stdout, stderr)
+}
+
+// Options are for test worlds only: the zero value is the program as
+// installed, and no flag, file or environment variable of the program sets
+// them.
+type Options struct {
+	// RelayTest is the relay's test hook (red.RelayTest), handed to red's
+	// service by run; nil in every program.
+	RelayTest *red.RelayTest
+}
+
+// MainOptions is Main with opts, for the test-only programs under test/.
+func MainOptions(opts Options, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	ctx, stop := withSignals(context.Background())
+	defer stop()
+	return RunOptions(ctx, opts, args, getenv, stdin, stdout, stderr)
+}
+
+// RunOptions is Run with opts.
+func RunOptions(ctx context.Context, opts Options, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return usageError(stderr)
 	}
@@ -82,7 +103,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	case "init":
 		return cmdInit(rest, stdout, stderr)
 	case "run":
-		return cmdRun(ctx, rest, stderr)
+		return cmdRun(ctx, opts, rest, stderr)
 	case "receive":
 		return cmdReceive(ctx, rest, getenv, stdin, stdout, stderr)
 	}
@@ -165,7 +186,7 @@ func runFlags(fs *flag.FlagSet, o *runOptions) {
 	fs.StringVar(&o.listenDNS, "listen-dns", "", "")
 }
 
-func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
+func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) int {
 	var o runOptions
 	ok := parse("run", args, func(fs *flag.FlagSet) { runFlags(fs, &o) })
 	stateDir, spool, listen, listenHTTP, listenDNS := o.stateDir, o.spool, o.listen, o.listenHTTP, o.listenDNS
@@ -200,7 +221,7 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 	// One budget for the receive windows of all the process's tunnels
 	// ("Proposed for phase P", P-C15), made here, once a process.
 	tun := tunnel.Config{Memory: tunnel.NewMemory(tunnel.ProcessWindowMemory)}
-	err = red.RunService(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, HTTPListener: httpLn, DNSAddr: listenDNS, Tunnel: tun, Log: log})
+	err = red.RunServiceRelayTest(ctx, red.ServiceConfig{State: dir, Spool: spool, Listener: ln, HTTPListener: httpLn, DNSAddr: listenDNS, Tunnel: tun, Log: log}, opts.RelayTest)
 	switch {
 	case err == nil:
 		return exitOK

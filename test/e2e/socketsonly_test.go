@@ -161,6 +161,8 @@ func TestReconnectPaceEndToEnd(t *testing.T) {
 	w := startWorld(t, "pace.example.test", withBlueConfig(func(c *blue.Config) {
 		c.ReconnectMin, c.ReconnectMax = 10*time.Minute, 10*time.Minute
 	}))
+	// The test is over before a certificate is due (phase P, D-12).
+	w.hooks.expectNoCertificate()
 	testutil.Eventually(t, 30*time.Second, "the machine's first tunnel", func() bool { return w.red.Connected(w.keys.Portal) })
 	id, err := tunnel.NewIdentity(machineKey(t, w.blueDir.Path()))
 	if err != nil {

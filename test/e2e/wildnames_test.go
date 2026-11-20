@@ -49,7 +49,7 @@ func (w *world) wnGrantWith(serial int64, fixedPort int, links []grant.Link, mor
 	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
 	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: now, Expires: now + 30*24*3600,
-		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600), Wildcard: wnLabel, Entries: es}
+		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600), Wildcard: wnLabel, Authorities: testAuthorities(), Entries: es}
 	payload, err := g.Marshal()
 	if err != nil {
 		w.t.Fatal(err)

@@ -105,7 +105,16 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
 	blueState := filepath.Join(tmp, "blue")
 	dns := &records{}
-	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{dns}, Transport: &receiver{spool: spool}}
+	hooks := newRelayHooks(t)
+	// The second authority, behind a front of its own port, which the
+	// relay carries as well (phase P, D-12).
+	authBURL, authBPort, err := front.Also(authB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { front.Remove(authBPort) })
+	hooks.extra = []uint16{authBPort}
+	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{dns}, Transport: &receiver{spool: spool}, KnownAuthority: knownTestAuthority}
 	must := func(want int, args ...string) string {
 		t.Helper()
 		var out bytes.Buffer
@@ -119,7 +128,10 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	portalBlue := func(args ...string) (int, string, string) {
 		t.Helper()
 		var out, errs bytes.Buffer
-		code := bluecmd.MainContext(ctx, args, strings.NewReader(""), &out, &errs)
+		code := 0
+		// Setup and wildcard-issuer reach the authority from the machine's
+		// own address, not through the relay (phase P, D-13).
+		hooks.setUp(func() { code = bluecmd.MainContext(ctx, args, strings.NewReader(""), &out, &errs) })
 		return code, out.String(), errs.String()
 	}
 	listen := redAddr()
@@ -147,8 +159,8 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen,
-			"--listen-http", "", "--listen-dns", dnsAddr},
+		redcmd.RunOptions(ctx, hooks.redOptions(), []string{"run", "--state", redState, "--spool", spool, "--listen", listen,
+			"--listen-http", hooks.httpAddr, "--listen-dns", dnsAddr},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
 	must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
@@ -161,7 +173,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	// The services here are on ports: one account runs everything, so a socket
 	// of the test's would be blue's own, which blue refuses (phase P, D-1).
 	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--allow-ports", "--state", blueState,
-		"--authority", authority.DirectoryURL, "--authority-roots", rootsFile)
+		"--authority", frontURL(), "--authority-roots", rootsFile)
 	if code != 0 {
 		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
 	}
@@ -177,7 +189,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 
 	// The second account is opened before blue runs: the command says to
 	// restart the service afterwards.
-	code, line, errs := portalBlue("wildcard-issuer", "--authority", authB.DirectoryURL,
+	code, line, errs := portalBlue("wildcard-issuer", "--authority", authBURL,
 		"--authority-roots", rootsFile, "--agree-tos", "--state", blueState)
 	if code != 0 || strings.Count(line, "\n") != 1 || !strings.HasPrefix(line, "portalgun-account.") {
 		t.Fatalf("wildcard-issuer: exit %d, stdout %q, stderr %q", code, line, errs)
@@ -187,7 +199,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainContext(ctx, []string{"run", "--state", blueState, "--dial", listen},
+		bluecmd.MainOptions(ctx, hooks.blueOptions(bluecmd.Options{}), []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 
@@ -232,7 +244,7 @@ func TestWildcardAuthorityEndToEnd(t *testing.T) {
 	}
 	// Both test authorities answer to one CAA identity, so the account's
 	// address, which is on the second authority's own port, tells them apart.
-	if bAddr := strings.TrimSuffix(strings.TrimPrefix(authB.DirectoryURL, "https://"), "/dir"); !strings.Contains(secondAccount[1], bAddr) || strings.Contains(firstAccount[1], bAddr) {
+	if bAddr := strings.TrimSuffix(strings.TrimPrefix(authBURL, "https://"), "/dir"); !strings.Contains(secondAccount[1], bAddr) || strings.Contains(firstAccount[1], bAddr) {
 		t.Fatalf("the accounts are not at the authorities they should be at: first %q, second %q, B %q", firstAccount[1], secondAccount[1], bAddr)
 	}
 	dns.publish(wildBase, wildCAA)

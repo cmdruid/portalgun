@@ -153,7 +153,7 @@ func TestLinkRulesEndToEnd(t *testing.T) {
 	l, token := newListedLink(t, now+1, now)
 	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: now + 1, Signed: now, Expires: now + 30*24*3600,
-		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600),
+		CredentialsUntil: grant.CredentialsUntil(now, now+30*24*3600), Authorities: testAuthorities(),
 		Entries: []grant.Entry{
 			{Kind: grant.KindStatic, Name: rulesLink, Access: grant.AccessRestricted, Port: port, Links: []grant.Link{l}},
 			{Kind: grant.KindStatic, Name: rulesOpen, Access: grant.AccessOpen, Port: port},

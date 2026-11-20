@@ -25,16 +25,17 @@ import (
 // operator's two sessions of `gateway upgrade`. Unlike fakeSSHBody it runs the
 // real script it is given: the text is the one portalgun sent, with the
 // host's places moved under the directory's root/, and the programs that
-// need root (install with an owner, runuser, systemctl, getent) are stand-ins
-// in stubs/. As ssh does, it refuses a host whose key is not the one in the
-// known hosts file it is told to use, under the name it is told; its own key
-// is the line in hostline.
+// need root or systemd (install and chown with an owner, runuser, systemctl,
+// getent, systemd-analyze, nft) are stand-ins in stubs/. As ssh does, it
+// refuses a host whose key is not the one in the known hosts file it is told
+// to use, under the name it is told; its own key is the line in hostline.
 //
 // Files the test may leave in the directory: corrupt (the copy arrives with
 // a byte more), sudo-fails (sudo would ask for a password), down (no restart
-// of the service works). Each session is listed in sessions, its arguments
-// kept in <kind>.args, the root script as run in root.sh, and the path the
-// copy made in temp.
+// of the service works), verify-fails (systemd-analyze verify finds a fault),
+// nft-fails (nft -c finds one). Each session is listed in sessions, its
+// arguments kept in <kind>.args, the root script as run in root.sh, the path
+// the copy made in temp, and each file verified, as it was then, in verified.
 const fakeUpgradeSSH = `#!/bin/sh
 W=%DIR%
 ROOT=$W/root
@@ -79,7 +80,8 @@ root)
 		-e "s#/etc/systemd/system/#$ROOT/etc/systemd/system/#g" \
 		-e "s#/etc/portal-red/#$ROOT/etc/portal-red/#g" \
 		-e "s#/var/lib/portal-red#$ROOT/var/lib/portal-red#g" \
-		-e "s#/var/spool/portal-red#$ROOT/var/spool/portal-red#g" >"$W/root.sh"
+		-e "s#/var/spool/portal-red#$ROOT/var/spool/portal-red#g" \
+		-e "s#/usr/sbin/nft#$W/stubs/nft#g" >"$W/root.sh"
 	PATH=$W/stubs:$PATH
 	export PATH
 	set -f
@@ -116,6 +118,22 @@ case "$*" in
 	cp "$ROOT/usr/local/bin/portal-red" "$W/running"
 	;;
 esac
+exit 0
+`,
+		"chown": `#!/bin/sh
+[ "$1" = root:root ] && [ $# -eq 2 ] && [ -f "$2" ] || exit 2
+`,
+		"systemd-analyze": `#!/bin/sh
+[ "$1 $2" = "verify --recursive-errors=no" ] && [ $# -eq 4 ] || exit 2
+[ "${3##*/} ${4##*/}" = "portal-red.service portal-red-firewall.service" ] || exit 2
+cat "$3" "$4" >>"$W/verified"
+[ -f "$W/verify-fails" ] && { echo "portal-red.service: a fault"; exit 1; }
+exit 0
+`,
+		"nft": `#!/bin/sh
+[ "$1 $2" = "-c -f" ] && [ $# -eq 3 ] || exit 2
+cat "$3" >>"$W/verified"
+[ -f "$W/nft-fails" ] && { echo "firewall.nft: a fault" >&2; exit 1; }
 exit 0
 `,
 		"getent": `#!/bin/sh
@@ -370,6 +388,10 @@ func TestRedUpgradeReplacesOnlyTheBinary(t *testing.T) {
 	if got := u.up.get("systemctl.log"); got != "restart portal-red.service\n" {
 		t.Fatalf("systemctl: %q", got)
 	}
+	// Proves SPEC §9: units and firewall rules the same as this version's are neither verified nor replaced, and nothing is said of them.
+	if u.up.get("verified") != "" || strings.Contains(r.out, "replaced") {
+		t.Fatalf("files the same as this version's were verified or replaced:\n%s", r.out)
+	}
 	if got := u.up.get("sessions"); got != "copy\nroot\n" {
 		t.Fatalf("sessions %q", got)
 	}
@@ -450,21 +472,28 @@ func TestRedUpgradeHashMismatch(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a new portal-red that does not come back after the restart is replaced by the old one, which is restarted; the command fails and says so, and the host holds what it held.
+// Proves SPEC §9: a new portal-red that does not come back after the restart is replaced by the old one, which is restarted; the command fails and says so, and the host holds what it held, the old units and firewall rules too.
 func TestRedUpgradeRestartFails(t *testing.T) {
+	const onlyRed = "restart portal-red.service\n"
+	const withFiles = "daemon-reload\nrestart portal-red-firewall.service\nrestart portal-red.service\n"
 	rows := []struct {
 		name    string
 		markers []string
 		down    bool
-		code    int
+		edit    bool
 		want    string
+		log     string
 	}{
 		// Proves SPEC §9: a new portal-red whose service does not start is replaced by the old one, which answers.
-		{"does not start", []string{"WONTSTART"}, false, 1, "the old one is back in its place and answers; the upgrade failed"},
+		{"does not start", []string{"WONTSTART"}, false, false, "the old one is back in its place, with the units and firewall rules it ran with, and answers; the upgrade failed", onlyRed},
 		// Proves SPEC §9: a new portal-red that starts but never answers is replaced by the old one, which answers.
-		{"never answers", []string{"SILENT"}, false, 1, "the old one is back in its place and answers; the upgrade failed"},
+		{"never answers", []string{"SILENT"}, false, false, "the old one is back in its place, with the units and firewall rules it ran with, and answers; the upgrade failed", onlyRed},
 		// Proves SPEC §9: when the old portal-red, put back, does not answer either, the command says the gateway is down.
-		{"neither starts", nil, true, 1, "did not answer either: the gateway is down"},
+		{"neither starts", nil, true, false, "did not answer either: the gateway is down", onlyRed},
+		// Proves SPEC §9: when the new portal-red does not start with this version's units and rules, the old units and rules are put back with the old binary, systemd reloads them, and the firewall and the old one are restarted.
+		{"does not start, files replaced", []string{"WONTSTART"}, false, true, "the old one is back in its place, with the units and firewall rules it ran with, and answers; the upgrade failed", withFiles},
+		// Proves SPEC §9: when neither starts, the old units and rules are put back all the same, and the command says the gateway is down.
+		{"neither starts, files replaced", nil, true, true, "did not answer either: the gateway is down", withFiles},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -472,38 +501,46 @@ func TestRedUpgradeRestartFails(t *testing.T) {
 			if row.down {
 				u.up.set("down", "")
 			}
+			if row.edit {
+				u.up.write(u.up.path(hostUnitPath), "# an older version\n", 0o644)
+				u.up.write(u.up.path(hostFirewallPath), "# an older version\n", 0o644)
+			}
 			before := u.up.files()
 			r := u.upgrade()
-			if r.code != row.code || !strings.Contains(r.err, row.want) {
+			if r.code != 1 || !strings.Contains(r.err, row.want) {
 				t.Fatalf("exit %d: %q", r.code, r.err)
 			}
 			sameFiles(t, before, u.up.files())
-			if got := u.up.get("systemctl.log"); got != "restart portal-red.service\nrestart portal-red.service\n" {
+			if got := u.up.get("systemctl.log"); got != row.log+row.log {
 				t.Fatalf("systemctl: %q", got)
 			}
 			if !row.down && u.up.get("running") != string(u.old) {
 				t.Fatal("the service does not run the old binary")
 			}
-			if strings.Contains(r.out, "the new portal-red's SHA-256 is") {
-				t.Fatal("a failed upgrade reported the new binary as in place")
+			if strings.Contains(r.out, "the new portal-red's SHA-256 is") || strings.Contains(r.out, "replaced") {
+				t.Fatal("a failed upgrade reported the new binary or files as in place")
 			}
 		})
 	}
 }
 
-// Proves SPEC §9: when the host's units or firewall rules are not the ones this version installs, gateway upgrade names each that differs, says gateway add must be run again, and changes nothing.
-func TestRedUpgradeUnitsDiffer(t *testing.T) {
+// Proves SPEC §9: when the host's units or firewall rules are not the ones this version installs, gateway upgrade verifies this version's, installs each that differs with the new binary, reloads systemd, restarts the firewall when its unit or rules changed, and names each it replaced, in order; the others are left alone.
+func TestRedUpgradeInstallsFilesThatDiffer(t *testing.T) {
 	rows := []struct {
 		name  string
 		edit  []string
 		names []string
+		log   string
 	}{
-		// Proves SPEC §9: firewall rules that differ refuse the upgrade.
-		{"rules", []string{hostFirewallPath}, []string{hostFirewallPath}},
-		// Proves SPEC §9: a service unit that differs refuses the upgrade.
-		{"unit", []string{hostUnitPath}, []string{hostUnitPath}},
-		// Proves SPEC §9: all three differing are all named, in order.
-		{"all", []string{hostFirewallPath, hostUnitPath, hostFirewallUnitPath}, []string{hostUnitPath, hostFirewallUnitPath, hostFirewallPath}},
+		// Proves SPEC §9: firewall rules that differ are replaced, and the firewall restarted.
+		{"rules", []string{hostFirewallPath}, []string{hostFirewallPath},
+			"daemon-reload\nrestart portal-red-firewall.service\nrestart portal-red.service\n"},
+		// Proves SPEC §9: a service unit that differs is replaced, and the firewall is not restarted.
+		{"unit", []string{hostUnitPath}, []string{hostUnitPath},
+			"daemon-reload\nrestart portal-red.service\n"},
+		// Proves SPEC §9: all three differing are all replaced and named, in order.
+		{"all", []string{hostFirewallPath, hostUnitPath, hostFirewallUnitPath}, []string{hostUnitPath, hostFirewallUnitPath, hostFirewallPath},
+			"daemon-reload\nrestart portal-red-firewall.service\nrestart portal-red.service\n"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -513,19 +550,67 @@ func TestRedUpgradeUnitsDiffer(t *testing.T) {
 			}
 			before := u.up.files()
 			r := u.upgrade()
-			if r.code != 1 || !strings.Contains(r.err, "`gateway add` must be run again") || !strings.Contains(r.err, "nothing was changed") {
-				t.Fatalf("exit %d: %q", r.code, r.err)
+			if r.code != 0 {
+				t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
 			}
 			var want strings.Builder
 			for _, n := range row.names {
-				want.WriteString("differs from what this version installs: " + n + "\n")
+				want.WriteString("replaced with this version's: " + n + "\n")
 			}
-			if !strings.HasSuffix(r.out, want.String()) {
+			want.WriteString("the old portal-red's SHA-256 was ")
+			if !strings.Contains(r.out, want.String()) {
 				t.Fatalf("output:\n%s", r.out)
+			}
+			sameFiles(t, before, u.up.files(), append([]string{"usr/local/bin/portal-red"}, relPaths(row.edit)...)...)
+			for p, content := range map[string]string{hostUnitPath: redUnit, hostFirewallUnitPath: firewallUnit, hostFirewallPath: firewallRules} {
+				if got, _ := os.ReadFile(u.up.path(p)); string(got) != content {
+					t.Errorf("%s is not this version's", p)
+				}
+			}
+			if got := u.up.get("systemctl.log"); got != row.log {
+				t.Fatalf("systemctl: %q", got)
+			}
+			if got := u.up.get("verified"); got != redUnit+firewallUnit+firewallRules {
+				t.Fatalf("verified %q", got)
+			}
+		})
+	}
+}
+
+// relPaths is the host's absolute paths ps as sameFiles names them.
+func relPaths(ps []string) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = strings.TrimPrefix(p, "/")
+	}
+	return out
+}
+
+// Proves SPEC §9: when this version's units or firewall rules do not pass the host's verification, gateway upgrade changes nothing, leaves no new file behind, restarts nothing, and says so in a fixed line.
+func TestRedUpgradeVerificationFails(t *testing.T) {
+	for _, marker := range []string{
+		// Proves SPEC §9: units that systemd-analyze verify faults change nothing.
+		"verify-fails",
+		// Proves SPEC §9: rules that nft -c faults change nothing.
+		"nft-fails",
+	} {
+		t.Run(marker, func(t *testing.T) {
+			u := newUpgradeFixture(t)
+			u.up.write(u.up.path(hostUnitPath), "# an older version\n", 0o644)
+			u.up.write(u.up.path(hostFirewallPath), "# an older version\n", 0o644)
+			u.up.set(marker, "")
+			before := u.up.files()
+			r := u.upgrade()
+			if r.code != 1 || !strings.Contains(r.err, "this version's units or firewall rules did not pass the host's own verification") ||
+				!strings.Contains(r.err, "nothing was changed") {
+				t.Fatalf("exit %d: %q", r.code, r.err)
 			}
 			sameFiles(t, before, u.up.files())
 			if u.up.get("systemctl.log") != "" {
-				t.Fatal("the service was restarted")
+				t.Fatal("a service was restarted")
+			}
+			if strings.Contains(r.out, "replaced") {
+				t.Fatalf("output:\n%s", r.out)
 			}
 			if _, err := os.Stat(strings.TrimSpace(u.up.get("temp"))); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal("the temporary file is left on the host")
@@ -534,8 +619,8 @@ func TestRedUpgradeUnitsDiffer(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: a host prepared by the version before the DNS responder, whose unit gives red no DNS address and whose firewall leaves port 53 alone, is refused by gateway upgrade, which names the unit and the rules and says gateway add must be run again.
-func TestRedUpgradeRefusesHostBeforeDNS(t *testing.T) {
+// Proves SPEC §9: a host prepared by the version before the DNS responder, whose unit gives red no DNS address and whose firewall leaves port 53 alone, is brought to this version by gateway upgrade, which replaces the unit and the rules and names them.
+func TestRedUpgradeReplacesHostBeforeDNS(t *testing.T) {
 	u := newUpgradeFixture(t)
 	for p, file := range map[string]string{
 		hostUnitPath:         "portal-red.service",
@@ -550,22 +635,19 @@ func TestRedUpgradeRefusesHostBeforeDNS(t *testing.T) {
 	}
 	before := u.up.files()
 	r := u.upgrade()
-	if r.code != 1 || !strings.Contains(r.err, "`gateway add` must be run again") || !strings.Contains(r.err, "nothing was changed") {
-		t.Fatalf("exit %d: %q", r.code, r.err)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
 	}
-	want := "differs from what this version installs: " + hostUnitPath + "\n" +
-		"differs from what this version installs: " + hostFirewallPath + "\n"
-	if !strings.HasSuffix(r.out, want) {
+	want := "replaced with this version's: " + hostUnitPath + "\n" +
+		"replaced with this version's: " + hostFirewallPath + "\n"
+	if !strings.Contains(r.out, want) || strings.Contains(r.out, hostFirewallUnitPath) {
 		t.Fatalf("output:\n%s", r.out)
 	}
-	sameFiles(t, before, u.up.files())
-	if u.up.get("systemctl.log") != "" {
-		t.Fatal("the service was restarted")
-	}
+	sameFiles(t, before, u.up.files(), relPaths([]string{"/usr/local/bin/portal-red", hostUnitPath, hostFirewallPath})...)
 }
 
-// Proves SPEC §9: a host prepared by the version whose firewall limited UDP to port 53 for each source and tracked it is refused by gateway upgrade, which names the rules alone and says gateway add must be run again: gateway add puts the new rules in place.
-func TestRedUpgradeRefusesFirewallBeforeNotrack(t *testing.T) {
+// Proves SPEC §9: a host prepared by the version whose firewall limited UDP to port 53 for each source and tracked it is given this version's rules by gateway upgrade, which names the rules alone.
+func TestRedUpgradeReplacesFirewallBeforeNotrack(t *testing.T) {
 	u := newUpgradeFixture(t)
 	b, err := os.ReadFile(filepath.Join("testdata", "host-before-notrack", "firewall.nft"))
 	if err != nil {
@@ -577,13 +659,16 @@ func TestRedUpgradeRefusesFirewallBeforeNotrack(t *testing.T) {
 	u.up.write(u.up.path(hostFirewallPath), string(b), 0o644)
 	before := u.up.files()
 	r := u.upgrade()
-	if r.code != 1 || !strings.Contains(r.err, "`gateway add` must be run again") || !strings.Contains(r.err, "nothing was changed") {
-		t.Fatalf("exit %d: %q", r.code, r.err)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s%s", r.code, r.out, r.err)
 	}
-	if want := "differs from what this version installs: " + hostFirewallPath + "\n"; !strings.HasSuffix(r.out, want) || strings.Contains(r.out, hostUnitPath) {
+	if want := "replaced with this version's: " + hostFirewallPath + "\n"; !strings.Contains(r.out, want) || strings.Contains(r.out, hostUnitPath) {
 		t.Fatalf("output:\n%s", r.out)
 	}
-	sameFiles(t, before, u.up.files())
+	sameFiles(t, before, u.up.files(), relPaths([]string{"/usr/local/bin/portal-red", hostFirewallPath})...)
+	if got, _ := os.ReadFile(u.up.path(hostFirewallPath)); string(got) != firewallRules {
+		t.Fatal("the host's rules are not this version's")
+	}
 }
 
 // Proves SPEC §9: each way the upgrade can fail on the host before anything changes has its own fixed line, and the host holds what it held.
@@ -636,7 +721,7 @@ func TestRedUpgradeOtherTunnelKey(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: gateway upgrade --show connects to nothing and changes nothing, and prints the options, the commands, the script and the files it compares, exactly.
+// Proves SPEC §9: gateway upgrade --show connects to nothing and changes nothing, and prints the options, the commands, the script and the files it installs where the host's differ, exactly.
 func TestRedUpgradeShow(t *testing.T) {
 	f := newFixture(t)
 	h := newFakeHost(t)
@@ -649,7 +734,10 @@ func TestRedUpgradeShow(t *testing.T) {
 		t.Fatal("the admin directory was made or changed")
 	}
 	for _, part := range []string{
-		hostScript(upgradeScript), redUnit, firewallUnit, firewallRules, copyCommand,
+		hostScript(upgradeScript), copyCommand,
+		"==== installed in place of the host's if it differs, once verified: " + hostUnitPath + " ====\n" + redUnit,
+		"==== installed in place of the host's if it differs, once verified: " + hostFirewallUnitPath + " ====\n" + firewallUnit,
+		"==== installed in place of the host's if it differs, once verified: " + hostFirewallPath + " ====\n" + firewallRules,
 		strings.Join(pinOptions("<the admin directory>/known_hosts", "<the push host>"), " "),
 		rootCommand + " <the gateway's zone> <the admin's public key> <the temporary file the copy printed> <portal-red's SHA-256> ",
 	} {
@@ -780,7 +868,7 @@ func TestUpgradeScriptChecksArguments(t *testing.T) {
 	}
 }
 
-// Proves SPEC §9: the upgrade's answer is read in its one accepted form.
+// Proves SPEC §9: the upgrade's answer is read in its one accepted form: a line for each file replaced, by its fixed word, in the script's order, none twice, and then the three lines.
 func TestParseUpgradeAnswer(t *testing.T) {
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -789,9 +877,23 @@ func TestParseUpgradeAnswer(t *testing.T) {
 	key := signed.EncodeText(pub)
 	sum := strings.Repeat("0a", 32)
 	good := "old-sha256 " + sum + "\ntunnel-key " + key + "\ndown-ms 1200\n"
-	a, err := parseUpgradeAnswer([]byte(good))
-	if err != nil || a.oldSHA256 != sum || a.tunnelKey.String() != key || a.downMs != 1200 {
-		t.Fatalf("%+v %v", a, err)
+	for _, c := range []struct {
+		head string
+		want []string
+	}{
+		// Proves SPEC §9: with no file replaced, the answer is the three lines alone.
+		{"", nil},
+		// Proves SPEC §9: one file replaced is read by its word.
+		{"replaced firewall-rules\n", []string{hostFirewallPath}},
+		// Proves SPEC §9: files replaced are read in the script's order.
+		{"replaced service\nreplaced firewall-rules\n", []string{hostUnitPath, hostFirewallPath}},
+		// Proves SPEC §9: all three replaced are all read.
+		{"replaced service\nreplaced firewall-service\nreplaced firewall-rules\n", []string{hostUnitPath, hostFirewallUnitPath, hostFirewallPath}},
+	} {
+		a, err := parseUpgradeAnswer([]byte(c.head + good))
+		if err != nil || !slices.Equal(a.replaced, c.want) || a.oldSHA256 != sum || a.tunnelKey.String() != key || a.downMs != 1200 {
+			t.Fatalf("%q: %+v %v", c.head, a, err)
+		}
 	}
 	for _, bad := range []string{
 		"",
@@ -808,27 +910,26 @@ func TestParseUpgradeAnswer(t *testing.T) {
 		strings.Replace(good, "1200", "-1", 1),
 		strings.Replace(good, "1200", "999999999999", 1),
 		strings.Replace(good, "\n", "\r\n", 1),
+		// Proves SPEC §9: a word for a file that is not one of the three is refused.
+		"replaced INJECT\n" + good,
+		// Proves SPEC §9: a file named twice is refused.
+		"replaced service\nreplaced service\n" + good,
+		// Proves SPEC §9: files out of the script's order are refused.
+		"replaced firewall-rules\nreplaced service\n" + good,
+		// Proves SPEC §9: a line other than a replaced one before the three is refused.
+		"differs service\n" + good,
+		"replaced  service\n" + good,
+		"replaced service\n\n" + good,
+		// Proves SPEC §9: a replaced line after the three is refused.
+		good + "replaced service\n",
+		// Proves SPEC §9: more lines than three files and the three lines are refused.
+		"replaced service\nreplaced firewall-service\nreplaced firewall-rules\nreplaced service\n" + good,
+		// Proves SPEC §9: an answer longer than the cap is refused before it is read.
+		strings.Repeat("replaced service\n", maxHostAnswer/17+1) + good,
 	} {
 		// Proves SPEC §9: an answer not in the one form is refused with a fixed line.
 		if _, err := parseUpgradeAnswer([]byte(bad)); err != errUpgradeAnswer {
-			t.Errorf("%q: %v", bad, err)
-		}
-	}
-}
-
-// Proves SPEC §9: the names of the files that differ are read only from the fixed words, in the script's order, none twice.
-func TestParseDiffers(t *testing.T) {
-	got, err := parseDiffers([]byte("differs service\ndiffers firewall-rules\n"))
-	if err != nil || strings.Join(got, " ") != hostUnitPath+" "+hostFirewallPath {
-		t.Fatalf("%q %v", got, err)
-	}
-	for _, bad := range []string{
-		"", "\n", "differs service", "differs INJECT\n", "differs service\ndiffers service\n",
-		"differs firewall-rules\ndiffers service\n", "differs  service\n",
-		"differs service\ndiffers firewall-service\ndiffers firewall-rules\ndiffers service\n",
-	} {
-		if _, err := parseDiffers([]byte(bad)); err != errUpgradeAnswer {
-			t.Errorf("%q: %v", bad, err)
+			t.Errorf("%.80q: %v", bad, err)
 		}
 	}
 }
@@ -836,7 +937,8 @@ func TestParseDiffers(t *testing.T) {
 // Proves SPEC §9: the upgrade's answer is read in its one accepted form, whatever the host sends.
 func FuzzParseUpgradeAnswer(f *testing.F) {
 	f.Add([]byte("old-sha256 " + strings.Repeat("0a", 32) + "\ntunnel-key " + strings.Repeat("A", 43) + "\ndown-ms 5\n"))
-	f.Add([]byte("differs service\n"))
+	f.Add([]byte("replaced service\nreplaced firewall-rules\nold-sha256 " + strings.Repeat("0a", 32) + "\ntunnel-key " + strings.Repeat("A", 43) + "\ndown-ms 5\n"))
+	f.Add([]byte("replaced service\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		a, err := parseUpgradeAnswer(b)
 		if err != nil {
@@ -845,31 +947,17 @@ func FuzzParseUpgradeAnswer(f *testing.F) {
 			}
 			return
 		}
-		again := "old-sha256 " + a.oldSHA256 + "\ntunnel-key " + a.tunnelKey.String() + "\ndown-ms " + strconv.FormatInt(a.downMs, 10) + "\n"
-		if again != string(b) || a.downMs < 0 || a.downMs > maxDownMs {
-			t.Fatalf("accepted %q, which is not its one form", b)
-		}
-	})
-}
-
-// Proves SPEC §9: the names of the differing files are read only from the fixed words, whatever the host sends.
-func FuzzParseDiffers(f *testing.F) {
-	f.Add([]byte("differs service\ndiffers firewall-service\n"))
-	f.Fuzz(func(t *testing.T, b []byte) {
-		paths, err := parseDiffers(b)
-		if err != nil {
-			if err != errUpgradeAnswer {
-				t.Fatal("an error other than the fixed one")
-			}
-			return
-		}
-		if len(paths) == 0 || len(paths) > 3 {
-			t.Fatalf("%d paths", len(paths))
-		}
-		for _, p := range paths {
-			if p != hostUnitPath && p != hostFirewallUnitPath && p != hostFirewallPath {
+		var again strings.Builder
+		for _, p := range a.replaced {
+			i := slices.IndexFunc(replacedFiles(), func(r replacedFile) bool { return r.path == p })
+			if i < 0 {
 				t.Fatalf("a path from outside: %q", p)
 			}
+			again.WriteString("replaced " + replacedFiles()[i].word + "\n")
+		}
+		again.WriteString("old-sha256 " + a.oldSHA256 + "\ntunnel-key " + a.tunnelKey.String() + "\ndown-ms " + strconv.FormatInt(a.downMs, 10) + "\n")
+		if again.String() != string(b) || a.downMs < 0 || a.downMs > maxDownMs {
+			t.Fatalf("accepted %q, which is not its one form", b)
 		}
 	})
 }

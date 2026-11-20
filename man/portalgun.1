@@ -225,36 +225,42 @@ Puts a new
 .B portal\-red
 on a public host that
 .B gateway add
-prepared, over the operator's own login to it, and changes nothing else:
-not the tunnel key, the SSH key of the locked account, the accounts, the
-units, the firewall or the gateway's state.
+prepared, over the operator's own login to it, with the service units and
+firewall rules this version of
+.B gateway add
+installs, each only where the host's differs, and changes nothing else:
+not the tunnel key, the SSH key of the locked account, the accounts or the
+gateway's state.
 Both sessions are held to the host's SSH key that
 .B gateway add
 recorded, whatever the login's host is called; a host that shows another
 key is refused before anything is copied.
-On the host the binary is checked against the SHA\-256 computed here, the
-new one must read red's state as it is, and it takes the old one's place;
-the service is restarted and asked for its status through the locked
-account.
-It prints the old and the new binary's SHA\-256, how long after the restart
+On the host each unit or rules file that differs is written beside its
+place, and the units and rules as they would be are verified
+.RB ( "systemd\-analyze verify" ,
+.BR "nft \-c" );
+if they do not pass, nothing is changed and the command fails.
+The binary is checked against the SHA\-256 computed here, the new one must
+read red's state as it is, and then it and the new files take the old ones'
+places; systemd reloads the units if a file was replaced, the firewall's
+service is restarted if its unit or rules were, and the service is restarted
+and asked for its status through the locked account.
+It prints, for each file replaced,
+.BI "replaced with this version's: " path\fR,
+then the old and the new binary's SHA\-256, how long after the restart
 the service answered (it was down for at most that long), and whether red's
 state holds the tunnel key the registry records.
 The machines reconnect by themselves.
-If the new binary does not answer, the old one is put back and restarted,
-and the command fails.
-If the host's units or firewall rules are not the ones this version of
-.B gateway add
-installs, it names each that differs, changes nothing, and fails:
-.B gateway add
-must be run again, which also replaces the tunnel key and the SSH key.
+If the new binary does not answer, the old one and the old units and rules
+are put back and restarted, and the command fails.
 The login must be able to run
 .B sudo \-n
 without a password, as for
 .BR "gateway add" .
 With
 .B \-\-show
-it prints what it would run on the host and the files it would compare,
-touches nothing, and needs neither the admin directory nor the host.
+it prints what it would run on the host and the files it would install
+where the host's differ, touches nothing, and needs neither the admin directory nor the host.
 .TP
 .B gateway show \fIgateway
 Prints the invite for a machine to start from: one line of text, which
@@ -298,10 +304,12 @@ carries: whether its portals lead to sockets only (the default) or may lead
 to ports
 .RB ( "portal\-blue setup \-\-allow\-ports" ),
 and whether it was set up to run only where its unit confines the network
-(the default), which this version of
-.B portal\-blue
-does not test, or also where it does not
+(the default), or also where it does not
 .RB ( "\-\-allow\-unconfined" ).
+.B portal\-blue
+tests at start\-up whether its unit confines the network, and refuses to
+run where it does not unless it was set up with
+.BR \-\-allow\-unconfined .
 .TP
 .B machine rm \fImachine
 Removes the machine and its portals.
@@ -1308,10 +1316,11 @@ a wildcard portal as
 the machine's two choices at set\-up as the registry holds them (sockets only
 or ports, and whether it was set up to run only where its unit confines the
 network), and, with a report, whether the report says its unit does not
-confine the network or, as every report of this version without
+confine the network or, as every report of a machine set up without
 .B \-\-allow\-unconfined
-does, that its network confinement was not measured, with a
-line that says so plainly when the registry and the report disagree;
+does, that its start\-up test found that its unit confines the network,
+with a line that says so plainly when the registry and the report
+disagree;
 how many keys, links and sessions each portal has.
 The gateway's own words are marked as its word.
 It exits with status 1 if a gateway cannot be read back.

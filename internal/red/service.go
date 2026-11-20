@@ -100,6 +100,18 @@ type ServiceConfig struct {
 //
 // If either listener fails RunService returns that error.
 func RunService(ctx context.Context, cfg ServiceConfig) error {
+	return runService(ctx, cfg, nil)
+}
+
+// RunServiceRelayTest is RunService with the relay's test hook (RelayTest),
+// for test worlds only: the test-only programs under test/ and the tests
+// that run red's command in their own process. No program's flag, file or
+// environment variable reaches it.
+func RunServiceRelayTest(ctx context.Context, cfg ServiceConfig, rt *RelayTest) error {
+	return runService(ctx, cfg, rt)
+}
+
+func runService(ctx context.Context, cfg ServiceConfig, relayTest *RelayTest) error {
 	if cfg.State == nil || cfg.Spool == "" || cfg.Listener == nil {
 		return errors.New("red: the service needs a state directory, a spool and a listener")
 	}
@@ -159,6 +171,7 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 		Clock:        cfg.Clock,
 		DNSAddr:      cfg.DNSAddr,
 		OnNote:       rec.mark,
+		RelayTest:    relayTest,
 	})
 	if err != nil {
 		return err
