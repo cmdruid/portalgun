@@ -85,8 +85,9 @@ Only a machine may use it: the request is
 \fBCONNECT \fIhost\fB:443\fR, with a
 .B Proxy\-Authorization
 header holding the machine key of a machine in the pushed file in force,
-the minute it signed in, and its signature with that key over the host and
-the minute.
+the minute it signed in, a random nonce, and its signature with that key
+over the host, the minute and the nonce.
+Each credential is taken once.
 Red checks, cheapest first, and answers the first that fails with a status
 and one word, then closes the connection having dialled nothing:
 .B 403 relay
@@ -103,6 +104,8 @@ and one word, then closes the connection having dialled nothing:
 (more than five minutes from red's clock),
 .B 407 signature
 (the signature does not verify),
+.B 407 replay
+(that machine's credential with that nonce was taken before),
 .B 429 limit
 (below),
 .B 502 dial
@@ -117,12 +120,14 @@ Then it answers
 and copies bytes both ways, unread.
 Limits: 4 relays open at once for a machine and 64 in all; 64 opened by a
 machine in an hour; 60 seconds with no byte, 10 minutes in all, and 4 MiB
-each way for a relay; the request within port 80's 10 seconds and 8 kB.
+each way for a relay; the request within port 80's 10 seconds and 8 kB;
+the nonces of 128 credentials kept for a machine and 4096 in all, each for
+eleven minutes (when there is no room, a new credential is refused, not an
+old one forgotten).
 A relay ends too when its machine's grant leaves the pushed file in force or
 stops listing its host.
 Refusals are logged at most once a minute, by their word.
-A captured header can be used again within its minutes; it opens nothing a
-stranger could not open, and spends that machine's limits.
+A captured header cannot be used again: its nonce was taken.
 .IP
 With
 .BR \-\-listen\-dns ,

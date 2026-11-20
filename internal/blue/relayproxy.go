@@ -2,13 +2,13 @@ package blue
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/names"
@@ -35,57 +35,38 @@ var (
 // relayPrefix begins the bytes a relay credential signs.
 const relayPrefix = "portalgun-relay|"
 
-// relaySigned is the wire's signed string (D-12.2): the ASCII bytes
-// "portalgun-relay|<host>|<minute>", with host the CONNECT host exactly as
-// sent (lower case, no port, no trailing dot) and minute the decimal unix
-// minute, no newline. It and relayProxyURL are the only places the relay's
-// encoding is written.
-func relaySigned(host string, minute int64) []byte {
-	return []byte(relayPrefix + host + "|" + strconv.FormatInt(minute, 10))
+// relayNonceSize is the bytes of a credential's nonce.
+const relayNonceSize = 16
+
+// relayNonce is the nonce of one credential: drawn from crypto/rand for it
+// alone, so that the gateway takes each credential once.
+type relayNonce [relayNonceSize]byte
+
+// relaySigned is the wire's signed string (SPEC §10, "The relay request"):
+// the ASCII bytes "portalgun-relay|<host>|<minute>|<nonce>", with host the
+// CONNECT host exactly as sent (lower case, no port, no trailing dot),
+// minute the decimal unix minute and nonce its 16 bytes as base64url, no
+// padding (22 characters), no newline. It and relayProxyURL are the only
+// places the relay's encoding is written.
+func relaySigned(host string, minute int64, nonce relayNonce) []byte {
+	return []byte(relayPrefix + host + "|" + strconv.FormatInt(minute, 10) + "|" + signed.EncodeText(nonce[:]))
 }
 
-// relayProxyURL is the wire's credential (D-12.1, with the minute sent, as
-// the gateway reads it): the proxy address for one request,
-// "http://<machine key>:<minute>.<signature>@<relay address>", with the
-// machine key as the pushed file spells it (base64url of its 32 bytes, no
-// padding, 43 characters), the minute relaySigned was signed for in
-// decimal, and the signature as base64url, no padding (86 characters). Go's
-// transport sends it on the CONNECT, once, as "Proxy-Authorization: Basic
-// <standard base64, padded, of key:minute.signature>"; a new credential is
-// a new address, so a new connection.
-func relayProxyURL(relay netip.AddrPort, machineKey string, minute int64, sig []byte) *url.URL {
+// relayProxyURL is the wire's credential, as the gateway reads it: the
+// proxy address for one request,
+// "http://<machine key>:<minute>.<nonce>.<signature>@<relay address>", with
+// the machine key as the pushed file spells it (base64url of its 32 bytes,
+// no padding, 43 characters), the minute and nonce relaySigned was signed
+// for, in decimal and base64url (22 characters), and the signature as
+// base64url, no padding (86 characters). Go's transport sends it on the
+// CONNECT, once, as "Proxy-Authorization: Basic <standard base64, padded,
+// of key:minute.nonce.signature>".
+func relayProxyURL(relay netip.AddrPort, machineKey string, minute int64, nonce relayNonce, sig []byte) *url.URL {
 	return &url.URL{
 		Scheme: "http",
-		User:   url.UserPassword(machineKey, strconv.FormatInt(minute, 10)+"."+signed.EncodeText(sig)),
+		User:   url.UserPassword(machineKey, strconv.FormatInt(minute, 10)+"."+signed.EncodeText(nonce[:])+"."+signed.EncodeText(sig)),
 		Host:   relay.String(),
 	}
-}
-
-// relayReuse is how many minutes old a credential may be and still be
-// given for a new request. The gateway takes a minute within five of its
-// own; a credential kept a little while keeps the connection it opened in
-// the transport's pool, so that a burst of requests does not open a
-// connection each minute (the gateway allows 4 at once and 64 an hour for a
-// machine). Kept at most 3 minutes, it still passes with blue's clock up to
-// two minutes off the gateway's.
-const relayReuse = 3
-
-// relayCred is a credential kept for one host.
-type relayCred struct {
-	minute int64
-	url    *url.URL
-}
-
-// relayCreds keeps, for each host, the last credential made (relayProxy).
-type relayCreds struct {
-	mu sync.Mutex
-	by map[string]relayCred
-}
-
-// fresh reports whether a credential signed for minute may still be given
-// at now's minute: not from the future, and at most relayReuse old.
-func freshCred(minute, now int64) bool {
-	return minute <= now && now-minute <= relayReuse
 }
 
 // unixMinute is floor(unix seconds / 60).
@@ -128,11 +109,17 @@ func relayHost(u *url.URL, authorities []string) (string, bool) {
 }
 
 // relayProxy is the issuer's HTTPProxy: for each request, the relay's
-// address with a credential signed by the machine key for blue's minute,
-// or the one last made for the host while it is fresh (freshCred); an
-// error, and so a failed request, for a request relayHost refuses
-// or when there is no relay. It never returns nil, which would mean a
-// direct connection.
+// address with a new credential, signed by the machine key for blue's
+// minute and a nonce of its own, which the gateway takes once; an error,
+// and so a failed request, for a request relayHost refuses or when there
+// is no relay. It never returns nil, which would mean a direct connection.
+//
+// Go's transport asks it only when it has no connection to the host to
+// use: the authority's connection, HTTP/2, is kept by the host's name and
+// carries every request after the first while it lives. So a credential is
+// made for each connection, which is what the gateway counts
+// (TestRelayBurstWithinLimits). An authority that spoke only HTTP/1.1
+// would cost a connection for each request.
 func (p *portal) relayProxy(req *http.Request) (*url.URL, error) {
 	if !p.cfg.Relay.IsValid() {
 		return nil, errNoRelay
@@ -153,20 +140,11 @@ func (p *portal) relayProxy(req *http.Request) (*url.URL, error) {
 	if !ok {
 		return nil, errRelayHost
 	}
+	var nonce relayNonce
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
 	now := unixMinute(p.timeNow())
-	c := &p.relayCreds
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if kept, ok := c.by[host]; ok && freshCred(kept.minute, now) {
-		u := *kept.url
-		return &u, nil
-	}
-	sig := ed25519.Sign(p.keys.portal, relaySigned(host, now))
-	u := relayProxyURL(p.cfg.Relay, p.pub.Portal.String(), now, sig)
-	if c.by == nil {
-		c.by = make(map[string]relayCred)
-	}
-	c.by[host] = relayCred{minute: now, url: u}
-	cp := *u
-	return &cp, nil
+	sig := ed25519.Sign(p.keys.portal, relaySigned(host, now, nonce))
+	return relayProxyURL(p.cfg.Relay, p.pub.Portal.String(), now, nonce, sig), nil
 }

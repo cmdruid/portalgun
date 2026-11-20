@@ -61,8 +61,6 @@ type portal struct {
 	// does not confine the network, and the machine was set up with
 	// --allow-unconfined, so it runs, and every report says so.
 	unconfined atomic.Bool
-	// relayCreds are the relay's credentials kept for reuse (relayProxy).
-	relayCreds relayCreds
 	// up is true while the tunnel is set up.
 	up atomic.Bool
 	// tun is the tunnel now set up, or nil: the one a wildcard's challenge

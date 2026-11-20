@@ -187,8 +187,8 @@ func TestCertificateThroughTunnel(t *testing.T) {
 	}
 
 	// Every request to the authority went through the relay, for its one
-	// host, with "Basic" of the machine key and an 86-character signature;
-	// none was refused.
+	// host, with "Basic" of the machine key, a 22-character nonce and an
+	// 86-character signature; none was refused.
 	carried, refused := w.relay.counts()
 	if carried == 0 || refused != 0 {
 		t.Fatalf("the relay carried %d and refused %d", carried, refused)
@@ -208,8 +208,9 @@ func TestCertificateThroughTunnel(t *testing.T) {
 	for _, a := range auths {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(a, "Basic "))
 		user, pass, _ := strings.Cut(string(raw), ":")
-		_, sig, _ := strings.Cut(pass, ".")
-		if !strings.HasPrefix(a, "Basic ") || err != nil || user != f.keys.Portal.String() || len(sig) != 86 {
+		_, rest, _ := strings.Cut(pass, ".")
+		nonce, sig, _ := strings.Cut(rest, ".")
+		if !strings.HasPrefix(a, "Basic ") || err != nil || user != f.keys.Portal.String() || len(nonce) != 22 || len(sig) != 86 {
 			t.Fatalf("Proxy-Authorization %q", a)
 		}
 	}

@@ -49,8 +49,11 @@ func relayAsk(t *testing.T, h *relayHooks, key ed25519.PrivateKey, host string, 
 	if key != nil {
 		pub := signed.EncodeText(key.Public().(ed25519.PublicKey))
 		m := strconv.FormatInt(minute, 10)
-		sig := ed25519.Sign(key, []byte("portalgun-relay|"+host+"|"+m))
-		cred := base64.StdEncoding.EncodeToString([]byte(pub + ":" + m + "." + signed.EncodeText(sig)))
+		nonce := make([]byte, 16)
+		_, _ = rand.Read(nonce)
+		n := signed.EncodeText(nonce)
+		sig := ed25519.Sign(key, []byte("portalgun-relay|"+host+"|"+m+"|"+n))
+		cred := base64.StdEncoding.EncodeToString([]byte(pub + ":" + m + "." + n + "." + signed.EncodeText(sig)))
 		req += "Proxy-Authorization: Basic " + cred + "\r\n"
 	}
 	req += "\r\n"

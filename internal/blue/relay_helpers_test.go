@@ -32,8 +32,9 @@ const pebbleHost = "pebble"
 // for phase P"), for blue's tests: it reads one CONNECT request, checks
 // that its target is "<host>:443" for a host it routes, that its
 // Proxy-Authorization is Basic, of the machine key and a signature, by
-// that key, of relaySigned for the host and a minute within five of its
-// own, and then splices the connection to the host's real address. Every
+// that key, of relaySigned for the host, a minute within five of its own
+// and a nonce it has not taken before, and then splices the connection to
+// the host's real address. Every
 // refusal is a 403 and a closed connection. (The gateway's own relay is
 // red's, built apart; this one meets blue at the wire alone.)
 type testRelay struct {
@@ -47,8 +48,9 @@ type testRelay struct {
 	mu       sync.Mutex
 	accepted []string // the hosts of the CONNECTs carried
 	refused  int
-	auths    []string // every Proxy-Authorization value received
-	minutes  []int64  // the minute each carried CONNECT was signed for
+	auths    []string        // every Proxy-Authorization value received
+	minutes  []int64         // the minute each carried CONNECT was signed for
+	nonces   map[string]bool // the nonces taken
 	wg       sync.WaitGroup
 	// live are the connections being served, closed at the end of the
 	// test: the library's pool keeps its idle ones open.
@@ -181,9 +183,10 @@ func (r *testRelay) serve(c net.Conn) {
 	<-done
 }
 
-// check reads a Proxy-Authorization of "Basic <key:signature>" and returns
-// the minute, within five of the relay's own, whose relaySigned for host
-// the signature verifies under the machine key.
+// check reads a Proxy-Authorization of "Basic <key:minute.nonce.signature>"
+// and returns the minute, within five of the relay's own, whose relaySigned
+// for host and the nonce the signature verifies under the machine key. It
+// refuses a nonce it took before, as the gateway does.
 func (r *testRelay) check(auth, host string) (int64, bool) {
 	b64, ok := strings.CutPrefix(auth, "Basic ")
 	if !ok {
@@ -198,19 +201,33 @@ func (r *testRelay) check(auth, host string) (int64, bool) {
 	if !ok || key == nil || user != key.String() {
 		return 0, false
 	}
-	ms, sigText, ok := strings.Cut(pass, ".")
+	ms, rest, ok := strings.Cut(pass, ".")
+	nonceText, sigText, ok2 := strings.Cut(rest, ".")
 	m, err := strconv.ParseInt(ms, 10, 64)
-	if !ok || err != nil || strconv.FormatInt(m, 10) != ms || len(sigText) != 86 {
+	if !ok || !ok2 || err != nil || strconv.FormatInt(m, 10) != ms || len(nonceText) != 22 || len(sigText) != 86 {
 		return 0, false
 	}
 	if now := unixMinute(time.Now()); m < now-5 || m > now+5 {
 		return 0, false
 	}
-	sig, ok := signed.DecodeText(sigText)
-	pub, ok2 := signed.DecodeText(key.String())
-	if !ok || !ok2 || !ed25519.Verify(ed25519.PublicKey(pub), relaySigned(host, m), sig) {
+	nb, ok := signed.DecodeText(nonceText)
+	if !ok || len(nb) != relayNonceSize {
 		return 0, false
 	}
+	sig, ok := signed.DecodeText(sigText)
+	pub, ok2 := signed.DecodeText(key.String())
+	if !ok || !ok2 || !ed25519.Verify(ed25519.PublicKey(pub), relaySigned(host, m, relayNonce(nb)), sig) {
+		return 0, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.nonces == nil {
+		r.nonces = make(map[string]bool)
+	}
+	if r.nonces[nonceText] {
+		return 0, false
+	}
+	r.nonces[nonceText] = true
 	return m, true
 }
 

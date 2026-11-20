@@ -65,6 +65,14 @@ const (
 	// red's: 5, the 300 s of blue's clockSlack. It is checked before the
 	// one signature check of a request (relayAdmit says what those cost).
 	relayMinuteSlack = 5
+	// relaySeenPerMachine nonces are kept for one machine, relaySeenMax in
+	// all (relaySeen): a nonce is kept for the eleven minutes its
+	// credential's minute can pass, and a machine is taken at most 64 + 12
+	// relays in eleven minutes (relayBurst, relayEvery), so twice that is
+	// room for a client that retries; 32 such machines at once in all.
+	// Memory: some 64 bytes a nonce, 256 KiB at most.
+	relaySeenPerMachine = 128
+	relaySeenMax        = 4096
 	// relayDialTimeout is how long the resolution and the connect together
 	// may take.
 	relayDialTimeout = 10 * time.Second

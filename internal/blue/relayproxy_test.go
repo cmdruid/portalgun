@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -32,8 +33,18 @@ const (
 	vectorUnix   = 1795000000
 	vectorMinute = 29916666
 	vectorKey    = "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"
-	vectorSig    = "iMDpDayBiXXywyosNjM_x5Fae4hqXMy1e4x6_Vw2nBnQsRvAHRPt070M-VgqCfenzE9VNdYJ9mzZrt7oOLVcAw"
+	vectorNonce  = "AAECAwQFBgcICQoLDA0ODw"
+	vectorSig    = "kqhebsR-Ecc_KNifH_wjt-abcfp2jId-AhsPbzhRevYrDur8u7a4_CpvO8_OBgTIadG9hqXrzG_QZAJHJFSCBQ"
 )
+
+// vectorNonceBytes is the vector's nonce: the bytes 0 to 15.
+func vectorNonceBytes() relayNonce {
+	var n relayNonce
+	for i := range n {
+		n[i] = byte(i)
+	}
+	return n
+}
 
 func vectorPrivate() ed25519.PrivateKey {
 	seed := make([]byte, ed25519.SeedSize)
@@ -52,22 +63,22 @@ func TestRelayWireVector(t *testing.T) {
 		message string
 		url     string
 	}{
-		// Proves SPEC §5 ("Proposed for phase P"): the relay's credential is the machine key, then the minute and the base64url Ed25519 signature of "portalgun-relay|<host>|<minute>", the gateway's vector (D-12).
-		{vectorHost, vectorUnix, "portalgun-relay|acme-v02.api.letsencrypt.org|29916666",
-			"http://" + vectorKey + ":29916666." + vectorSig + "@192.0.2.10:80"},
-		// Proves SPEC §5 ("Proposed for phase P"): the minute is floor(unix seconds / 60), the same for every second of it (D-12).
-		{vectorHost, vectorUnix + 19, "portalgun-relay|acme-v02.api.letsencrypt.org|29916666",
-			"http://" + vectorKey + ":29916666." + vectorSig + "@192.0.2.10:80"},
+		// Proves SPEC §10: the relay's credential is the machine key, then the minute, the nonce and the base64url Ed25519 signature of "portalgun-relay|<host>|<minute>|<nonce>", the gateway's vector.
+		{vectorHost, vectorUnix, "portalgun-relay|acme-v02.api.letsencrypt.org|29916666|" + vectorNonce,
+			"http://" + vectorKey + ":29916666." + vectorNonce + "." + vectorSig + "@192.0.2.10:80"},
+		// Proves SPEC §10: the minute is floor(unix seconds / 60), the same for every second of it.
+		{vectorHost, vectorUnix + 19, "portalgun-relay|acme-v02.api.letsencrypt.org|29916666|" + vectorNonce,
+			"http://" + vectorKey + ":29916666." + vectorNonce + "." + vectorSig + "@192.0.2.10:80"},
 	} {
 		m := unixMinute(time.Unix(c.unix, 0))
-		msg := relaySigned(c.host, m)
+		msg := relaySigned(c.host, m, vectorNonceBytes())
 		if string(msg) != c.message {
 			t.Fatalf("signed %q; want %q", msg, c.message)
 		}
 		if got := signed.EncodeText(priv.Public().(ed25519.PublicKey)); got != vectorKey {
 			t.Fatalf("key %q", got)
 		}
-		u := relayProxyURL(relay, vectorKey, m, ed25519.Sign(priv, msg))
+		u := relayProxyURL(relay, vectorKey, m, vectorNonceBytes(), ed25519.Sign(priv, msg))
 		if u.String() != c.url {
 			t.Fatalf("url %q; want %q", u.String(), c.url)
 		}
@@ -77,7 +88,8 @@ func TestRelayWireVector(t *testing.T) {
 // Proves SPEC §5 ("Proposed for phase P"): what Go's transport sends the
 // gateway for one request through the relay is exactly "CONNECT
 // <host>:443 HTTP/1.1", a Host of the same, and one Proxy-Authorization:
-// Basic, standard padded base64 of "<key>:<minute>.<signature>" (D-12).
+// Basic, standard padded base64 of "<key>:<minute>.<nonce>.<signature>"
+// (D-12).
 func TestRelayWireOnTheConnection(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -98,7 +110,7 @@ func TestRelayWireOnTheConnection(t *testing.T) {
 		_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 6\r\n\r\nrelay\n")
 	}()
 	priv := vectorPrivate()
-	u := relayProxyURL(netip.MustParseAddrPort(ln.Addr().String()), vectorKey, vectorMinute, ed25519.Sign(priv, relaySigned(vectorHost, vectorMinute)))
+	u := relayProxyURL(netip.MustParseAddrPort(ln.Addr().String()), vectorKey, vectorMinute, vectorNonceBytes(), ed25519.Sign(priv, relaySigned(vectorHost, vectorMinute, vectorNonceBytes())))
 	tr := &http.Transport{Proxy: func(*http.Request) (*url.URL, error) { return u, nil }}
 	defer tr.CloseIdleConnections()
 	_, err = (&http.Client{Transport: tr, Timeout: within}).Get("https://" + vectorHost + "/directory")
@@ -106,7 +118,7 @@ func TestRelayWireOnTheConnection(t *testing.T) {
 		t.Fatal("a refused CONNECT gave a response")
 	}
 	req := <-got
-	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(vectorKey+":29916666."+vectorSig))
+	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(vectorKey+":29916666."+vectorNonce+"."+vectorSig))
 	if req.Method != "CONNECT" || req.RequestURI != vectorHost+":443" || req.Host != vectorHost+":443" || req.Proto != "HTTP/1.1" {
 		t.Fatalf("request %s %s %s host %s", req.Method, req.RequestURI, req.Proto, req.Host)
 	}
@@ -126,18 +138,41 @@ func TestUnixMinute(t *testing.T) {
 	}
 }
 
-func TestFreshCred(t *testing.T) {
-	for _, c := range []struct {
-		minute, now int64
-		fresh       bool
-	}{
-		// Proves SPEC §5 ("Proposed for phase P"): a credential is given again for at most three minutes after its own, within the gateway's five (D-12).
-		{100, 100, true}, {100, 103, true}, {100, 104, false},
-		// Proves SPEC §5 ("Proposed for phase P"): a credential of a minute ahead of blue's is never given again (D-12).
-		{101, 100, false},
-	} {
-		if got := freshCred(c.minute, c.now); got != c.fresh {
-			t.Errorf("%+v: %v", c, got)
+// Proves SPEC §5: blue never gives a relay credential twice: each request
+// for a new connection gets a credential of its own nonce, in the same
+// minute and for the same host, and each verifies under the machine key.
+func TestRelayCredentialFresh(t *testing.T) {
+	relay := startRelay(t, nil)
+	f := startFixture(t, fixtureOpts{
+		authority: &Authority{DirectoryURL: "https://" + pebbleHost + "/dir", Profile: "shortlived"},
+		relay:     relay,
+	})
+	f.sendGrant(static("app.example.test", grant.AccessOpen, 8080))
+	f.waitAccepted()
+	iss := currentMagic(t, f).cfg.Issuers[0].(*certmagic.ACMEIssuer)
+	seen := make(map[string]bool)
+	for range 8 {
+		req, _ := http.NewRequest("GET", "https://"+pebbleHost+"/dir", nil)
+		u, err := iss.HTTPProxy(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pass, _ := u.User.Password()
+		if seen[pass] {
+			t.Fatalf("the credential %q was given twice", pass)
+		}
+		seen[pass] = true
+		ms, rest, _ := strings.Cut(pass, ".")
+		nt, st, _ := strings.Cut(rest, ".")
+		nb, ok := signed.DecodeText(nt)
+		sig, ok2 := signed.DecodeText(st)
+		m, err := strconv.ParseInt(ms, 10, 64)
+		if !ok || !ok2 || err != nil || len(nb) != relayNonceSize {
+			t.Fatalf("credential %q is not <minute>.<nonce>.<signature>", pass)
+		}
+		pub, _ := signed.DecodeText(f.keys.Portal.String())
+		if !ed25519.Verify(ed25519.PublicKey(pub), relaySigned(pebbleHost, m, relayNonce(nb)), sig) {
+			t.Fatalf("credential %q does not verify", pass)
 		}
 	}
 }

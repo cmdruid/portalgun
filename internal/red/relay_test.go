@@ -159,10 +159,27 @@ func newRelayWorld(t *testing.T, admit bool, serveHTTP bool, change func(*RelayT
 }
 
 // credential is the Proxy-Authorization value of p asking for host in the
-// unix minute m.
+// unix minute m, with a fresh nonce.
 func credential(p *testPortal, host string, m int64) string {
-	sig := ed25519.Sign(p.key, relayMessage(host, m))
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(p.pub.String()+":"+strconv.FormatInt(m, 10)+"."+signed.EncodeText(sig)))
+	return credentialWith(p, host, m, freshNonce())
+}
+
+// credentialWith is credential with the nonce given.
+func credentialWith(p *testPortal, host string, m int64, nonce relayNonce) string {
+	sig := ed25519.Sign(p.key, relayMessage(host, m, nonce))
+	return credentialText(p.pub.String(), m, nonce, sig)
+}
+
+// credentialText is the Proxy-Authorization value of the parts given.
+func credentialText(key string, m int64, nonce relayNonce, sig []byte) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(key+":"+strconv.FormatInt(m, 10)+"."+signed.EncodeText(nonce[:])+"."+signed.EncodeText(sig)))
+}
+
+// freshNonce is a nonce from crypto/rand.
+func freshNonce() relayNonce {
+	var n relayNonce
+	_, _ = rand.Read(n[:])
+	return n
 }
 
 func nowMinute() int64 { return unixMinute(time.Now()) }
@@ -265,14 +282,15 @@ func TestRelayCarriesTLS(t *testing.T) {
 	}
 }
 
-// Proves SPEC §11 ("Proposed for phase P"): Go's transport, given the proxy URL blue builds ("http://<key>:<m>.<signature>@<gateway>:80"), reaches the authority over HTTPS through the relay (D-12.1, D-12.2).
+// Proves SPEC §11 ("Proposed for phase P"): Go's transport, given the proxy URL blue builds ("http://<key>:<m>.<nonce>.<signature>@<gateway>:80"), reaches the authority over HTTPS through the relay (D-12.1, D-12.2).
 func TestRelayGoTransport(t *testing.T) {
 	w := newRelayWorld(t, true, true, nil)
 	tr := &http.Transport{
 		Proxy: func(*http.Request) (*url.URL, error) {
 			m := nowMinute()
-			sig := ed25519.Sign(w.jail.key, relayMessage(relayHost, m))
-			return &url.URL{Scheme: "http", User: url.UserPassword(w.jail.pub.String(), strconv.FormatInt(m, 10)+"."+signed.EncodeText(sig)), Host: w.rs.addr}, nil
+			n := freshNonce()
+			sig := ed25519.Sign(w.jail.key, relayMessage(relayHost, m, n))
+			return &url.URL{Scheme: "http", User: url.UserPassword(w.jail.pub.String(), strconv.FormatInt(m, 10)+"."+signed.EncodeText(n[:])+"."+signed.EncodeText(sig)), Host: w.rs.addr}, nil
 		},
 		TLSClientConfig: &tls.Config{RootCAs: w.auth.pool},
 	}
@@ -313,6 +331,7 @@ func TestRelayRefusals(t *testing.T) {
 	ss, _ := signed.Ed25519Signer(otherKey)
 	stranger.pub = ss.Public()
 	badSig := credential(w.jail, "other.example.test", m) // signed for another host
+	nonce := freshNonce()
 	cases := []struct {
 		name, head string
 		status     int
@@ -353,15 +372,19 @@ func TestRelayRefusals(t *testing.T) {
 		// Proves SPEC §11 ("Proposed for phase P"): a signature for another host is refused (D-12.2).
 		{"bad signature", connectHead(w.target(relayHost), badSig), 407, relayRefuseSignature},
 		// Proves SPEC §11 ("Proposed for phase P"): a signature by another key than the one named is refused (D-12.2).
-		{"other signer", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+strconv.FormatInt(m, 10)+"."+signed.EncodeText(ed25519.Sign(otherKey, relayMessage(relayHost, m)))))), 407, relayRefuseSignature},
+		{"other signer", connectHead(w.target(relayHost), credentialText(w.jail.pub.String(), m, nonce, ed25519.Sign(otherKey, relayMessage(relayHost, m, nonce)))), 407, relayRefuseSignature},
 		// Proves SPEC §11 ("Proposed for phase P"): a signature over another minute than the one sent is refused (D-12.2).
 		{"other minute signed", connectHead(w.target(relayHost), swapMinute(w.jail, relayHost, m, m-1)), 407, relayRefuseSignature},
+		// Proves SPEC §10: a signature over another nonce than the one sent is refused.
+		{"other nonce signed", connectHead(w.target(relayHost), credentialText(w.jail.pub.String(), m, freshNonce(), ed25519.Sign(w.jail.key, relayMessage(relayHost, m, nonce)))), 407, relayRefuseSignature},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute six behind red's is refused with its own word, before any signature check (D-12.3).
 		{"stale minute", connectHead(w.target(relayHost), credential(w.jail, relayHost, m-6)), 407, relayRefuseMinute},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute six ahead of red's is refused (D-12.3).
 		{"future minute", connectHead(w.target(relayHost), credential(w.jail, relayHost, m+6)), 407, relayRefuseMinute},
 		// Proves SPEC §11 ("Proposed for phase P"): a credential of the old form, "<key>:<signature>" with no minute, is refused (D-12.2, a hard cut).
-		{"old form", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+signed.EncodeText(ed25519.Sign(w.jail.key, relayMessage(relayHost, m)))))), 407, relayRefuseCredential},
+		{"old form", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+signed.EncodeText(ed25519.Sign(w.jail.key, relayMessage(relayHost, m, nonce)))))), 407, relayRefuseCredential},
+		// Proves SPEC §10: a credential of the minute form with no nonce, "<key>:<m>.<signature>" over "portalgun-relay|<host>|<m>", is refused (a hard cut).
+		{"minute form", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+strconv.FormatInt(m, 10)+"."+signed.EncodeText(ed25519.Sign(w.jail.key, []byte("portalgun-relay|"+relayHost+"|"+strconv.FormatInt(m, 10))))))), 407, relayRefuseCredential},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -631,8 +654,8 @@ func TestRelayBook(t *testing.T) {
 // swapMinute is p's credential for host signed over minute signedM but
 // naming minute sentM.
 func swapMinute(p *testPortal, host string, sentM, signedM int64) string {
-	sig := ed25519.Sign(p.key, relayMessage(host, signedM))
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(p.pub.String()+":"+strconv.FormatInt(sentM, 10)+"."+signed.EncodeText(sig)))
+	n := freshNonce()
+	return credentialText(p.pub.String(), sentM, n, ed25519.Sign(p.key, relayMessage(host, signedM, n)))
 }
 
 // Proves SPEC §11 ("Proposed for phase P"): failed signatures in a machine's name do not hold back the machine: no pace of checks stands between it and its relay (D-12.3).
@@ -668,7 +691,9 @@ func TestParseRelayAsk(t *testing.T) {
 	key := newPortal(t, "jail")
 	sig := make([]byte, 64)
 	st := signed.EncodeText(sig)
-	good := "Basic " + base64.StdEncoding.EncodeToString([]byte(key.pub.String()+":29916666."+st))
+	nonce := make([]byte, relayNonceSize)
+	nt := signed.EncodeText(nonce)
+	good := "Basic " + base64.StdEncoding.EncodeToString([]byte(key.pub.String()+":29916666."+nt+"."+st))
 	b64 := func(s string) string { return "Basic " + base64.StdEncoding.EncodeToString([]byte(s)) }
 	cases := []struct {
 		target string
@@ -696,56 +721,76 @@ func TestParseRelayAsk(t *testing.T) {
 		// Proves SPEC §11 ("Proposed for phase P"): the scheme is "Basic " exactly (D-12.3).
 		{"localhost:443", []string{"basic " + strings.TrimPrefix(good, "Basic ")}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): base64 without its padding is not the one spelling (D-12.2).
-		{"localhost:443", []string{"Basic " + base64.RawStdEncoding.EncodeToString([]byte(key.pub.String()+":29916666."+st+"x"))}, relayRefuseCredential},
+		{"localhost:443", []string{"Basic " + base64.RawStdEncoding.EncodeToString([]byte(key.pub.String()+":29916666."+nt+"."+st+"x"))}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a signature of 85 characters is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + st[:85])}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + nt + "." + st[:85])}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a signature in padded base64url is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + base64.URLEncoding.EncodeToString(sig))}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + nt + "." + base64.URLEncoding.EncodeToString(sig))}, relayRefuseCredential},
+		// Proves SPEC §10: a credential with no nonce, "<key>:<m>.<signature>", is refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + st)}, relayRefuseCredential},
+		// Proves SPEC §10: a nonce of 21 characters is refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + nt[:21] + "." + st)}, relayRefuseCredential},
+		// Proves SPEC §10: a nonce of 23 characters is refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + nt + "A." + st)}, relayRefuseCredential},
+		// Proves SPEC §10: a nonce in padded base64url is refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + base64.URLEncoding.EncodeToString(nonce) + "." + st)}, relayRefuseCredential},
+		// Proves SPEC §10: a nonce with stray bits, not in its one spelling, is refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + nt[:21] + "B." + st)}, relayRefuseCredential},
+		// Proves SPEC §10: a nonce outside the base64url alphabet is refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + strings.Repeat("+", 22) + "." + st)}, relayRefuseCredential},
+		// Proves SPEC §10: the nonce and the signature swapped are refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + st + "." + nt)}, relayRefuseCredential},
+		// Proves SPEC §10: a third dot is refused.
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666." + nt + "." + st + ".")}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a key that is not base64url is refused (D-12.2).
-		{"localhost:443", []string{b64(strings.Repeat("+", 43) + ":29916666." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(strings.Repeat("+", 43) + ":29916666." + nt + "." + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): the user name and password swapped is refused (D-12.2).
 		{"localhost:443", []string{b64("29916666." + st + ":" + key.pub.String())}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): the old form, a signature with no minute, is refused (D-12.2).
 		{"localhost:443", []string{b64(key.pub.String() + ":" + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): the minute 0 is "0" (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":0." + st)}, ""},
+		{"localhost:443", []string{b64(key.pub.String() + ":0." + nt + "." + st)}, ""},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute of ten digits is taken (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":9999999999." + st)}, ""},
+		{"localhost:443", []string{b64(key.pub.String() + ":9999999999." + nt + "." + st)}, ""},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute of eleven digits is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":10000000000." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":10000000000." + nt + "." + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute with a leading zero is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":029916666." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":029916666." + nt + "." + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a signed minute is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":-1." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":-1." + nt + "." + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute with a sign is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":+29916666." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":+29916666." + nt + "." + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): an empty minute is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":." + nt + "." + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute with a space is refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ": 29916666." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ": 29916666." + nt + "." + st)}, relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): two dots are refused (D-12.2).
-		{"localhost:443", []string{b64(key.pub.String() + ":29916666.." + st)}, relayRefuseCredential},
+		{"localhost:443", []string{b64(key.pub.String() + ":29916666.." + nt + "." + st)}, relayRefuseCredential},
 	}
 	for _, c := range cases {
 		ask, got := parseRelayAsk(c.target, c.auth, 443)
 		if got != c.want {
 			t.Errorf("%.60q %.40q: %q, want %q", c.target, c.auth, got, c.want)
 		}
-		if got == "" && (ask.key != key.pub || len(ask.sig) != 64 || ask.host+":443" != c.target) {
+		if got == "" && (ask.key != key.pub || len(ask.sig) != 64 || ask.nonce != relayNonce(nonce) || ask.host+":443" != c.target) {
 			t.Errorf("%q: parsed %+v", c.target, ask)
 		}
 	}
 }
 
-// Proves SPEC §11 ("Proposed for phase P"): the bytes signed are "portalgun-relay|<host>|<m>", m the decimal unix minute sent in the credential as "<key>:<m>.<signature>", and a fixed key gives a fixed signature and header (D-12.2).
+// Proves SPEC §10: the bytes signed are "portalgun-relay|<host>|<m>|<nonce>", m the decimal unix minute and nonce the credential's 16 bytes as base64url, both sent in the credential as "<key>:<m>.<nonce>.<signature>", and a fixed key and nonce give a fixed signature and header.
 func TestRelaySignedBytes(t *testing.T) {
 	at := time.Unix(1795000000, 0)
 	m := unixMinute(at)
 	if m != 29916666 {
 		t.Fatalf("minute %d", m)
 	}
-	msg := relayMessage("acme-v02.api.letsencrypt.org", m)
-	if string(msg) != "portalgun-relay|acme-v02.api.letsencrypt.org|29916666" {
+	var nonce relayNonce
+	for i := range nonce {
+		nonce[i] = byte(i)
+	}
+	msg := relayMessage("acme-v02.api.letsencrypt.org", m, nonce)
+	if string(msg) != "portalgun-relay|acme-v02.api.letsencrypt.org|29916666|AAECAwQFBgcICQoLDA0ODw" || len(msg) != 76 {
 		t.Errorf("%q", msg)
 	}
 	if unixMinute(time.Unix(59, 0)) != 0 || unixMinute(time.Unix(60, 0)) != 1 || unixMinute(time.Unix(-1, 0)) != -1 {
@@ -761,28 +806,36 @@ func TestRelaySignedBytes(t *testing.T) {
 	if s.Public().String() != relayVectorKey || sig != relayVectorSig {
 		t.Errorf("key %s\nsig %s", s.Public().String(), sig)
 	}
-	header := "Basic " + base64.StdEncoding.EncodeToString([]byte(relayVectorKey+":29916666."+relayVectorSig))
-	if header != relayVectorHeader {
+	header := "Basic " + base64.StdEncoding.EncodeToString([]byte(relayVectorKey+":29916666.AAECAwQFBgcICQoLDA0ODw."+relayVectorSig))
+	if header != relayVectorHeader || len(header) != 222 {
 		t.Errorf("header %s", header)
 	}
 	ask, word := parseRelayAsk("acme-v02.api.letsencrypt.org:443", []string{relayVectorHeader}, 443)
-	if word != "" || ask.minute != m || !relayVerify(ask.key, ask.host, ask.minute, ask.sig) {
+	if word != "" || ask.minute != m || ask.nonce != nonce || !relayVerify(ask) {
 		t.Errorf("the vector's header: %q %+v", word, ask)
 	}
 	if !relayInWindow(m+5, m) || !relayInWindow(m-5, m) || relayInWindow(m+6, m) || relayInWindow(m-6, m) {
 		t.Error("the window is not five minutes either side")
 	}
-	if relayVerify(ask.key, ask.host, ask.minute+1, ask.sig) {
+	other := ask
+	other.minute++
+	if relayVerify(other) {
 		t.Error("a signature verified over another minute")
+	}
+	other = ask
+	other.nonce[0] ^= 1
+	if relayVerify(other) {
+		t.Error("a signature verified over another nonce")
 	}
 }
 
 // The fixed vector: the Ed25519 key whose seed is the bytes 1 to 32, and its
-// signature over "portalgun-relay|acme-v02.api.letsencrypt.org|29916666".
+// signature over
+// "portalgun-relay|acme-v02.api.letsencrypt.org|29916666|AAECAwQFBgcICQoLDA0ODw".
 const (
 	relayVectorKey    = "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"
-	relayVectorSig    = "iMDpDayBiXXywyosNjM_x5Fae4hqXMy1e4x6_Vw2nBnQsRvAHRPt070M-VgqCfenzE9VNdYJ9mzZrt7oOLVcAw"
-	relayVectorHeader = "Basic ZWJWV0xvX21WUGxBZUxFUzZLbUxwNUFmaFRybWxiN1g0T09SQzYwRWxtUToyOTkxNjY2Ni5pTURwRGF5QmlYWHl3eW9zTmpNX3g1RmFlNGhxWE15MWU0eDZfVncybkJuUXNSdkFIUlB0MDcwTS1WZ3FDZmVuekU5Vk5kWUo5bXpacnQ3b09MVmNBdw=="
+	relayVectorSig    = "kqhebsR-Ecc_KNifH_wjt-abcfp2jId-AhsPbzhRevYrDur8u7a4_CpvO8_OBgTIadG9hqXrzG_QZAJHJFSCBQ"
+	relayVectorHeader = "Basic ZWJWV0xvX21WUGxBZUxFUzZLbUxwNUFmaFRybWxiN1g0T09SQzYwRWxtUToyOTkxNjY2Ni5BQUVDQXdRRkJnY0lDUW9MREEwT0R3LmtxaGVic1ItRWNjX0tOaWZIX3dqdC1hYmNmcDJqSWQtQWhzUGJ6aFJldllyRHVyOHU3YTRfQ3B2TzhfT0JnVElhZEc5aHFYcnpHX1FaQUpISkZTQ0JR"
 )
 
 func TestRelayAddress(t *testing.T) {

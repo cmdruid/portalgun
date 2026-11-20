@@ -586,16 +586,20 @@ only is unchanged.
   certificate library to the authority, renewal information included,
   goes through the gateway's relay on port 80 of the address `--dial`
   names (§10, "The relay request"): the library's proxy is a function of
-  blue's that signs, for each request, the authority's host and the
-  minute with the machine key, and refuses (so the request fails) a
+  blue's that signs, for each request, the authority's host, the minute
+  and a nonce of its own with the machine key, and refuses (so the request fails) a
   request that is not `https` to port 443 of a host the grant in force
   lists in `authorities`. No request goes any other way, and no
   environment variable is read (the library's default,
   `HTTPS_PROXY`, is replaced). TLS is end to end with the authority,
   verified by its roots (or `--authority-roots`), so the gateway carries
-  ciphertext. A credential is reused for the same host for at most three
-  minutes (`relayReuse`), so that the library's kept connection carries a
-  burst of orders. A machine whose grant lists no authority (an authority
+  ciphertext. A credential is never reused: the library asks for one only
+  when it opens a connection, and its kept connection to the authority
+  (HTTP/2) carries a burst of orders. (This Decided text said that a
+  credential was reused for the same host for at most three minutes,
+  `relayReuse`; changed with the stage (iii) review's finding 5, so that
+  the gateway takes each credential once. Owner approval to be recorded.)
+  A machine whose grant lists no authority (an authority
   outside the build's table of known ones, such as a test authority
   without the test hook) obtains no certificate in `run`. The account is
   opened at `setup`, from the machine's own address, directly.
@@ -1395,9 +1399,7 @@ It can:
 - see the timing, sizes and authority host of every request a machine
   makes to its certificate authority, which it relays, and delay or refuse
   any of them, so delaying issuance and renewal, which it could already
-  do by failing the challenges; and replay a relay credential it carried,
-  within its minutes, which gets it a connection to a listed authority
-  that it could open itself, and spends the machine's relay limits.
+  do by failing the challenges.
 
 It cannot:
 
@@ -2640,13 +2642,13 @@ between programs upgraded together and is not a versioned format: a
 build reads exactly this and refuses anything else.
 
 Blue's HTTP transport, given the proxy address
-`http://<key>:<m>.<signature>@<gateway address>:80`, sends on a new TCP
-connection:
+`http://<key>:<m>.<nonce>.<signature>@<gateway address>:80`, sends on a
+new TCP connection:
 
 ```
 CONNECT <host>:443 HTTP/1.1
 Host: <host>:443
-Proxy-Authorization: Basic <base64 of "<key>:<m>.<signature>">
+Proxy-Authorization: Basic <base64 of "<key>:<m>.<nonce>.<signature>">
 ```
 
 - `<host>` is a name in canonical form (lower case, no trailing dot, not
@@ -2655,11 +2657,16 @@ Proxy-Authorization: Basic <base64 of "<key>:<m>.<signature>">
   with padding, at most 256 bytes. `<key>` is the machine key as the
   pushed file spells it (43 characters); `<m>` the unix minute blue
   signed in, `floor(seconds / 60)`, decimal, one to ten digits, no
-  leading zero; `<signature>` the Ed25519 signature by that key over the
-  ASCII bytes `portalgun-relay|<host>|<m>`, no newline, as base64url
-  without padding (86 characters). The minute travels in the credential
-  so that red can refuse a stale one before any signature work, and then
-  checks exactly one signature.
+  leading zero; `<nonce>` 16 bytes blue draws from `crypto/rand` for this
+  credential alone, as base64url without padding (22 characters);
+  `<signature>` the Ed25519 signature by that key over the ASCII bytes
+  `portalgun-relay|<host>|<m>|<nonce>`, no newline, as base64url without
+  padding (86 characters). The minute travels in the credential so that
+  red can refuse a stale one before any signature work, and then checks
+  exactly one signature.
+- Blue makes a new credential each time its transport opens a connection
+  to the relay, and never gives one twice (§5). A credential of any other
+  form, the one without a nonce among them, is refused.
 - Other headers and any body are not read.
 
 Red checks, cheapest first; the first that fails answers with the status
@@ -2671,12 +2678,13 @@ closes:
 |---|---|---|
 | 403 | `relay` | no pushed file in force |
 | 403 | `target` | the target is not `<host>:443` with `<host>` in canonical form |
-| 407 | `credential` | `Proxy-Authorization` missing, repeated, not `Basic`, not its one spelling, too long, or not `<key>:<m>.<signature>` |
+| 407 | `credential` | `Proxy-Authorization` missing, repeated, not `Basic`, not its one spelling, too long, or not `<key>:<m>.<nonce>.<signature>` |
 | 407 | `machine` | the key is no machine's in the pushed file in force |
 | 403 | `host` | `<host>` is not in that machine's grant's `authorities` |
 | 407 | `minute` | `<m>` is more than five minutes from red's (`relayMinuteSlack`, the 300 s of blue's clock slack) |
 | 407 | `signature` | the signature does not verify |
-| 429 | `limit` | the machine has 4 relays open, red 64, or the machine has opened its hour's 64 (§11) |
+| 407 | `replay` | red took this machine's credential with this nonce before |
+| 429 | `limit` | the machine has 4 relays open, red 64, or the machine has opened its hour's 64, or red keeps as many nonces as it may (§11) |
 | 502 | `dial` | `<host>` did not resolve, every address it resolved to is refused, or the connect took over 10 s |
 
 Red resolves `<host>` with its own resolver and judges, in the dialer's
@@ -2693,11 +2701,23 @@ empty line, then copies bytes both ways, unread and unlogged, until a
 side closes, a limit of §11 is reached, or the machine's grant leaves
 the file in force or stops listing `<host>`. A request that is not
 `CONNECT` gets port 80's other answers (§11); `CONNECT` is judged before
-port 80's rule against credentials in clear. A captured credential can be
-replayed within its minutes: it gives a pipe from the gateway to a listed
-authority, which anyone can open, and spends the machine's limits. No
-nonce is kept. Refusals are logged at most once a minute in all
-(`relayLogEvery`).
+port 80's rule against credentials in clear.
+
+**Each credential is taken once.** Once a credential's signature verifies,
+red keeps its (machine key, nonce), before the limits are judged, and
+refuses the same pair again (`replay`), so a credential seen on the path to
+port 80 cannot be used again, and one the limits refused cannot be used
+later. A pair is forgotten only when its `<m>` is more than five minutes
+from red's minute and eleven minutes (`relaySeenKeep`) of red's measured
+time have passed since it was taken: then no clock step brings it back.
+Red keeps at most 128 pairs for one machine and 4096 in all
+(`relaySeenPerMachine`, `relaySeenMax`, §11); with no room it refuses the
+new credential (`limit`) rather than forget a pair that could still be
+used. A machine leaving the pushed file does not forget its pairs. This
+defeats a passive observer, not one on the path who races the machine's
+own first use. The set is a pure structure with the caller's clock
+(`relaySeen`, `internal/red/relayseen.go`). Refusals are logged at most
+once a minute in all (`relayLogEvery`).
 
 ## 11. Limits and the data path
 
@@ -2940,12 +2960,15 @@ and 64 in all.
 | A relay's whole life | 10 min | `relayLife` |
 | Bytes each way | 4 MiB | `relayMaxBytes` |
 | A credential's minute from red's | 5 | `relayMinuteSlack` |
+| Credentials' nonces kept for one machine; in all; how long at least | 128; 4096; 11 min | `relaySeenPerMachine`, `relaySeenMax`, `relaySeenKeep` |
 | The request head; its deadline | 8 kB; 10 s (port 80's) | `redirectMaxRead`, `defaultRedirectHeaderTimeout` |
 
 An order through the certificate library is a few dozen HTTPS requests
-of a few kB each, on one or two connections the library keeps alive; a
-credential is reused for up to three minutes (§5, `relayReuse`), so a new
-minute does not by itself open a new connection. A machine with the most
+of a few kB each, on one or two connections the library keeps alive; the
+library asks for a credential only when it opens a connection, and its
+HTTP/2 connection to the authority carries every request after the first
+while it lives, so a new credential is a new relay and no more (§5). A
+machine with the most
 certificates, 41 due at once, stays under the hour's 64 relays and none
 is refused (`TestRelayManyCertificatesEndToEnd` asserts fewer than 64 and
 no refusal; it does not assert the number it measures). Measured against the test
