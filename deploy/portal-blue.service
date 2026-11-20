@@ -19,7 +19,9 @@
 # The unit itself allows no address. At start blue tests that the network
 # is confined (one UDP datagram to a documentation address, which the
 # filter must refuse) and refuses to run where it is not, unless the
-# machine was set up with --allow-unconfined.
+# machine was set up with --allow-unconfined: it exits 3, which the unit
+# does not restart (RestartPreventExitStatus=), so the refusal is logged
+# and alarmed once, not every 2 s.
 #
 # Written for systemd 252 (Debian 12) and later.
 [Unit]
@@ -46,7 +48,7 @@ Group=portal-blue
 ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue --dial ${PORTAL_BLUE_DIAL}
 Restart=always
 RestartSec=2
-RestartPreventExitStatus=2
+RestartPreventExitStatus=2 3
 
 StateDirectory=portal-blue
 StateDirectoryMode=0700

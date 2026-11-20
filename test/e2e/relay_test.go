@@ -152,7 +152,7 @@ func TestRelayRefusalsEndToEnd(t *testing.T) {
 	testutil.Eventually(t, 20*time.Second, "the removed machine's relay to be cut", func() bool { return ended(conn) })
 }
 
-// Proves SPEC §5 ("Proposed for phase P"): run's start-up self-test on a host whose unit does not confine the network: a machine set up normally exits 1 with the one fixed sentence, having started nothing, and the gateway never sees it; one set up with --allow-unconfined runs, and status and machine list say it runs unconfined (D-14, D-1, D-2).
+// Proves SPEC §5 ("Proposed for phase P"): run's start-up self-test on a host whose unit does not confine the network: a machine set up normally exits 3 (its own status, not restarted by the unit) with the one fixed sentence, having started nothing, and the gateway never sees it; one set up with --allow-unconfined runs, and status and machine list say it runs unconfined (D-14, D-1, D-2).
 func TestUnconfinedRefusedEndToEnd(t *testing.T) {
 	w := startCmdWorld(t)
 	w.hooks.expectNoCertificate()
@@ -164,7 +164,7 @@ func TestUnconfinedRefusedEndToEnd(t *testing.T) {
 	code := bluecmd.MainOptions(ctx, opts, []string{"run", "--state", w.blueState("tight"), "--dial", redAddr()},
 		strings.NewReader(""), &out, &errs)
 	const want = "portal-blue: the unit does not confine the network; nothing was started; only a machine set up with --allow-unconfined runs on such a host\n"
-	if code != 1 || out.Len() != 0 || !strings.HasSuffix(errs.String(), want) {
+	if code != 3 || out.Len() != 0 || !strings.HasSuffix(errs.String(), want) {
 		t.Fatalf("run: exit %d, stdout %q, stderr %q", code, out.String(), errs.String())
 	}
 	if st := w.must(0, "status"); !strings.Contains(st, "machine tight: no report\n") || strings.Contains(st, "machine tight: the gateway says connected") {

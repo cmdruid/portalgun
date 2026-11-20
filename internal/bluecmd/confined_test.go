@@ -103,7 +103,7 @@ func countingGateway(t *testing.T) (string, *atomic.Int64) {
 // Proves SPEC §9 ("Proposed for phase P"): on a host whose unit does not
 // confine the network, `run` of a machine set up without
 // --allow-unconfined starts nothing: one fixed line naming the unit and the
-// flag, exit 1, the alarm program given "portal-blue alarm: unconfined",
+// flag, exit 3 (its own, which the unit does not restart), the alarm program given "portal-blue alarm: unconfined",
 // and the gateway never dialled (D-14).
 func TestRunRefusesUnconfined(t *testing.T) {
 	stateDir := setUpAt(t)
@@ -123,7 +123,7 @@ func TestRunRefusesUnconfined(t *testing.T) {
 	code := MainOptions(ctx, unconfined(&sent), []string{"run", "--state", stateDir, "--dial", gw, "--alarm", prog}, strings.NewReader(""), &out, &errb)
 	const want = "portal-blue: the unit does not confine the network; nothing was started; only a machine set up with --allow-unconfined runs on such a host\n"
 	stderr := errb.String()
-	if code != exitFailed || !strings.HasSuffix(stderr, want) || out.String() != "" {
+	if code != exitUnconfined || exitUnconfined != 3 || !strings.HasSuffix(stderr, want) || out.String() != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), stderr)
 	}
 	if sent.Load() != 2 {
@@ -163,7 +163,18 @@ func TestRunAllowedUnconfined(t *testing.T) {
 	case <-time.After(within):
 		t.Fatal("run did not stop")
 	}
-	if n := strings.Count(errb.String(), "running because this machine was set up with --allow-unconfined"); n != 1 {
+	if n := strings.Count(errb.String(), "network confinement: not confined; running because the machine was set up with --allow-unconfined"); n != 1 {
 		t.Fatalf("the log says it runs unconfined %d times; want once:\n%s", n, errb.String())
+	}
+	wantOrder(t, errb.String(), "network confinement: not confined; running because the machine was set up with --allow-unconfined")
+}
+
+// wantOrder fails unless the log holds the self-test's line exactly once,
+// and "service started" exactly once, after it.
+func wantOrder(t *testing.T, log, line string) {
+	t.Helper()
+	i, j := strings.Index(log, line), strings.Index(log, "service started")
+	if strings.Count(log, line) != 1 || strings.Count(log, "service started") != 1 || i < 0 || j < i {
+		t.Fatalf("the log must say %q once and then \"service started\" once:\n%s", line, log)
 	}
 }

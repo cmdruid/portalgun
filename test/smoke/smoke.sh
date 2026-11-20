@@ -608,7 +608,7 @@ step "a machine on a host that does not confine the network"
 rc=0
 PORTALGUN_TEST_PROBE=unconfined "$TBIN/portal-blue" run --state "$WORK/jail-state" --dial "$RED_LISTEN" \
 	>"$WORK/unconfined.out" 2>&1 || rc=$?
-[ "$rc" -eq 1 ]
+[ "$rc" -eq 3 ]
 grep -qxF "portal-blue: the unit does not confine the network; nothing was started; only a machine set up with --allow-unconfined runs on such a host" "$WORK/unconfined.out"
 # Nothing listens or connects: the refusal comes before the tunnel is dialled.
 # loose is set up with --allow-unconfined: it runs there, and says so.

@@ -86,11 +86,11 @@ func TestBlueUnitConfinement(t *testing.T) {
 	}
 	// Proves SPEC §15 ("Proposed for phase P"): the unit denies every address, and carries SocketBindDeny=any without relying on it (D-8).
 	once(map[string]string{"IPAddressDeny": "any", "SocketBindDeny": "any"})
-	// Proves SPEC §15 ("Proposed for phase P"): the unit fails closed without the gateway's address: it does not start without gateway.conf, run is given --dial from that drop-in alone, and a usage error (no address) is not restarted (D-11).
+	// Proves SPEC §15 ("Proposed for phase P"): the unit fails closed without the gateway's address: it does not start without gateway.conf, run is given --dial from that drop-in alone, and neither a usage error (no address, exit 2) nor the refusal of an unconfined host (exit 3, D-14) is restarted (D-11).
 	once(map[string]string{
 		"AssertPathExists":         "/etc/systemd/system/portal-blue.service.d/gateway.conf",
 		"ExecStart":                "/usr/local/bin/portal-blue run --state /var/lib/portal-blue --dial ${PORTAL_BLUE_DIAL}",
-		"RestartPreventExitStatus": "2",
+		"RestartPreventExitStatus": "2 3",
 	})
 	if v := d["Environment"]; slices.ContainsFunc(v, func(e string) bool { return strings.HasPrefix(e, "PORTAL_BLUE_DIAL=") }) {
 		t.Errorf("the unit sets the address it dials itself: %q", v)

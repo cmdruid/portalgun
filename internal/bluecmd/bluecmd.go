@@ -36,15 +36,19 @@ import (
 
 // The places (SPEC §9, Proposed, "Places") and the authorities.
 const (
-	DefaultState   = "/var/lib/portal-blue"
-	ProductionCA   = "https://acme-v02.api.letsencrypt.org/directory"
-	StagingCA      = "https://acme-staging-v02.api.letsencrypt.org/directory"
-	profile        = "shortlived"
-	maxRootsFile   = 1 << 20
-	initTimeout    = 5 * time.Minute
-	exitOK         = 0
-	exitFailed     = 1
-	exitUsage      = 2
+	DefaultState = "/var/lib/portal-blue"
+	ProductionCA = "https://acme-v02.api.letsencrypt.org/directory"
+	StagingCA    = "https://acme-staging-v02.api.letsencrypt.org/directory"
+	profile      = "shortlived"
+	maxRootsFile = 1 << 20
+	initTimeout  = 5 * time.Minute
+	exitOK       = 0
+	exitFailed   = 1
+	exitUsage    = 2
+	// exitUnconfined is the exit status of a start refused because the
+	// unit does not confine the network (D-14). The unit lists it in
+	// RestartPreventExitStatus=: systemd does not start it again.
+	exitUnconfined = 3
 	programName    = "portal-blue"
 	maxDialAddress = 64
 	// relayPort is the gateway's port of its CONNECT relay ("Proposed for
@@ -387,15 +391,19 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	if err != nil {
 		return fail(stderr, message(err, "the machine cannot start from this state directory"))
 	}
-	logger.Info("service started")
 	// Run keeps connecting to red until ctx ends, whether red can be
 	// reached at the start or not, and whenever the tunnel ends; it returns
 	// an error only if it cannot run at all.
 	if err := b.Run(ctx); err != nil {
-		if errors.Is(err, blue.ErrUnconfined) && alarm != nil {
-			// Nothing was started, so blue's own alarm queue never was: the
-			// one line goes to the program from here.
-			alarm(ctx, alarmUnconfined)
+		if errors.Is(err, blue.ErrUnconfined) {
+			if alarm != nil {
+				// Nothing was started, so blue's own alarm queue never was:
+				// the one line goes to the program from here. The unit does
+				// not start it again (exitUnconfined), so it is raised once.
+				alarm(ctx, alarmUnconfined)
+			}
+			fail(stderr, message(err, "the machine could not run"))
+			return exitUnconfined
 		}
 		return fail(stderr, message(err, "the machine could not run"))
 	}
