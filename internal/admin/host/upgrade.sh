@@ -38,6 +38,13 @@
 #   19 anything else
 # Only after 18 and 20 has anything changed: the services were restarted.
 
+# A session that drops must not stop this script between putting the new
+# files in their places and putting the old ones back. Standard output and
+# standard error are the session: once it is gone, a write to them fails
+# instead of ending the script with SIGPIPE, and a hang-up is ignored. The
+# message written before the old files are put back may fail.
+trap '' PIPE HUP
+
 # Whatever happens, a new binary or file not yet in its place is removed,
 # and so is the directory the units were verified in.
 vdir=
@@ -211,7 +218,7 @@ main() {
 		printf 'old-sha256 %s\ntunnel-key %s\ndown-ms %s\n' "$old" "$key" $(((end - start) / 1000000)) >&3
 		return 0
 	fi
-	echo "portal-red upgrade: the new portal-red did not answer; putting the old one and the old files back" >&2
+	echo "portal-red upgrade: the new portal-red did not answer; putting the old one and the old files back" >&2 || :
 	mv -f /usr/local/bin/portal-red.old /usr/local/bin/portal-red
 	for w in $staged; do
 		place=$(path_of "$w")

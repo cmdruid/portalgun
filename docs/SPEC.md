@@ -1823,7 +1823,10 @@ files changed, and `portal-red` restarts and must answer through the
 locked account's `status` within 30 seconds. If it does not, the old
 binary and the old files are put back, the services restart, and the
 status is 18 (the old one answers) or 20 (it does not either: the
-gateway is down). It prints a line for each file replaced
+gateway is down). The script ignores SIGPIPE and SIGHUP (`trap '' PIPE
+HUP`) and its message before putting the old files back may fail, so a
+session that drops cannot stop it between putting the new files in place
+and putting the old ones back. It prints a line for each file replaced
 (`replaced with this version's: service`, `firewall-service` or
 `firewall-rules`), the old and new binaries' SHA-256, and how long the
 restart took (down at most that long); and it refuses, after the new

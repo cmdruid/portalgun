@@ -33,7 +33,9 @@ import (
 // Files the test may leave in the directory: corrupt (the copy arrives with
 // a byte more), sudo-fails (sudo would ask for a password), down (no restart
 // of the service works), verify-fails (systemd-analyze verify finds a fault),
-// nft-fails (nft -c finds one). Each session is listed in sessions, its
+// nft-fails (nft -c finds one), hangup (the root session's standard error
+// is a pipe nobody reads, as when the session dropped; the exit status
+// still reaches portalgun). Each session is listed in sessions, its
 // arguments kept in <kind>.args, the root script as run in root.sh, the path
 // the copy made in temp, and each file verified, as it was then, in verified.
 const fakeUpgradeSSH = `#!/bin/sh
@@ -86,6 +88,13 @@ root)
 	export PATH
 	set -f
 	set -- ${last#sudo -n }
+	if [ -f "$W/hangup" ]; then
+		# The session dropped: the script's standard error is a pipe
+		# nobody reads any more.
+		exec 4>&1
+		{ "$@" <"$W/root.sh" 2>&1 1>&4 4>&-; echo $? >"$W/status"; } | :
+		exit "$(cat "$W/status")"
+	fi
 	exec "$@" <"$W/root.sh"
 	;;
 esac
@@ -521,6 +530,32 @@ func TestRedUpgradeRestartFails(t *testing.T) {
 				t.Fatal("a failed upgrade reported the new binary or files as in place")
 			}
 		})
+	}
+}
+
+// Proves SPEC §9: a session that drops while the new portal-red is tried does not stop the upgrade script before it puts the old one back: with its standard error a pipe nobody reads, the old portal-red and the old units are put back all the same, restarted, and answer.
+func TestRedUpgradeSurvivesDroppedSession(t *testing.T) {
+	u := newUpgradeFixture(t, "SILENT")
+	u.up.write(u.up.path(hostUnitPath), "# an older version\n", 0o644)
+	u.up.set("hangup", "")
+	before := u.up.files()
+	r := u.upgrade()
+	if r.code != 1 || !strings.Contains(r.err, "the old one is back in its place, with the units and firewall rules it ran with, and answers") {
+		t.Fatalf("exit %d: %q", r.code, r.err)
+	}
+	sameFiles(t, before, u.up.files())
+	if u.up.get("running") != string(u.old) {
+		t.Fatal("the service does not run the old binary")
+	}
+	if got := u.up.get("status"); got != "18\n" {
+		t.Fatalf("the script's status %q, want 18", got)
+	}
+}
+
+// Proves SPEC §9: the upgrade script ignores SIGPIPE and SIGHUP, so that a dropped session cannot end it between putting the new files in place and putting the old ones back.
+func TestUpgradeScriptIgnoresHangup(t *testing.T) {
+	if !strings.Contains(upgradeScript, "\ntrap '' PIPE HUP\n") {
+		t.Fatal("the upgrade script does not ignore SIGPIPE and SIGHUP")
 	}
 }
 
