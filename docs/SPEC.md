@@ -1539,11 +1539,19 @@ once with `EPERM`. Then:
   logs "the unit does not confine the network; nothing was started",
   prints "portal-blue: the unit does not confine the network; nothing was
   started; only a machine set up with --allow-unconfined runs on such a
-  host", raises the alarm `unconfined` to its alarm program, and exits 1;
-- a machine set up with `--allow-unconfined` runs, logs once "the unit
-  does not confine the network; running because this machine was set up
-  with --allow-unconfined", and every report says
-  `"network":"unconfined"`.
+  host", raises the alarm `unconfined` to its alarm program, and exits 3,
+  a status of its own that the unit lists in `RestartPreventExitStatus=`
+  (§15), so that the refusal is logged and alarmed once and not every
+  two seconds;
+- a machine set up with `--allow-unconfined` runs, logs once "network
+  confinement: not confined; running because the machine was set up with
+  --allow-unconfined", and every report says `"network":"unconfined"`.
+
+Whichever way it goes, the test's outcome is the one line of its kind
+the log holds, and it comes before "service started", which is logged
+only when `run` will serve: on a confined unit, "network confinement:
+confined (start-up test)". The exit statuses of `run` are 0 (stopped on
+a signal), 1 (refused or failed), 2 (usage) and 3 (this refusal).
 
 What the test proves, and what not: that the unit's address filter
 refuses an address it was never told of, at blue's start, for IPv4 and,
@@ -1793,10 +1801,27 @@ prints what would run on the host; `--by-hand` prints the `portal-red
 init` command to run there, and `--prepared <tunnel key>` then records
 the gateway with the key it printed.
 
-**`gateway upgrade`** replaces the `portal-red` binary and nothing else.
-It refuses a host `gateway add` did not prepare, and one whose units or
-firewall rules are not this version's; it puts the old binary back if the
-new one cannot read the state or does not answer within 30 seconds.
+**`gateway upgrade`** replaces the `portal-red` binary and, where they
+differ from the host's, this version's `portal-red.service`,
+`portal-red-firewall.service` and `/etc/portal-red/firewall.nft`, and
+changes nothing else (`internal/admin/host/upgrade.sh`). It refuses a
+host `gateway add` did not prepare (exit 16). Each file that differs is
+written beside its place, and the set as it would be is verified
+(`systemd-analyze verify` of the two units, `nft -c` of the rules) before
+anything takes its place; a set that does not pass is refused, with
+nothing changed (exit 14). The new binary must read the gateway's state
+as it is (exit 21, nothing changed). Then the files and the binary take
+their places, systemd reloads, the firewall's service restarts if its
+files changed, and `portal-red` restarts and must answer through the
+locked account's `status` within 30 seconds. If it does not, the old
+binary and the old files are put back, the services restart, and the
+status is 18 (the old one answers) or 20 (it does not either: the
+gateway is down). It prints a line for each file replaced
+(`replaced with this version's: service`, `firewall-service` or
+`firewall-rules`), the old and new binaries' SHA-256, and how long the
+restart took (down at most that long); and it refuses, after the new
+binary is in place, a gateway state whose tunnel key is not the one
+the registry records. The machines reconnect by themselves.
 
 **`gateway show`** prints the invite, alone. **`gateway list`** prints
 `<name>\t<zone>\t<destination>\t<current|pending>\t<last push>`.
@@ -1830,12 +1855,9 @@ machine with its two choices, pushes, and prints `machine <m> added to
 gateway <g>: ` and the choices in words: "its portals lead to sockets
 only (set up without --allow-ports)" or "its portals may lead to ports
 (set up with --allow-ports)", then "; it was set up to run only where
-its unit confines the network (set up without --allow-unconfined), which
-this version of portal-blue does not test" or "; it runs where its unit
-does not confine the network (set up with --allow-unconfined)". (The
-words "which this version of portal-blue does not test" are stage (ii)'s:
-blue now tests it at each start, §8, and they are to change in the
-admin.) **`machine list`** prints
+its unit confines the network (set up without --allow-unconfined)" or "; it
+runs where its unit does not confine the network (set up with
+--allow-unconfined)": blue tests it at each start (§8). **`machine list`** prints
 `<name>\t<gateway>\t<machine key>\t<authority>\t<account>\t` then
 `sockets-only` or `ports`, then `\tunconfined` when it was set up with
 `--allow-unconfined`, then `\twildcard <authority> <account>` when it has
@@ -2090,7 +2112,7 @@ machine <m>: certificate <name>[ (wildcard)]: expires <time|never>, last attempt
 machine <m>: serves <name>: <open|restricted>, socket <path>, path <word>[, last connection <word>]
 machine <m>: serves <name>: <open|restricted>, port <n>, reachable by any local account[, last connection <word>]
 machine <m>: <its two choices, as machine add prints them>
-machine <m>: <its report says its unit does not confine the network | network confinement not measured: this version of portal-blue does not test its network confinement>
+machine <m>: <its report says its unit does not confine the network | its start-up test found that its unit confines the network>
 machine <m>: <portal>: keys <k>, links <l>, sessions <s|?>
 machine <m>: links first listed before grant serial <n> are refused: its record of links was lost
 ```
@@ -2100,9 +2122,8 @@ A wildcard portal is served as `serves *.<label>.<zone>: open, socket
 report, followed by the finding of `check` (below) when the report and
 the registry disagree. A report with no network field is from a blue
 that found its unit confining the network at its start (§8, "The
-confined machine"); the line printed for it is still stage (ii)'s,
-"network confinement not measured: …", which no longer holds and is to
-change in the admin. Also printed: a line about ports when a restricted
+confined machine"); the line printed for it is "its start-up test found
+that its unit confines the network". Also printed: a line about ports when a restricted
 portal is on one, and lines
 when the gateway relayed what is not the machine's report, a report older
 than one seen, or one dated ahead. Words come from §6's fixed list;
@@ -2247,7 +2268,8 @@ the start-up self-test (§8, "The confined machine"): on a host whose unit
 does not confine the network, a machine set up without
 `--allow-unconfined` prints "portal-blue: the unit does not confine the
 network; nothing was started; only a machine set up with
---allow-unconfined runs on such a host" and exits 1. It logs to standard
+--allow-unconfined runs on such a host" and exits 3 (its own status; the
+unit does not start it again, §15). It logs to standard
 error and prints nothing to standard output; it stops cleanly on
 `SIGINT` or `SIGTERM`. Blue's unit gives `--dial` from `gateway.conf`
 (§15).
@@ -2905,7 +2927,9 @@ judged before the rule on credentials.
 **The relay** (`internal/red/limits.go`). A relay keeps its port-80
 connection's place, in all and for its source, for its whole life;
 relays are counted apart from browsers' connections and never touch the
-tunnel.
+tunnel. So from one source address at most 10 relays are open at once
+(port 80's `defaultRedirectMaxPerSource`), as well as the machine's 4,
+and 64 in all.
 
 | Limit | Value | Constant |
 |---|---|---|
@@ -2920,7 +2944,11 @@ tunnel.
 
 An order through the certificate library is a few dozen HTTPS requests
 of a few kB each, on one or two connections the library keeps alive; a
-credential is reused for three minutes (§5). Measured against the test
+credential is reused for up to three minutes (§5, `relayReuse`), so a new
+minute does not by itself open a new connection. A machine with the most
+certificates, 41 due at once, stays under the hour's 64 relays and none
+is refused (`TestRelayManyCertificatesEndToEnd` asserts fewer than 64 and
+no refusal; it does not assert the number it measures). Measured against the test
 authority (`TestRelayBurstWithinLimits`): eight names ordered at once
 took one relay connection, one open at a time. There is no per-machine
 pace of credential checks, which would let anyone who knows a machine's
@@ -3054,7 +3082,8 @@ time, and `check` finds a report more than two minutes ahead.
 tunnel key and the SSH key; the old tunnel key dies with its statement.
 Replacing a machine's keys is pairing again, which also changes its
 certificate account and so the CAA record of every name it holds.
-`gateway upgrade` replaces only the binary and keeps every key.
+`gateway upgrade` replaces the binary and, where they differ, this
+version's units and firewall files, and keeps every key.
 
 ## 13. Testing
 
@@ -3266,7 +3295,7 @@ the one unit a machine runs under, and it is the confined one (§8, "The
 confined machine"). Its directive groups: the account `portal-blue`,
 with `StateDirectory=` mode 0700 and `UMask=0077`; `ExecStart=` with
 `--dial ${PORTAL_BLUE_DIAL}`, `AssertPathExists=` on `gateway.conf`,
-`Restart=always`, `RestartSec=2` and `RestartPreventExitStatus=2`; the
+`Restart=always`, `RestartSec=2` and `RestartPreventExitStatus=2 3` (a usage error, and the refusal of an unconfined host); the
 network (`IPAddressDeny=any`, and `SocketBindDeny=any`, carried and not
 relied on); resources
 (`MemoryMax=1G`, `TasksMax=256`, `LimitNOFILE=8192`); no privilege
