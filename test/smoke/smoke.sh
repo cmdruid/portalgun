@@ -87,6 +87,19 @@ CGO_ENABLED=0 go build -trimpath -o "$BIN/portal-red" ./cmd/portal-red
 CGO_ENABLED=0 go build -trimpath -o "$BIN/portal-blue" ./cmd/portal-blue
 go build -o "$BIN/standin" ./test/smoke/standin
 ok "built portalgun, portal-red and portal-blue without cgo"
+# The same three programs with the test hooks set that no flag, file or
+# environment variable of the real ones reaches (test/programs): the
+# admin's table of known authorities holds localhost, red's relay may
+# reach the test authority on loopback and on its port, and blue's
+# start-up self-test sends nothing and says what PORTALGUN_TEST_PROBE
+# says. They run where a hook is needed: portalgun, portal-red run and
+# portal-blue run.
+TBIN=$WORK/test-bin
+mkdir -p "$TBIN"
+for p in portalgun portal-red portal-blue; do
+	CGO_ENABLED=0 go build -trimpath -o "$TBIN/$p" "./test/programs/$p"
+done
+ok "built the test programs"
 
 # ======================================================================
 # STAND-IN: what loopback lacks. Real machines replace this whole block
@@ -122,6 +135,13 @@ done
 . "$WORK/standin-dir/ready.env"
 RECORDS=$WORK/standin-dir/caa-records
 : >"$RECORDS"
+# The machines reach the test authority by a name its certificate holds,
+# through the gateway's relay on port 80 (phase P, D-12): the relay takes a
+# name, never an address. Red's port 80 is on loopback.
+AUTHORITY_PORT=${AUTHORITY_URL##*:}
+AUTHORITY_PORT=${AUTHORITY_PORT%%/*}
+HTTP_PORT=$(freeport)
+export PORTALGUN_TEST_AUTHORITY_PORT=$AUTHORITY_PORT PORTALGUN_TEST_RELAY_PORT=$HTTP_PORT PORTALGUN_TEST_PROBE=confined
 
 # portalgun clears the environment of its ssh program except PATH, so the
 # stand-in for ssh has its paths written in. It ignores every option and
@@ -191,10 +211,11 @@ background sites.log python3 -I "$WORK/sites.py" "$SITES_PORT"
 SSH_PROGRAM=$WORK/fake-ssh
 RESOLVER=$DOH_URL
 RESOLVER_ROOTS=$DOH_ROOT
-AUTHORITY=$AUTHORITY_URL
+AUTHORITY=https://localhost:$AUTHORITY_PORT/dir
 AUTHORITY_ROOTS=$AUTHORITY_API_ROOT
 RED_SSH_DESTINATION=push@public.example.test
 RED_LISTEN=127.0.0.1:$TLS_PORT # where red listens, and where blue dials
+RED_HTTP=127.0.0.1:$HTTP_PORT  # red's port 80, where its relay is
 publish_caa() { printf '%s %s\n' "$NAME" "$1" >>"$RECORDS"; } # "publishing" the record
 # curl at the public name: a request reaches red on its own TLS port.
 fetch() {
@@ -207,7 +228,7 @@ fetch() {
 # ======================================================================
 
 portalgun() {
-	"$BIN/portalgun" --dir "$WORK/admin" --ssh "$SSH_PROGRAM" \
+	"$TBIN/portalgun" --dir "$WORK/admin" --ssh "$SSH_PROGRAM" \
 		--resolver "$RESOLVER" --resolver-roots "$RESOLVER_ROOTS" "$@"
 }
 
@@ -223,7 +244,7 @@ TUNNEL_KEY=$("$BIN/portal-red" init --zone "$ZONE" --admin-key "$ADMIN_KEY" --st
 ok "portal-red init printed the tunnel key"
 
 step "portal-red run"
-background red.log "$BIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN" --listen-http "" \
+background red.log "$TBIN/portal-red" run --state "$WORK/red-state" --spool "$SPOOL" --listen "$RED_LISTEN" --listen-http "$RED_HTTP" \
 	--listen-dns "127.0.0.1:$DNS_PORT"
 ok "portal-red is running"
 
@@ -262,8 +283,13 @@ printf '%s\n' "$PAIR" | portalgun machine add private --gateway red1 >/dev/null
 ok "portalgun machine add took the pairing string on standard input"
 
 step "portal-blue run"
-background blue.log "$BIN/portal-blue" run --state "$WORK/blue-state" --dial "$RED_LISTEN"
-ok "portal-blue is running"
+# run takes the gateway by its address alone (phase P, D-11): without --dial
+# it is a usage error.
+rc=0
+"$BIN/portal-blue" run --state "$WORK/blue-state" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ]
+background blue.log "$TBIN/portal-blue" run --state "$WORK/blue-state" --dial "$RED_LISTEN"
+ok "portal-blue run needs --dial, and is running with --dial $RED_LISTEN"
 
 step "open"
 out=$(portalgun open private "$SERVICE_PORT" --open --name smoke)
@@ -293,6 +319,20 @@ for _ in $(seq 1 60); do
 done
 [ "$served" = yes ]
 ok "https://$NAME/$KNOWN returned the service's file"
+
+step "the certificate came through the gateway's relay"
+# Red logs each relay it carried, when it ends, with the machine and the
+# authority's host; the relay's connections end within its idle time.
+relayed=no
+for _ in $(seq 1 90); do
+	if grep -q 'msg="port 80: relay ended" portal=private host=localhost ' "$WORK/red.log"; then
+		relayed=yes
+		break
+	fi
+	sleep 1
+done
+[ "$relayed" = yes ]
+ok "red's log shows the machine's relay to the authority through port 80"
 
 step "status shows what the machine serves"
 # Blue's report with its grant arrives within some seconds.
@@ -561,6 +601,32 @@ out=$(portalgun open jail 8080 --open --name jailed 2>&1) || rc=$?
 [ "$rc" -eq 1 ]
 [ "$out" = "portalgun: refused: this machine takes sockets only; it was set up without --allow-ports" ]
 ok "machine list shows ports and sockets-only; open to a port on a machine that takes sockets only is refused"
+
+step "a machine on a host that does not confine the network"
+# jail was set up without --allow-unconfined: its start-up self-test finds
+# the network not confined, and run refuses, having started nothing.
+rc=0
+PORTALGUN_TEST_PROBE=unconfined "$TBIN/portal-blue" run --state "$WORK/jail-state" --dial "$RED_LISTEN" \
+	>"$WORK/unconfined.out" 2>&1 || rc=$?
+[ "$rc" -eq 1 ]
+grep -qxF "portal-blue: the unit does not confine the network; nothing was started; only a machine set up with --allow-unconfined runs on such a host" "$WORK/unconfined.out"
+# Nothing listens or connects: the refusal comes before the tunnel is dialled.
+# loose is set up with --allow-unconfined: it runs there, and says so.
+LOOSE_PAIR=$("$BIN/portal-blue" setup "$INVITE" --agree-tos --allow-unconfined --state "$WORK/loose-state" \
+	--authority "$AUTHORITY" --authority-roots "$AUTHORITY_ROOTS")
+printf '%s\n' "$LOOSE_PAIR" | portalgun machine add loose --gateway red1 >/dev/null
+portalgun machine list | grep -q "^loose	.*	sockets-only	unconfined\$"
+background loose.log env PORTALGUN_TEST_PROBE=unconfined "$TBIN/portal-blue" run --state "$WORK/loose-state" --dial "$RED_LISTEN"
+shown=no
+for _ in $(seq 1 60); do
+	if portalgun status | grep -qxF "machine loose: its report says its unit does not confine the network"; then
+		shown=yes
+		break
+	fi
+	sleep 1
+done
+[ "$shown" = yes ] || { portalgun status >&2; false; }
+ok "on an unconfined host run refuses with its sentence unless set up with --allow-unconfined; then it runs and status says so"
 
 step "a wildcard portal"
 out=$(portalgun open private "$SITES_PORT" --open --wildcard sites)

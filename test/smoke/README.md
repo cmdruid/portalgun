@@ -15,3 +15,12 @@ the test certificate authority and its DNS, a DNS-over-HTTPS resolver with a "pu
 file, a fake `ssh` that runs `portal-red receive`, and a local web service on loopback.
 Later steps replace them with real SSH and the locked account, a public resolver, the
 authority's staging service, and real browsers; the operator's commands do not change.
+
+Test programs: `portalgun`, `portal-red run` and `portal-blue run` are run as the test variants
+built from `test/programs/`, the same mains with the hooks no real program can be given: the
+admin's table of known authorities holds `localhost`, red's relay may reach the authority on
+loopback and its port, and blue's start-up self-test sends nothing (`PORTALGUN_TEST_PROBE`). The
+certificates come through red's relay on its port 80, which the script checks in red's log.
+
+`real-confined.sh <gateway address>`, as root on a real private machine, checks read-only that
+the installed portal-blue runs confined, one PASS or FAIL line each.
