@@ -298,10 +298,12 @@ carries: whether its portals lead to sockets only (the default) or may lead
 to ports
 .RB ( "portal\-blue setup \-\-allow\-ports" ),
 and whether it was set up to run only where its unit confines the network
-(the default), which this version of
-.B portal\-blue
-does not test, or also where it does not
+(the default), or also where it does not
 .RB ( "\-\-allow\-unconfined" ).
+.B portal\-blue
+tests at start\-up whether its unit confines the network, and refuses to
+run where it does not unless it was set up with
+.BR \-\-allow\-unconfined .
 .TP
 .B machine rm \fImachine
 Removes the machine and its portals.
@@ -1308,10 +1310,11 @@ a wildcard portal as
 the machine's two choices at set\-up as the registry holds them (sockets only
 or ports, and whether it was set up to run only where its unit confines the
 network), and, with a report, whether the report says its unit does not
-confine the network or, as every report of this version without
+confine the network or, as every report of a machine set up without
 .B \-\-allow\-unconfined
-does, that its network confinement was not measured, with a
-line that says so plainly when the registry and the report disagree;
+does, that its start\-up test found that its unit confines the network,
+with a line that says so plainly when the registry and the report
+disagree;
 how many keys, links and sessions each portal has.
 The gateway's own words are marked as its word.
 It exits with status 1 if a gateway cannot be read back.

@@ -348,7 +348,9 @@ func servedName(v grant.Served) string {
 
 // printChoices prints machine b's two choices as the registry holds them
 // (D-1, D-2), and, with a report, what the report says of the network
-// (D-14), and plainly when the two disagree (networkFinding).
+// (D-14): that its unit does not confine the network, or, with no network
+// field, that its start-up test found that it does; and plainly when the
+// registry and the report disagree (networkFinding).
 func (r *runner) printChoices(b registry.Blue, rep *grant.Report) {
 	r.say("machine %s: %s", b.Name, choicesOf(b))
 	if rep == nil {
@@ -357,7 +359,7 @@ func (r *runner) printChoices(b registry.Blue, rep *grant.Report) {
 	if rep.Network == grant.NetworkUnconfined {
 		r.say("machine %s: its report says its unit does not confine the network", b.Name)
 	} else {
-		r.say("machine %s: %s", b.Name, msgNetworkNotMeasured)
+		r.say("machine %s: %s", b.Name, msgNetworkConfinedAtStart)
 	}
 	if f := networkFinding(b.Pair.HostConfines, rep); f != "" {
 		r.say("machine %s: %s", b.Name, f)
@@ -371,10 +373,11 @@ const (
 		"a compromised blue there reaches whatever the host's network reaches"
 	msgNetworkUnconfined = "its report says its unit does not confine the network, as it was set up to allow (--allow-unconfined); set it up again, without that flag, on a host that confines it"
 	msgNetworkConfined   = "the registry and its report disagree: it was set up with --allow-unconfined, and its report does not say so; set it up again without that flag"
-	// msgNetworkNotMeasured is what a report with no network field says
-	// (finding 3 of the stage (ii) review): nothing yet measures the
-	// network, and no unit confines it until stage (iii) (§14).
-	msgNetworkNotMeasured = "network confinement not measured: this version of portal-blue does not test its network confinement"
+	// msgNetworkConfinedAtStart is what a report with no network field
+	// says: portal-blue tests at start-up whether its unit confines the
+	// network, and refuses to run where it does not unless it was set up
+	// with --allow-unconfined, whose reports say so.
+	msgNetworkConfinedAtStart = "its start-up test found that its unit confines the network"
 )
 
 // networkFinding judges what machine's newest report says of its network
@@ -382,8 +385,8 @@ const (
 // unit does not confine the network is a finding until the machine is set
 // up again, worded by whether the registry agrees; a machine set up with
 // --allow-unconfined whose report does not say so is one too, as the two
-// disagree. A report with no network field says nothing measured, not that
-// the unit confines the network. No report, nothing. It returns the fixed
+// disagree. A report with no network field says the machine's start-up test
+// found that its unit confines the network. No report, nothing. It returns the fixed
 // text, or "". It is pure.
 func networkFinding(hostConfines bool, rep *grant.Report) string {
 	switch {

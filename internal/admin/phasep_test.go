@@ -307,7 +307,7 @@ func TestSocketsOnlyMachine(t *testing.T) {
 	f.initRed(nil)
 	text, _ := f.pairStringWith(false, true)
 	r := f.mustMachineAdd(0, "b1", text)
-	if !strings.HasPrefix(r.out, "machine b1 added to gateway r1: its portals lead to sockets only (set up without --allow-ports); it was set up to run only where its unit confines the network (set up without --allow-unconfined), which this version of portal-blue does not test\n") {
+	if !strings.HasPrefix(r.out, "machine b1 added to gateway r1: its portals lead to sockets only (set up without --allow-ports); it was set up to run only where its unit confines the network (set up without --allow-unconfined)\n") {
 		t.Fatalf("%q", r.out)
 	}
 	const refusal = "portalgun: refused: this machine takes sockets only; it was set up without --allow-ports\n"
@@ -448,7 +448,7 @@ func TestMachineAddFromStandardInput(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase P"): a report that says the unit does not confine the network is a finding, worded by whether the registry agrees; a machine set up with --allow-unconfined whose report does not say so is one too, as the two disagree (D-14, D-6).
 func TestNetworkFinding(t *testing.T) {
-	unmeasured := &grant.Report{}
+	confinedAtStart := &grant.Report{}
 	unconfined := &grant.Report{Network: grant.NetworkUnconfined}
 	for _, c := range []struct {
 		hostConfines bool
@@ -457,10 +457,10 @@ func TestNetworkFinding(t *testing.T) {
 	}{
 		{true, nil, ""},
 		{false, nil, ""},
-		{true, unmeasured, ""},
+		{true, confinedAtStart, ""},
 		{true, unconfined, msgNetworkDisagrees},
 		{false, unconfined, msgNetworkUnconfined},
-		{false, unmeasured, msgNetworkConfined},
+		{false, confinedAtStart, msgNetworkConfined},
 	} {
 		if got := networkFinding(c.hostConfines, c.rep); got != c.want {
 			t.Errorf("%v %+v: %q", c.hostConfines, c.rep, got)
@@ -473,8 +473,8 @@ func TestStatusAndCheckOfTheNetwork(t *testing.T) {
 	w := newWorld(t)
 	w.res.caa[testZone] = []CAARecord{{Tag: "issue", Value: ";"}}
 	r := w.run("status")
-	if !strings.Contains(r.out, "machine b1: its portals may lead to ports (set up with --allow-ports); it was set up to run only where its unit confines the network (set up without --allow-unconfined), which this version of portal-blue does not test\n"+
-		"machine b1: "+msgNetworkNotMeasured+"\n") {
+	if !strings.Contains(r.out, "machine b1: its portals may lead to ports (set up with --allow-ports); it was set up to run only where its unit confines the network (set up without --allow-unconfined)\n"+
+		"machine b1: "+msgNetworkConfinedAtStart+"\n") {
 		t.Fatalf("%s", r.out)
 	}
 	w.wantCheck()
