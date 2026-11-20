@@ -125,6 +125,17 @@ func (w *cmdWorld) must(want int, args ...string) string {
 // --allow-ports if allowPorts, and returns the pairing string it printed.
 func (w *cmdWorld) setUp(machine string, allowPorts bool) string {
 	w.t.Helper()
+	var flags []string
+	if allowPorts {
+		flags = append(flags, "--allow-ports")
+	}
+	return w.setUpWith(machine, flags...)
+}
+
+// setUpWith runs `portal-blue setup` for a machine's state directory with
+// the flags given, and returns the pairing string it printed.
+func (w *cmdWorld) setUpWith(machine string, flags ...string) string {
+	w.t.Helper()
 	root, err := testutil.RepoRoot()
 	if err != nil {
 		w.t.Fatal(err)
@@ -132,9 +143,7 @@ func (w *cmdWorld) setUp(machine string, allowPorts bool) string {
 	args := []string{"setup", w.invite, "--agree-tos", "--state", w.blueState(machine),
 		"--authority", frontURL(),
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")}
-	if allowPorts {
-		args = append(args, "--allow-ports")
-	}
+	args = append(args, flags...)
 	var out, errs bytes.Buffer
 	code := 0
 	w.hooks.setUp(func() { code = bluecmd.MainContext(w.ctx, args, strings.NewReader(""), &out, &errs) })
@@ -150,10 +159,25 @@ func (w *cmdWorld) blueState(machine string) string { return filepath.Join(w.tmp
 // with the pairing string pair on standard input, and runs its blue.
 func (w *cmdWorld) addMachine(machine, pair string) string {
 	w.t.Helper()
+	out := w.register(machine, pair)
+	w.runMachine(machine)
+	return out
+}
+
+// register adds a machine under the name machine, with the pairing string
+// pair on standard input, and does not run it.
+func (w *cmdWorld) register(machine, pair string) string {
+	w.t.Helper()
 	code, out := w.run(pair+"\n", "machine", "add", machine, "--gateway", "edge")
 	if code != 0 {
 		w.t.Fatalf("portalgun machine add %s: exit %d:\n%s", machine, code, out)
 	}
+	return out
+}
+
+// runMachine runs a registered machine's blue until the test ends.
+func (w *cmdWorld) runMachine(machine string) {
+	w.t.Helper()
 	log := &syncBuffer{}
 	w.mu.Lock()
 	w.logs[machine] = log
@@ -163,7 +187,6 @@ func (w *cmdWorld) addMachine(machine, pair string) string {
 		bluecmd.MainOptions(w.ctx, opts, []string{"run", "--state", w.blueState(machine), "--dial", redAddr()},
 			strings.NewReader(""), io.Discard, log)
 	})
-	return out
 }
 
 // openName opens a named portal with `open --name`, publishes the CAA record

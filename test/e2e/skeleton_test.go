@@ -186,9 +186,12 @@ func mustName(t *testing.T, s string) names.Name {
 
 // worldOptions are what a test may change about a world before it starts.
 type worldOptions struct {
-	handler http.Handler
-	red     func(*red.Config)
-	blue    func(*blue.Config)
+	// relayOff starts red with port 80 refusing every relay
+	// (relayHooks.refuseRelay).
+	relayOff bool
+	handler  http.Handler
+	red      func(*red.Config)
+	blue     func(*blue.Config)
 }
 
 type worldOption func(*worldOptions)
@@ -214,6 +217,7 @@ func startWorld(t *testing.T, name string, opts ...worldOption) *world {
 		f(&o)
 	}
 	w := &world{t: t, name: name, blueCfg: o.blue, seen: make(chan *http.Request, 16), clock: testutil.NewRunningClock(), hooks: newRelayHooks(t)}
+	w.hooks.off = o.relayOff
 
 	if o.handler != nil {
 		// The service records each request before the test's handler answers it.

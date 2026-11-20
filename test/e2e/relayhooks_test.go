@@ -8,6 +8,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cmdruid/portalgun/internal/blue"
 	"github.com/cmdruid/portalgun/internal/bluecmd"
@@ -58,6 +59,10 @@ type relayHooks struct {
 	mu     sync.Mutex
 	noCert bool
 	dialed []string // what a machine dialled other than its gateway
+	// off makes serveRed answer port 80 with refuseRelay in place of red's
+	// relay; attempts are the times of the connections refused so.
+	off      bool
+	attempts []time.Time
 }
 
 // newRelayHooks makes a world's hooks, with red's port 80 on a free
@@ -150,6 +155,19 @@ func (h *relayHooks) setUp(fn func()) { front.Direct(fn) }
 // both have ended.
 func (h *relayHooks) serveRed(ctx context.Context, r *red.Red, ln net.Listener) chan error {
 	h.t.Helper()
+	h.mu.Lock()
+	off := h.off
+	h.mu.Unlock()
+	if off {
+		stop := h.refuseRelay()
+		done := make(chan error, 1)
+		go func() {
+			err := r.Serve(ctx, ln)
+			stop()
+			done <- err
+		}()
+		return done
+	}
 	httpLn, err := net.Listen("tcp", h.httpAddr)
 	if err != nil {
 		h.t.Fatal(err)
@@ -166,6 +184,47 @@ func (h *relayHooks) serveRed(ctx context.Context, r *red.Red, ln net.Listener) 
 		done <- err
 	}()
 	return done
+}
+
+// refuseRelay listens on the world's port 80 and closes every connection
+// at once, recording when it came: a relay that carries nothing. It
+// returns the function that stops it.
+func (h *relayHooks) refuseRelay() (stop func()) {
+	h.t.Helper()
+	ln, err := net.Listen("tcp", h.httpAddr)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			h.mu.Lock()
+			h.attempts = append(h.attempts, time.Now())
+			h.mu.Unlock()
+			_ = c.Close()
+		}
+	}()
+	return func() { _ = ln.Close(); <-done }
+}
+
+// attemptGroups returns the start of each group of refused connections,
+// a group being those less than gap after the one before: one attempt of
+// the certificate library sends a few requests at once.
+func (h *relayHooks) attemptGroups(gap time.Duration) []time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []time.Time
+	for i, at := range h.attempts {
+		if i == 0 || at.Sub(h.attempts[i-1]) >= gap {
+			out = append(out, at)
+		}
+	}
+	return out
 }
 
 // blueConfig adds to cfg what a machine made with blue.New needs to reach
