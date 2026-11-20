@@ -236,7 +236,7 @@ func (r *runner) signPush(redName string, takeOver bool) pushResult {
 	serial := grant.NextSerial(sg.LastSerial, now)
 	plans := make([]grantPlan, len(blues))
 	for i, b := range blues {
-		p, why := planGrant(b, actives[i], creds[i], tunnel, serial, now, expires)
+		p, why := planGrantKnown(b, actives[i], creds[i], tunnel, serial, now, expires, r.knownAuthority())
 		if why != "" {
 			return fail(r.fail(why))
 		}
@@ -423,11 +423,11 @@ func grantEntries(act []registry.Name, issuer string) (entries []grant.Entry, wi
 // registry holds for it, its first account's and, after `machine
 // issuer-account`, its second's; each lower case, without a port, and only
 // when it is a host of the build's table of known authorities
-// (registry.KnownAuthorityHost): the machine's pairing string supplies its
+// (known: registry.KnownAuthorityHost in every program): the machine's pairing string supplies its
 // account addresses, and must not choose what the relay of stage (iii)
 // dials (stage (ii) review, finding 8). Strictly ascending, one for each
 // host, so at most grant.MaxAuthorities. It is pure.
-func grantAuthorities(b registry.Blue) []string {
+func grantAuthorities(b registry.Blue, known func(string) bool) []string {
 	accounts := []string{b.Pair.Account}
 	if b.OwnAuthority() {
 		accounts = append(accounts, b.WildcardAccount)
@@ -446,7 +446,7 @@ func grantAuthorities(b registry.Blue) []string {
 		if _, err := netip.ParseAddr(host); err == nil {
 			continue
 		}
-		if !registry.KnownAuthorityHost(host) {
+		if !known(host) {
 			continue
 		}
 		out = append(out, host)

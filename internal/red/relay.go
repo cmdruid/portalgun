@@ -166,6 +166,9 @@ type RelayTest struct {
 	// Port, if not zero, is the one port a target may name and red dials,
 	// instead of 443.
 	Port uint16
+	// Ports are further ports a target may name, each dialled as named: a
+	// second test authority on a port of its own.
+	Ports []uint16
 	// Idle, Life and MaxBytes, if not zero, replace relayIdle, relayLife and
 	// relayMaxBytes.
 	Idle, Life time.Duration
@@ -175,6 +178,7 @@ type RelayTest struct {
 // relayRun is the limits one relay runs under.
 type relayRun struct {
 	port       uint16
+	more       []uint16 // RelayTest.Ports
 	idle, life time.Duration
 	maxBytes   int64
 	admit      func(netip.Addr) bool
@@ -198,6 +202,23 @@ func relayRunOf(t *RelayTest) relayRun {
 		run.maxBytes = t.MaxBytes
 	}
 	run.admit = t.Admit
+	run.more = t.Ports
+	return run
+}
+
+// forTarget is run with the port target names, when that is one of a test
+// world's further ports (RelayTest.Ports); otherwise run as it is.
+func (run relayRun) forTarget(target string) relayRun {
+	i := strings.LastIndexByte(target, ':')
+	if i < 0 || len(run.more) == 0 {
+		return run
+	}
+	for _, p := range run.more {
+		if target[i+1:] == strconv.Itoa(int(p)) {
+			run.port = p
+			return run
+		}
+	}
 	return run
 }
 
@@ -677,7 +698,7 @@ func (h *redirectHandler) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := h.relay.impl
-	run := relayRunOf(s.cfg.RelayTest)
+	run := relayRunOf(s.cfg.RelayTest).forTarget(r.RequestURI)
 	ask, word := parseRelayAsk(r.RequestURI, r.Header.Values("Proxy-Authorization"), run.port)
 	if word != "" {
 		s.relayRefused(word)

@@ -141,7 +141,15 @@ func (p *portal) relayProxy(req *http.Request) (*url.URL, error) {
 	if g := p.inForce(); g != nil {
 		authorities = g.Authorities
 	}
-	host, ok := relayHost(req.URL, authorities)
+	ru := req.URL
+	if ru != nil && ru.Port() != "" && slices.ContainsFunc(p.cfg.RelayTestPorts, func(tp uint16) bool { return ru.Port() == strconv.Itoa(int(tp)) }) {
+		// A test world's authority on its own port (Config.RelayTestPorts):
+		// judged as the same address on 443 would be.
+		c := *ru
+		c.Host = ru.Hostname()
+		ru = &c
+	}
+	host, ok := relayHost(ru, authorities)
 	if !ok {
 		return nil, errRelayHost
 	}

@@ -89,12 +89,38 @@ type Env struct {
 	// Rand is where random bytes come from, for the labels of unlisted portals;
 	// nil means the system's source.
 	Rand io.Reader
+	// KnownAuthority is for test worlds only: the table of known
+	// authorities a grant's authorities are taken from ("Proposed for phase
+	// P", D-12.4). Nil, as in every program, is registry.KnownAuthorityHost;
+	// a test world adds its test authority's host. No flag, file or
+	// environment variable of the program sets it.
+	KnownAuthority func(host string) bool
+}
+
+// Options are for test worlds only: the zero value is the program as
+// installed.
+type Options struct {
+	// KnownAuthority is Env.KnownAuthority.
+	KnownAuthority func(host string) bool
+}
+
+// knownAuthority is the run's table of known authorities.
+func (r *runner) knownAuthority() func(string) bool {
+	if r.env.KnownAuthority != nil {
+		return r.env.KnownAuthority
+	}
+	return registry.KnownAuthorityHost
 }
 
 // Main builds the real dependencies from the global flags and runs the
 // command in args (the arguments after the program's name). It returns the
 // exit status.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return MainOptions(Options{}, args, stdin, stdout, stderr)
+}
+
+// MainOptions is Main with opts, for the test-only programs under test/.
+func MainOptions(opts Options, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("portalgun")
 	dir := fs.String("dir", DefaultDir, "")
 	ssh := fs.String("ssh", DefaultSSH, "")
@@ -132,7 +158,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Dir: *dir, Clock: clock.System(), Resolver: doh,
 		Transport: ExecTransport{SSH: *ssh, Dir: *dir}, SSH: *ssh,
 		Stdin: stdin, Terminal: terminalOf(stdin), Stdout: stdout, Stderr: stderr,
-		Signer: *signer, TPM: *tpm,
+		Signer: *signer, TPM: *tpm, KnownAuthority: opts.KnownAuthority,
 	}, fs.Args())
 }
 

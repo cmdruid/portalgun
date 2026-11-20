@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -83,6 +84,14 @@ type Options struct {
 	// (D-12). Zero means 80; a test whose gateway cannot have port 80 sets
 	// it.
 	RelayPort uint16
+	// RelayTestPorts is blue's Config.RelayTestPorts: for test worlds only,
+	// a test authority's own ports, carried by the relay as 443 would be. No
+	// flag, file or environment variable reaches it.
+	RelayTestPorts []uint16
+	// Dial is blue's Config.DialContext, the tunnel's dialer: nil means a
+	// plain TCP connection. A test world gives one that fails the test on
+	// any address but the gateway's.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // MainOptions is MainContext with opts.
@@ -372,6 +381,8 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		AllowPorts:      cfg.AllowPorts,
 		AllowUnconfined: !cfg.HostConfines,
 		SendProbe:       opts.SendProbe,
+		RelayTestPorts:  opts.RelayTestPorts,
+		DialContext:     opts.Dial,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "the machine cannot start from this state directory"))

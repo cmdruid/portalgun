@@ -524,7 +524,7 @@ func TestGrantAuthorities(t *testing.T) {
 		{blue("https://letsencrypt.org.example.test/acct/1", prodAcct), []string{prodHost}},
 		{blue("https://api.letsencrypt.org/acct/1", ""), nil},
 	} {
-		if got := grantAuthorities(c.b); !slices.Equal(got, c.want) {
+		if got := grantAuthorities(c.b, registry.KnownAuthorityHost); !slices.Equal(got, c.want) {
 			t.Errorf("%+v: %q", c.b, got)
 		}
 	}
