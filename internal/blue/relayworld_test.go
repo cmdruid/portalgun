@@ -127,7 +127,14 @@ func TestRestartStoredGrantThroughRelay(t *testing.T) {
 	f.stop()
 
 	w.relay.refuse.Store(false)
-	g := w.start(fixtureOpts{state: f.blue.impl.cfg.State, admin: f.admin, redID: f.redID, config: fastReports(50*time.Millisecond, time.Hour)})
+	// The same red presents the same statement: one signed again in another
+	// second is another object with the same serial, which blue refuses
+	// (SPEC §4), and the tunnel would never come up.
+	stmt := *f.stmt.Load()
+	g := w.start(fixtureOpts{
+		state: f.blue.impl.cfg.State, admin: f.admin, redID: f.redID, config: fastReports(50*time.Millisecond, time.Hour),
+		statement: func(*fixture) []byte { return stmt },
+	})
 	testutil.Eventually(t, 25*time.Second, "certificate obtained with the stored grant", func() bool { return g.servingIs("app.example.test") })
 	if g.serial != 0 {
 		t.Fatal("the test sent the second blue a grant")
