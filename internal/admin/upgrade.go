@@ -28,11 +28,11 @@ var upgradeScript string
 // the service's answer, twice if the old binary has to be put back.
 const upgradeLimit = 10 * time.Minute
 
-// The exit statuses of the upgrade script that are its own; 10 to 13 are
-// the setup script's.
+// The exit statuses of the upgrade script that are its own; 10 to 14 are
+// the setup script's, 14 (setupVerify) meaning that this version's units or
+// firewall rules did not pass the host's verification.
 const (
 	upgradeNotPrepared = 16
-	upgradeDiffers     = 17
 	upgradeRolledBack  = 18
 	upgradeDown        = 20
 	upgradeState       = 21
@@ -46,34 +46,61 @@ const maxDownMs = int64(upgradeLimit / time.Millisecond)
 // text.
 var errUpgradeAnswer = errors.New("the host's answer to the upgrade is not in its one accepted form")
 
-// differsWords maps each word the upgrade script names a differing file by
-// to the file.
-func differsWords() map[string]string {
-	return map[string]string{
-		"service":          hostUnitPath,
-		"firewall-service": hostFirewallUnitPath,
-		"firewall-rules":   hostFirewallPath,
+// replacedFile is a file the upgrade script installs when the host's
+// differs, with the word it names it by.
+type replacedFile struct {
+	word, path string
+}
+
+// replacedFiles is the files the upgrade script installs, in the order it
+// names those it replaced.
+func replacedFiles() []replacedFile {
+	return []replacedFile{
+		{"service", hostUnitPath},
+		{"firewall-service", hostFirewallUnitPath},
+		{"firewall-rules", hostFirewallPath},
 	}
 }
 
 // upgradeAnswer is what the upgrade script printed when it was done.
 type upgradeAnswer struct {
+	replaced  []string // the paths of the files it replaced, in its order
 	oldSHA256 string
 	tunnelKey signed.PublicKey
 	downMs    int64
 }
 
-// parseUpgradeAnswer reads exactly the three lines "old-sha256 <64 lower
-// hex>", "tunnel-key <key>" and "down-ms <number>". The input is hostile and
-// never repeated.
+// parseUpgradeAnswer reads exactly a line "replaced <word>" for each file
+// the script replaced, none twice, in the order of replacedFiles, and then
+// the three lines "old-sha256 <64 lower hex>", "tunnel-key <key>" and
+// "down-ms <number>". The input is hostile and never repeated.
 func parseUpgradeAnswer(out []byte) (upgradeAnswer, error) {
 	if len(out) > maxHostAnswer {
 		return upgradeAnswer{}, errUpgradeAnswer
 	}
 	lines := strings.Split(string(out), "\n")
-	if len(lines) != 4 || lines[3] != "" {
+	if len(lines) < 4 || lines[len(lines)-1] != "" {
 		return upgradeAnswer{}, errUpgradeAnswer
 	}
+	files := replacedFiles()
+	var replaced []string
+	next := 0
+	for _, l := range lines[:len(lines)-4] {
+		w, ok := strings.CutPrefix(l, "replaced ")
+		if !ok {
+			return upgradeAnswer{}, errUpgradeAnswer
+		}
+		i := next
+		for i < len(files) && files[i].word != w {
+			i++
+		}
+		if i == len(files) {
+			return upgradeAnswer{}, errUpgradeAnswer
+		}
+		replaced = append(replaced, files[i].path)
+		next = i + 1
+	}
+	lines = lines[len(lines)-4:]
 	old, ok := strings.CutPrefix(lines[0], "old-sha256 ")
 	if !ok || len(old) != 64 || !inAlphabet(old, hexLower) {
 		return upgradeAnswer{}, errUpgradeAnswer
@@ -94,41 +121,7 @@ func parseUpgradeAnswer(out []byte) (upgradeAnswer, error) {
 	if err != nil || n > maxDownMs {
 		return upgradeAnswer{}, errUpgradeAnswer
 	}
-	return upgradeAnswer{oldSHA256: old, tunnelKey: key, downMs: n}, nil
-}
-
-// parseDiffers reads what the upgrade script printed when a file differs:
-// one line "differs <word>" for each, at least one, in the script's order,
-// none twice. It returns the files' paths. The input is hostile and never
-// repeated.
-func parseDiffers(out []byte) ([]string, error) {
-	if len(out) > maxHostAnswer {
-		return nil, errUpgradeAnswer
-	}
-	lines := strings.Split(string(out), "\n")
-	if len(lines) < 2 || len(lines) > 4 || lines[len(lines)-1] != "" {
-		return nil, errUpgradeAnswer
-	}
-	words := differsWords()
-	order := []string{"service", "firewall-service", "firewall-rules"}
-	var paths []string
-	next := 0
-	for _, l := range lines[:len(lines)-1] {
-		w, ok := strings.CutPrefix(l, "differs ")
-		if !ok {
-			return nil, errUpgradeAnswer
-		}
-		i := next
-		for i < len(order) && order[i] != w {
-			i++
-		}
-		if i == len(order) {
-			return nil, errUpgradeAnswer
-		}
-		paths = append(paths, words[w])
-		next = i + 1
-	}
-	return paths, nil
+	return upgradeAnswer{replaced: replaced, oldSHA256: old, tunnelKey: key, downMs: n}, nil
 }
 
 // upgradeArgs returns the upgrade script's arguments in order. They are
@@ -161,14 +154,16 @@ func upgradeFailure(code int) string {
 		return "the binary on the host is not the one sent: its SHA-256 differs" + unchanged
 	case setupConflict:
 		return "the gateway's state on the host belongs to another zone or admin key" + unchanged
+	case setupVerify:
+		return "this version's units or firewall rules did not pass the host's own verification (systemd-analyze verify, nft -c)" + unchanged
 	case upgradeNotPrepared:
 		return "refused: the host was not prepared by `gateway add`" + unchanged
 	case upgradeState:
 		return "the new portal-red could not read the gateway's state on the host" + unchanged
 	case upgradeRolledBack:
-		return "the new portal-red did not answer after the restart; the old one is back in its place and answers; the upgrade failed"
+		return "the new portal-red did not answer after the restart; the old one is back in its place, with the units and firewall rules it ran with, and answers; the upgrade failed"
 	case upgradeDown:
-		return "the new portal-red did not answer after the restart, and the old one, put back in its place, did not answer either: the gateway is down"
+		return "the new portal-red did not answer after the restart, and the old one, put back in its place with the units and firewall rules it ran with, did not answer either: the gateway is down"
 	}
 	return "the upgrade script failed on the host; what it changed is not known"
 }
@@ -211,9 +206,10 @@ func (r *runner) upgradeTarget(name string) (registry.Red, string, ssh.PublicKey
 	return registry.Red{}, "", nil, r.fail(notPrepared)
 }
 
-// redUpgrade is `gateway upgrade`: it puts a new portal-red on a host that
-// `gateway add` prepared, over the operator's own login, held to the host's recorded
-// SSH key, and changes nothing else (SPEC §9).
+// redUpgrade is `gateway upgrade`: it puts a new portal-red, and this
+// version's units and firewall rules where the host's differ, on a host that
+// `gateway add` prepared, over the operator's own login, held to the host's
+// recorded SSH key, and changes nothing else (SPEC §9).
 func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	// 1. The red, its host and that host's key; what the operator typed.
 	red, host, hostKey, code := r.upgradeTarget(a.name)
@@ -250,27 +246,19 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 	}
 	command := rootCommand + " " + strings.Join(args, " ")
 	st := r.loginSession(s, command, strings.NewReader(hostScript(upgradeScript)), maxHostAnswer, upgradeLimit)
-	switch st.code {
-	case 0:
-	case upgradeDiffers:
-		paths, err := parseDiffers(st.out)
-		if err != nil {
-			return r.fail(err.Error() + "; nothing was changed")
-		}
-		for _, p := range paths {
-			r.say("differs from what this version installs: %s", p)
-		}
-		return r.fail("refused: the host's units or firewall rules are not the ones this version needs; `gateway add` must be run again, which also replaces the tunnel key and the SSH key; nothing was changed")
-	default:
+	if st.code != 0 {
 		return r.failHost(upgradeFailure(st.code), st)
 	}
 
 	// 4. What the host answered.
 	ans, err := parseUpgradeAnswer(st.out)
 	if err != nil {
-		return r.fail(err.Error() + "; the new portal-red may be in place")
+		return r.fail(err.Error() + "; the new portal-red, and this version's units and firewall rules, may be in place")
 	}
 	r.logAction("gateway upgrade " + red.Name)
+	for _, p := range ans.replaced {
+		r.say("replaced with this version's: %s", p)
+	}
 	r.say("the old portal-red's SHA-256 was %s", ans.oldSHA256)
 	r.say("the new portal-red's SHA-256 is %s", s.sha256)
 	r.say("the service was restarted and answered through the locked account %d ms after the restart was asked for; it was down for at most that long", ans.downMs)
@@ -282,7 +270,7 @@ func (r *runner) redUpgrade(a redUpgradeArgs) int {
 }
 
 // showUpgrade prints, for --show, the commands gateway upgrade would run on the
-// host and the files it would compare, exactly.
+// host and the files it would install where the host's differ, exactly.
 func showUpgrade(w io.Writer) {
 	section := func(title, body string) {
 		fmt.Fprintf(w, "==== %s ====\n%s", title, body)
@@ -298,7 +286,8 @@ func showUpgrade(w io.Writer) {
 			"<the temporary file the copy printed> <portal-red's SHA-256> "+
 			"<the base64 of "+hostUnitPath+"> <the base64 of "+hostFirewallUnitPath+"> <the base64 of "+hostFirewallPath+">\n")
 	section("the upgrade script, run as root, after the functions it shares", hostScript(upgradeScript))
-	section("compared with the host's, not written: "+hostUnitPath, redUnit)
-	section("compared with the host's, not written: "+hostFirewallUnitPath, firewallUnit)
-	section("compared with the host's, not written: "+hostFirewallPath, firewallRules)
+	const installed = "installed in place of the host's if it differs, once verified: "
+	section(installed+hostUnitPath, redUnit)
+	section(installed+hostFirewallUnitPath, firewallUnit)
+	section(installed+hostFirewallPath, firewallRules)
 }
