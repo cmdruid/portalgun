@@ -809,7 +809,9 @@ func (h *redirectHandler) connect(w http.ResponseWriter, r *http.Request) {
 		early, _ = brw.Reader.Peek(n)
 		early = bytes.Clone(early)
 	}
-	end := pipeRelay(down, up, early, run, cut)
+	// A connection's deadlines are measured on the system's clock, so its
+	// wall time is the one given; red's Clock may be a test's.
+	end := pipeRelay(down, up, early, run, cut, time.Now)
 	h.relayEnded(s, lv, end)
 }
 
@@ -827,12 +829,13 @@ type relayEnd struct {
 
 // pipeRelay answers 200 on down, then copies down to up (early first) and
 // up to down until either ends or a limit of run is passed, and cuts both.
-// It never reads what it copies.
-func pipeRelay(down, up net.Conn, early []byte, run relayRun, cut func()) relayEnd {
-	start := time.Now()
+// It never reads what it copies. now is its caller's clock, the one the
+// connections' deadlines are set by.
+func pipeRelay(down, up net.Conn, early []byte, run relayRun, cut func(), now func() time.Time) relayEnd {
+	start := now()
 	end := start.Add(run.life)
 	touch := func() {
-		d := time.Now().Add(run.idle)
+		d := now().Add(run.idle)
 		if d.After(end) {
 			d = end
 		}
@@ -860,13 +863,13 @@ func pipeRelay(down, up net.Conn, early []byte, run relayRun, cut func()) relayE
 	}
 	go func() {
 		defer close(done)
-		n, w := copyRelay(up, down, early, run, end, touch)
+		n, w := copyRelay(up, down, early, run, end, touch, now)
 		mu.Lock()
 		ups = n
 		mu.Unlock()
 		finish(w)
 	}()
-	n, w := copyRelay(down, up, nil, run, end, touch)
+	n, w := copyRelay(down, up, nil, run, end, touch, now)
 	finish(w)
 	<-done
 	mu.Lock()
@@ -877,14 +880,14 @@ func pipeRelay(down, up net.Conn, early []byte, run relayRun, cut func()) relayE
 // copyRelay copies src to dst, after early, until src ends, an operation
 // fails or passes its deadline, or more than run.maxBytes have gone. It
 // returns how many bytes went and the word for why it stopped.
-func copyRelay(dst, src net.Conn, early []byte, run relayRun, end time.Time, touch func()) (int64, string) {
+func copyRelay(dst, src net.Conn, early []byte, run relayRun, end time.Time, touch func(), now func() time.Time) (int64, string) {
 	var n int64
 	if len(early) > 0 {
 		if int64(len(early)) > run.maxBytes {
 			return 0, "bytes"
 		}
 		if _, err := dst.Write(early); err != nil {
-			return 0, endWord(err, end)
+			return 0, endWord(err, now(), end)
 		}
 		n = int64(len(early))
 	}
@@ -897,21 +900,22 @@ func copyRelay(dst, src net.Conn, early []byte, run relayRun, end time.Time, tou
 			}
 			touch()
 			if _, werr := dst.Write(buf[:m]); werr != nil {
-				return n, endWord(werr, end)
+				return n, endWord(werr, now(), end)
 			}
 			n += int64(m)
 		}
 		if err != nil {
-			return n, endWord(err, end)
+			return n, endWord(err, now(), end)
 		}
 	}
 }
 
-// endWord names why a relay's copy stopped on err.
-func endWord(err error, end time.Time) string {
+// endWord names why a relay's copy stopped on err at now, the relay's life
+// ending at end. It is a pure function.
+func endWord(err error, now, end time.Time) string {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
-		if !time.Now().Before(end) {
+		if !now.Before(end) {
 			return "life"
 		}
 		return "idle"

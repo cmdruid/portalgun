@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -551,6 +552,28 @@ func TestRelayFifthAtOnce(t *testing.T) {
 	testutil.Eventually(t, within, "a relay ends", func() bool { return w.openRelays() == relayMaxOpenPerMachine-1 })
 	c, br2 := w.open(t, w.jail)
 	_ = w.tlsOver(t, c, br2).Close()
+}
+
+func TestRelayEndWord(t *testing.T) {
+	end := time.Unix(1_800_000_600, 0)
+	timeout := &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}
+	for _, c := range []struct {
+		name string
+		err  error
+		now  time.Time
+		want string
+	}{
+		// Proves SPEC §11: a relay's copy that passed its deadline before the relay's life ended stopped for the idle time, by the caller's clock.
+		{"idle", timeout, end.Add(-time.Second), "idle"},
+		// Proves SPEC §11: a relay's copy that passed its deadline at the end of the relay's life stopped for its life, by the caller's clock.
+		{"life", timeout, end, "life"},
+		// Proves SPEC §11: a copy that stopped for anything but a deadline was closed.
+		{"closed", io.EOF, end, "closed"},
+	} {
+		if got := endWord(c.err, c.now, end); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
 }
 
 // Proves SPEC §11 ("Proposed for phase P"): a relay with no byte either way for the idle time is cut (D-12.6).
