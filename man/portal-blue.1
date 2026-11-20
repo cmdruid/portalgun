@@ -1076,7 +1076,20 @@ The drop\-in that gives
 .B run
 its
 .B \-\-dial
-address and allows the unit that one address.
+address and allows the unit the gateway's addresses, one of each family at
+most, written by
+.BR "install\-blue.sh \-\-gateway\-address" .
+Without it the unit does not start.
+.TP
+.I /etc/systemd/system/portal\-blue.service.d/sockets.conf
+The drop\-in that binds the socket directories the service may reach,
+written by
+.BR "install\-blue.sh \-\-socket\-dir" .
+.TP
+.I /etc/systemd/system/portal\-blue.service.d/allow\-ports.conf
+For a machine set up with
+.BR \-\-allow\-ports :
+allows the unit 127.0.0.1, on every port.
 .SH EXIT STATUS
 .TP
 .B 0

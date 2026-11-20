@@ -1,4 +1,4 @@
-.TH PORTAL-RED 8 "2026-11-12" "portalgun" "System Administration"
+.TH PORTAL-RED 8 "2026-11-20" "portalgun" "System Administration"
 .nh
 .SH NAME
 portal\-red \- the public host of portalgun
@@ -32,6 +32,11 @@ Red cannot alter a grant, and a machine checks the signature itself.
 Red also relays each machine's signed report back to the admin host, which
 reads it with
 .BR "portalgun status" .
+On port 80 it relays each machine's requests to its certificate authority,
+which the machine reaches no other way (see
+.B run
+below); the bytes it relays are TLS between the machine and the authority,
+which red cannot read.
 The operator runs no command on red in daily use.
 .PP
 The service runs under an account of its own, never as root.
@@ -61,7 +66,9 @@ and on the address of
 .B \-\-listen\-http
 (default
 .BR :80 )
-for a redirect from plain HTTP to HTTPS, which an empty value turns off.
+for a redirect from plain HTTP to HTTPS and for the machines' relay to their
+certificate authority; an empty value turns both off, and machines then get
+no certificate.
 A request there that carries an
 .B Authorization
 header, whatever its name, is answered
@@ -70,6 +77,53 @@ and never redirected: its credential has crossed the network in the clear,
 and the client must fail loudly.
 Neither the answer nor the log holds anything of the header, the name, the
 path or the query.
+.IP
+A
+.B CONNECT
+request on that port is the relay, judged before the rule above.
+Only a machine may use it: the request is
+\fBCONNECT \fIhost\fB:443\fR, with a
+.B Proxy\-Authorization
+header holding the machine key of a machine in the pushed file in force,
+the minute it signed in, and its signature with that key over the host and
+the minute.
+Red checks, cheapest first, and answers the first that fails with a status
+and one word, then closes the connection having dialled nothing:
+.B 403 relay
+(no pushed file in force),
+.B 403 target
+(not \fIhost\fB:443\fR with a name in canonical form),
+.B 407 credential
+(the header missing, repeated or not in its one form),
+.B 407 machine
+(no machine's key),
+.B 403 host
+(the host is not one of the authorities that machine's grant lists),
+.B 407 minute
+(more than five minutes from red's clock),
+.B 407 signature
+(the signature does not verify),
+.B 429 limit
+(below),
+.B 502 dial
+(the host did not resolve, every address it resolved to is refused, or the
+connection took more than 10 seconds).
+Red resolves the host itself and connects only to a public address that is
+not its own, judged on the address it is connecting to: never loopback,
+private, link\-local, CGNAT, multicast, documentation, reserved, NAT64,
+6to4, Teredo or IPv4\-mapped addresses, and only to port 443.
+Then it answers
+.B 200
+and copies bytes both ways, unread.
+Limits: 4 relays open at once for a machine and 64 in all; 64 opened by a
+machine in an hour; 60 seconds with no byte, 10 minutes in all, and 4 MiB
+each way for a relay; the request within port 80's 10 seconds and 8 kB.
+A relay ends too when its machine's grant leaves the pushed file in force or
+stops listing its host.
+Refusals are logged at most once a minute, by their word.
+A captured header can be used again within its minutes; it opens nothing a
+stranger could not open, and spends that machine's limits.
+.IP
 With
 .BR \-\-listen\-dns ,
 one IP address and a port, such as
