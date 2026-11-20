@@ -12,7 +12,7 @@ import (
 const (
 	formsSetup  = "portal-blue setup <invite> --agree-tos [--state <dir>] [--production | --authority <url>] [--authority-roots <file>] [--caa-identity <name>] [--allow-ports] [--allow-unconfined]"
 	formsIssuer = "portal-blue wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>] [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]"
-	formsRun    = "portal-blue run [--state <dir>] [--dial <host:port>] [--alarm <program>]"
+	formsRun    = "portal-blue run [--state <dir>] --dial <address:port> [--alarm <program>]"
 	formsCheck  = "portal-blue check-state [--state <dir>]"
 	formsHelp   = "portal-blue help [<command>]"
 )

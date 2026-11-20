@@ -35,8 +35,10 @@ type reportInput struct {
 	certs            []grant.Certificate // one for each certificate kept, in any order
 	links            []grant.LinkUse     // one for each link the grant in force lists, in any order
 	served           []grant.Served      // each name served, in any order
-	// unconfined: the machine was set up with --allow-unconfined ("Proposed
-	// for phase P", D-14): the report says grant.NetworkUnconfined.
+	// unconfined: the start-up self-test found the network not confined,
+	// and the machine runs because it was set up with --allow-unconfined
+	// ("Proposed for phase P", D-14): the report says
+	// grant.NetworkUnconfined.
 	unconfined bool
 }
 
@@ -64,8 +66,10 @@ func makeReport(in reportInput) *grant.Report {
 		},
 	}
 	if in.unconfined {
-		// Reported from the machine's setup alone in this stage; the start-up
-		// probe of stage (iii) will decide it (D-14).
+		// Run's start-up self-test found that the unit does not confine the
+		// network, and the machine runs because it was set up with
+		// --allow-unconfined (D-14). A machine that runs and does not say so
+		// was measured confined at start.
 		r.Network = grant.NetworkUnconfined
 	}
 	if h := in.grant; h != nil {
@@ -190,7 +194,7 @@ func (p *portal) currentReport() *grant.Report {
 	v := view{g: g, idx: p.indexFor(g)}
 	links := p.linkUses(v.idx, p.timeNow())
 	return makeReport(reportInput{portalKey: p.pub.Portal.String(), now: now, mem: mem, grant: gh, statement: sh, certs: cs, links: links,
-		served: servedList(v, p.socketWordsOf, p.portWordOf), unconfined: p.cfg.AllowUnconfined})
+		served: servedList(v, p.socketWordsOf, p.portWordOf), unconfined: p.unconfined.Load()})
 }
 
 // maxReportedFailures is the most failures a report may carry.

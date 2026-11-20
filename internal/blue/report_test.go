@@ -314,6 +314,10 @@ func TestCertErrorText(t *testing.T) {
 		// Proves SPEC §4: the authority could not be reached.
 		{"network", fmt.Errorf("x: %w", &net.OpError{Op: "dial", Err: errors.New(secret)}), certErrUnreachable},
 		{"url", &url.Error{Op: "Get", URL: "https://" + secret, Err: errors.New(secret)}, certErrUnreachable},
+		// Proves SPEC §4 ("Proposed for phase P"): a request the gateway's relay refused, as the library flattens it to text, is the authority not reached (D-12).
+		{"relay refused, flattened", errors.New(`getting ACME account: looking up account with server: provisioning client: performing request: Get "https://` + secret + `/dir": Forbidden`), certErrUnreachable},
+		// Proves SPEC §4 ("Proposed for phase P"): a relay's 429, flattened, is the authority not reached, retried by the existing back-off (D-12).
+		{"relay limit, flattened", errors.New(`attempt 3: https://` + secret + `/new-order: performing request: Post "https://` + secret + `/new-order": Too Many Requests`), certErrUnreachable},
 		// Proves SPEC §4: anything else.
 		{"other", errors.New(secret), certErrOther},
 		{"nil", nil, certErrOther},

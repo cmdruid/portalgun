@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -624,28 +625,32 @@ func TestSocketsOnlyNoLoopbackDial(t *testing.T) {
 
 // Proves SPEC §6 ("Proposed for phase P"): a running blue set up without
 // --allow-ports has no dialer for ports, and one set up with it has (D-4);
-// and its reports say "unconfined" exactly when it was set up with
-// --allow-unconfined (D-14, reported only in this stage).
+// and its reports say "unconfined" exactly when its start-up self-test
+// found the network not confined and it was set up with
+// --allow-unconfined, which on a confining host changes nothing (D-14).
 func TestRunSocketsOnlyAndUnconfined(t *testing.T) {
+	sent := func(netip.AddrPort) error { return nil }
 	for _, c := range []struct {
-		name                   string
-		allowPorts, unconfined bool
+		name                        string
+		allowPorts, allow, confines bool
+		want                        string
 	}{
-		{"default", false, false},
-		{"allow ports", true, false},
-		{"allow unconfined", false, true},
+		{"default", false, false, true, ""},
+		{"allow ports", true, false, true, ""},
+		{"allow unconfined, host confines", false, true, true, ""},
+		{"allow unconfined, host does not confine", false, true, false, grant.NetworkUnconfined},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := startFixture(t, fixtureOpts{config: func(cfg *Config) {
-				cfg.AllowPorts, cfg.AllowUnconfined = c.allowPorts, c.unconfined
-			}})
-			want := ""
-			if c.unconfined {
-				want = grant.NetworkUnconfined
+			o := fixtureOpts{config: func(cfg *Config) {
+				cfg.AllowPorts, cfg.AllowUnconfined = c.allowPorts, c.allow
+			}}
+			if !c.confines {
+				o.probe = sent
 			}
+			f := startFixture(t, o)
 			r := f.waitReport("a report", func(*grant.Report) bool { return true })
-			if r.Network != want {
-				t.Fatalf("network %q; want %q", r.Network, want)
+			if r.Network != c.want {
+				t.Fatalf("network %q; want %q", r.Network, c.want)
 			}
 			h := testHandler(f, time.Now, nil)
 			if (h.fwd.ports != nil) != c.allowPorts {

@@ -2,15 +2,21 @@ package blue
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -565,7 +571,10 @@ type fakeAuthority struct {
 	// whole process, by its address; a fake authority that came up on a
 	// port an earlier authority had used would otherwise be given that
 	// one's directory.
-	dirPath  string
+	dirPath string
+	// name is the host the authority answers as through the test relay
+	// (runAuthority), which its certificate holds beside 127.0.0.1.
+	name     string
 	location string
 	hugeDir  bool
 	caa      []string // the directory's CAA identities; set before Setup
@@ -596,6 +605,7 @@ func startFakeAuthority(t *testing.T, location string, hugeDir bool) *fakeAuthor
 		t.Fatal(err)
 	}
 	f.dirPath = "/dir/" + hex.EncodeToString(id[:])
+	f.name = "fake-ca-" + hex.EncodeToString(id[:4]) + ".example.test"
 	mux := http.NewServeMux()
 	mux.HandleFunc(f.dirPath, func(w http.ResponseWriter, r *http.Request) {
 		base := "https://" + r.Host
@@ -645,14 +655,50 @@ func startFakeAuthority(t *testing.T, location string, hugeDir bool) *fakeAuthor
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"status":"valid"}`))
 	})
-	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests++
 		f.mu.Unlock()
 		mux.ServeHTTP(w, r)
 	}))
+	f.srv.TLS = &tls.Config{Certificates: []tls.Certificate{selfSigned(t, f.name)}}
+	f.srv.StartTLS()
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// runAuthority is the authority as run reaches it: through the test relay,
+// by its name.
+func (f *fakeAuthority) runAuthority() Authority {
+	a := f.opts().Authority
+	a.DirectoryURL = "https://" + f.name + f.dirPath
+	return a
+}
+
+// route is the relay's route to the authority.
+func (f *fakeAuthority) route() (string, string) {
+	return f.name, f.srv.Listener.Addr().String()
+}
+
+// selfSigned is a certificate for name and 127.0.0.1, signed by itself.
+func selfSigned(t *testing.T, name string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name},
+		DNSNames: []string{name}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 func (f *fakeAuthority) opts() SetupOptions {
@@ -731,14 +777,19 @@ func TestRunUsesSetupAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer public.Close()
-	p := startPebble(t, public.Addr().(*net.TCPAddr).Port)
+	dns, err := testutil.StartDNS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dns.Stop() })
+	p, rel, runA, _ := relayedPebble(t, public.Addr().(*net.TCPAddr).Port, dns.Addr)
 
 	dir := newState(t)
 	pair, err := Setup(setupCtx(t), dir, newInvite(t), pebbleOpts(p))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := startFixture(t, fixtureOpts{state: dir, authority: &Authority{DirectoryURL: p.DirectoryURL, Roots: p.APIRoots, Profile: "shortlived"}})
+	f := startFixture(t, fixtureOpts{state: dir, authority: &runA, relay: rel})
 	var relays sync.WaitGroup
 	defer relays.Wait()
 	defer public.Close()
@@ -789,7 +840,19 @@ func TestRunUsesSetupAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(locations) != 1 || locations[0] != pair.Account {
+	// Setup reached the authority by its address, run through the relay
+	// by another name: the account is the same, at the same path.
+	if len(locations) != 1 || accountPath(t, locations[0]) != accountPath(t, pair.Account) {
 		t.Fatalf("accounts in certmagic's storage %q; want only %q", locations, pair.Account)
 	}
+}
+
+// accountPath is the path of an account's address.
+func accountPath(t *testing.T, addr string) string {
+	t.Helper()
+	u, err := url.Parse(addr)
+	if err != nil || u.Path == "" {
+		t.Fatalf("account address %q", addr)
+	}
+	return u.Path
 }

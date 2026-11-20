@@ -232,6 +232,8 @@ type magicRig struct {
 	log   *recorder
 	ca    *testCA
 	grant int64
+	// authorities are those every grant of the rig lists.
+	authorities []string
 }
 
 func newMagicRig(t *testing.T) *magicRig {

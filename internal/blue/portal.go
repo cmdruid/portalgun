@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -26,12 +27,15 @@ import (
 var (
 	errNoState      = errors.New("blue: config has no state directory")
 	errNoTunnelAddr = errors.New("blue: config has no tunnel address")
-	errNoTunnelName = errors.New("blue: config has no tunnel name")
-	errAdminKey     = errors.New("blue: admin key is not a P-256 key")
-	errNoAuthority  = errors.New("blue: config has no certificate authority directory")
-	errRunning      = errors.New("blue: Run has already been called")
-	errRefused      = errors.New("blue: server name not served")
-	errMemoryWrite  = errors.New("blue: the memory file in the state directory cannot be written")
+	// errTunnelNotAddress: the tunnel's address is a name, which Run never
+	// resolves.
+	errTunnelNotAddress = errors.New("blue: the gateway's address is not an IP address and port")
+	errNoTunnelName     = errors.New("blue: config has no tunnel name")
+	errAdminKey         = errors.New("blue: admin key is not a P-256 key")
+	errNoAuthority      = errors.New("blue: config has no certificate authority directory")
+	errRunning          = errors.New("blue: Run has already been called")
+	errRefused          = errors.New("blue: server name not served")
+	errMemoryWrite      = errors.New("blue: the memory file in the state directory cannot be written")
 )
 
 // machine is the implementation of Blue.
@@ -53,6 +57,12 @@ type portal struct {
 	write func(name string, data []byte) error
 
 	ran atomic.Bool
+	// unconfined is what Run's start-up self-test found (D-14): the unit
+	// does not confine the network, and the machine was set up with
+	// --allow-unconfined, so it runs, and every report says so.
+	unconfined atomic.Bool
+	// relayCreds are the relay's credentials kept for reuse (relayProxy).
+	relayCreds relayCreds
 	// up is true while the tunnel is set up.
 	up atomic.Bool
 	// tun is the tunnel now set up, or nil: the one a wildcard's challenge
@@ -282,16 +292,26 @@ func (p *portal) timeNow() time.Time {
 	return r.Wall
 }
 
+// dial connects to the gateway, by address only ("Proposed for phase P",
+// D-10, D-11): with no DialContext of the configuration's, TunnelAddr must
+// be an IP address and port, and no name is ever resolved.
 func (p *portal) dial(ctx context.Context) (net.Conn, error) {
 	if p.cfg.DialContext != nil {
 		return p.cfg.DialContext(ctx, "tcp", p.cfg.TunnelAddr)
 	}
+	ap, err := netip.ParseAddrPort(p.cfg.TunnelAddr)
+	if err != nil {
+		return nil, errTunnelNotAddress
+	}
 	var d net.Dialer
-	return d.DialContext(ctx, "tcp", p.cfg.TunnelAddr)
+	return d.DialContext(ctx, "tcp", ap.String())
 }
 
-// run is Run. What lives for the whole of it is made here: the certificate
-// source (and with it the held loopback port), the alarm's deliveries and
+// run is Run. First the start-up self-test (D-14): on a host whose unit
+// does not confine the network, a machine set up without
+// --allow-unconfined starts nothing and returns ErrUnconfined. Then what
+// lives for the whole of it is made here: the certificate source (and with
+// it the challenge listener, D-5), the alarm's deliveries and
 // checks, the reporting goroutine and the loop that closes connections of
 // names no longer served. The grant in force and the memory live in the
 // machine itself. Everything that belongs to one tunnel is made and ended by
@@ -299,6 +319,14 @@ func (p *portal) dial(ctx context.Context) (net.Conn, error) {
 func (p *portal) run(ctx context.Context) error {
 	if !p.ran.CompareAndSwap(false, true) {
 		return errRunning
+	}
+	if !probeNetwork(p.cfg.SendProbe) {
+		if !p.cfg.AllowUnconfined {
+			p.log.Error("the unit does not confine the network; nothing was started")
+			return ErrUnconfined
+		}
+		p.unconfined.Store(true)
+		p.log.Warn("the unit does not confine the network; running because this machine was set up with --allow-unconfined")
 	}
 	certs, err := p.newCerts(p)
 	if err != nil {

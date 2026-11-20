@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/cmdruid/portalgun/internal/clock"
@@ -40,9 +41,17 @@ type Authority struct {
 type Config struct {
 	// State is the machine's state directory. Init must have been run on it.
 	State *state.Dir
-	// TunnelAddr is where to connect, "host:port". In ordinary use it is the
-	// tunnel's name and port 443.
+	// TunnelAddr is where to connect: the gateway's address, an IP address
+	// and port ("Proposed for phase P", D-11: run's --dial, port 443). Blue
+	// resolves no name in Run (D-10): without DialContext, an address that
+	// is not an IP address and port is never dialled.
 	TunnelAddr string
+	// Relay is the gateway's CONNECT relay, by address: in ordinary use
+	// TunnelAddr's address and port 80 (D-12). Every request of the
+	// certificate library goes through it, with the machine key's signature
+	// (relayProxy), and through nothing else; the zero value means none
+	// leaves.
+	Relay netip.AddrPort
 	// TunnelName is the tunnel's name, "tunnel.<zone>": the server name blue
 	// asks for, and the address a statement must carry.
 	TunnelName names.Name
@@ -95,9 +104,16 @@ type Config struct {
 	// AllowUnconfined is the machine's choice at setup
 	// (--allow-unconfined, recorded in its configuration as host_confines
 	// false; "Proposed for phase P", D-14): the host may not confine the
-	// network. In this stage it is reported only: every report says
-	// grant.NetworkUnconfined.
+	// network. Run's self-test decides what it means: on a host whose unit
+	// confines the network it changes nothing; on one whose unit does not,
+	// Run refuses to start without it (ErrUnconfined), and with it runs and
+	// every report says grant.NetworkUnconfined.
 	AllowUnconfined bool
+	// SendProbe sends one datagram of Run's start-up self-test (D-14) to
+	// dst and returns what the send returned. Nil means the system's: one
+	// UDP datagram of one byte from a socket bound to nothing. Tests give
+	// their own, so that no test sends a packet.
+	SendProbe func(dst netip.AddrPort) error
 	// Rand is the source of random bytes for sessions, their cookies and
 	// their identifiers. Nil means crypto/rand.Reader.
 	Rand io.Reader
@@ -526,10 +542,22 @@ func New(cfg Config) (*Blue, error) {
 // missing, of another version or not valid at start makes blue refuse every
 // link listed before the next grant (links_from).
 //
+// The start-up self-test ("Proposed for phase P", D-14). Before anything
+// is started, blue sends one UDP datagram to 192.0.2.1:9 and one to
+// [2001:db8::1]:9 (SendProbe). The network is confined when the first send
+// is refused with EPERM and the second with EPERM, or fails because the
+// host has no IPv6. Otherwise Run returns ErrUnconfined, having started
+// nothing, unless AllowUnconfined; then it runs and every report says
+// grant.NetworkUnconfined.
+//
 // Certificates. For each name it serves, blue obtains a certificate from the
 // Authority, with the given profile, answering the TLS-ALPN challenge through
-// the tunnel and by no other route: blue opens no listener that anything
-// beyond its own machine can reach. Every certificate uses the certificate
+// the tunnel and by no other route: blue binds no AF_INET or AF_INET6
+// socket and listens on none (D-5); the certificate library's challenge
+// server is given an AF_UNIX listener whose path is unlinked. Every request
+// to the authority goes through the gateway's relay (Relay) with the
+// machine key's signature, for the hosts the grant in force lists; blue
+// resolves no name (D-10, D-12). Every certificate uses the certificate
 // key from Init. Certificates and the authority account are kept under the
 // state directory. Nothing shared between two machines in one process is used:
 // no package-level defaults of the certificate library.
