@@ -45,6 +45,11 @@ ReadWritePaths=/var/lib/portal-red /var/spool/portal-red
 # reservation: red uses what it holds. An out-of-memory kill is a stop
 # Restart= answers.
 MemoryMax=1G
+# The Go runtime is told of the ceiling: by default it lets the heap reach
+# about twice what is in use before it collects, which could pass MemoryMax
+# while holding less. With this soft limit it collects harder as it nears
+# the ceiling (red's worst case of buffers is 576 MiB). It sets nothing aside.
+Environment=GOMEMLIMIT=800MiB
 # Go runs its goroutines on few threads: one for each processor and one for
 # each system call that blocks.
 TasksMax=256
