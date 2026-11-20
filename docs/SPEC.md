@@ -1,8 +1,8 @@
 # portalgun specification
 
 This document says what portalgun is and does, as it is built at the end
-of stage (ii) of phase P (2026-11-19); stage (iii), decided and not built,
-is in §14. It is the authority (`AGENTS.md`): where a
+of stage (iii) of phase P (2026-11-20); what is decided and not built is in
+§14. It is the authority (`AGENTS.md`): where a
 program and this text disagree, one of them is wrong and the
 disagreement is raised, not guessed at. Every rule here is stated so
 that a test can prove it, and names the constant in the code that holds
@@ -45,8 +45,10 @@ one command line.
 ## 2. Constraints
 
 - Private machines accept no inbound connections. Blue dials out, over
-  TCP to port 443, and nothing depends on UDP or a stable source address,
-  so a commercial VPN is enough as a machine's only route out.
+  TCP to its gateway's address alone, port 443 for the tunnel and port 80
+  for the relay to its certificate authority (§5), and nothing depends on
+  UDP or a stable source address, so a commercial VPN is enough as a
+  machine's only route out.
 - The private network's own entry point and coordination host are not
   modified and not used.
 - **Neither end of the tunnel is trusted with administration.** The
@@ -110,8 +112,8 @@ one command line.
 | Program | Runs on | Job |
 |---|---|---|
 | `portalgun` | admin host | The registry of gateways, machines, portals and credentials. Signs one grant for each machine and one tunnel statement for each gateway, pushes them, reads back what the gateway and the machines report |
-| `portal-red` | public host | Accepts tunnels from the machines its grants name. Reads the server name of each incoming TLS connection and pipes the untouched bytes to the machine whose grant holds that name, or one label under a wildcard portal's, or closes it. Relays grants down and reports up. Answers port 80 and the DNS challenge names of wildcards and wildcard portals |
-| `portal-blue` | each private machine | Dials its gateway. Ends TLS for its portals, obtains their certificates, judges each request against its portal's access, and forwards it to the portal's destination |
+| `portal-red` | public host | Accepts tunnels from the machines its grants name. Reads the server name of each incoming TLS connection and pipes the untouched bytes to the machine whose grant holds that name, or one label under a wildcard portal's, or closes it. Relays grants down and reports up. Answers port 80, with a redirect for browsers and a relay that carries each machine's requests to its certificate authority, and the DNS challenge names of wildcards and wildcard portals |
+| `portal-blue` | each private machine | Dials its gateway by address, and reaches nothing else of the network. Ends TLS for its portals, obtains their certificates through the gateway's relay, judges each request against its portal's access, and forwards it to the portal's destination |
 
 One Go module holds the three programs, so that no admin code is
 installed on a gateway or a machine, and a fourth, `portal-hello`, a test
@@ -125,10 +127,18 @@ service for trials (`cmd/portal-hello`, `internal/hello`).
   returns red's status (§10). It is no shell. Red holds no credential for
   the admin host. `gateway add` records the host's SSH key, and every
   later session requires it.
-- **Machine → gateway**, outbound TLS 1.3 to `tunnel.<zone>` on port 443,
-  with the protocol name `portalgun-tunnel/1` (`tunnel.Protocol`). One
-  connection carries every browser connection for that machine as a
-  stream of its own, and a control stream (§10, "The tunnel").
+- **Machine → gateway**, outbound TLS 1.3 to the gateway's address on
+  port 443 (`run --dial`, an IP address: blue resolves no name), expecting
+  the name `tunnel.<zone>`, with the protocol name `portalgun-tunnel/1`
+  (`tunnel.Protocol`). One connection carries every browser connection for
+  that machine as a stream of its own, and a control stream (§10, "The
+  tunnel").
+- **Machine → certificate authority**, in `run` only through the
+  gateway: an HTTP `CONNECT` to the same address on port 80, signed with
+  the machine key, which red relays to an authority host the machine's
+  grant lists; TLS is end to end with the authority (§5, §10 "The relay
+  request"). `setup` and `wildcard-issuer`, run by hand before any tunnel
+  exists and outside the unit, reach the authority directly.
 - **Admin → machine: none.** What the admin decides for a machine travels
   as a signed grant, pushed to the gateway and handed down the tunnel.
   Blue trusts the admin's signature, not red.
@@ -145,10 +155,12 @@ destination, its route and the keys and links of its access list, or,
 for a wildcard portal, the account its certificate is issued under (§10).
 The admin signs with a key that never leaves the admin host (§12).
 
-- Red uses a grant for two things only: whose tunnel to accept, and which
-  names lead to whom. The authorities' hosts are for the relay of stage
-  (iii), which the owner approved on 2026-11-18 as a third use (§14); red
-  does not read them in this version.
+- Red uses a grant for three things only: whose tunnel to accept, which
+  names lead to whom, and which certificate authority hosts it relays to
+  for the machine (its `authorities`, §10 "The relay request"). (This
+  Decided text said "two things only"; the owner approved the third use
+  on 2026-11-18, proposal 4, "Decided text this changes", item 1, and it
+  is built.)
 - Red hands each machine its grant when the tunnel comes up and whenever
   it changes. Red can delay a grant by withholding it. It cannot alter or
   invent one.
@@ -276,8 +288,9 @@ between machines.
    choices, signs its grant, empty until a portal is opened, and pushes.
    Two machines may not share a machine key, a certificate key or an
    account, their own or their wildcard's.
-4. `portal-blue run` dials the tunnel. Blue knows it reached the right
-   red by the statement; red accepts blue because its key is in a grant.
+4. `portal-blue run --dial <address>:443` dials the tunnel at the
+   gateway's address. Blue knows it reached the right red by the
+   statement; red accepts blue because its key is in a grant.
 
 What is carried must arrive intact, not stay secret: a substituted admin
 key would let someone else sign grants, and a substituted pairing string
@@ -301,7 +314,10 @@ and statement it holds, each certificate's state, its last refusal, each
 listed link's uses and live sessions, the serial below which it refuses
 links, what it serves and how its destinations answer, running counts of
 refusals, displacements and alarms, and, for a machine set up with
-`--allow-unconfined`, that its unit does not confine the network.
+`--allow-unconfined` whose start-up self-test found the network not
+confined, that its unit does not confine the network (§8, "The confined
+machine"). A report without that word is from a blue that found its
+network confined when it started.
 
 - Blue sends one when a tunnel comes up, every five minutes
   (`defaultReportEvery`), and within ten seconds of a change, never two
@@ -551,10 +567,38 @@ only is unchanged.
   hold" and the certificate alarm at once. When the named account changes,
   the certificate in hand is served until the new one is held, and never
   renewed under the old account.
-- To keep the certificate library from opening a listener, blue holds one
-  loopback port, bound and never listening, while it runs; without it blue
-  does not run. (Stage (iii) replaces it with a listener nobody can reach;
-  the owner approved that change of this Decided text on 2026-11-18, §14.)
+- **Blue binds no network port.** The certificate library's TLS-ALPN
+  solver would listen on a port of its own; blue gives it instead, as
+  `ListenHost` `fd/<n>`, an `AF_UNIX` stream socket that it binds to a
+  fresh path in its state directory, puts into the listening state and
+  unlinks at once, so that nobody can connect to it (it is never listened
+  on unbound, which would give it an abstract name anyone could reach).
+  The challenge arrives through the tunnel and is answered in blue's own
+  handshake. Blue holds the socket for the life of its certificates and
+  checks before any issuer is made that it listens (the library
+  dereferences a missing listener); if not, `run` does not start: "the
+  challenge listener is not a listening socket; nothing was started".
+  Blue never binds an `AF_INET` or `AF_INET6` socket. (This Decided text
+  said that blue held one loopback port, bound and never listening; the
+  owner approved the change on 2026-11-18, proposal 4, "Decided text this
+  changes", item 3, and it is built.)
+- **The authority through the gateway.** In `run`, every request of the
+  certificate library to the authority, renewal information included,
+  goes through the gateway's relay on port 80 of the address `--dial`
+  names (§10, "The relay request"): the library's proxy is a function of
+  blue's that signs, for each request, the authority's host and the
+  minute with the machine key, and refuses (so the request fails) a
+  request that is not `https` to port 443 of a host the grant in force
+  lists in `authorities`. No request goes any other way, and no
+  environment variable is read (the library's default,
+  `HTTPS_PROXY`, is replaced). TLS is end to end with the authority,
+  verified by its roots (or `--authority-roots`), so the gateway carries
+  ciphertext. A credential is reused for the same host for at most three
+  minutes (`relayReuse`), so that the library's kept connection carries a
+  burst of orders. A machine whose grant lists no authority (an authority
+  outside the build's table of known ones, such as a test authority
+  without the test hook) obtains no certificate in `run`. The account is
+  opened at `setup`, from the machine's own address, directly.
 
 **Decided: CAA records make issuance the machine's alone.** From the day
 a zone is set up, the zone's CAA record `0 issue ";"` forbids every
@@ -1024,7 +1068,8 @@ binding requiring an explicit flag." A machine set up without
 `portal-blue setup --allow-ports` takes sockets only: it refuses, whole,
 any grant with an entry that leads to a port (§4), and its forwarder has
 no dialer for ports, so a connection to a port is the word `failed` with
-no system call; it never connects to `127.0.0.1` for a service. The
+no system call; it never connects to `127.0.0.1` for a service, and its
+unit, without `allow-ports.conf`, keeps it from that address too (§15). The
 choice is in its `config.json` and its pairing string (§10); no flag of
 `run` changes it, and changing it is setting the machine up again. The
 admin refuses first: `open` and `set --to` with a port, on such a machine,
@@ -1118,7 +1163,9 @@ lock-down shared usage of ports at the expense of a complex codebase. If
 users want a more secure option than ports, they can use sockets." Only
 a machine set up with `--allow-ports` serves a port. Blue
 connects to `127.0.0.1:<port>` and to nothing else, never by the name
-`localhost`, and asks nothing about who listens. So on a port, any local
+`localhost`, and asks nothing about who listens; its unit then needs
+`allow-ports.conf`, which lets blue reach every port on `127.0.0.1` (§15).
+So on a port, any local
 account can reach the service directly without a key or a link, send the
 `X-Portalgun-*` headers itself, and take the port while the service is
 down, and then receive visitors' requests, their tokens and session
@@ -1224,7 +1271,20 @@ into place, so that a crash or a full disk cannot damage it.
   grant and statement held, the time floor, counts, the last refusal, when
   the state was created, `links_from`); `grant.envelope` and
   `statement.envelope`, as accepted; `links`, the spent uses and sessions,
-  never a token or a cookie. Losing the keys means pairing again.
+  never a token or a cookie. Losing the keys means pairing again. The
+  challenge listener's socket (§5) has a name there, `challenge-<16 hex
+  digits>.sock`, only between its bind and its unlinking at start.
+
+**What blue opens**, and nothing else (found by reading its source, a
+test, `internal/blue/dials_test.go`): the tunnel, to the gateway's
+address and port given to `--dial`; the relay, at that address on port
+80, for the certificate library's requests (§5); the unlinked challenge
+listener (§5); the start-up self-test's two UDP sends, from sockets bound
+to nothing (§8, "The confined machine"); a service's socket, only through
+its walked descriptor (§6); and, only on a machine set up with
+`--allow-ports`, `127.0.0.1:<port>` (§6). It binds no `AF_INET` or
+`AF_INET6` socket, listens on none, and resolves no name. `setup` and
+`wildcard-issuer` reach the authority directly.
 
 What is secret: on the admin host the signing key and the SSH key; on a
 machine its private keys, its certificates' keys and its sessions'
@@ -1270,10 +1330,11 @@ of §6 to §11.
 
 | Party | Can read | Can change or cause |
 |---|---|---|
-| **The gateway** (the untrusted public host) | Which names are visited, from where and when, every name under a wildcard portal included; every grant it relays: socket paths, key and link hashes and identifiers, expiries, options, payloads, the authorities' hosts (§8, §10); every report: what each machine serves, socket and connect words, certificate states and errors, each link's identifier, uses and sessions, `links_from`, counts, `network` (§4, §10); a link's confirmation by its size and timing (§8, "A hostile gateway"). Never a key, a token, a cookie or traffic in the clear (§6) | Refuse or disrupt service; withhold a grant, so that an ended credential lives to the window's end and an old destination or route serves on (§6, §8); hand a machine that lost its state an older grant (§4); spend a single-use link by cutting the connection (§6); forge `X-Forwarded-For` (§6); send a wildcard portal's service any name under its label (§6). Not forge or alter a grant, statement or report, nor obtain a certificate (§5) |
+| **The gateway** (the untrusted public host) | Which names are visited, from where and when, every name under a wildcard portal included; every grant it relays: socket paths, key and link hashes and identifiers, expiries, options, payloads, the authorities' hosts (§8, §10); every report: what each machine serves, socket and connect words, certificate states and errors, each link's identifier, uses and sessions, `links_from`, counts, `network` (§4, §10); a link's confirmation by its size and timing (§8, "A hostile gateway"); for each machine, when and how much it talks to its certificate authority through the relay, and to which listed host (§5). Never a key, a token, a cookie or traffic in the clear, the authority's included (§6, §5) | Refuse or disrupt service; delay or refuse a machine's certificates by refusing its relay or its challenges; withhold a grant, so that an ended credential lives to the window's end and an old destination or route serves on (§6, §8); hand a machine that lost its state an older grant (§4); spend a single-use link by cutting the connection (§6); forge `X-Forwarded-For` (§6); send a wildcard portal's service any name under its label (§6). Not forge or alter a grant, statement or report, nor obtain a certificate (§5) |
 | **A visitor** | Only what a portal answers; port 80 says nothing of which names exist (§11); a restricted portal's route cannot be probed without a credential (§6) | Fill connections up to the limits (§11), under a wildcard portal for every name of its label at once; open streams to a wildcard portal's machine under invented names, up to red's limits and the machine's window budget (§11); with a page on a sibling portal, or a site under a wildcard portal, sign another visitor out (§6). Not sign anyone in, nor ride a session |
 | **A service behind a portal** | The requests the rules let through, and for each the identifiers and payload in the `X-Portalgun-*` headers and the address red gave (§6); behind a wildcard portal, every name asked under its label | Its own answers and cookies, including cookies for the zone and the wildcard's parent that shadow a sibling portal's; a site under a wildcard portal, the same for every portal of the zone; not blue's session cookie; not blue's headers, which blue removes (§6, §11) |
 | **A local account on the private machine that is not root** | The sockets' paths in `/proc/net/unix`; on a port, the service directly and the requests that reach it. Not blue's keys or state (§7) | On a port: forge blue's headers, and take the port while the service is down and receive visitors' requests (§6). On a socket: nothing, if the directory and grant are as §6 says. Nothing in blue: it accepts no connection but the tunnel it dials and has no control socket, and the group `portal-blue` grants nothing (§9) |
+| **A compromised machine** | Its own state and keys; the bound socket directories and every socket in them; the host's abstract Unix sockets (§8, "The confined machine") | Serve its own portals with anything (below); through the relay, open connections from the gateway to the authority hosts its grant lists, on port 443, within the relay's limits (§11); try any port of the gateway's address. Not reach loopback (but `127.0.0.1` with `--allow-ports`), the local network or the internet where its unit confines it |
 | **The admin host** | Red's status and every machine's report, and a gateway host's answers during `gateway add` and `gateway upgrade`, all as hostile input, shown cleaned and cut (§8, §9) | Everything: it signs every grant and statement, and logs in to gateway hosts with the operator's own login. Protected by not listening; the signing key is in a file or the TPM (§12) |
 
 ### Who is trusted with what
@@ -1330,7 +1391,13 @@ It can:
 - spend a single-use link by cutting the connection after blue counted
   the use and before the browser had the cookie;
 - guess a weak application-made key offline against its hash (below);
-- answer the challenge of a wildcard, which alone gets it nothing.
+- answer the challenge of a wildcard, which alone gets it nothing;
+- see the timing, sizes and authority host of every request a machine
+  makes to its certificate authority, which it relays, and delay or refuse
+  any of them, so delaying issuance and renewal, which it could already
+  do by failing the challenges; and replay a relay credential it carried,
+  within its minutes, which gets it a connection to a listed authority
+  that it could open itself, and spends the machine's relay limits.
 
 It cannot:
 
@@ -1339,6 +1406,10 @@ It cannot:
   statement to a machine that has seen a newer one;
 - obtain a certificate for a portal: the CAA records name the machine's
   account, and sit where red cannot change them, in a signed zone;
+- read or alter what a machine says to its authority: the relay carries
+  TLS that ends at the authority, verified by blue against the
+  authority's roots, so red has no key for it and cannot pose as the
+  authority;
 - learn a key, a token or a cookie.
 
 ### A hostile visitor
@@ -1364,8 +1435,8 @@ does expensive work for an unknown host pays for it.
 
 Blue's unit shows blue an empty `/run` but for the socket directories the
 operator bound (§15, "Blue's unit"), and no other process (`ProtectProc=invisible`;
-ignored on kernels older than 5.8 and on some container hosts, and stage
-(iii)'s start-up test covers the network only).
+ignored on kernels older than 5.8 and on some container hosts, and the
+start-up self-test covers the network only).
 What it can do is in the table. It cannot swap a socket's path under blue
 (the walk and the connection by descriptor, §6), and what it can do on a
 port is accepted below (§6, "Ports").
@@ -1377,11 +1448,16 @@ ignore their access, and obtain certificates for its names, ordinary
 90-day ones included, and for every name under its wildcard portals'
 labels. They can make red hold the budget it gives their machine, its
 windows and an eighth more, 144.25 MiB, whatever the sizes of their
-frames, and no more (§11, "Unread frames"). In this version the unit does not yet
-confine blue's network (§14, stage (iii)): a compromised blue reaches
-whatever its host's network reaches, and on a machine that takes sockets
-only, it is blue's own code, not the system, that keeps it from
-`127.0.0.1`. They cannot serve another machine's portals,
+frames, and no more (§11, "Unread frames"). Under its unit (below, "The
+confined machine") a compromised blue reaches the gateway's address on
+any port, through the relay the authority hosts its grant lists on port
+443 and only those, within the relay's limits, the sockets of its bound
+directories and the host's abstract Unix sockets; not loopback (but
+`127.0.0.1` with `--allow-ports`), the local network or the internet.
+The relay gives it nothing on the gateway's side: red dials only the
+listed hosts, which the admin takes from a fixed table, never from the
+machine's word, and only at public addresses that are not red's own
+(§10, "The relay request"). They cannot serve another machine's portals,
 obtain a name of their choosing, make a credential the admin did not
 make, or reach the admin host. Recovery: `machine rm`, which prints the
 CAA records to remove, and the names stay held back (§5). A copy of a
@@ -1391,7 +1467,7 @@ second machine: keys are left out of such copies.
 Its reports are its own word. What `status` and `check` show about a
 machine is what that machine says (its certificates, the names it serves,
 its links, what it holds, its counts, its time and whether its unit
-does not confine the network), except the gateway's
+confines the network), except the gateway's
 notes of when it was connected, last connected and displaced, and the
 admin's own DNS lookups; so `check` cannot find what such a machine hides.
 What it says cannot crowd out what others say: one machine gives `check`
@@ -1407,6 +1483,76 @@ its machine key and account keys can still prove themselves wherever
 they are kept, so they must never be used again; and the names it held
 are held back (§5), so that only that key could take them again. `machine
 rm` says so on standard error.
+
+### The confined machine
+
+**Decided by the owner (2026-11-18):** the machine's restricted mode is
+the default, and a host that cannot enforce the network rules runs blue
+only when the machine was set up for it (`--allow-unconfined`, §9).
+Blue's unit (§15) confines it in two layers, and blue tests one of them
+at each start.
+
+- **The network, by address.** The unit denies every address
+  (`IPAddressDeny=any`); its drop-ins allow the gateway's address
+  (`gateway.conf`, written by `install-blue.sh --gateway-address`) and,
+  for a machine set up with `--allow-ports`, `127.0.0.1`
+  (`allow-ports.conf`). An allowed address is allowed on every port; a
+  connection to blue from any other address is dropped too.
+  `SocketBindDeny=any` is in the unit, carried and not relied on: it was
+  measured not enforced on systemd 252; blue binds no port of itself
+  (§5).
+- **The file system, by view**: the system read-only, an empty `/run`
+  but for the socket directories bound read-only, no home directory, a
+  `/tmp` of its own, no other process, D-Bus and the admin's directories
+  hidden by name; writable only its state directory, `/tmp` and
+  `/dev/shm`.
+
+**What it leaves in reach** of a compromised blue: the gateway's address
+on any port (what listens there is the gateway's business); through the
+relay, the listed authority hosts on 443, within its limits (§11); with
+`--allow-ports`, every port on `127.0.0.1`; every socket in a bound
+directory, whatever its owner or mode (the socket walk's rules are blue's
+own policy, not confinement); **every abstract Unix socket of the host**,
+which have no path and are not IP, and which `/proc/self/net/unix` lists
+(only a network namespace of blue's own, impossible as it dials out, or
+Landlock's scope for abstract sockets, Linux 6.12, would stop them; an
+open design point, §14, and an accepted exposure, above); every socket
+outside `/run` its account may write; its own state directory. Out of
+reach: every other address (loopback, the local network, the tailnet, the
+internet), and with them every resolver; the other sockets under `/run`;
+other processes; devices; a privilege.
+
+**The start-up self-test** (`internal/blue/probe.go`). Before anything
+starts, `run` sends one UDP datagram of one byte to `192.0.2.1:9` and one
+to `[2001:db8::1]:9`, documentation addresses no unit allows, each from a
+new socket bound to nothing. The network is confined when the first send
+fails with `EPERM` and the second with `EPERM`, or for want of IPv6
+(`ENETUNREACH`, which a host with no IPv6 route answers for every IPv6
+address, confined or not, or `EAFNOSUPPORT`). Anything else, a send that
+succeeds above all, means the unit does not confine the network. Why UDP:
+measured on a real machine (systemd 252, cgroup v2), a TCP connect to a
+denied address is not refused but its SYN dropped, so it times out just
+as one to an address where nothing answers; a denied UDP send fails at
+once with `EPERM`. Then:
+
+- a machine set up without `--allow-unconfined` starts nothing: `run`
+  logs "the unit does not confine the network; nothing was started",
+  prints "portal-blue: the unit does not confine the network; nothing was
+  started; only a machine set up with --allow-unconfined runs on such a
+  host", raises the alarm `unconfined` to its alarm program, and exits 1;
+- a machine set up with `--allow-unconfined` runs, logs once "the unit
+  does not confine the network; running because this machine was set up
+  with --allow-unconfined", and every report says
+  `"network":"unconfined"`.
+
+What the test proves, and what not: that the unit's address filter
+refuses an address it was never told of, at blue's start, for IPv4 and,
+where the host has it, IPv6. It does not test the view of the file
+system, `/proc` (`ProtectProc=` and `ProcSubset=` are ignored on kernels
+older than 5.8 and on some container hosts), or abstract sockets; nor
+that the filter stays for the whole run. Those are checked by hand, with
+the lines `install-blue.sh` prints (§15). A report without a `network`
+word is the machine's word that its network was confined at start.
 
 ### A service behind a portal
 
@@ -1474,9 +1620,12 @@ them.
   most 30 days; for a restricted one credentials stop at its
   `credentials_until`. `status` and `check` show that the machine has not
   taken its newest grant.
-- **Blue's network not yet confined by its unit** (stage (iii), §14): a
-  compromised blue reaches loopback, the private network and the
-  internet, and `--allow-unconfined` is only reported, never enforced.
+- **Abstract Unix sockets on a machine's host** (§8, "The confined
+  machine"): a compromised blue can connect to every abstract Unix socket
+  of its host's network namespace, which neither the unit's view nor its
+  address filter stops. Recommended to the owner: accept it for now, and
+  look at it again before blue runs on the admin host. The owner, on
+  2026-11-19: "Agreed."
 - **A restored snapshot.** Blue's memory and links file put back together
   from one earlier moment bring back the uses spent since, for links still
   listed and not expired; this is not detected (§6).
@@ -1683,7 +1832,10 @@ only (set up without --allow-ports)" or "its portals may lead to ports
 (set up with --allow-ports)", then "; it was set up to run only where
 its unit confines the network (set up without --allow-unconfined), which
 this version of portal-blue does not test" or "; it runs where its unit
-does not confine the network (set up with --allow-unconfined)". **`machine list`** prints
+does not confine the network (set up with --allow-unconfined)". (The
+words "which this version of portal-blue does not test" are stage (ii)'s:
+blue now tests it at each start, §8, and they are to change in the
+admin.) **`machine list`** prints
 `<name>\t<gateway>\t<machine key>\t<authority>\t<account>\t` then
 `sockets-only` or `ports`, then `\tunconfined` when it was set up with
 `--allow-unconfined`, then `\twildcard <authority> <account>` when it has
@@ -1946,9 +2098,11 @@ machine <m>: links first listed before grant serial <n> are refused: its record 
 A wildcard portal is served as `serves *.<label>.<zone>: open, socket
 <path>, path <word>`. The line on the network is printed when there is a
 report, followed by the finding of `check` (below) when the report and
-the registry disagree. A report with no network field is "not measured",
-never "confines": until the start-up probe of stage (iii) (§14) nothing
-measures the network, and no unit confines it. Also printed: a line about ports when a restricted
+the registry disagree. A report with no network field is from a blue
+that found its unit confining the network at its start (§8, "The
+confined machine"); the line printed for it is still stage (ii)'s,
+"network confinement not measured: …", which no longer holds and is to
+change in the admin. Also printed: a line about ports when a restricted
 portal is on one, and lines
 when the gateway relayed what is not the machine's report, a report older
 than one seen, or one dated ahead. Words come from §6's fixed list;
@@ -2019,7 +2173,7 @@ set-up, once
   wildcard-issuer (--production | --authority <url>) --agree-tos [--state <dir>]
         [--authority-roots <file>] [--caa-identity <name>] [--profile <name>]
 upkeep
-  run [--state <dir>] [--dial <host:port>] [--alarm <program>]
+  run [--state <dir>] --dial <address:port> [--alarm <program>]
   check-state [--state <dir>]
   help [<command>]
 ```
@@ -2027,8 +2181,8 @@ upkeep
 `--state` defaults to `/var/lib/portal-blue`. The commands belong to the
 account the service runs as (`check-state`, which changes nothing, also to
 root). Blue has no other command: it listens on
-nothing but the tunnel it dials, and what a machine serves is read with
-`portalgun status`.
+no port and dials nothing but its gateway (§7, "What blue opens"), and
+what a machine serves is read with `portalgun status`.
 
 **Every command reads `config.json` first.** Of another format, it exits
 1 with "the state directory is of another version of portalgun; nothing
@@ -2063,15 +2217,15 @@ with another invite or authority, or another choice below, it refuses
 nothing was changed"). It reuses key files already in `keys/`.
 
 **The two choices at setup** (proposal 4, D-1; decided by the owner
-2026-11-18, §6). Without flags the machine takes sockets only and is
-meant to run where its unit confines the network. `--allow-ports` lets
-its portals lead to ports as well (§6, "Ports"). `--allow-unconfined`
-says the machine may run on a host whose unit does not confine its
-network; in this version it is reported only: every report of such a
-machine says `"network":"unconfined"`, and no probe is made (stage (iii)
-adds the probe and the refusal to run, §14). Both are written to
-`config.json` and carried in the pairing string; no flag of `run`
-changes them.
+2026-11-18, §6). Without flags the machine takes sockets only and runs
+only where its unit confines the network. `--allow-ports` lets its
+portals lead to ports as well (§6, "Ports"); its unit then needs
+`allow-ports.conf` (§15). `--allow-unconfined` lets it run on a host
+whose unit does not confine its network: `run`'s start-up self-test then
+lets it start, and every report says `"network":"unconfined"` (§8, "The
+confined machine"); without it, `run` refuses to start on such a host.
+Both are written to `config.json` and carried in the pairing string; no
+flag of `run` changes them.
 
 **`wildcard-issuer`** prints the second authority's terms of service on
 standard error, then, with `--agree-tos`, opens the second account and
@@ -2081,14 +2235,31 @@ input)` and to restart the service.
 `--staging` is refused there. Run again with the same settings it prints
 the same line; with others it refuses.
 
-**`run`** is the service. `--dial` replaces the tunnel's address for
-dialling (the name blue expects stays `tunnel.<zone>`). It logs to
-standard error and prints nothing to standard output; it stops cleanly
-on `SIGINT` or `SIGTERM`.
+**`run`** is the service. `--dial` is required: the gateway's address
+and the tunnel's port, one IP address and a port, `192.0.2.10:443` or
+`[2001:db8::10]:443`, at most 64 bytes: no name, no zone, not an
+IPv4-mapped IPv6 address, not the unspecified address, not port 0
+(`parseDial`). Without it, or with anything else, `run` prints its usage
+and exits 2, having read nothing. Blue dials the tunnel there (the name
+it expects stays `tunnel.<zone>`) and the relay at the same address on
+port 80 (`relayPort`); it resolves no name. Then, before anything else,
+the start-up self-test (§8, "The confined machine"): on a host whose unit
+does not confine the network, a machine set up without
+`--allow-unconfined` prints "portal-blue: the unit does not confine the
+network; nothing was started; only a machine set up with
+--allow-unconfined runs on such a host" and exits 1. It logs to standard
+error and prints nothing to standard output; it stops cleanly on
+`SIGINT` or `SIGTERM`. Blue's unit gives `--dial` from `gateway.conf`
+(§15).
 
 **Blue's alarm.** Each alarm is a log line and, with `--alarm`, one line
 `portal-blue alarm: <kind>[ <detail>]` to the alarm program (as the notify
-program above), and one more on the report's count. The kinds:
+program above), and one more on the report's count. The program runs
+inside blue's unit, confined as blue is, with its network: the gateway's
+address and nothing else. So it must be local, writing the line to a
+file in the state directory that the host forwards (`deploy/README.md`,
+"Blue's alarms"); one that mails or posts fails, and blue logs "the alarm
+program did not run to a good end". The kinds:
 
 | Line | Raised when |
 |---|---|
@@ -2101,6 +2272,7 @@ program above), and one more on the report's count. The kinds:
 | `links unsaved` | a change to links or sessions could not be saved |
 | `links full` | a confirmation found the record of spent uses full |
 | `memory unsaved` | the grant in force or the statement held is not recorded |
+| `unconfined` | `run` refused to start: the unit does not confine the network, and the machine was not set up with `--allow-unconfined` (sent from `run` itself, as nothing was started; not on any report) |
 
 A condition is raised when it appears and again each day it lasts; an
 event when it happens; neither kind more than once an hour for one key (a
@@ -2124,8 +2296,10 @@ None is for daily use: `gateway add` runs them on the host.
   it prints the same key; with others it refuses ("the state directory was
   initialised with another zone or admin key"). `--new-key` replaces the
   key and forgets the pushed files and status records.
-- **`run`** is the service: `--listen` (`:443`), `--listen-http` (`:80`;
-  empty turns it off), `--listen-dns` (no default: without it red answers
+- **`run`** is the service: `--listen` (`:443`), `--listen-http` (`:80`,
+  the redirect and the machines' relay to their authorities, §10 "The
+  relay request"; empty turns both off, and machines then get no
+  certificate), `--listen-dns` (no default: without it red answers
   no DNS, and says once that wildcards cannot get certificates). The DNS
   address must be one IP address and a port, not all addresses, and
   bindable for UDP and TCP when red starts, or `run` exits 1. Defaults:
@@ -2217,9 +2391,10 @@ machine's name and key: the field names are older than the word
   dials (stage (ii) security review, finding 8). At most two
   (`grant.MaxAuthorities`), each a name in canonical form (lower case, no
   port, no trailing dot; an address given as a number is left out),
-  strictly ascending; omitted for none, as for a test authority. For
-  stage (iii)'s relay (§14), which must still refuse every address that is
-  not public; nothing reads it in this version.
+  strictly ascending; omitted for none, as for a test authority. Red
+  relays a machine only to these hosts, and blue asks the relay for no
+  other (§10, "The relay request"); red still refuses every address that
+  is not public, whatever the list says.
 - `entries`: never null, at most 40 (`grant.MaxNames`), static, fixed and
   wildcard entries together, ascending by name, no name twice. Each is
   `{"kind","name","access","port"|"socket","issuer"?,"route"?,
@@ -2278,8 +2453,9 @@ not valid in any part is refused whole.
   word, present exactly for a socket; `connect`, the last connection's
   word, if there was one. A word outside §6's fixed list is refused.
 - `network`: absent, or `unconfined` (`grant.NetworkUnconfined`) for a
-  machine set up with `--allow-unconfined` (§9); any other word is
-  refused.
+  machine set up with `--allow-unconfined` whose start-up self-test found
+  the network not confined (§8, "The confined machine"); any other word
+  is refused. Absent means the test found it confined.
 
 Nothing in a report names an account or a uid, or is free text from red,
 a browser or the authority.
@@ -2432,6 +2608,74 @@ spelling. Space around a paste is dropped; nothing else is forgiven.
   already forwarded, or a WebSocket already upgraded, against a new route.
   For a wildcard portal that is every connection under its label, one
   entry. Red's routes are by name only and do not change.
+
+### The relay request
+
+The request a machine sends to its gateway's port 80 to reach its
+certificate authority (proposal 4, D-12; `internal/red/relay.go`, whose
+first comment is the wire, and `internal/blue/relayproxy.go`). It passes
+between programs upgraded together and is not a versioned format: a
+build reads exactly this and refuses anything else.
+
+Blue's HTTP transport, given the proxy address
+`http://<key>:<m>.<signature>@<gateway address>:80`, sends on a new TCP
+connection:
+
+```
+CONNECT <host>:443 HTTP/1.1
+Host: <host>:443
+Proxy-Authorization: Basic <base64 of "<key>:<m>.<signature>">
+```
+
+- `<host>` is a name in canonical form (lower case, no trailing dot, not
+  an address), and the target is exactly `<host>:443`.
+- `Proxy-Authorization` appears once, `Basic`, one space, standard base64
+  with padding, at most 256 bytes. `<key>` is the machine key as the
+  pushed file spells it (43 characters); `<m>` the unix minute blue
+  signed in, `floor(seconds / 60)`, decimal, one to ten digits, no
+  leading zero; `<signature>` the Ed25519 signature by that key over the
+  ASCII bytes `portalgun-relay|<host>|<m>`, no newline, as base64url
+  without padding (86 characters). The minute travels in the credential
+  so that red can refuse a stale one before any signature work, and then
+  checks exactly one signature.
+- Other headers and any body are not read.
+
+Red checks, cheapest first; the first that fails answers with the status
+and its one word as the body, `Connection: close` (and, for 407,
+`Proxy-Authenticate: Basic realm="portalgun-relay"`), dials nothing and
+closes:
+
+| Status | Word | When |
+|---|---|---|
+| 403 | `relay` | no pushed file in force |
+| 403 | `target` | the target is not `<host>:443` with `<host>` in canonical form |
+| 407 | `credential` | `Proxy-Authorization` missing, repeated, not `Basic`, not its one spelling, too long, or not `<key>:<m>.<signature>` |
+| 407 | `machine` | the key is no machine's in the pushed file in force |
+| 403 | `host` | `<host>` is not in that machine's grant's `authorities` |
+| 407 | `minute` | `<m>` is more than five minutes from red's (`relayMinuteSlack`, the 300 s of blue's clock slack) |
+| 407 | `signature` | the signature does not verify |
+| 429 | `limit` | the machine has 4 relays open, red 64, or the machine has opened its hour's 64 (§11) |
+| 502 | `dial` | `<host>` did not resolve, every address it resolved to is refused, or the connect took over 10 s |
+
+Red resolves `<host>` with its own resolver and judges, in the dialer's
+`Control`, the address it is actually connecting to (so no answer that
+changes between lookup and connect gets past): it refuses an address that
+is unspecified, loopback, private (RFC 1918, `fc00::/7`), link-local,
+CGNAT (`100.64.0.0/10`), multicast, reserved, a documentation or
+benchmarking range, IPv4-mapped, NAT64, 6to4, Teredo, an IETF protocol
+assignment, IPv6 outside `2000::/3`, and red's own addresses (its
+interfaces', the one the request arrived on, and its DNS address); one
+pure function, a row per range (`relayRanges`). A port other than 443 is
+never dialled. On success red answers exactly `HTTP/1.1 200 OK` and an
+empty line, then copies bytes both ways, unread and unlogged, until a
+side closes, a limit of §11 is reached, or the machine's grant leaves
+the file in force or stops listing `<host>`. A request that is not
+`CONNECT` gets port 80's other answers (§11); `CONNECT` is judged before
+port 80's rule against credentials in clear. A captured credential can be
+replayed within its minutes: it gives a pipe from the gateway to a listed
+authority, which anyone can open, and spends the machine's limits. No
+nonce is kept. Refusals are logged at most once a minute in all
+(`relayLogEvery`).
 
 ## 11. Limits and the data path
 
@@ -2655,7 +2899,33 @@ Otherwise a host that is a valid name under the zone, with a path and
 query of at most 2,000 bytes, gets a `308` to the same address over
 HTTPS, whether or not the name is granted, so that port 80 tells nobody
 which names exist; anything else `400`. Each answer closes its
-connection.
+connection. A `CONNECT` request is the relay (§10, "The relay request"),
+judged before the rule on credentials.
+
+**The relay** (`internal/red/limits.go`). A relay keeps its port-80
+connection's place, in all and for its source, for its whole life;
+relays are counted apart from browsers' connections and never touch the
+tunnel.
+
+| Limit | Value | Constant |
+|---|---|---|
+| Relays of one machine open at once; in all | 4; 64 | `relayMaxOpenPerMachine`, `relayMaxOpen` |
+| Relays one machine may open | 64 at once, then one each 56.25 s (64 an hour) | `relayBurst`, `relayEvery` |
+| Resolving and connecting | 10 s | `relayDialTimeout` |
+| A relay with no byte either way | 60 s | `relayIdle` |
+| A relay's whole life | 10 min | `relayLife` |
+| Bytes each way | 4 MiB | `relayMaxBytes` |
+| A credential's minute from red's | 5 | `relayMinuteSlack` |
+| The request head; its deadline | 8 kB; 10 s (port 80's) | `redirectMaxRead`, `defaultRedirectHeaderTimeout` |
+
+An order through the certificate library is a few dozen HTTPS requests
+of a few kB each, on one or two connections the library keeps alive; a
+credential is reused for three minutes (§5). Measured against the test
+authority (`TestRelayBurstWithinLimits`): eight names ordered at once
+took one relay connection, one open at a time. There is no per-machine
+pace of credential checks, which would let anyone who knows a machine's
+key delay its renewals; port 80's per-source and total limits bound what
+the checks cost.
 
 **The DNS responder** (`internal/red/dnsserve.go`,
 `internal/dnsanswer`). It runs while red serves a pushed file and has a
@@ -2823,72 +3093,38 @@ signing key against the host's real TPM).
   input that ever failed is kept under `testdata/fuzz/`.
 
 **Shown only on real machines**, by the scripts in `test/smoke`
-(`real.sh`, `real-links.sh`, `real-wild.sh`, `real-keys.sh`), against the
+(`real.sh`, `real-links.sh`, `real-wild.sh`, `real-keys.sh`,
+`real-confined.sh`), against the
 real gateway, a confined machine and the authority's staging service:
 a real SSH and locked account; DNS records published and found by a
 public resolver, with DNSSEC; a certificate obtained through the tunnel
-and through red's DNS; the kernel's and systemd's confinement of blue
-around a real socket; links pressed in real browsers over the internet;
+and through red's DNS, and through red's relay; the kernel's and systemd's
+confinement of blue around a real socket, and its network, from inside
+the unit's rules; links pressed in real browsers over the internet;
 and, once by the owner, Safari.
 
 ## 14. Not built, and decided
 
-- **Stage (iii) of phase P: blue's network confined**, decided by the
-  owner on 2026-11-18 (proposal 4, P-D: "The restricted mode should be
-  default, with port binding requiring an explicit flag"; the owner's
-  question, "Can `portal-blue` get its DNS from `portal-red` instead of
-  the host?", is answered by blue resolving nothing in `run`; the changes
-  to Decided text approved the same day) and planned (`docs/PLAN.md`).
-  Its rules, in short:
-  - *The gateway by address.* `install-blue.sh --gateway-address
-    <address>` writes a drop-in allowing that one address and running
-    `run --dial <address>:443`; blue resolves no name in `run`.
-  - *The relay through the gateway.* Blue reaches its certificate
-    authority through a CONNECT relay on red's port 80, `ACMEIssuer`'s
-    proxy set per request, authenticated by the machine key's Ed25519
-    signature over `portalgun-relay|<host>|<minute>` in
-    `Proxy-Authorization`; red checks, cheapest first, that it is a
-    `CONNECT` to `<host>:443`, the key's grant is in force, the host is in
-    its `authorities`, the minute within five of red's, then the
-    signature; red dials by its own resolver under a rule, judged on the
-    address actually connected, that refuses loopback, private,
-    link-local, CGNAT, multicast, documentation, NAT64, 6to4, Teredo and
-    red's own addresses; four relays at once, 64 an hour, 10 s to connect,
-    60 s idle, 10 min in all, 4 MiB each way. This is the third use of
-    the grant by red that the owner approved (§4).
-  - *Deny all but the gateway.* Blue's unit gets `IPAddressDeny=any`,
-    with `IPAddressAllow=` only for the gateway's address and, for
-    `--allow-ports`, `127.0.0.1` in a drop-in; `SocketBindDeny=any` is
-    carried and not relied on (measured not enforced, systemd 252).
-  - *No bound port.* The held loopback port (§5) is replaced by an
-    `AF_UNIX` listener whose path is unlinked at once, given to the
-    certificate library as `fd/<n>`, guarded by a check that it listens;
-    blue then never binds an `AF_INET` or `AF_INET6` socket.
-  - *Blue's start-up self-test.* Before anything starts, `run` tries
-    three non-blocking connects to port 443 (`192.0.2.1`,
-    `[2001:db8::1]`, `[::ffff:192.0.2.1]`); unless they fail as a
-    confining unit makes them, a machine set up normally refuses to run
-    ("the unit does not confine the network; nothing was started"), and
-    one set up with `--allow-unconfined` runs, says so once and reports
-    `"network":"unconfined"`.
-  - *The alarm program* runs under the same confinement, so it must be
-    local.
-  No format changes; spikes S-A, S-C, S-D and S-E come first.
-- **Blue's unit, the non-network layer of stage (ii)** (proposal 4, D-7
-  to D-9) is built: `deploy/portal-blue.service` is the one confined
-  unit (§15), with the drop-ins `sockets.conf` and `allow-ports.conf`.
-  What is not built is the network layer above (stage (iii)); until then
-  the unit binds the resolver's files (`stub-resolv.conf`,
-  `resolv.conf` and the like, read-only, those that exist), which go with
-  blue's resolving in `run`.
 - **Keys or links on a wildcard portal**, routes on one, names deeper than
   one label, a certificate for each name under it, `X-Forwarded-Host`, a
   higher per-name limit for its label, its label on the Public Suffix
   List, and changing a portal's access with `set`: left out on purpose
   (proposal 4). A session belongs to one exact name, so links would not
   fit as built.
-- **Landlock's scope** against abstract Unix sockets, which a compromised
-  blue in the host's network namespace can reach.
+- **Abstract Unix sockets kept from blue: an open design point.**
+  `IPAddressDeny=` does not stop them (they are not IP), blue's unit must
+  allow `AF_UNIX` (its socket destinations), and `PrivateNetwork=` would
+  cut blue from its gateway. What could: Landlock's scope for abstract
+  sockets (`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, Linux 6.12), applied by
+  blue to itself at start, or a seccomp rule refusing `connect` to an
+  abstract address, beyond what `SystemCallFilter=` expresses. Which, and
+  what blue does where neither is there, is open. Accepted for now by the
+  owner (2026-11-19, §8), to be looked at again before blue runs on the
+  admin host.
+- **A self-test of the view** of the file system: that `/run` is empty
+  but for the bound directories, that `/run/dbus` and other processes are
+  out of sight (stage (ii) security review, finding 10). The start-up
+  self-test covers the network only.
 - **`show <portal>`**, a command that shows one portal.
 - **Re-pairing** a machine under its name, and replacing the signing key
   short of pairing every machine again.
@@ -2916,8 +3152,10 @@ commands):
 2. `portalgun gateway add <gateway> <login> --zone <zone>`: prepares the
    host, records it, and prints the zone's two records to publish. For
    wildcards, put red's DNS address in `/etc/portal-red/dns.conf`.
-3. On the machine: `install-blue.sh` (the account `portal-blue`, the state
-   directory, the binary and its manual page, the unit); then, as
+3. On the machine: `install-blue.sh <binary> --gateway-address
+   <address>` (the account `portal-blue`, the state directory, the binary
+   and its manual page, the unit, and its drop-in `gateway.conf` with the
+   gateway's address, required on a first install); then, as
    `portal-blue`, `portal-blue setup <invite> --agree-tos` with the invite
    from `gateway show` (it reaches the staging authority; **Decided**
    (owner, 2026-11-18), §9). Add `--allow-ports` only for a machine that
@@ -2928,7 +3166,8 @@ commands):
    second account, `portal-blue wildcard-issuer` on the machine and
    `portalgun machine issuer-account <machine> < account.txt`, before any
    wildcard or wildcard portal is added.
-5. On the machine: `systemctl enable --now portal-blue`.
+5. On the machine: `systemctl enable --now portal-blue`, and check its
+   confinement with the lines `install-blue.sh` printed.
 6. On the admin host: `install-admin.sh`, the two timers, a notify program
    that reaches the operator, and a `sudoers` line.
 7. For each service: `open`, its records and `verify` for a name of its
@@ -3023,9 +3262,13 @@ socket and its directory's search bit to `portal-blue`.
   wants blue's alarms beyond its log adds one.
 
 **Blue's unit** (`deploy/portal-blue.service`, systemd 252 and later) is
-the one unit a machine runs under, and it is the confined one. Its
-directive groups: the account `portal-blue`, with `StateDirectory=` mode
-0700 and `UMask=0077`; `Restart=always`, `RestartSec=2`; resources
+the one unit a machine runs under, and it is the confined one (§8, "The
+confined machine"). Its directive groups: the account `portal-blue`,
+with `StateDirectory=` mode 0700 and `UMask=0077`; `ExecStart=` with
+`--dial ${PORTAL_BLUE_DIAL}`, `AssertPathExists=` on `gateway.conf`,
+`Restart=always`, `RestartSec=2` and `RestartPreventExitStatus=2`; the
+network (`IPAddressDeny=any`, and `SocketBindDeny=any`, carried and not
+relied on); resources
 (`MemoryMax=1G`, `TasksMax=256`, `LimitNOFILE=8192`); no privilege
 (`CapabilityBoundingSet=` and `AmbientCapabilities=` empty,
 `NoNewPrivileges`, `RestrictSUIDSGID`, `LockPersonality`,
@@ -3035,37 +3278,64 @@ directive groups: the account `portal-blue`, with `StateDirectory=` mode
 @setuid @aio @timer @cpu-emulation`, a refused call failing with `EPERM`,
 native architecture only) and `RestrictAddressFamilies=AF_INET AF_INET6
 AF_UNIX`; the files (`ProtectSystem=strict`, `ProtectHome=yes`,
-`PrivateTmp=yes`, `TemporaryFileSystem=/run:ro`, the resolver's files
-bound read-only until stage (iii), `InaccessiblePaths=` for D-Bus and the
-admin's directories, `ProtectProc=invisible`, `ProcSubset=pid`); devices
+`PrivateTmp=yes`, `TemporaryFileSystem=/run:ro` with nothing of its own
+bound into it, `InaccessiblePaths=` for D-Bus and the admin's
+directories, `ProtectProc=invisible`, `ProcSubset=pid`); devices
 and the kernel (`PrivateDevices`, `DevicePolicy=closed`, `PrivateIPC`,
 `RemoveIPC`, the `ProtectKernel*`, `ProtectControlGroups`,
 `ProtectClock`, `ProtectHostname`). Not set, on purpose: `PrivateUsers=`,
-`PrivateNetwork=`, and until stage (iii) `IPAddressDeny=` and
-`SocketBindDeny=`. Two drop-ins loosen it, in
-`/etc/systemd/system/portal-blue.service.d/`: `sockets.conf`, written by
-`install-blue.sh --socket-dir <dir>` (one flag for each directory blue may
-reach; `BindReadOnlyPaths=` for each, and `After=` for a service that
-makes one; given, the flags replace the file's list), and
-`allow-ports.conf` for a machine set up with `--allow-ports`. The gateway's
+`PrivateNetwork=`, and `IPAddressAllow=`, which only the drop-ins set.
+Three drop-ins loosen it, in `/etc/systemd/system/portal-blue.service.d/`:
+
+- `gateway.conf`, written by `install-blue.sh --gateway-address
+  <address>`: `IPAddressAllow=` for each address given (an IP address in
+  its plain form, at most one of each family; no name, prefix length,
+  zone, port, unspecified or IPv4-mapped address) and
+  `Environment=PORTAL_BLUE_DIAL=<first>:443` (`[<first>]:443` for IPv6),
+  which the service manager puts on `run`'s command line; blue's code
+  reads no environment variable. The unit fails closed without it: it
+  does not start ("Assertion failed"), and should the variable be unset
+  `run` gets an empty `--dial`, exits 2, and is not restarted. A first
+  install without `--gateway-address` is refused: "refused: the
+  gateway's address is needed: give --gateway-address <address>
+  (deploy/README.md, "Order"); nothing was installed". Given again, it
+  replaces the file; not given, the file is kept. A drop-in that
+  replaces `ExecStart=`, as for `--alarm`, keeps `--dial
+  ${PORTAL_BLUE_DIAL}`.
+- `sockets.conf`, written by `install-blue.sh --socket-dir <dir>` (one
+  flag for each directory blue may reach; `BindReadOnlyPaths=` for each,
+  and `After=` for a service that makes one; given, the flags replace the
+  file's list).
+- `allow-ports.conf`, for a machine set up with `--allow-ports`:
+  `IPAddressAllow=127.0.0.1/32`, every port on `127.0.0.1` and nothing
+  else (blue dials a port on `127.0.0.1` only).
+
+`install-blue.sh` prints the commands that check the confinement once
+blue runs: `systemctl show -p IPAddressDeny -p IPAddressAllow
+portal-blue`; the journal, for a line of the self-test (none when it
+passes); `ss -ltnup`, for any socket of blue's listening (none); and the
+`nsenter` views of `/run` and `/proc`. `test/smoke/real-confined.sh`
+checks it on a real host from inside the unit's rules.
+
+**Moving a gateway to a new address.** Blue dials an address, so on each
+of its machines, once the record `tunnel.<zone>` is changed, run
+`install-blue.sh` with the installed binary and `--gateway-address <new
+address>`, then restart blue. Until then the machine cannot reach the
+gateway; `check` finds it disconnected after three days. A machine
+installed before `gateway.conf` existed is given one the same way.
+
+The gateway's
 unit (`portal-red.service`) has `MemoryMax=1G`, `TasksMax=256`,
 `LimitNOFILE=8192`, `Restart=always` and `RestartSec=5`.
 
 **What blue's unit does not keep from a compromised blue** (stage (ii)
-security review, finding 4). The empty `/run` is a view of the file
-system, not a fence. A compromised blue still reaches every abstract Unix
-socket of the host (no path; `PrivateNetwork=` is not set, as blue dials
-out, and `AF_UNIX` is allowed), and `/proc/self/net/unix` lists them;
-every socket outside `/run` that the account may write; all TCP on
-loopback, the local network and the internet until stage (iii); and every
-socket in a bound directory, whatever its owner or mode: the socket walk's
-rules are blue's own policy, not confinement, so a bound directory should
-hold only its one service's socket. It may write only its state
-directory, its `/tmp` and `/dev/shm`. `ProtectProc=` and `ProcSubset=` are
-ignored on kernels older than 5.8 and on some container hosts, and stage
-(iii)'s start-up test covers the network only; `deploy/README.md` gives
-the `nsenter` lines that show the view, and `install-blue.sh` prints
-them.
+security review, finding 4) is listed in §8, "The confined machine": the
+gateway's address on any port, the listed authorities through the relay,
+every socket in a bound directory (so a bound directory should hold only
+its one service's socket), the host's abstract Unix sockets, every socket
+outside `/run` the account may write, and its own state directory;
+`127.0.0.1` too with `--allow-ports`. `deploy/README.md`, "What blue can
+reach", says the same to the operator.
 
 **Upgrading. There is no upgrade path between versions** (**Decided
 2026-11-18**: "Don't worry about setting up the machines from scratch.
@@ -3079,7 +3349,11 @@ replaced by stopping blue, installing it and starting blue. Across
 versions the machines are set up again from nothing, in the order above,
 and every portal, key, link and session of the old installation ends with
 it. Phase P's stage (ii) is such a cut (§10): every machine is set up
-again for it, choosing then whether it allows ports.
+again for it, choosing then whether it allows ports. Stage (iii) changes
+no format: each machine is given the new binary and unit by
+`install-blue.sh` with `--gateway-address` once, and the gateway its new
+`portal-red` by `gateway upgrade`; red and blue are upgraded together, as
+the relay request is between programs of one build.
 
 **Backing up the admin directory.** It is the unit of backup: archive it
 and encrypt the archive. With the key in the TPM a copy holds nothing
@@ -3090,7 +3364,8 @@ hand what differs (machines and portals made or removed since) and then
 runs `push --take-over`. Commands that remove something say that a new
 backup is due.
 
-**Undoing.** `install-blue.sh --remove` (and `--purge` for its state and
-account), then `machine rm`; `install-admin.sh --remove`; `close` a
+**Undoing.** `install-blue.sh --remove` (the unit, its three drop-ins,
+the binary and the manual page; `--purge` also its state and account),
+then `machine rm`; `install-admin.sh --remove`; `close` a
 portal and delete its records; `gateway rm` forgets a gateway, and what
 was installed on the host is removed there by hand.
