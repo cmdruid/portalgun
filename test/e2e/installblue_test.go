@@ -56,9 +56,10 @@ func runInstallBlue(t *testing.T, args ...string) installRun {
 	}
 	shims, log, kept := t.TempDir(), filepath.Join(t.TempDir(), "writes"), t.TempDir()
 	scripts := map[string]string{
-		"id":              `if [ "${1:-}" = -u ]; then echo 0; else exec ` + realID + ` "$@"; fi`,
-		"systemctl":       `exit 0`,
-		"systemd-analyze": `exit 0`,
+		"id":        `if [ "${1:-}" = -u ]; then echo 0; else exec ` + realID + ` "$@"; fi`,
+		"systemctl": `exit 0`,
+		// A test sets ANALYZE_OUT to what the host's systemd-analyze would say.
+		"systemd-analyze": `[ -z "${ANALYZE_OUT:-}" ] || printf '%s\n' "$ANALYZE_OUT"; exit 0`,
 		// The last two words are the source and the destination.
 		"install": `echo "install $*" >>` + log + `
 src= dst=
@@ -273,7 +274,7 @@ func TestInstallBlueWritesGatewayConf(t *testing.T) {
 		// The closing text gives the commands that check the confinement.
 		for _, line := range []string{
 			"  systemctl show -p IPAddressDeny -p IPAddressAllow portal-blue\n",
-			"  journalctl -u portal-blue -b --no-pager | grep -F 'does not confine the network'\n",
+			"  journalctl -u portal-blue -b --no-pager | grep -F 'network confinement: confined (start-up test)'\n",
 			"  ss -ltnup | grep -F portal-blue\n",
 		} {
 			if !strings.Contains(r.stdout, line) {
@@ -292,6 +293,26 @@ func TestInstallBlueRemovesGatewayConf(t *testing.T) {
 	for _, f := range []string{"gateway.conf", "sockets.conf", "allow-ports.conf"} {
 		if !strings.Contains(r.writes, " /etc/systemd/system/portal-blue.service.d/"+f) {
 			t.Errorf("%s is not removed:\n%s", f, r.writes)
+		}
+	}
+}
+
+// Proves SPEC §15 ("Proposed for phase P"): install-blue.sh judges the output of systemd-analyze verify by the messages that name portal-blue.service or its drop-ins alone: another unit's warning is noted and ignored, the unit's own stops the install.
+func TestInstallBlueJudgesOnlyItsOwnUnit(t *testing.T) {
+	gatewayArgs := []string{"--gateway-address", "192.0.2.10"}
+	t.Setenv("ANALYZE_OUT", "/etc/systemd/system/other.service:7: Unknown key name 'Foo' in section 'Service', ignoring.")
+	r := runInstallBlue(t, gatewayArgs...)
+	if !r.ok || !strings.Contains(r.stderr, "warnings were ignored") || strings.Contains(r.stderr, "other.service") {
+		t.Errorf("another unit's warning: ok %v, stderr %q", r.ok, r.stderr)
+	}
+	for _, line := range []string{
+		"/etc/systemd/system/portal-blue.service:7: Unknown key name 'Foo' in section 'Service', ignoring.",
+		"/etc/systemd/system/portal-blue.service.d/gateway.conf:2: Unknown key name 'Foo' in section 'Service', ignoring.",
+	} {
+		t.Setenv("ANALYZE_OUT", "/etc/systemd/system/other.service:7: Warning.\n"+line)
+		r := runInstallBlue(t, gatewayArgs...)
+		if r.ok || !strings.Contains(r.stderr, line) || strings.Contains(r.stderr, "other.service") {
+			t.Errorf("a warning on %q: ok %v, stderr %q", line, r.ok, r.stderr)
 		}
 	}
 }

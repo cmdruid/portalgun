@@ -417,9 +417,16 @@ fi
 
 if command -v systemd-analyze >/dev/null 2>&1; then
 	out=$(systemd-analyze verify "$UNIT" 2>&1) || true
-	if [ -n "$out" ]; then
-		printf '%s\n' "$out" >&2
+	# Only a message that names portal-blue.service (its drop-in files are
+	# named under portal-blue.service.d) is judged: the host's other units
+	# may warn of their own.
+	mine=$(printf '%s\n' "$out" | grep -F 'portal-blue.service' || true)
+	if [ -n "$mine" ]; then
+		printf '%s\n' "$mine" >&2
 		die "systemd-analyze verify reported the lines above; stopped"
+	fi
+	if [ -n "$out" ]; then
+		echo "install-blue: systemd-analyze verify warned of other units; those warnings were ignored" >&2
 	fi
 fi
 systemctl daemon-reload
@@ -439,11 +446,11 @@ reads it from standard input; then:
   systemctl enable --now portal-blue
 Then check the confinement (deploy/README.md, "What blue can reach").
 The network: the gateway's address allowed and nothing else (and
-127.0.0.1 with --allow-ports); no line of blue's self-test refusing or
-warning (blue logs nothing when the test passes); no TCP or UDP socket of
-blue's listening (each command prints nothing but the first):
+127.0.0.1 with --allow-ports); blue's log says the self-test passed
+(the second command prints the line); no TCP or UDP socket of blue's
+listening (the others print nothing but the first):
   systemctl show -p IPAddressDeny -p IPAddressAllow portal-blue
-  journalctl -u portal-blue -b --no-pager | grep -F 'does not confine the network'
+  journalctl -u portal-blue -b --no-pager | grep -F 'network confinement: confined (start-up test)'
   ss -ltnup | grep -F portal-blue
 The view (ProtectProc= and ProcSubset= are ignored on kernels older than
 5.8 and on some container hosts): /run holds only the bound directories,
