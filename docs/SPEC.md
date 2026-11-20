@@ -2672,20 +2672,27 @@ Proxy-Authorization: Basic <base64 of "<key>:<m>.<nonce>.<signature>">
 Red checks, cheapest first; the first that fails answers with the status
 and its one word as the body, `Connection: close` (and, for 407,
 `Proxy-Authenticate: Basic realm="portalgun-relay"`), dials nothing and
-closes:
+closes. **Every refusal before the signature of a machine in the pushed
+file in force has verified is one answer, `407 credential`**, whatever
+failed, so that a stranger cannot tell an unknown machine, an unlisted
+host, a stale minute, a bad signature, a credential taken before, a
+malformed request or a gateway that relays nothing apart, nor learn which
+machines red knows or which hosts their grants list. Red logs the reason
+(the word in parentheses below); refusals after the signature keep their
+own words (`relayAnswerWord`, a pure function):
 
-| Status | Word | When |
+| Status | Word answered (reason logged) | When |
 |---|---|---|
-| 403 | `relay` | no pushed file in force |
-| 403 | `target` | the target is not `<host>:443` with `<host>` in canonical form |
-| 407 | `credential` | `Proxy-Authorization` missing, repeated, not `Basic`, not its one spelling, too long, or not `<key>:<m>.<nonce>.<signature>` |
-| 407 | `machine` | the key is no machine's in the pushed file in force |
-| 403 | `host` | `<host>` is not in that machine's grant's `authorities` |
-| 407 | `minute` | `<m>` is more than five minutes from red's (`relayMinuteSlack`, the 300 s of blue's clock slack) |
-| 407 | `signature` | the signature does not verify |
-| 407 | `replay` | red took this machine's credential with this nonce before |
-| 429 | `limit` | the machine has 4 relays open, red 64, or the machine has opened its hour's 64, or red keeps as many nonces as it may (§11) |
-| 502 | `dial` | `<host>` did not resolve, every address it resolved to is refused, or the connect took over 10 s |
+| 407 | `credential` (`relay`) | no red behind port 80, or no pushed file in force |
+| 407 | `credential` (`target`) | the target is not `<host>:443` with `<host>` in canonical form |
+| 407 | `credential` (`credential`) | `Proxy-Authorization` missing, repeated, not `Basic`, not its one spelling, too long, or not `<key>:<m>.<nonce>.<signature>` |
+| 407 | `credential` (`machine`) | the key is no machine's in the pushed file in force |
+| 407 | `credential` (`host`) | `<host>` is not in that machine's grant's `authorities` |
+| 407 | `credential` (`minute`) | `<m>` is more than five minutes from red's (`relayMinuteSlack`, the 300 s of blue's clock slack) |
+| 407 | `credential` (`signature`) | the signature does not verify |
+| 407 | `credential` (`replay`) | red took this machine's credential with this nonce before |
+| 429 | `limit` (`open-machine`, `open`, `pace`, `seen-full`) | the machine has 4 relays open, red 64, or the machine has opened its hour's 64, or red keeps as many nonces as it may (§11) |
+| 502 | `dial` (`dial-<why>`) | `<host>` did not resolve, every address it resolved to is refused, or the connect took over 10 s |
 
 Red resolves `<host>` with its own resolver and judges, in the dialer's
 `Control`, the address it is actually connecting to (so no answer that

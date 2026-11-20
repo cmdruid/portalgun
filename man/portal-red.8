@@ -89,23 +89,29 @@ the minute it signed in, a random nonce, and its signature with that key
 over the host, the minute and the nonce.
 Each credential is taken once.
 Red checks, cheapest first, and answers the first that fails with a status
-and one word, then closes the connection having dialled nothing:
-.B 403 relay
+and one word, then closes the connection having dialled nothing.
+Every refusal before the signature of a machine in the pushed file in force
+has been verified is the one answer
+.BR "407 credential" ,
+so that a stranger learns nothing of which machines or hosts red knows; red
+logs the reason:
+.B relay
 (no pushed file in force),
-.B 403 target
+.B target
 (not \fIhost\fB:443\fR with a name in canonical form),
-.B 407 credential
+.B credential
 (the header missing, repeated or not in its one form),
-.B 407 machine
+.B machine
 (no machine's key),
-.B 403 host
+.B host
 (the host is not one of the authorities that machine's grant lists),
-.B 407 minute
+.B minute
 (more than five minutes from red's clock),
-.B 407 signature
+.B signature
 (the signature does not verify),
-.B 407 replay
-(that machine's credential with that nonce was taken before),
+.B replay
+(that machine's credential with that nonce was taken before).
+After it:
 .B 429 limit
 (below),
 .B 502 dial

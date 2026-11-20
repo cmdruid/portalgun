@@ -34,8 +34,8 @@ const pebbleHost = "pebble"
 // Proxy-Authorization is Basic, of the machine key and a signature, by
 // that key, of relaySigned for the host, a minute within five of its own
 // and a nonce it has not taken before, and then splices the connection to
-// the host's real address. Every
-// refusal is a 403 and a closed connection. (The gateway's own relay is
+// the host's real address. Every refusal is "407 credential" and a closed
+// connection, as the gateway answers before a signature. (The gateway's own relay is
 // red's, built apart; this one meets blue at the wire alone.)
 type testRelay struct {
 	t      testing.TB
@@ -126,7 +126,7 @@ func (r *testRelay) refuseOne(c net.Conn) {
 	r.mu.Lock()
 	r.refused++
 	r.mu.Unlock()
-	_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 7\r\n\r\ntarget\n")
+	_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\nContent-Length: 11\r\n\r\ncredential\n")
 }
 
 func (r *testRelay) serve(c net.Conn) {

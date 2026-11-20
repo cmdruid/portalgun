@@ -306,6 +306,28 @@ func TestRelayGoTransport(t *testing.T) {
 	}
 }
 
+// why is the reason red's checks give for refusing the request head: the
+// word it logs. It must be a refusal.
+func (w *relayWorld) why(t *testing.T, head string) string {
+	t.Helper()
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(head)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := w.f.r.impl
+	run := relayRunOf(s.cfg.RelayTest).forTarget(req.RequestURI)
+	ask, word := parseRelayAsk(req.RequestURI, req.Header.Values("Proxy-Authorization"), run.port)
+	if word != "" {
+		return word
+	}
+	lv, _, logWord := s.relayAdmit(ask)
+	if lv != nil {
+		s.relayDone(lv)
+		t.Fatal("the request was taken")
+	}
+	return logWord
+}
+
 // refusal is what red must answer for a refused relay request.
 func expectRefusal(t *testing.T, resp *http.Response, br *bufio.Reader, status int, word string) {
 	t.Helper()
@@ -332,64 +354,77 @@ func TestRelayRefusals(t *testing.T) {
 	stranger.pub = ss.Public()
 	badSig := credential(w.jail, "other.example.test", m) // signed for another host
 	nonce := freshNonce()
+	// Each case is refused before a valid signature of a known machine:
+	// answered "407 credential", byte for byte the same as every other,
+	// with why the reason red's own checks give (and log).
 	cases := []struct {
 		name, head string
-		status     int
-		word       string
+		why        string
 	}{
 		// Proves SPEC §11 ("Proposed for phase P"): a CONNECT to another port is refused, nothing dialled (D-12.3).
-		{"port", connectHead(relayHost+":8443", good), 403, relayRefuseTarget},
+		{"port", connectHead(relayHost+":8443", good), relayRefuseTarget},
 		// Proves SPEC §11 ("Proposed for phase P"): a CONNECT whose target has no port is refused (D-12.3).
-		{"no port", connectHead(relayHost, good), 403, relayRefuseTarget},
+		{"no port", connectHead(relayHost, good), relayRefuseTarget},
 		// Proves SPEC §11 ("Proposed for phase P"): an IPv4 address as the target is no listed host, and is refused (D-12.4).
-		{"address", connectHead("127.0.0.1:"+port, credential(w.jail, "127.0.0.1", m)), 403, relayRefuseHost},
+		{"address", connectHead("127.0.0.1:"+port, credential(w.jail, "127.0.0.1", m)), relayRefuseHost},
 		// Proves SPEC §11 ("Proposed for phase P"): an IPv6 address as the target is refused (D-12.3).
-		{"address v6", connectHead("[::1]:"+port, good), 403, relayRefuseTarget},
+		{"address v6", connectHead("[::1]:"+port, good), relayRefuseTarget},
 		// Proves SPEC §11 ("Proposed for phase P"): a target with capitals is not in canonical form, and is refused (D-12.2).
-		{"capitals", connectHead("LOCALHOST:"+port, good), 403, relayRefuseTarget},
+		{"capitals", connectHead("LOCALHOST:"+port, good), relayRefuseTarget},
 		// Proves SPEC §11 ("Proposed for phase P"): a target with a trailing dot is refused (D-12.2).
-		{"trailing dot", connectHead("localhost.:"+port, good), 403, relayRefuseTarget},
+		{"trailing dot", connectHead("localhost.:"+port, good), relayRefuseTarget},
 		// Proves SPEC §11 ("Proposed for phase P"): a target with user information is refused (D-12.3).
-		{"userinfo", strings.Replace(connectHead(w.target(relayHost), good), "CONNECT ", "CONNECT x@", 1), 403, relayRefuseTarget},
+		{"userinfo", strings.Replace(connectHead(w.target(relayHost), good), "CONNECT ", "CONNECT x@", 1), relayRefuseTarget},
 		// Proves SPEC §11 ("Proposed for phase P"): a request with no credential is refused (D-12.3).
-		{"no credential", connectHead(w.target(relayHost), ""), 407, relayRefuseCredential},
+		{"no credential", connectHead(w.target(relayHost), ""), relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a credential not of the Basic scheme is refused (D-12.3).
-		{"scheme", connectHead(w.target(relayHost), "Bearer "+strings.TrimPrefix(good, "Basic ")), 407, relayRefuseCredential},
+		{"scheme", connectHead(w.target(relayHost), "Bearer "+strings.TrimPrefix(good, "Basic ")), relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a credential that is not base64 is refused (D-12.3).
-		{"not base64", connectHead(w.target(relayHost), "Basic !!!!"), 407, relayRefuseCredential},
+		{"not base64", connectHead(w.target(relayHost), "Basic !!!!"), relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a credential with no colon is refused (D-12.3).
-		{"no colon", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()))), 407, relayRefuseCredential},
+		{"no colon", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()))), relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a credential given twice is refused (D-12.3).
-		{"twice", strings.Replace(connectHead(w.target(relayHost), good), "\r\n\r\n", "\r\nProxy-Authorization: "+good+"\r\n\r\n", 1), 407, relayRefuseCredential},
+		{"twice", strings.Replace(connectHead(w.target(relayHost), good), "\r\n\r\n", "\r\nProxy-Authorization: "+good+"\r\n\r\n", 1), relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a credential over 256 bytes is refused (D-12.3).
-		{"long", connectHead(w.target(relayHost), good+strings.Repeat("A", 200)), 407, relayRefuseCredential},
+		{"long", connectHead(w.target(relayHost), good+strings.Repeat("A", 200)), relayRefuseCredential},
 		// Proves SPEC §11 ("Proposed for phase P"): a key that is no machine's in the file in force is refused before any signature check (D-12.3).
-		{"unknown key", connectHead(w.target(relayHost), credential(stranger, relayHost, m)), 407, relayRefuseMachine},
+		{"unknown key", connectHead(w.target(relayHost), credential(stranger, relayHost, m)), relayRefuseMachine},
 		// Proves SPEC §11 ("Proposed for phase P"): a host not in the machine's grant's authorities is refused (D-12.3, D-12.4).
-		{"unlisted host", connectHead(w.target("acme.example.test"), credential(w.jail, "acme.example.test", m)), 403, relayRefuseHost},
+		{"unlisted host", connectHead(w.target("acme.example.test"), credential(w.jail, "acme.example.test", m)), relayRefuseHost},
 		// Proves SPEC §11 ("Proposed for phase P"): another machine's listed host is refused to this machine (D-12.4).
-		{"another's host", connectHead(w.target("other.example.test"), credential(w.jail, "other.example.test", m)), 403, relayRefuseHost},
+		{"another's host", connectHead(w.target("other.example.test"), credential(w.jail, "other.example.test", m)), relayRefuseHost},
 		// Proves SPEC §11 ("Proposed for phase P"): a signature for another host is refused (D-12.2).
-		{"bad signature", connectHead(w.target(relayHost), badSig), 407, relayRefuseSignature},
+		{"bad signature", connectHead(w.target(relayHost), badSig), relayRefuseSignature},
 		// Proves SPEC §11 ("Proposed for phase P"): a signature by another key than the one named is refused (D-12.2).
-		{"other signer", connectHead(w.target(relayHost), credentialText(w.jail.pub.String(), m, nonce, ed25519.Sign(otherKey, relayMessage(relayHost, m, nonce)))), 407, relayRefuseSignature},
+		{"other signer", connectHead(w.target(relayHost), credentialText(w.jail.pub.String(), m, nonce, ed25519.Sign(otherKey, relayMessage(relayHost, m, nonce)))), relayRefuseSignature},
 		// Proves SPEC §11 ("Proposed for phase P"): a signature over another minute than the one sent is refused (D-12.2).
-		{"other minute signed", connectHead(w.target(relayHost), swapMinute(w.jail, relayHost, m, m-1)), 407, relayRefuseSignature},
+		{"other minute signed", connectHead(w.target(relayHost), swapMinute(w.jail, relayHost, m, m-1)), relayRefuseSignature},
 		// Proves SPEC §10: a signature over another nonce than the one sent is refused.
-		{"other nonce signed", connectHead(w.target(relayHost), credentialText(w.jail.pub.String(), m, freshNonce(), ed25519.Sign(w.jail.key, relayMessage(relayHost, m, nonce)))), 407, relayRefuseSignature},
+		{"other nonce signed", connectHead(w.target(relayHost), credentialText(w.jail.pub.String(), m, freshNonce(), ed25519.Sign(w.jail.key, relayMessage(relayHost, m, nonce)))), relayRefuseSignature},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute six behind red's is refused with its own word, before any signature check (D-12.3).
-		{"stale minute", connectHead(w.target(relayHost), credential(w.jail, relayHost, m-6)), 407, relayRefuseMinute},
+		{"stale minute", connectHead(w.target(relayHost), credential(w.jail, relayHost, m-6)), relayRefuseMinute},
 		// Proves SPEC §11 ("Proposed for phase P"): a minute six ahead of red's is refused (D-12.3).
-		{"future minute", connectHead(w.target(relayHost), credential(w.jail, relayHost, m+6)), 407, relayRefuseMinute},
+		{"future minute", connectHead(w.target(relayHost), credential(w.jail, relayHost, m+6)), relayRefuseMinute},
 		// Proves SPEC §11 ("Proposed for phase P"): a credential of the old form, "<key>:<signature>" with no minute, is refused (D-12.2, a hard cut).
-		{"old form", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+signed.EncodeText(ed25519.Sign(w.jail.key, relayMessage(relayHost, m, nonce)))))), 407, relayRefuseCredential},
+		{"old form", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+signed.EncodeText(ed25519.Sign(w.jail.key, relayMessage(relayHost, m, nonce)))))), relayRefuseCredential},
 		// Proves SPEC §10: a credential of the minute form with no nonce, "<key>:<m>.<signature>" over "portalgun-relay|<host>|<m>", is refused (a hard cut).
-		{"minute form", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+strconv.FormatInt(m, 10)+"."+signed.EncodeText(ed25519.Sign(w.jail.key, []byte("portalgun-relay|"+relayHost+"|"+strconv.FormatInt(m, 10))))))), 407, relayRefuseCredential},
+		{"minute form", connectHead(w.target(relayHost), "Basic "+base64.StdEncoding.EncodeToString([]byte(w.jail.pub.String()+":"+strconv.FormatInt(m, 10)+"."+signed.EncodeText(ed25519.Sign(w.jail.key, []byte("portalgun-relay|"+relayHost+"|"+strconv.FormatInt(m, 10))))))), relayRefuseCredential},
 	}
+	var first string
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, br, resp := w.ask(t, c.head)
-			expectRefusal(t, resp, br, c.status, c.word)
+			// Proves SPEC §10: every refusal before a valid signature of a machine in the pushed file in force is the same answer, 407 and the word credential, so a stranger cannot tell an unknown machine, an unlisted host, a stale minute, a bad signature or a malformed request apart.
+			got := w.rs.exchange(c.head)
+			if first == "" {
+				first = got
+			}
+			if got != first || !strings.HasPrefix(got, "HTTP/1.1 407 Proxy Authentication Required\r\n") || !strings.HasSuffix(got, "\r\n\r\ncredential\n") {
+				t.Errorf("answer %q; want the one refusal %q", got, first)
+			}
+			// Proves SPEC §10: red itself still tells the reasons apart, in the word it logs.
+			if why := w.why(t, c.head); why != c.why {
+				t.Errorf("reason %q, want %q", why, c.why)
+			}
 		})
 	}
 	if n := w.auth.dialled(t); n != 0 {
@@ -430,11 +465,11 @@ func TestRelayRefusesPrivateEvenWhenListed(t *testing.T) {
 	}
 }
 
-// Proves SPEC §11 ("Proposed for phase P"): with no red behind port 80, or no file in force, a CONNECT is refused with the fixed word, and other requests are answered as before (D-12).
+// Proves SPEC §10: with no red behind port 80, or no file in force, a CONNECT is refused with the one answer of a refusal before a signature, 407 credential, and other requests are answered as before.
 func TestRelayOff(t *testing.T) {
 	rs := startRedirect(t, RedirectConfig{})
 	got := rs.exchange(connectHead("localhost:443", "Basic eA=="))
-	if !strings.HasPrefix(got, "HTTP/1.1 403 Forbidden\r\n") || !strings.HasSuffix(got, "\r\n\r\nrelay\n") {
+	if !strings.HasPrefix(got, "HTTP/1.1 407 Proxy Authentication Required\r\n") || !strings.HasSuffix(got, "\r\n\r\ncredential\n") {
 		t.Errorf("%q", got)
 	}
 	if got := rs.exchange("GET /a?b=c HTTP/1.1\r\nHost: app.example.test\r\n\r\n"); got != strings.ReplaceAll(redirect308, "NAME", "app.example.test") {
@@ -443,8 +478,43 @@ func TestRelayOff(t *testing.T) {
 	f := newFixture(t, fixtureOpts{})
 	rs2 := startRedirect(t, RedirectConfig{Relay: f.r})
 	got = rs2.exchange(connectHead("localhost:443", credential(newPortal(t, "jail"), "localhost", nowMinute())))
-	if !strings.HasPrefix(got, "HTTP/1.1 403 Forbidden\r\n") || !strings.HasSuffix(got, "\r\n\r\nrelay\n") {
+	if !strings.HasPrefix(got, "HTTP/1.1 407 Proxy Authentication Required\r\n") || !strings.HasSuffix(got, "\r\n\r\ncredential\n") {
 		t.Errorf("no file: %q", got)
+	}
+	if !strings.Contains(f.log.String(), "reason=relay") {
+		t.Errorf("the reason was not logged: %s", f.log.String())
+	}
+}
+
+func TestRelayAnswerWord(t *testing.T) {
+	for _, c := range []struct{ why, answer string }{
+		// Proves SPEC §10: a refusal for no relay is answered 407 credential.
+		{relayRefuseOff, relayRefuseCredential},
+		// Proves SPEC §10: a refusal for the target is answered 407 credential.
+		{relayRefuseTarget, relayRefuseCredential},
+		// Proves SPEC §10: a refusal for the credential's form is answered 407 credential.
+		{relayRefuseCredential, relayRefuseCredential},
+		// Proves SPEC §10: a refusal for an unknown machine is answered 407 credential.
+		{relayRefuseMachine, relayRefuseCredential},
+		// Proves SPEC §10: a refusal for an unlisted host is answered 407 credential.
+		{relayRefuseHost, relayRefuseCredential},
+		// Proves SPEC §10: a refusal for the minute is answered 407 credential.
+		{relayRefuseMinute, relayRefuseCredential},
+		// Proves SPEC §10: a refusal for the signature is answered 407 credential.
+		{relayRefuseSignature, relayRefuseCredential},
+		// Proves SPEC §10: a refusal for a credential taken before is answered 407 credential.
+		{relayRefuseReplay, relayRefuseCredential},
+		// Proves SPEC §10: a refusal after the signature, for the limits, keeps its word, 429 limit.
+		{relayRefuseLimit, relayRefuseLimit},
+		// Proves SPEC §10: a refusal after the signature, for the dial, keeps its word, 502 dial.
+		{relayRefuseDial, relayRefuseDial},
+	} {
+		if got := relayAnswerWord(c.why); got != c.answer {
+			t.Errorf("%s: %q, want %q", c.why, got, c.answer)
+		}
+	}
+	if relayStatus(relayRefuseCredential) != 407 || relayStatus(relayRefuseLimit) != 429 || relayStatus(relayRefuseDial) != 502 {
+		t.Error("the statuses are not 407, 429 and 502")
 	}
 }
 
@@ -664,7 +734,7 @@ func TestRelayNoVerifyPace(t *testing.T) {
 	bad := credential(w.jail, "other.example.test", nowMinute())
 	for i := 0; i < 40; i++ {
 		_, br, resp := w.ask(t, connectHead(w.target(relayHost), bad))
-		expectRefusal(t, resp, br, 407, relayRefuseSignature)
+		expectRefusal(t, resp, br, 407, relayRefuseCredential)
 	}
 	c, br := w.open(t, w.jail)
 	_ = w.tlsOver(t, c, br).Close()

@@ -62,19 +62,26 @@ package red
 // "Content-Length", for 407 also `Proxy-Authenticate: Basic
 // realm="portalgun-relay"`, and the body "<word>\n"; red then closes the
 // connection, having dialled nothing. Red checks, cheapest first, and the
-// first that fails answers:
+// first that fails answers. Every refusal before a valid signature of a
+// machine in the pushed file in force is the one answer "407 credential",
+// whatever failed, so that a stranger cannot learn which machines red
+// knows, which hosts their grants list, or whether red relays at all; the
+// word logged (in parentheses) keeps the reason:
 //
-//	403 relay       this port 80 relays nothing (no red behind it, or no pushed file in force)
-//	403 target      the target is not "<host>:443" with <host> a name in canonical form
-//	407 credential  Proxy-Authorization missing, repeated, not "Basic ", not base64 in its
-//	                one spelling, over 256 bytes, or not
+//	407 credential  (relay) this port 80 relays nothing (no red behind it, or no pushed
+//	                file in force)
+//	407 credential  (target) the target is not "<host>:443" with <host> a name in
+//	                canonical form
+//	407 credential  (credential) Proxy-Authorization missing, repeated, not "Basic ", not
+//	                base64 in its one spelling, over 256 bytes, or not
 //	                "<43-character key>:<m>.<22-character nonce>.<86-character signature>"
 //	                with <m> as above
-//	407 machine     the key is no machine's in the pushed file in force
-//	403 host        <host> is not in that machine's grant's "authorities"
-//	407 minute      <m> is more than five from red's own minute
-//	407 signature   the signature does not verify over "portalgun-relay|<host>|<m>|<nonce>"
-//	407 replay      a credential of this machine with this nonce was taken before
+//	407 credential  (machine) the key is no machine's in the pushed file in force
+//	407 credential  (host) <host> is not in that machine's grant's "authorities"
+//	407 credential  (minute) <m> is more than five from red's own minute
+//	407 credential  (signature) the signature does not verify over
+//	                "portalgun-relay|<host>|<m>|<nonce>"
+//	407 credential  (replay) a credential of this machine with this nonce was taken before
 //	429 limit       the machine has 4 relays open, or red 64 in all, or the machine has
 //	                opened 64 within the hour (64, then one each 56.25 s), or red keeps
 //	                as many nonces as it may (relaySeenPerMachine, relaySeenMax)
@@ -119,7 +126,8 @@ import (
 	"github.com/cmdruid/portalgun/internal/signed"
 )
 
-// The words of the relay's refusals, sent as the body and logged.
+// The words of the relay's refusals, logged; relayAnswerWord says which is
+// sent as the body.
 const (
 	relayRefuseOff        = "relay"
 	relayRefuseTarget     = "target"
@@ -133,17 +141,27 @@ const (
 	relayRefuseDial       = "dial"
 )
 
-// relayStatus is the status of each refusal word.
+// relayAnswerWord is the word a refusal logged as word answers with: limit
+// and dial, which come only after a machine's signature verified, as
+// themselves; every other refusal, each before that, as
+// relayRefuseCredential. It is a pure function.
+func relayAnswerWord(word string) string {
+	switch word {
+	case relayRefuseLimit, relayRefuseDial:
+		return word
+	}
+	return relayRefuseCredential
+}
+
+// relayStatus is the status of each word answered (relayAnswerWord).
 func relayStatus(word string) int {
 	switch word {
-	case relayRefuseCredential, relayRefuseMachine, relayRefuseMinute, relayRefuseSignature, relayRefuseReplay:
-		return http.StatusProxyAuthRequired
 	case relayRefuseLimit:
 		return http.StatusTooManyRequests
 	case relayRefuseDial:
 		return http.StatusBadGateway
 	}
-	return http.StatusForbidden
+	return http.StatusProxyAuthRequired
 }
 
 // relayAnswer is the whole answer to a relay red takes.
@@ -711,8 +729,10 @@ func (s *state) relayRefused(word string) {
 	}
 }
 
-// refuseRelay sends the answer to a refused relay request.
+// refuseRelay sends the answer to a relay request refused for the reason
+// word: relayAnswerWord's word, never word itself.
 func refuseRelay(w http.ResponseWriter, word string) {
+	word = relayAnswerWord(word)
 	hd := w.Header()
 	hd["Date"] = nil
 	hd.Set("Connection", "close")
@@ -759,7 +779,7 @@ func (h *redirectHandler) connect(w http.ResponseWriter, r *http.Request) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		_ = up.Close()
-		refuseRelay(w, relayRefuseOff)
+		refuseRelay(w, relayRefuseDial)
 		return
 	}
 	down, brw, err := hj.Hijack()

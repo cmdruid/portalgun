@@ -107,9 +107,9 @@ func certErrorText(err error) string {
 	}
 	// The library flattens some errors to text (certmagic v0.25.6, its
 	// account lookup): a request that got no answer from the authority,
-	// such as one the gateway's relay refused or could not carry ("403
-	// Forbidden", "407 Proxy Authentication Required", "429 Too Many
-	// Requests", "502 Bad Gateway"), is then known only by the ACME
+	// such as one the gateway's relay refused or could not carry ("407
+	// Proxy Authentication Required", "429 Too Many Requests", "502 Bad
+	// Gateway"), is then known only by the ACME
 	// client's own words for a request that did not complete. The relay's
 	// words never reach the text: Go's transport keeps only the status.
 	if strings.Contains(err.Error(), acmeNoAnswer) {

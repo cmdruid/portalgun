@@ -107,7 +107,7 @@ func TestRelayWireOnTheConnection(t *testing.T) {
 		if err == nil {
 			got <- req
 		}
-		_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 6\r\n\r\nrelay\n")
+		_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\nContent-Length: 11\r\n\r\ncredential\n")
 	}()
 	priv := vectorPrivate()
 	u := relayProxyURL(netip.MustParseAddrPort(ln.Addr().String()), vectorKey, vectorMinute, vectorNonceBytes(), ed25519.Sign(priv, relaySigned(vectorHost, vectorMinute, vectorNonceBytes())))

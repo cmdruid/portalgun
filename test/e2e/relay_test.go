@@ -104,7 +104,7 @@ func newMachineKey(t *testing.T) ed25519.PrivateKey {
 	return k
 }
 
-// Proves SPEC §11 ("Proposed for phase P"): the gateway's relay, on the pushed file in force, refuses a machine's request for another machine's authority host and for a host its grant does not list (403 host), one with no credential (407 credential) and one signed for a minute out of the window (407 minute), each with its one fixed word; it carries a listed host; and it cuts that relay when the machine leaves the pushed file (D-12.3, D-12.4).
+// Proves SPEC §11 ("Proposed for phase P"): the gateway's relay, on the pushed file in force, refuses a machine's request for another machine's authority host and for a host its grant does not list, one with no credential and one signed for a minute out of the window, each with the one answer of a refusal before a signature, 407 credential; it carries a listed host; and it cuts that relay when the machine leaves the pushed file (D-12.3, D-12.4).
 func TestRelayRefusalsEndToEnd(t *testing.T) {
 	w := startCmdWorld(t)
 	// The second machine's account is at another authority, which the
@@ -122,11 +122,11 @@ func TestRelayRefusalsEndToEnd(t *testing.T) {
 		status int
 		word   string
 	}{
-		{"another machine's authority host", k1, "ca.example.test", nowMinute(), 403, "host\n"},
-		{"a host no grant lists", k1, "unlisted.example.test", nowMinute(), 403, "host\n"},
+		{"another machine's authority host", k1, "ca.example.test", nowMinute(), 407, "credential\n"},
+		{"a host no grant lists", k1, "unlisted.example.test", nowMinute(), 407, "credential\n"},
 		{"no credential", nil, testutil.FrontHost, nowMinute(), 407, "credential\n"},
-		{"a stale minute", k1, testutil.FrontHost, nowMinute() - 10, 407, "minute\n"},
-		{"a machine's host from the other machine", k2, testutil.FrontHost, nowMinute(), 403, "host\n"},
+		{"a stale minute", k1, testutil.FrontHost, nowMinute() - 10, 407, "credential\n"},
+		{"a machine's host from the other machine", k2, testutil.FrontHost, nowMinute(), 407, "credential\n"},
 	}
 	before := front.Counts().Relayed
 	for _, c := range cases {

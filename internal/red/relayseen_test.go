@@ -125,9 +125,12 @@ func TestRelayReplayRefused(t *testing.T) {
 	_ = w.tlsOver(t, c, br).Close()
 	before := w.auth.dialled(t)
 	_, br, resp = w.ask(t, connectHead(w.target(relayHost), cred))
-	expectRefusal(t, resp, br, http.StatusProxyAuthRequired, relayRefuseReplay)
+	expectRefusal(t, resp, br, http.StatusProxyAuthRequired, relayRefuseCredential)
 	if after := w.auth.dialled(t); after != before {
 		t.Error("a replayed credential was dialled")
+	}
+	if why := w.why(t, connectHead(w.target(relayHost), cred)); why != relayRefuseReplay {
+		t.Errorf("a replay refused for %q", why)
 	}
 
 	// Four open: a fifth credential is refused for the limit, and once one
@@ -143,7 +146,10 @@ func TestRelayReplayRefused(t *testing.T) {
 	_ = open[0]()
 	testutil.Eventually(t, within, "a relay ends", func() bool { return w.openRelays() == relayMaxOpenPerMachine-1 })
 	_, br, resp = w.ask(t, connectHead(w.target(relayHost), fifth))
-	expectRefusal(t, resp, br, http.StatusProxyAuthRequired, relayRefuseReplay)
+	expectRefusal(t, resp, br, http.StatusProxyAuthRequired, relayRefuseCredential)
+	if why := w.why(t, connectHead(w.target(relayHost), fifth)); why != relayRefuseReplay {
+		t.Errorf("a credential the limits refused, used again, refused for %q", why)
+	}
 	for _, cl := range open[1:] {
 		_ = cl()
 	}
