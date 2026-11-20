@@ -6,13 +6,13 @@ package red
 // meet here and nowhere else.
 //
 // The request. Blue's HTTP transport, given the proxy URL
-// "http://<key>:<signature>@<gateway address>:80", sends on a new TCP
+// "http://<key>:<m>.<signature>@<gateway address>:80", sends on a new TCP
 // connection to the gateway's port 80:
 //
 //	CONNECT <host>:443 HTTP/1.1\r\n
 //	Host: <host>:443\r\n
 //	User-Agent: <anything>\r\n
-//	Proxy-Authorization: Basic <base64(<key> ":" <signature>)>\r\n
+//	Proxy-Authorization: Basic <base64(<key> ":" <m> "." <signature>)>\r\n
 //	\r\n
 //
 //   - The request target is exactly "<host>:443": <host> is a name in
@@ -25,30 +25,35 @@ package red
 //   - Proxy-Authorization appears exactly once. Its value is "Basic", one
 //     space, then the standard base64 (RFC 4648 §4, with "=" padding, the
 //     encoding Go's transport writes) of the ASCII bytes
-//     "<key>:<signature>", in that one spelling, at most 256 bytes in all:
+//     "<key>:<m>.<signature>", in that one spelling, at most 256 bytes in
+//     all:
 //   - <key> is the machine's tunnel key as the pushed file spells it (the
 //     grant's "portal_key"): its 32 Ed25519 public-key bytes as base64url
 //     without padding, 43 characters;
+//   - <m> is the unix minute the machine signed in, floor(unix seconds /
+//     60), in decimal: digits only, one to ten of them, no sign, no leading
+//     zero (0 is "0");
 //   - <signature> is the 64-byte Ed25519 signature, by that key, over the
 //     ASCII bytes
 //
 //     portalgun-relay|<host>|<m>
 //
 //     with <host> exactly as in the request target (without ":443") and <m>
-//     the decimal unix minute, floor(unix seconds / 60), no sign, no leading
-//     zero, no newline; written as base64url without padding, 86 characters.
+//     exactly as in the credential, no newline; written as base64url without
+//     padding, 86 characters.
 //     Example: host "acme-v02.api.letsencrypt.org" at unix time
 //     1795000000 (minute 29916666) signs the 53 bytes
 //     "portalgun-relay|acme-v02.api.letsencrypt.org|29916666". The key
 //     whose Ed25519 seed is the bytes 1, 2, … 32 is
 //     "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ" and its signature
-//     "iMDpDayBiXXywyosNjM_x5Fae4hqXMy1e4x6_Vw2nBnQsRvAHRPt070M-VgqCfenzE9VNdYJ9mzZrt7oOLVcAw"
+//     "iMDpDayBiXXywyosNjM_x5Fae4hqXMy1e4x6_Vw2nBnQsRvAHRPt070M-VgqCfenzE9VNdYJ9mzZrt7oOLVcAw",
+//     so the header is
+//     "Basic ZWJWV0xvX21WUGxBZUxFUzZLbUxwNUFmaFRybWxiN1g0T09SQzYwRWxtUToyOTkxNjY2Ni5pTURwRGF5QmlYWHl3eW9zTmpNX3g1RmFlNGhxWE15MWU0eDZfVncybkJuUXNSdkFIUlB0MDcwTS1WZ3FDZmVuekU5Vk5kWUo5bXpacnQ3b09MVmNBdw=="
 //     (TestRelaySignedBytes).
 //
-// The minute is not sent: red tries its own minute first, then each minute
-// one, two, … five either side (|<m> − red's minute| ≤ 5, the 300 s of
-// clockSlack), and takes the request if one verifies. A signature over a
-// minute further off fails exactly as a wrong signature does.
+// Red takes <m> only within five of its own minute (|<m> − red's minute| ≤
+// 5, the 300 s of clockSlack), checked before any signature work, and then
+// verifies exactly one signature.
 //
 // The answers. Every refusal is the status below, the headers
 // "Connection: close", "Content-Type: text/plain; charset=utf-8" and
@@ -60,15 +65,17 @@ package red
 //	403 relay       this port 80 relays nothing (no red behind it, or no pushed file in force)
 //	403 target      the target is not "<host>:443" with <host> a name in canonical form
 //	407 credential  Proxy-Authorization missing, repeated, not "Basic ", not base64 in its
-//	                one spelling, over 256 bytes, or not "<43-character key>:<86-character signature>"
+//	                one spelling, over 256 bytes, or not
+//	                "<43-character key>:<m>.<86-character signature>" with <m> as above
 //	407 machine     the key is no machine's in the pushed file in force
 //	403 host        <host> is not in that machine's grant's "authorities"
-//	429 limit       the machine's signature checks are over their pace (16, then one each 4 s)
-//	407 signature   the signature verifies for no minute within five of red's
+//	407 minute      <m> is more than five from red's own minute
+//	407 signature   the signature does not verify over "portalgun-relay|<host>|<m>"
 //	429 limit       the machine has 4 relays open, or red 64 in all, or the machine has
 //	                opened 64 within the hour (64, then one each 56.25 s)
 //	502 dial        <host> did not resolve, or every address it resolved to is refused by
-//	                the address rule (not public, red's own, or not port 443), or the
+//	                the address rule (not public, red's own (its interfaces', the one the
+//	                request arrived on, and its DNS address), or not port 443), or the
 //	                connect did not succeed within 10 s
 //
 // On success red answers exactly the 19 bytes "HTTP/1.1 200 OK\r\n\r\n" and
@@ -114,6 +121,7 @@ const (
 	relayRefuseCredential = "credential"
 	relayRefuseMachine    = "machine"
 	relayRefuseHost       = "host"
+	relayRefuseMinute     = "minute"
 	relayRefuseSignature  = "signature"
 	relayRefuseLimit      = "limit"
 	relayRefuseDial       = "dial"
@@ -122,7 +130,7 @@ const (
 // relayStatus is the status of each refusal word.
 func relayStatus(word string) int {
 	switch word {
-	case relayRefuseCredential, relayRefuseMachine, relayRefuseSignature:
+	case relayRefuseCredential, relayRefuseMachine, relayRefuseMinute, relayRefuseSignature:
 		return http.StatusProxyAuthRequired
 	case relayRefuseLimit:
 		return http.StatusTooManyRequests
@@ -144,6 +152,7 @@ const (
 	relayCredentialMax = 256
 	relayKeyText       = 43
 	relaySignatureText = 86
+	relayMinuteDigits  = 10
 )
 
 // RelayTest changes the relay for a test world. It is never set by a
@@ -192,12 +201,14 @@ func relayRunOf(t *RelayTest) relayRun {
 	return run
 }
 
-// relayAsk is a relay request as parsed: who asks, for where, with what
-// proof. Nothing in it has been checked against the file.
+// relayAsk is a relay request as parsed: who asks, for where, in which
+// minute, with what proof. Nothing in it has been checked against the file
+// or the clock.
 type relayAsk struct {
-	host string // a name in canonical form
-	key  signed.PublicKey
-	sig  []byte // 64 bytes
+	host   string // a name in canonical form
+	key    signed.PublicKey
+	minute int64
+	sig    []byte // 64 bytes
 }
 
 // parseRelayAsk reads a CONNECT request's target, exactly as sent, and its
@@ -217,42 +228,66 @@ func parseRelayAsk(target string, auth []string, port uint16) (relayAsk, string)
 	if _, err := names.Parse(host); err != nil {
 		return relayAsk{}, relayRefuseTarget
 	}
-	key, sig, ok := parseRelayCredential(auth)
+	key, m, sig, ok := parseRelayCredential(auth)
 	if !ok {
 		return relayAsk{}, relayRefuseCredential
 	}
-	return relayAsk{host: host, key: key, sig: sig}, ""
+	return relayAsk{host: host, key: key, minute: m, sig: sig}, ""
 }
 
 // parseRelayCredential reads the Proxy-Authorization values of a relay
-// request: exactly one, "Basic " and the base64 of "<key>:<signature>" in
-// its one spelling, at most relayCredentialMax bytes.
-func parseRelayCredential(auth []string) (signed.PublicKey, []byte, bool) {
+// request: exactly one, "Basic " and the base64 of "<key>:<m>.<signature>"
+// in its one spelling, at most relayCredentialMax bytes.
+func parseRelayCredential(auth []string) (signed.PublicKey, int64, []byte, bool) {
 	if len(auth) != 1 || len(auth[0]) > relayCredentialMax {
-		return signed.PublicKey{}, nil, false
+		return signed.PublicKey{}, 0, nil, false
 	}
 	b64, ok := strings.CutPrefix(auth[0], "Basic ")
 	if !ok {
-		return signed.PublicKey{}, nil, false
+		return signed.PublicKey{}, 0, nil, false
 	}
 	enc := base64.StdEncoding.Strict()
 	raw, err := enc.DecodeString(b64)
 	if err != nil || enc.EncodeToString(raw) != b64 {
-		return signed.PublicKey{}, nil, false
+		return signed.PublicKey{}, 0, nil, false
 	}
 	user, pass, ok := strings.Cut(string(raw), ":")
-	if !ok || len(user) != relayKeyText || len(pass) != relaySignatureText {
-		return signed.PublicKey{}, nil, false
+	if !ok || len(user) != relayKeyText {
+		return signed.PublicKey{}, 0, nil, false
+	}
+	mText, sigText, ok := strings.Cut(pass, ".")
+	if !ok || len(sigText) != relaySignatureText {
+		return signed.PublicKey{}, 0, nil, false
+	}
+	m, ok := parseMinute(mText)
+	if !ok {
+		return signed.PublicKey{}, 0, nil, false
 	}
 	key, err := signed.ParsePublicKey(signed.Ed25519, user)
 	if err != nil {
-		return signed.PublicKey{}, nil, false
+		return signed.PublicKey{}, 0, nil, false
 	}
-	sig, ok := signed.DecodeText(pass)
+	sig, ok := signed.DecodeText(sigText)
 	if !ok || len(sig) != ed25519.SignatureSize {
-		return signed.PublicKey{}, nil, false
+		return signed.PublicKey{}, 0, nil, false
 	}
-	return key, sig, true
+	return key, m, sig, true
+}
+
+// parseMinute reads a minute in its one spelling: one to relayMinuteDigits
+// decimal digits, no leading zero but in "0" itself.
+func parseMinute(s string) (int64, bool) {
+	if s == "" || len(s) > relayMinuteDigits || (s[0] == '0' && len(s) > 1) {
+		return 0, false
+	}
+	var m int64
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		m = m*10 + int64(s[i]-'0')
+	}
+	return m, true
 }
 
 // relayMessage is the bytes a machine signs to ask for a relay to host in
@@ -271,24 +306,20 @@ func unixMinute(t time.Time) int64 {
 	return m
 }
 
+// relayInWindow reports whether the minute m a request names is within
+// relayMinuteSlack of now, red's own minute. It is a pure function.
+func relayInWindow(m, now int64) bool {
+	return m >= now-relayMinuteSlack && m <= now+relayMinuteSlack
+}
+
 // relayVerify reports whether sig is key's signature over the request for
-// host in a minute within relayMinuteSlack of now, trying now first and
-// then the minutes nearest it, so that a machine whose clock agrees costs
-// one check. It is a pure function.
-func relayVerify(key signed.PublicKey, host string, sig []byte, now int64) bool {
+// host in minute m: exactly one Ed25519 check. It is a pure function.
+func relayVerify(key signed.PublicKey, host string, m int64, sig []byte) bool {
 	pub, ok := signed.DecodeText(key.String())
 	if !ok || len(pub) != ed25519.PublicKeySize || key.Algorithm() != signed.Ed25519 {
 		return false
 	}
-	for d := int64(0); d <= relayMinuteSlack; d++ {
-		if ed25519.Verify(pub, relayMessage(host, now-d), sig) {
-			return true
-		}
-		if d > 0 && ed25519.Verify(pub, relayMessage(host, now+d), sig) {
-			return true
-		}
-	}
-	return false
+	return ed25519.Verify(pub, relayMessage(host, m), sig)
 }
 
 // relayRange is one range of addresses the relay never connects to, with the
@@ -375,9 +406,15 @@ func relayAddress(a netip.Addr, own []netip.Addr) string {
 }
 
 // relayOwn returns red's own addresses: every address of its interfaces,
-// and local, the address the machine reached red on.
-func relayOwn(local net.Addr) []netip.Addr {
+// local, the address the machine reached red on, and dnsAddr's address when
+// it is one ("host:port", Config.DNSAddr: the host's public address, which
+// behind a one-to-one NAT is on no interface, and is where tunnel.<zone>
+// leads).
+func relayOwn(local net.Addr, dnsAddr string) []netip.Addr {
 	var own []netip.Addr
+	if ap, err := netip.ParseAddrPort(dnsAddr); err == nil && !ap.Addr().IsUnspecified() {
+		own = append(own, ap.Addr().WithZone("").Unmap())
+	}
 	if ta, ok := local.(*net.TCPAddr); ok {
 		if a, ok := netip.AddrFromSlice(ta.IP); ok {
 			own = append(own, a.Unmap())
@@ -403,8 +440,7 @@ var errRelayRefused = errors.New("red: the relay refuses this address")
 // so that a name that resolves to an address the rule refuses is never
 // reached, whatever it resolved to a moment before. It returns the
 // connection, or nil and the word logged for why not.
-func relayDial(ctx context.Context, host string, run relayRun, local net.Addr) (net.Conn, string) {
-	own := relayOwn(local)
+func relayDial(ctx context.Context, host string, run relayRun, own []netip.Addr) (net.Conn, string) {
 	var mu sync.Mutex
 	why := "connect"
 	d := net.Dialer{
@@ -445,23 +481,20 @@ func relayDial(ctx context.Context, host string, run relayRun, local net.Addr) (
 }
 
 // relayBook counts the relays: open now, by machine and in all, and the
-// pace of new relays and of signature checks of each machine. Its caller
-// holds state.mu.
+// pace of new relays of each machine. Its caller holds state.mu.
 type relayBook struct {
-	open   map[signed.PublicKey]int
-	total  int
-	pace   *tunnelPace // new relays of each machine
-	verify *tunnelPace // signature checks of each machine
-	live   map[*relayLive]struct{}
-	log    logGate
+	open  map[signed.PublicKey]int
+	total int
+	pace  *tunnelPace // new relays of each machine
+	live  map[*relayLive]struct{}
+	log   logGate
 }
 
 func newRelayBook() relayBook {
 	return relayBook{
-		open:   make(map[signed.PublicKey]int),
-		pace:   newTunnelPace(relayBurst, relayEvery),
-		verify: newTunnelPace(relayVerifyBurst, relayVerifyEvery),
-		live:   make(map[*relayLive]struct{}),
+		open: make(map[signed.PublicKey]int),
+		pace: newTunnelPace(relayBurst, relayEvery),
+		live: make(map[*relayLive]struct{}),
 	}
 }
 
@@ -492,7 +525,6 @@ func (b *relayBook) done(key signed.PublicKey) {
 // keep forgets the pace of each key for which in returns false.
 func (b *relayBook) keep(in func(signed.PublicKey) bool, now time.Duration) {
 	b.pace.keep(in, now)
-	b.verify.keep(in, now)
 }
 
 // relayLive is one relay taken: its machine, host and the machine's name,
@@ -507,9 +539,19 @@ type relayLive struct {
 	gone bool
 }
 
-// relayAdmit runs the checks of a parsed request against the file in force,
-// cheapest first, then the signature, then the limits. It returns the relay
-// taken, or the refusal word and the word to log.
+// relayAdmit runs the checks of a parsed request against the file in force
+// and the clock, cheapest first, then the one signature check, then the
+// limits. It returns the relay taken, or the refusal word and the word to
+// log.
+//
+// The cost of a flood: one Ed25519 check, some 50 µs of one core, for a
+// request that names a machine in the file, a host its grant lists and a
+// minute within five of red's, and none for any other. Each request takes
+// a new port-80 connection (keep-alives are off), and port 80 holds at most
+// 200 at once, 10 from one source (defaultRedirectMaxConns,
+// defaultRedirectMaxPerSource), so the checks are bounded by how fast those
+// connections are opened and parsed, the work port 80 already does: at
+// 20,000 such requests a second, one core.
 func (s *state) relayAdmit(ask relayAsk) (*relayLive, string, string) {
 	now := s.cfg.Clock.Now()
 	el := s.cfg.Clock.Elapsed()
@@ -525,13 +567,13 @@ func (s *state) relayAdmit(ask relayAsk) (*relayLive, string, string) {
 	case !slices.Contains(pg.grant.Authorities, ask.host):
 		s.mu.Unlock()
 		return nil, relayRefuseHost, relayRefuseHost
-	case !s.relays.verify.allow(ask.key, el):
-		s.mu.Unlock()
-		return nil, relayRefuseLimit, "verify-pace"
 	}
 	s.mu.Unlock()
 
-	if !relayVerify(ask.key, ask.host, ask.sig, unixMinute(now)) {
+	if !relayInWindow(ask.minute, unixMinute(now)) {
+		return nil, relayRefuseMinute, relayRefuseMinute
+	}
+	if !relayVerify(ask.key, ask.host, ask.minute, ask.sig) {
 		return nil, relayRefuseSignature, relayRefuseSignature
 	}
 
@@ -651,7 +693,7 @@ func (h *redirectHandler) connect(w http.ResponseWriter, r *http.Request) {
 	defer s.relayDone(lv)
 
 	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	up, why := relayDial(r.Context(), ask.host, run, local)
+	up, why := relayDial(r.Context(), ask.host, run, relayOwn(local, s.cfg.DNSAddr))
 	if up == nil {
 		s.relayRefused("dial-" + why)
 		refuseRelay(w, relayRefuseDial)

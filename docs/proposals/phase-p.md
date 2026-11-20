@@ -645,7 +645,7 @@ into exactly the ranges the confinement closes.
   until then `check` shows the machine disconnected.
 - **D-12 (the CONNECT relay on red's port 80).**
   1. **Blue.** `ACMEIssuer.HTTPProxy` is a function returning, per request,
-     `http://<machine key>:<signature>@<gateway address>:80`, the address
+     `http://<machine key>:<m>.<signature>@<gateway address>:80`, the address
      taken from `--dial`. Go's transport then dials the gateway by address,
      sends `CONNECT <host>:443` with `Proxy-Authorization: Basic …` built
      from the URL's user information, and does TLS end to end with the
@@ -656,16 +656,22 @@ into exactly the ranges the confinement closes.
   2. **The bytes signed.** Ed25519 with the machine's tunnel key over the
      ASCII bytes `portalgun-relay|<host>|<m>`, with `<host>` the CONNECT
      host exactly as sent (lower case, no port, no trailing dot) and `<m>`
-     the decimal unix minute (`floor(unix seconds / 60)`), no newline. The
-     user name is the machine key in the pushed file's spelling; the
-     password the unpadded base64url signature (86 characters).
+     the decimal unix minute (`floor(unix seconds / 60)`: digits only, one
+     to ten, no leading zero), no newline. The user name is the machine key
+     in the pushed file's spelling; the password is `<m>`, a dot, and the
+     unpadded base64url signature (86 characters). The minute is sent so
+     that red checks it before any signature work and then verifies exactly
+     one signature.
   3. **What red checks, cheapest first**, each refusal a fixed word, `407`
      or `403`, the connection closed: the request is `CONNECT`, its target
      `<host>:443` and nothing else, at most 8 KiB with the port-80 header
      timeout (`redirect.go`); the user name is a machine key in the pushed
      file whose grant is in force; `<host>` is in that grant's
-     `authorities`; `|<m> − red's minute| ≤ 5` (the 300 s of `clockSlack`);
-     only then the signature. CONNECT is handled before port 80's rule
+     `authorities`; the credential's `<m>` with `|<m> − red's minute| ≤ 5`
+     (the 300 s of `clockSlack`), else `407 minute`; only then the one
+     signature check. Port 80's per-source and total connection limits bound
+     what those checks cost; there is no per-machine pace of checks, which
+     would let anyone who knows a machine's key delay its renewals. CONNECT is handled before port 80's rule
      against credentials over plain HTTP. **Replay** of a captured header
      within those minutes is accepted: it gives the replayer a pipe from the
      gateway to a listed authority, which it can open itself, and spends the
@@ -1132,3 +1138,4 @@ section of this document says otherwise, this section stands.
 - P-C15b (2026-11-19). Raising `MemoryMax` to 2 GB for tiny frames' worst case was refused by the owner: "2GB seems excessive. We shouldn't hog memory from the system because of the potential for a 'worst case' attack, that is a silly approach to cyber defense. I think this can be handled in a much better way. Please investigate further."
   Built instead: each end's budget counts what its streams hold beyond their windows (buffer rounding, bookkeeping, bytes of ended streams), at most an eighth more, resetting the streams that hold most; reset streams let go of their buffers; writes go in pieces that waste at most an eighth.
   Bounds, `MemoryMax=1G` unchanged: 144.25 MiB a machine and 576 MiB + 512 KiB a tunnel at red, 330.25 MiB at blue (SPEC §8, "Tiny frames"; §11, "Unread frames").
+- D-12 (2026-11-20): the credential carries its minute (password `<m>.<signature>`), so red refuses a stale minute (`407 minute`) before any signature work and checks one signature; a credential without it is refused. Red's own addresses, which the relay never dials, include the address given with `--listen-dns` (the host's public address, on no interface behind a one-to-one NAT).

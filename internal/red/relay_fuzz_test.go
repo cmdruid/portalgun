@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/cmdruid/portalgun/internal/names"
@@ -20,7 +21,7 @@ func relayParseWords() []string { return []string{relayRefuseTarget, relayRefuse
 func FuzzRelayRequest(f *testing.F) {
 	key := "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"
 	sig := "iMDpDayBiXXywyosNjM_x5Fae4hqXMy1e4x6_Vw2nBnQsRvAHRPt070M-VgqCfenzE9VNdYJ9mzZrt7oOLVcAw"
-	cred := "Basic " + base64.StdEncoding.EncodeToString([]byte(key+":"+sig))
+	cred := "Basic " + base64.StdEncoding.EncodeToString([]byte(key+":29916666."+sig))
 	f.Add([]byte("CONNECT acme-v02.api.letsencrypt.org:443 HTTP/1.1\r\nHost: acme-v02.api.letsencrypt.org:443\r\nProxy-Authorization: " + cred + "\r\n\r\n"))
 	f.Add([]byte("CONNECT localhost:443 HTTP/1.1\r\nProxy-Authorization: " + cred + "\r\nProxy-Authorization: x\r\n\r\n"))
 	f.Add([]byte("CONNECT [::1]:443 HTTP/1.1\r\n\r\n"))
@@ -53,20 +54,26 @@ func FuzzRelayRequest(f *testing.F) {
 	})
 }
 
-// Proves SPEC §11 ("Proposed for phase P"): whatever Proxy-Authorization value arrives, the parser takes only the one spelling of "Basic " and the base64 of "<key>:<signature>", which writes back to the same text (D-12.2; AGENTS.md rule 2).
+// Proves SPEC §11 ("Proposed for phase P"): whatever Proxy-Authorization value arrives, the parser takes only the one spelling of "Basic " and the base64 of "<key>:<m>.<signature>", which writes back to the same text (D-12.2; AGENTS.md rule 2).
 func FuzzRelayCredential(f *testing.F) {
 	key := "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"
 	sig := "iMDpDayBiXXywyosNjM_x5Fae4hqXMy1e4x6_Vw2nBnQsRvAHRPt070M-VgqCfenzE9VNdYJ9mzZrt7oOLVcAw"
+	f.Add("Basic " + base64.StdEncoding.EncodeToString([]byte(key+":29916666."+sig)))
 	f.Add("Basic " + base64.StdEncoding.EncodeToString([]byte(key+":"+sig)))
-	f.Add("Basic " + base64.RawStdEncoding.EncodeToString([]byte(key+":"+sig)))
-	f.Add("Basic " + base64.StdEncoding.EncodeToString([]byte(key+":"+sig+"\n")))
+	f.Add("Basic " + base64.StdEncoding.EncodeToString([]byte(key+":0."+sig)))
+	f.Add("Basic " + base64.StdEncoding.EncodeToString([]byte(key+":0029916666."+sig)))
+	f.Add("Basic " + base64.RawStdEncoding.EncodeToString([]byte(key+":29916666."+sig)))
+	f.Add("Basic " + base64.StdEncoding.EncodeToString([]byte(key+":29916666."+sig+"\n")))
 	f.Add("Basic Og==")
 	f.Fuzz(func(t *testing.T, v string) {
-		k, s, ok := parseRelayCredential([]string{v})
+		k, m, s, ok := parseRelayCredential([]string{v})
 		if !ok {
 			return
 		}
-		back := "Basic " + base64.StdEncoding.EncodeToString([]byte(k.String()+":"+signed.EncodeText(s)))
+		if m < 0 || m > 9999999999 {
+			t.Fatalf("took minute %d", m)
+		}
+		back := "Basic " + base64.StdEncoding.EncodeToString([]byte(k.String()+":"+strconv.FormatInt(m, 10)+"."+signed.EncodeText(s)))
 		if back != v || len(v) > relayCredentialMax {
 			t.Fatalf("took a credential not in its one spelling")
 		}

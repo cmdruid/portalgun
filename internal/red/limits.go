@@ -61,16 +61,9 @@ const (
 	// upward) stays under it.
 	relayBurst = 64
 	relayEvery = time.Hour / relayBurst // 56.25 s
-	// relayVerifyBurst signature checks of one machine at once, then one
-	// every relayVerifyEvery (15 a minute): one check per request, up to
-	// eleven for a forged one (relayMinuteSlack), so that a flood of
-	// requests in a machine's name costs red at most 16 × 11 checks and
-	// then 15 × 11 a minute for that machine, beyond port 80's per-source
-	// limit. An honest machine opens far fewer than 15 a minute.
-	relayVerifyBurst = 16
-	relayVerifyEvery = 4 * time.Second
 	// relayMinuteSlack is the most minutes a credential's minute may be from
-	// red's: 5, the 300 s of blue's clockSlack.
+	// red's: 5, the 300 s of blue's clockSlack. It is checked before the
+	// one signature check of a request (relayAdmit says what those cost).
 	relayMinuteSlack = 5
 	// relayDialTimeout is how long the resolution and the connect together
 	// may take.
