@@ -30,6 +30,67 @@ const (
 	defaultMaxTunnelHandshakesPerSource = 4
 )
 
+// The limits of the CONNECT relay on port 80 ("Proposed for phase P", D-12;
+// relay.go), sized from what a certificate order needs, generously. An order
+// through certmagic is a few dozen HTTPS requests (directory, nonce, order,
+// one authorization and challenge per name, polls a few seconds apart,
+// finalize with a CSR of about 1 kB, the chain of about 5 kB, renewal
+// information) of at most a few kB each, on one or a few connections Go's
+// transport keeps alive; a connection lasts as long as one credential, one
+// minute, plus the transport's idle time. The assumption: one machine's
+// order sends and receives well under 100 kB in all, over under a minute
+// of polls, on at most two connections at once (two accounts: the
+// machine's own and the wildcard's).
+const (
+	// relayPort is the one port a relay goes to.
+	relayPort = 443
+	// relayMaxOpenPerMachine relays of one machine at once: twice the two
+	// accounts' needs. relayMaxOpen in all: 16 machines at their most.
+	// Descriptors: each relay holds its port-80 connection, already among
+	// port 80's 200 (defaultRedirectMaxConns, 10 a source), and one
+	// connection out, so at most 64 more than port 80 holds today; with
+	// red's tunnels and browsers that stays far below LimitNOFILE=8192.
+	// Memory: two copy buffers of relayBuffer, 64 KiB a relay, 4 MiB at
+	// most, beside the kernel's socket buffers.
+	relayMaxOpenPerMachine = 4
+	relayMaxOpen           = 64
+	// relayBurst relays may be opened by one machine at once, and then one
+	// every relayEvery, so 64 in any hour: a credential lasts a minute, so
+	// an order of under a minute on two accounts opens a handful, and a
+	// failing client retrying with certmagic's backoff (from a minute
+	// upward) stays under it.
+	relayBurst = 64
+	relayEvery = time.Hour / relayBurst // 56.25 s
+	// relayVerifyBurst signature checks of one machine at once, then one
+	// every relayVerifyEvery (15 a minute): one check per request, up to
+	// eleven for a forged one (relayMinuteSlack), so that a flood of
+	// requests in a machine's name costs red at most 16 × 11 checks and
+	// then 15 × 11 a minute for that machine, beyond port 80's per-source
+	// limit. An honest machine opens far fewer than 15 a minute.
+	relayVerifyBurst = 16
+	relayVerifyEvery = 4 * time.Second
+	// relayMinuteSlack is the most minutes a credential's minute may be from
+	// red's: 5, the 300 s of blue's clockSlack.
+	relayMinuteSlack = 5
+	// relayDialTimeout is how long the resolution and the connect together
+	// may take.
+	relayDialTimeout = 10 * time.Second
+	// relayIdle is how long a relay may carry no byte either way: the
+	// transport's polls come seconds apart, and a connection it keeps idle
+	// longer is dialled again.
+	relayIdle = 60 * time.Second
+	// relayLife is the longest a relay lives: ten times an order's minute.
+	relayLife = 10 * time.Minute
+	// relayMaxBytes is the most bytes a relay carries each way: forty times
+	// the 100 kB assumed of a whole order.
+	relayMaxBytes = 4 << 20
+	// relayBuffer is the size of each of a relay's two copy buffers.
+	relayBuffer = 32 << 10
+	// relayLogEvery is the least measured time between two lines logged for
+	// refused relays, in all.
+	relayLogEvery = time.Minute
+)
+
 // The TCP keep-alive of red's connections to browsers (SPEC §11, "Red's
 // connections to browsers").
 const (

@@ -145,6 +145,9 @@ type Config struct {
 	// must return quickly; the service uses it to note which records to
 	// write. It must not call back into Red.
 	OnNote func(key signed.PublicKey)
+	// RelayTest is for test worlds only, and nil in every program: it lets
+	// the CONNECT relay reach an authority on loopback (relay.go).
+	RelayTest *RelayTest
 }
 
 // ErrNoFile is returned by Serve if no pushed file has been loaded.

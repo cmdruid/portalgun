@@ -188,14 +188,15 @@ func RunService(ctx context.Context, cfg ServiceConfig) error {
 	}
 
 	// Port 80 needs only the zone, and is served from the start until the
-	// service returns.
+	// service returns; its CONNECT relay follows the file in force of r,
+	// and refuses every request while there is none.
 	httpErr := make(chan error, 1)
 	if cfg.HTTPListener != nil {
 		httpCtx, stopHTTP := context.WithCancel(ctx)
 		httpDone := make(chan struct{})
 		go func() {
 			defer close(httpDone)
-			httpErr <- ServeRedirect(httpCtx, cfg.HTTPListener, RedirectConfig{Zone: zone, Log: log})
+			httpErr <- ServeRedirect(httpCtx, cfg.HTTPListener, RedirectConfig{Zone: zone, Log: log, Relay: r})
 		}()
 		defer func() {
 			stopHTTP()

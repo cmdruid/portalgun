@@ -6,12 +6,14 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/names"
 )
 
@@ -58,11 +60,19 @@ type RedirectConfig struct {
 	MaxConns, MaxPerSource int
 	// Log receives one fixed line for each refusal. Nil discards it.
 	Log *slog.Logger
+	// Relay is the red whose pushed file in force says which machines may
+	// relay, and to which hosts ("Proposed for phase P", D-12; relay.go).
+	// Nil relays nothing: every CONNECT request is refused.
+	Relay *Red
 }
 
 // ServeRedirect answers HTTP on ln until ctx ends or ln fails (SPEC §11,
 // "Port 80"). When ctx ends it closes ln and every connection, and returns
 // nil; if ln fails it returns that error.
+//
+// A CONNECT request is a machine's request for a relay to its certificate
+// authority, and is answered as relay.go says, before any rule below; with
+// no Relay it is refused. Every other request is answered as follows.
 //
 // A request that carries an Authorization header gets 403 with a short
 // fixed body, whatever its host, and is never redirected (SPEC §6,
@@ -101,7 +111,11 @@ func ServeRedirect(ctx context.Context, ln net.Listener, cfg RedirectConfig) err
 		lim:      newLimiter(limits{total: cfg.MaxConns, perSource: cfg.MaxPerSource}),
 		log:      lg,
 	}
-	h := &redirectHandler{zone: cfg.Zone, log: lg}
+	// The relays run in their handlers, which outlive srv.Close: they are
+	// cut when ctx ends or ServeRedirect returns, and waited for.
+	ctx, cancel := context.WithCancel(ctx)
+	h := &redirectHandler{zone: cfg.Zone, log: lg, relay: cfg.Relay, ctx: ctx}
+	defer h.shut(cancel)
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: cfg.HeaderTimeout,
@@ -130,11 +144,45 @@ func ServeRedirect(ctx context.Context, ln net.Listener, cfg RedirectConfig) err
 
 // redirectHandler answers every request on port 80.
 type redirectHandler struct {
-	zone names.Name
-	log  *slog.Logger
+	zone  names.Name
+	log   *slog.Logger
+	relay *Red
+	// ctx ends when ServeRedirect does.
+	ctx context.Context
+	// mu guards closed, wg's counting up, and offLog, which gates the line
+	// logged for a CONNECT refused because there is no relay. wg counts the
+	// CONNECT handlers running; once closed, none starts.
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
+	offLog logGate
+	offClk clock.Clock
+}
+
+// shut ends the relays (cancel ends ctx) and waits for their handlers.
+func (h *redirectHandler) shut(cancel context.CancelFunc) {
+	cancel()
+	h.mu.Lock()
+	h.closed = true
+	h.mu.Unlock()
+	h.wg.Wait()
 }
 
 func (h *redirectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodConnect {
+		h.mu.Lock()
+		if h.closed {
+			h.mu.Unlock()
+			// An answer is written: a handler that writes none would send 200.
+			refuseRelay(w, relayRefuseOff)
+			return
+		}
+		h.wg.Add(1)
+		h.mu.Unlock()
+		defer h.wg.Done()
+		h.connect(w, r)
+		return
+	}
 	hd := w.Header()
 	hd["Date"] = nil // so that two answers differ only in what they say
 	hd.Set("Connection", "close")
@@ -261,6 +309,28 @@ func (c *redirectConn) Read(p []byte) (int, error) {
 	c.left -= n
 	c.mu.Unlock()
 	return n, err
+}
+
+// lift ends the limit on reading: the connection has become a relay, which
+// counts its own bytes.
+func (c *redirectConn) lift() {
+	c.mu.Lock()
+	c.left = math.MaxInt
+	c.mu.Unlock()
+}
+
+// refusedOff logs a CONNECT refused because there is no relay, at most once
+// every relayLogEvery.
+func (h *redirectHandler) refusedOff() {
+	h.mu.Lock()
+	if h.offClk == nil {
+		h.offClk = clock.System()
+	}
+	due, unlogged := h.offLog.dueEvery(h.offClk.Elapsed(), relayLogEvery)
+	h.mu.Unlock()
+	if due {
+		h.log.Info("port 80: relay refused", "reason", relayRefuseOff, "not_logged", unlogged)
+	}
 }
 
 func (c *redirectConn) Close() error {

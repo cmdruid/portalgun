@@ -149,16 +149,26 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// runOptions are the flags of run.
+type runOptions struct {
+	stateDir, spool, listen, listenHTTP, listenDNS string
+}
+
+// runFlags defines run's flags in fs: the only way a command line reaches
+// red's service. None reaches the relay's test hook (red.RelayTest).
+func runFlags(fs *flag.FlagSet, o *runOptions) {
+	fs.StringVar(&o.stateDir, "state", DefaultState, "")
+	fs.StringVar(&o.spool, "spool", DefaultSpool, "")
+	fs.StringVar(&o.listen, "listen", DefaultListen, "")
+	fs.StringVar(&o.listenHTTP, "listen-http", DefaultListenHTTP, "")
+	// No default: without it red answers no DNS (SPEC §8).
+	fs.StringVar(&o.listenDNS, "listen-dns", "", "")
+}
+
 func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
-	var stateDir, spool, listen, listenHTTP, listenDNS string
-	ok := parse("run", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&stateDir, "state", DefaultState, "")
-		fs.StringVar(&spool, "spool", DefaultSpool, "")
-		fs.StringVar(&listen, "listen", DefaultListen, "")
-		fs.StringVar(&listenHTTP, "listen-http", DefaultListenHTTP, "")
-		// No default: without it red answers no DNS (SPEC §8).
-		fs.StringVar(&listenDNS, "listen-dns", "", "")
-	})
+	var o runOptions
+	ok := parse("run", args, func(fs *flag.FlagSet) { runFlags(fs, &o) })
+	stateDir, spool, listen, listenHTTP, listenDNS := o.stateDir, o.spool, o.listen, o.listenHTTP, o.listenDNS
 	if !ok || stateDir == "" || spool == "" || listen == "" {
 		return usageError(stderr)
 	}

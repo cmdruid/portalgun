@@ -58,6 +58,8 @@ type state struct {
 	// strangerLog gates the line logged for a tunnel whose key is in no
 	// grant.
 	strangerLog logGate
+	// relays counts the CONNECT relays on port 80 (relay.go).
+	relays relayBook
 
 	// dnsMu guards dns, and is taken before mu. dns is the listener while it
 	// runs.
@@ -263,6 +265,7 @@ func newState(cfg Config) (*state, error) {
 		portals:    make(map[signed.PublicKey]*portal),
 		notes:      make(map[signed.PublicKey]*note),
 		pace:       newTunnelPace(burst, every),
+		relays:     newRelayBook(),
 	}, nil
 }
 
@@ -320,6 +323,10 @@ func (s *state) install(p *grant.Pushed) {
 	}
 	// A machine that leaves the file takes its pace with it.
 	s.pace.keep(func(key signed.PublicKey) bool { return nf.grants[key] != nil }, s.cfg.Clock.Elapsed())
+	// And its relays and their pace; a relay to a host its grant no longer
+	// lists is cut as well.
+	s.relays.keep(func(key signed.PublicKey) bool { return nf.grants[key] != nil }, s.cfg.Clock.Elapsed())
+	relayCuts := s.relayCuts(nf)
 	for key, pt := range s.portals {
 		pg := nf.grants[key]
 		if pg == nil {
@@ -343,6 +350,12 @@ func (s *state) install(p *grant.Pushed) {
 	for _, pt := range tunnels {
 		s.log.Info("machine removed from the file; closing its tunnel", "portal", pt.name)
 		_ = pt.tun.Close()
+	}
+	if len(relayCuts) > 0 {
+		s.log.Info("relays no longer granted; cutting them", "relays", len(relayCuts))
+	}
+	for _, cut := range relayCuts {
+		cut()
 	}
 	for _, c := range victims {
 		s.log.Info("name no longer granted; closing its connection", "name", c.name.String())
