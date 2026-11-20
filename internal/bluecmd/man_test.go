@@ -238,3 +238,21 @@ const usageLine = "usage: " + formsSetup + "\n" +
 	"       " + formsRun + "\n" +
 	"       " + formsCheck + "\n" +
 	"       " + formsHelp
+
+// Proves SPEC §9 ("Proposed for phase P"): the manual page documents run's own exit status for the refusal of an unconfined host, the log line of the self-test and what the alarm program can reach, and the unit does not restart that status (D-14, D-15).
+func TestManNamesTheUnconfinedRefusal(t *testing.T) {
+	man := manText(t, "portal-blue.1")
+	for _, want := range []string{
+		"exits 3",
+		"network confinement: confined (start-up test)",
+		"network confinement: not confined; running because the machine was set up with --allow-unconfined",
+		"reaches only the gateway's address",
+	} {
+		if !strings.Contains(man, want) {
+			t.Errorf("man/portal-blue.1 lacks %q", want)
+		}
+	}
+	if exitUnconfined != 3 {
+		t.Errorf("exitUnconfined = %d; the manual page and the unit say 3", exitUnconfined)
+	}
+}

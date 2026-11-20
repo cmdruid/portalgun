@@ -202,32 +202,34 @@ out:
   msg="the unit does not confine the network; nothing was started"`, it
   prints `portal-blue: the unit does not confine the network; nothing was
   started; only a machine set up with --allow-unconfined runs on such a
-  host` and exits 1, and with `--alarm` its program gets `portal-blue
-  alarm: unconfined`. `Restart=always` starts it again two seconds later,
-  and it refuses again, each time with those lines; `portalgun check`
-  finds it disconnected. Fix the host and restart blue, or set the machine
+  host` and exits 3, and with `--alarm` its program gets `portal-blue
+  alarm: unconfined`. The unit lists 3 in `RestartPreventExitStatus=`, so
+  systemd does not start it again: the lines come once, and `portalgun
+  check` finds it disconnected. Fix the host and restart blue, or set the machine
   up again with `--allow-unconfined`.
 - a machine set up with `--allow-unconfined` runs. Its log says
-  `level=WARN msg="the unit does not confine the network; running because
-  this machine was set up with --allow-unconfined"`, and every report says
+  `level=WARN msg="network confinement: not confined; running because the
+  machine was set up with --allow-unconfined"`, and every report says
   `network: unconfined`, which `portalgun status` prints and `portalgun
   check` raises as a finding until the machine is set up again without the
   flag on a host that confines it. Such a blue reaches whatever the host's
   network reaches; the view of the file system still holds.
 
-When the test passes blue logs nothing about it, and its reports carry no
-`network` word: that means measured confined at start. The test is of the
+When the test passes blue logs `level=INFO msg="network confinement:
+confined (start-up test)"` before `service started`, and its reports carry
+no `network` word: that means measured confined at start. Look for that
+line, not for the absence of a refusal. The test is of the
 network only, by one UDP send. It does not test the view of the file
 system, `/proc` (`ProtectProc=` and `ProcSubset=` are ignored on kernels
 older than 5.8 and on some container hosts, where blue sees every
 process), or abstract sockets. Check those by hand.
 
 **Check it**, as root, with blue running (each command but the first
-prints nothing on a confined machine; `install-blue.sh` prints them too):
+prints nothing on a confined machine, and the journal command prints the PASS line; `install-blue.sh` prints them too):
 
 ```
 systemctl show -p IPAddressDeny -p IPAddressAllow portal-blue   # any; the gateway's address (and 127.0.0.1 with --allow-ports)
-journalctl -u portal-blue -b --no-pager | grep -F 'does not confine the network'
+journalctl -u portal-blue -b --no-pager | grep -F 'network confinement: confined (start-up test)'   # the PASS line
 ss -ltnup | grep -F portal-blue                                 # no TCP or UDP socket of blue's listening
 nsenter -t "$(systemctl show -P MainPID portal-blue)" -m ls -A /run    # only the bound directories
 nsenter -t "$(systemctl show -P MainPID portal-blue)" -m -S "$(id -u portal-blue)" -G "$(id -g portal-blue)" ls /proc   # no process but blue's

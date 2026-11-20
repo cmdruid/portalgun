@@ -104,14 +104,14 @@ echo "     the UDP send to 192.0.2.1:9 said: ${OUT:-nothing}"
 send_refused() { case $OUT in *"Operation not permitted"*) return 0 ;; esac; return 1; }
 check "a UDP datagram to 192.0.2.1:9 under the unit's IP properties is refused (EPERM)" send_refused
 
-# 5. The running instance's start-up self-test passed: it is running (a
-# refusal exits before anything starts), it started, and did
-# not say the unit fails to confine the network.
+# 5. The running instance's start-up self-test passed: its log has the
+# PASS line, and "service started" after it (a refusal exits before
+# anything starts).
 INV=$(systemctl show -p InvocationID --value "$UNIT")
 LOG=$(journalctl -q -o cat _SYSTEMD_INVOCATION_ID="$INV" 2>/dev/null)
 started() { printf '%s\n' "$LOG" | grep -q 'msg="service started"'; }
-confined() { ! printf '%s\n' "$LOG" | grep -q 'does not confine the network'; }
+confined() { printf '%s\n' "$LOG" | grep -q 'msg="network confinement: confined (start-up test)"'; }
 check "this run of $UNIT started (journalctl, invocation $INV)" started
-check "its start-up self-test found the network confined (no 'does not confine the network')" confined
+check "its start-up self-test found the network confined (the log says 'network confinement: confined (start-up test)')" confined
 
 exit "$FAILED"

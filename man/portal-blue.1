@@ -243,11 +243,19 @@ only a machine set up with \-\-allow\-unconfined runs on such a host
 .PP
 .RE
 .IP
-(one line), and exits 1, after giving the program of
+(one line), and exits 3, after giving the program of
 .B \-\-alarm
 the line
 .BR "portal\-blue alarm: unconfined" ;
-one set up with it logs once that it runs unconfined, and every report says
+the unit does not start it again after that status.
+The outcome of the check is logged in one line before
+.BR "service started" :
+.B "network confinement: confined (start\-up test)"
+or, for a machine set up with
+.BR \-\-allow\-unconfined ,
+.BR "network confinement: not confined; running because the machine was set up with \-\-allow\-unconfined" .
+Such a machine
+runs, and every report says
 .BR unconfined .
 The drop\-in for a machine set up with
 .B \-\-allow\-ports
@@ -266,6 +274,12 @@ The program is run with no arguments, an empty environment and
 .I /
 as its directory; it gets its lines on standard input, printable ASCII, at
 most 500 bytes a line and 1000 lines, and is stopped after 30 seconds.
+It runs inside the unit's confinement, which reaches only the gateway's
+address: a program that mails or posts fails.
+Use a local program that writes a file, which another unit on the machine
+forwards (see
+.I deploy/README.md,
+\(lqBlue's alarms\(rq).
 The service stops cleanly on SIGINT and SIGTERM.
 .TP
 .B check\-state
@@ -1101,6 +1115,13 @@ The command was refused or failed; one line on standard error says why.
 .B 2
 The command line is not understood, and the usage text is printed, or a
 value is not accepted.
+.TP
+.B 3
+.B run
+refused to start because the unit does not confine the network and the
+machine was not set up with
+.BR \-\-allow\-unconfined .
+The unit does not start it again after this status.
 .SH SEE ALSO
 .BR portalgun (1),
 .BR portal\-red (8)

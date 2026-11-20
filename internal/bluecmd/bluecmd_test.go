@@ -377,6 +377,8 @@ func TestRunStartsAndStops(t *testing.T) {
 	testutil.Eventually(t, within, "the service started", func() bool {
 		return strings.Contains(errb.String(), "service started")
 	})
+	// Proves SPEC §9 ("Proposed for phase P"): the self-test's outcome is logged once, before "service started" (D-14).
+	wantOrder(t, errb.String(), "network confinement: confined (start-up test)")
 
 	cancel()
 	select {

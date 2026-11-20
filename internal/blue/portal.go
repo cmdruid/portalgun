@@ -326,8 +326,11 @@ func (p *portal) run(ctx context.Context) error {
 			return ErrUnconfined
 		}
 		p.unconfined.Store(true)
-		p.log.Warn("the unit does not confine the network; running because this machine was set up with --allow-unconfined")
+		p.log.Warn("network confinement: not confined; running because the machine was set up with --allow-unconfined")
+	} else {
+		p.log.Info("network confinement: confined (start-up test)")
 	}
+	p.log.Info("service started")
 	certs, err := p.newCerts(p)
 	if err != nil {
 		return err
