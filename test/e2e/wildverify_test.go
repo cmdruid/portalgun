@@ -21,6 +21,8 @@ func TestWildcardDelegationAnsweredBeforeGrant(t *testing.T) {
 	}
 	dnsAddr := fmt.Sprintf("127.0.0.1:%d", port)
 	w := startWorld(t, "plain-verify.example.test", withRedConfig(func(c *red.Config) { c.DNSAddr = dnsAddr }))
+	// The test is over before a certificate is due (phase P, D-12).
+	w.hooks.expectNoCertificate()
 	testutil.Eventually(t, 10*time.Second, "red's DNS listener open with no wildcard granted", func() bool { return w.red.DNSAddr() == dnsAddr })
 	for _, network := range []string{"udp", "tcp"} {
 		q := new(dns.Msg)

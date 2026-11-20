@@ -19,8 +19,11 @@ import (
 var (
 	resolver  *testutil.DNS
 	authority *testutil.Pebble
-	workDir   string
-	tlsPort   int
+	// front is before the authority: machines reach it through it, by the
+	// gateway's relay (relayhooks_test.go).
+	front   *testutil.AuthorityFront
+	workDir string
+	tlsPort int
 )
 
 func freeTCPPort() (int, error) {
@@ -60,6 +63,11 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer authority.Stop()
+	if front, err = testutil.StartAuthorityFront(authority); err != nil {
+		fmt.Fprintln(os.Stderr, "e2e: starting the authority's front:", err)
+		return 1
+	}
+	defer front.Close()
 	code := m.Run()
 	if code != 0 {
 		fmt.Fprintln(os.Stderr, "authority log:\n"+authority.Log())

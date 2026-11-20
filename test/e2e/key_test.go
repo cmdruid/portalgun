@@ -125,7 +125,8 @@ func TestKeyEndToEnd(t *testing.T) {
 	blueState := filepath.Join(tmp, "blue")
 	far := &receiver{spool: spool}
 	dns := &records{}
-	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{dns}, Transport: far}
+	hooks := newRelayHooks(t)
+	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{dns}, Transport: far, KnownAuthority: knownTestAuthority}
 	must := func(want int, args ...string) string {
 		t.Helper()
 		var out bytes.Buffer
@@ -141,7 +142,10 @@ func TestKeyEndToEnd(t *testing.T) {
 	portalBlue := func(args ...string) (int, string, string) {
 		t.Helper()
 		var out, errs bytes.Buffer
-		code := bluecmd.MainOptions(ctx, opts, args, strings.NewReader(""), &out, &errs)
+		code := 0
+		// Setup and wildcard-issuer reach the authority from the machine's
+		// own address, not through the relay (phase P, D-13).
+		hooks.setUp(func() { code = bluecmd.MainOptions(ctx, opts, args, strings.NewReader(""), &out, &errs) })
 		return code, out.String(), errs.String()
 	}
 
@@ -151,11 +155,7 @@ func TestKeyEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	dnsAddr := "127.0.0.1:" + strconv.Itoa(dnsPort)
-	httpPort, err := freeTCPPort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpAddr := "127.0.0.1:" + strconv.Itoa(httpPort)
+	httpAddr := hooks.httpAddr
 	t.Cleanup(resolver.ForwardTXT("_acme-challenge.keys.example.test", dnsAddr))
 
 	out := must(0, "gateway", "add", "red1", "push@public.example.test", "--zone", "example.test", "--by-hand")
@@ -175,7 +175,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", listen,
+		redcmd.RunOptions(ctx, hooks.redOptions(), []string{"run", "--state", redState, "--spool", spool, "--listen", listen,
 			"--listen-http", httpAddr, "--listen-dns", dnsAddr},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &redLog)
 	}()
@@ -188,7 +188,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	// The services here are on ports: one account runs everything, so a socket
 	// of the test's would be blue's own, which blue refuses (phase P, D-1).
 	code, pair, errs := portalBlue("setup", invite, "--agree-tos", "--allow-ports", "--state", blueState,
-		"--authority", authority.DirectoryURL,
+		"--authority", frontURL(),
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem"))
 	if code != 0 {
 		t.Fatalf("portal-blue setup: exit %d: %s", code, errs)
@@ -205,7 +205,7 @@ func TestKeyEndToEnd(t *testing.T) {
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		bluecmd.MainOptions(ctx, opts, []string{"run", "--state", blueState, "--dial", listen},
+		bluecmd.MainOptions(ctx, hooks.blueOptions(opts), []string{"run", "--state", blueState, "--dial", listen},
 			strings.NewReader(""), io.Discard, &blueLog)
 	}()
 

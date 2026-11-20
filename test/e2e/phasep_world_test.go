@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,23 +40,29 @@ type cmdWorld struct {
 	mu     sync.Mutex
 	logs   map[string]*syncBuffer // each machine's blue log
 	add    func(func())           // runs a program until the test ends
+	hooks  *relayHooks            // the relay's test hooks and their checks
+	// probe is the start-up self-test's send of the machines added next;
+	// nil is confinedProbe.
+	probe func(netip.AddrPort) error
 }
 
 // startCmdWorld sets up the gateway edge, with red's DNS answering for the
 // challenge name of each wildcard base given.
 func startCmdWorld(t *testing.T, bases ...string) *cmdWorld {
 	t.Helper()
+	// The directory first, so that it is removed after the programs ended.
+	tmp := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait() })
-	tmp := t.TempDir()
-	w := &cmdWorld{t: t, ctx: ctx, tmp: tmp, dns: &records{}, logs: map[string]*syncBuffer{}}
+	w := &cmdWorld{t: t, ctx: ctx, tmp: tmp, dns: &records{}, logs: map[string]*syncBuffer{}, hooks: newRelayHooks(t)}
 	w.add = func(f func()) {
 		running.Add(1)
 		go func() { defer running.Done(); f() }()
 	}
 	redState, spool := filepath.Join(tmp, "red"), filepath.Join(tmp, "spool")
-	w.env = admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{w.dns}, Transport: &receiver{spool: spool}}
+	w.env = admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: keyDNS{w.dns}, Transport: &receiver{spool: spool},
+		KnownAuthority: knownTestAuthority}
 	t.Cleanup(func() {
 		if t.Failed() {
 			w.mu.Lock()
@@ -85,8 +92,8 @@ func startCmdWorld(t *testing.T, bases ...string) *cmdWorld {
 	}
 	tunnelKey := strings.TrimSpace(redOut.String())
 	w.add(func() {
-		redcmd.Run(ctx, []string{"run", "--state", redState, "--spool", spool, "--listen", redAddr(),
-			"--listen-http", "", "--listen-dns", dnsAddr},
+		redcmd.RunOptions(ctx, w.hooks.redOptions(), []string{"run", "--state", redState, "--spool", spool, "--listen", redAddr(),
+			"--listen-http", w.hooks.httpAddr, "--listen-dns", dnsAddr},
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &w.redLog)
 	})
 	w.must(0, "gateway", "add", "edge", "push@public.example.test", "--zone", "example.test", "--prepared", tunnelKey)
@@ -123,13 +130,15 @@ func (w *cmdWorld) setUp(machine string, allowPorts bool) string {
 		w.t.Fatal(err)
 	}
 	args := []string{"setup", w.invite, "--agree-tos", "--state", w.blueState(machine),
-		"--authority", authority.DirectoryURL,
+		"--authority", frontURL(),
 		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")}
 	if allowPorts {
 		args = append(args, "--allow-ports")
 	}
 	var out, errs bytes.Buffer
-	if code := bluecmd.MainContext(w.ctx, args, strings.NewReader(""), &out, &errs); code != 0 {
+	code := 0
+	w.hooks.setUp(func() { code = bluecmd.MainContext(w.ctx, args, strings.NewReader(""), &out, &errs) })
+	if code != 0 {
 		w.t.Fatalf("portal-blue setup for %s: exit %d: %s", machine, code, errs.String())
 	}
 	return strings.TrimSpace(out.String())
@@ -149,8 +158,9 @@ func (w *cmdWorld) addMachine(machine, pair string) string {
 	w.mu.Lock()
 	w.logs[machine] = log
 	w.mu.Unlock()
+	opts := w.hooks.blueOptions(bluecmd.Options{SendProbe: w.probe})
 	w.add(func() {
-		bluecmd.MainContext(w.ctx, []string{"run", "--state", w.blueState(machine), "--dial", redAddr()},
+		bluecmd.MainOptions(w.ctx, opts, []string{"run", "--state", w.blueState(machine), "--dial", redAddr()},
 			strings.NewReader(""), io.Discard, log)
 	})
 	return out

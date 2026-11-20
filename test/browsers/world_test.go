@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/cmdruid/portalgun/internal/bluecmd"
 	"github.com/cmdruid/portalgun/internal/clock"
 	"github.com/cmdruid/portalgun/internal/names"
+	"github.com/cmdruid/portalgun/internal/red"
 	"github.com/cmdruid/portalgun/internal/redcmd"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
@@ -44,6 +46,9 @@ const (
 var (
 	resolver  *testutil.DNS
 	authority *testutil.Pebble
+	// authFront is before the authority: the machine reaches it through it, by
+	// the gateway's relay ("Proposed for phase P", D-12).
+	authFront *testutil.AuthorityFront
 	tlsPort   int
 )
 
@@ -71,6 +76,11 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer authority.Stop()
+	if authFront, err = testutil.StartAuthorityFront(authority); err != nil {
+		fmt.Fprintln(os.Stderr, "browsers: starting the authority's front:", err)
+		return 1
+	}
+	defer authFront.Close()
 	code := m.Run()
 	if code != 0 {
 		fmt.Fprintln(os.Stderr, "authority log:\n"+authority.Log())
@@ -231,7 +241,10 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	blueState := filepath.Join(tmp, "blue")
 	far := &receiver{spool: spool}
 	dns := &records{}
-	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: dns, Transport: far}
+	// The admin's table of known authorities holds the test authority's
+	// host, which the grant then lists for the relay (phase P, D-12.4).
+	env := admin.Env{Dir: filepath.Join(tmp, "admin"), Clock: clock.System(), Resolver: dns, Transport: far,
+		KnownAuthority: func(host string) bool { return host == testutil.FrontHost }}
 	portalgun := func(args ...string) (int, string) {
 		t.Helper()
 		var out bytes.Buffer
@@ -264,7 +277,48 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	linkName := linkGateName
 	// red's DNS listener and the resolver's forwarding of the wildcard's
 	// challenge name to it, as the end-to-end tests do.
-	redArgs := []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", ""}
+	// Red's port 80, where its relay is: the machine's every request to the
+	// authority goes through it, by the gateway's address (phase P, D-12).
+	httpPort, err := testutil.QuietPort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	redArgs := []string{"run", "--state", redState, "--spool", spool, "--listen", listen, "--listen-http", fmt.Sprintf("127.0.0.1:%d", httpPort)}
+	redOpts := redcmd.Options{RelayTest: &red.RelayTest{Admit: authFront.Admit, Port: authFront.Port}}
+	opts.RelayPort = uint16(httpPort)
+	opts.RelayTestPorts = []uint16{authFront.Port}
+	// A unit that confines the network (D-14): the self-test's sends are
+	// refused, and no packet is sent.
+	opts.SendProbe = func(netip.AddrPort) error { return syscall.EPERM }
+	var dialMu sync.Mutex
+	var dialled []string
+	opts.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != listen {
+			dialMu.Lock()
+			dialled = append(dialled, addr)
+			dialMu.Unlock()
+			return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.EPERM}
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	// When the test ends: the relay carried the machine's requests to the
+	// authority, nothing reached the authority another way, and the machine
+	// dialled nothing but its gateway.
+	start := authFront.Counts()
+	t.Cleanup(func() {
+		if t.Failed() {
+			return
+		}
+		c := authFront.Counts()
+		if c.Relayed == start.Relayed || c.Unrelayed != start.Unrelayed {
+			t.Errorf("relayed %d, other ways %d connections to the authority", c.Relayed-start.Relayed, c.Unrelayed-start.Unrelayed)
+		}
+		dialMu.Lock()
+		defer dialMu.Unlock()
+		if len(dialled) != 0 {
+			t.Errorf("the machine dialled %q, not its gateway", dialled)
+		}
+	})
 	if o.wildcard || o.wildPortal {
 		if o.wildcard {
 			linkName = wildLink
@@ -296,7 +350,7 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		redEnded <- redcmd.Run(ctx, redArgs,
+		redEnded <- redcmd.RunOptions(ctx, redOpts, redArgs,
 			func(string) string { return "" }, strings.NewReader(""), io.Discard, &w.redLog)
 	}()
 	failed := func() {
@@ -330,10 +384,13 @@ func startWorldWith(t *testing.T, confirmAfter time.Duration, o worldOptions) *w
 	var bout bytes.Buffer
 	// The services here are on ports: one account runs everything, so a socket
 	// of the test's would be blue's own, which blue refuses (phase P, D-1).
-	code = bluecmd.MainOptions(ctx, opts, []string{"setup", invite, "--agree-tos", "--allow-ports", "--state", blueState,
-		"--authority", authority.DirectoryURL,
-		"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")},
-		strings.NewReader(""), &bout, &bout)
+	// Setup reaches the authority from the machine's own address (D-13).
+	authFront.Direct(func() {
+		code = bluecmd.MainOptions(ctx, opts, []string{"setup", invite, "--agree-tos", "--allow-ports", "--state", blueState,
+			"--authority", authFront.DirectoryURL,
+			"--authority-roots", filepath.Join(root, "bin", "pebble-certs", "pebble.minica.pem")},
+			strings.NewReader(""), &bout, &bout)
+	})
 	if code != 0 {
 		t.Fatalf("portal-blue setup: exit %d: %s", code, bout.String())
 	}

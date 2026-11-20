@@ -88,7 +88,7 @@ func (w *world) wildcardGrant(serial, signedAt, expires int64, label, fixed stri
 	slices.SortFunc(es, func(a, b grant.Entry) int { return strings.Compare(a.Name, b.Name) })
 	g := &grant.Grant{Format: grant.Format, Portal: "private",
 		PortalKey: w.keys.Portal.String(), Tunnel: tunnelName, Serial: serial, Signed: signedAt, Expires: expires,
-		CredentialsUntil: grant.CredentialsUntil(signedAt, expires), Wildcard: label, Entries: es}
+		CredentialsUntil: grant.CredentialsUntil(signedAt, expires), Wildcard: label, Authorities: testAuthorities(), Entries: es}
 	payload, err := g.Marshal()
 	if err != nil {
 		w.t.Fatal(err)
