@@ -1,15 +1,21 @@
 #!/bin/sh
 # Install portal-blue on a private machine. Run as root.
-#   install-blue.sh <path to portal-blue binary> [--socket-dir <dir>]... [--allow-ports]
+#   install-blue.sh <path to portal-blue binary> [--gateway-address <address>]...
+#                   [--socket-dir <dir>]... [--allow-ports]
 #   install-blue.sh --remove [--purge]
 # Safe to run again. It does not enable, start or restart the service.
 #
-# The unit is confined (deploy/README.md): blue sees no socket of the
-# machine but those in the directories named with --socket-dir, which go to
-# the drop-in sockets.conf. Given, they replace the drop-in's list; not
-# given, the drop-in is kept as it is. --allow-ports installs the drop-in
-# allow-ports.conf, for a machine set up with `portal-blue setup
-# --allow-ports`; without it an installed one is kept.
+# The unit is confined (deploy/README.md): blue reaches no address but the
+# gateway's, and sees no socket of the machine but those in the
+# directories named with --socket-dir. --gateway-address names the
+# gateway's address, an IP address (one of each family at most), and goes
+# to the drop-in gateway.conf: IPAddressAllow= for each, and blue dials the
+# first. It is required on a first install, and the unit does not start
+# without that drop-in. --socket-dir goes to the drop-in sockets.conf.
+# Given, either replaces its drop-in; not given, the drop-in is kept as it
+# is. --allow-ports installs the drop-in allow-ports.conf (127.0.0.1), for
+# a machine set up with `portal-blue setup --allow-ports`; without it an
+# installed one is kept.
 #
 # A socket that portal-blue leads to lives in a directory of its service's
 # own (deploy/README.md). The service listens for no local command, so no
@@ -28,7 +34,7 @@ MAN=$MANDIR/portal-blue.1
 STATE=/var/lib/portal-blue
 HERE=$(cd "$(dirname "$0")" && pwd)
 PAGE=$HERE/../man/portal-blue.1
-USAGE="usage: install-blue.sh <path to portal-blue binary> [--socket-dir <dir>]... [--allow-ports]"
+USAGE="usage: install-blue.sh <path to portal-blue binary> [--gateway-address <address>]... [--socket-dir <dir>]... [--allow-ports]"
 
 die() { echo "install-blue: $1" >&2; exit 1; }
 
@@ -73,6 +79,100 @@ rootparents() {
 	done
 }
 
+# ipaddress checks a --gateway-address and prints it in lower case with its
+# family, "4 <address>" or "6 <address>"; or it fails. An address is one IP
+# address written in its plain form: IPv4 as four decimal numbers of at
+# most 255, without leading zeros; IPv6 as groups of one to four hex
+# digits, at most one "::". No name, no prefix length, no zone, no port, no
+# brackets, no IPv4 written inside an IPv6 address, not the unspecified
+# address (0.0.0.0, ::) and not an IPv4-mapped IPv6 address (::ffff:...),
+# which blue's run refuses. Whether it is public is the operator's
+# business. The caller's message does not repeat the text.
+ipaddress() {
+	case $1 in *"$NL"*) return 1 ;; esac
+	a=$(printf '%s' "$1" | tr 'A-F' 'a-f')
+	case $a in
+	"") return 1 ;;
+	*[!0-9.]*) ;;
+	*)
+		case $a in .* | *. | *..*) return 1 ;; esac
+		ofs=$IFS
+		IFS=.
+		# shellcheck disable=SC2086
+		set -- $a
+		IFS=$ofs
+		[ $# -eq 4 ] || return 1
+		for o; do
+			case $o in ? | [1-9]? | 1?? | 2[0-4]? | 25[0-5]) ;; *) return 1 ;; esac
+		done
+		[ "$a" != 0.0.0.0 ] || return 1
+		echo "4 $a"
+		return 0
+		;;
+	esac
+	case $a in *[!0-9a-f:]* | *:::* | *::*::*) return 1 ;; esac
+	case $a in
+	*::*)
+		head=${a%%::*}
+		tail=${a#*::}
+		;;
+	*)
+		head=$a
+		tail=
+		;;
+	esac
+	# Each side of a "::" (or the whole) is groups joined by single colons:
+	# no colon at either end, every group one to four digits.
+	ofs=$IFS
+	IFS=:
+	n=0
+	for part in "$head" "$tail"; do
+		[ -n "$part" ] || continue
+		case $part in :* | *:)
+			IFS=$ofs
+			return 1
+			;;
+		esac
+		# shellcheck disable=SC2086
+		set -- $part
+		for g; do
+			case $g in ? | ?? | ??? | ????) ;; *)
+				IFS=$ofs
+				return 1
+				;;
+			esac
+			n=$((n + 1))
+		done
+	done
+	IFS=$ofs
+	case $a in
+	*::*) [ "$n" -le 7 ] || return 1 ;;
+	*) [ "$n" -eq 8 ] || return 1 ;;
+	esac
+	# The eight groups as numbers, to judge the unspecified and the
+	# IPv4-mapped address.
+	full=
+	IFS=:
+	# shellcheck disable=SC2086
+	set -- $head
+	IFS=$ofs
+	for g; do full="$full $((0x$g))"; done
+	i=$((8 - n))
+	while [ "$i" -gt 0 ]; do
+		full="$full 0"
+		i=$((i - 1))
+	done
+	IFS=:
+	# shellcheck disable=SC2086
+	set -- $tail
+	IFS=$ofs
+	for g; do full="$full $((0x$g))"; done
+	case $full in
+	" 0 0 0 0 0 0 0 0" | " 0 0 0 0 0 65535 "*) return 1 ;;
+	esac
+	echo "6 $a"
+}
+
 [ "$(id -u)" -eq 0 ] || die "run this as root"
 command -v systemctl >/dev/null 2>&1 || die "systemctl is not here; this needs systemd"
 
@@ -85,7 +185,7 @@ if [ "${1:-}" = "--remove" ]; then
 		die "usage: install-blue.sh --remove [--purge]"
 	fi
 	systemctl disable --now portal-blue.service >/dev/null 2>&1 || true
-	rm -f "$UNIT" "$BIN" "$MAN" "$DROPINS/sockets.conf" "$DROPINS/allow-ports.conf"
+	rm -f "$UNIT" "$BIN" "$MAN" "$DROPINS/gateway.conf" "$DROPINS/sockets.conf" "$DROPINS/allow-ports.conf"
 	rmdir "$DROPINS" 2>/dev/null || true
 	systemctl daemon-reload
 	if [ "$purge" = yes ]; then
@@ -106,8 +206,28 @@ shift
 DIRS=
 DIRCOUNT=0
 PORTS=no
+GW4=
+GW6=
+GWS=
 while [ $# -gt 0 ]; do
 	case $1 in
+	--gateway-address)
+		[ $# -ge 2 ] || die "$USAGE"
+		ip=$(ipaddress "$2") || die "refused: a gateway address is one IP address in its plain form: no name, no prefix length, no zone, no port, not the unspecified or an IPv4-mapped address"
+		case $ip in
+		"4 "*)
+			[ -z "$GW4" ] || die "refused: at most one gateway address of each family"
+			GW4=${ip#4 }
+			GWS="$GWS $GW4"
+			;;
+		*)
+			[ -z "$GW6" ] || die "refused: at most one gateway address of each family"
+			GW6=${ip#6 }
+			GWS="$GWS $GW6"
+			;;
+		esac
+		shift 2
+		;;
 	--socket-dir)
 		[ $# -ge 2 ] || die "$USAGE"
 		# Checked before anything else is done: DIRS holds only names
@@ -125,6 +245,11 @@ while [ $# -gt 0 ]; do
 	*) die "$USAGE" ;;
 	esac
 done
+# Without the gateway's address the unit does not start: blue has nothing
+# to dial and the network filter allows nothing. Given once, it is kept.
+if [ -z "$GWS" ] && [ ! -f "$DROPINS/gateway.conf" ]; then
+	die "refused: the gateway's address is needed: give --gateway-address <address> (deploy/README.md, \"Order\"); nothing was installed"
+fi
 [ -f "$SRC" ] || die "the binary named is not a file"
 [ -f "$HERE/portal-blue.service" ] || die "portal-blue.service is not next to this script"
 [ -f "$HERE/portal-blue.service.d/allow-ports.conf" ] || die "portal-blue.service.d/allow-ports.conf is not next to this script"
@@ -237,6 +362,31 @@ install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$STATE"
 
 install -o root -g root -m 0644 "$HERE/portal-blue.service" "$UNIT"
 install -d -o root -g root -m 0755 "$DROPINS"
+if [ -n "$GWS" ]; then
+	# The first address given is the one blue dials: the tunnel on 443, the
+	# relay to the certificate authority on 80. Each is allowed on every
+	# port: IPAddressAllow= is by address, not by port.
+	# shellcheck disable=SC2086
+	set -- $GWS
+	case $1 in
+	*:*) DIAL="[$1]:443" ;;
+	*) DIAL="$1:443" ;;
+	esac
+	{
+		echo "# Written by install-blue.sh --gateway-address: the gateway's address,"
+		echo "# the only one blue reaches (deploy/README.md, \"What blue can reach\")."
+		echo "# Blue dials the first: the tunnel on port 443, the relay to the"
+		echo "# certificate authority on port 80. To move to a new address, run"
+		echo "# install-blue.sh again with --gateway-address, then restart portal-blue."
+		echo "[Service]"
+		for a in $GWS; do echo "IPAddressAllow=$a"; done
+		echo "Environment=PORTAL_BLUE_DIAL=$DIAL"
+	} >"$TMP/gateway.conf"
+	install -o root -g root -m 0644 "$TMP/gateway.conf" "$DROPINS/gateway.conf"
+	echo "installed $DROPINS/gateway.conf"
+else
+	echo "kept $DROPINS/gateway.conf"
+fi
 if [ "$DIRCOUNT" -gt 0 ]; then
 	{
 		echo "# Written by install-blue.sh --socket-dir: the socket directories blue may"
@@ -287,8 +437,17 @@ Take the pairing string it prints to the admin host, where
   portalgun machine add <machine> --gateway <gateway>
 reads it from standard input; then:
   systemctl enable --now portal-blue
-Then check what blue sees (ProtectProc= and ProcSubset= are ignored on
-kernels older than 5.8 and on some container hosts; see deploy/README.md):
+Then check the confinement (deploy/README.md, "What blue can reach").
+The network: the gateway's address allowed and nothing else (and
+127.0.0.1 with --allow-ports); no line of blue's self-test refusing or
+warning (blue logs nothing when the test passes); no TCP or UDP socket of
+blue's listening (each command prints nothing but the first):
+  systemctl show -p IPAddressDeny -p IPAddressAllow portal-blue
+  journalctl -u portal-blue -b --no-pager | grep -F 'does not confine the network'
+  ss -ltnup | grep -F portal-blue
+The view (ProtectProc= and ProcSubset= are ignored on kernels older than
+5.8 and on some container hosts): /run holds only the bound directories,
+and /proc only blue's own processes:
   nsenter -t "\$(systemctl show -P MainPID portal-blue)" -m ls -A /run
   nsenter -t "\$(systemctl show -P MainPID portal-blue)" -m -S "\$(id -u portal-blue)" -G "\$(id -g portal-blue)" ls /proc
 NEXT

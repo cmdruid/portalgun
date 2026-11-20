@@ -2,7 +2,9 @@ package e2e
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,22 +71,29 @@ func TestBlueUnitConfinement(t *testing.T) {
 		"TemporaryFileSystem": "/run:ro",
 		"InaccessiblePaths":   "-/run/dbus -/var/lib/portalgun -/etc/portalgun",
 	})
-	// Proves SPEC §9 ("Proposed for phase P"): in stage (ii) the unit itself binds into /run the resolver's files alone, each optional, and no directory (D-9, D-10).
-	for _, v := range d["BindReadOnlyPaths"] {
-		for _, p := range strings.Fields(v) {
-			if !strings.HasPrefix(p, "-/run/") || !strings.HasSuffix(p, "/resolv.conf") && !strings.HasSuffix(p, "/stub-resolv.conf") {
-				t.Errorf("the unit binds %q: socket directories belong in sockets.conf, written by install-blue.sh --socket-dir", p)
-			}
-		}
+	// Proves SPEC §15 ("Proposed for phase P"): the unit itself binds nothing into /run, not even the resolver's files, since run resolves no name; socket directories belong in sockets.conf (D-9, D-10).
+	if v := d["BindReadOnlyPaths"]; len(v) != 0 {
+		t.Errorf("the unit binds %q: socket directories belong in sockets.conf, written by install-blue.sh --socket-dir, and run reads no resolver's file", v)
 	}
 	// Proves SPEC §6 ("Proposed for phase P", S-3): other processes are hidden, and /proc/self/fd, through which alone blue connects to a socket, stays (D-8).
 	once(map[string]string{"ProtectProc": "invisible", "ProcSubset": "pid"})
-	// Proves SPEC §9 ("Proposed for phase P"): the unit has no PrivateUsers (other accounts' files would show as 65534 to the socket walk), no PrivateNetwork, no other writable or bound path, and, in stage (ii), no network filter (D-8).
+	// Proves SPEC §9 ("Proposed for phase P"): the unit has no PrivateUsers (other accounts' files would show as 65534 to the socket walk), no PrivateNetwork, no other writable or bound path, and allows no address of itself: IPAddressAllow= is the drop-ins' alone (D-7, D-8).
 	for _, k := range []string{"PrivateUsers", "PrivateNetwork", "ReadWritePaths", "BindPaths",
-		"IPAddressDeny", "IPAddressAllow", "SocketBindDeny", "SocketBindAllow"} {
+		"IPAddressAllow", "SocketBindAllow", "IPIngressFilterPath", "IPEgressFilterPath"} {
 		if len(d[k]) != 0 {
 			t.Errorf("%s is set", k)
 		}
+	}
+	// Proves SPEC §15 ("Proposed for phase P"): the unit denies every address, and carries SocketBindDeny=any without relying on it (D-8).
+	once(map[string]string{"IPAddressDeny": "any", "SocketBindDeny": "any"})
+	// Proves SPEC §15 ("Proposed for phase P"): the unit fails closed without the gateway's address: it does not start without gateway.conf, run is given --dial from that drop-in alone, and a usage error (no address) is not restarted (D-11).
+	once(map[string]string{
+		"AssertPathExists":         "/etc/systemd/system/portal-blue.service.d/gateway.conf",
+		"ExecStart":                "/usr/local/bin/portal-blue run --state /var/lib/portal-blue --dial ${PORTAL_BLUE_DIAL}",
+		"RestartPreventExitStatus": "2",
+	})
+	if v := d["Environment"]; slices.ContainsFunc(v, func(e string) bool { return strings.HasPrefix(e, "PORTAL_BLUE_DIAL=") }) {
+		t.Errorf("the unit sets the address it dials itself: %q", v)
 	}
 	// Proves SPEC §6 ("Proposed for phase N", N-45): blue's unit no longer waits for a shared directory of sockets.
 	for _, v := range append(d["After"], d["Wants"]...) {
@@ -92,9 +101,64 @@ func TestBlueUnitConfinement(t *testing.T) {
 			t.Errorf("the unit still names the mount of the shared directory of sockets: %q", v)
 		}
 	}
-	// Proves SPEC §9 ("Proposed for phase P"): the drop-in for a machine set up with --allow-ports loosens nothing in stage (ii), where loopback is still reachable (D-7).
-	if ports := unitSettings(t, "deploy", "portal-blue.service.d", "allow-ports.conf"); len(ports) != 0 {
-		t.Errorf("allow-ports.conf sets %v; in stage (ii) it loosens nothing", ports)
+	// Proves SPEC §15 ("Proposed for phase P"): the drop-in for a machine set up with --allow-ports allows 127.0.0.1, the one address blue dials a port on, and nothing else: not ::1 (D-7).
+	ports := unitSettings(t, "deploy", "portal-blue.service.d", "allow-ports.conf")
+	if len(ports) != 1 || len(ports["IPAddressAllow"]) != 1 || ports["IPAddressAllow"][0] != "127.0.0.1/32" {
+		t.Errorf("allow-ports.conf sets %v; want IPAddressAllow=127.0.0.1/32 alone", ports)
+	}
+}
+
+// Proves SPEC §15 ("Proposed for phase P"): blue's unit verifies with the drop-ins as shipped and the gateway.conf install-blue.sh writes for an IPv6 and an IPv4 address, the command line with its --dial word included (D-7, D-11).
+func TestBlueUnitVerifiesWithGatewayConf(t *testing.T) {
+	if _, err := exec.LookPath("systemd-analyze"); err != nil {
+		t.Skip("systemd-analyze is not installed")
+	}
+	r := runInstallBlue(t, "--gateway-address", "2001:db8::10", "--gateway-address", "192.0.2.10")
+	gw, ok := r.dropins["gateway.conf"]
+	if !r.ok || !ok {
+		t.Fatalf("no gateway.conf: %q", r.stderr)
+	}
+	root, err := testutil.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "deploy", "portal-blue.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports, err := os.ReadFile(filepath.Join(root, "deploy", "portal-blue.service.d", "allow-ports.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The binary is not installed here: the command line keeps its words,
+	// given to a program that is.
+	dir := t.TempDir()
+	drop := filepath.Join(dir, "portal-blue.service.d")
+	if err := os.Mkdir(drop, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		filepath.Join(dir, "portal-blue.service"): strings.Replace(string(unit), "ExecStart=/usr/local/bin/portal-blue ", "ExecStart=/bin/true ", 1),
+		filepath.Join(drop, "gateway.conf"):       gw,
+		filepath.Join(drop, "allow-ports.conf"):   string(ports),
+	}
+	for p, c := range files {
+		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("systemd-analyze", "verify", "./portal-blue.service")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	// Lines about other units of this host are not this unit's.
+	var ours []string
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if l != "" && !strings.HasPrefix(l, "/etc/") && !strings.HasPrefix(l, "/usr/") && !strings.HasPrefix(l, "/run/") {
+			ours = append(ours, l)
+		}
+	}
+	if err != nil || len(ours) != 0 {
+		t.Fatalf("systemd-analyze verify: %v\n%s", err, out)
 	}
 }
 
