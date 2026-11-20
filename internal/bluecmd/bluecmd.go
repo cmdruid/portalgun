@@ -18,13 +18,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
-	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -47,9 +45,13 @@ const (
 	exitFailed     = 1
 	exitUsage      = 2
 	programName    = "portal-blue"
-	stdLogMessage  = "a library wrote to the standard log"
-	tunnelPort     = "443"
-	maxDialAddress = 300
+	maxDialAddress = 64
+	// relayPort is the gateway's port of its CONNECT relay ("Proposed for
+	// phase P", D-12), at the address of --dial.
+	relayPort = 80
+	// alarmUnconfined is the alarm line of a start refused because the unit
+	// does not confine the network (D-14).
+	alarmUnconfined = "portal-blue alarm: unconfined"
 )
 
 // Main runs the program with args (without the program's name) and returns
@@ -73,6 +75,14 @@ type Options struct {
 	// default, one second; a test sets it shorter so that it need not wait
 	// for time.
 	ConfirmAfter time.Duration
+	// SendProbe is blue's Config.SendProbe: nil means the system's, which
+	// sends the start-up self-test's datagrams ("Proposed for phase P",
+	// D-14). A test gives its own, so that it sends no packet.
+	SendProbe func(netip.AddrPort) error
+	// RelayPort replaces the relay's port 80 at the address of --dial
+	// (D-12). Zero means 80; a test whose gateway cannot have port 80 sets
+	// it.
+	RelayPort uint16
 }
 
 // MainOptions is MainContext with opts.
@@ -135,6 +145,7 @@ var printable = []error{
 	blue.ErrDirectory, blue.ErrNoCAAIdentity, blue.ErrCAAIdentity, blue.ErrAccount,
 	blue.ErrAccountAddress, blue.ErrNoKeys, state.ErrExposed,
 	blue.ErrSameAuthority, blue.ErrWildcardDiffers, blue.ErrWildcardHalf,
+	blue.ErrUnconfined, blue.ErrChallengeListener,
 }
 
 // message is a fixed line for err: the text of the first printable error it
@@ -285,7 +296,10 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	if err := fl.Parse(args); err != nil || fl.NArg() != 0 {
 		return usageOf(stderr, "run")
 	}
-	if *dial != "" && !validDial(*dial) {
+	// The gateway by address, never by name ("Proposed for phase P", D-10,
+	// D-11): run resolves nothing.
+	gateway, ok := parseDial(*dial)
+	if !ok {
 		return usageOf(stderr, "run")
 	}
 	// The alarm program is checked before anything is started (SPEC §9,
@@ -296,17 +310,6 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	}
 
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	// The certificate library writes a warning to the standard log, naming
-	// blue's held loopback port, on every certificate order (SPEC §4, "The
-	// first end-to-end run"). Whatever is written there becomes one fixed
-	// line; the text is dropped.
-	prevOut, prevFlags := log.Writer(), log.Flags()
-	log.SetOutput(stdLogWriter{log: logger})
-	log.SetFlags(0)
-	defer func() {
-		log.SetOutput(prevOut)
-		log.SetFlags(prevFlags)
-	}()
 
 	dir, err := openState(*stateDir, false)
 	if err != nil {
@@ -336,9 +339,9 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		}
 		wildAuthority = blue.Authority{DirectoryURL: wc.DirectoryURL, Roots: wroots, Profile: wc.Profile}
 	}
-	addr := *dial
-	if addr == "" {
-		addr = net.JoinHostPort(cfg.TunnelName.String(), tunnelPort)
+	rport := opts.RelayPort
+	if rport == 0 {
+		rport = relayPort
 	}
 	var alarm func(context.Context, string)
 	if prog := *alarmProgram; prog != "" {
@@ -350,7 +353,9 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	}
 	b, err := blue.New(blue.Config{
 		State:      dir,
-		TunnelAddr: addr,
+		TunnelAddr: gateway.String(),
+		// The relay is the gateway's own address (D-12).
+		Relay:      netip.AddrPortFrom(gateway.Addr(), rport),
 		TunnelName: cfg.TunnelName,
 		AdminKey:   cfg.AdminKey,
 		Authority:  blue.Authority{DirectoryURL: cfg.DirectoryURL, Roots: roots, Profile: cfg.Profile},
@@ -366,6 +371,7 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 		// ("Proposed for phase P", D-1): no flag of run changes them.
 		AllowPorts:      cfg.AllowPorts,
 		AllowUnconfined: !cfg.HostConfines,
+		SendProbe:       opts.SendProbe,
 	})
 	if err != nil {
 		return fail(stderr, message(err, "the machine cannot start from this state directory"))
@@ -375,35 +381,32 @@ func cmdRun(ctx context.Context, opts Options, args []string, stderr io.Writer) 
 	// reached at the start or not, and whenever the tunnel ends; it returns
 	// an error only if it cannot run at all.
 	if err := b.Run(ctx); err != nil {
-		return fail(stderr, "the machine could not run")
+		if errors.Is(err, blue.ErrUnconfined) && alarm != nil {
+			// Nothing was started, so blue's own alarm queue never was: the
+			// one line goes to the program from here.
+			alarm(ctx, alarmUnconfined)
+		}
+		return fail(stderr, message(err, "the machine could not run"))
 	}
 	logger.Info("service stopped")
 	return exitOK
 }
 
-// validDial accepts host:port with a port and no space or control
-// character.
-func validDial(s string) bool {
-	if len(s) > maxDialAddress {
-		return false
+// parseDial reads --dial ("Proposed for phase P", D-11): the gateway's
+// address as one IP literal of one family and a port, "192.0.2.10:443" or
+// "[2001:db8::10]:443": no name, no zone, no IPv4-mapped IPv6 address, not
+// the unspecified address, and a port other than 0.
+func parseDial(s string) (netip.AddrPort, bool) {
+	if s == "" || len(s) > maxDialAddress {
+		return netip.AddrPort{}, false
 	}
-	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] > '~' {
-			return false
-		}
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil {
+		return netip.AddrPort{}, false
 	}
-	host, port, err := net.SplitHostPort(s)
-	if err != nil || host == "" {
-		return false
+	a := ap.Addr()
+	if a.Zone() != "" || a.Is4In6() || a.IsUnspecified() || ap.Port() == 0 {
+		return netip.AddrPort{}, false
 	}
-	n, err := strconv.Atoi(port)
-	return err == nil && n > 0 && n < 65536
-}
-
-// stdLogWriter turns each write to the standard log into one fixed line.
-type stdLogWriter struct{ log *slog.Logger }
-
-func (w stdLogWriter) Write(p []byte) (int, error) {
-	w.log.Warn(stdLogMessage)
-	return len(p), nil
+	return ap, true
 }

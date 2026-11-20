@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,8 +105,22 @@ func certErrorText(err error) string {
 	if errors.As(err, &ne) || errors.As(err, &ue) {
 		return certErrUnreachable
 	}
+	// The library flattens some errors to text (certmagic v0.25.6, its
+	// account lookup): a request that got no answer from the authority,
+	// such as one the gateway's relay refused or could not carry ("403
+	// Forbidden", "407 Proxy Authentication Required", "429 Too Many
+	// Requests", "502 Bad Gateway"), is then known only by the ACME
+	// client's own words for a request that did not complete. The relay's
+	// words never reach the text: Go's transport keeps only the status.
+	if strings.Contains(err.Error(), acmeNoAnswer) {
+		return certErrUnreachable
+	}
 	return certErrOther
 }
+
+// acmeNoAnswer is what the ACME client (acmez v3.1.7, acme/http.go) puts
+// before the error of a request that got no answer.
+const acmeNoAnswer = "performing request: "
 
 // problemText is the fixed text for a problem of type t from the authority.
 func problemText(t string) string {
@@ -191,9 +206,11 @@ type magic struct {
 	// issuer the grant set last took names for it chose; guarded by amu.
 	choices map[certSubject]issuerChoice
 
-	// held is the loopback port certmagic is told the challenge is served
-	// on. Nothing ever listens there: see newMagic.
-	held *heldPort
+	// chal is the descriptor certmagic's TLS-ALPN solver is given in place
+	// of a port (D-5): see newMagic.
+	chal *challengeListener
+	// listenHost is the issuers' ListenHost, "fd/<n>" for chal.
+	listenHost string
 }
 
 // keySource gives certmagic the machine's one certificate key every time.
@@ -204,13 +221,18 @@ func (k keySource) GenerateKey() (crypto.PrivateKey, error) { return k.key, nil 
 // newMagic makes the certmagic source. The authority's challenge arrives
 // through the tunnel like any other connection, so nothing needs to listen
 // for it; but certmagic's TLS-ALPN solver, when it presents a challenge,
-// tries to bind ListenHost:AltTLSALPNPort and serves challenges there itself
-// if it can (tlsALPNSolver.Present, robustTryListen). If the bind fails
-// because the address is in use, it opens nothing and goes on. Blue
-// therefore keeps that port taken for as long as the source lives, with a
-// socket that is bound and never listens (heldPort): certmagic cannot bind
-// it, and nobody can connect to it. If the port cannot be reserved there is
-// no source, and so no certificate is asked for.
+// serves challenges itself on ListenHost:AltTLSALPNPort (tlsALPNSolver.
+// Present, robustTryListen). Given ListenHost "fd/<n>", it takes descriptor
+// n as its listener instead of binding or dialling anything ("Proposed for
+// phase P", D-5). Blue gives it an AF_UNIX listener whose path is already
+// unlinked (challengeListener), which nobody can reach, holds it for as
+// long as the source lives, and checks that it listens before any issuer
+// is made (ErrChallengeListener): the library panics on one that does not.
+// If it cannot be made there is no source, and so no certificate is asked
+// for.
+//
+// Every request of the issuers goes through the gateway's relay
+// (relayProxy, D-12).
 func newMagic(p *portal) (certSource, error) {
 	if len(p.keys.accountPEM) == 0 {
 		return nil, errNoAccountKey
@@ -231,18 +253,24 @@ func newMagic(p *portal) (certSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	held, err := holdPort()
+	chal, err := openChallengeListener(p.cfg.State.Path())
 	if err != nil {
+		return nil, err
+	}
+	host, err := chal.listenHost()
+	if err != nil {
+		chal.close()
 		return nil, err
 	}
 
 	times := p.cfg.certTimes()
 	m := &magic{
-		log:     p.log,
-		now:     p.timeNow,
-		held:    held,
-		tried:   make(map[certSubject]certAttempts),
-		changed: p.certChanged,
+		log:        p.log,
+		now:        p.timeNow,
+		chal:       chal,
+		listenHost: host,
+		tried:      make(map[certSubject]certAttempts),
+		changed:    p.certChanged,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.jobs = newCertJobs(times, p.clock.Elapsed, p.log)
@@ -306,6 +334,10 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 
 	// TestCA is the CA itself: certmagic sends retries to TestCA, and a
 	// retry must go to the same authority, under the same account.
+	// ListenHost is the challenge listener's descriptor (D-5); the port is
+	// any, and never bound. HTTPProxy sends every request through the
+	// gateway's relay (D-12); set, it keeps the library's default,
+	// http.ProxyFromEnvironment, from ever being used.
 	iss := certmagic.NewACMEIssuer(cfg, certmagic.ACMEIssuer{
 		CA:                        a.DirectoryURL,
 		TestCA:                    a.DirectoryURL,
@@ -314,8 +346,9 @@ func (m *magic) newConfig(p *portal, storage certmagic.Storage, times certTimes,
 		TrustedRoots:              a.Roots,
 		DisableHTTPChallenge:      true,
 		DisableDistributedSolvers: true,
-		ListenHost:                "127.0.0.1",
-		AltTLSALPNPort:            m.held.port,
+		ListenHost:                m.listenHost,
+		AltTLSALPNPort:            443,
+		HTTPProxy:                 p.relayProxy,
 		Logger:                    zl,
 	})
 	// As for the config: NewACMEIssuer copies zero fields from DefaultACME.
@@ -795,8 +828,8 @@ func (m *magic) stop() {
 	m.jobs.stop()
 	m.wg.Wait()
 	m.cache.Stop()
-	// Last, when nothing of certmagic's is left to try the port.
-	m.held.release()
+	// Last, when nothing of certmagic's is left to accept on it.
+	m.chal.close()
 }
 
 // zapLogger gives certmagic a logger that writes nothing of its own:

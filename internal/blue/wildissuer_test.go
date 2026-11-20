@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,16 +75,22 @@ func newIssuerRig(t *testing.T, withSecond bool) *issuerRig {
 	if _, err := Setup(setupCtx(t), dir, newInvite(t), a.opts()); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{}
+	// Run reaches both authorities through the gateway's relay, by name
+	// ("Proposed for phase P", D-12).
+	an, aa := a.route()
+	bn, ba := b.route()
+	relay := startRelay(t, map[string]string{an: aa, bn: ba})
+	cfg := Config{Relay: relay.addr(), SendProbe: confinedProbe}
 	if withSecond {
 		if _, err := SetupWildcard(setupCtx(t), dir, b.wildOpts()); err != nil {
 			t.Fatal(err)
 		}
-		cfg.WildcardAuthority = b.wildOpts().Authority
+		cfg.WildcardAuthority = b.runAuthority()
+		cfg.WildcardAuthority.Profile = b.wildOpts().Authority.Profile
 	}
 	r := &magicRig{t: t, clock: testutil.NewClock(time.Now()), admin: newAdmin(t), log: &recorder{}, ca: newTestCA(t)}
 	cfg.State, cfg.TunnelAddr, cfg.TunnelName, cfg.AdminKey = dir, testTunnel+":443", mustName(t, testTunnel), r.admin.Public()
-	cfg.Authority = a.opts().Authority
+	cfg.Authority = a.runAuthority()
 	cfg.Clock, cfg.Log = r.clock, slog.New(r.log)
 	cfg.AllowPorts = true
 	bl, err := New(cfg)
@@ -91,6 +98,14 @@ func newIssuerRig(t *testing.T, withSecond bool) *issuerRig {
 		t.Fatal(err)
 	}
 	r.p = bl.impl
+	relay.setKey(r.p.pub.Portal)
+	if withSecond {
+		// Setup reached the second authority by its address, run by its
+		// name: the same authority.
+		r.p.keys.wildcard.rec.Authority = cfg.WildcardAuthority.DirectoryURL
+	}
+	r.authorities = []string{an, bn}
+	slices.Sort(r.authorities)
 	src, err := newMagic(r.p)
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +128,10 @@ func (r *issuerRig) sendUnlistedGrant(issuer string) {
 	unlisted := fixedEntry(unlistedFixed, 3000)
 	unlisted.Unlisted, unlisted.Access = true, grant.AccessRestricted
 	es := []grant.Entry{unlisted, static("app.example.test", grant.AccessOpen, 8080)}
-	env := grantFor(r.t, r.admin, r.p.pub.Portal, r.grant, es, func(g *grant.Grant) { g.WildcardIssuer = issuer })
+	env := grantFor(r.t, r.admin, r.p.pub.Portal, r.grant, es, func(g *grant.Grant) {
+		g.WildcardIssuer = issuer
+		g.Authorities = r.authorities
+	})
 	if !r.p.applyGrant(env, r.m) {
 		r.t.Fatal("grant not accepted")
 	}
@@ -140,7 +158,7 @@ func TestWildcardOrderGoesToSecondAuthority(t *testing.T) {
 	wild := wildSub(t, hiveBase)
 
 	iss := r.m.wildCfg.Issuers[0].(*certmagic.ACMEIssuer)
-	bURL := r.b.wildOpts().Authority.DirectoryURL
+	bURL := r.b.runAuthority().DirectoryURL
 	if iss.CA != bURL || iss.TestCA != bURL {
 		t.Fatalf("second issuer CA %q TestCA %q", iss.CA, iss.TestCA)
 	}

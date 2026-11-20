@@ -27,26 +27,12 @@ func authorityFixture(t *testing.T, profile string, config func(*Config)) *fixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	pebble, err := testutil.StartPebble(testutil.PebbleOptions{
-		WorkDir: t.TempDir(),
-		TLSPort: public.Addr().(*net.TCPAddr).Port,
-		DNSAddr: dns.Addr,
-	})
-	if err != nil {
-		public.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("pebble log:\n%s", pebble.Log())
-		}
-		pebble.Stop()
-	})
-	f := startFixture(t, fixtureOpts{opened: true, authority: &Authority{
-		DirectoryURL: pebble.DirectoryURL,
-		Roots:        pebble.APIRoots,
-		Profile:      profile,
-	}, config: config})
+	t.Cleanup(func() { public.Close() })
+	// The authority through the gateway's relay ("Proposed for phase P",
+	// D-12), as run reaches it.
+	pebble, rel, runA, setupA := relayedPebble(t, public.Addr().(*net.TCPAddr).Port, dns.Addr)
+	runA.Profile, setupA.Profile = profile, profile
+	f := startFixture(t, fixtureOpts{opened: true, authority: &runA, setupAuthority: &setupA, relay: rel, config: config})
 	if f.roots, err = pebble.IssuerRoots(); err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +101,10 @@ func TestRenewalReplacesCertificate(t *testing.T) {
 		return ok && c.NotAfter == first.NotAfter.Unix()
 	})
 
+	// The gateway's limits (4 relays open, 64 an hour for a machine) are
+	// to be kept: the relay's connections for an order and a renewal are
+	// counted.
+	ordered, _ := f.relay.counts()
 	m := currentMagic(t, f)
 	n := nameSub(t, name)
 	testutil.Eventually(t, time.Minute, "a renewed certificate in hand", func() bool {
@@ -144,6 +134,11 @@ func TestRenewalReplacesCertificate(t *testing.T) {
 	})
 	if f.log.count("certificate renewed") == 0 {
 		t.Fatal("blue did not log the renewal")
+	}
+	renewed, _ := f.relay.counts()
+	t.Logf("relay connections: %d for the first order, %d more for the renewal", ordered, renewed-ordered)
+	if ordered > 4 || renewed-ordered > 4 {
+		t.Fatalf("relay connections: %d for an order, %d for a renewal; want at most 4 each", ordered, renewed-ordered)
 	}
 }
 

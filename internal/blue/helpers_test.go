@@ -487,6 +487,11 @@ type fixture struct {
 	// creds are the keys and links the test made, listed in every grant
 	// sendGrant sends.
 	creds fixtureCreds
+	// authorities are the authorities every grant sendGrant sends lists.
+	authorities []string
+	// relay is the gateway's relay blue reaches the authority through, if
+	// the test gave one.
+	relay *testRelay
 
 	// stmt is the statement red presents on the next tunnel.
 	stmt atomic.Pointer[[]byte]
@@ -508,6 +513,17 @@ type fixture struct {
 	rmu      sync.Mutex
 	messages []tunnel.Message
 	reds     []*tunnel.Red
+	// otherDials are the addresses blue asked its dialer for besides
+	// TunnelAddr; the dialer refuses each.
+	otherDials []string
+}
+
+// dialledOther returns the addresses blue asked its dialer for besides
+// the gateway's.
+func (f *fixture) dialledOther() []string {
+	f.rmu.Lock()
+	defer f.rmu.Unlock()
+	return append([]string{}, f.otherDials...)
 }
 
 type fixtureOpts struct {
@@ -524,6 +540,16 @@ type fixtureOpts struct {
 	// authority, if set, is used with blue's own certificate source in place
 	// of the testCA.
 	authority *Authority
+	// setupAuthority, if set, is the authority as setup reaches it (opened),
+	// when run reaches it otherwise: through relay.
+	setupAuthority *Authority
+	// relay, if set, is the gateway's relay blue reaches the authority
+	// through: it is told blue's machine key, and every grant sent lists
+	// pebbleHost as its authority.
+	relay *testRelay
+	// probe, if set, is blue's self-test send in place of one of a unit that
+	// confines the network.
+	probe func(netip.AddrPort) error
 	// opened, with authority, has the state's certificate account opened at
 	// that authority, as Setup does: the library only looks an account up.
 	opened bool
@@ -589,6 +615,9 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 	if o.opened {
 		inv := &pairing.Invite{Format: pairing.Format, Tunnel: testTunnel, AdminKey: newAdmin(t).Public().String()}
 		opts := SetupOptions{Authority: *o.authority, AgreeTOS: true, CAAIdentity: testCAA}
+		if o.setupAuthority != nil {
+			opts.Authority = *o.setupAuthority
+		}
 		if _, err := Setup(context.Background(), dir, inv, opts); err != nil {
 			t.Fatal(err)
 		}
@@ -621,6 +650,13 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 
 	var accepts sync.WaitGroup
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if b := f.blue; b != nil && addr != b.impl.cfg.TunnelAddr {
+			// Blue dials the gateway's address alone (D-11).
+			f.rmu.Lock()
+			f.otherDials = append(f.otherDials, addr)
+			f.rmu.Unlock()
+			return nil, errTestUnreachable
+		}
 		n := f.dials.Add(1)
 		if n <= f.failDials.Load() {
 			return nil, errTestUnreachable
@@ -667,6 +703,17 @@ func startFixture(t testing.TB, o fixtureOpts) *fixture {
 		// --allow-ports. A test of a machine that takes sockets only says so
 		// (config).
 		AllowPorts: true,
+		// A unit that confines the network: no test sends a datagram.
+		SendProbe: confinedProbe,
+	}
+	if o.probe != nil {
+		cfg.SendProbe = o.probe
+	}
+	if o.relay != nil {
+		o.relay.setKey(keys.Portal)
+		cfg.Relay = o.relay.addr()
+		f.authorities = []string{pebbleHost}
+		f.relay = o.relay
 	}
 	if o.authority != nil {
 		// A real authority issues certificates by the machine's clock, and
@@ -909,6 +956,15 @@ func (f *fixture) sendGrant(entries ...grant.Entry) {
 func (f *fixture) sendGrantWith(entries []grant.Entry, edit func(*grant.Grant)) {
 	f.t.Helper()
 	f.serial++
+	if f.authorities != nil {
+		more := edit
+		edit = func(g *grant.Grant) {
+			g.Authorities = f.authorities
+			if more != nil {
+				more(g)
+			}
+		}
+	}
 	es := f.creds.withCreds(entries)
 	if listsCreds(es) {
 		now, more := f.blueTime().Unix(), edit

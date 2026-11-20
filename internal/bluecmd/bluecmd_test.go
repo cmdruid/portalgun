@@ -3,7 +3,6 @@ package bluecmd
 import (
 	"bytes"
 	"context"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -267,6 +266,10 @@ func TestUsage(t *testing.T) {
 		{"setup", "x", "--production", "--staging", "--agree-tos"},
 		{"run", "SECRET-arg"},
 		{"run", "--dial", "SECRET host:1"},
+		// Proves SPEC §9 ("Proposed for phase P"): run needs --dial, the gateway by address (D-11).
+		{"run", "--state", "x"},
+		// Proves SPEC §9 ("Proposed for phase P"): --dial is never a name (D-10).
+		{"run", "--dial", "SECRET.example.test:443"},
 		{"run", "--control", "x"},
 	} {
 		r := runMain(t, args...)
@@ -280,7 +283,7 @@ func TestUsage(t *testing.T) {
 // up exits non-zero with a fixed line, and makes no directory.
 func TestRunNotInitialised(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "state")
-	r := runMain(t, "run", "--state", missing)
+	r := runMain(t, "run", "--state", missing, "--dial", testGateway)
 	if r.code != 1 || !strings.Contains(r.stderr, "run setup") || strings.Contains(r.stderr, missing) {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -291,7 +294,7 @@ func TestRunNotInitialised(t *testing.T) {
 	if err := os.Mkdir(empty, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r = runMain(t, "run", "--state", empty)
+	r = runMain(t, "run", "--state", empty, "--dial", testGateway)
 	if r.code != 1 || !strings.Contains(r.stderr, "run setup") {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
@@ -312,7 +315,7 @@ func TestRunAlarmProgramRefused(t *testing.T) {
 	}
 	for _, prog := range []string{open, "alarm-relative", filepath.Join(dir, "missing")} {
 		missing := filepath.Join(t.TempDir(), "state")
-		r := runMain(t, "run", "--state", missing, "--alarm", prog)
+		r := runMain(t, "run", "--state", missing, "--dial", testGateway, "--alarm", prog)
 		if r.code != 1 || !strings.Contains(r.stderr, "portal-blue: the alarm program cannot be used") || strings.Contains(r.stderr, prog) {
 			t.Fatalf("%s: exit %d, stderr %q", prog, r.code, r.stderr)
 		}
@@ -326,10 +329,9 @@ func TestRunAlarmProgramRefused(t *testing.T) {
 }
 
 // Proves SPEC §9 and §10: `portal-blue run` on a set-up state directory
-// starts while it tries to reach red and listens on nothing; what a library
-// writes to the standard log becomes one fixed line; the service stops
-// cleanly when told to. (A run with a red and a grant is the integrator's
-// end-to-end test.)
+// starts while it tries to reach red and listens on nothing; the service
+// stops cleanly when told to. (A run with a red and a grant is the
+// integrator's end-to-end test.)
 func TestRunStartsAndStops(t *testing.T) {
 	p := startPebble(t)
 	stateDir := filepath.Join(t.TempDir(), "state")
@@ -369,20 +371,12 @@ func TestRunStartsAndStops(t *testing.T) {
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--dial", silent.Addr().String()}, strings.NewReader(""), &out, &errb)
+		done <- MainOptions(ctx, confined(), []string{"run", "--state", stateDir, "--dial", silent.Addr().String()}, strings.NewReader(""), &out, &errb)
 	}()
 
 	testutil.Eventually(t, within, "the service started", func() bool {
 		return strings.Contains(errb.String(), "service started")
 	})
-
-	log.Print("SECRET from a library")
-	testutil.Eventually(t, within, "the standard log's line", func() bool {
-		return strings.Contains(errb.String(), stdLogMessage)
-	})
-	if strings.Contains(errb.String(), "SECRET") {
-		t.Fatal("the standard log's text reached the log")
-	}
 
 	cancel()
 	select {
@@ -432,7 +426,7 @@ func TestRunKeepsTryingWhenRedUnreachable(t *testing.T) {
 	var out, errb lockedBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- MainContext(ctx, []string{"run", "--state", stateDir, "--dial", addr}, strings.NewReader(""), &out, &errb)
+		done <- MainOptions(ctx, confined(), []string{"run", "--state", stateDir, "--dial", addr}, strings.NewReader(""), &out, &errb)
 	}()
 
 	testutil.Eventually(t, within, "three attempts to reach red", func() bool {

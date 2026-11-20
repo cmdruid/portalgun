@@ -12,8 +12,8 @@ portal\-blue \- the private machine's program for portalgun
 .B "           (\-\-production | \-\-authority \fIurl\fB) \-\-agree\-tos"
 .B "           [\-\-state \fIdir\fB] [\-\-authority\-roots \fIfile\fB]"
 .B "           [\-\-caa\-identity \fIname\fB] [\-\-profile \fIname\fB]"
-.B portal\-blue run [\-\-state \fIdir\fB]
-.B "           [\-\-dial \fIhost:port\fB] [\-\-alarm \fIprogram\fB]"
+.B portal\-blue run [\-\-state \fIdir\fB] \-\-dial \fIaddress:port\fB
+.B "           [\-\-alarm \fIprogram\fB]"
 .B portal\-blue check\-state [\-\-state \fIdir\fB]
 .B portal\-blue help [\fIcommand\fB]
 .fi
@@ -22,12 +22,15 @@ portal\-blue \- the private machine's program for portalgun
 is the program that runs on a private machine.
 The service
 .RB ( "portal\-blue run" )
-dials the public host (the gateway) over TLS on port 443 and keeps one tunnel
-open.
-It listens on no network port: it accepts only the tunnel it dials.
-It does hold one loopback port, bound and never listening, while it runs,
-so that the certificate library cannot open a listener of its own there;
-without that port blue does not run.
+dials the public host (the gateway) by its address over TLS on port 443 and
+keeps one tunnel open.
+It binds and listens on no network port: it accepts only the tunnel it
+dials.
+The certificate library's own challenge server is given a Unix socket whose
+path is removed as soon as it listens, which nothing can connect to.
+It looks up no name: it reaches the certificate authority only through the
+gateway's relay on port 80 of the same address, with TLS end to end, and
+reads no proxy setting from its environment.
 For each portal the admin has opened on this machine it ends TLS, keeps the
 portal's certificate, applies the portal's access and forwards the request,
 by plain HTTP, to a Unix socket on this machine; by default blue forwards
@@ -155,7 +158,9 @@ lets its portals lead to ports as well (see
 .BR "A SERVICE ON A PORT" ).
 .B \-\-allow\-unconfined
 says that the machine may run on a host whose service unit does not confine
-its network; its reports then say so, and
+its network; without it the service refuses to start there (see
+.BR run ).
+When it runs so, its reports say so, and
 .B "portalgun check"
 shows it.
 Both are recorded in the state directory and in the pairing string; to
@@ -205,9 +210,48 @@ If
 .B wildcard\-issuer
 has opened a second account, the service loads it at start, with no flag.
 .B \-\-dial
-replaces the tunnel's address, which is otherwise
-.B tunnel.\fIzone\fB:443
-from the invite.
+is the gateway's address and port, one IP address of one family, as
+.B 192.0.2.10:443
+or
+.BR [2001:db8::10]:443 ,
+never a name: the service looks up no name.
+.B install\-blue.sh \-\-gateway\-address
+writes it into the unit's drop\-in
+.IR gateway.conf .
+The tunnel's name from the invite,
+.BR tunnel.\fIzone\fB ,
+is still the name the service asks for and checks.
+Every request to the certificate authority goes through the gateway's relay
+on port 80 of that address, signed with the machine's key, for the
+authorities the grant lists; there is no other way to it.
+.IP
+Before it starts anything, the service checks that its unit confines the
+network: it sends one datagram of one byte to
+.B 192.0.2.1
+and one to
+.BR 2001:db8::1 ,
+port 9, addresses that no unit allows.
+When the unit refuses both (or the host has no IPv6), the network is
+confined.
+Otherwise a machine set up without
+.B \-\-allow\-unconfined
+starts nothing, prints
+.RS
+.PP
+portal\-blue: the unit does not confine the network; nothing was started;
+only a machine set up with \-\-allow\-unconfined runs on such a host
+.PP
+.RE
+.IP
+(one line), and exits 1, after giving the program of
+.B \-\-alarm
+the line
+.BR "portal\-blue alarm: unconfined" ;
+one set up with it logs once that it runs unconfined, and every report says
+.BR unconfined .
+The drop\-in for a machine set up with
+.B \-\-allow\-ports
+opens 127.0.0.1 only, which the check does not use.
 .B \-\-alarm
 names a program that is run when something needs attention, such as a grant
 that is old or refused, a certificate that cannot be renewed, or links that
@@ -934,6 +978,10 @@ is
 .B "portal\-blue alarm: "
 followed by a kind and, where one applies, a detail.
 .TP
+.B unconfined
+The service refused to start: its unit does not confine the network (see
+.BR run ).
+.TP
 .B grant\-overdue old
 The grant last accepted was signed more than two days ago.
 .TP
@@ -1022,6 +1070,13 @@ puts the program.
 .TP
 .I /etc/systemd/system/portal\-blue.service
 The service's unit.
+.TP
+.I /etc/systemd/system/portal\-blue.service.d/gateway.conf
+The drop\-in that gives
+.B run
+its
+.B \-\-dial
+address and allows the unit that one address.
 .SH EXIT STATUS
 .TP
 .B 0

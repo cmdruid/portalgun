@@ -3,30 +3,114 @@ package blue
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/cmdruid/portalgun/internal/grant"
 	"github.com/cmdruid/portalgun/internal/testutil"
 )
 
-// Proves SPEC §5 "Certificates": blue obtains a short-lived certificate for
-// a static name from the authority, carrying its own certificate key, by
-// answering the TLS-ALPN challenge through the tunnel, and neither it nor
-// the certificate library opens a listener while doing it: not beyond the
-// machine, not on 443 or 80, and not on the loopback port blue keeps taken,
-// which refuses connections; it never reads standard input.
+// relayedWorld is blue against the test authority, reached only through the
+// test relay, with a public port whose connections are passed into the
+// tunnel of the blue running last, as red would, and the test's own DNS.
+type relayedWorld struct {
+	t      *testing.T
+	f      *fixture // the blue started last
+	relay  *testRelay
+	dns    *testutil.DNS
+	pebble *testutil.Pebble
+	runA   Authority
+	setupA Authority
+	cur    atomic.Pointer[fixture]
+}
+
+// startRelayedWorld starts the world and a blue in it with o, whose
+// authority, relay and opened are set here.
+func startRelayedWorld(t *testing.T, o fixtureOpts) *relayedWorld {
+	t.Helper()
+	dns, err := testutil.StartDNS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dns.Stop() })
+	// The test's public port: the authority validates here, and everything
+	// arriving is passed into the tunnel, as red would.
+	public, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pebble, rel, runA, setupA := relayedPebble(t, public.Addr().(*net.TCPAddr).Port, dns.Addr)
+	w := &relayedWorld{t: t, relay: rel, dns: dns, pebble: pebble, runA: runA, setupA: setupA}
+	var relays sync.WaitGroup
+	// Cleanups run last first: the connections end before blue's fixture
+	// does.
+	t.Cleanup(func() { public.Close(); relays.Wait() })
+	go func() {
+		for {
+			c, err := public.Accept()
+			if err != nil {
+				return
+			}
+			f := w.cur.Load()
+			if f == nil {
+				c.Close()
+				continue
+			}
+			relays.Go(func() { relay(f, c) })
+		}
+	}()
+	w.start(o)
+	return w
+}
+
+// start starts a blue in the world with o: on a new state directory with
+// the account opened, or on o.state as it was left.
+func (w *relayedWorld) start(o fixtureOpts) *fixture {
+	w.t.Helper()
+	o.opened, o.authority, o.setupAuthority, o.relay = o.state == nil, &w.runA, &w.setupA, w.relay
+	f := startFixture(w.t, o)
+	var err error
+	if f.roots, err = w.pebble.IssuerRoots(); err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() {
+		if w.t.Failed() {
+			w.t.Logf("blue's log:\n%s", strings.Join(f.log.all(), "\n"))
+		}
+	})
+	w.f = f
+	w.cur.Store(f)
+	return f
+}
+
+// Proves SPEC §5 "Certificates" ("Proposed for phase P", D-5, D-10, D-12):
+// blue obtains a short-lived certificate for a static name from the
+// authority, carrying its own certificate key, by answering the TLS-ALPN
+// challenge through the tunnel; every request to the authority went through
+// the gateway's relay, by address, as CONNECT pebble:443 with the machine
+// key's signature, and blue dialled nothing else (the authority's name
+// resolves nowhere, and the tunnel's dialer is asked for the gateway's
+// address alone); the certificate library's challenge server was given an
+// AF_UNIX listener whose path is unlinked, which still listens after two
+// orders (Present, CleanUp, Present again) and is closed when Run ends; no
+// TCP listener of blue's own appears, not beyond the machine, not on 443 or
+// 80; it never reads standard input.
 //
 // Proves SPEC §4: the report after issuance holds the certificate's real
 // expiry, from certmagic's events an attempt, and no failure.
@@ -34,60 +118,8 @@ func TestCertificateThroughTunnel(t *testing.T) {
 	stdinUntouched := watchStdin(t)
 	watch := watchListeners(t)
 
-	dns, err := testutil.StartDNS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dns.Stop()
-
-	// The test's public port: the authority validates here, and everything
-	// arriving is passed into the tunnel, as red would.
-	public, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer public.Close()
-
-	pebble, err := testutil.StartPebble(testutil.PebbleOptions{
-		WorkDir: t.TempDir(),
-		TLSPort: public.Addr().(*net.TCPAddr).Port,
-		DNSAddr: dns.Addr,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pebble.Stop()
-	defer func() {
-		if t.Failed() {
-			t.Logf("pebble log:\n%s", pebble.Log())
-		}
-	}()
-
-	f := startFixture(t, fixtureOpts{opened: true, authority: &Authority{
-		DirectoryURL: pebble.DirectoryURL,
-		Roots:        pebble.APIRoots,
-		Profile:      "shortlived",
-	}, config: fastReports(50*time.Millisecond, time.Hour)})
-	if f.roots, err = pebble.IssuerRoots(); err != nil {
-		t.Fatal(err)
-	}
-
-	var relays sync.WaitGroup
-	defer relays.Wait()
-	defer public.Close()
-	go func() {
-		for {
-			c, err := public.Accept()
-			if err != nil {
-				return
-			}
-			relays.Add(1)
-			go func() {
-				defer relays.Done()
-				relay(f, c)
-			}()
-		}
-	}()
+	w := startRelayedWorld(t, fixtureOpts{config: fastReports(50*time.Millisecond, time.Hour)})
+	f := w.f
 
 	svc := okService(t)
 	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)))
@@ -122,21 +154,67 @@ func TestCertificateThroughTunnel(t *testing.T) {
 		return ok && c.NotAfter == leaf.NotAfter.Unix() && c.LastAttempt > 0 && c.Failures == 0 && c.LastError == ""
 	})
 
-	// The port blue keeps taken is not one anybody can connect to, and
-	// nobody else can bind it while blue runs.
+	// The gateway's limits: the relay connections one order opened.
+	firstOrder, _ := w.relay.counts()
+
+	// A second order: the solver is presented a challenge again on the same
+	// descriptor, which still listens after the first one's clean-up.
 	m := currentMagic(t, f)
-	held := net.JoinHostPort("127.0.0.1", strconv.Itoa(m.held.port))
-	if c, err := net.DialTimeout("tcp", held, within); err == nil {
-		c.Close()
-		t.Fatal("the held port accepted a connection")
-	} else if !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Fatalf("dialling the held port: %v; want connection refused", err)
+	chalFD := m.chal.fd
+	if !isListening(chalFD) {
+		t.Fatal("the challenge listener stopped listening after an order")
 	}
-	if ln, err := net.Listen("tcp", held); err == nil {
-		ln.Close()
-		t.Fatal("the held port could be bound by another socket")
-	} else if !errors.Is(err, syscall.EADDRINUSE) {
-		t.Fatalf("binding the held port: %v; want address in use", err)
+	f.sendGrant(static("app.example.test", grant.AccessOpen, servicePort(t, svc)), static("two.example.test", grant.AccessOpen, servicePort(t, svc)))
+	testutil.Eventually(t, 25*time.Second, "second certificate obtained", func() bool { return f.servingIs("app.example.test", "two.example.test") })
+	if !isListening(chalFD) {
+		t.Fatal("the challenge listener stopped listening after a second order")
+	}
+	if m.listenHost != "fd/"+strconv.Itoa(chalFD) {
+		t.Fatalf("ListenHost %q", m.listenHost)
+	}
+	// It is an AF_UNIX socket whose path no longer exists: nobody can
+	// connect to it.
+	sa, err := unix.Getsockname(chalFD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ua, ok := sa.(*unix.SockaddrUnix)
+	if !ok || !strings.HasPrefix(ua.Name, f.blue.impl.cfg.State.Path()+"/") {
+		t.Fatalf("the challenge listener is bound to %#v; want a path in the state directory", sa)
+	}
+	if _, err := os.Lstat(ua.Name); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the challenge listener's path is still there: %v", err)
+	}
+
+	// Every request to the authority went through the relay, for its one
+	// host, with "Basic" of the machine key and an 86-character signature;
+	// none was refused.
+	carried, refused := w.relay.counts()
+	if carried == 0 || refused != 0 {
+		t.Fatalf("the relay carried %d and refused %d", carried, refused)
+	}
+	t.Logf("relay connections: %d for the first order, %d for the second", firstOrder, carried-firstOrder)
+	if firstOrder > 4 || carried-firstOrder > 4 {
+		t.Fatalf("relay connections: %d and %d for one order each; want at most 4", firstOrder, carried-firstOrder)
+	}
+	w.relay.mu.Lock()
+	hosts, auths := append([]string{}, w.relay.accepted...), append([]string{}, w.relay.auths...)
+	w.relay.mu.Unlock()
+	for _, h := range hosts {
+		if h != pebbleHost {
+			t.Fatalf("the relay carried a CONNECT to %q", h)
+		}
+	}
+	for _, a := range auths {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(a, "Basic "))
+		user, pass, _ := strings.Cut(string(raw), ":")
+		_, sig, _ := strings.Cut(pass, ".")
+		if !strings.HasPrefix(a, "Basic ") || err != nil || user != f.keys.Portal.String() || len(sig) != 86 {
+			t.Fatalf("Proxy-Authorization %q", a)
+		}
+	}
+	if d := f.dialledOther(); len(d) != 0 {
+		t.Fatalf("blue dialled %q besides the gateway", d)
 	}
 
 	f.cancel()
@@ -152,15 +230,13 @@ func TestCertificateThroughTunnel(t *testing.T) {
 	if bad := watch.stop(); len(bad) > 0 {
 		t.Fatalf("listeners blue must not open: %v", bad)
 	}
-	if watch.sawPort(m.held.port) {
-		t.Fatal("something listened on the held port")
+	// Once Run has returned the descriptor is closed.
+	m.chal.mu.Lock()
+	closed := m.chal.fd == -1
+	m.chal.mu.Unlock()
+	if !closed {
+		t.Fatal("the challenge listener is still open after Run")
 	}
-	// Once Run has returned the port is free again.
-	ln, err := net.Listen("tcp", held)
-	if err != nil {
-		t.Fatalf("the held port was not released: %v", err)
-	}
-	ln.Close()
 	if !stdinUntouched() {
 		t.Fatal("something read standard input")
 	}
