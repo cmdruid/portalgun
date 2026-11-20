@@ -5,7 +5,7 @@ reserved ones such as `example.test`.
 
 | File | Machine | What it is |
 |---|---|---|
-| `portal-blue.service`, `portal-blue.service.d/allow-ports.conf`, `install-blue.sh` | private machine | the confined service, the drop-in for a machine that also serves ports, and the script that installs them |
+| `portal-blue.service`, `portal-blue.service.d/allow-ports.conf`, `install-blue.sh` | private machine | the confined service, the drop-in for a machine that also serves ports, and the script that installs them and writes the drop-ins `gateway.conf` (the gateway's address) and `sockets.conf` (the socket directories) |
 | `portalgun-push.service`, `.timer`, `portalgun-check.service`, `.timer`, `portalgun-notify.example`, `install-admin.sh` | admin host | two services and their two timers (the push is daily, the check hourly), an example notify program, and the script that installs them with `portalgun` |
 | `user/portalgun-push.service`, `user/portalgun-push.timer`, `user/portalgun-check.service`, `user/portalgun-check.timer` | admin host, no root | the same two services and two timers for `systemctl --user`, for an admin that runs from an ordinary account |
 | `portal-hello.service` | any machine used for trials | a test service, built from `cmd/portal-hello` |
@@ -31,15 +31,24 @@ Nothing for the public host is here: `portalgun gateway add` installs
 3. On the private machine: copy `portal-blue`, `install-blue.sh`,
    `portal-blue.service` and the directory `portal-blue.service.d` there,
    with the invite from `portalgun gateway show`. As root, run
-   `./install-blue.sh ./portal-blue --socket-dir /run/<svc>`, one
-   `--socket-dir` for each directory holding a socket a portal will lead to
-   ("A service behind a socket", below); add `--allow-ports` for a machine
-   whose portals may lead to ports. It makes the account `portal-blue` and
-   its state directory, installs the binary, the manual page, the unit and
-   its drop-ins. It prints the binary's SHA-256; compare it with the one from
-   step 1. It does not start or restart the service. It refuses a state
-   directory set up by another version of portalgun ("Setting a machine up
-   again"). Then, as the `portal-blue` account, run
+   `./install-blue.sh ./portal-blue --gateway-address <address> --socket-dir /run/<svc>`.
+   `--gateway-address` is the gateway's public IP address, the one
+   `tunnel.<zone>` leads to (`dig +short tunnel.<zone> A`, and `AAAA`);
+   compare it with the host's console. It is required on a first install:
+   blue dials the gateway by this address and resolves no name, and its
+   unit lets it reach this address and no other ("What blue can reach",
+   below). Give it once for IPv4 and once more for IPv6 if the gateway has
+   both; blue dials the first. It is an IP address in its plain form: a
+   name, a prefix length (`/32`), a zone (`%eth0`), a port or brackets are
+   refused. Give one `--socket-dir` for each directory holding a socket a
+   portal will lead to ("A service behind a socket", below); add
+   `--allow-ports` for a machine whose portals may lead to ports. It makes
+   the account `portal-blue` and its state directory, installs the binary,
+   the manual page, the unit and its drop-ins. It prints the binary's
+   SHA-256; compare it with the one from step 1. It does not start or
+   restart the service. It refuses a state directory set up by another
+   version of portalgun ("Setting a machine up again"). Then, as the
+   `portal-blue` account, run
    `portal-blue setup <invite> --agree-tos` (the flags are below). It prints
    a pairing string.
    The service listens for no local command, and no group of accounts may
@@ -50,7 +59,9 @@ Nothing for the public host is here: `portalgun gateway add` installs
    and paste the pairing string as its standard input, one line (or
    `portalgun machine add jail --gateway edge < pair.txt`). The line is not
    an argument, so the shell never reads text the machine wrote.
-5. On the private machine: `systemctl enable --now portal-blue`.
+5. On the private machine: `systemctl enable --now portal-blue`. Then
+   check what it can reach, with the commands `install-blue.sh` printed
+   ("What blue can reach", below).
 6. When the owner decides, on the admin host, as root:
    `./install-admin.sh <path to portalgun>`. It installs `portalgun` as
    `/usr/local/sbin/portalgun`, the two services and two timers (the push and
@@ -107,19 +118,146 @@ portal-blue setup <invite> --agree-tos [--state <dir>] [--production | --authori
   --allow-ports"), and blue refuses a whole grant that leads to a port,
   keeping the grant before it. `--allow-ports` lets portals lead to ports on
   `127.0.0.1` as well; install the unit with `install-blue.sh --allow-ports`
-  then, which adds `portal-blue.service.d/allow-ports.conf`. Today that
-  drop-in loosens nothing, because the unit does not yet confine the
-  network; when the network layer comes, it will be what lets blue reach
-  `127.0.0.1`.
+  then, which adds `portal-blue.service.d/allow-ports.conf`
+  (`IPAddressAllow=127.0.0.1/32`). Without it the unit keeps blue from
+  `127.0.0.1` and a portal on a port answers `failed`; with it blue can
+  reach every port on `127.0.0.1`, not only the ones portals lead to.
 - **`--allow-unconfined`** is for a host whose service manager cannot
-  enforce the unit's network rules (no eBPF for the service manager, for
-  example). Today the unit has no network rules and blue runs either way.
-  Once the network layer comes, blue checks at each start that the rules
-  hold, and a machine set up without this flag refuses to run where they do
-  not; with it, blue runs and `portalgun check` reports it.
+  enforce the unit's network rules (no eBPF for the service manager, a
+  container, an old kernel). Blue tests the rules at each start, and a
+  machine set up without this flag refuses to run where they do not hold;
+  with it, blue runs, unconfined, and `portalgun status` and `portalgun
+  check` say so ("What blue can reach", below).
 - **The authority.** The staging authority unless `--production` (below).
 - The pairing string carries both choices, and `machine add` records them.
   No command changes either: the machine is set up again.
+
+## What blue can reach
+
+`portal-blue.service` confines blue in two layers: the network, by address
+(`IPAddressDeny=any`, with `IPAddressAllow=` only in the drop-ins), and the
+file system, by view (an empty, read-only `/run` but for the bound socket
+directories). Blue's own code keeps to less than that: it binds no port,
+resolves no name, and dials only the gateway and its sockets. A compromised
+blue does not keep to its own code, so this is what the unit leaves in its
+reach, and what it does not.
+
+**Within reach:**
+
+- **The gateway's address, on every port.** `IPAddressAllow=` is by
+  address, not by port. Blue uses 443 (the tunnel) and 80 (the relay to the
+  certificate authority); a compromised blue can try any other port of
+  that address, and what listens there is the gateway's business: keep
+  the gateway host's other services (SSH above all) behind their own
+  authentication. Both addresses given to `--gateway-address` are allowed,
+  though blue dials only the first.
+- **Through the gateway, the certificate authority's hosts** that its grant
+  lists (Let's Encrypt's), on port 443, within the relay's limits: four
+  relays at once, 64 an hour, ten minutes and 4 MiB each way for each.
+- With `--allow-ports` (`allow-ports.conf`), **every port on
+  `127.0.0.1`**, TCP and UDP. `::1` stays closed.
+- **The bound socket directories and every socket in them**, whatever its
+  owner or mode: the socket walk's rules on owners and modes ("The walk",
+  below) are blue's own policy, which a compromised blue does not follow.
+  Bind a directory that holds only the one service's socket.
+- **Every abstract Unix socket on the host**, such as X11's
+  (`@/tmp/.X11-unix/X0`), containerd shims' and some D-Bus session buses'.
+  They have no path and are not IP, so neither the view nor
+  `IPAddressDeny=` touches them; `/proc/self/net/unix` lists them all.
+  Only a network namespace of blue's own (`PrivateNetwork=`, which would
+  cut blue off from its gateway too) or Landlock's scope for abstract
+  sockets (Linux 6.12) would; neither is built. The owner accepted this
+  for now (2026-11-19), to be looked at again before blue runs on the admin
+  host. Until then, do not run blue on a host with a desktop session or
+  other services that listen on abstract sockets and trust whoever
+  connects.
+- Every socket outside `/run` that the account `portal-blue` may write
+  ("A service behind a socket", below).
+- **Its own state directory**, read and write, and its own `/tmp` and
+  `/dev/shm`. Nothing else is writable.
+
+**Out of reach:** every other address: loopback (but `127.0.0.1` with
+`--allow-ports`), the local network, the tailnet, the internet, the
+gateway's neighbours; so **name resolution**, since a resolver is an
+address like any other (no resolver's file is bound either, and blue
+resolves nothing); every socket under `/run` but the bound directories;
+the system bus and the admin's directories (hidden by name as well); other
+processes; devices; a privilege of any kind. A connection to blue from any
+address but the gateway's is dropped too: `IPAddressDeny=` filters what
+comes in as well as what goes out. Blue binds no port; `SocketBindDeny=any`
+is in the unit as well, but was measured not enforced on systemd 252 and
+is not relied on.
+
+**Where the host does not enforce it.** `IPAddressDeny=` needs the
+service manager's eBPF (the system manager on cgroup v2, on a kernel with
+BPF for control groups). A user's service manager, some container hosts
+and old kernels ignore it, without a word. So at each start, before
+anything else, blue sends one UDP datagram of one byte to `192.0.2.1`
+port 9 and one to `[2001:db8::1]` port 9, documentation addresses no unit
+allows: a confining unit refuses each send at once (a host with no IPv6
+refuses the second for want of a route, which also passes). If a send goes
+out:
+
+- a machine set up normally does not run. Its log says `level=ERROR
+  msg="the unit does not confine the network; nothing was started"`, it
+  prints `portal-blue: the unit does not confine the network; nothing was
+  started; only a machine set up with --allow-unconfined runs on such a
+  host` and exits 1, and with `--alarm` its program gets `portal-blue
+  alarm: unconfined`. `Restart=always` starts it again two seconds later,
+  and it refuses again, each time with those lines; `portalgun check`
+  finds it disconnected. Fix the host and restart blue, or set the machine
+  up again with `--allow-unconfined`.
+- a machine set up with `--allow-unconfined` runs. Its log says
+  `level=WARN msg="the unit does not confine the network; running because
+  this machine was set up with --allow-unconfined"`, and every report says
+  `network: unconfined`, which `portalgun status` prints and `portalgun
+  check` raises as a finding until the machine is set up again without the
+  flag on a host that confines it. Such a blue reaches whatever the host's
+  network reaches; the view of the file system still holds.
+
+When the test passes blue logs nothing about it, and its reports carry no
+`network` word: that means measured confined at start. The test is of the
+network only, by one UDP send. It does not test the view of the file
+system, `/proc` (`ProtectProc=` and `ProcSubset=` are ignored on kernels
+older than 5.8 and on some container hosts, where blue sees every
+process), or abstract sockets. Check those by hand.
+
+**Check it**, as root, with blue running (each command but the first
+prints nothing on a confined machine; `install-blue.sh` prints them too):
+
+```
+systemctl show -p IPAddressDeny -p IPAddressAllow portal-blue   # any; the gateway's address (and 127.0.0.1 with --allow-ports)
+journalctl -u portal-blue -b --no-pager | grep -F 'does not confine the network'
+ss -ltnup | grep -F portal-blue                                 # no TCP or UDP socket of blue's listening
+nsenter -t "$(systemctl show -P MainPID portal-blue)" -m ls -A /run    # only the bound directories
+nsenter -t "$(systemctl show -P MainPID portal-blue)" -m -S "$(id -u portal-blue)" -G "$(id -g portal-blue)" ls /proc   # no process but blue's
+```
+
+`test/smoke/real-confined.sh` runs a fuller check on a real host: from
+inside the unit's rules it tries `127.0.0.1`, an address of the local
+network, a public address other than the gateway's and the system bus, and
+expects each to fail.
+
+**Moving the gateway to a new address.** Blue dials an address, never a
+name, so a gateway that moves is followed on every machine by hand. With
+the record `tunnel.<zone>` changed, on each machine, as root:
+
+```
+./install-blue.sh /usr/local/bin/portal-blue --gateway-address <new address>
+systemctl restart portal-blue
+```
+
+(Given the installed binary, the script keeps it.) The name blue expects
+from the gateway stays `tunnel.<zone>`, and the statement still proves it.
+Until a machine is moved it cannot reach its gateway: `portalgun status`
+shows when it was last connected, and `portalgun check` finds it
+disconnected after three days.
+
+**A machine installed before the gateway's address was asked for** has no
+`gateway.conf`, and the new unit does not start without it ("Assertion
+failed"): run `install-blue.sh` with the new binary and
+`--gateway-address` once. No format changed, so its state directory is
+kept as it is.
 
 ## Setting a machine up again
 
@@ -141,7 +279,8 @@ machine set up before it is set up again, once**:
    for the files). With new keys instead, the old names refuse ("this name
    was held by another machine and is held back") until they are released
    (`portalgun release`, below). Do not copy `wildcard-account.pem`.
-3. Run `install-blue.sh` with the new binary and the socket directories.
+3. Run `install-blue.sh` with the new binary, the socket directories and,
+   if `gateway.conf` is not there yet, `--gateway-address`.
 4. As `portal-blue`: `portal-blue setup <invite> --agree-tos` with the
    flags the machine needs, and an invite from `portalgun gateway show`. It
    prints a new pairing string.
@@ -208,11 +347,12 @@ account.
 program (SPEC §9). The program runs inside `portal-blue.service`, confined as
 blue is: it may write only under `/var/lib/portal-blue`, it sees no socket of
 the machine but in the bound directories (no D-Bus, no journal socket, no
-mail transport's), it cannot gain a privilege, and a system call outside
-blue's filter fails. A program that mails or posts works today only because
-the unit does not yet confine the network; with the network layer it fails,
-and blue logs "the alarm program did not run to a good end", which is the
-only trace. So an alarm program is **local**: it writes the line to a file
+mail transport's), it cannot gain a privilege, a system call outside
+blue's filter fails, and it has blue's network: the gateway's address and
+nothing else, so no resolver, no mail server and no web hook. A program
+that mails or posts fails, and blue logs "the alarm program did not run to
+a good end", which is the only trace. So an alarm program is **local**, and
+the recipe below is the one to use: it writes the line to a file
 under the state directory, and the host, outside the unit, forwards it.
 `portalgun-notify.example` does that, as `portal-blue`, to
 `/var/lib/portal-blue/alarms.log`. To use it, install it as root-owned
@@ -222,8 +362,11 @@ under the state directory, and the host, outside the unit, forwards it.
 ```
 [Service]
 ExecStart=
-ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue --alarm /usr/local/sbin/portal-blue-alarm
+ExecStart=/usr/local/bin/portal-blue run --state /var/lib/portal-blue --dial ${PORTAL_BLUE_DIAL} --alarm /usr/local/sbin/portal-blue-alarm
 ```
+
+Keep `--dial ${PORTAL_BLUE_DIAL}`: the service manager puts the address of
+`gateway.conf` there, and `run` refuses to start without it.
 
 A path unit runs a program of yours, as root and outside the confinement,
 each time the file changes; it sends the new lines by whatever reaches you
@@ -260,27 +403,11 @@ directory, a `/tmp` of its own, no other process, and **an empty `/run` of
 its own**: no socket under `/run` is in sight but those in the directories
 named in the drop-in `/etc/systemd/system/portal-blue.service.d/sockets.conf`,
 each bound read-only into blue's `/run` at the same path. That is a view of
-the file system, not a fence round blue. What a compromised blue can still
-reach under this unit (stage (ii)):
-
-- **every abstract Unix socket on the host**, such as X11's, containerd
-  shims' and some D-Bus session buses': they have no path, the unit has no
-  `PrivateNetwork=` (blue dials out) and allows `AF_UNIX`, and
-  `/proc/self/net/unix` lists them all;
-- every socket outside `/run` that the account `portal-blue` may write
-  (below);
-- all of loopback's TCP, the local network's and the internet, until the
-  network layer of stage (iii);
-- **every socket in a bound directory**: the socket walk's rules on owners
-  and modes (below) are blue's own policy, which a compromised blue does not
-  follow, not confinement. Bind a directory that holds only the one
-  service's socket.
-
-It may write only its state directory, its own `/tmp` and `/dev/shm`.
-`ProtectProc=` and `ProcSubset=` are ignored on kernels older than 5.8 and
-on some container hosts, where blue then sees every process; stage
-(iii)'s start-up test checks the network only. Check the view with the
-`nsenter` lines under "Check it" below. `install-blue.sh`
+the file system, not a fence round blue: a compromised blue still reaches
+every socket in a bound directory, every abstract socket on the host and
+every socket outside `/run` that its account may write ("What blue can
+reach", above). Check the view with the `nsenter` lines under "Check it"
+below. `install-blue.sh`
 writes that drop-in from its `--socket-dir` flags (one for each directory;
 given again, they replace the list; not given, the drop-in is kept):
 
@@ -584,7 +711,8 @@ A portal that leads to a port is open to every local account on that machine:
 any of them can connect to the port directly, without a key or a link,
 and can take the port while the service is down. A restricted portal stops
 the internet, and only that. And a machine takes ports only when set up with
-`--allow-ports`. If the service can listen only on a TCP port, give it
+`--allow-ports`, and its unit then lets blue reach every port on
+`127.0.0.1`. If the service can listen only on a TCP port, give it
 a socket without giving up the port's privacy: keep the port inside a private
 network namespace of the service's own, where no other account can reach it,
 and put `systemd-socket-proxyd` in front, listening on a socket in a directory
@@ -647,8 +775,8 @@ host or an API of the internet. If it must, it needs a socket of its own
 ## Undoing
 
 - Private machine: `./install-blue.sh --remove` stops the service and removes
-  the unit, its two drop-ins (`sockets.conf`, `allow-ports.conf`) and the
-  binary. A drop-in written by hand stays. It leaves `/var/lib/portal-blue`
+  the unit, its three drop-ins (`gateway.conf`, `sockets.conf`,
+  `allow-ports.conf`) and the binary. A drop-in written by hand stays. It leaves `/var/lib/portal-blue`
   and the account, because the keys are in that directory, and says so.
   `--remove --purge` removes those too. After removing it, delete the machine on
   the admin host with `portalgun machine rm`.
