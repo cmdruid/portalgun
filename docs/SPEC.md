@@ -1577,8 +1577,7 @@ is safe from a sibling's cookies (§6); the rest is in the table.
 
 ### Accepted exposures
 
-Each is a choice the owner made, with the record's words where it has
-them.
+Each is a choice the owner made, with its date where the record has one.
 
 - **Root on the private machine.** The account that agents log in as on
   the private machine has passwordless root, so every protection portalgun
@@ -1586,17 +1585,17 @@ them.
   access control lists on a service's socket) guards against other
   unprivileged accounts, and not against that account or anything running
   as it. An account with root on the private machine is trusted with the
-  machine: "Let's accept it" (2026-11-18).
+  machine (accepted by the owner, 2026-11-18).
 - **Ports.** Key and link access on a port stops the internet and not
-  another local account: "We shouldn't try to lock-down shared usage of
-  ports at the expense of a complex codebase. If users want a more secure
-  option than ports, they can use sockets" (2026-11-16).
+  another local account. Locking down shared use of ports was judged not
+  worth a more complex codebase; a service that needs more uses a socket
+  (decided by the owner, 2026-11-16).
 - **A weak application-made key.** The grant lists each key's tagged
   SHA-256 hash and passes through the gateway; an application's key is
   only as strong as its randomness, and anyone who reads a grant can guess
   it offline at the speed of SHA-256. A key needs about 80 random bits;
   the 32-character floor proves nothing. A keyed hash was offered and not
-  built: "I am a big boy. I understand the risk here." (2026-11-18). `key
+  built; the owner accepted the risk (2026-11-18). `key
   add` says each time that a key must be random. `key add` refuses a key
   another machine's portal lists (§6, "Keys").
 - **Ending a credential needs a grant to reach the machine**, bounded by
@@ -1608,15 +1607,14 @@ them.
   floor of serials is its memory, rebuilt at start from the stored grant
   if that is there; with both gone, a hostile gateway may hand blue an
   older grant, with keys since ended. Likewise a restart while a grant is
-  unsaved brings back what that grant ended. Bounded by the window: "That's
-  fine. It is not that big of a risk. That is why we have expiration
-  dates" (2026-11-16). With the links file lost as well, such a replay
+  unsaved brings back what that grant ended. Bounded by the window, which
+  is what expiry is for (accepted by the owner, 2026-11-16). With the links file lost as well, such a replay
   sets `links_from` too low in the same way; that machine is set up again.
 - **Cookies between portals of one zone.** Portalgun protects its own
   sessions and leaves a service's cookies alone (§6; decided 2026-11-12).
   Portals that trust each other less than that need separate zones.
 - **Cookies shared with the sites under a wildcard portal** (decided by
-  the owner 2026-11-18: "Yes, accept for now."). Every site under the
+  the owner 2026-11-18, to accept for now). Every site under the
   label is the same site as every portal of the zone. Blue's own session
   cookie is safe (its `__Host-` prefix, no `Domain`, `SameSite=Lax`, and
   the rule on requests other pages cause). What remains: a service on a
@@ -1638,16 +1636,13 @@ them.
 - **Abstract Unix sockets on a machine's host** (§8, "The confined
   machine"): a compromised blue can connect to every abstract Unix socket
   of its host's network namespace, which neither the unit's view nor its
-  address filter stops. Recommended to the owner: accept it for now, and
-  look at it again before blue runs on the admin host. The owner, on
-  2026-11-19: "Agreed."
+  address filter stops. Accepted for now by the owner (2026-11-19), to be
+  looked at again before blue runs on the admin host.
 - **A restored snapshot.** Blue's memory and links file put back together
   from one earlier moment bring back the uses spent since, for links still
   listed and not expired; this is not detected (§6).
 - **Clients that can use neither a bearer token nor a browser** are not
-  served: "I won't be dealing with programs that are unable to
-  authenticate with a bearer token or a browser confirmation page."
-  (2026-11-18).
+  served (decided by the owner, 2026-11-18).
 - **No rate limiting of requests**: connection limits only (§11). Someone
   with many addresses can fill a portal's connections.
 - **The signing key on a running admin host.** Whoever is root there can
@@ -1689,10 +1684,8 @@ set aside. A stream reset while its application still held it kept its
 buffers, with nothing counting them; it now lets go of them.
 
 **Refused by the owner (2026-11-19):** raising `MemoryMax` to 2 GB for
-the worst case: "2GB seems excessive. We shouldn't hog memory from the
-system because of the potential for a 'worst case' attack, that is a
-silly approach to cyber defense. I think this can be handled in a much
-better way." P-C15b, the budget counting what is held, is what was built
+the worst case: memory is not to be taken from the system against an
+attack's worst case when the cause can be bounded instead. P-C15b, the budget counting what is held, is what was built
 instead; it awaits the owner's review.
 
 ## 9. Commands
