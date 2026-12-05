@@ -1,0 +1,159 @@
+# The gates that run on every push and pull request. Each job is one gate, so
+# a failure names it. Nothing here uses a secret, and the token can only read.
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+
+jobs:
+  modules:
+    name: modules (verify, tidy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: go mod verify
+        run: go mod verify
+      - name: go mod verify (tools)
+        run: cd tools && go mod verify
+      - name: go mod tidy leaves no diff
+        run: |
+          go mod tidy
+          (cd tools && go mod tidy)
+          git diff --exit-code -- go.mod go.sum tools/go.mod tools/go.sum
+
+  check:
+    name: make check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      # groff: without it "make man" passes without checking the pages.
+      # swtpm: without it the signer's TPM tests skip.
+      - name: Install groff and swtpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y groff swtpm
+      - name: Assert the tools the gate needs are present
+        run: |
+          for t in groff swtpm git; do
+            command -v "$t" >/dev/null || { echo "::error::$t is not installed; its checks would pass or skip silently"; exit 1; }
+          done
+          want=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          have=$(go env GOVERSION)
+          [ "go$want" = "$have" ] || { echo "::error::go.mod wants go$want, this is $have"; exit 1; }
+      - name: make check
+        run: make check 2>&1 | tee check.log
+      - name: The manual pages were checked
+        run: |
+          grep -qx "man: ok" check.log
+
+  smoke:
+    name: make smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Assert the tools the script uses are present
+        run: |
+          for t in python3 curl git; do
+            command -v "$t" >/dev/null || { echo "::error::$t is not installed"; exit 1; }
+          done
+      - name: make smoke
+        run: make smoke
+
+  units:
+    name: make units
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The target is only about files; no Go is needed.
+      - name: Assert systemd-analyze is present
+        run: command -v systemd-analyze >/dev/null || { echo "::error::systemd-analyze is not installed; make units would pass without verifying"; exit 1; }
+      - name: make units
+        run: make units 2>&1 | tee units.log
+      - name: The units were verified
+        run: |
+          grep -qx "units: ok" units.log
+
+  build:
+    name: build (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Cross-build the programs
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.arch }} go build -trimpath ./cmd/...
+
+  reproducible:
+    name: reproducible build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build twice into two directories and compare
+        run: |
+          for d in one two; do
+            mkdir -p "$RUNNER_TEMP/$d"
+            for p in portalgun portal-red portal-blue; do
+              CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$d/$p" "./cmd/$p"
+            done
+            (cd "$RUNNER_TEMP/$d" && sha256sum portalgun portal-red portal-blue) > "$RUNNER_TEMP/$d.sums"
+          done
+          cat "$RUNNER_TEMP/one.sums"
+          diff "$RUNNER_TEMP/one.sums" "$RUNNER_TEMP/two.sums" || { echo "::error::two builds of one commit differ"; exit 1; }

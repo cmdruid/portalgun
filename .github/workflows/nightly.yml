@@ -1,0 +1,104 @@
+# The slow gates, once a day and on request: every fuzz test for 30 seconds,
+# the real browsers, and the vulnerability check. Nothing here uses a secret,
+# and the token can only read.
+name: nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+
+jobs:
+  slow:
+    name: make check-slow
+    runs-on: ubuntu-24.04
+    # check, then every fuzz test for 30 s (53 of them at the time of writing),
+    # then govulncheck
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Install groff and swtpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y groff swtpm
+      - name: Assert the tools the gate needs are present
+        run: |
+          for t in groff swtpm git; do
+            command -v "$t" >/dev/null || { echo "::error::$t is not installed"; exit 1; }
+          done
+      - name: make check-slow
+        run: make check-slow
+
+  browsers:
+    name: make browsers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      # certutil (the NSS tools) makes the browsers' trust store.
+      - name: Install libnss3-tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libnss3-tools
+      # The tests look these up on PATH as launch_test.go does; the runner
+      # image ships Chrome and Firefox.
+      - name: Assert the browsers and certutil are present
+        run: |
+          missing=0
+          command -v certutil >/dev/null || { echo "::error::certutil is not installed"; missing=1; }
+          command -v firefox >/dev/null || { echo "::error::firefox is not on PATH"; missing=1; }
+          chrome=
+          for n in chromium chromium-browser google-chrome; do
+            if command -v "$n" >/dev/null; then chrome=$n; break; fi
+          done
+          [ -n "$chrome" ] || { echo "::error::no chromium, chromium-browser or google-chrome on PATH"; missing=1; }
+          [ "$missing" = 0 ] || exit 1
+          "$chrome" --version
+          firefox --version
+      - name: make browsers
+        run: make browsers
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      # The tool is the one pinned in tools/go.mod, run as the Makefile runs it.
+      - name: govulncheck
+        run: go tool -modfile=tools/go.mod govulncheck ./...
